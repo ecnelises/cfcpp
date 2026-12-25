@@ -81,6 +81,27 @@ special members. Namespace queries use source locations for a reproducible
 order. The [type trait queries](../src/front/reflection_traits.cpp) reuse
 the library's specializations with the actual reflected types.
 
+### Namespace queries across modules
+
+The [namespace query](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.member.queries)
+uses the module in the current evaluation context. Save a reflection of a
+namespace in the [provider](../tests/conformance/cases/modules/units/ledger.cppm)
+and query it [after import](../tests/conformance/cases/modules/reflect-namespace-saved.cpp).
+It names the same namespace in both translations. The importer's query
+sees four exported members. The provider's earlier query sees eight
+members, including a file-local variable. An unchecked access context
+does not add declarations from hidden dependencies.
+
+The [implementation](../src/front/reflection_members.cpp) selects the
+bindings visible from that module before comparing namespace names.
+This lets the [two imports](../tests/conformance/cases/modules/reflect-namespace-diamond.cpp)
+share a declaration while retaining members of both extensions. Selection
+follows the [precedence rules](https://timsong-cpp.github.io/cppwp/n5050/basic.lookup.general)
+for the tested namespace bindings. Evaluation across multiple template
+definition and instantiation points still needs a richer context.
+
+### Annotations and aggregate generation
+
 An [annotation](https://timsong-cpp.github.io/cppwp/n5050/dcl.attr.annotation)
 such as `[[=42]]` carries a structural constant. Equal constants in two
 occurrences produce distinct annotations. `annotations_of` accepts an

@@ -128,7 +128,8 @@ const Handles &ReflectionStore::implicit_members(Record *r) {
   return result;
 }
 
-Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
+Handles ReflectionStore::list(const EvaluationContext &evaluation,
+                              string_view name, uint64_t id, uint64_t context,
                               Loc loc, uint64_t via) {
   using enum Entity;
   const auto &r = get(id, loc);
@@ -220,7 +221,7 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
     return result;
   }
   if (r.kind == NamespaceAlias || r.kind == Alias)
-    return list(name, r.target, context, loc, via);
+    return list(evaluation, name, r.target, context, loc, via);
   bool space_members = r.kind == Namespace && name == "members_of";
   Parser p(ctx, {});
   if (!space_members) {
@@ -254,7 +255,24 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
   // A class carries declaration ordinals across its field, type and
   // function tables. Namespace members use source locations for a
   // reproducible order independent of hash table traversal.
-  string path = record ? record->name : r.name;
+  const auto &path = record ? record->name : r.name;
+  // [meta.reflection.member.queries] Iterate bindings in the evaluating
+  // module and the global module. Only after selecting a binding may we
+  // remove the provider prefix to check the declaring namespace. Scanning
+  // every provider's declarations would expose non-exported members.
+  if (space_members)
+    p.ns = evaluation.module;
+  auto lookup = p.semantic_context();
+  auto local = !space_members || evaluation.module.empty() ? path
+               : path.empty()                              ? evaluation.module
+                              : evaluation.module + "::" + path;
+  auto belongs = [&](const string &key) {
+    auto scope = scope_of(key);
+    return (scope == path || scope == local) && !lookup.hidden_header_name(key);
+  };
+  auto logical = [&](string_view key) {
+    return ctx.modules ? ModuleVisibility::relative(key) : key;
+  };
   vector<std::pair<size_t, uint64_t>> members;
   std::unordered_set<uint64_t> seen;
   auto append = [&](size_t order, uint64_t item) {
@@ -265,7 +283,7 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
   for (auto &[key, v] : ctx.globals) {
     if (v->owner != record || v->storage != Storage::Global ||
         v->block_static || v->binding || v->type->placeholder() ||
-        v->name != key || scope_of(key) != path ||
+        !belongs(key) || logical(v->name) != logical(key) ||
         unqualified(key).contains('<'))
       continue;
     append(v->declared_at, variable(v));
@@ -281,7 +299,9 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
     auto consider = [&](cf::front::Function *f) {
       if (f->owner != record || f->function_template || f->block_only ||
           !f->hidden_in.empty() || f->result->placeholder() ||
-          scope_of(f->name) != path || !p.eligible(f))
+          (record ? scope_of(f->name) != path
+                  : logical(scope_of(f->name)) != path) ||
+          !p.eligible(f))
         return;
       if (record && record->lambda && !f->name.ends_with("::operator()"))
         return;
@@ -293,19 +313,19 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
     } else {
       Overloads ordinary;
       for (auto &[key, set] : ctx.overloads)
-        if (scope_of(key) == path)
+        if (belongs(key))
           ordinary.insert(ordinary.end(), set.begin(), set.end());
       for (auto f : ordinary)
         consider(f);
       for (auto &n : ctx.namespaces)
-        if (!n.empty() && scope_of(n) == path)
+        if (!logical(n).empty() && belongs(n))
           append(0, space(n));
       for (auto &[n, target] : ctx.namespace_alias)
-        if (scope_of(n) == path)
+        if (belongs(n))
           append(0, namespace_alias(n, target));
     }
     for (auto &[key, entries] : ctx.generic) {
-      if (scope_of(key) != path)
+      if (!belongs(key))
         continue;
       for (auto pattern : entries)
         if (pattern->owner == record && !pattern->partial && !pattern->guide &&
@@ -313,15 +333,15 @@ Handles ReflectionStore::list(string_view name, uint64_t id, uint64_t context,
           append(pattern->declared_at, this->pattern(pattern));
     }
     for (auto &[key, member] : ctx.names) {
-      if (scope_of(key) != path || unqualified(key).contains('<') ||
-          key.starts_with("__cf"))
+      if (!belongs(key) || unqualified(key).contains('<') ||
+          logical(key).starts_with("__cf"))
         continue;
       auto order = record && record->declared_types.contains(key)
                        ? record->declared_types.at(key)
                        : 0;
       if (auto handle = named_alias(key, member))
         append(order, handle);
-      else if (key == member->name &&
+      else if (logical(key) == logical(member->name) &&
                (member->k == K::Enum ||
                 (member->object() && !member->record->lambda)))
         append(order, type(member));

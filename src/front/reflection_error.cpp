@@ -62,6 +62,8 @@ void EvaluationContext::install(Context &ctx, ir::VM &vm) {
   if (!ctx.reflections || !ctx.reflections->active)
     return;
   auto &store = *ctx.reflections;
+  if (ctx.modules)
+    module = ctx.modules->current;
   vm.constant_call = [this, &store, &vm, failure = QueryFailure{}](
                          string_view name, Operands args,
                          const Loc &loc) mutable -> uint64_t {

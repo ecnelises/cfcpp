@@ -52,6 +52,7 @@ using Operands = std::span<const uint64_t>;
 struct EvaluationContext {
   enum class Mode { Probe, Constant, Block };
   Mode mode;
+  string module;
   Record *owner = nullptr;
   Function *function = nullptr;
   explicit EvaluationContext(bool required = true)
@@ -109,8 +110,8 @@ struct ReflectionStore {
   uint64_t promote(ir::VM &vm, const ir::Data &image, Ty t, bool text = false);
   bool accessible(const Reflection &r, uint64_t context, Loc loc,
                   uint64_t via = 0);
-  Handles list(string_view name, uint64_t id, uint64_t context, Loc loc,
-               uint64_t via = 0);
+  Handles list(const EvaluationContext &evaluation, string_view name,
+               uint64_t id, uint64_t context, Loc loc, uint64_t via = 0);
   const Handles &implicit_members(Record *record);
   uint64_t trait(string_view name, Operands args, Loc loc);
   uint64_t query(EvaluationContext &evaluation, ir::VM &vm, string_view name,

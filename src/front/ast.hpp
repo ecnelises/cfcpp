@@ -631,6 +631,10 @@ struct Template {
 // module. Keep their identity shared, but track which units can name them.
 using FileSet = std::unordered_set<string>;
 struct ModuleVisibility {
+  // Names in a provider's tables have a storage prefix. The containing
+  // namespace can be shared by declarations in several named modules.
+  static string_view relative(string_view path);
+  string current;
   Map<FileSet> origins;
   // Imported names can denote aliases of the same canonical type. Keep
   // the owner's name for reflection independently of the spelling here.

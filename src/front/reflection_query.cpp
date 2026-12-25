@@ -160,7 +160,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
   if (name == "designator")
     return 0;
   if (name.starts_with("ptr_list_") && args.size() == 4) {
-    auto items = list(name.substr(9), id, args[1], loc, args[2]);
+    auto items = list(evaluation, name.substr(9), id, args[1], loc, args[2]);
     auto word = [](uint64_t n) {
       string bytes(8, 0);
       for (int i = 0; i < 8; ++i)
@@ -185,8 +185,8 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
         r.type->record->lambda)
       return invalid("closure types have no portable member list");
     auto source = string(query) + "_of";
-    return list(source, id, args[1], loc, args[2]).size() !=
-           list(source, id, 0, loc).size();
+    return list(evaluation, source, id, args[1], loc, args[2]).size() !=
+           list(evaluation, source, id, 0, loc).size();
   }
   auto k = r.kind;
   auto t = r.type;

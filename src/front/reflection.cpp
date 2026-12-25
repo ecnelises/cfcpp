@@ -82,7 +82,10 @@ uint64_t ReflectionStore::local_alias(string name, uint64_t target, Loc loc,
   return intern(std::move(r));
 }
 uint64_t ReflectionStore::space(string name) {
-  Reflection r{Entity::Namespace, std::move(name)};
+  // [basic.namespace] A module attachment does not give the namespace
+  // itself another identity. Keep declaration locations in provider scope.
+  Reflection r{Entity::Namespace,
+               ctx.modules ? string(ModuleVisibility::relative(name)) : name};
   if (auto it = locations.find(r.name); it != locations.end())
     r.loc = it->second;
   return intern(std::move(r));

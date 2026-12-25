@@ -538,7 +538,11 @@ template. A declaration's display name alone cannot establish ODR
 equivalence across translation units.
 
 [EvaluationContext](../src/front/reflection.hpp) distinguishes a probe,
-a required constant expression and a consteval block. Aggregate
+a required constant expression and a consteval block. It records the
+active module when installing the constant evaluator. A
+[namespace member query](reflection.md#namespace-queries-across-modules)
+can therefore use a different set of bindings each time it visits the
+same namespace. Aggregate
 definitions accumulate in the block's private list. The frontend checks
 the enclosing scope and completion state, then publishes the list only
 after evaluation succeeds. Failed probes cannot inject a declaration.

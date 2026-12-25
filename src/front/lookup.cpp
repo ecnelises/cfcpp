@@ -145,12 +145,7 @@ vector<string> Parser::inline_namespace_set(const string &root) const {
 // Ignore module storage prefixes when comparing namespace membership.
 vector<Template *> Parser::nominable_templates(const string &name) const {
   auto bare = [&](string_view path) {
-    if (ctx.modules && path.starts_with("__cf_module_")) {
-      auto end = path.find("::");
-      if (end != string_view::npos)
-        path.remove_prefix(end + 2);
-    }
-    return path;
+    return ctx.modules ? ModuleVisibility::relative(path) : path;
   };
   vector<Template *> result;
   auto id = unqualified(name);

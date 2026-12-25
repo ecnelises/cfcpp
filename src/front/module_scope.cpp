@@ -11,6 +11,13 @@ template <class T> void extend(vector<T *> &dest, const vector<T *> &source) {
 }
 } // namespace
 
+string_view ModuleVisibility::relative(string_view path) {
+  if (!path.starts_with("__cf_module_"))
+    return path;
+  auto end = path.find("::");
+  return end == string_view::npos ? string_view{} : path.substr(end + 2);
+}
+
 ModuleBinding &ModuleScope::binding(const string &name) {
   auto bare = prefix.empty() || !name.starts_with(prefix + "::")
                   ? name
@@ -246,6 +253,9 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       parser.eof.loc = input.back().loc;
       parser.tokens = std::move(input);
       parser.pos = 0;
+      // Parsing is sequential across import boundaries. Set the active
+      // domain again after each dependency and in the global fragment.
+      access.current = scope.prefix;
       parser.translation_unit();
       if (unit.header) {
         // [module.import] Header units implicitly export declarations,
@@ -320,6 +330,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       }
     }
     segment(begin, unit.tokens.size());
+    access.current = scope.prefix;
     if (unit.declarations)
       unit.declarations->restore(ctx, scope);
     if (!scope.private_fragment)

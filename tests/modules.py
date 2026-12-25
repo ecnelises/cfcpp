@@ -351,6 +351,35 @@ int f(){return next(41);}""")
                 self.invoke("", *flags, "-fsyntax-only", "--module-file=leaf.cfmi",
                             "--module-file=wrapper.cfmi", "use.cpp")
 
+        def test_namespace_members_in_images(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("ledger", "ledger_extension", "ledger_peer"):
+                self.fixture(name + ".cppm")
+                self.invoke("", *flags, "--precompile", "--module-import-only", "--module-path=.",
+                            name + ".cppm", "-o", name + ".cfmi")
+                (self.path / (name + ".cppm")).unlink()
+            self.fixture("reflect-namespace-diamond.cpp")
+            (self.path / "ledger.cfmi").unlink()
+            self.invoke("", *flags, "-fsyntax-only", "--module-path=.", "reflect-namespace-diamond.cpp")
+            self.write("small.cppm", """export module small;
+namespace values {
+  export using Index = int;
+  using Secret = long;
+  export int f(Index n);
+  int hidden();
+}""")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "small.cppm", "-o", "small.cfmi")
+            (self.path / "small.cppm").unlink()
+            self.write("small.cpp", """#include <meta>
+import small;
+using namespace std::meta;
+static_assert(members_of(^^values, access_context::unchecked()).size() == 2);
+static_assert(parent_of(^^values::f) == ^^values);
+static_assert(parent_of(^^values::Index) == ^^values);
+""")
+            self.invoke("", *flags, "-fsyntax-only", "--module-path=.", "small.cpp")
+
         def test_semantic_diamond(self):
             sources = {
                 "origin": """export module origin;
