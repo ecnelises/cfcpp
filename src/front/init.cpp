@@ -113,6 +113,9 @@ Expr Parser::direct_list(Ty type, Expr value) {
       return convert(initialize(type->elem, v, true), type,
                      Conversion::Explicit);
   }
+  if (type->scalar() && value->children.size() == 1 &&
+      value->text != "designated" && value->arg()->type)
+    return convert(value->arg(), type, Conversion::DirectList);
   return initialize(type, value, true);
 }
 // [over.match.list] Phase one uses the entire list as one argument.
@@ -210,6 +213,77 @@ bool Parser::aggregate_viable(Record &r, Expr list) {
       break;
   }
   return used == args.size();
+}
+
+// Check the expression entering the standard conversion, including the
+// result of a user-defined conversion selected for a scalar element.
+void Parser::check_narrowing(Ty type, Expr value) {
+  auto loc = value->loc;
+  if (value->type->plain != type->plain && value->type->number() &&
+      type->number()) {
+    auto from = value->type;
+    if (from->k == K::Enum)
+      from = from->elem;
+    bool narrowing = false;
+    if (from->real() && !type->real())
+      narrowing = true;
+    else if ((from->integral() && type->real()) ||
+             (from->real() && type->real() && from->rank() > type->rank()) ||
+             (from->integral() && type->integral() &&
+              (from->size() > type->size() ||
+               (ir::sign(from->ir_type()) != ir::sign(type->ir_type()) &&
+                (ir::sign(from->ir_type()) || from->size() >= type->size())) ||
+               type->k == K::Bool))) {
+      auto c = try_constant(ctx, value);
+      narrowing = true;
+      if (c) {
+        auto v =
+            ir::evaluate(ir::Cast, from->ir_type(), type->ir_type(), c->bits);
+        if (v && from->real() && type->real()) {
+          // [dcl.init.list] Loss of precision is allowed for a
+          // floating-point constant. Overflow still narrows.
+          auto finite = [](Ty t, uint64_t bits) {
+            return t->ir_type() == ir::F32
+                       ? std::isfinite(std::bit_cast<float>(uint32_t(bits)))
+                       : std::isfinite(std::bit_cast<double>(bits));
+          };
+          narrowing = finite(from, c->bits) && !finite(type, *v);
+        } else if (v) {
+          auto back =
+              ir::evaluate(ir::Cast, type->ir_type(), from->ir_type(), *v);
+          narrowing = !back || *back != c->bits;
+          if (from->integral() && type->integral() &&
+              ir::sign(from->ir_type()) != ir::sign(type->ir_type()) &&
+              (ir::sign(from->ir_type()) ? int64_t(c->bits) < 0
+                                         : int64_t(*v) < 0))
+            narrowing = true;
+        }
+      }
+    }
+    // [dcl.init.list] Since N4950 the width of the source
+    // bit-field can make the conversion non-narrowing.
+    if (narrowing && ctx.opt.dialect.year >= 23 && type->integral() &&
+        from->integral()) {
+      auto field = value->bit_field();
+      if (field && field->bit_width < from->size() * 8) {
+        int width = field->value_bits();
+        bool source_signed = ir::sign(from->ir_type());
+        bool target_signed = ir::sign(type->ir_type());
+        int target_bits = type->k == K::Bool ? 1 : type->size() * 8;
+        if ((!source_signed || target_signed) &&
+            width - int(source_signed) <= target_bits - int(target_signed))
+          narrowing = false;
+      }
+    }
+    if (narrowing)
+      diagnostic(loc,
+                 "narrowing conversion from '" + from->name + "' to '" +
+                     type->name + "'",
+                 "E.init.narrowing");
+  }
+  if (type->k == K::Bool && (value->type->ptr() || value->type->member() ||
+                             value->type->array() || value->type->k == K::Fn))
+    diagnostic(loc, "narrowing pointer conversion", "E.init.narrowing");
 }
 
 Expr Parser::initialize(Ty type, Expr value, bool list_init) {
@@ -412,6 +486,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       return ctx.literal(loc, type, 0);
     if (args.size() != 1)
       diagnostic(loc, "excess elements in scalar initializer");
+    if (value->text == "direct" && args.front()->type)
+      return convert(args.front(), type, Conversion::Direct);
     return initialize(type, args.front(), list_init);
   }
   if (type->array()) {
@@ -424,73 +500,9 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       diagnostic(loc, "string is too long for the destination array");
     return value;
   }
-  if (list_init && value->type && value->type->plain != type->plain &&
-      value->type->number() && type->number()) {
-    auto from = value->type;
-    if (from->k == K::Enum)
-      from = from->elem;
-    bool narrowing = false;
-    if (from->real() && !type->real())
-      narrowing = true;
-    else if ((from->integral() && type->real()) ||
-             (from->real() && type->real() && from->rank() > type->rank()) ||
-             (from->integral() && type->integral() &&
-              (from->size() > type->size() ||
-               (ir::sign(from->ir_type()) != ir::sign(type->ir_type()) &&
-                (ir::sign(from->ir_type()) || from->size() >= type->size())) ||
-               type->k == K::Bool))) {
-      auto c = try_constant(ctx, value);
-      narrowing = true;
-      if (c) {
-        auto v =
-            ir::evaluate(ir::Cast, from->ir_type(), type->ir_type(), c->bits);
-        if (v && from->real() && type->real()) {
-          // [dcl.init.list] Loss of precision is allowed for a
-          // floating-point constant. Overflow still narrows.
-          auto finite = [](Ty t, uint64_t bits) {
-            return t->ir_type() == ir::F32
-                       ? std::isfinite(std::bit_cast<float>(uint32_t(bits)))
-                       : std::isfinite(std::bit_cast<double>(bits));
-          };
-          narrowing = finite(from, c->bits) && !finite(type, *v);
-        } else if (v) {
-          auto back =
-              ir::evaluate(ir::Cast, type->ir_type(), from->ir_type(), *v);
-          narrowing = !back || *back != c->bits;
-          if (from->integral() && type->integral() &&
-              ir::sign(from->ir_type()) != ir::sign(type->ir_type()) &&
-              (ir::sign(from->ir_type()) ? int64_t(c->bits) < 0
-                                         : int64_t(*v) < 0))
-            narrowing = true;
-        }
-      }
-    }
-    // [dcl.init.list] Since N4950 the width of the source
-    // bit-field can make the conversion non-narrowing.
-    if (narrowing && ctx.opt.dialect.year >= 23 && type->integral() &&
-        from->integral()) {
-      auto field = value->bit_field();
-      if (field && field->bit_width < from->size() * 8) {
-        int width = field->value_bits();
-        bool source_signed = ir::sign(from->ir_type());
-        bool target_signed = ir::sign(type->ir_type());
-        int target_bits = type->k == K::Bool ? 1 : type->size() * 8;
-        if ((!source_signed || target_signed) &&
-            width - int(source_signed) <= target_bits - int(target_signed))
-          narrowing = false;
-      }
-    }
-    if (narrowing)
-      diagnostic(loc,
-                 "narrowing conversion from '" + from->name + "' to '" +
-                     type->name + "'",
-                 "E.init.narrowing");
-  }
-  if (list_init && type->k == K::Bool && value->type &&
-      (value->type->ptr() || value->type->member() || value->type->array() ||
-       value->type->k == K::Fn))
-    diagnostic(loc, "narrowing pointer conversion", "E.init.narrowing");
-  auto result = convert(value, type);
+  auto result = convert(value, type,
+                        list_init && type->scalar() ? Conversion::CopyList
+                                                    : Conversion::Implicit);
   if (type->object() && (result->lvalue || result->xvalue)) {
     auto plan = implicit_transfer(type, result->xvalue, result->type->is_const);
     if (plan.bind_copy) {

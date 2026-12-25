@@ -675,6 +675,46 @@ int main() {return twice(short(21));}
         replay(rejected)
 
 
+def scalar_initialization():
+    source = """int main() {
+  decltype(nullptr) n;
+  bool a(n);
+  bool b{nullptr};
+  if (nullptr) return 0;
+  short s = 42;
+  int c = {s};
+  return a || b ? 0 : c;
+}
+"""
+    for edition in ("c++20", "c++23", "c++26"):
+        request = job(source, observe=["semantics"], profile={"edition": edition})
+        traced = submit(request)
+        assert traced["execution"]["return"]["decimal"] == "42"
+        assert traced["execution"] == submit(dict(request, observe=[]))["execution"]
+        rows = [e for e in validate_semantics(traced) if e["kind"] == "conversion.implicit"]
+        direct, braces, condition = [e for e in rows if any(
+            step["kind"] == "null-to-bool" for step in e["steps"])]
+        assert direct["initialization"] == "direct"
+        assert braces["initialization"] == "direct-list"
+        assert condition["contextual_bool"] and "initialization" not in condition
+        assert all(row["steps"][-1]["rule"] == "dcl.init" for row in (direct, braces, condition))
+        assert any(e.get("initialization") == "copy-list" for e in rows)
+        replay(traced)
+    for source, code, mode in [
+        ("bool b = {nullptr};", "E.type.conversion", "copy-list"),
+        ("struct N { operator int*() const; }; bool b{N{}};", "E.init.narrowing", "copy-list"),
+        ("struct B {}; struct D : B {}; B* f(volatile D* p){return p;}",
+         "E.type.conversion", None),
+    ]:
+        failed = submit(job(source, operation="check", observe=["semantics"]))
+        assert failed["diagnostics"][0]["code"] == code
+        rows = [e for e in validate_semantics(failed) if e["kind"] == "conversion.implicit"]
+        assert rows[-1]["outcome"] == "failed" and rows[-1]["reason"]["code"] == code
+        assert rows[-1].get("initialization") == mode
+        assert all(step["kind"] != "derived-to-base" for e in rows for step in e["steps"])
+        replay(failed)
+
+
 def probe_events():
     # A complete function parameter-clause may never form. A valid
     # template-id encountered on the way survives in the class cache.
@@ -1320,6 +1360,7 @@ def tests():
     semantic_tests()
     conversion_tests()
     probe_events()
+    scalar_initialization()
     template_bindings()
     declarator_events()
     reflection_events()

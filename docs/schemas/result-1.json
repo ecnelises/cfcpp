@@ -188,6 +188,7 @@
             "source_type": {"type": "string"},
             "target_type": {"type": "string"},
             "contextual_bool": {"type": "boolean"},
+            "initialization": {"enum": ["direct", "direct-list", "copy-list"]},
             "unevaluated": {"type": "boolean"},
             "folded": {"type": "boolean"},
             "steps": {"type": "array", "items": {
@@ -198,7 +199,7 @@
                   "qualification", "bit-field-copy", "materialization", "reference-binding",
                   "lvalue-to-rvalue", "array-to-pointer", "function-to-pointer", "lambda-to-pointer",
                   "integral-promotion", "integral-conversion", "floating-promotion", "floating-conversion",
-                  "floating-integral", "boolean", "null-pointer", "member-pointer", "null-member-pointer",
+                  "floating-integral", "boolean", "null-to-bool", "null-pointer", "member-pointer", "null-member-pointer",
                   "function-pointer", "pointer-to-void", "derived-to-base"
                 ]},
                 "rule": {"type": "string", "minLength": 1},

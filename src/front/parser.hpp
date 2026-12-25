@@ -452,7 +452,15 @@ class Parser {
   Expr address(Expr value, Loc loc);
   Expr deref(Expr value, Loc loc);
   Expr decay(Expr value);
-  enum class Conversion { Implicit, Explicit, Condition };
+  enum class Conversion {
+    Implicit,
+    Explicit,
+    Condition,
+    Direct,
+    DirectList,
+    CopyList
+  };
+  void check_narrowing(Ty type, Expr value);
   struct ConversionEvent;
   Expr convert(Expr value, Ty to, Conversion mode = Conversion::Implicit);
   Expr apply_conversion(Expr value, Ty to, Conversion mode,

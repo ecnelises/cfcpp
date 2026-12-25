@@ -387,7 +387,9 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   from = ty.decay(from);
   if (from->plain == to->plain)
     return 0;
-  if (to->k == K::Bool && (from->ptr() || from->member() || from->k == K::Null))
+  // [conv.bool] The nullptr_t case is confined to direct-initialization.
+  // It cannot make an overload viable or initialize a return value.
+  if (to->k == K::Bool && (from->ptr() || from->member()))
     return 3;
   if (to->member() && from->member() && member_delta(from, to))
     return 2;
@@ -418,8 +420,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
       base_offset(from->record, to->record) >= 0)
     return 2;
   if (from->ptr() && to->ptr() && from->elem->object() && to->elem->object() &&
-      (!from->elem->is_const || to->elem->is_const) &&
-      (!from->elem->is_volatile || to->elem->is_volatile) &&
+      includes_cv(to->elem, from->elem) &&
       base_offset(from->elem->record, to->elem->record) >= 0)
     return 2;
   if (from->ptr() && to->ptr() && from->elem->k == K::Fn &&

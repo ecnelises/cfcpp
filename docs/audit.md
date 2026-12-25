@@ -146,6 +146,29 @@ in a synthesized assignment. Clang 19 and cfcpp select the const
 overload and return 42. The [negative control](../tests/conformance/cases/diagnostics/assign-receiver-const.cpp)
 offers only a non-const overload.
 
+### Review an abandoned parse and scalar conversions
+
+~~~sh
+make differential DIFFERENTIAL_FLAGS="--filter '/probe-local-|/init-null-|/init-scalar-' --reference-draft --libcxx --edg-gnu -j1"
+~~~
+
+* [Local alignment](../tests/conformance/cases/language/probe-local-align.cpp)
+  uses a [constant expression](https://timsong-cpp.github.io/cppwp/n4950/dcl.align)
+  starting with a functional cast. GCC 14 stops at the inner opening
+  parenthesis. Clang 19, EDG 7 and cfcpp accept it. Keep the direct
+  spelling to exercise both the parsing decision and subsequent lookup.
+* GCC 14 rejects [logical negation of nullptr](../tests/conformance/cases/language/init-null-bool-not.cpp).
+  The operand of [logical negation](https://timsong-cpp.github.io/cppwp/n4950/expr.unary.op)
+  undergoes a [contextual conversion](https://timsong-cpp.github.io/cppwp/n4950/conv.general).
+  Compare direct-initialization with the
+  [implicit argument case](../tests/conformance/cases/diagnostics/init-null-bool-arg.cpp).
+* EDG 7 accepts the [pointer](../tests/conformance/cases/diagnostics/init-scalar-narrow-pointer.cpp)
+  and [floating](../tests/conformance/cases/diagnostics/init-scalar-narrow-real.cpp)
+  cases in both tested modes. GCC 14, Clang 19 and cfcpp reject the
+  [list narrowing](https://timsong-cpp.github.io/cppwp/n4950/dcl.init.list)
+  after selecting a conversion function. EDG observations here only
+  check translation.
+
 ### Read a library difference
 
 ~~~sh

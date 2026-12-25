@@ -237,6 +237,31 @@ substitution gives it several incompatible bindings. Dependent members
 and assignment templates still need more binding evidence. Missing or incomparable
 observations leave the rule unchecked.
 
+### Distinguish scalar initialization contexts
+
+`rank` checks implicit viability. The [converter](../src/front/conversion.cpp)
+also knows whether the source is used for direct-initialization, list
+initialization or a boolean condition. Keep this information on the
+outer request. An inner aggregate element, list backing array or
+function parameter still uses its own form of initialization.
+
+* Direct-initializing `bool` from `nullptr_t` evaluates the operand and
+  yields false. The special rule appears in
+  [N4861](https://github.com/cplusplus/draft/blob/n4861/source/declarations.tex#L4251),
+  [N4950](https://github.com/cplusplus/draft/blob/n4950/source/declarations.tex#L4418)
+  and [N5050](https://github.com/cplusplus/draft/blob/n5050/source/declarations.tex#L5072).
+  A contextual conversion can use it. A [bool parameter](../tests/conformance/cases/language/init-null-bool-overload.cpp)
+  cannot. Construction, conversion and assignment traits use the
+  corresponding context.
+* Direct-initialization can select an explicit conversion function.
+  A braced scalar also checks the conversion from the function's
+  result for [narrowing](../tests/conformance/cases/diagnostics/init-scalar-narrow-pointer.cpp).
+* A null member pointer has a known representation. Evaluation of
+  the [source expression](../tests/conformance/cases/language/init-null-member-effects.cpp)
+  can still have side effects, even in a constant expression.
+* The fast path for a base subobject adjustment checks both `const`
+  and `volatile` before applying an implicit pointer conversion.
+
 ### Determine copy and move operations
 
 [Class completion](../src/front/assignment.cpp) derives the parameter

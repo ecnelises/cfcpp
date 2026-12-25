@@ -291,8 +291,14 @@ Expr Parser::convert_member(Expr e, Ty to, bool explicit_cast) {
     return e;
   if (to->k == K::Bool && e->type->member())
     return ctx.make(N::Cast, e->loc, to->plain, {e}, "member-bool");
-  if (to->member() && e->null_constant())
-    return ctx.literal(e->loc, to->plain, 0);
+  if (to->member() && e->null_constant()) {
+    auto result = ctx.literal(e->loc, to->plain, 0);
+    // A nullptr_t expression can call a function or select a subobject.
+    // Evaluate it once before supplying the null member representation.
+    if (e->kind == N::Literal)
+      return result;
+    return ctx.make(N::Binary, e->loc, to->plain, {e, result}, ",");
+  }
   auto delta = member_delta(e->type, to, explicit_cast);
   if (!delta)
     diagnostic(e->loc,

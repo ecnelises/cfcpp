@@ -272,7 +272,9 @@ command to follow a user-defined conversion and a promotion. Each
 `source_category` distinguishes lvalues, xvalues, prvalues, braced lists
 and unresolved overload sets. The last two can lack a `source_type`.
 `target_type` includes any reference. `contextual_bool` marks a boolean
-context such as an `if` condition. `unevaluated` describes the enclosing
+context such as an `if` condition. Scalar `initialization` can indicate
+`direct`, `direct-list` or `copy-list`. A `null-to-bool` step names the
+special initialization rule. `unevaluated` describes the enclosing
 operand. `folded` marks a literal folded by the conversion.
 
 Follow `steps` in order. Each step has a `kind` and a clause in `rule`.

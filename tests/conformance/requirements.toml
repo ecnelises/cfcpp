@@ -2301,3 +2301,42 @@ support = "partial"
 positive = ["language/probe-valid-parameter"]
 negative = ["diagnostics/probe-local-sizeof"]
 boundary = ["language/probe-local-parameter", "diagnostics/probe-local-redeclaration"]
+
+[bool-null-direct]
+clause = "dcl.init"
+claim = "Evaluate a nullptr_t operand and produce false when directly initializing bool, including a contextual conversion. Reject scalar copy-initialization."
+support = "partial"
+positive = ["language/init-null-bool-direct", "language/init-null-bool-member"]
+negative = ["diagnostics/init-null-bool-copy", "diagnostics/init-null-bool-copy-list", "diagnostics/init-null-bool-return", "diagnostics/init-null-bool-reference", "diagnostics/init-null-bool-assign"]
+boundary = ["language/init-null-bool-context", "language/init-null-bool-not", "diagnostics/init-null-bool-aggregate", "diagnostics/init-null-bool-array", "diagnostics/init-null-bool-list"]
+
+[bool-null-viability]
+clause = "conv.bool"
+claim = "Exclude nullptr_t from ordinary boolean conversion sequences during overload resolution, substitution and trait queries."
+support = "partial"
+positive = ["language/init-null-bool-overload"]
+negative = ["diagnostics/init-null-bool-arg", "diagnostics/init-null-bool-list-arg"]
+boundary = ["language/init-null-bool-constraints", "library/init-null-bool-traits"]
+
+[scalar-explicit-conversion]
+clause = "over.match.conv"
+claim = "Consider an explicit conversion function for scalar direct-initialization when its result matches the target. Apply list narrowing to the selected result."
+support = "partial"
+positive = ["language/init-scalar-explicit"]
+negative = ["diagnostics/init-scalar-explicit-copy", "diagnostics/init-scalar-explicit-other"]
+boundary = ["language/init-scalar-conversion", "diagnostics/init-scalar-narrow-pointer", "diagnostics/init-scalar-narrow-real"]
+
+[member-null-evaluation]
+clause = "conv.mem"
+claim = "Evaluate a nullptr_t expression exactly once when converting it to a null data or function member pointer, including during constant evaluation."
+support = "partial"
+positive = ["language/init-null-member-effects"]
+boundary = ["language/init-null-member-constexpr"]
+
+[qualified-base-adjustment]
+clause = "conv.ptr"
+claim = "Adjust a derived pointer to its base subobject only when the target preserves the pointee's cv-qualification."
+support = "partial"
+positive = ["language/cv-pointer-upcast"]
+negative = ["diagnostics/cv-pointer-volatile"]
+boundary = ["diagnostics/cv-pointer-mixed"]

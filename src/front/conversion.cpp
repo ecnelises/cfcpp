@@ -29,6 +29,12 @@ struct Parser::ConversionEvent : SemanticEvent {
         row()["source_type"] = source->type->name;
       row()["target_type"] = target->name;
       row()["contextual_bool"] = mode == Conversion::Condition;
+      if (mode == Conversion::Direct || mode == Conversion::DirectList ||
+          mode == Conversion::CopyList)
+        row()["initialization"] = mode == Conversion::Direct ? "direct"
+                                  : mode == Conversion::DirectList
+                                      ? "direct-list"
+                                      : "copy-list";
       row()["unevaluated"] = unevaluated;
     }
   }
@@ -52,7 +58,9 @@ struct Parser::ConversionEvent : SemanticEvent {
       step("lvalue-to-rvalue", "conv.lval");
     if (type->plain == target->plain)
       return;
-    if (target->k == K::Bool)
+    if (target->k == K::Bool && type->k == K::Null)
+      step("null-to-bool", "dcl.init");
+    else if (target->k == K::Bool)
       step("boolean", "conv.bool");
     else if (target->member())
       step(expr->null_constant() ? "null-member-pointer" : "member-pointer",
@@ -105,9 +113,9 @@ Expr Parser::convert(Expr e, Ty to, Conversion mode) {
 
 Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                               ConversionEvent &trace) {
-  bool explicit_cast =
-      mode == Conversion::Explicit ||
-      (mode == Conversion::Condition && e->type && e->type->object());
+  bool explicit_cast = mode == Conversion::Explicit;
+  bool direct = mode != Conversion::Implicit && mode != Conversion::CopyList;
+  bool list = mode == Conversion::DirectList || mode == Conversion::CopyList;
   if (e->kind == N::Init && !e->type) {
     trace.step("list-initialization", "dcl.init.list");
     auto init = initialize(to, e, true);
@@ -136,10 +144,13 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   if (to->k == K::Void && explicit_cast)
     return ctx.make(N::Cast, loc, to, {e});
   if (e->type->object())
-    if (auto f = conversion_function(e, to, explicit_cast)) {
+    if (auto f = conversion_function(e, to, direct)) {
       trace.step("conversion-function", "class.conv.fct", f);
-      return convert(invoke(f, {}, e, loc), to);
+      return convert(invoke(f, {}, e, loc), to,
+                     list ? Conversion::CopyList : Conversion::Implicit);
     }
+  if (list)
+    check_narrowing(to, e);
   if (to->ref()) {
     Ty t = to->elem;
     if (rank(e, to) >= 99 && !explicit_cast)
@@ -208,7 +219,8 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     if (explicit_cast)
       complete_class(dst, loc);
     int delta = base_offset(src->record, dst->record);
-    if (delta >= 0 && (!pointer_pair || !src->is_const || dst->is_const)) {
+    if (delta >= 0 &&
+        (!pointer_pair || explicit_cast || includes_cv(dst, src))) {
       if (trace) {
         if (pointer_pair && (e->lvalue || e->xvalue))
           trace.step("lvalue-to-rvalue", "conv.lval");
@@ -248,7 +260,10 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     return result;
   }
   int cost = rank(e, to);
-  if (cost >= 99 &&
+  // [dcl.init] Direct-initializing bool evaluates the nullptr_t operand
+  // and produces false. Keep that evaluation even if the value is known.
+  bool null_bool = direct && from->k == K::Null && to->k == K::Bool;
+  if (cost >= 99 && !null_bool &&
       !(explicit_cast && from->scalar() && to->scalar() && from->k != K::Info &&
         to->k != K::Info &&
         !((from->real() && to->ptr()) || (from->ptr() && to->real()))))

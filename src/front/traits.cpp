@@ -464,6 +464,8 @@ Expr Parser::trait() {
       }
       if (rest.size() == 1 && (t->ref() || t->scalar())) {
         auto value = arg(rest.front());
+        if (t->k == K::Bool && value->type->k == K::Null)
+          return true;
         if (auto method = conversion_function(value, t, true))
           return available(method) && op != "is_trivially_constructible" &&
                  (op != "is_nothrow_constructible" || is_noexcept(method));
