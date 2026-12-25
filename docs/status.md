@@ -376,8 +376,10 @@ This permits [static and thread storage](../tests/conformance/cases/language/loc
 and [reads of usable constant values](../tests/conformance/cases/language/local-default-constant.cpp).
 Binding a [reference](../tests/conformance/cases/diagnostics/local-default-bind.cpp)
 to an automatic object can still require its identity. This check covers
-the expression tree retained after parsing and conversion. Full analysis
-of dependent uses inside nested lambdas remains incomplete.
+the expression tree retained after parsing and conversion, including
+[nested and captureless lambdas](../tests/conformance/cases/diagnostics/local-default-nested-lambda.cpp)
+while keeping lambda-local bindings, static storage, and usable constant
+values valid.
 
 ## Static assertion messages
 

@@ -2804,3 +2804,10 @@ claim = "Template template parameter matching normalizes multi-token integer syn
 support = "partial"
 positive = ["templates/template-param-constant-equiv", "templates/template-param-constant-depend"]
 negative = ["diagnostics/template-param-constant-depend-mismatch", "diagnostics/template-param-constant-type"]
+
+[local-default-nested-lambdas]
+clause = "dcl.fct.default"
+claim = "Default-argument odr-use checks traverse nested and captureless lambda bodies, rejecting enclosing automatic locals and address-of reads while permitting lambda locals, static storage, and usable integral constants."
+support = "partial"
+positive = ["language/local-default-lambda-ok"]
+negative = ["diagnostics/local-default-nested-lambda", "diagnostics/local-default-lambda-address"]

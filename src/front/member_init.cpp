@@ -112,13 +112,43 @@ bool local_use(Context &ctx, Variable *v, Use use) {
   return !(type->is_const && (type->integral() || type->k == K::Enum) &&
            v->folded);
 }
-void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
+struct DefaultWalk {
+  Context &ctx;
+  std::unordered_set<const Record *> visited_lambdas;
+  std::unordered_set<const Variable *> inner_locals;
+  Use return_use = Use::Value;
+};
+void check_default(DefaultWalk &walk, Expr e, Use use, bool allocation = false);
+void check_lambda(DefaultWalk &walk, const Record *record) {
+  if (!record || !record->lambda || !walk.visited_lambdas.insert(record).second)
+    return;
+  for (auto method : record->methods) {
+    if (!method->body || method->ctor || method->dtor)
+      continue;
+    Vars added;
+    for (auto p : method->params)
+      if (walk.inner_locals.insert(p).second)
+        added.push_back(p);
+    if (method->self && walk.inner_locals.insert(method->self).second)
+      added.push_back(method->self);
+    auto prev_return = walk.return_use;
+    walk.return_use = parameter_use(method->result);
+    check_default(walk, method->body, Use::Discard);
+    walk.return_use = prev_return;
+    for (auto v : added)
+      walk.inner_locals.erase(v);
+  }
+}
+void check_default(DefaultWalk &walk, Expr e, Use use, bool allocation) {
   if (!e)
     return;
+  auto &ctx = walk.ctx;
   if (use == Use::Discard && discarded_read(e))
     use = Use::Value;
   switch (e->kind) {
   case N::Name:
+    if (walk.inner_locals.contains(e->var))
+      return;
     if (e->var->storage == Storage::Parameter)
       fail(e->loc,
            "parameter '" + e->var->name + "' used in a default argument",
@@ -129,45 +159,70 @@ void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
                "' odr-used in a default argument",
            "E.default.local");
     if (!e->children.empty())
-      check_default(ctx, e->arg(), Use::Discard);
+      check_default(walk, e->arg(), Use::Discard);
+    return;
+  case N::Block:
+    for (auto child : e->children)
+      check_default(walk, child, Use::Discard);
+    return;
+  case N::Decl:
+    if (e->var) {
+      walk.inner_locals.insert(e->var);
+      for (auto child : e->children)
+        check_default(walk, child, parameter_use(e->var->type));
+      return;
+    }
+    break;
+  case N::Return:
+    for (auto child : e->children)
+      check_default(walk, child, walk.return_use);
+    return;
+  case N::If:
+  case N::While:
+    for (size_t i = 0; i < e->children.size(); ++i)
+      check_default(walk, e->arg(i), i == 0 ? Use::Value : Use::Discard);
+    return;
+  case N::For:
+    for (size_t i = 0; i < e->children.size(); ++i)
+      check_default(walk, e->arg(i), i == 1 ? Use::Value : Use::Discard);
     return;
   case N::Address:
   case N::Update:
-    return check_default(ctx, e->arg(), Use::Identity);
+    return check_default(walk, e->arg(), Use::Identity);
   case N::Assign:
-    check_default(ctx, e->arg(), Use::Identity);
-    return check_default(ctx, e->arg(1), Use::Value);
+    check_default(walk, e->arg(), Use::Identity);
+    return check_default(walk, e->arg(1), Use::Value);
   case N::Cast:
     if (e->type->k == K::Void)
-      return check_default(ctx, e->arg(), Use::Discard);
+      return check_default(walk, e->arg(), Use::Discard);
     if (e->lvalue || e->xvalue)
-      return check_default(ctx, e->arg(),
+      return check_default(walk, e->arg(),
                            e->text == "base" ? use : Use::Identity);
     break;
   case N::Binary:
     if (e->text == ",") {
-      check_default(ctx, e->arg(), Use::Discard);
-      return check_default(ctx, e->arg(1), use);
+      check_default(walk, e->arg(), Use::Discard);
+      return check_default(walk, e->arg(1), use);
     }
     break;
   case N::Conditional:
     if (e->lvalue || e->xvalue) {
-      check_default(ctx, e->arg(), Use::Value);
-      check_default(ctx, e->arg(1), use);
-      return check_default(ctx, e->arg(2), use);
+      check_default(walk, e->arg(), Use::Value);
+      check_default(walk, e->arg(1), use);
+      return check_default(walk, e->arg(2), use);
     }
     break;
   case N::Field:
-    return check_default(ctx, e->arg(), use);
+    return check_default(walk, e->arg(), use);
   case N::MemberAccess:
-    check_default(ctx, e->arg(), use);
-    return check_default(ctx, e->arg(1), Use::Value);
+    check_default(walk, e->arg(), use);
+    return check_default(walk, e->arg(1), Use::Value);
   case N::Deref:
     if (e->text == "[]" && e->arg()->kind == N::Binary) {
       auto base = e->arg()->arg();
       if (base->kind == N::Address && base->text == "decay") {
-        check_default(ctx, base->arg(), use);
-        return check_default(ctx, e->arg()->arg(1), Use::Value);
+        check_default(walk, base->arg(), use);
+        return check_default(walk, e->arg()->arg(1), Use::Value);
       }
     }
     break;
@@ -176,18 +231,22 @@ void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
     // compiler-generated size. Visit the bound, the placement arguments
     // and the initializer with their ordinary odr-use rules.
     for (size_t i = 0; i < e->children.size(); ++i)
-      check_default(ctx, e->arg(i), Use::Value, i == 2 && e->var);
+      check_default(walk, e->arg(i), Use::Value, i == 2 && e->var);
     return;
   case N::Construct:
   case N::Call:
   case N::Indirect: {
+    if (e->type && e->type->object() && e->type->record->lambda)
+      check_lambda(walk, e->type->record);
+    if (e->kind == N::Call && e->fn && e->fn->owner && e->fn->owner->lambda)
+      check_lambda(walk, e->fn->owner);
     if (!e->fn && e->kind != N::Indirect)
       break;
     const bool indirect = e->kind == N::Indirect;
     const bool receiver = e->kind == N::Call && e->fn->implicit_object();
     size_t first = indirect || receiver;
     if (first)
-      check_default(ctx, e->arg(),
+      check_default(walk, e->arg(),
                     receiver || e->arg()->kind == N::MemberAccess
                         ? Use::Identity
                         : Use::Value);
@@ -196,7 +255,7 @@ void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
       signature = signature->elem;
     for (size_t i = first + allocation; i < e->children.size(); ++i) {
       auto arg = i - first;
-      check_default(ctx, e->arg(i),
+      check_default(walk, e->arg(i),
                     arg < signature->params.size()
                         ? parameter_use(signature->params[arg])
                         : Use::Value);
@@ -204,11 +263,13 @@ void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
     return;
   }
   case N::Init:
+    if (e->type && e->type->object() && e->type->record->lambda)
+      check_lambda(walk, e->type->record);
     if (e->type && e->type->object()) {
       auto &fields = e->type->record->fields;
       for (size_t i = 0; i < e->children.size(); ++i) {
         auto field = e->var ? e->var : i < fields.size() ? fields[i] : nullptr;
-        check_default(ctx, e->arg(i),
+        check_default(walk, e->arg(i),
                       field ? parameter_use(field->type) : Use::Value);
       }
       return;
@@ -218,7 +279,7 @@ void check_default(Context &ctx, Expr e, Use use, bool allocation = false) {
     break;
   }
   for (auto child : e->children)
-    check_default(ctx, child, Use::Value);
+    check_default(walk, child, Use::Value);
 }
 } // namespace
 
@@ -231,7 +292,8 @@ Expr Parser::parameter_default(Variable *v, const Loc &use) {
         v->type, parser.is("{") ? parser.braced() : parser.expression(2));
     // [dcl.fct.default] sizeof and decltype have already discarded
     // their operands. A remaining use of a parameter is evaluated.
-    check_default(ctx, value, parameter_use(v->type));
+    DefaultWalk walk{ctx};
+    check_default(walk, value, parameter_use(v->type));
     if (ctx.opt.track_definitions())
       DefinitionIndex::remember_default(
           ctx, value,
