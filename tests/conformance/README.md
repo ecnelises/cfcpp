@@ -67,6 +67,39 @@ checks that have no optimization level. Other levels, host results and
 reference compilers remain in the original reports. See the
 [standards review](../../docs/standards.md) for an example.
 
+The combined header probe has a 180 second limit per edition. For slow
+debug or instrumented builds set `--header-timeout 900` in `INVENTORY_FLAGS`.
+
+Add `--matrix build/fixtures.json` to `INVENTORY_FLAGS` for the
+per-case index. It records expected and observed results for each
+edition, including the expected diagnostic position where applicable.
+`edition_difference` marks changes in expected behavior. Cases without
+a reviewed requirement remain searchable. The separate translation
+probes in `requirements.toml` can flag a missing feature for another
+review when acceptance or diagnostics change.
+
+To link [external observations](../../docs/audit.md#combine-measurements),
+pass `--differential build/differential.json` and one or more
+`--upstream FILE` arguments to the inventory. Separate upstream runs
+must cover disjoint selections. The reader validates their inputs and
+compiler identities before joining observations. Each compiler mode
+keeps its own status, including provisional draft support. A pinned
+case can have both original and adapted results. Neither replaces the
+local VM observation or changes the review. Library-only reports are
+also accepted. Their observations stay in `upstream.libraries`.
+
+Add `--html build/review.html` to generate an offline review page. The
+optional `--coverage build/coverage.json` adds line and branch totals
+for the same compiler sources, fixtures and target headers. The build
+with instrumentation has a separate compiler digest.
+
+See the [standards audit](../../docs/audit.md) for `make coverage`,
+`make differential`, `make upstream`, `make bootstrap-audit` and
+`make bootstrap-native`. These measurements have independent reports.
+Each selects a specific kind of evidence. For example, an LLVM branch
+count measures execution in the compiler, while a clause reference
+connects a fixture to a draft section.
+
 ### Live progress and resources
 
 Use `--progress 100` for long runs. The runner emits one JSON object
@@ -256,6 +289,12 @@ int& bad = 42; // cf-fail
 When using `run`, explicitly specify a `result` from 0 to 255; the optional `stdin`, `stdout`, and `stderr` are TOML strings that default to empty. The runner passes the UTF-8 bytes of `stdin` to each target and reference implementation, preserving embedded null bytes and newlines, and then compares the two outputs byte by byte. Specify `hosted = true` when host libraries are required. Test compilation or execution exceptions, timeouts, invalid JSON, diagnostic errors, and mismatched outputs all result in failure. The test framework executes the programs in the test cases, so it is advisable to run trusted cases in an isolated test environment.
 
 For standard input containing non-UTF-8 bytes, use `stdin_hex = "2ac2"` to supply bytes 0x2a and 0xc2. `stdin_hex` and `stdin` are mutually exclusive, and the former requires complete hexadecimal byte pairs. The execution report records nonempty input in hexadecimal for reproducibility.
+
+`profile = "constexpr-library-ub"` checks the evaluator policy for a library
+precondition violation during constant evaluation. The
+[core constant expression rules](https://timsong-cpp.github.io/cppwp/n4950/expr.const)
+leave this case unspecified. A reference translates the probe without
+requiring the same answer from its evaluator.
 
 `profile = "wide-utf8"` is used to verify the external encoding of the wide-character stream selected for this project. Each cfcpp target performs and verifies byte-by-byte, while the reference implementation only performs translation checks. The number of such test cases is listed in `implementation_profiles`, and the individual items `profile`, `expect`, and `phase` record the implementation conventions, expected, and actual check phases, respectively. Other implementations may use different encodings. The test framework only accepts registered profiles and is limited to `run` mode.
 

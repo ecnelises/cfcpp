@@ -12,8 +12,62 @@ boundary = ["library/trait-referenceable"]
 clause = "temp.alias"
 claim = "Substitute unused dependent type arguments when matching partial specializations through an alias."
 support = "implemented"
-boundary = ["templates/alias-unused-argument"]
-positive = ["templates/alias-deduce-part"]
+boundary = ["templates/alias-unused-argument", "templates/alias-indirection", "templates/alias-selection-context", "templates/alias-constrained-replay"]
+positive = ["templates/alias-deduce-part", "templates/alias-qualifiers"]
+
+[nested-alias-substitution]
+clause = "temp.alias"
+claim = "Nested type alias arguments are formed in the caller's scope even when the result discards one or more arguments."
+support = "partial"
+positive = ["templates/alias-nested-order", "templates/alias-nested-context"]
+negative = ["diagnostics/alias-nested-ref", "diagnostics/alias-nested-pointer"]
+boundary = ["templates/alias-nested-arguments", "templates/alias-nested-discard", "templates/alias-nested-pack", "templates/alias-nested-qualifier"]
+
+[nested-alias-qualification]
+clause = "temp.alias"
+claim = "Redeclarations of composed aliases compare their resulting pointer qualifiers and collapsed reference kinds."
+support = "partial"
+positive = ["templates/alias-nested-redecl", "templates/alias-nested-collapse"]
+negative = ["diagnostics/alias-nested-bad-redecl", "diagnostics/alias-record-nested-cv"]
+
+[alias-record-identity]
+clause = "temp.alias"
+claim = "A class template-id inside an alias retains the primary template and its positional type arguments."
+support = "partial"
+positive = ["templates/alias-record-position", "templates/alias-record-nested", "templates/alias-record-namespace"]
+negative = ["diagnostics/alias-record-redecl", "diagnostics/alias-record-target", "diagnostics/alias-record-fixed"]
+boundary = ["templates/alias-record-pack", "templates/alias-record-zero"]
+
+[alias-record-completion]
+clause = "temp.inst"
+claim = "Naming a specialization through an alias can precede the primary definition and the selection of a later partial specialization."
+support = "partial"
+positive = ["templates/alias-record-rebound", "templates/alias-record-partial"]
+boundary = ["templates/alias-record-incomplete", "templates/alias-record-discard"]
+
+[reflection-type-substitution]
+clause = "meta.reflection.substitute"
+claim = "Substituting a list of type reflections produces the same class specialization, primary template and ordered arguments as an ordinary use."
+support = "partial"
+years = [26]
+positive = ["library/reflect-substitute-binding", "library/reflect-substitute-pack"]
+boundary = ["library/reflect-substitute-arity", "library/reflect-substitute-constraints", "library/reflect-substitute-default"]
+
+[reflection-type-completion]
+clause = "temp.inst"
+claim = "Substitution through reflection retains the pending class specialization without instantiating a dormant class body."
+support = "partial"
+years = [26]
+positive = ["library/reflect-substitute-pending"]
+boundary = ["library/reflect-substitute-dormant"]
+
+[reflection-type-identity]
+clause = "meta.reflection.define.aggregate"
+claim = "An injected class can be used as a type argument across a re-export, alias and reflected specialization."
+support = "partial"
+years = [26]
+positive = ["library/reflect-substitute-generated"]
+boundary = ["modules/reflect-substitute-binding"]
 
 [unknown-bound-deduction]
 clause = "temp.deduct.type"
@@ -83,3 +137,1513 @@ support = "implemented"
 positive = ["templates/lookup-qualified"]
 negative = ["templates/lookup-qualified-late"]
 boundary = ["templates/lookup-qualified-using", "templates/lookup-qualified-address"]
+
+[no-unique-placement]
+clause = "dcl.attr.nouniqueaddr"
+claim = "Accept no_unique_address on non-static data members other than bit-fields and reject argument lists."
+support = "implemented"
+positive = ["language/no-unique-fields"]
+boundary = ["language/no-unique-deduction"]
+negative = ["diagnostics/no-unique-global", "diagnostics/no-unique-static", "diagnostics/no-unique-bit", "diagnostics/no-unique-member-function", "diagnostics/no-unique-arguments"]
+difference = ["language/no-unique-repeat"]
+
+[no-unique-common-sequence]
+clause = "class.mem"
+claim = "Stop the common initial sequence at mismatched no_unique_address attributes and, in N5050, even at a pair of marked members."
+support = "implemented"
+positive = ["library/no-unique-layout"]
+difference = ["library/no-unique-corresponding", "vm/no-unique-union"]
+
+[no-unique-injection]
+clause = "meta.reflection.define.aggregate"
+claim = "A generated member retains the no_unique_address flag for layout compatibility and member correspondence."
+years = [26]
+support = "implemented"
+boundary = ["library/reflect-aggregate-no-unique"]
+
+[noreturn-declarations]
+clause = "dcl.attr.noreturn"
+claim = "Check the first declaration of the same overload for noreturn, including ordinary member definitions and matching function templates."
+support = "implemented"
+positive = ["language/noreturn-overload"]
+negative = ["diagnostics/noreturn-late", "diagnostics/noreturn-late-member", "diagnostics/noreturn-late-template", "diagnostics/noreturn-template-declarator", "diagnostics/noreturn-arguments", "diagnostics/noreturn-variable", "diagnostics/noreturn-type"]
+difference = ["language/noreturn-repeat"]
+
+[noreturn-completion]
+clause = "dcl.attr.noreturn"
+claim = "The checked VM rejects a normal return from a noreturn function and permits throwing out of the function."
+support = "implemented"
+positive = ["language/noreturn-overload"]
+negative = ["vm/noreturn-return", "vm/noreturn-fallthrough"]
+boundary = ["vm/noreturn-template", "vm/noreturn-abbreviated", "vm/noreturn-template-declarator", "language/noreturn-cleanup"]
+difference = ["language/noreturn-constant"]
+
+[noreturn-lambda]
+clause = "dcl.attr.noreturn"
+claim = "A lambda front attribute declares its call operator noreturn."
+years = [23, 26]
+support = "implemented"
+negative = ["vm/noreturn-lambda"]
+
+[using-namespace-lookup]
+clause = "namespace.udir"
+claim = "Combine eligible nominations at the nearest common ancestor. Deduplicate namespace aliases by their targets and reject distinct targets."
+support = "implemented"
+positive = ["language/namespace-target-diamond", "language/namespace-target-qualified"]
+negative = ["diagnostics/namespace-target-directive", "diagnostics/namespace-target-alias", "diagnostics/namespace-target-qualifier"]
+boundary = ["language/namespace-target-inner", "language/ns-scope-cycle"]
+
+[using-template-defaults]
+clause = "temp.param"
+claim = "A using-declaration for a class template retains defaults added by its later definition and the identity of existing specializations."
+support = "implemented"
+positive = ["templates/using-defaults"]
+boundary = ["templates/forward-rename-using"]
+
+[alias-redeclaration]
+clause = "temp.alias"
+claim = "An alias redeclaration must match the template head and resolve to the same type after parameter renaming."
+support = "partial"
+positive = ["templates/alias-redecl", "language/alias-redecl-cv"]
+negative = ["diagnostics/alias-redecl-count", "diagnostics/alias-redecl-type", "diagnostics/alias-redecl-position", "diagnostics/alias-redecl-reference"]
+
+[nondependent-call-lookup]
+clause = "temp.res"
+claim = "An otherwise non-dependent call or operator on concrete function parameters cannot gain later associated overloads."
+support = "partial"
+positive = ["templates/lookup-nondependent"]
+boundary = ["templates/lookup-nondependent-operator", "templates/lookup-mixed-dependence"]
+
+[definition-time-names]
+clause = "temp.res"
+claim = "Find namespace object and type bindings at the template definition, allowing dependent class qualifiers to select members at instantiation."
+support = "partial"
+positive = ["templates/lookup-late-object", "templates/lookup-late-type"]
+negative = ["diagnostics/lookup-late-object", "diagnostics/lookup-late-qual-type"]
+boundary = ["templates/lookup-late-type-member", "templates/lookup-late-using-object", "templates/lookup-object-redefinition"]
+
+[trailing-result-instantiation]
+clause = "temp.inst"
+claim = "Defer completion of a class template in a trailing return type until an evaluated call needs the complete type."
+support = "implemented"
+positive = ["templates/trailing-incomplete-result"]
+negative = ["diagnostics/trailing-demand-result"]
+boundary = ["templates/trailing-incomplete-declared"]
+
+[protected-inherited-constructors]
+clause = "class.protected"
+claim = "Check access to an inherited protected constructor using the class being constructed, independent of the access of the using-declaration."
+support = "implemented"
+positive = ["language/inherited-ctor-protected-factory"]
+negative = ["diagnostics/inherited-ctor-protected-outside", "diagnostics/inherited-ctor-protected-sibling"]
+
+[adl-template-id]
+clause = "basic.lookup.argdep"
+claim = "An unqualified template-id can trigger ADL even if ordinary lookup only finds a non-template function."
+support = "implemented"
+positive = ["language/adl-template-id"]
+
+[adl-object]
+clause = "basic.lookup.argdep"
+claim = "A namespace using-declaration designating a callable object suppresses ADL."
+support = "implemented"
+boundary = ["language/adl-callable-object"]
+
+[member-lookup-ambiguity]
+clause = "class.member.lookup"
+claim = "Ambiguity among inherited members prevents selection of an outer name."
+support = "implemented"
+negative = ["diagnostics/lookup-field-ambiguous"]
+
+[ctad-missing-argument]
+clause = "over.match.class.deduct"
+claim = "Deduction without an argument supplying the class template parameter fails in the absence of defaults."
+support = "implemented"
+negative = ["diagnostics/guide-list-empty-undeduced"]
+
+[c-integer-header-profile]
+clause = "headers"
+claim = "The chosen C++ wrapper profile makes integer and size typedefs available both globally and in std, with shared type identity."
+support = "implemented"
+positive = ["library/c-typedef-wrappers"]
+boundary = ["library/c-typedef-sharing"]
+
+[c-string-header-profile]
+clause = "headers"
+claim = "The chosen wrapper profile exposes the same C string functions in std and globally, including after string.h."
+support = "implemented"
+positive = ["library/c-string-bindings"]
+boundary = ["library/c-string-sharing"]
+
+[standard-module-global-names]
+clause = "std.modules"
+claim = "Only the compatibility module exports the global C integer and size typedefs."
+support = "implemented"
+years = [23, 26]
+positive = ["modules/std-compat-typedefs"]
+negative = ["modules/std-typedef-hidden"]
+
+[keyword-macro]
+clause = "macro.names"
+claim = "Reject the definition of a macro with a keyword name, including a function-like template macro."
+support = "implemented"
+negative = ["preprocessor/reserved-keyword", "preprocessor/reserved-template-function"]
+
+[unused-definition-diagnostics]
+clause = "temp.res"
+claim = "Diagnose simple missing object names and calls on literal arguments in an unused free function template. This is a diagnostic choice for these ill-formed programs."
+support = "partial"
+negative = ["diagnostics/lookup-unused-call", "diagnostics/lookup-unused-object", "diagnostics/lookup-unused-abbreviated"]
+boundary = ["templates/lookup-unused-dependent"]
+
+[leading-type-access]
+clause = "class.access"
+claim = "Check a private nested type in a leading decl-specifier in the context of each declared member, friend or unrelated function, including explicit template arguments."
+support = "implemented"
+positive = ["language/access-return-private", "language/access-return-template", "language/access-return-friend"]
+negative = ["diagnostics/access-return-unrelated", "diagnostics/access-return-template"]
+boundary = ["diagnostics/access-multi-declarator"]
+
+[local-class-lookup]
+clause = "basic.lookup.unqual"
+claim = "Find a local class field before an enclosing parameter and after parameters or locals of the member function."
+support = "implemented"
+positive = ["language/lookup-local-member-outer"]
+boundary = ["language/lookup-local-member-inner", "language/lookup-local-member-base"]
+
+[enum-pointer-offset]
+clause = "expr.add"
+claim = "Allow unscoped enum offsets for built-in pointer arithmetic, including either addition order, after considering overloaded operators."
+support = "implemented"
+positive = ["language/enum-pointer-offset"]
+negative = ["diagnostics/enum-pointer-offset", "diagnostics/enum-pointer-subtract"]
+boundary = ["language/enum-pointer-overload"]
+
+[reverse-view]
+clause = "range.reverse.view"
+claim = "Reverse a bidirectional view, caching an iterator for a non-common base without copying the cache. Allow const iteration only for a common const base."
+support = "implemented"
+positive = ["library/view-reverse-array"]
+boundary = ["library/view-reverse-cache", "library/view-reverse-constraints"]
+
+[reverse-adaptor]
+clause = "range.reverse.overview"
+claim = "Peel an existing reverse view or a subrange of matching reverse iterators and preserve its size kind."
+support = "implemented"
+positive = ["library/view-reverse-double", "library/view-reverse-subrange"]
+boundary = ["library/view-reverse-unsized"]
+
+[reverse-borrowed]
+clause = "ranges.syn"
+claim = "Propagate borrowing from the base of a reverse view under N4950 and N5050. The N4861 synopsis has no corresponding customization."
+support = "implemented"
+difference = ["library/view-reverse-borrowed"]
+
+[reverse-owned]
+clause = "range.reverse.overview"
+claim = "Unwrap an rvalue reverse view by moving its non-copyable owning base."
+support = "implemented"
+years = [23, 26]
+boundary = ["library/view-reverse-owning"]
+
+[reverse-reserve]
+clause = "range.reverse.view"
+claim = "A reverse view over an approximately sized range forwards its reserve hint even when the size is unavailable."
+support = "implemented"
+years = [26]
+boundary = ["library/view-reverse-hint"]
+
+[injection-locus]
+clause = "expr.const.reflect"
+claim = "An injected definition becomes visible after the enclosing consteval block succeeds. Enclosing class and function scopes must agree."
+support = "partial"
+years = [26]
+positive = ["library/reflect-injection-locus", "library/reflect-injection-nested", "library/reflect-aggregate-utf8"]
+negative = ["diagnostics/reflect-injection-function", "diagnostics/reflect-injection-scope", "diagnostics/reflect-injection-repeat"]
+boundary = ["library/reflect-aggregate-specialization", "library/reflect-aggregate-forward"]
+
+[injection-evaluation]
+clause = "expr.const.core"
+claim = "Reject aggregate injection outside a consteval block and publish no definition when a probe fails."
+support = "implemented"
+years = [26]
+negative = ["diagnostics/reflect-injection-expression"]
+boundary = ["library/reflect-injection-probe"]
+
+[generated-exports]
+clause = "module.reach"
+claim = "An imported template can use a generated class and a reachable unexported helper without making the helper visible to the importer."
+support = "implemented"
+years = [26]
+positive = ["modules/reflect-template"]
+negative = ["modules/reflect-private"]
+boundary = ["modules/reflect-reexport"]
+
+[ordinary-function-try]
+clause = "except.handle"
+claim = "An ordinary function handler can see parameters and return or rethrow after unwinding the protected body."
+support = "implemented"
+positive = ["language/function-try-catch", "language/function-try-member"]
+negative = ["diagnostics/function-try-parameter", "diagnostics/function-try-scope"]
+boundary = ["language/function-try-cleanup", "templates/function-try-template"]
+difference = ["language/function-try-constant"]
+
+[function-specialization]
+clause = "temp.expl.spec"
+claim = "An explicit specialization of a namespace function template replaces the selected primary definition for that argument list while retaining independent declaration specifiers."
+support = "partial"
+positive = ["templates/function-specialization-explicit", "templates/function-specialization-deduce", "templates/function-specialization-return", "templates/function-specialization-namespace"]
+negative = ["diagnostics/function-specialization-no-match", "diagnostics/function-specialization-return", "diagnostics/function-specialization-default", "diagnostics/function-specialization-noexcept", "diagnostics/function-specialization-partial", "diagnostics/function-specialization-late", "diagnostics/function-specialization-body"]
+boundary = ["templates/function-specialization-lazy", "templates/function-specialization-ordinary", "templates/function-specialization-forward", "templates/function-specialization-defaults", "templates/function-specialization-order"]
+
+[constant-typename-parameter]
+clause = "temp.param"
+claim = "A typename-specifier can supply the type of a constant template parameter, including one with a default and one whose substitution can fail."
+support = "implemented"
+positive = ["templates/typename-value-default"]
+boundary = ["templates/typename-value-sfinae"]
+
+[template-result-spelling]
+clause = "temp.over.link"
+claim = "Match leading and trailing result types across equivalent declarations of free and member operator templates."
+support = "partial"
+positive = ["templates/trailing-result-redecl"]
+boundary = ["templates/trailing-operator-definition"]
+
+[partial-pack-order]
+clause = "temp.deduct.type"
+claim = "Order class and variable template specializations by deduction of fixed arguments and trailing expansions in both directions."
+support = "partial"
+positive = ["templates/partial-order-end-pack", "templates/partial-order-fixed-prefix", "templates/partial-order-variable-values"]
+negative = ["templates/partial-order-cross"]
+boundary = ["templates/partial-order-pack-reverse", "templates/partial-order-const-pack", "templates/partial-order-pointers", "templates/partial-order-repeated", "templates/partial-order-explicit"]
+
+[explicit-function-instantiation]
+clause = "temp.explicit"
+claim = "A function instantiation declaration suppresses ordinary implicit instantiation. A definition provides the body even when its only user is in a separate translation unit."
+support = "partial"
+positive = ["templates/explicit-instantiation-forward", "templates/explicit-instantiation-fn", "templates/explicit-instantiation-qualified", "templates/explicit-instantiation-link"]
+boundary = ["templates/explicit-instantiation-call", "templates/explicit-instantiation-spec", "templates/explicit-instantiation-constexpr", "templates/explicit-instantiation-extern-body"]
+negative = ["templates/explicit-instantiation-body", "templates/explicit-instantiation-wrong", "templates/explicit-instantiation-no-def", "templates/explicit-instantiation-inline-reject", "templates/explicit-instantiation-constexpr-reject", "templates/explicit-instantiation-after"]
+
+[explicit-class-instantiation]
+clause = "temp.explicit"
+claim = "Instantiation of a defined class specialization covers its eligible ordinary member function definitions. Unrelated member templates remain dormant."
+support = "partial"
+positive = ["templates/explicit-instantiation-class"]
+negative = ["templates/explicit-instantiation-member", "templates/explicit-instantiation-incomplete"]
+boundary = ["templates/explicit-instantiation-partial", "templates/explicit-instantiation-link"]
+
+[template-address-arguments]
+clause = "temp.arg.nontype"
+claim = "A pointer to an element in a named static array, including its past-the-end address, can be a constant template argument."
+support = "implemented"
+positive = ["templates/value-array-offset"]
+boundary = ["templates/value-one-past"]
+
+[loop-condition-lifetime]
+clause = "stmt.for"
+claim = "The condition variable remains alive during the iteration expression."
+support = "implemented"
+boundary = ["language/condition-lifetime"]
+
+[shared-deleter-invocable]
+clause = "util.smartptr.shared.const"
+claim = "A non-callable deleter excludes the pointer and pointer-with-allocator constructors."
+support = "implemented"
+boundary = ["library/shared-deleter-constraints"]
+
+[shared-construction-rollback]
+clause = "util.smartptr.shared.create"
+claim = "Partial array construction unwinds completed elements in reverse order and releases the allocation."
+support = "implemented"
+boundary = ["library/shared-alloc-rollback"]
+
+[shared-const-array]
+clause = "util.smartptr.shared.create"
+claim = "Create and fill an array of const elements through shared allocation."
+support = "implemented"
+positive = ["library/shared-array-const"]
+
+[optional-bool-conversion]
+clause = "optional.ctor"
+claim = "An engaged optional holding integer zero converts to an engaged optional holding false."
+support = "implemented"
+years = [23, 26]
+boundary = ["library/optional-bool"]
+
+[expected-bool-conversion]
+clause = "expected.object.cons"
+claim = "Convert the contained integer to bool while preserving the error alternative."
+support = "implemented"
+years = [23, 26]
+boundary = ["library/expected-bool"]
+
+[unexpected-heterogeneous-comparison]
+clause = "expected.un.eq"
+claim = "Compare unexpected values of different integer types during constant evaluation."
+support = "implemented"
+years = [23, 26]
+positive = ["library/expected-unexpected"]
+
+[direct-explicit-reference]
+clause = "over.match.ref"
+claim = "Compare explicit conversion to a prvalue in direct reference initialization across editions."
+support = "implemented"
+difference = ["language/direct-explicit-reference", "language/direct-explicit-rvalue"]
+
+[empty-zip]
+clause = "range.zip.overview"
+claim = "The zero-argument adaptor returns an empty view of empty tuples, while the view template requires a nonempty pack."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-zip-zero"]
+negative = ["library/view-zip-empty-pack"]
+boundary = ["library/view-zip-empty-input"]
+
+[zip-availability]
+clause = "ranges.syn"
+claim = "The zip adaptor is present starting in C++23."
+support = "implemented"
+difference = ["library/view-zip-version"]
+
+[zip-views]
+clause = "range.zip.view"
+claim = "Deduce views through views::all, require input views, and find the shortest finite size and end."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-deduction", "library/view-zip-counted", "library/view-zip-const", "library/view-zip-reverse"]
+negative = ["library/view-zip-nonview", "library/view-zip-empty-pack"]
+boundary = ["library/view-zip-bidirectional", "library/view-zip-one-common", "library/view-zip-forward", "library/view-zip-input"]
+
+[zip-arguments]
+clause = "range.zip.overview"
+claim = "Zip input ranges into tuples of corresponding references and stop on exhaustion of any source."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-assign", "library/view-zip-single"]
+negative = ["library/view-zip-nonrange"]
+boundary = ["library/view-zip-unbounded"]
+
+[zip-proxy]
+clause = "range.zip.iterator"
+claim = "Zip iterators support component-wise move and swap, signed distance, and traversal up to the weakest base category."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-concepts", "library/view-zip-distance", "library/view-zip-swap", "library/view-zip-move-noexcept"]
+boundary = ["library/view-zip-assign", "library/view-zip-const", "library/view-zip-input", "library/view-zip-component-index"]
+
+[zip-sentinel]
+clause = "range.zip.sentinel"
+claim = "When the view has a distinct sentinel, equality with any underlying sentinel terminates iteration."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-bidirectional", "library/view-zip-unbounded"]
+boundary = ["library/view-zip-input", "library/view-zip-owning"]
+
+[zip-borrowing]
+clause = "ranges.syn"
+claim = "The zip view borrows when all underlying views do."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-zip-concepts"]
+boundary = ["library/view-zip-owning"]
+
+[empty-cartesian-product]
+clause = "range.cartesian.overview"
+claim = "The empty pack yields a single empty tuple. A nonempty pack with an empty range has no elements."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-cartesian-zero"]
+boundary = ["library/view-cartesian-empty", "library/view-cartesian-single"]
+
+[product-availability]
+clause = "ranges.syn"
+claim = "The Cartesian product adaptor and its feature macro are available starting with C++23."
+support = "implemented"
+difference = ["library/view-cartesian-version"]
+
+[product-factors]
+clause = "range.cartesian.overview"
+claim = "The first factor may be single-pass. Later factors must support repeated forward traversal."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-cartesian-order", "library/view-cartesian-input"]
+negative = ["library/view-cartesian-input-inner", "library/view-cartesian-nonrange"]
+boundary = ["library/view-cartesian-owning"]
+
+[product-view]
+clause = "range.cartesian.view"
+claim = "Deduced view arguments use views::all. The first range determines the end representation. When all sizes are available, the size is their product."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-cartesian-deduction", "library/view-cartesian-order", "library/view-cartesian-counted"]
+negative = ["library/view-cartesian-nonview"]
+boundary = ["library/view-cartesian-const", "library/view-cartesian-unbounded", "library/view-cartesian-empty"]
+
+[product-traversal]
+clause = "range.cartesian.iterator"
+claim = "Visit each tuple of references with the last factor changing fastest and support arithmetic and element-wise customization when the underlying ranges allow it."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-cartesian-order", "library/view-cartesian-offset", "library/view-cartesian-reverse", "library/view-cartesian-swap"]
+boundary = ["library/view-cartesian-forward", "library/view-cartesian-const", "library/view-cartesian-input", "library/view-cartesian-empty", "library/view-cartesian-unbounded"]
+
+[join-with-delimiter]
+clause = "range.join.with.overview"
+claim = "Join inner ranges with a delimiter pattern on transitions between them."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-join-with-delimiter", "library/view-join-with-pattern", "library/view-join-with-strings", "library/view-join-with-gaps", "library/view-join-with-reverse", "library/view-join-with-postfix", "library/view-join-with-concepts", "library/view-join-with-const", "library/view-join-with-swap", "library/view-join-with-mixed", "library/view-join-with-guide", "library/view-join-with-own", "library/view-join-with-forward", "library/view-join-with-sentinel", "library/view-join-with-input", "library/view-join-with-inner-input", "library/view-join-with-prvalue", "library/view-join-with-lazy", "library/view-join-with-nested", "library/view-join-with-reference", "library/view-join-with-rvalue", "library/view-join-with-constexpr", "library/view-join-with-default", "library/view-join-with-simple"]
+negative = ["diagnostics/view-join-with-flat"]
+boundary = ["library/view-join-with-empty", "library/view-join-with-all-empty", "library/view-join-with-empty-pattern", "library/view-join-with-one", "library/view-join-with-empty-all", "library/view-join-with-flat", "library/view-join-with-constraint", "library/view-join-with-incompatible"]
+
+[join-with-availability]
+clause = "ranges.syn"
+claim = "Expose views::join_with and its feature-test macro starting in C++23."
+support = "implemented"
+boundary = ["library/view-join-with-macro"]
+difference = ["library/view-join-with-version"]
+
+[join-inner-ranges]
+clause = "range.join.overview"
+claim = "Flatten one layer of inner input ranges while preserving references and skipping empty rows."
+support = "partial"
+positive = ["library/view-join-rows", "library/view-join-strings", "library/view-join-empty-rows", "library/view-join-mutable", "library/view-join-postfix", "library/view-join-concepts", "library/view-join-guide", "library/view-join-forward", "library/view-join-sentinel", "library/view-join-view-prvalue", "library/view-join-compose", "library/view-join-constexpr", "library/view-join-default"]
+negative = ["diagnostics/view-join-flat"]
+boundary = ["library/view-join-empty", "library/view-join-empty-all", "library/view-join-constraint", "library/view-join-version", "library/view-join-arrow-type"]
+difference = ["library/view-join-prvalue"]
+
+[join-single-pass]
+clause = "range.join.overview"
+claim = "Preserve single-pass semantics of the outer or inner source and retain temporary subranges and owning views."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-join-input", "library/view-join-inner-input", "library/view-join-prvalue", "library/view-join-own", "library/view-join-twice", "library/view-join-arrow", "library/view-join-convert"]
+boundary = ["library/view-join-view-prvalue"]
+
+[arity-before-constraints]
+clause = "over.match.viable"
+claim = "Discard function template candidates with too few or too many call arguments before testing constraints, accounting for defaults and trailing packs."
+support = "partial"
+positive = ["templates/arity-before-constraints-ctor", "templates/arity-before-constraints-recursive", "templates/arity-before-constraints-required", "templates/arity-before-constraints-explicit", "templates/arity-before-constraints-empty", "templates/arity-before-constraints-pack", "templates/arity-before-constraints-extra"]
+negative = ["diagnostics/arity-before-constraints-negative", "diagnostics/arity-before-constraints-constraint"]
+boundary = ["templates/arity-before-constraints-default", "templates/arity-before-constraints-default-pack", "templates/arity-before-constraints-ellipsis", "templates/arity-before-constraints-address", "templates/arity-before-constraints-void"]
+
+[slide-windows]
+clause = "range.slide.overview"
+claim = "Expose all contiguous width-two subranges of a forward range."
+support = "unimplemented"
+years = [23, 26]
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::slide(a, 2);\n", code = "E.lookup.name", line = 3 }
+
+[chunk-fixed-size]
+clause = "range.chunk.overview"
+claim = "Partition an input range into groups with a possibly shorter final group."
+support = "unimplemented"
+years = [23, 26]
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::chunk(a, 2);\n", code = "E.lookup.name", line = 3 }
+
+[stride-elements]
+clause = "range.stride.overview"
+claim = "Visit every second element of a range, starting with its first element."
+support = "unimplemented"
+years = [23, 26]
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::stride(a, 2);\n", code = "E.lookup.name", line = 3 }
+
+[take-while-prefix]
+clause = "range.take.while.overview"
+claim = "Stop traversal at the first element that fails a unary predicate."
+support = "unimplemented"
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::take_while(a, [](int x) { return x < 3; });\n", code = "E.lookup.name", line = 3 }
+
+[drop-while-prefix]
+clause = "range.drop.while.overview"
+claim = "Skip the longest initial prefix satisfying a predicate."
+support = "unimplemented"
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::drop_while(a, [](int x) { return x < 3; });\n", code = "E.lookup.name", line = 3 }
+
+[split-delimiter]
+clause = "range.split.overview"
+claim = "Split a sequence of integers at a single-element delimiter."
+support = "unimplemented"
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::split(a, 2);\n", code = "E.lookup.name", line = 3 }
+
+[split-lazy-delimiter]
+clause = "range.lazy.split.overview"
+claim = "Expose the lazy split adaptor for a single-element delimiter."
+support = "unimplemented"
+years = [23, 26]
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::lazy_split(a, 2);\n", code = "E.lookup.name", line = 3 }
+
+[enumerate-indices]
+clause = "range.enumerate.overview"
+claim = "Pair the zero-based position of each element with its reference."
+support = "unimplemented"
+years = [23, 26]
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::enumerate(a);\n", code = "E.lookup.name", line = 3 }
+
+[project-elements]
+clause = "range.elements.overview"
+claim = "Project a range of pairs onto references to its first members."
+support = "unimplemented"
+probe = { source = "#include <ranges>\n#include <utility>\nstd::pair<int, int> a[]{{1, 2}, {3, 4}};\nauto v = std::views::elements<0>(a);\n", code = "E.lookup.name", line = 4 }
+
+[concat-ranges]
+clause = "range.concat.overview"
+claim = "Concatenate two compatible ranges in order."
+support = "unimplemented"
+years = [26]
+probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::concat(a, a);\n", code = "E.lookup.name", line = 3 }
+
+[chunk-by-adjacency]
+clause = "range.chunk.by.overview"
+claim = "Group consecutive elements by a binary predicate on neighboring values."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-chunk-by-neighbors", "library/view-chunk-by-reverse", "library/view-chunk-by-concepts", "library/view-chunk-by-forward", "library/view-chunk-by-sentinel", "library/view-chunk-by-cache", "library/view-chunk-by-mutable", "library/view-chunk-by-closure", "library/view-chunk-by-own", "library/view-chunk-by-groups", "library/view-chunk-by-member", "library/view-chunk-by-constexpr"]
+negative = ["diagnostics/view-chunk-by-predicate", "vm/view-chunk-by-end", "vm/view-chunk-by-begin", "vm/view-chunk-by-increment"]
+boundary = ["library/view-chunk-by-empty", "library/view-chunk-by-one", "library/view-chunk-by-all", "library/view-chunk-by-none", "library/view-chunk-by-constraint", "library/view-chunk-by-input"]
+
+[chunk-by-availability]
+clause = "ranges.syn"
+claim = "Expose views::chunk_by and its feature-test macro starting in C++23."
+support = "implemented"
+boundary = ["library/view-chunk-by-macro"]
+difference = ["library/view-chunk-by-version"]
+
+[odr-identical-tokens]
+clause = "basic.def.odr"
+claim = "Corresponding names in multiple inline function or class definitions denote the same entity, with a value exception for non-odr-used internal constants."
+support = "partial"
+positive = ["language/odr-equal-lookup", "language/odr-equal-constant"]
+negative = ["diagnostics/odr-local-function", "diagnostics/odr-overload", "diagnostics/odr-using", "diagnostics/odr-nonconst", "diagnostics/odr-different-field", "diagnostics/odr-different-return", "diagnostics/odr-constant-value"]
+boundary = ["diagnostics/odr-constant-address", "diagnostics/odr-constant-reference", "language/odr-shared-local"]
+
+[odr-token-sequences]
+clause = "basic.def.odr"
+claim = "Definitions of a non-local class or inline function shared across translation units must have the same preprocessing result and token boundaries."
+support = "partial"
+positive = ["language/odr-equal-tokens"]
+negative = ["diagnostics/odr-different-macro", "diagnostics/odr-different-class", "diagnostics/odr-different-body"]
+boundary = ["language/odr-internal"]
+
+[odr-module-attachment]
+clause = "basic.def.odr"
+claim = "Attachment to a named module excludes the usual allowance for identical inline definitions in separate translation units."
+support = "partial"
+negative = ["diagnostics/odr-named-module"]
+
+[odr-inline-variable]
+clause = "basic.def.odr"
+claim = "Compare the specifiers and initializer of each externally linked inline object independently of neighboring declarators."
+support = "partial"
+positive = ["language/odr-inline-separated"]
+negative = ["diagnostics/odr-inline-initializer", "diagnostics/odr-inline-declarator", "diagnostics/odr-inline-type"]
+boundary = ["language/odr-inline-extern", "language/odr-static-inline"]
+
+[odr-inline-binding]
+clause = "basic.def.odr"
+claim = "A call, address or reference in an inline initializer must designate the same entity. Internal constant objects may be read by value under the constant exception."
+support = "partial"
+positive = ["language/odr-inline-equal"]
+negative = ["diagnostics/odr-inline-call", "diagnostics/odr-inline-pointer", "diagnostics/odr-inline-read"]
+boundary = ["diagnostics/odr-inline-ref"]
+
+[odr-enumerator]
+clause = "basic.def.odr"
+claim = "Compare named enumeration definitions, including their underlying types and enumerator values."
+support = "partial"
+positive = ["language/odr-enum-opaque"]
+negative = ["diagnostics/odr-enum-tokens", "diagnostics/odr-enum-type", "diagnostics/odr-enum-value"]
+boundary = ["language/odr-enum-internal", "language/odr-enum-offset"]
+
+[odr-member]
+clause = "basic.def.odr"
+claim = "Bindings in method signatures, data member initializers and in-class function bodies must agree. Compare out-of-class inline definitions separately."
+support = "partial"
+positive = ["language/odr-member-shared"]
+negative = ["diagnostics/odr-member-call", "diagnostics/odr-member-initializer", "diagnostics/odr-member-signature"]
+boundary = ["diagnostics/odr-member-external"]
+
+[odr-template-primary]
+clause = "basic.def.odr"
+claim = "Compare corresponding template definitions independently of whether any specialization is required."
+support = "partial"
+positive = ["language/odr-template-unused"]
+negative = ["diagnostics/odr-template-class", "diagnostics/odr-template-function", "diagnostics/odr-template-variable", "diagnostics/odr-template-concept"]
+boundary = ["diagnostics/odr-template-forward", "diagnostics/odr-template-abbreviated"]
+
+[odr-template-key]
+clause = "basic.def.odr"
+claim = "Separate function template overloads and class template partial specializations by their declaration patterns."
+support = "partial"
+positive = ["language/odr-template-overloads", "language/odr-template-disjoint"]
+negative = ["diagnostics/odr-template-partial"]
+boundary = ["language/odr-template-static"]
+
+[odr-template-instantiation]
+clause = "basic.def.odr"
+claim = "Dependent calls in corresponding function template specializations must resolve to the same entity at instantiation."
+support = "partial"
+positive = ["language/odr-template-distinct"]
+negative = ["diagnostics/odr-template-dependent-call", "diagnostics/odr-template-adl"]
+boundary = ["language/odr-template-unused"]
+
+[odr-implicit-constructor]
+clause = "basic.def.odr"
+claim = "Implicit definitions of corresponding default constructors select the same constructors for their bases and members in every translation unit."
+support = "partial"
+positive = ["language/odr-ctor-same"]
+negative = ["diagnostics/odr-ctor-member-default", "diagnostics/odr-ctor-base", "diagnostics/odr-ctor-member", "diagnostics/odr-ctor-array", "diagnostics/odr-ctor-virtual", "diagnostics/odr-ctor-second", "diagnostics/odr-ctor-nested", "diagnostics/odr-ctor-value", "diagnostics/odr-ctor-local", "diagnostics/odr-ctor-local-array", "diagnostics/odr-ctor-specialization", "diagnostics/odr-ctor-template-default"]
+boundary = ["language/odr-ctor-distinct", "language/odr-ctor-aggregate", "language/odr-ctor-unused"]
+
+[odr-used-default-arguments]
+clause = "basic.def.odr"
+claim = "A default argument used by a corresponding call is part of the definition. Its tokens must agree even if different expressions yield the same value."
+support = "partial"
+positive = ["language/odr-default-same", "language/odr-default-expanded", "language/odr-default-spacing"]
+negative = ["diagnostics/odr-default-number", "diagnostics/odr-default-equivalent", "diagnostics/odr-default-parentheses", "diagnostics/odr-default-second", "diagnostics/odr-default-third", "diagnostics/odr-default-redecl", "diagnostics/odr-default-macro", "diagnostics/odr-default-inline-variable", "diagnostics/odr-default-member", "diagnostics/odr-default-member-initializer", "diagnostics/odr-default-template", "diagnostics/odr-default-dependent", "diagnostics/odr-default-nested", "diagnostics/odr-default-specialization", "diagnostics/odr-default-binding"]
+boundary = ["language/odr-default-supplied", "language/odr-default-unrelated"]
+
+[odr-implicit-transfers]
+clause = "basic.def.odr"
+claim = "Implicit definitions of corresponding copy and move constructors select the same constructors for their bases and members in every translation unit."
+support = "partial"
+positive = ["language/odr-copy-same", "language/odr-move-same"]
+negative = ["diagnostics/odr-assign-defaulted-copy", "diagnostics/odr-copy-member", "diagnostics/odr-copy-base", "diagnostics/odr-copy-array", "diagnostics/odr-copy-nested", "diagnostics/odr-copy-second", "diagnostics/odr-copy-global", "diagnostics/odr-copy-result", "diagnostics/odr-copy-parameter", "diagnostics/odr-copy-direct", "diagnostics/odr-copy-template", "diagnostics/odr-move-member", "diagnostics/odr-move-base", "diagnostics/odr-move-array", "diagnostics/odr-move-nested", "diagnostics/odr-move-second", "diagnostics/odr-move-global", "diagnostics/odr-move-result", "diagnostics/odr-move-parameter", "diagnostics/odr-move-direct", "diagnostics/odr-move-template"]
+boundary = ["language/odr-copy-move-independent", "language/odr-copy-repeat", "language/odr-copy-discarded", "language/odr-copy-unnamed"]
+
+[copy-subobject-parameter]
+clause = "class.copy.ctor"
+claim = "Infer the implicit copy parameter from bases and array elements. Qualify subobjects of a const parameter individually, including mutable members."
+support = "partial"
+positive = ["language/copy-cv-subobjects", "language/copy-cv-base", "language/copy-cv-array"]
+negative = ["diagnostics/copy-cv-nonconst"]
+boundary = ["language/copy-cv-all-members", "language/copy-cv-deleted-const", "language/copy-cv-exception", "language/copy-cv-xvalue"]
+
+[assign-subobject-parameter]
+clause = "class.copy.assign"
+claim = "Infer the source reference of an implicit copy assignment and select member assignments with the resulting cv-qualification."
+support = "partial"
+positive = ["language/assign-cv-subobjects", "language/assign-cv-array"]
+negative = ["diagnostics/assign-cv-nonconst"]
+boundary = ["language/assign-cv-direct", "language/assign-cv-exception"]
+
+[copy-defaulted-move-fallback]
+clause = "class.copy.ctor"
+claim = "Ignore a defaulted move constructor defined as deleted when selecting a constructor. Retain an explicitly deleted candidate."
+support = "partial"
+positive = ["language/defaulted-move-fallback", "language/defaulted-move-base"]
+negative = ["diagnostics/defaulted-move-explicit-delete"]
+boundary = ["language/defaulted-move-nothrow"]
+
+[assign-defaulted-move-fallback]
+clause = "class.copy.assign"
+claim = "Ignore a defaulted move assignment defined as deleted in operator syntax and explicit member calls."
+support = "partial"
+positive = ["language/defaulted-move-assign"]
+boundary = ["language/defaulted-move-operator"]
+
+[reflect-transfer-declarations]
+clause = "meta.reflection.member.queries"
+claim = "Expose the copy parameter type and the deletion state of implicit moves independently of the operation selected by a call."
+support = "partial"
+years = [26]
+positive = ["library/copy-cv-reflection", "library/assign-value-reflection"]
+boundary = ["library/defaulted-move-deleted-reflection"]
+
+[odr-dependent-default-template]
+clause = "basic.def.odr"
+claim = "Compare the bindings of dependent default template arguments used by corresponding named calls in instantiated definitions."
+support = "partial"
+positive = ["language/odr-template-default-dependent-same"]
+negative = ["diagnostics/odr-template-default-dependent", "diagnostics/odr-template-default-target", "diagnostics/odr-template-default-instantiated"]
+boundary = ["language/odr-template-default-unchosen", "language/odr-template-default-late"]
+
+[odr-template-default-syntax]
+clause = "basic.def.odr"
+claim = "Treat tokens of actually used default template arguments as part of the caller, including a later call to a cached specialization."
+support = "partial"
+positive = ["language/odr-template-default-same", "language/odr-template-default-explicit", "language/odr-template-default-deduced"]
+negative = ["diagnostics/odr-template-default-type", "diagnostics/odr-template-default-value", "diagnostics/odr-template-default-cached", "diagnostics/odr-template-default-adl", "diagnostics/odr-template-default-second", "diagnostics/odr-template-default-inline-object"]
+boundary = ["language/odr-template-default-unchosen"]
+
+[odr-template-default-binding]
+clause = "basic.def.odr"
+claim = "A default template argument referring to a type alias must designate the same type in corresponding calls."
+support = "partial"
+positive = ["language/odr-template-default-late"]
+negative = ["diagnostics/odr-template-default-alias"]
+boundary = ["language/odr-template-default-explicit", "language/odr-template-default-deduced"]
+
+[nested-pack-order]
+clause = "temp.deduct.type"
+claim = "Order nested function signatures and template-ids with empty and non-empty trailing packs. Repeated occurrences of a pack share an element sequence."
+support = "partial"
+positive = ["templates/partial-nested-wrapped", "templates/partial-nested-wrapped-binary", "templates/partial-nested-pointer", "templates/partial-nested-pointer-binary", "templates/partial-nested-list", "templates/partial-nested-list-binary", "templates/partial-nested-fixed", "templates/partial-nested-head", "templates/partial-nested-same-list", "templates/partial-nested-same-fn", "templates/partial-nested-class", "templates/partial-nested-same-wrap"]
+boundary = ["templates/partial-nested-wrapped-nullary", "templates/partial-nested-empty"]
+
+[function-template-linkage]
+clause = "temp.over.link"
+claim = "Corresponding function templates use a common specialization symbol across translation units. Overloaded templates with different constraints retain separate identities."
+support = "partial"
+positive = ["templates/identity-instantiation"]
+boundary = ["templates/identity-overload"]
+
+[template-angle-comparison]
+clause = "temp.names"
+claim = "A less-than comparison following sizeof or a literal does not nest the enclosing template argument list."
+support = "implemented"
+positive = ["templates/angle-sizeof"]
+boundary = ["templates/angle-boundary", "templates/angle-operator-call"]
+
+[c-library-header-bindings]
+clause = "headers"
+claim = "Selected allocation, numeric conversion and locale functions from C++ wrappers are also declared globally in this implementation."
+support = "implemented"
+positive = ["library/c-allocation-bindings"]
+boundary = ["library/c-locale-bindings"]
+
+[local-class-member-type]
+clause = "basic.lookup.qual"
+claim = "A local class and its nested classes retain qualified member type aliases subject to block scope and access control."
+support = "implemented"
+positive = ["language/local-class-alias"]
+negative = ["diagnostics/local-class-alias-private", "diagnostics/local-class-alias-block"]
+boundary = ["language/local-class-alias-hidden", "language/local-class-alias-lambda"]
+
+[local-class-member-using]
+clause = "namespace.udecl"
+claim = "A using-declaration in a local derived class exposes the inherited field with the access of the using-declaration."
+support = "implemented"
+positive = ["language/local-class-using-member"]
+boundary = ["language/access-using-field"]
+
+[lambda-parameter-dependence]
+clause = "expr.prim.lambda.closure"
+claim = "An explicit lambda template parameter remains dependent when checking other, fixed function parameters for convertibility."
+support = "implemented"
+positive = ["language/generic-lambda-explicit-head"]
+boundary = ["language/generic-lambda-pointer"]
+
+[alias-imported-name]
+clause = "temp.alias"
+claim = "Deduction through a namespace alias template retains the defining scope of the unqualified template-id in its type-id."
+support = "implemented"
+positive = ["templates/alias-import-template"]
+boundary = ["templates/alias-import-shadow"]
+
+[pack-following-parameter]
+clause = "temp.variadic"
+claim = "Expand a deduced pack in a following parameter's non-type declaration or default type or value, including immediate substitution failure."
+support = "implemented"
+positive = ["templates/pack-following-type", "templates/pack-following-default", "templates/pack-following-value"]
+boundary = ["templates/pack-following-sfinae", "templates/pack-following-constructor"]
+
+[ordinary-member-specialization]
+clause = "temp.expl.spec"
+claim = "Match ordinary member function specializations against a class instance and retain their access, static or virtual dispatch, and inherited defaults."
+support = "partial"
+positive = ["templates/member-specialization-virtual", "templates/member-specialization-replace", "templates/member-specialization-static", "templates/member-specialization-forward"]
+negative = ["diagnostics/member-specialization-late", "diagnostics/member-specialization-qualifier", "diagnostics/member-specialization-complete-class", "diagnostics/member-specialization-late-virtual", "diagnostics/member-specialization-late-declared"]
+boundary = ["templates/member-specialization-later-primary", "templates/member-specialization-constexpr", "templates/member-specialization-nested-virtual", "templates/member-specialization-nested"]
+
+[ordinary-member-instantiation]
+clause = "temp.explicit"
+claim = "An extern template declaration for a single non-template method permits a matching explicit instantiation definition."
+support = "implemented"
+positive = ["templates/member-specialization-instantiate"]
+
+[macro-rescan-arguments]
+clause = "cpp.rescan"
+claim = "Argument prescan and replacement rescanning preserve disabled macro names across indirect expansion, token pasting, and invocations spanning replacement lists."
+support = "partial"
+positive = ["preprocessor/rescan-recursive-argument", "preprocessor/rescan-through-parameter"]
+boundary = ["preprocessor/rescan-nested-cycle", "preprocessor/rescan-crossing-tail", "preprocessor/rescan-after-paste", "preprocessor/rescan-paste-same-invocation"]
+
+[member-class-completeness]
+clause = "temp.inst"
+claim = "Implicit instantiation declares a member class and defers its base clause and body until a use requires completeness."
+support = "partial"
+positive = ["templates/member-class-crtp", "templates/member-class-unused", "templates/member-class-late-use", "templates/member-class-field"]
+negative = ["diagnostics/member-class-complete"]
+boundary = ["templates/member-class-depth", "templates/member-class-external", "templates/member-class-separate", "templates/member-class-pointer", "templates/member-class-qualified", "templates/member-class-align"]
+
+[friend-only-name]
+clause = "class.friend"
+claim = "A friend-only class acquires its namespace identity before ordinary lookup can find it, including when befriended in a class template."
+support = "implemented"
+positive = ["language/friend-class-later", "templates/friend-class-identity"]
+negative = ["diagnostics/friend-class-hidden", "diagnostics/friend-class-template-hidden"]
+
+[local-template-types]
+clause = "basic.link"
+claim = "Specializations with a type or template from an unnamed namespace have separate functions and objects in distinct translation units."
+support = "partial"
+positive = ["templates/identity-local-class", "templates/identity-local-static"]
+boundary = ["templates/identity-local-pointer", "templates/identity-local-template", "templates/identity-local-out-of-class"]
+
+[local-template-values]
+clause = "basic.link"
+claim = "A specialization with the address of an internal function or object as a constant argument uses translation-unit-local storage and code."
+support = "partial"
+positive = ["templates/identity-local-object", "templates/identity-local-function"]
+boundary = ["templates/identity-local-structural"]
+
+[injected-base-through-namespace]
+clause = "temp.local"
+claim = "A qualified injected base name still denotes the class specialization in the presence of using-directives and inline namespaces."
+support = "implemented"
+positive = ["templates/injected-base-directive", "templates/injected-base-nested"]
+boundary = ["templates/injected-base-inline"]
+
+[inherited-alias-template]
+clause = "namespace.udecl"
+claim = "Inherit the constructors of a direct base via the terminal name of its alias template-id, keeping the base's canonical identity for duplicate checks."
+support = "partial"
+positive = ["templates/inherited-alias-template", "language/inherited-ctor-concrete-alias"]
+negative = ["diagnostics/inherited-alias-duplicate"]
+boundary = ["templates/inherited-alias-template-nested", "language/inherited-ctor-alias"]
+
+[using-access-path]
+clause = "namespace.udecl"
+claim = "Access and object adjustment follow the using-declaration that introduced a base member, including a further derived class or a second introduction."
+support = "partial"
+positive = ["language/using-transitive-function", "language/using-transitive-public-field", "language/using-transitive-field", "language/using-transitive-static"]
+negative = ["diagnostics/using-transitive-private", "diagnostics/using-transitive-private-field", "diagnostics/using-transitive-inaccessible"]
+boundary = ["language/using-transitive-qualified", "language/using-transitive-chain"]
+
+[using-explicit-qualifier]
+clause = "class.access.base"
+claim = "Explicit qualification with the original base keeps its own access and conversion path even after a member using-declaration."
+support = "implemented"
+positive = ["language/using-transitive-direct"]
+negative = ["diagnostics/using-transitive-explicit-base", "diagnostics/using-transitive-explicit-protected", "diagnostics/using-transitive-protected-field"]
+
+[template-parenthesized-declarators]
+clause = "dcl.meaning"
+claim = "A pointer or reference operator inside a parenthesized declarator preserves the template name and any function parameters before the outer suffix."
+support = "partial"
+positive = ["templates/parenthesized-result-array-ref", "templates/parenthesized-result-function-pointer", "templates/parenthesized-result-function-ref", "templates/parenthesized-result-variable-ref", "templates/parenthesized-result-variable-pointer"]
+boundary = ["templates/parenthesized-result-array-overload", "templates/parenthesized-result-specialization", "templates/parenthesized-result-redeclared", "templates/parenthesized-result-bound"]
+
+[destructor-definition]
+clause = "class.dtor"
+claim = "Implicit calls to base and member destructors belong to the definition of a user-provided destructor, including access checks and instantiation of non-variant subobject destructors."
+support = "partial"
+positive = ["language/destructor-definition-complete", "language/destructor-definition-friend", "language/destructor-definition-protected"]
+negative = ["diagnostics/destructor-definition-deleted", "diagnostics/destructor-definition-private", "diagnostics/destructor-definition-aggregate"]
+boundary = ["language/destructor-definition-union", "language/destructor-definition-virtual", "language/destructor-definition-opaque"]
+difference = ["diagnostics/destructor-definition-incomplete"]
+
+[destructor-nontrivial-union]
+clause = "class.dtor"
+claim = "For a named union with scalar variants the C++26 deletion test for a defaulted destructor considers the constructor selected by default-initialization."
+support = "implemented"
+positive = ["language/destructor-definition-explicit-union"]
+difference = ["diagnostics/dtor-union-default", "diagnostics/destructor-definition-nontrivial-union"]
+
+[instantiate-promise]
+clause = "dcl.fct.def.coroutine"
+claim = "A promise type obtained through coroutine_traits must be complete when used to form a coroutine frame."
+support = "implemented"
+positive = ["language/member-class-promise"]
+negative = ["diagnostics/member-class-promise-missing"]
+
+[instantiate-awaiter]
+clause = "expr.await"
+claim = "When a reference names a pending class its definition supplies the member operator co_await and the awaiter protocol."
+support = "partial"
+positive = ["language/member-class-coawait", "language/member-class-awaiter"]
+
+[instantiate-throw]
+clause = "except.throw"
+claim = "Throwing a deferred class object or a pointer to one requires enough instantiation for a complete exception type."
+support = "partial"
+positive = ["language/member-class-throw-pointer", "language/member-class-throw-copy"]
+negative = ["diagnostics/member-class-throw-incomplete"]
+boundary = ["language/member-class-throw-indirect"]
+
+[instantiate-handler]
+clause = "except.handle"
+claim = "A pointer alias as a catch parameter requires completion of its direct pointee when that pointee is a class."
+support = "implemented"
+positive = ["language/member-class-catch-pointer"]
+negative = ["diagnostics/member-class-catch-incomplete"]
+boundary = ["language/member-class-throw-indirect"]
+
+[adjacent-reference]
+clause = "range.adjacent.overview"
+claim = "A width-N window of a forward range provides a tuple of references to the next N elements. Zero width gives an empty view."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-pairwise", "library/view-adjacent-overlap"]
+negative = ["library/view-adjacent-single-pass"]
+boundary = ["library/view-adjacent-width", "library/view-adjacent-pipeline"]
+
+[adjacent-size]
+clause = "range.adjacent.view"
+claim = "Size counts full windows only and the adjacent_view type requires positive width."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-pairwise", "library/view-adjacent-counted"]
+negative = ["library/view-adjacent-zero-view"]
+boundary = ["library/view-adjacent-width", "library/view-adjacent-forward", "library/view-adjacent-list"]
+
+[adjacent-end]
+clause = "range.adjacent.iterator"
+claim = "Every position in a window advances together. The last position determines equality and difference, even for a short range."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-pairwise", "library/view-adjacent-reverse", "library/view-adjacent-forward", "library/view-adjacent-overlap"]
+boundary = ["library/view-adjacent-owning", "library/view-adjacent-list", "library/view-adjacent-unbounded", "library/view-adjacent-conversion"]
+
+[adjacent-sentinel]
+clause = "range.adjacent.sentinel"
+claim = "A noncommon end compares with the last underlying iterator in each window."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-counted"]
+boundary = ["library/view-adjacent-unbounded"]
+
+[zip-transform-call]
+clause = "range.zip.transform.overview"
+claim = "Invoke a function on corresponding elements. With no ranges the result is an empty view of decayed invocation results."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-transform-array", "library/view-zip-transform-invoke"]
+negative = ["library/view-zip-transform-void-nullary"]
+boundary = ["library/view-zip-transform-empty", "library/view-zip-transform-move-only", "library/view-zip-transform-constraints"]
+
+[zip-transform-view]
+clause = "range.zip.transform.view"
+claim = "View formation checks the invocation result. Const iteration requires invocation through the const callable."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-transform-array", "library/view-zip-transform-deduction"]
+negative = ["library/view-zip-transform-void-element"]
+boundary = ["library/view-zip-transform-mutable", "library/view-zip-transform-move-only", "library/view-zip-transform-default"]
+
+[zip-transform-result]
+clause = "range.zip.transform.iterator"
+claim = "A projection can preserve a reference and its legacy iterator category or produce a value with the legacy input category."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-transform-array", "library/view-zip-transform-reference"]
+boundary = ["library/view-zip-transform-invoke", "library/view-zip-transform-deduction", "library/view-zip-component-index"]
+
+[zip-transform-stop]
+clause = "range.zip.transform.sentinel"
+claim = "A transformed zip with a sentinel terminates at the first exhausted input."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-zip-transform-sentinel"]
+
+[adjacent-transform-call]
+clause = "range.adjacent.transform.overview"
+claim = "Positive widths require a projection of exactly that window. Zero width uses the same rule as a nullary zip transform."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-transform-pairwise", "library/view-adjacent-transform-reference"]
+negative = ["library/view-adjacent-transform-arity", "library/view-adjacent-transform-void-nullary"]
+boundary = ["library/view-zip-transform-empty"]
+
+[adjacent-transform-base]
+clause = "range.adjacent.transform.view"
+claim = "The adaptor exposes its wrapped view and reports the inner window count."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-transform-base", "library/view-adjacent-transform-pairwise"]
+negative = ["library/view-adjacent-transform-arity"]
+boundary = ["library/view-adjacent-transform-short", "library/view-zip-transform-default"]
+
+[adjacent-transform-reference]
+clause = "range.adjacent.transform.iterator"
+claim = "The result of an indexed projection can refer to an element shared between adjacent windows."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-transform-reference", "library/view-adjacent-transform-base"]
+boundary = ["library/view-adjacent-transform-counted"]
+
+[adjacent-transform-sentinel]
+clause = "range.adjacent.transform.sentinel"
+claim = "Preserve the inner sentinel and signed distance to the end of a transformed counted range."
+support = "partial"
+years = [23, 26]
+positive = ["library/view-adjacent-transform-counted"]
+
+[version-zip-cartesian]
+clause = "version.syn"
+claim = "Both <version> and <ranges> advertise the adopted zip family and Cartesian product facility."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-zip-family-feature"]
+
+[launder-object-address]
+clause = "ptr.launder"
+claim = "Obtaining a pointer requires live storage, alignment and a suitably typed object at the supplied address."
+support = "partial"
+positive = ["library/launder-local", "library/launder-storage", "library/launder-different-type", "library/launder-const-replacement"]
+negative = ["vm/launder-null", "vm/launder-past-end", "vm/launder-dangling", "vm/launder-destroyed", "vm/launder-misaligned", "vm/launder-wrong-type"]
+boundary = ["library/launder-member-type", "library/launder-first-member"]
+
+[launder-constant]
+clause = "ptr.launder"
+claim = "An eligible address can be used in constant evaluation. Record the implementation policy for a violated library precondition separately."
+support = "partial"
+positive = ["library/launder-constexpr"]
+boundary = ["library/launder-null-constexpr"]
+
+[launder-union]
+clause = "ptr.launder"
+claim = "An active same-address union member of the requested type may be designated through a pointer to another member."
+support = "partial"
+positive = ["library/launder-union-alias", "library/launder-union-write"]
+negative = ["vm/launder-union-type"]
+boundary = ["library/launder-union-enclosing"]
+
+[launder-reachability]
+clause = "ptr.launder"
+claim = "Recovering an object pointer cannot make another array row reachable."
+support = "partial"
+positive = ["library/launder-row", "library/launder-array"]
+negative = ["vm/launder-row-expansion", "vm/launder-row-expansion-inner"]
+boundary = ["library/launder-one-row"]
+
+[launder-array-lifetime]
+clause = "ptr.launder"
+claim = "An inactive element of a live array becomes eligible for laundering in C++26."
+support = "partial"
+difference = ["library/launder-array-restart", "library/launder-allocator", "library/launder-new-array"]
+
+[launder-no-activation]
+clause = "ptr.launder"
+claim = "Laundering does not begin the lifetime of an inactive array element."
+support = "partial"
+years = [26]
+positive = ["library/launder-array-restart", "library/launder-allocator"]
+negative = ["vm/launder-array-no-read", "vm/launder-allocator-no-read"]
+
+[complete-object-replacement]
+clause = "basic.life"
+claim = "Retained pointers to complete objects follow same-type transparent replacement but cannot access a replacement of a complete const object or an unrelated type."
+support = "partial"
+positive = ["library/launder-transparent", "library/launder-const-replacement"]
+negative = ["vm/launder-stale-const", "vm/launder-stale-member", "vm/launder-stale-copy", "vm/launder-stale-different"]
+boundary = ["library/launder-mutable-to-const", "library/launder-first-member"]
+
+[array-row-bounds]
+clause = "conv.array"
+claim = "An array-to-pointer conversion of a row yields a pointer to its own elements."
+support = "partial"
+positive = ["language/array-row-reference", "language/array-row-iterator"]
+negative = ["vm/array-row-tail", "vm/array-row-before", "vm/array-row-reference-before", "vm/array-row-constant-pointer"]
+boundary = ["language/array-row-one-past", "language/array-row-constant"]
+
+[array-row-subtraction]
+clause = "expr.add"
+claim = "Subtracting element pointers across distinct rows is undefined. Pointers to the rows belong to one enclosing array."
+support = "partial"
+positive = ["language/array-row-iterator", "language/array-row-constant"]
+negative = ["vm/array-row-difference"]
+boundary = ["language/array-row-one-past"]
+
+[launder-local-storage]
+clause = "ptr.launder"
+claim = "The identity of a named automatic object constrains what a pointer at the start of its storage may designate."
+support = "partial"
+positive = ["library/launder-local-reuse", "library/launder-local-member"]
+negative = ["vm/launder-local-unrelated", "vm/launder-local-scalar", "vm/launder-local-stale"]
+boundary = ["library/launder-enclosed-storage"]
+
+[start-lifetime-pointer-identity]
+clause = "obj.lifetime"
+claim = "Explicit creation can change the type at an address without changing the stored representation. A pointer to the prior type may no longer be valid."
+support = "partial"
+years = [23, 26]
+positive = ["library/launder-lifetime-as", "library/launder-lifetime-as-heap"]
+negative = ["vm/launder-lifetime-as-stale"]
+boundary = ["library/launder-lifetime-as-same"]
+
+[default-argument-formation]
+clause = "temp.arg"
+claim = "Form each omitted type argument in declaration scope with the preceding arguments bound, including arguments discarded by an alias."
+support = "partial"
+positive = ["templates/default-type-chain", "templates/default-type-scoped", "templates/default-type-redecl"]
+negative = ["diagnostics/default-type-redecl", "diagnostics/default-type-reference"]
+boundary = ["templates/default-type-discard", "templates/default-type-override", "templates/default-type-match"]
+
+[template-default-tail]
+clause = "temp.param"
+claim = "A primary class, alias or variable template needs defaults on all parameters following a default, except the final pack. Combine defaults from prior class declarations first."
+support = "partial"
+positive = ["templates/default-type-merged"]
+negative = ["diagnostics/default-type-missing", "diagnostics/default-type-gap", "diagnostics/default-type-alias", "diagnostics/default-type-variable", "diagnostics/default-type-empty"]
+boundary = ["templates/default-type-pack", "diagnostics/default-type-partial"]
+
+[reflection-omitted-arguments]
+clause = "meta.reflection.substitute"
+claim = "Reflection supplies defaults when forming a class specialization and probes invalid defaults only for omitted arguments."
+support = "partial"
+years = [26]
+positive = ["library/reflect-substitute-typed-default"]
+boundary = ["library/reflect-substitute-invalid-default", "library/reflect-substitute-default"]
+
+[associated-base-classes]
+clause = "basic.lookup.argdep"
+claim = "Associated classes include direct and indirect bases. Traversing those bases does not recursively associate the template arguments or enclosing classes of each base."
+support = "partial"
+positive = ["templates/adl-base-friend", "templates/adl-base-argument", "templates/adl-base-owner"]
+negative = ["diagnostics/adl-no-base-argument"]
+boundary = ["templates/adl-base-direct", "templates/adl-base-pending", "templates/adl-direct-derived", "templates/adl-direct-specialization"]
+
+[template-base-hiding]
+clause = "temp.local"
+claim = "For class template members, search non-dependent bases before binding a name to a class template parameter."
+support = "partial"
+positive = ["templates/lookup-inherited-type", "templates/lookup-inherited-static", "templates/lookup-inherited-field", "templates/lookup-inherited-later", "templates/lookup-inherited-inside"]
+negative = ["diagnostics/lookup-inherited-ambiguous"]
+boundary = ["templates/lookup-mixed-bases", "templates/lookup-dependent-type", "templates/lookup-dependent-value", "templates/lookup-base-parameter"]
+
+[template-inline-namespace]
+clause = "temp.deduct.decl"
+claim = "An explicit instantiation or specialization can match functions in the target's inline namespace set and must resolve any competing templates."
+support = "partial"
+positive = ["templates/nominable-inline-function", "templates/nominable-inline-qualified", "templates/nominable-inline-explicit"]
+negative = ["diagnostics/nominable-using-outside", "diagnostics/nominable-inline-ambiguous"]
+boundary = ["templates/nominable-inline-more-specialized"]
+
+[instantiate-unqualified-lookup]
+clause = "temp.explicit"
+claim = "Resolve unqualified instantiations through active directives in N4861. In N4950 and N5050, limit deduction to templates nominable in the target namespace."
+support = "partial"
+positive = ["templates/instantiate-qualified-priority", "templates/instantiate-unqualified-nearest"]
+negative = ["diagnostics/instantiate-unqualified-placement"]
+boundary = ["templates/instantiate-directive-same"]
+difference = ["templates/instantiate-edition-directive", "templates/instantiate-edition-extern", "templates/instantiate-edition-nested", "templates/instantiate-edition-chain", "templates/instantiate-edition-order"]
+
+[instantiate-mixed-lookup]
+clause = "dcl.meaning"
+claim = "An ambiguous terminal name involving a function template and an object or variable template prevents explicit instantiation before deduction."
+support = "partial"
+positive = ["templates/instantiate-inline-hidden"]
+negative = ["diagnostics/instantiate-inline-mixed", "diagnostics/instantiate-inline-mixed-extern", "diagnostics/instantiate-inline-mixed-object", "diagnostics/instantiate-inline-mixed-local"]
+boundary = ["templates/instantiate-inline-distinct"]
+
+[template-nominable]
+clause = "basic.scope.scope"
+claim = "An imported using-declaration cannot make an unrelated namespace's template nominable as the target of a function specialization."
+support = "partial"
+years = [23, 26]
+positive = ["templates/nominable-using", "templates/nominable-directive"]
+
+[adl-hidden-friends]
+clause = "basic.lookup.argdep"
+claim = "Argument-dependent lookup finds friends of classes, unions and the enclosing classes of member enumerations."
+support = "partial"
+positive = ["language/adl-friend", "language/adl-union-friend", "language/adl-member-enum"]
+boundary = ["language/adl-friend-injection", "language/adl-friend-template", "language/adl-base"]
+
+[adl-suppression]
+clause = "basic.lookup.argdep"
+claim = "A class member, block-scope function declaration or parenthesized callee suppresses argument-dependent lookup. An ordinary using-declaration can participate alongside it."
+support = "partial"
+positive = ["language/adl-block-using-declaration", "language/adl-using", "language/adl-using-set"]
+boundary = ["language/adl-member", "language/adl-parentheses", "language/adl-block"]
+
+[base-adjustment]
+clause = "class.mi"
+claim = "Member access and derived-to-base conversion require an unambiguous base subobject, including in mixed virtual and non-virtual diamonds."
+support = "partial"
+positive = ["language/virtual-base-pointer"]
+negative = ["diagnostics/class-ambiguous-base", "diagnostics/virtual-base-ambiguous", "diagnostics/virtual-base-ambiguous-indirect"]
+boundary = ["language/virtual-base-shared"]
+
+[required-base-definition]
+clause = "class.derived"
+claim = "The base class of an instantiated nested class must be complete."
+support = "partial"
+negative = ["diagnostics/base-incomplete-dependency"]
+
+[anonymous-union-introduction]
+clause = "class.union.anon"
+claim = "An anonymous union introduces its member names in the enclosing scope and conflicting declarations are rejected."
+support = "partial"
+positive = ["language/anonymous-union-global", "language/anonymous-union-qualified"]
+negative = ["diagnostics/anonymous-union-conflict-local", "diagnostics/anonymous-union-conflict-next", "diagnostics/anonymous-union-conflict-previous"]
+boundary = ["language/anonymous-union-assert", "language/anonymous-union-sizeof"]
+
+[potential-destructor-access]
+clause = "class.access"
+claim = "A variable definition and an array new-expression require access to the destructor of the element type."
+support = "partial"
+negative = ["diagnostics/access-dtor", "diagnostics/access-array-new"]
+
+[object-ref-qualification]
+clause = "over.match.funcs"
+claim = "A non-const lvalue-qualified implicit object parameter rejects a temporary object."
+support = "partial"
+positive = ["language/ref-qualified"]
+negative = ["diagnostics/lvalue-qualified-temporary"]
+
+[extent-removal]
+clause = "meta.trans.arr"
+claim = "Array extent removal preserves element qualifiers and distinguishes removal of the first extent from removal of all dimensions."
+support = "implemented"
+positive = ["library/meta-arrays"]
+boundary = ["library/trait-unknown-array"]
+
+[conditional-type-selection]
+clause = "meta.trans.other"
+claim = "Conditional selection yields the chosen type. A false enable_if has no type member."
+support = "implemented"
+positive = ["library/traits-enable-if"]
+
+[identity-type-selection]
+clause = "meta.trans.other"
+claim = "The type_identity member names its argument and prevents deduction through that member."
+support = "implemented"
+positive = ["library/type-identity-nondeduced"]
+
+[cvref-removal]
+clause = "meta.trans.other"
+claim = "Removing cv and reference qualifiers affects the outermost type of the referent."
+support = "implemented"
+positive = ["library/meta-cvref"]
+boundary = ["library/trait-cv-arrays"]
+
+[member-definition-parameters]
+clause = "temp.local"
+claim = "Out-of-class member definitions match specialization arguments by position. The parameter names on the definition determine lookup inside the body."
+support = "partial"
+positive = ["templates/member-rebind-inverse", "templates/member-rebind-external", "templates/member-rebind-static", "templates/member-rebind-rotate", "templates/member-rebind-pending"]
+negative = ["diagnostics/member-rebind-ambiguous"]
+boundary = ["templates/member-rebind-return", "templates/member-rebind-pack", "templates/member-rebind-template", "templates/member-rebind-specialized"]
+
+[anonymous-union-extern]
+clause = "class.union.anon"
+claim = "An anonymous union member and an extern variable in the same namespace cannot redeclare one another in either order."
+support = "implemented"
+positive = ["language/anonymous-union-extern-sibling"]
+negative = ["diagnostics/anonymous-union-extern-first", "diagnostics/anonymous-union-extern-later"]
+
+[anonymous-union-binding-scope]
+clause = "class.union.anon"
+claim = "A union member name is bound in its immediately enclosing scope even if an enclosing namespace already binds that name."
+support = "implemented"
+years = [23, 26]
+boundary = ["language/anonymous-union-extern-other"]
+
+[member-template-heads]
+clause = "temp.mem"
+claim = "Match renamed member function template heads by the position and depth of their enclosing class parameters. Preserve defaults and pending uses when a definition arrives."
+support = "partial"
+positive = ["templates/member-head-renamed", "templates/member-head-nested", "templates/member-head-swap", "templates/member-head-overload", "templates/member-head-noexcept", "language/template-member-renamed", "language/template-definition-nested-member-template"]
+negative = ["diagnostics/member-head-order", "diagnostics/member-head-same-value"]
+boundary = ["templates/member-head-default", "templates/member-head-default-value", "templates/member-head-deferred", "templates/member-head-selector"]
+
+[member-address-selection]
+clause = "over.over"
+claim = "Select a member specialization against a pointer-to-member target. Check its cv, reference and exception specification, associated constraints, access and deletion."
+support = "partial"
+positive = ["templates/address-method-explicit", "templates/address-method-target", "templates/address-method-nttp", "templates/address-method-static", "templates/address-method-empty-list", "templates/address-method-prefer-ordinary"]
+negative = ["diagnostics/address-method-cv", "diagnostics/address-method-ref", "diagnostics/address-method-throwing", "diagnostics/address-method-nonmember", "diagnostics/address-method-static", "diagnostics/address-method-unqualified", "diagnostics/address-method-deleted", "diagnostics/address-method-access", "diagnostics/address-method-constrained"]
+boundary = ["templates/address-method-qualified", "templates/address-method-base", "templates/address-method-private-loser", "templates/address-method-static-target", "templates/address-method-overload-argument", "templates/address-method-auto", "templates/address-method-default-auto", "templates/address-method-decltype"]
+
+[function-address-deduction]
+clause = "temp.deduct.funcaddr"
+claim = "Deduce function template arguments from the target including a trailing return type, the explicit prefix and remaining defaults. A prior specialization does not limit selection."
+support = "partial"
+positive = ["templates/address-method-target", "templates/address-method-partial", "templates/address-method-result", "templates/address-method-staged", "templates/address-method-default"]
+negative = ["diagnostics/address-method-disagree"]
+boundary = ["templates/address-method-cached"]
+
+[function-address-order]
+clause = "over.over"
+claim = "Order matching templates using both the result and parameter types in address contexts. Apply constraint ordering and retain ambiguity for incomparable candidates."
+support = "partial"
+positive = ["templates/address-function-order", "templates/address-function-result-order", "templates/address-method-order", "templates/address-method-constraints"]
+negative = ["diagnostics/address-function-split", "diagnostics/address-method-ambiguity"]
+boundary = ["templates/address-function-split"]
+
+[instantiation-forward-dependencies]
+clause = "temp.inst"
+claim = "A forward use preserves the identity of a class or selected function. Rebind pending arguments only for the defined template and keep bodies lazy until required."
+support = "partial"
+positive = ["templates/rebind-forward-interleave", "templates/rebind-forward-names", "templates/rebind-forward-overloads", "templates/rebind-forward-overloads-reverse", "templates/rebind-forward-multiple", "templates/rebind-forward-nested", "templates/rebind-forward-late-address", "language/template-demand-type-rename"]
+negative = ["diagnostics/rebind-forward-required", "diagnostics/rebind-forward-multiple"]
+boundary = ["templates/rebind-forward-pack", "templates/rebind-forward-losing", "templates/rebind-forward-lazy", "templates/rebind-forward-explicit", "templates/rebind-forward-partial", "language/template-demand-partial-redecl"]
+
+[specialized-class-identity]
+clause = "temp.expl.spec"
+claim = "A full class specialization owns one canonical class type for its bound arguments, including aliases, omitted defaults, integral values and packs."
+support = "partial"
+positive = ["templates/specialized-class-forward", "templates/specialized-class-default-substitute", "templates/specialized-class-alias", "templates/specialized-class-constant", "templates/specialized-class-pack"]
+negative = ["diagnostics/specialized-class-redefinition", "diagnostics/specialized-class-repeat-default", "diagnostics/specialized-class-incomplete", "diagnostics/specialized-class-arity"]
+boundary = ["templates/specialized-class-concrete", "templates/specialized-class-empty-pack", "templates/specialized-class-prior-name", "templates/specialized-class-hidden-primary", "templates/specialized-class-incomplete-pointer", "templates/specialized-class-repeat"]
+
+[specialized-class-members]
+clause = "temp.expl.spec"
+claim = "Members of an explicitly specialized class follow ordinary definition rules, including out-of-class definitions and checks on unused bodies and defaults."
+support = "partial"
+positive = ["templates/specialized-class-default", "templates/specialized-class-method", "templates/specialized-class-static", "templates/specialized-class-ctor", "templates/specialized-class-dtor", "templates/specialized-class-conversion", "templates/specialized-class-namespace", "templates/specialized-class-template"]
+negative = ["diagnostics/specialized-class-method", "diagnostics/specialized-class-assert", "diagnostics/specialized-class-default", "diagnostics/specialized-class-extra-head"]
+boundary = ["templates/specialized-class-early-call", "templates/specialized-class-nested", "templates/specialized-class-static-template", "templates/specialized-class-call-default", "templates/specialized-class-scope"]
+
+[reflection-alias-identity]
+clause = "meta.reflection.substitute"
+claim = "Substitution of a reflected alias template retains the specialized alias and its own arguments, including defaults and packs, separately from the target type."
+support = "partial"
+years = [26]
+positive = ["library/reflect-typed-alias-default", "library/reflect-typed-alias-scope", "library/reflect-typed-alias-identity", "library/reflect-typed-alias-ignored", "library/reflect-typed-alias-generated", "modules/reflect-typed-alias-import"]
+boundary = ["library/reflect-typed-alias-probe", "library/reflect-typed-alias-probe-default", "library/reflect-typed-alias-lazy", "library/reflect-typed-alias-pack", "library/reflect-typed-alias-local", "library/reflect-typed-alias-collapsed", "library/reflect-typed-alias-fallback"]
+
+[function-type-partial-order]
+clause = "temp.deduct.type"
+claim = "Ordering two partial specializations with function types compares result, declaring class, parameter types, nested packs and exception specifications under one consistent deduction."
+support = "partial"
+positive = ["templates/partial-function-member-unary", "templates/partial-function-member-qualified", "templates/partial-function-member-pointer", "templates/partial-function-member-result", "templates/partial-function-member-repeated", "templates/partial-function-member-general", "templates/partial-function-plain-unary", "templates/partial-function-pointer-unary", "templates/partial-function-reference-unary", "templates/partial-function-plain-operand", "templates/partial-function-pointer-result", "templates/partial-function-pointer-repeated", "templates/partial-function-data-pointer", "templates/partial-function-data-owner"]
+negative = ["diagnostics/partial-function-pointer-cross"]
+boundary = ["templates/partial-function-member-zero", "templates/partial-function-member-noexcept", "templates/partial-function-member-prefix", "templates/partial-function-member-suffix", "templates/partial-function-pointer-concrete", "templates/partial-function-function-owner", "templates/partial-function-member-condition", "templates/partial-function-member-throwing", "templates/partial-function-pointer-prefix"]
+
+[array-parameter-adjustment]
+clause = "dcl.fct"
+claim = "Deduction and ordering use the adjusted pointer type for a by-value array parameter. The outer bound disappears while inner dimensions and all bounds of an array reference remain available."
+support = "partial"
+positive = ["templates/adjust-array-array", "templates/adjust-array-pointer", "templates/adjust-array-matrix", "templates/adjust-array-inner", "templates/adjust-array-parenthesized", "templates/adjust-array-address", "templates/adjust-array-anonymous", "templates/adjust-array-session", "templates/adjust-array-stars", "templates/adjust-array-tensor"]
+negative = ["diagnostics/adjust-array-extent", "diagnostics/adjust-array-columns", "diagnostics/adjust-array-repeat"]
+boundary = ["templates/adjust-array-boundary", "templates/adjust-array-reference", "templates/adjust-array-outer", "templates/adjust-array-qualified", "templates/adjust-array-written", "templates/adjust-array-order", "templates/adjust-array-qualification"]
+
+[contiguous-string-iterators]
+clause = "string.iterators"
+claim = "String iterators support contiguous access, mutable to constant conversion and iterator-based modifiers while zero positions select positional modifiers in this implementation."
+support = "partial"
+positive = ["library/string-iterator-mixed", "library/string-iterator-insert", "library/string-iterator-erase", "library/string-iterator-address", "library/string-iterator-reverse", "library/string-iterator-view", "library/string-iterator-concepts", "library/string-iterator-sort", "library/string-iterator-span", "library/string-iterator-step"]
+negative = ["library/string-iterator-readonly"]
+boundary = ["library/string-iterator-insert-zero", "library/string-iterator-erase-zero", "library/string-iterator-replace-zero", "library/string-iterator-self", "library/string-iterator-wide", "library/string-iterator-empty", "library/string-iterator-constexpr"]
+
+[defaulting-after-declaration]
+clause = "dcl.fct.def.default"
+claim = "A special member defaulted after its first declaration is user-provided and implicitly defined at the defaulted definition. The definition is ill-formed if the generated operation would be deleted."
+support = "partial"
+positive = ["language/defaulted-late-field", "language/defaulted-late-nested", "language/defaulted-late-base", "language/defaulted-late-order", "language/defaulted-late-array", "language/defaulted-late-access", "language/defaulted-late-noexcept", "language/defaulted-late-value", "language/defaulted-late-destruction", "language/defaulted-late-copy", "language/defaulted-late-assign", "language/defaulted-late-move"]
+negative = ["diagnostics/defaulted-late-reference", "diagnostics/defaulted-late-const", "diagnostics/defaulted-late-private", "diagnostics/defaulted-late-deleted", "diagnostics/defaulted-late-copy", "diagnostics/defaulted-late-assignment", "diagnostics/defaulted-late-destructor", "diagnostics/defaulted-ordinary-ctor"]
+boundary = ["language/defaulted-late-forward", "vm/defaulted-late-uninitialized", "language/defaulted-first-value", "library/defaulted-late-ctor-trait", "library/defaulted-late-copy-trait", "library/defaulted-late-assign-trait"]
+
+[reflection-late-defaulting]
+clause = "meta.reflection.member.queries"
+claim = "Reflection distinguishes a constructor defaulted on its first declaration from one that is also user-provided because it was defaulted later."
+support = "partial"
+years = [26]
+positive = ["library/defaulted-late-reflection"]
+
+[copy-trailing-defaults]
+clause = "class.copy.ctor"
+claim = "Recognize copy and move constructors with default arguments after the source reference, preserving access, argument evaluation and non-template eligibility."
+support = "partial"
+positive = ["language/copy-default-argument", "language/copy-default-nested", "language/copy-default-array", "language/copy-default-base", "language/copy-default-closure", "language/copy-default-by-value", "language/move-default-argument", "language/copy-default-restricted", "language/copy-default-outside", "language/copy-default-late"]
+negative = ["diagnostics/copy-default-deleted", "diagnostics/copy-default-suppressed"]
+boundary = ["language/copy-default-deferred", "language/copy-default-not-special", "language/copy-default-explicit", "language/copy-default-optional", "library/copy-default-location", "language/copy-default-ellipsis", "language/copy-default-template-control"]
+
+[copy-temporary-per-element]
+clause = "class.temporary"
+claim = "Destroy temporaries for a default argument of an array element copy before proceeding to the next element."
+support = "partial"
+positive = ["language/copy-default-lifetime"]
+
+[copy-exception-defaults]
+clause = "except.spec"
+claim = "The exception specification of an implicit copy accounts for a potentially throwing default argument of a member constructor, even when the member constructor is noexcept."
+support = "partial"
+positive = ["language/copy-default-noexcept", "language/copy-default-noexcept-safe"]
+boundary = ["language/copy-default-cleanup", "language/copy-default-cleanup-control"]
+
+[copy-construction-failure]
+clause = "except.ctor"
+claim = "When an array copy fails during default argument evaluation, unwind only the previously constructed elements."
+support = "partial"
+positive = ["language/copy-default-cleanup", "language/copy-default-cleanup-control"]
+
+[copy-default-late-argument]
+clause = "dcl.fct.default"
+claim = "An out-of-class definition can reuse a declared default argument but cannot add one that creates a default, copy or move constructor."
+support = "partial"
+positive = ["language/copy-default-outside"]
+negative = ["diagnostics/copy-default-add", "diagnostics/move-default-add", "diagnostics/ctor-default-add"]
+boundary = ["language/copy-default-not-special"]
+
+[copy-default-signature]
+clause = "dcl.fct.def.default"
+claim = "Forbid default arguments on explicitly defaulted functions. Define a copy constructor with an extra ellipsis as deleted if first declared as defaulted."
+support = "partial"
+positive = ["language/copy-default-ellipsis-deleted"]
+negative = ["diagnostics/copy-default-on-defaulted", "diagnostics/copy-default-ellipsis-late"]
+boundary = ["language/copy-default-late"]
+
+[reflect-transfer-defaults]
+clause = "meta.reflection.member.queries"
+claim = "Classify a declared copy or move constructor with defaulted trailing parameters and preserve its parameter list."
+support = "partial"
+years = [26]
+positive = ["library/copy-default-reflection"]
+
+[catch-parameter-copy]
+clause = "except.handle"
+claim = "Copy-initialize a class handler parameter from the matched lvalue, including base subobjects and omitted constructor arguments. Activate the handler when initialization is complete."
+support = "partial"
+positive = ["language/catch-copy-default", "language/catch-copy-member", "language/catch-copy-base", "language/catch-copy-uncaught"]
+negative = ["diagnostics/catch-copy-inaccessible", "diagnostics/catch-copy-deleted"]
+boundary = ["language/catch-copy-reference", "language/catch-copy-terminate", "language/catch-default-terminate"]
+
+[catch-parameter-terminate]
+clause = "except.terminate"
+claim = "Terminate for an exception escaping the function used to initialize a handler parameter, including a function supplying its default argument."
+support = "partial"
+positive = ["language/catch-copy-terminate", "language/catch-default-terminate"]
+
+[copy-trait-default]
+clause = "meta.unary.prop"
+claim = "Evaluate dependent defaults when determining a copy constructor's exception specification without instantiating its body."
+support = "partial"
+positive = ["library/copy-default-nothrow-dependent"]
+boundary = ["library/copy-default-nothrow-wrapper"]
+
+[memberwise-assignment-by-value]
+clause = "class.copy.assign"
+claim = "A class subobject can take its corresponding source by value. The selected operator determines deletion while the definition initializes a separate parameter with the source category and enclosing access."
+support = "partial"
+positive = ["language/assign-value-member", "language/assign-value-array", "language/assign-value-base", "language/assign-value-move", "language/assign-value-private-friend", "language/assign-value-result"]
+negative = ["diagnostics/assign-value-private", "diagnostics/assign-value-deleted", "diagnostics/assign-value-defaulted"]
+boundary = ["language/assign-value-const", "language/assign-value-temporaries", "language/assign-value-throw", "language/assign-value-throw-after", "library/assign-value-member-traits", "library/assign-value-copy-traits"]
+
+[copy-constructor-default-ties]
+clause = "class.copy.ctor"
+claim = "Trailing defaults leave identical source bindings tied. Copy-initialization removes explicit constructors before choosing the winner."
+support = "partial"
+positive = ["language/copy-default-tie-explicit"]
+negative = ["diagnostics/copy-default-ambiguous", "diagnostics/copy-default-direct-ambiguous", "diagnostics/copy-default-member-ambiguous"]
+boundary = ["language/copy-default-tie-defaulted", "library/copy-default-ambiguous-traits"]
+
+[memberwise-assignment-receiver]
+clause = "class.copy.assign"
+claim = "Assign class subobjects through an lvalue destination. Compare both the receiver and the source binding and discard the selected operation's result."
+support = "partial"
+positive = ["language/assign-receiver-lvalue", "language/assign-receiver-mutable", "language/assign-receiver-move", "language/assign-receiver-const", "language/assign-receiver-volatile", "language/assign-receiver-source", "language/assign-receiver-value", "language/assign-receiver-defaulted"]
+negative = ["diagnostics/assign-receiver-rvalue-only", "diagnostics/assign-receiver-cross", "diagnostics/assign-receiver-incomparable", "diagnostics/assign-receiver-deleted", "diagnostics/assign-receiver-const", "diagnostics/assign-receiver-volatile"]
+boundary = ["language/assign-receiver-discard", "language/assign-receiver-default-body", "library/assign-receiver-viable"]
+
+[odr-implicit-assignments]
+clause = "basic.def.odr"
+claim = "Corresponding implicit and defaulted assignments select the same operator for each assigned class subobject in the translation units that use them."
+support = "partial"
+positive = ["language/odr-assign-same", "language/odr-assign-repeat"]
+negative = ["diagnostics/odr-assign-member", "diagnostics/odr-assign-base", "diagnostics/odr-assign-array", "diagnostics/odr-assign-nested", "diagnostics/odr-assign-class-template", "diagnostics/odr-assign-move", "diagnostics/odr-assign-move-array", "diagnostics/odr-assign-defaulted", "diagnostics/odr-assign-named"]
+boundary = ["language/odr-assign-independent", "language/odr-assign-const-overload", "language/odr-assign-discarded", "language/odr-assign-unused", "language/odr-assign-unevaluated"]
+
+[move-eligible-retry]
+clause = "class.copy.elision"
+claim = "Retry failed constructor overload resolution for a move-eligible return operand in C++20. A deleted or inaccessible winner still counts as a successful resolution."
+support = "partial"
+negative = ["diagnostics/move-eligible-deleted-no-retry", "diagnostics/move-eligible-private-no-retry"]
+difference = ["language/move-eligible-ambiguous-retry", "language/move-eligible-explicit-retry", "language/move-eligible-member-retry", "language/move-eligible-volatile-retry"]

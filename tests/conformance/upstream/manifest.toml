@@ -1,0 +1,449 @@
+# Immutable content digests. The local runner compares only the specified
+# observation on each unmodified source, including the first error on negatives.
+
+[clang]
+revision = "llvmorg-19.1.7"
+base = "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-19.1.7/"
+license = { file = "clang-LICENSE.TXT", path = "clang/LICENSE.TXT", sha256 = "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47" }
+
+[[clang.test]]
+path = "clang/test/SemaCXX/cxx2a-no-unique-address.cpp"
+sha256 = "cad6295611c24d00392ead7a9dad4454a4c272dfb6a50fa80995f793fa7c65df"
+requirement = "no-unique-placement"
+code = "E.attribute.no_unique_address"
+line = 4
+
+[[clang.test]]
+path = "clang/test/SemaCXX/cxx2a-adl-only-template-id.cpp"
+sha256 = "d73997a0fbd97842acf2264acc09dc6225a219df6706a8dd9b3183765d617c04"
+requirement = "adl-template-id"
+code = "E.type.binary"
+line = 30
+
+[[clang.test]]
+path = "clang/test/SemaCXX/lookup-through-linkage.cpp"
+sha256 = "1275d973b40bdce3945df32fd91ba9f660975487c0ce18eac5173410d97b23ca"
+requirement = "using-namespace-lookup"
+check = true
+
+[[clang.test]]
+path = "clang/test/SemaCXX/lookup-template-name-extern-CXX.cpp"
+sha256 = "f39d446f4c7c781e4083f67d1269f656a3f7f8c0410b61ede778cec66a046c89"
+requirement = "ctad-missing-argument"
+code = "E.template.deduction"
+line = 13
+
+[[clang.test]]
+path = "clang/test/SemaCXX/redeclared-alias-template.cpp"
+sha256 = "065dcc56ef0c236e4044ce8c3042cb4cd43b6b5dce6db6c78e5832ab3755bc6f"
+requirement = "alias-redeclaration"
+code = "E.template.redecl"
+line = 4
+
+[[clang.test]]
+path = "clang/test/SemaCXX/template-default-param-through-using.cpp"
+sha256 = "96dfd3c78a684d444263550752734e33d8922641d630a6ccd371a28b9366066e"
+requirement = "using-template-defaults"
+check = true
+
+[[clang.test]]
+path = "clang/test/SemaCXX/base-class-ambiguity-check.cpp"
+sha256 = "e9149e0f732829d492981e63799d695ecc43151e0f488b4d30fd3ac6e2e13bb9"
+requirement = "required-base-definition"
+code = "E.class.base"
+line = 15
+
+[[clang.test]]
+path = "clang/test/SemaCXX/cxx2a-pointer-to-const-ref-member.cpp"
+sha256 = "4a1b69d8d4f8a3c4af3cffb0f86834781e26acfaf62ee6f33f726ae07ad0eb0d"
+requirement = "object-ref-qualification"
+code = "E.overload.none"
+line = 10
+
+[[clang.test]]
+path = "clang/test/SemaCXX/cxx2a-virtual-base-used.cpp"
+sha256 = "7ed8f0ff3aed48ec35160f331a61544c8cc1b936ce0bd78fce16ceb42765547e"
+requirement = "base-adjustment"
+check = true
+
+[[clang.test]]
+path = "clang/test/SemaCXX/defaulted-private-dtor.cpp"
+sha256 = "9562c5cf6f82126489b2d973fe8ce979df952b35fda5ae588f046a9ace620909"
+requirement = "potential-destructor-access"
+code = "E.member.access"
+line = 9
+
+[[clang.test]]
+path = "clang/test/SemaCXX/derived-to-base-ambig.cpp"
+sha256 = "d65e3e99d16c74f79c77cf3726d2d38a7ee3bfb21db29154d6a35f478dc74585"
+requirement = "base-adjustment"
+code = "E.class.conversion"
+line = 9
+
+[[clang.test]]
+path = "clang/test/SemaCXX/anonymous-union-cxx11.cpp"
+sha256 = "5f0a122961fcf296cf6b1dbb7b8d9a51e17fd9499c3c9d5ce32aea14b92482b1"
+requirement = "anonymous-union-introduction"
+check = true
+
+# Preserve the SemaCXX expectation separately from the nominability review.
+[[clang.test]]
+path = "clang/test/SemaCXX/template-ambiguous-overload.cpp"
+sha256 = "c161e7da602f96e2bddd027b4166a1d6fa0afa9ab0780e828ff2233968d8e012"
+requirement = "template-inline-namespace"
+code = "E.template.specialization"
+line = 15
+
+[gcc]
+revision = "releases/gcc-14.2.0"
+base = "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/"
+license = { file = "gcc-COPYING3", path = "COPYING3", sha256 = "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903" }
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/ambig1.C"
+sha256 = "02b481917b316ca898267f38943bd9df9aee410f69bc4e2e6c0f69c304a56e58"
+requirement = "member-lookup-ambiguity"
+code = "E.class.conversion"
+line = 17
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/ambig4.C"
+sha256 = "d2e49ddba9526a30dc34dd49278cf773290947bb0723c65954696adff518fcfb"
+requirement = "using-namespace-lookup"
+code = "E.lookup.ambiguous"
+line = 14
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/ambig5.C"
+sha256 = "a8b126384c920fe65b7dff8088d3890e25bb28f3df8ec8357a183952471027b0"
+requirement = "using-namespace-lookup"
+code = "E.lookup.ambiguous"
+line = 13
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/ambig6.C"
+sha256 = "2fad0b9685436ed13f546b34a3c2ca3d171156d7bc823fb6becb465168e1f10e"
+requirement = "member-lookup-ambiguity"
+code = "E.class.ambiguous"
+line = 16
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig2.C"
+sha256 = "e1d9cc10a3e0ef090df3916b9634627e1ee755baec24fb74fe3df4cb0967df68"
+requirement = "adl-object"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/two-stage1.C"
+sha256 = "6f9ebf5b121e1d77f0d6829b6b7d57398d5e7777bca9a619d3222305855b36b8"
+requirement = "nondependent-call-lookup"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/two-stage2.C"
+sha256 = "2103ab8aaf28cf9b6a303b04f869aeffc04accc2c01e2a9f0f4bca0f1eca4d42"
+requirement = "dependent-call-lookup"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/two-stage3.C"
+sha256 = "a463db9099779b62d4d413e14b139e4cdd94952a25dd164d3c628f98a9f7c885"
+requirement = "dependent-call-lookup"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/two-stage4.C"
+sha256 = "33ad9b44500a29a43feaf30f3b29dc14a3afc971092e78889ac8e5d75ff4b96c"
+requirement = "nondependent-call-lookup"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/two-stage5.C"
+sha256 = "8590f1d5730f073cb87d552b754f0ab4da259577c773f3bd51cf19c2ff9fbd7b"
+requirement = "dependent-call-lookup"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/ambig2.C"
+sha256 = "705a8365f564d7d14c693dcbc249c6a9326902417d98c85f888dbbac5df73b71"
+requirement = "base-adjustment"
+code = "E.class.conversion"
+line = 17
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/ambig3.C"
+sha256 = "d85c53bf9ffeb880f1faf9fec819d96cb233f5dd6379e4d4353085d8406bb065"
+requirement = "base-adjustment"
+code = "E.class.conversion"
+line = 18
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/anon1.C"
+sha256 = "9ddec234902077823b94e99aea91a92e99ae497339567b13de01257f8180c7a3"
+requirement = "anonymous-union-introduction"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/anon3.C"
+sha256 = "054adb7706fe309fa6115708de7bcb8aa1f1a15904814968426a3d0514081d7a"
+requirement = "anonymous-union-introduction"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/anon4.C"
+sha256 = "b122e0d5b1700a72ce705e7dd41c22fbce69e3e5030b2ee44832cfce3f4929ad"
+requirement = "anonymous-union-introduction"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/anon6.C"
+sha256 = "c201d9e600a88994599f81f53b9cc20c5bc92a5b52ce88ff32a7bbe407472a5b"
+requirement = "anonymous-union-introduction"
+code = "E.decl.redefinition"
+line = 2
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig4.C"
+sha256 = "688b9eaa756f4fbf3b84157da941b8c066bb253d183a449f9891815e8167f737"
+requirement = "adl-suppression"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig7.C"
+sha256 = "b5fbb8edc9745a427a1227b0c0bd290f739c88b49f42fee100620f905aed1b2e"
+requirement = "adl-hidden-friends"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig8.C"
+sha256 = "83521c6534585d0928753d311037c736f6b72619415e96aa192db4697b558e2f"
+requirement = "adl-suppression"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig10.C"
+sha256 = "403d7925341dd36ede603d3ae5e651173a26a1e4ca2e987387358279ed3c6e9b"
+requirement = "adl-hidden-friends"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig11.C"
+sha256 = "6cea5428f2ec7ecdcebeb1f032f6cffde0495a38f3ada0aa42a3b1985403baff"
+requirement = "adl-hidden-friends"
+check = true
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig12.C"
+sha256 = "0e1bc0d06da1cd13fa352ca7edd2c2b9c481ba4329d1c308b0b49e1c9ff2d5f7"
+requirement = "associated-base-classes"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig13.C"
+sha256 = "710d3e4a9da62adc891bf61d111f9eeebfcdd6f6005473d261881e6ca68fc0e1"
+requirement = "adl-suppression"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/koenig15.C"
+sha256 = "808512b545e5a98b233396acfac77063f37f9d049b52bce3614093a8fff28b85"
+requirement = "adl-suppression"
+code = "E.overload.none"
+line = 29
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/template3.C"
+sha256 = "f114ab0181fe5fab8af72dc785e86a30ddbda11d8408248e53de71edd7840f94"
+requirement = "template-base-hiding"
+result = 0
+
+[[gcc.test]]
+path = "gcc/testsuite/g++.dg/lookup/anon7.C"
+sha256 = "ea93b39063330d5949ea86089d27fb5021313d3a621d01edba1d61d4431e9252"
+requirement = "member-address-selection"
+check = true
+
+[libcxx]
+revision = "llvmorg-19.1.7"
+base = "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-19.1.7/"
+license = { file = "libcxx-LICENSE.TXT", path = "libcxx/LICENSE.TXT", sha256 = "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b" }
+support = { file = "test_macros.h", path = "libcxx/test/support/test_macros.h", sha256 = "0c4e4493ca2feb2d67c6f0f7ef4b6672655ef56f229b2afe1b44811862d5b07f" }
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.ref/add_lvalue_ref.pass.cpp"
+sha256 = "84326fc7bf9beddf69140b14d7c55286785818935a97d0247bbb22db1f3b1373"
+requirement = "reference-formation"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.ref/add_rvalue_ref.pass.cpp"
+sha256 = "405a5972e7ba16ec0811c5353994b90814ea87ae553e7e4545a07b79f0fc11df"
+requirement = "reference-formation"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.ref/remove_ref.pass.cpp"
+sha256 = "27c72a9c9d1e7fb4e8f91bd8ab5f06b5bdcfbc56a735899719ae7580a9e31807"
+requirement = "reference-formation"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.ptr/add_pointer.pass.cpp"
+sha256 = "c8d6aac8639e618fcbab164ed5a9098ee5d94d9bac21606bd51a6426d41b8b79"
+requirement = "pointer-formation"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.ptr/remove_pointer.pass.cpp"
+sha256 = "13b0211f2f17ac9db2d92d8a800540b01bc516aff77bb8591fa21d91c9eaaac3"
+requirement = "pointer-formation"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.cv/add_const.pass.cpp"
+sha256 = "87ce1698cd007aa0738441d9d893691efa71fab8dd8741da38d61d9dbdd56623"
+requirement = "cv-array-elements"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.cv/add_cv.pass.cpp"
+sha256 = "443115d6529e3b3944d0834250a47da91172a39e613ea6fa32ad6e7cb30440ec"
+requirement = "cv-array-elements"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.cv/add_volatile.pass.cpp"
+sha256 = "acb507149917dffa3981fd76d0a4621a9c2079ebbe1796e4a6f896f91f5ccb3f"
+requirement = "cv-array-elements"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.cv/remove_const.pass.cpp"
+sha256 = "7ae8d483b9aa97551a8a8ba2a50af4023b97e2c62595c3e1119266f3557afd95"
+requirement = "cv-array-elements"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.cv/remove_cv.pass.cpp"
+sha256 = "7851066aac77b7056306deceaee629c25ec4eb43e415205794baf03c3f8e7cd8"
+requirement = "cv-array-elements"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.cv/remove_volatile.pass.cpp"
+sha256 = "51abaa56df991b2f56fa97daef57b84ebd8148bd6d39033b718f52a0fc428b77"
+requirement = "cv-array-elements"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.arr/remove_extent.pass.cpp"
+sha256 = "216e34cdcc0fe2f5d49387476d2c4f638258bf7a69297958e0c2ac4dab65edc9"
+requirement = "extent-removal"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.arr/remove_all_extents.pass.cpp"
+sha256 = "02a6f30a33764b30571f5a3a767b206db9867e635e12efcc72b1f196aad1eeaa"
+requirement = "extent-removal"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.other/decay.pass.cpp"
+sha256 = "7eab5c6c04d5b3fe5d5160bb34fda3a981b23aa1e9a17ec47b837e23fcfcb86e"
+requirement = "array-decay"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.other/conditional.pass.cpp"
+sha256 = "9ab2546b146a5978f96b70b21ae732e5576bcf7bc28b8320e7411a5670e1a039"
+requirement = "conditional-type-selection"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.other/enable_if.pass.cpp"
+sha256 = "6635a490d056eed16620568243729450620e1a549df741217b9ee949ebc381c7"
+requirement = "conditional-type-selection"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.other/remove_cvref.pass.cpp"
+sha256 = "c13ad8335aec403e2d824fdd953fdfcab4b50c22fcbedabda892bd796d0b4bf3"
+requirement = "cvref-removal"
+result = 0
+
+[[libcxx.test]]
+path = "libcxx/test/std/utilities/meta/meta.trans/meta.trans.other/type_identity.pass.cpp"
+sha256 = "c4a37421ce70ffed7eda520e715d1aee4e348769c2491cb49ae29682ed2229fa"
+requirement = "identity-type-selection"
+result = 0
+
+[library.fmt]
+headers_sha256 = "910bcff5de2eaff5d77b0198369efc6ab2a4f04b2d13bf3ec08b5b0de9e52e36"
+revision = "11.1.4"
+url = "https://codeload.github.com/fmtlib/fmt/tar.gz/refs/tags/11.1.4"
+file = "fmt-11.1.4.tar.gz"
+sha256 = "ac366b7b4c2e9f0dde63a59b3feb5ee59b67974b14ee5dc9ea8ad78aa2c1ee1e"
+headers = "fmt-11.1.4/include/"
+license = "fmt-11.1.4/LICENSE"
+
+[library.fmt.profiles.header-only]
+defines = ["FMT_HEADER_ONLY=1"]
+result = 0
+
+[library.fmt.profiles.header-only-no-locale]
+defines = ["FMT_HEADER_ONLY=1", "FMT_USE_LOCALE=0"]
+result = 0
+
+[library.fmt.profiles.header-only-cwg3189]
+defines = ["FMT_HEADER_ONLY=1"]
+resolution = "CWG3189-20260519"
+result = 0
+
+[library.catch2]
+headers_sha256 = "b72fbd950f5b72439c0f1c9d6a782afbe3e97d38302cbf613a5f7aae3a28d1df"
+revision = "v3.7.1"
+url = "https://codeload.github.com/catchorg/Catch2/tar.gz/refs/tags/v3.7.1"
+file = "Catch2-3.7.1.tar.gz"
+sha256 = "c991b247a1a0d7bb9c39aa35faf0fe9e19764213f28ffba3109388e62ee0269c"
+headers = "Catch2-3.7.1/extras/catch_amalgamated.hpp"
+license = "Catch2-3.7.1/LICENSE.txt"
+implementation = "Catch2-3.7.1/extras/catch_amalgamated.cpp"
+
+# The larger implementation probes require --implementations.
+[library.catch2.profiles.amalgamated]
+headers_sha256 = "2d5889df7c39d5c686e6cec0e03bf7aa89ab62af3f204c372632b625945c6c4f"
+implementation = true
+
+[library.catch2.profiles.amalgamated-fence]
+headers_sha256 = "24e399d0906053e67e44aec792013a0d634b907cb12b0cada0e87e4fd60f1b99"
+implementation = true
+adapted_sha256 = "8924958cf74fcbca085a1789fa7f3073c539ecb93e2a7ec712122cd1e0b42b98"
+defines = ["CFCPP_CATCH_COMPAT=1", "CATCH_CONFIG_NO_POSIX_SIGNALS=1"]
+result = 0
+arguments = ["--rng-seed", "42", "--colour-mode", "none", "--reporter", "compact"]
+stdout = "RNG seed: 42\nAll tests passed (1 assertion in 1 test case)\n\n\n"
+
+[library.range-v3]
+headers_sha256 = "611d160e470c89d7b5ca787b5c1ae7cca7006b1fcf94a47e9554db758398e7e8"
+result = 0
+revision = "0.12.0"
+url = "https://codeload.github.com/ericniebler/range-v3/tar.gz/refs/tags/0.12.0"
+file = "range-v3-0.12.0.tar.gz"
+sha256 = "015adb2300a98edfceaf0725beec3337f542af4915cec4d0b89fa0886f4ba9cb"
+headers = "range-v3-0.12.0/include/"
+license = "range-v3-0.12.0/LICENSE.txt"
+
+# Keep the strict consumer independent of this mechanical macro rename.
+[library.range-v3.profiles.template-macro-renamed]
+adapted_sha256 = "312ebddcc96b522fa25e0e6b6a3497e3ffe2014ed7672cc8529f2ddbf74be271"
+result = 0
+
+[library.json]
+headers_sha256 = "181b22fdbefe0423578f9eeb87b7686259448a8347cb700b29fca821cfbf6c77"
+result = 0
+revision = "v3.11.3"
+url = "https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp"
+file = "json-3.11.3.hpp"
+sha256 = "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6"
+header = "nlohmann/json.hpp"
+license = { file = "json-3.11.3.LICENSE.MIT", url = "https://raw.githubusercontent.com/nlohmann/json/v3.11.3/LICENSE.MIT", sha256 = "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14" }

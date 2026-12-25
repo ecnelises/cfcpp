@@ -1,6 +1,8 @@
 # C++ standards review
 
-The full Apple Silicon VM run covers the compiler and library changes
+The [current audit](audit.md) describes the requirement matrix,
+multi-compiler comparisons, source coverage and self-hosting checks.
+The historical Apple Silicon VM run covers the compiler and library changes
 in `8d13da2f`, including the [second builtin migration](builtins.md#type-transformations-and-classification).
 The build preceded the commit and carries the revision stamp `c3a3b072`.
 The inventory matched the frozen compiler, headers, cases and runtime
@@ -8,7 +10,7 @@ models by digest. The subsequent trace and namespace lookup changes had
 separate checks below. See the [roadmap](ROADMAP.md) for next steps
 and the [implementation guide](status.md) for feature limits.
 
-## What was measured
+## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or
 expected failures. The suite contains 9,375 source files. Each applicable
@@ -36,7 +38,7 @@ to regenerate the table inputs and inspect each test mode in
 `build/inventory.json`. Use `vm_O0_by_suite` to inspect outcomes by
 directory and `modes` to count diagnostic, execution and VM-specific cases.
 
-The `requirements` field links [ten reviewed claims](../tests/conformance/requirements.toml)
+The `requirements` field linked the [first ten reviewed claims](../tests/conformance/requirements.toml)
 to their per-edition expectations and VM outcomes. All linked examples
 passed. The [fold example](../tests/conformance/cases/templates/constraint-fold.cpp)
 expects an ambiguous call in C++20 and C++23 and a return value of 42
@@ -113,7 +115,7 @@ the nested fallthrough in all three modes and repeated likelihood and
 [fallthrough](https://timsong-cpp.github.io/cppwp/n4861/dcl.attr.fallthrough)
 attributes in C++20. The tests retain the selected drafts' rules.
 
-## Reproducible gaps
+## Focused follow-up checks
 
 Rechecking five small programs at `24a6bc10` resolved the two
 [using-directive](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.unqual)
@@ -139,9 +141,13 @@ For [qualified calls](../tests/conformance/cases/templates/lookup-qualified.cpp)
 `T::pick` can find members of the substituted class. The namespace
 limit also applies to [function addresses](../tests/conformance/cases/templates/lookup-qualified-address.cpp)
 and [using-directives](../tests/conformance/cases/templates/lookup-qualified-using.cpp).
-The [reviewed claims](../tests/conformance/requirements.toml) cover
-instantiated bodies. The frontend can still defer diagnostics for
-non-dependent names in unused templates.
+There are early checks for a few non-dependent uses in an unused
+definition, including a [returned name](../tests/conformance/cases/diagnostics/lookup-unused-object.cpp)
+and a [call with fixed arguments](../tests/conformance/cases/diagnostics/lookup-unused-call.cpp).
+In other expressions validation can still be deferred until instantiation.
+A concrete function parameter also retains its non-dependent status
+after substitution. The [lookup log](protocol.md) separates names excluded
+by declaration order from candidates that participated in overload resolution.
 
 The library declares the index overloads of `std::get` before the
 templates that use them. The constrained `ranges::subrange` supplies
@@ -156,27 +162,25 @@ python3 tests/conformance/run.py --bin build/bin --targets vm,host \
 
 ### Declaration attributes
 
-The two remaining independent translation units below were accepted
-by `cfcpp-check --target=vm --matrix` and rejected by Clang 24.0.0git
-(`19e4816d`, arm64 Darwin, `-fsyntax-only`) in all three language modes.
-They are outside the clause suite. Save each example separately as
-`probe.cpp` to compare the diagnostics.
+The two diagnostic disagreements found in the earlier comparison with
+Clang 24.0.0git (`19e4816d`, arm64 Darwin) are now regression tests.
+The [global variable](../tests/conformance/cases/diagnostics/no-unique-global.cpp)
+violates [no_unique_address placement](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.nouniqueaddr).
+A [later definition](../tests/conformance/cases/diagnostics/noreturn-late.cpp)
+cannot introduce [noreturn](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.noreturn)
+after a declaration without that attribute.
+
+The frontend retains a field's potentially-overlapping status for
+[common initial sequences](../tests/conformance/cases/library/no-unique-layout.cpp),
+including [reflected fields](../tests/conformance/cases/library/reflect-aggregate-no-unique.cpp).
+It can still give each such field its own storage. The check follows
+the selected draft, including [N5050](https://timsong-cpp.github.io/cppwp/n5050/class.mem.general#27).
+The VM diagnoses normal return from a `[[noreturn]]` function after
+cleanup. The [constant evaluation case](../tests/conformance/cases/language/noreturn-constant.cpp)
+records the change in [C++26](https://timsong-cpp.github.io/cppwp/n5050/dcl.attr.noreturn).
+This check does not compare attributes across independently compiled units.
 
 ~~~sh
-build/bin/cfcpp-check --target=vm --matrix probe.cpp
-for year in 20 23 26; do clang++ -std=c++$year -fsyntax-only probe.cpp; done
-~~~
-
-Check [no_unique_address placement](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.nouniqueaddr)
-and [noreturn on the first declaration](https://timsong-cpp.github.io/cppwp/n4950/dcl.attr.noreturn).
-
-~~~cpp
-[[no_unique_address]] int n;
-int main() { return n; }
-~~~
-
-~~~cpp
-void f();
-[[noreturn]] void f() { for (;;) {} }
-int main() {}
+python3 tests/conformance/run.py --bin build/bin --targets vm,host \
+  --levels 0,2 --strict --filter 'no-unique-|noreturn-'
 ~~~

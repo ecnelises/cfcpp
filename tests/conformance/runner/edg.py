@@ -51,14 +51,6 @@ def probe(exe, extra, source, years):
     return available
 
 
-def error_number(stderr, path, line, status=2):
-    pattern = DIRECTIVE if status == 4 else ERROR
-    for file, number, code in pattern.findall(stderr):
-        if file == bytes(path) and int(number) == line:
-            return code.decode()
-    return ""
-
-
 def unavailable_header(stderr):
     match = NO_HEADER.search(stderr)
     if match:

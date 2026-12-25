@@ -82,13 +82,23 @@ def report_row(job, verdict, lookup):
                           if case.call_line else {})} if case.code
             else {"result": case.result, "stdout": case.stdout, "stderr": case.stderr}
             if case.mode == "run" and not job.translation_only else {"translation": "accepted"},
-            **asdict(verdict)}
+            **{key: value for key, value in asdict(verdict).items() if value is not None}}
 
 
-def reference_skip(case, features):
+def reference_mode(year, features):
+    value = features.get("__cplusplus", 0)
+    if value >= {20: 202002, 23: 202302, 26: 202603}[year]:
+        return "advertised"
+    if year == 26 and value > 202302:
+        return "draft"
+    return "unavailable"
+
+
+def reference_skip(case, features, allow_draft=False):
     if case.ifndr:
         return "cross-unit ODR check, no diagnostic required"
-    if features.get("__cplusplus", 0) < {20: 202002, 23: 202302, 26: 202603}[case.year]:
+    mode = reference_mode(case.year, features)
+    if mode == "unavailable" or (mode == "draft" and not allow_draft):
         return "compiler does not advertise the selected edition"
     for key, minimum in case.reference_requires:
         if features.get(key, 0) < minimum:
@@ -102,7 +112,10 @@ def probe_reference(exe, flags, required, kind="gnu", years=YEARS):
     # Expand feature macros through the reference preprocessor. A library may
     # define them in terms of another macro. No cfcpp invocation is gated.
     source = "#if __has_include(<version>)\n#include <version>\n#endif\n"
-    for name in sorted({"__cplusplus", *required}):
+    for name in sorted({"__cplusplus", "_LIBCPP_VERSION", "__GLIBCXX__", "_GLIBCXX_RELEASE",
+                        "__GLIBC__", "__GLIBC_MINOR__", "__clang_major__", "__GNUC__",
+                        "__x86_64__", "__aarch64__", "__linux__", "__APPLE__", "_WIN32",
+                        "__SIZEOF_POINTER__", "__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__", *required}):
         source += f'#ifdef {name}\nCFCPP_PROBE "{name}" {name}\n#endif\n'
     if kind in ("edg", "edg-run"):
         return edg.probe(exe, flags, source, years)
@@ -182,7 +195,7 @@ def progress(rows, interval, total, stream):
         yield row
 
 
-def main():
+def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=BASE.parents[1] / "build/bin")
     parser.add_argument("--targets", default="vm,host", help="comma-separated targets or all")
@@ -203,6 +216,8 @@ def main():
     parser.add_argument("--reference", help="path or name of GCC, Clang, EDG cpfe or EDG eccp")
     parser.add_argument("--reference-kind", choices=("gnu", "edg", "edg-run"),
                         help="GCC/Clang, EDG translation only, or EDG with runtime checks")
+    parser.add_argument("--reference-draft", action="store_true",
+                        help="also compare provisional C++26 modes newer than C++23")
     parser.add_argument("--reference-only", action="store_true",
                         help="run only the reference side of a test plan")
     parser.add_argument("--reference-arg", action="append", default=[],
@@ -211,10 +226,14 @@ def main():
     parser.add_argument("--junit", type=Path)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--strict", action="store_true", help="fail on known gaps or skipped runs")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = arguments().parse_args()
     require(args.reference or not args.reference_arg, "--reference-arg requires --reference")
-    require(args.reference or not (args.reference_kind or args.reference_only),
-            "--reference-kind and --reference-only require --reference")
+    require(args.reference or not (args.reference_kind or args.reference_only or args.reference_draft),
+            "reference options require --reference")
     cases, lookup = load_cases()
     gaps = load_gaps(cases)
     require(not (args.reference and args.future), "reference tests are limited to standard modes")
@@ -267,13 +286,16 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
 
     def check(job, translation):
         case = job.case
-        if job.reference and (why := reference_skip(case, reference_modes[case.year])):
+        if job.reference and (why := reference_skip(case, reference_modes[case.year],
+                                                    args.reference_draft)):
             v = Verdict("SKIP", "reference", why)
         else:
             v = run(job, translation=translation)
         if not job.reference:
             v = outcome(v, gaps.get((case.id, case.year)))
         row = report_row(job, v, lookup)
+        if job.reference:
+            row["reference_mode"] = reference_mode(case.year, reference_modes[case.year])
         if translation.digest:
             row["front_ir_sha256"] = translation.digest
         return row
@@ -324,6 +346,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     if oracle:
         data["reference_args"] = args.reference_arg
         data["reference_features"] = reference_modes
+        data["reference_draft"] = args.reference_draft
         banner = subprocess.run([oracle, "--version"], text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, check=True, timeout=30).stdout
         data["reference"] = banner.splitlines()[0] if banner else Path(oracle).name

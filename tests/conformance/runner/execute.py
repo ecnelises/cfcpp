@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 import hashlib
 import importlib.util
 import json
+import os
 import re
 from pathlib import Path
 import shutil
@@ -51,6 +52,7 @@ class Verdict:
     code: str = ""
     engine: str = ""
     imports: tuple[str, ...] = ()
+    reference_diagnostic: dict | None = None
 
 
 def outcome(verdict, gap=None):
@@ -71,9 +73,10 @@ def error(phase, text):
     return Verdict("ERROR", phase, text)
 
 
-def invoke(command, cwd, timeout, data=None):
+def invoke(command, cwd, timeout, data=None, *, compiler=False):
     return subprocess.run(command, cwd=cwd, capture_output=True, input=data, timeout=timeout,
-                          stdin=subprocess.DEVNULL if data is None else None)
+                          stdin=subprocess.DEVNULL if data is None else None,
+                          **({"env": dict(os.environ, LC_ALL="C")} if compiler else {}))
 
 
 def excerpt(data):
@@ -202,6 +205,38 @@ def native(job, exe, host, tmp, timeout, models):
                    engine="native" if job.target == host else "qemu-user")
 
 
+GNU_ERROR = re.compile(rb"^(.+?):(\d+):(?:\d+:)? (?:fatal )?error:", re.MULTILINE)
+
+
+def negative_reference(case, process, phase, engine=""):
+    """Separate acceptance from a diagnostic anchored on another source line."""
+    info = {"expected_line": case.reference_line}
+    if not process.returncode:
+        info["match"] = "accepted"
+        return Verdict("FAIL", phase, "reference accepted the negative case",
+                       engine=engine, reference_diagnostic=info)
+    if engine == "edg-frontend":
+        pattern = edg.DIRECTIVE if process.returncode == 4 else edg.ERROR
+        errors = pattern.findall(process.stderr)
+    else:
+        if process.returncode != 1:
+            return error(phase, f"reference exit {process.returncode} / " + excerpt(process.stderr))
+        errors = [(path, line, b"") for path, line in GNU_ERROR.findall(process.stderr)]
+    first = None
+    for path, number, code in errors:
+        location = {"file": Path(os.fsdecode(path)).name, "line": int(number)}
+        if path == bytes(case.path) and int(number) == case.reference_line:
+            return Verdict("PASS", phase, code=code.decode(), engine=engine,
+                           reference_diagnostic=dict(info, match="expected-line", **location))
+        if first is None:
+            kind = "different-line" if path == bytes(case.path) else "different-file"
+            first = dict(info, match=kind, **location)
+    info = first or dict(info, match="no-location")
+    detail = f"reference diagnostic {info['match']} (expected line {case.reference_line})"
+    return Verdict("FAIL", phase, detail + " / " + excerpt(process.stderr),
+                   engine=engine, reference_diagnostic=info)
+
+
 def edg_reference(job, tmp, timeout):
     case = job.case
     phase = "reference-translate"
@@ -235,13 +270,9 @@ def edg_reference(job, tmp, timeout):
         # All other catastrophic failures stay distinct from normal errors.
         directive = p.returncode == 4 and edg.DIRECTIVE.search(p.stderr)
         if primary and case.mode == "diagnose":
-            code = edg.error_number(p.stderr, path, case.reference_line, p.returncode)
-            if (p.returncode == 2 or directive) and code:
-                return Verdict("PASS", phase, code=code, engine=engine)
             if p.returncode not in (0, 2) and not directive:
                 return Verdict("ERROR", phase, excerpt(p.stderr), engine=engine)
-            return Verdict("FAIL", phase, f"expected EDG error on line {case.reference_line} / " +
-                           excerpt(p.stderr), engine=engine)
+            return negative_reference(case, p, phase, engine)
         if p.returncode:
             rejected = directive or p.returncode == 2 or (run and p.returncode == 1)
             status = "FAIL" if rejected else "ERROR"
@@ -293,14 +324,11 @@ def reference(job, tmp, timeout):
     args = [*flags, case.path]
     execute = case.mode == "run" and not job.translation_only
     args += [*objects, "-O0", "-o", exe] if execute else ["-fsyntax-only"]
-    p = invoke(args, tmp, timeout)
+    p = invoke(args, tmp, timeout, compiler=True)
     if p.returncode < 0 or b"internal compiler error" in p.stderr:
         return error("reference", "reference compiler fault / " + excerpt(p.stderr))
     if case.mode == "diagnose":
-        marker = f"{case.path}:{case.reference_line}:".encode()
-        if p.returncode == 1 and marker in p.stderr:
-            return Verdict("PASS", "reference")
-        return failure("reference", "missing reference diagnostic on marked line / " + excerpt(p.stderr))
+        return negative_reference(case, p, "reference")
     if p.returncode:
         return failure("reference", excerpt(p.stderr))
     if not execute:

@@ -2,6 +2,9 @@ CXX ?= c++
 ABI_REFERENCE ?= clang++
 CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
+COVERAGE_CXX ?= clang++
+LLVM_COV ?= llvm-cov
+LLVM_PROFDATA ?= llvm-profdata
 BUILD ?= build
 PREFIX ?= /usr/local
 CPPFLAGS += -Isrc
@@ -55,7 +58,7 @@ $(BUILD)/obj/engine/revision.hpp: revision-check
 $(BUILD)/obj/engine/protocol.o: $(BUILD)/obj/engine/revision.hpp
 $(BUILD)/obj/engine/protocol.o: override CPPFLAGS += -include $(BUILD)/obj/engine/revision.hpp
 
-$(BUILD)/obj/ir/eval.o: CXXFLAGS += -frounding-math
+$(BUILD)/obj/ir/eval.o: override CXXFLAGS += -frounding-math
 $(BUILD)/obj/%.o: src/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -224,6 +227,35 @@ future: all
 	python3 tests/run.py $(BIN) Future
 	$(TESTS) --future --strict --json $(BUILD)/future.json --junit $(BUILD)/future.xml $(TEST_FLAGS)
 
+.PHONY: coverage coverage-build
+coverage-build:
+	$(MAKE) BUILD="$(BUILD)/coverage" CXX="$(COVERAGE_CXX)" \
+	  CXXFLAGS="$(CXXFLAGS) -O1 -fprofile-instr-generate -fcoverage-mapping" \
+	  LDFLAGS="$(LDFLAGS) -fprofile-instr-generate" all
+
+coverage: coverage-build
+	python3 tests/conformance/source_coverage.py --bin "$(BUILD)/coverage/bin" \
+	  --json "$(BUILD)/coverage.json" --llvm-cov "$(LLVM_COV)" \
+	  --llvm-profdata "$(LLVM_PROFDATA)" $(COVERAGE_FLAGS)
+
+.PHONY: upstream bootstrap-audit bootstrap-native
+upstream: all
+	python3 tests/conformance/upstream.py --bin $(BIN) --cache $(BUILD)/upstream \
+	  --json $(BUILD)/upstream.json $(UPSTREAM_FLAGS)
+
+bootstrap-audit: all
+	python3 tests/conformance/upstream.py --bin $(BIN) --suite bootstrap \
+	  --json $(BUILD)/bootstrap.json $(BOOTSTRAP_FLAGS)
+
+BOOTSTRAP_SYSROOT ?= /
+bootstrap-native: all
+	python3 tests/conformance/upstream.py --bin $(BIN) --suite bootstrap \
+	  --bootstrap-sysroot "$(BOOTSTRAP_SYSROOT)" --json $(BUILD)/bootstrap-native.json $(BOOTSTRAP_FLAGS)
+
+.PHONY: differential
+differential: all
+	python3 tests/conformance/differential.py --bin $(BIN) --json $(BUILD)/differential.json $(DIFFERENTIAL_FLAGS)
+
 .PHONY: inventory
 inventory: all
 	python3 tests/conformance/inventory.py --bin $(BIN) --json $(BUILD)/inventory.json $(INVENTORY_FLAGS)
@@ -267,7 +299,9 @@ $(TIDY_CHECKS):
 clean:
 	$(RM) -r $(BUILD)/obj $(BUILD)/bin $(WEB) $(BUILD)/worker-report.json $(CORE) $(BUILD)/embedding $(BUILD)/providers $(BUILD)/wire $(BUILD)/unicode-test
 	$(RM) $(BUILD)/random-exact.json $(BUILD)/abi-darwin.json $(BUILD)/roadmap.json $(BUILD)/inventory.json
-	$(RM) $(BUILD)/builtins.json
+	$(RM) $(BUILD)/builtins.json $(BUILD)/differential.json $(BUILD)/coverage.json
+	$(RM) $(BUILD)/upstream.json $(BUILD)/bootstrap.json
+	$(RM) -r $(BUILD)/coverage
 	$(RM) $(foreach report,conformance matrix strict future,$(BUILD)/$(report).json $(BUILD)/$(report).xml)
 
 include browser/worker.mk

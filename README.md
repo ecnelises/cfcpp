@@ -61,7 +61,7 @@ cfcpp-check --matrix examples/sum.cpp
 cfcpp-check --headers -std=c++26 > build/headers.json
 ~~~
 
-Run `cfcpp --help` for available options. The `-std=c++20`, `-std=c++23`, and `-std=c++26` modes use [N4861](https://timsong-cpp.github.io/cppwp/n4861/), [N4950](https://timsong-cpp.github.io/cppwp/n4950/), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/) respectively. Select [experimental mode](docs/future.md) explicitly with `-std=future`. It uses C++26 as its baseline. The proposal registry is currently empty.
+Run `cfcpp --help` for available options. The `-std=c++20`, `-std=c++23`, and `-std=c++26` modes use [N4861](https://timsong-cpp.github.io/cppwp/n4861/), [N4950](https://timsong-cpp.github.io/cppwp/n4950/), and [N5050](https://timsong-cpp.github.io/cppwp/n5050/) respectively. Select [experimental mode](docs/future.md) explicitly with `-std=future`. It uses C++26 as its baseline. Pass `--proposal=P1280R0`, `--proposal=P1280R1` or `--proposal=P1280R2` to try one revision of integer width literals. All proposals are off by default.
 
 By default, the compiler parses some inline definitions in the target library on demand. Use `--eager-library` during library development to check unused inline definitions too. `--headers` and `--emit-ast` automatically use full parsing. Diagnostics for user headers and the main source file follow the usual rules.
 
@@ -102,6 +102,8 @@ The optional [browser Worker experiment](docs/worker.md) compiles the frontend a
 
 ## Development and verification
 
+Open `build/review.html` locally to filter the C++20, C++23 and C++26 requirements by clause, support status or evidence. The [audit guide](docs/audit.md#combine-measurements) describes how to add VM results, compiler comparisons, third-party libraries and source coverage.
+
 The [EDG comparison guide](docs/edg.md) covers frontend-only checks and native Linux execution. EDG results can be recorded separately from GCC and Clang results.
 
 The [builtin audit](docs/builtins.md) tracks compiler dependencies of the target library and how to compare portable bit counts against the intrinsic path.
@@ -110,7 +112,7 @@ The [builtin audit](docs/builtins.md) tracks compiler dependencies of the target
 make -j4 roadmap
 make protocol
 make wasm
-make inventory
+make inventory INVENTORY_FLAGS='--html build/review.html'
 make builtin-audit
 make -j4 test TEST_FLAGS=--strict
 make future

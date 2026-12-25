@@ -1,10 +1,10 @@
 # Frontend semantic architecture
 
-This is the design for the next frontend changes. The current compiler
-still uses [Context](../src/front/ast.hpp), a stack of parser scopes,
-canonical types and token replay. Migrate one query at a time so the
-[requirement inventory](../tests/conformance/requirements.toml) and the
-existing template, module and reflection suites can catch regressions.
+The frontend keeps canonical types and declarations in
+[Context](../src/front/ast.hpp). Parser scopes still hold local bindings.
+These are the current migration boundaries and the checks used to move
+one query at a time. The [inventory](../tests/conformance/requirements.toml)
+records which parts have fixtures in each dialect.
 
 ## Start with a name use
 
@@ -40,11 +40,223 @@ their own declaration order. A substituted class qualifier can therefore
 select members of a class defined after the template. Only unqualified
 calls add candidates through ADL, including in imported templates.
 
-Move the remaining direct table reads behind a lookup service. As
-dependent expressions acquire a semantic representation, store the
-lookup point alongside the enclosing scopes, import set, access context
-and evaluation mode. A trace should distinguish candidates excluded
-by declaration order from candidates rejected during overload resolution.
+[Argument-dependent lookup](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.argdep)
+keeps two visited sets. It associates the direct and indirect base
+classes of a completed argument class. A base specialization contributes
+its own template arguments only when it also occurs as an argument type.
+This distinction avoids both [unrelated candidates](../tests/conformance/cases/templates/adl-base-argument.cpp)
+and [unbounded instantiation](../tests/conformance/cases/templates/adl-base-pending.cpp)
+through a chain of deferred template arguments.
+
+For explicit function instantiation, first look up the terminal name.
+A function and a variable template from
+[different paths](../tests/conformance/cases/diagnostics/instantiate-inline-mixed.cpp)
+can conflict even if just one template could match the declaration.
+
+For an [unqualified instantiation](../tests/conformance/cases/templates/instantiate-edition-directive.cpp),
+the N4861 profile follows [active directives](https://timsong-cpp.github.io/cppwp/n4861/basic.lookup.unqual)
+during deduction, then checks
+[where the instantiation appears](https://timsong-cpp.github.io/cppwp/n4861/temp.explicit).
+In [N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.meaning#3.3) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/dcl.meaning#3.3), only
+templates nominable in the target namespace take part in deduction.
+The [query](../src/front/lookup.cpp) walks the namespace and its inline
+namespace set, comparing the declaration owner after stripping internal
+module prefixes. It excludes
+[unrelated templates introduced by using-declarations](../tests/conformance/cases/templates/nominable-using.cpp)
+and [using-directives](../tests/conformance/cases/templates/nominable-directive.cpp).
+The ordinary overload set retains such introductions.
+
+[SemanticContext](../src/front/lookup.hpp) contains the definition and
+instantiation epochs, current file and module visibility. A declaration
+index retains the first binding of a namespace type or object and records
+the separate sites of using-declarations and using-directives. Members
+and locals retain their class or block order. The enclosing function stays
+active inside local classes. The innermost declaration scope determines
+where an alias or inherited member is introduced.
+
+The overload log can contain a `lookup.excluded` event for a later
+declaration or introduction, even if ADL subsequently finds the same
+entity. This evidence is local to one compilation. Remaining work
+includes moving direct parser table reads behind these queries,
+checking more non-dependent expressions in unused definitions and
+recording complete lookup paths for qualified names.
+
+## Preserve identity at the object boundary
+
+An unnamed namespace can contain a class with the same spelling in
+two translation units. Its layout can differ. The type carries a
+translation-unit-local flag through cv and compound types, class
+specializations, packs and template template arguments. Folded constant
+arguments also retain local addresses from symbolic relocations,
+including [structural values](../tests/conformance/cases/templates/identity-local-structural.cpp).
+The flag governs the emission of functions, their static locals, and
+template data. CFIR local symbols are renamed on linking. The native
+backend keeps them local in the object file.
+
+[This two-file example](../tests/conformance/cases/templates/identity-local-static.cpp)
+checks both outcomes. The two unnamed enumeration types have separate
+counters. Both uses of the same externally shared specialization observe
+one counter. These checks concern code and storage identity. Full module
+exposure checks under [basic.link](https://timsong-cpp.github.io/cppwp/n4950/basic.link)
+remain open.
+
+### Compare definitions across source units
+
+One [definition index](../src/front/odr.cpp) lives as long as the
+translation graph. It retains token sequences and selected bindings
+by value so a unit can release its AST after translation. It compares
+token boundaries and named module attachment for ordinary external
+classes, named enumerations, inline functions and variables, and
+selected template definitions. For a declaration of several variables
+the index combines the shared specifiers with
+[one declarator](../tests/conformance/cases/language/odr-inline-separated.cpp)
+at a time. It also checks declared types, enumerator values and selected
+bindings in initializers and function bodies.
+
+Internal objects normally have different identities. A matching integral constant read
+[by value](../tests/conformance/cases/language/odr-equal-constant.cpp)
+can qualify for the [ODR exception](https://timsong-cpp.github.io/cppwp/n4950/basic.def.odr).
+[Taking its address](../tests/conformance/cases/diagnostics/odr-constant-address.cpp)
+changes the answer.
+
+The [template identity](../src/front/redeclaration.cpp) uses positional
+parameter names to distinguish overloads and partial specializations.
+Comparing a definition requires no instantiation. At the end of a unit,
+the index also checks corresponding uses in already instantiated free
+function bodies. This can catch a
+[different ADL target](../tests/conformance/cases/diagnostics/odr-template-adl.cpp)
+while leaving an [unused member](../tests/conformance/cases/language/odr-template-unused.cpp)
+uninstantiated.
+
+For an implicit default constructor the index walks retained global
+initializers and function bodies. It compares the selected constructor
+for each [base](../tests/conformance/cases/diagnostics/odr-ctor-base.cpp) or
+[member](../tests/conformance/cases/diagnostics/odr-ctor-template-default.cpp)
+by construction slot, including array elements, virtual bases and
+nested initialization. This also covers class template specializations.
+A discarded probe can create an initializer in the node arena without
+leaving it in a definition. Starting at retained roots avoids treating
+that as a use. A [complete type](../tests/conformance/cases/language/odr-ctor-unused.cpp)
+can still have an uninstantiated member initializer.
+
+For implicit copy and move constructors the index retains the
+[operation selected at initialization](../src/front/call.cpp) on the
+corresponding expression. A plain name can denote the source of a
+memberwise copy without an explicit call in the tree. The index visits
+the selected subobject constructors in the same order as lowering
+and compares the slots for [copy](../tests/conformance/cases/diagnostics/odr-copy-member.cpp)
+and [move](../tests/conformance/cases/diagnostics/odr-move-array.cpp)
+separately. [One operation of each kind](../tests/conformance/cases/language/odr-copy-move-independent.cpp)
+can legitimately select different overloads. A union copies its object
+representation, so the walk stops at that union.
+
+The same check covers [memberwise assignment](../tests/conformance/cases/diagnostics/odr-assign-member.cpp).
+The index visits retained assignment expressions and [named calls](../tests/conformance/cases/diagnostics/odr-assign-named.cpp)
+to explicitly defaulted operators. A slot identifies the containing
+class, the special member, its declaration for an explicit overload,
+and the [subobject position](../tests/conformance/cases/diagnostics/odr-assign-move-array.cpp).
+[Const and mutable source overloads](../tests/conformance/cases/language/odr-assign-const-overload.cpp)
+therefore have distinct slots. A conflict records both operators'
+declarations and the use in each translation unit. See
+[basic.def.odr](https://timsong-cpp.github.io/cppwp/n4950/basic.def.odr).
+
+When a call supplies too few arguments to fill every parameter, the
+[caller](../src/front/call.cpp) records the default expressions it
+actually uses. The ODR check includes their original preprocessed
+tokens. [Equal values](../tests/conformance/cases/diagnostics/odr-default-equivalent.cpp)
+can have different spellings. Supplying
+[an explicit argument](../tests/conformance/cases/language/odr-default-supplied.cpp)
+leaves that parameter's default out of the comparison. This evidence
+is collected only for jobs with multiple source inputs.
+
+For a named call, [function template argument binding](../src/front/template.cpp)
+retains the defaults used by each candidate until overload resolution
+chooses one. Only the selected candidate contributes evidence to the
+definition. The check compares the declaration pattern and parameter
+position before comparing the spelling, the bound argument and any
+retained calls in a constant argument. This catches both [different
+types behind one alias](../tests/conformance/cases/diagnostics/odr-template-default-alias.cpp)
+and [different calls with equal results](../tests/conformance/cases/diagnostics/odr-template-default-target.cpp).
+An [earlier explicit call](../tests/conformance/cases/diagnostics/odr-template-default-cached.cpp)
+can populate the specialization cache without consuming a default.
+The [binding trace](protocol.md#semantic-observations) reports the
+origin separately for each attempt.
+
+A conflict records the current location and a note for the prior one.
+Constructor selections and default arguments also point to the two
+declarations supplying the disputed behavior.
+The [job protocol](protocol.md#interpreting-a-result) marks these
+cross-unit diagnoses as ill-formed with no diagnostic required.
+Source roots in one job can be compared. Separately built objects carry
+no such index. Default template arguments on class and alias template-ids,
+assignment templates and dependent members still need more binding
+evidence.
+Missing or incomparable observations leave the rule unchecked.
+
+### Determine copy and move operations
+
+[Class completion](../src/front/assignment.cpp) derives the parameter
+of the implicit copy constructor and assignment operator for each
+record. A class subobject that only accepts a mutable reference can
+affect the signature of its containing type. Arrays use their element
+type. In a copy from a const reference, [mutable members](../tests/conformance/cases/language/copy-cv-subobjects.cpp)
+retain their own qualification. This affects overload selection and
+[exception specifications](../tests/conformance/cases/language/assign-cv-exception.cpp).
+
+The [transfer plan](../src/front/transfer.cpp) distinguishes the
+properties of a defaulted declaration from the operation chosen at a
+use. A defaulted move defined as deleted
+[remains visible in reflection](../tests/conformance/cases/library/defaulted-move-deleted-reflection.cpp).
+Overload resolution can then [use the copy](../tests/conformance/cases/language/defaulted-move-fallback.cpp).
+An [explicitly deleted move](../tests/conformance/cases/diagnostics/defaulted-move-explicit-delete.cpp)
+can still win and cause an error. See
+[class.copy.ctor](https://timsong-cpp.github.io/cppwp/n4950/class.copy.ctor)
+and [class.copy.assign](https://timsong-cpp.github.io/cppwp/n4950/class.copy.assign).
+
+A copy or move constructor may have [trailing default arguments](https://timsong-cpp.github.io/cppwp/n4950/class.copy.ctor).
+A memberwise copy prepares an ordinary call with a placeholder for
+the source reference. Lowering supplies the address of each matching
+subobject and evaluates the remaining arguments separately. In an
+[array copy](../tests/conformance/cases/language/copy-default-lifetime.cpp),
+temporary cleanup runs before the next element. If initialization
+fails, [completed elements](../tests/conformance/cases/language/copy-default-cleanup.cpp)
+are destroyed in reverse order. The enclosing implicit constructor's
+[exception specification](https://timsong-cpp.github.io/cppwp/n4950/except.spec)
+accounts for those argument expressions. A [trait query](../tests/conformance/cases/library/copy-default-nothrow-dependent.cpp)
+can require a deferred default while leaving the constructor body
+uninstantiated. Omitted arguments cannot break a [tie between identical
+source bindings](../tests/conformance/cases/diagnostics/copy-default-ambiguous.cpp).
+Copy-initialization [filters explicit constructors](../tests/conformance/cases/language/copy-default-tie-explicit.cpp)
+before comparing them.
+
+[Memberwise assignment](https://timsong-cpp.github.io/cppwp/n4950/class.copy.assign)
+uses an lvalue destination even in a [move assignment](../tests/conformance/cases/language/assign-receiver-move.cpp).
+It compares reference bindings by the same [ordering rules](../src/front/partial.cpp)
+as an ordinary call. A [better destination and better source](../tests/conformance/cases/diagnostics/assign-receiver-cross.cpp)
+in different candidates leave no winner. A defaulted definition retains
+its own declaration when the object at the [original call](../tests/conformance/cases/language/assign-receiver-default-body.cpp)
+was an xvalue. A selected operator returning a class object has a
+[discarded result](../tests/conformance/cases/language/assign-receiver-discard.cpp)
+with a destructor.
+
+For [assignment by value](../tests/conformance/cases/language/assign-value-member.cpp),
+the member call has two placeholders. The left one denotes the
+destination and the right one supplies the argument for a separate
+parameter object. A [mutable subobject](../tests/conformance/cases/language/assign-value-const.cpp)
+can select a different constructor from a const subobject of the same
+type. Selecting an accessible assignment operator can make the
+[enclosing assignment viable](../tests/conformance/cases/library/assign-value-copy-traits.cpp).
+Defining its body can then [fail to copy the parameter](../tests/conformance/cases/diagnostics/assign-value-deleted.cpp).
+The generated call checks access in the enclosing class and preserves
+[cleanup on exceptions](../tests/conformance/cases/language/assign-value-throw-after.cpp).
+
+The [handler declaration](../src/front/except.cpp) also prepares
+copy-initialization. The [runtime match](../src/front/unwind.cpp) supplies
+the address of the exception object or a base subobject. The handler
+becomes active [after parameter initialization](https://timsong-cpp.github.io/cppwp/n4950/except.handle).
+An exception escaping the copy constructor or an argument-producing
+function during this step [terminates execution](https://timsong-cpp.github.io/cppwp/n4950/except.terminate).
 
 ## Substitute a dependent type
 
@@ -55,39 +267,168 @@ now retains the written alias and checks it after binding the parameters.
 A failure in the immediate context discards a candidate. An error in a
 required definition can still terminate translation.
 
-1. Represent an alias use, its arguments and source sites in the
-   dependent AST. Preserve definition-time bindings for non-dependent
-   names. Keep the instantiation point and deduced arguments separately.
-2. Have substitution return a type or structured failure. Record the
-   phase and original site. Keep deduction, deferred checks, constraint
-   satisfaction and ordering as separate decisions. Preserve laziness
-   for a [pending class](../tests/conformance/cases/library/trait-incomplete-specialization.cpp).
-3. Compare replay and AST substitution on the same immutable inputs.
-   Check reference collapsing, nested expansions, ambiguous partials,
-   failed requirements and hard errors. Compare the winner and diagnostic
-   location as well as acceptance. Retire token replay for that form only
-   when those observations agree.
+[DependentType and DependentApplication](../src/front/dependent.hpp) represent
+a fixed type, a positional parameter or an application of an alias
+or class template with cv, pointer and reference layers. Each operator
+retains its source site. An application retains the declaration
+selected at definition time.
+Substitution checks explicit arguments in the caller's scope, including
+[discarded arguments](../tests/conformance/cases/templates/alias-nested-discard.cpp),
+then evaluates the alias with its own bindings. Redeclaration matching
+can follow just the selected argument while preserving
+[the layer a qualifier applies to](../tests/conformance/cases/diagnostics/alias-nested-bad-redecl.cpp).
 
-The optional [selection log](protocol.md#template-specialization-observations)
-records actual attempts today. An attempt number links events within a
-log. Instance text is a display value. Future events should also carry
-entity and source IDs, rule references, parent causes and an indication
-of tentative evaluation. Never force an instantiation to explain it.
+When the arguments are already types, the [binder](../src/front/template.cpp)
+accepts them directly. [Reflection substitution](../src/front/reflection_substitute.cpp)
+and dependent type substitution share the same position checks, pack
+names and pending class bindings. A [later partial specialization](../tests/conformance/cases/library/reflect-substitute-pending.cpp)
+can still apply when the class is completed. An exported alias with a
+retained target contributes its type structure to the [module index](modules.md).
+
+[Omitted arguments](https://timsong-cpp.github.io/cppwp/n4950/temp.arg)
+use the declaration's environment. For `template<class T, class U = T*,
+class V = Box<U>>`, substitution into `V` uses the previously bound
+`U` of this template. [Merging defaults](https://timsong-cpp.github.io/cppwp/n4950/temp.param)
+retains the original operator locations and parameter positions even if
+[a later definition changes the names](../tests/conformance/cases/templates/default-type-merged.cpp).
+Deduction, specialization checks, reflection and ordinary binding can
+share these type-ids. An override skips the default completely.
+
+Member templates, constraints, mixed arguments, projections that change
+parameter positions and pack expansions can still use token replay. Check the `last_substitution` field on a candidate to
+distinguish the two paths and inspect nested [expansion sites](protocol.md).
+
+Each class template parameter scope records its owner. When lookup
+reaches that scope in a class member, a declaration inherited from
+a [non-dependent base](https://timsong-cpp.github.io/cppwp/n4950/temp.local)
+can hide the parameter. Dependent bases and the leading return type
+outside class scope need different treatment. Earlier block or function
+bindings still win. This covers direct parameter bindings. Expressions
+that recover dependency from saved tokens still require separate checks.
+
+For [out-of-class definitions](../tests/conformance/cases/templates/lookup-inherited-later.cpp),
+the parser normalizes a copy of the class template-id to match its head.
+It then [binds the arguments by position](../src/front/redeclaration.cpp)
+under the names used by the definition. The definition keeps its original
+tokens. This matters for inherited names, unrelated names that coincide
+with an earlier parameter, and [permutations of names](../tests/conformance/cases/templates/member-rebind-rotate.cpp).
+
+[Member definitions](../src/front/member_definition.cpp) and
+[explicit specializations](../src/front/specialization.cpp) share the
+selected function's identity and default arguments. Declaration-only
+requests made inside instantiations are tracked separately from direct
+uses. This distinction permits resolving a still undefined member at
+a later declaration. The [reverse dependency index](../src/front/redeclaration.cpp)
+groups pending classes and delayed functions by the forward declaration
+that supplied the primary pattern. A definition detaches its group,
+rebinds parameters by position and resumes demanded bodies. A subsequent
+explicit specialization can satisfy the demand first. The index skips
+those entries. A failed tentative selection restores the pending binding
+so a later use can still complete the class.
+
+This index lives for one translation. It leaves [incomplete classes](../tests/conformance/cases/library/trait-incomplete-specialization.cpp)
+lazy. Reuse across translations still needs dependencies on the full set
+of lookup results, constraints, definitions and instantiation contexts.
+
+When taking the [address of an overload set](../src/front/function_pattern.cpp),
+the target signature participates in deduction. This includes the result
+type. Call expressions and address resolution share the comparison of
+function template patterns, with the return-type comparison enabled only
+where it applies. Pattern parameters retain their defining template-head
+so nested templates can independently rename an outer and an inner
+parameter with the same index.
+
+A [full class specialization](https://timsong-cpp.github.io/cppwp/n4950/temp.expl.spec)
+binds the arguments of its primary once, including default arguments.
+The canonical type links an earlier declaration, the definition and
+later uses. Completing that type bypasses partial deduction. The
+definition declares [ordinary members](../tests/conformance/cases/templates/specialized-class-default.cpp)
+whose bodies and defaults require checks even if the class goes unused.
+A member template may still have [its own template-head](../tests/conformance/cases/templates/specialized-class-template.cpp).
+A forward declaration alone continues to suppress instantiation of the
+primary. These rules cover namespace-scope full specializations.
+
+[Function patterns](../src/front/function_pattern.cpp) decompose a
+declarator for both deduction and [partial ordering](../src/front/partial.cpp).
+The latter compares symbolic types in both directions. The declaring
+class, result type, parameter list and exception specification share
+the same bindings, so a repeated type can make a pattern more specific.
+An [inner pack](../tests/conformance/cases/templates/partial-function-member-unary.cpp)
+belongs to its function type. The containing call still consumes just
+one function pointer. If neither direction succeeds, two viable
+[patterns remain unordered](../tests/conformance/cases/diagnostics/partial-function-pointer-cross.cpp).
+
+A trailing pack in a nested function type or template-id has its own
+element positions. The surrounding parameter index cannot split a
+[repeated pack](../tests/conformance/cases/templates/partial-nested-wrapped.cpp)
+into unrelated sequences. Deduction tracks the length separately,
+including an [empty sequence](../tests/conformance/cases/templates/partial-nested-empty.cpp).
+By-value array parameters lose only the first bound. Deduction and
+ordering both use the resulting [pointer to an array](../tests/conformance/cases/templates/adjust-array-matrix.cpp).
+An array reference retains every bound.
+
+[Call deduction](../src/front/template.cpp) checks the argument count
+before satisfying constraints for candidates with a known parameter
+list. This avoids a [recursive constraint](../tests/conformance/cases/templates/arity-before-constraints-ctor.cpp)
+when probing a move constructor. A default argument on a prior
+declaration remains available. An expansion with uncertain length
+defers the check to the substituted signature. Address selection and
+reflection use separate lookup modes because a function can be named
+without being called.
+
+The frontend distinguishes a special member defaulted on its first
+declaration from one [defaulted later](../tests/conformance/cases/language/defaulted-late-field.cpp).
+For the latter it checks deletion at the definition, generates the
+required initialization or transfer, and preserves the declared
+exception specification. This distinction also controls triviality,
+[value initialization](../tests/conformance/cases/vm/defaulted-late-uninitialized.cpp)
+and the [reflection query](../tests/conformance/cases/library/defaulted-late-reflection.cpp)
+for a user-provided function.
+
+A [user-provided destructor](../src/front/special.cpp) can be declared
+where a type stored through a pointer is incomplete. The definition
+triggers access checks and instantiation of its base and member
+destructors. This lets [an owner](../tests/conformance/cases/language/destructor-definition-complete.cpp)
+complete its implementation type before the handle deletes the pointer.
+Defining the owning destructor [too early](../tests/conformance/cases/diagnostics/destructor-definition-incomplete.cpp)
+exposes the C++26 incomplete-delete diagnostic.
+
+A member class has a type as soon as the enclosing specialization is
+formed. [Its definition](../src/front/deduction.cpp) retains the base
+clause, body, access, alignment and enclosing bindings. A completeness
+request consumes that pending definition and any saved out-of-class
+members. This lets a [nested cursor](../tests/conformance/cases/templates/member-class-crtp.cpp)
+derive from a class that is incomplete when its enclosing base is formed.
+
+The [selection log](protocol.md#template-specialization-observations)
+records competing patterns in each selection attempt. The
+[semantic log](protocol.md#semantic-observations) follows a single entity
+across naming, rebinding, completion and reuse. It also records nested
+constraint checks and tentative substitutions. Both observe work as it
+happens. Neither should force an instantiation to explain it.
 
 ## Imports, reflection and invalidation
 
-Keep the [current interface reader](modules.md) as a comparison path
-while introducing serialized declarations and dependencies. Check
-identity across repeated imports, partitions and diamonds. Compare
-ODR-relevant definitions across translation units. Include the dialect,
-proposal revisions, target, resource snapshot, visible declarations and
-reachable definition versions in cache dependencies. An edit that adds
-an overload can invalidate a previous negative lookup.
+A [module interface](modules.md) may contain an export index with the
+declaring module, re-export paths, signatures and generated class layout.
+Loading an image still rebuilds declarations from the bundled token
+streams. The graph checks the new index against those declarations.
+Indices do not replace the private definitions needed by an exported
+template. A declaration's display name alone cannot establish ODR
+equivalence across translation units.
 
-Give [reflection](reflection.md) and ordinary syntax the same lookup and
-access queries. A proposed evaluation context should distinguish a probe,
-constant evaluation and committed declaration injection. Stage generated
-declarations until their point of introduction. Roll back mutations on a
-failed probe while retaining its trace. Test a reflected member used by
-an exported template before and after an interface edit, then compare a
-clean rebuild with the incremental result.
+[EvaluationContext](../src/front/reflection.hpp) distinguishes a probe,
+a required constant expression and a consteval block. Aggregate
+definitions accumulate in the block's private list. The frontend checks
+the enclosing scope and completion state, then publishes the list only
+after evaluation succeeds. Failed probes cannot inject a declaration.
+This transaction covers aggregate injection. Other speculative operations
+still require their own handling of mutable frontend state.
+
+[Module integration tests](../tests/modules.py) exercise a generated
+record, an exported template and a private helper reached through a
+re-export. They edit the provider, reject mixed snapshots and compare
+repeated imports from saved images. Further cache reuse must account for
+the dialect, proposal revisions, target, resources, visible declarations
+and reachable definitions. Adding an overload can invalidate a previous
+negative lookup.

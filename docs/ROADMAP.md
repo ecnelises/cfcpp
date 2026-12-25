@@ -7,75 +7,87 @@ library requirement with a reproducible example.
 
 ## P0 · Establish the evidence
 
-* [x] Keep header probes, clause labels, and strict VM results separate
-  in the [inventory](../tests/conformance/README.md#standards-inventory).
-  Its first [ten reviewed claims](../tests/conformance/requirements.toml)
-  include ordinary templates, reference formation and a change in fold
-  constraint ordering. A pass supports only the recorded observation.
+* [x] Index C++20, C++23 and C++26 expectations and observations by
+  case, clause and reviewed requirement. The [inventory](../tests/conformance/README.md#standards-inventory)
+  distinguishes positive, negative, boundary and edition-specific
+  evidence. Keep growing the [reviewed subset](../tests/conformance/requirements.toml).
 * [x] Move cv, reference, array and pointer transformations to library
   templates. The [builtin audit](builtins.md) enforces the reviewed
   boundary. Keep layout, lifetime and temporary-binding queries visible.
-* [ ] Add a reviewed requirement for each reproduced disagreement.
-  Capture the smallest accepted case, rejection, boundary or edition
-  change that will detect a regression. Record the compiler revision,
-  target, SDK, library and draft separately in differential runs.
-* [ ] Compare the same fixtures with Clang, GCC and [EDG](edg.md).
-  Run a second comparison with the same headers where possible to
-  distinguish frontend differences from differences between libraries.
-  Track unavailable modes and tools explicitly.
-* [ ] Add source and branch coverage by suite. Pin external revisions
-  and map selected Clang SemaCXX, GCC and libc++ cases to requirements.
-  Keep external expectations and licenses with the source.
-* [ ] Compile small, pinned consumers of fmt, Catch2, range-v3 and
-  nlohmann/json. Record the first failing stage and reduce each issue
-  before expanding the input. Track self-compilation by translation unit
-  and eventually compare stage outputs and test results.
+* [x] Add [line and branch coverage](audit.md#measure-compiler-source-coverage)
+  per suite, plus [comparison profiles](audit.md#compare-implementations)
+  for GCC, Clang and [EDG](edg.md). Record unavailable modes and libraries.
+* [x] Pin selected Clang SemaCXX, GCC testsuite and libc++ inputs and
+  try small [library consumers](audit.md#run-external-tests-and-consumers)
+  for fmt, Catch2, range-v3 and nlohmann/json. Keep compatibility
+  adaptations separately identified. The optional Catch2 implementation
+  check runs a registered assertion in the VM and verifies its output.
+* [x] Add [self-compilation](audit.md#rebuild-the-compiler) by translation
+  unit, native stage linking, VM and native smoke tests and repeated
+  rebuilds with object and executable comparisons.
+* [x] [Link evidence](audit.md#combine-measurements) by edition to the
+  same reviewed claim. Preserve reference diagnostic locations and
+  separate the original and adapted external results.
+* [ ] Reduce remaining external discrepancies into reviewed requirements.
+  Increase the share of consumers executed with unmodified headers.
+  Run a stable self-hosted compiler through the clause suite and extend
+  the host coverage beyond x86-64 Linux.
 
 ## P0 · Improve frontend analysis
 
-1. Share name search and track declaration identity. Ordinary object and
-   type uses now share namespace traversal with overload lookup.
-   [Dependent calls](standards.md#dependent-calls) preserve namespace
-   function candidates from the definition context. Unqualified calls
-   can add candidates through ADL. Qualified calls and function addresses
-   use the original namespace overload set. Next, check non-dependent
-   names in template bodies before their first instantiation.
-2. Replace token replay in small steps, starting with the dependent
-   type arguments of alias templates. Retain both the written form and
-   its deduced type. Compare the selected specialization and failure site
-   before switching each representation.
-3. Give module imports, re-exports, generated declarations and ordinary
-   source the same identity and visibility rules. Exercise changes to
-   imported template definitions and failed reflection probes before
-   reusing results across compilations.
-
-The [frontend plan](SEMANTIC-ARCHITECTURE.md) describes the boundaries and
-acceptance tests for these steps.
+1. [Namespace search and declaration order](SEMANTIC-ARCHITECTURE.md#start-with-a-name-use)
+   now cover ordinary uses, overload sets, introductions and late
+   declarations. ADL tracks base classes separately from argument types.
+   Out-of-class definitions bind renamed parameters by position.
+   Template arguments carry translation-unit identity
+   into object emission. Continue moving parser table reads behind
+   shared queries and checking non-dependent names at definition time.
+2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
+   covers nested aliases, class template-ids and default type arguments.
+   Direct reflection of these specializations shares ordinary binding
+   and deferred class completion. Migrate mixed arguments and constraints
+   next. A reverse index now links a forward declaration to pending class
+   and function instantiations. Extend dependency tracking to changes in
+   lookup results before reusing instantiations across translations.
+3. Exercise the [module boundary](modules.md) with generated declarations,
+   partial specializations and re-exports. Validate the semantic index
+   alongside the replay image. Extend the [cross-unit checks](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units)
+   from supported template patterns, instantiated calls, used default
+   arguments, named calls with default template arguments, implicit
+   constructors and memberwise assignment to class and alias template-ids and independently
+   emitted artifacts. Exercise the
+   [incremental builder](modules.md#incremental-native-build) with
+   import-only images, including private fragment edits and external
+   providers. A standalone semantic import representation remains open.
+4. Extend the [reflection](reflection.md) evaluation context and staged
+   aggregate definitions to other stateful queries. Compare failed
+   probes, successful injections and visibility after import.
 
 ## P1 · Explain and replay
 
-The [Worker overload example](worker.md#inspecting-an-overload-set)
-exposes named call decisions through the same request as the
-[specialization trace](future.md#comparing-specialization-decisions)
-and [range lifetime trace](engine.md#range-for-lifetime-observation).
-Next, record names excluded by lookup separately from rejected candidates.
-Add conversion steps, constraint atoms, constant evaluation, layout
-and unwinding. Compare proposal profiles by source range and declaration
-identity. Event IDs belong to a single run. Keep traces opt-in. Test identical
-diagnostics and execution with observations enabled and disabled.
+The [Worker overload example](worker.md#inspecting-an-overload-set),
+[specialization trace](future.md#comparing-specialization-decisions),
+[template and constraint events](protocol.md#semantic-observations)
+and [range lifetime trace](engine.md#range-for-lifetime-observation)
+use the job protocol. Excluded lookup results have separate events from
+overload candidates. Add conversion steps, constant evaluation, layout
+and unwinding. Event IDs belong to a single run.
+Keep tracing opt-in and check that it preserves observable results.
 
-Develop the [analysis VM](ANALYSIS-VM.md) from individual reproducible
-executions toward bounded exploration. Keep unsupported analysis,
-resource exhaustion and language violations distinct.
+The [analysis VM](ANALYSIS-VM.md) can record, replay and explore selected
+argument orders for two to four scalar parameters. The checked VM
+tracks [explicit replacements](vm.md#explicit-replacement-and-laundering)
+and can explain stale pointers. Extend those histories to partial
+storage reuse, implicit creation and scheduling.
+Keep model limitations and resource exhaustion separate from violations.
 
 ## P2 · Compare experimental wording
 
-The [future dialect](future.md) already separates experimental runs from
-standard-mode evidence. The registry is empty. For the first
-implementation pin a revision, describe its applicable baseline and add
-enabled, disabled and invalid-revision tests. Require equivalent profile
-resolution through the CLI, request adapter, IR and replay. Then add
-dependency and conflict checks, including competing revisions of the same
-paper. A historical defect policy needs its own tested semantics before
-it can be offered as resolved. Preserve the original request and the
-effective profile for each comparison.
+The [future dialect](future.md) separates experimental runs from
+standard-mode evidence. P1280R0, R1 and R2 have distinct library profiles.
+The resolver checks dependencies, conflicts and competing revisions,
+including when reloading CFIR. Add more isolated revisions with explicit
+tests for the proposed wording and preserve both requested and resolved
+profiles. The optional [CWG 3189 resolution](future.md#dated-issue-resolutions)
+compares union destructor rules with the N5050 baseline. Continue
+isolating individual corrections and historical wording.

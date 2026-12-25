@@ -1,23 +1,38 @@
 """Regression tests for the test oracles themselves."""
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
-from io import StringIO
+from io import BytesIO, StringIO
 import json
+import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import tarfile
+import tomllib
+from types import SimpleNamespace
 import hashlib
-from runner import edg
+from runner import audit, bootstrap, edg
 from runner.snapshot import snapshot, TOOLS
 from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from inventory import edition, observations, requirements, reviewed_cases
-from runner.execute import Invocation, Translation, Verdict, compare, diagnostic, outcome, run_one
+import evidence
+import review_page
+from inventory import (edition, fixture_matrix, observations, probe_translation, requirements, reviewed_cases,
+                       selected_cases)
+from source_coverage import summarize
+from differential import edg_gnu_flags, join, reference_environment
+from runner.pins import consumer_jobs, consumer_profiles
+from upstream import (DATA, cached, catch_amalgamation, expectation,
+                      rename_template_macro, unpack)
+from runner.audit import verdict as audit_verdict
+from runner.execute import (Invocation, Translation, Verdict, compare, diagnostic,
+                            negative_reference, outcome, run_one)
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import (bounded_map, counts, junit, progress, schedule, sweeps, runtime_roots,
-                 report_row, reference_skip, write)
+                 report_row, reference_mode, reference_skip, write)
 
 
 class TestHarness(unittest.TestCase):
@@ -159,6 +174,661 @@ class TestHarness(unittest.TestCase):
                        dict(difference=[], negative=[self.case.id]), dict(years=[20, 20])]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 evaluate(**change)
+
+    def test_translation_probes(self):
+        probe = {"source": "auto x = f();", "code": "E.lookup.name", "line": 1}
+        rule = dict(clause="dcl.pre", claim="Lookup", support="unimplemented", years=[20],
+                    probe=probe)
+        def review(**changes):
+            return requirements({"r": dict(rule, **changes)}, [], {20: {"dcl.pre": "1"}}, {})
+        self.assertEqual(review()["r"]["probe"], probe)
+        for changes in (dict(support="implemented"), dict(probe={"source": ""}),
+                        dict(probe=dict(probe, line=2)), dict(probe=dict(probe, line=True))):
+            with self.assertRaises(ValueError):
+                review(**changes)
+        with patch("inventory.subprocess.run") as check:
+            p = check.return_value
+            p.returncode = 1
+            diagnostic = {"severity": "error", "location": {"file": "-", "line": 1},
+                          "code": "E.lookup.name"}
+            p.stderr = json.dumps(diagnostic)
+            self.assertFalse(probe_translation(Path(), 20, probe)["needs_review"])
+            p.stderr = json.dumps(dict(diagnostic, code="E.parse"))
+            self.assertTrue(probe_translation(Path(), 20, probe)["needs_review"])
+            p.returncode = -9
+            with self.assertRaises(ValueError):
+                probe_translation(Path(), 20, probe)
+            p.returncode = 0
+            p.stdout = json.dumps({"format": "cfcpp.check/1", "draft": "n4861",
+                                   "standard": "c++20", "target": "vm",
+                                   "sources": [{"status": "accepted"}]})
+            self.assertEqual(probe_translation(Path(), 20, probe),
+                             {"accepted": True, "needs_review": True})
+
+    def test_fixture_matrix(self):
+        old, new = self.case, replace(self.case, year=26, mode="run", result=42, code="")
+        unreviewed = replace(self.case, id="suite/unreviewed")
+        cases = [old, new, unreviewed]
+        lookup = {20: {"dcl.pre": "1", "other": "3"}, 26: {"dcl.pre": "2"}}
+        rule = dict(clause="dcl.pre", claim="Edition change", support="partial",
+                    by_year={"cxx26": "implemented"}, years=[20, 26], difference=[old.id])
+        claims = requirements({"one": rule}, cases, lookup, {})
+        rows = fixture_matrix(cases, claims, {(old.id, "n4861"): "PASS"})
+        self.assertTrue(rows[old.id]["edition_difference"])
+        self.assertFalse(rows[unreviewed.id]["edition_difference"])
+        editions = rows[old.id]["editions"]
+        self.assertEqual(editions["c++20"]["expected"]["line"], old.line)
+        self.assertEqual(editions["c++20"]["polarity"], "negative")
+        self.assertEqual(editions["c++20"]["vm_O0"], "PASS")
+        self.assertEqual(editions["c++26"]["polarity"], "positive")
+        self.assertEqual(editions["c++26"]["vm_O0"], "UNMEASURED")
+        self.assertEqual(editions["c++26"]["claims"]["one"]["review"], "implemented")
+        self.assertEqual(claims["one"]["editions"]["c++26"]["roles"]["difference"], 1)
+        self.assertFalse(rows[unreviewed.id]["editions"]["c++20"]["claims"])
+        info = edition(20, lookup[20], [old, unreviewed], {}, {}, claims)
+        self.assertEqual(info["requirement_counts"]["partial"], 1)
+        self.assertEqual(info["unreviewed_clauses"], ["other"])
+        for overrides in ({"cxx23": "partial"}, {"cxx26": "PASS"}, 42):
+            with self.assertRaises(ValueError):
+                requirements({"rule": dict(rule, by_year=overrides)}, cases, lookup, {})
+        with self.assertRaisesRegex(ValueError, "no edition difference"):
+            requirements({"rule": rule}, [old, replace(old, year=26, line=9)], lookup, {})
+
+    def test_review_page(self):
+        case = replace(self.case, purpose='A < B & "</script><img src=x>"')
+        cases = [case]
+        rule = dict(clause="dcl.pre", claim='Read "T" & <U>', support="partial",
+                    years=[20], negative=[case.id])
+        lookup = {year: {"dcl.pre": "1"} for year in (20, 23, 26)}
+        claims = requirements({"one": rule}, cases, lookup, {})
+        record = claims["one"]["editions"]["c++20"]
+        self.assertEqual(review_page.flags(record), ["unmeasured"])
+        refs = {"ref": {"status": "FAIL", "reference_diagnostic": {"match": "different-line"}}}
+        record["evidence"][0]["comparison"] = refs
+        self.assertEqual(review_page.flags(record), ["attention", "reference", "unmeasured"])
+        record["upstream"] = [dict(suite="gcc", profile="original", id="input.C",
+                                  status="PASS", expected={"check": True})]
+        info = {}
+        for year in lookup:
+            data = edition(year, lookup[year], cases if year == 20 else [], {}, {}, claims)
+            info[f"c++{year}"] = dict(data, headers={"accepted": 1, "total": 2})
+        report = dict(editions=info, requirements=claims, requirements_sha256="m",
+                      snapshot_sha256=dict(tools={"cfcpp": "c"}, cases="cases", library="lib"))
+        page = "".join(review_page.render(report, cases))
+        self.assertEqual(page, "".join(review_page.render(report, cases)))
+        self.assertNotIn("<img", page)
+        self.assertNotIn("<script src=", page)
+        self.assertIn("&lt;/script&gt;", page)
+        self.assertIn("Read &quot;T&quot; &amp; &lt;U&gt;", page)
+        self.assertIn('id="claim-one"', page)
+        self.assertIn("different-line", page)
+        self.assertIn("input.C", page)
+        self.assertIn('data-review="partial"', page)
+        self.assertIn("1 unmeasured fixture", page)
+        self.assertEqual(review_page.totals({"PASS": 2, "SKIP": 3, "FAIL": 1}), "2 / 3 pass")
+        rates = review_page.audit_counts({"PASS": 2, "SKIP": 3, "FAIL": 1, "ERROR": 2})
+        for label in ("2 pass", "3 skipped", "1 different", "2 errors"):
+            self.assertIn(label, rates)
+        self.assertEqual(review_page.audit_counts({"PASS": 0}), "No observations")
+
+    def test_inventory_coverage(self):
+        hashes = {"tools": {"cfcpp": "a" * 64}, "cases": "tree"}
+        inputs = dict(hashes, tools={"cfcpp": "b" * 64})
+        with TemporaryDirectory() as work:
+            root = Path(work) / "src"
+            root.mkdir()
+            (root / "file.cpp").write_text("int f() { return 1; }")
+            stats = dict(lines=dict(covered=1, count=2), branches=dict(covered=0, count=0))
+            group = dict(totals=stats, files={"src/file.cpp": stats})
+            observations = dict.fromkeys(evidence.STATUSES, 0)
+            observations["PASS"] = 1
+            suite = self.case.id.split("/")[0]
+            item = dict(group, case_files=1, observations=observations)
+            report = dict(format="cfcpp.coverage/1", requirements_sha256="m", snapshot_sha256=inputs,
+                          source_sha256=evidence.tree_digest(root), level=0, selection="all", filter="",
+                          targets="vm", strict_pass=True, llvm_cov="LLVM", combined=group, suites={suite: item})
+            path = Path(work) / "coverage.json"
+
+            def read(**changes):
+                path.write_text(json.dumps(dict(report, **changes)))
+                return evidence.coverage(path, [self.case], {}, hashes, "m", root)
+
+            summary = read()
+            self.assertEqual(summary["combined"], stats)
+            self.assertEqual(summary["instrumented_sha256"], "b" * 64)
+            self.assertEqual(summary["suites"][suite]["observations"]["PASS"], 1)
+            page = "".join(review_page.coverage(summary))
+            self.assertIn("1 / 2 · 50.0%", page)
+            self.assertIn("No mapped sites", page)
+            for changed in (dict(source_sha256="stale"), dict(requirements_sha256="old"),
+                            dict(snapshot_sha256=dict(inputs, cases="stale")), dict(level=1),
+                            dict(strict_pass=False), dict(targets="vm,host"), dict(suites={}),
+                            dict(combined=dict(group, files={"../file.cpp": stats})),
+                            dict(combined=dict(group, totals=dict(stats, lines=dict(covered=0, count=2)))),
+                            dict(suites={suite: dict(item, case_files=0)})):
+                with self.assertRaises(ValueError):
+                    read(**changed)
+            (root / "file.cpp").write_text("int f() { return 2; }")
+            with self.assertRaisesRegex(ValueError, "different compiler sources"):
+                read()
+
+    def test_inventory_upstream(self):
+        hashes = {"tools": {"cfcpp": "v1"}, "library": "tree", "cases": "cases"}
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            data = root / "upstream"
+            data.mkdir()
+            manifest = data / "manifest.toml"
+            manifest.write_text('[clang]\ntest = []\n[gcc]\ntest = []\n[libcxx]\n'
+                                'support = {file = "common.h"}\n[[libcxx.test]]\n'
+                                'path = "test/probe.cpp"\nsha256 = "fixture"\n'
+                                'requirement = "one"\nresult = 0\n')
+            report = root / "audit.json"
+
+            def reviewed():
+                return {"one": {"clause": "dcl.pre", "editions": {
+                    f"c++{year}": {"review": "partial"} for year in (20, 23, 26)}}}
+
+            pins = tomllib.loads(manifest.read_text())
+            plan = evidence.external_plan(pins, reviewed())
+            self.assertEqual(len(plan), 6)
+            key = ("libcxx", "probe.cpp", "c++20")
+            raw = dict(plan[(*key, "original")], phase="preprocess", status="DIFF",
+                       diagnostic=dict(code="E.cpp", location=dict(file="libcxx/common.h", line=3)))
+            adapted = dict(plan[(*key, "intrin-declaration")], phase="vm", status="PASS",
+                           execution=dict(result=0, stdout="", stderr=""))
+            record = dict(format="cfcpp.upstream/1", input_sha256=evidence.tree_digest(data),
+                          requirements_sha256="m", pins={"libcxx": pins["libcxx"]},
+                          snapshot_sha256=dict(tools=hashes["tools"], library="tree"),
+                          years=[20], filter="", results=[adapted, raw])
+            report.write_text(json.dumps(record))
+            claims = reviewed()
+            summary = evidence.upstream([report], claims, hashes, "m", data)
+            editions = claims["one"]["editions"]
+            self.assertEqual(editions["c++20"]["review"], "partial")
+            self.assertEqual([r["status"] for r in editions["c++20"]["upstream"]], ["DIFF", "PASS"])
+            self.assertEqual(summary["editions"]["c++26"]["libcxx/original"]["UNMEASURED"], 1)
+            with self.assertRaisesRegex(ValueError, "repeated"):
+                evidence.upstream([report, report], reviewed(), hashes, "m", data)
+            for diff in [dict(results=[raw]), dict(results=[raw, raw]),
+                         dict(results=[raw, dict(adapted, source_sha256="old")]),
+                         dict(results=[raw, dict(adapted, expect={"result": 1})]),
+                         dict(results=[raw, dict(adapted, status="DIFF")]),
+                         dict(results=[dict(raw, status="PASS"), adapted]),
+                         dict(input_sha256="old"), dict(snapshot_sha256={}),
+                         dict(years=[23]), dict(requirements_sha256="old")]:
+                report.write_text(json.dumps(dict(record, **diff)))
+                with self.assertRaises(ValueError):
+                    evidence.upstream([report], reviewed(), hashes, "m", data)
+
+    def test_inventory_library_only(self):
+        pins = tomllib.loads((DATA / "manifest.toml").read_text())
+        hashes = {"tools": {"cfcpp": "tool"}, "library": "lib"}
+        control = dict(status="PASS", standard="c++26")
+        compiler = dict(version="<compiler>", sha256="4" * 64)
+        rows = []
+        for name in ("fmt", "catch2", "range-v3", "json"):
+            for year, job in consumer_jobs(name, pins["library"][name], DATA, [26],
+                                           experiments=True, implementations=True):
+                self.assertEqual(year, 26)
+                if "result" in job["expect"]:
+                    run = dict(standard=job["standard"], result=0, stderr="",
+                               stdout=job["expect"].get("stdout", ""))
+                    if job["standard"] == "future":
+                        run.update(base_standard="c++26", base_draft="n5050", proposals=[],
+                                   resolutions=job["resolutions"])
+                    rows.append(dict(job, phase="vm", status="PASS", execution=run, control=control))
+                else:
+                    rows.append(dict(job, phase="translation", status="PASS", control=control))
+        self.assertEqual(len(rows), 10)
+        record = dict(format="cfcpp.upstream/1", input_sha256=evidence.tree_digest(DATA),
+                      requirements_sha256="m", pins={"library": pins["library"]},
+                      snapshot_sha256=hashes, implementations=True, experiments=True,
+                      control=compiler, years=[26], filter="", results=rows)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "consumers.json"
+
+            def read(**changes):
+                path.write_text(json.dumps(dict(record, **changes)))
+                # No frontend rows need to be joined to test this input.
+                with patch.object(evidence, "external_plan", return_value={}):
+                    return evidence.upstream([path], {}, hashes, "m")["libraries"]
+
+            summary = read()
+            catch = summary["catch2"]
+            self.assertFalse(catch["amalgamated"]["c++26"]["adapted"])
+            adapted = catch["amalgamated-fence"]["c++26"]
+            self.assertTrue(adapted["adapted"])
+            self.assertIn("1 assertion", adapted["stdout"])
+            self.assertNotEqual(adapted["source_sha256"], catch["consumer"]["c++26"]["source_sha256"])
+            self.assertNotEqual(adapted["headers_sha256"], catch["amalgamated"]["c++26"]["headers_sha256"])
+            self.assertEqual(list(summary["fmt"]["header-only-cwg3189"]), ["future"])
+            html = "".join(review_page.consumers(summary))
+            for text in ("nlohmann/json", "Host C++26", "CWG3189-20260519", "Adapted source",
+                         "&lt;compiler&gt;", "amalgamated-fence", "Based on C++26"):
+                self.assertIn(text, html)
+            for change in (dict(results=rows[1:]), dict(results=rows + rows[:1]),
+                           dict(implementations=False), dict(experiments=False),
+                           dict(control=dict(compiler, sha256="old"))):
+                with self.assertRaises(ValueError):
+                    read(**change)
+            original = next(r for r in rows if r["profile"] == "amalgamated-fence")
+            for change in (dict(headers_sha256="old"), dict(source_sha256="old"),
+                           dict(flags=[]), dict(expect={"result": 0}), dict(status="DIFF"),
+                           dict(control=dict(control, standard="c++20")),
+                           dict(control=dict(control, exit=1)), dict(resolutions=["issue"]),
+                           dict(phase="translation"), dict(diagnostic={}),
+                           *(dict(execution=dict(original["execution"], **item)) for item in (
+                               dict(result=False), dict(stdout=""), dict(stderr="error"),
+                               dict(standard="future")))):
+                with self.assertRaises(ValueError):
+                    read(results=[dict(r, **change) if r is original else r for r in rows])
+            experiment = next(r for r in rows if r["standard"] == "future")
+            for key in ("proposals", "resolutions", "base_standard", "base_draft"):
+                bad = dict(experiment, execution=dict(experiment["execution"], **{key: "wrong"}))
+                with self.assertRaises(ValueError):
+                    read(results=[bad if r is experiment else r for r in rows])
+
+    def test_inventory_differential(self):
+        case = self.case
+        hashes = {"tools": {"cfcpp": "v1"}, "cases": "tree"}
+        measured = {(case.id, "n4861"): "PASS"}
+        rule = dict(clause="dcl.pre", claim="Test", support="partial",
+                    years=[20], negative=[case.id])
+        claims = requirements({"one": rule}, [case], {20: {"dcl.pre": "1"}}, measured)
+        row = dict(id=case.id, standard="c++20", draft="n4861", mode=case.mode,
+                   source_sha256=case.sha256, unit_sha256={}, clauses=list(case.clauses),
+                   requirements={"one": "negative"}, observations={
+                       "cfcpp": {"status": "PASS", "phase": "check"},
+                       "ref": {"status": "SKIP", "reference_mode": "unavailable"}})
+        profiles = {"cfcpp": dict(target="vm", optimization=0, counts={"PASS": 1}),
+                    "ref": dict(status="measured", counts={"SKIP": 1},
+                                editions={"c++20": {"mode": "unavailable", "counts": {"SKIP": 1}}})}
+        record = dict(format="cfcpp.differential/1", profiles=profiles, filter=None,
+                      reference_draft=False, snapshot_sha256=hashes,
+                      requirements_sha256="m", results=[row])
+        with TemporaryDirectory() as work:
+            path = Path(work) / "comparison.json"
+            path.write_text(json.dumps(record))
+            summary, linked = evidence.differential(path, [case], claims, hashes, "m", measured)
+            self.assertEqual(summary["profiles"], profiles)
+            edition = claims["one"]["editions"]["c++20"]
+            self.assertEqual(edition["evidence"][0]["comparison"]["ref"]["status"], "SKIP")
+            self.assertEqual(edition["review"], "partial")
+            fixture = fixture_matrix([case], claims, measured, linked)[case.id]
+            self.assertEqual(fixture["editions"]["c++20"]["comparison"], row["observations"])
+            with self.assertRaisesRegex(ValueError, "contradictory"):
+                evidence.differential(path, [case], claims, hashes, "m", {(case.id, "n4861"): "FAIL"})
+            bad = {"c++20": {"mode": "unavailable", "counts": {"PASS": 1}}}
+            for diff in [dict(profiles=dict(profiles, ref=dict(profiles["ref"], editions=bad))),
+                         dict(results=[row, row]), dict(results=[dict(row, requirements={})]),
+                         dict(results=[dict(row, unit_sha256={"other": "stale"})]),
+                         dict(results=[dict(row, observations={"cfcpp": {"status": "PASS"}})]),
+                         dict(snapshot_sha256={}), dict(requirements_sha256="old"),
+                         dict(filter="other"), dict(results=[dict(row, draft="n4950")])]:
+                path.write_text(json.dumps(dict(record, **diff)))
+                with self.assertRaises(ValueError):
+                    evidence.differential(path, [case], claims, hashes, "m", measured)
+
+    def test_upstream_manifest(self):
+        pins = tomllib.loads((DATA / "manifest.toml").read_text())
+        rules = tomllib.loads((DATA.parent / "requirements.toml").read_text())
+        for name in ("clang", "gcc", "libcxx"):
+            suite = pins[name]
+            self.assertIn(suite["revision"], suite["base"])
+            self.assertRegex(suite["license"]["sha256"], r"^[0-9a-f]{64}$")
+            for test in suite["test"]:
+                self.assertIn(test["requirement"], rules)
+                self.assertRegex(test["sha256"], r"^[0-9a-f]{64}$")
+                self.assertTrue(expectation(test))
+        for name, pin in pins["library"].items():
+            self.assertTrue((DATA / (name + ".cpp")).is_file())
+            self.assertIn(pin["revision"], pin["url"])
+            self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
+            self.assertTrue(pin["license"])
+        for obs in ({"line": 1}, {"code": "E.cpp", "line": 0}, {"result": 0, "check": True}):
+            with self.assertRaises(ValueError):
+                expectation(dict(path="test.cpp", **obs))
+
+    def test_catch_implementation(self):
+        pin = tomllib.loads((DATA / "manifest.toml").read_text())["library"]["catch2"]
+        self.assertEqual(list(consumer_profiles("catch2", pin)), [
+            ("consumer", [], {"check": True}),
+            ("amalgamated", [], {"check": True}),
+            ("amalgamated-fence", ["-DCFCPP_CATCH_COMPAT=1",
+                                   "-DCATCH_CONFIG_NO_POSIX_SIGNALS=1"],
+             {"result": 0,
+              "arguments": ["--rng-seed", "42", "--colour-mode", "none", "--reporter", "compact"],
+              "stdout": "RNG seed: 42\nAll tests passed (1 assertion in 1 test case)\n\n\n"})])
+        branch = b"defined(_MSC_VER) || defined(__IAR_SYSTEMS_ICC__)"
+        original = b"#if " + branch + b"\n#elif " + branch + b"\n#endif\n"
+        expected = original.replace(branch, branch + b" || defined(__CFCPP__)")
+        digest = hashlib.sha256(expected).hexdigest()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = BytesIO()
+            with tarfile.open(fileobj=data, mode="w:gz") as tar:
+                for path, text in [(pin["headers"], original), (pin["license"], b"license"),
+                                   (pin["implementation"], b"source"),
+                                   ("extras/build.sh", b"unused")]:
+                    item = tarfile.TarInfo(path)
+                    item.size = len(text)
+                    tar.addfile(item, BytesIO(text))
+            unpack(data.getvalue(), root / "default", pin)
+            self.assertFalse((root / "default/source").exists())
+            with self.assertRaisesRegex(ValueError, "missing pinned"):
+                unpack(data.getvalue(), root / "missing", dict(pin, implementation="other"),
+                       implementations=True)
+            unpack(data.getvalue(), root, pin, implementations=True)
+            self.assertFalse((root / "extras").exists())
+            plain = catch_amalgamation(root, "amalgamated")
+            adapted = catch_amalgamation(root, "amalgamated-fence", digest)
+            for location in (plain, adapted):
+                self.assertEqual((location / "catch_amalgamated.cpp").read_bytes(), b"source")
+            self.assertEqual((adapted / "catch_amalgamated.hpp").read_bytes(), expected)
+            for location in (plain, root / "include"):
+                self.assertEqual((location / "catch_amalgamated.hpp").read_bytes(), original)
+            with self.assertRaisesRegex(ValueError, "adapted"):
+                catch_amalgamation(root, "tampered", "0" * 64)
+            (root / "include/catch_amalgamated.hpp").write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "selection"):
+                catch_amalgamation(root, "different", digest)
+
+    def test_range_macro_variant(self):
+        from runner.snapshot import tree_digest
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("include", "expected"):
+                (root / name).mkdir()
+            text = (b"#define template(...) template<__VA_ARGS__>\n"
+                    b"#define CPP_template_gcc_workaround template\n"
+                    b"template(class T) struct S {};\n#undef template\n")
+            (root / "include/v.hpp").write_bytes(text)
+            (root / "expected/v.hpp").write_bytes(
+                text.replace(b"template(", b"RNGS_TPL(").replace(b" template\n", b" RNGS_TPL\n"))
+            renamed = rename_template_macro(root, tree_digest(root / "expected"))
+            self.assertEqual((root / "include/v.hpp").read_bytes(), text)
+            self.assertEqual(len((renamed / "v.hpp").read_bytes()), len(text))
+            (root / "bad/include").mkdir(parents=True)
+            (root / "bad/include/v.hpp").write_bytes(text)
+            with self.assertRaisesRegex(ValueError, "unexpected adapted headers"):
+                rename_template_macro(root / "bad", "wrong")
+
+    def test_consumer_profiles(self):
+        pins = tomllib.loads((DATA / "manifest.toml").read_text())["library"]
+        fmt = list(consumer_profiles("fmt", pins["fmt"]))
+        self.assertEqual(fmt[0], ("consumer", [], {"check": True}))
+        self.assertIn(("header-only", ["-DFMT_HEADER_ONLY=1"], {"result": 0}), fmt)
+        self.assertIn(("header-only-no-locale", ["-DFMT_HEADER_ONLY=1", "-DFMT_USE_LOCALE=0"],
+                       {"result": 0}), fmt)
+        self.assertEqual(list(consumer_profiles("json", pins["json"])),
+                         [("consumer", [], {"result": 0})])
+        for invalid in ({"defines": ["-include"]}, {"defines": ["X=0", "X=1"]},
+                        {"stdout": "test"}, {"arguments": ["a"]}, {"result": 0, "stdout": False},
+                        {"result": 0, "arguments": "xx"}, {"result": 0, "arguments": [1]},
+                        {"result": 0, "arguments": ["x\0y"]}, {"result": 0, "arguments": []},
+                        {"result": False}, {"profiles": {"consumer": {}}},
+                        {"resolution": "CWG3189-20260519"},
+                        {"profiles": {"bad": {"resolution": "CWG3189"}}}):
+            with self.assertRaises(ValueError):
+                list(consumer_profiles("bad", invalid))
+
+    def test_upstream_execution(self):
+        pin = tomllib.loads((DATA / "manifest.toml").read_text())["library"]["catch2"]
+        _, _, expect = list(consumer_profiles("catch2", pin))[-1]
+
+        def status(**changes):
+            run = {"result": 0, "stdout": expect["stdout"], "stderr": "", **changes}
+            return audit_verdict("vm", (0, json.dumps(run).encode(), b""), Path("main.cpp"),
+                                 expect, Path("."))["status"]
+
+        self.assertEqual(status(), "PASS")
+        for changes in (dict(result=1), dict(result=False), dict(stderr="warning"), dict(stdout=""),
+                        dict(stdout=expect["stdout"].replace("1 assertion", "0 assertions"))):
+            self.assertEqual(status(**changes), "DIFF")
+
+    def test_upstream_resolution(self):
+        issue = "CWG3189-20260519"
+        record = dict(standard="future", base_standard="c++26", base_draft="n5050",
+                      proposals=[], resolutions=[issue], result=0, stdout="", stderr="")
+
+        def status(**changes):
+            data = json.dumps(dict(record, **changes)).encode()
+            return audit_verdict("vm", (0, data, b""), Path("main.cpp"), {"result": 0},
+                                 Path("."), resolution=issue)["status"]
+
+        self.assertEqual(status(), "PASS")
+        for changes in (dict(standard="c++26"), dict(base_draft="n4950"),
+                        dict(proposals=["P1280R2"]), dict(resolutions=[])):
+            self.assertEqual(status(**changes), "ERROR")
+
+    def test_upstream_cache_and_archive(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            options = SimpleNamespace(cache=root, fetch=False)
+            pin = {"file": "example.h", "url": "https://example.invalid/example.h",
+                   "sha256": hashlib.sha256(b"header").hexdigest()}
+            with self.assertRaisesRegex(ValueError, "missing"):
+                cached(options, pin)
+            (root / "example.h").write_bytes(b"header")
+            self.assertEqual(cached(options, pin), b"header")
+            (root / "example.h").write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                cached(options, pin)
+            for i, (path, kind) in enumerate([("ok.hpp", tarfile.REGTYPE),
+                                               ("../other", tarfile.REGTYPE),
+                                               ("link.hpp", tarfile.SYMTYPE)]):
+                data = BytesIO()
+                with tarfile.open(fileobj=data, mode="w:gz") as tar:
+                    tar.addfile(tarfile.TarInfo("project/LICENSE"))
+                    header = tarfile.TarInfo("project/include/" + path)
+                    header.type = kind
+                    tar.addfile(header)
+                spec = {"headers": "project/include/", "license": "project/LICENSE"}
+                output = root / str(i)
+                if i:
+                    with self.assertRaises(ValueError):
+                        unpack(data.getvalue(), output, spec)
+                else:
+                    unpack(data.getvalue(), output, spec)
+                    self.assertTrue((output / "include/ok.hpp").exists())
+
+    def test_bootstrap_stages(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "work"
+            work.mkdir()
+            options = SimpleNamespace(sysroot=None, suite="bootstrap", stages=1, filter="",
+                                      pattern=re.compile(""), json=root / "out/report.json")
+            self.assertIsNone(bootstrap.stage_directory(options))
+            options.stages = 2
+            with self.assertRaisesRegex(ValueError, "additional stages"):
+                bootstrap.stage_directory(options)
+            options.stages = 1
+            options.sysroot = root / "sysroot"
+            (options.sysroot / "usr/include").mkdir(parents=True)
+            options.suite = "library"
+            with self.assertRaisesRegex(ValueError, "bootstrap"):
+                bootstrap.stage_directory(options)
+            options.suite = "bootstrap"
+            stage = bootstrap.stage_directory(options)
+            self.assertEqual(stage.parent, options.json.parent)
+            (root / "src").mkdir()
+            (root / "src/entry.cpp").write_text("int main() {}")
+            with patch.object(bootstrap, "check", return_value={"status": "DIFF"}) as run:
+                rows = list(bootstrap.sources(root, work, root, stage, options))
+            self.assertEqual(rows[0]["target"], "x86_64-linux")
+            self.assertNotIn("object", rows[0])
+            self.assertIn("-D_POSIX_C_SOURCE=200809L", run.call_args.kwargs["extra"])
+            self.assertEqual(run.call_args.kwargs["object_file"], stage / "obj/src/entry.o")
+            self.assertEqual(bootstrap.link_stage(root, work, stage, rows, options)["status"], "SKIP")
+            options.filter = "entry"
+            self.assertIn("filtered", bootstrap.link_stage(root, work, stage, rows, options)["reason"])
+
+    def test_bootstrap_relative_paths(self):
+        with TemporaryDirectory() as directory:
+            work = Path(directory)
+            src = work / "src"
+            src.mkdir()
+            source = src / "entry.cpp"
+            source.write_text("int main() {}")
+            stages = []
+
+            def action(args, cwd, options):
+                self.assertEqual(cwd, work)
+                stages.append(args[0].name)
+                if args[0].name == "cfcpp-opt":
+                    return 0, b'{"valid":true}', b""
+                self.assertIn("--resource-dir=lib/cfcpp", args)
+                self.assertIn("-Isrc", args)
+                self.assertIn(Path("src/entry.cpp"), args)
+                check = {"format": "cfcpp.check/1", "sources": [{"status": "accepted"}]}
+                return 0, json.dumps(check).encode(), b""
+
+            with patch.object(audit, "invoke", action):
+                result = audit.check(work, work, source, 23, [src], {}, None, bootstrap=True)
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(stages, ["cfcpp", "cfcpp-check", "cfcpp-fe", "cfcpp-opt"])
+
+    def test_bootstrap_rebuild(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "work"
+            source = work / "src/a.cpp"
+            source.parent.mkdir(parents=True)
+            source.write_text("int f() { return 42; }")
+            binary = root / "stage1/bin"
+            options = SimpleNamespace(sysroot=Path("/"))
+            obj = b"\x7fELF\x02\x01" + bytes(10) + b"\x01\x00>\x00"
+            row = dict(id="src/a.cpp", source_sha256=bootstrap.digest(source), flags=["--sysroot=/"],
+                       object="obj/src/a.o", object_sha256=hashlib.sha256(obj).hexdigest())
+
+            def rebuild(payload):
+                def action(args, cwd, opts):
+                    self.assertEqual(cwd, work)
+                    self.assertEqual(args[0], binary / "cfcpp")
+                    self.assertIn("--sysroot=/", args)
+                    self.assertIn(source.relative_to(work), args)
+                    self.assertIn("--resource-dir=lib/cfcpp", args)
+                    self.assertIn("-Isrc", args)
+                    if payload:
+                        args[-1].write_bytes(payload)
+                    return 0, b"", b""
+
+                with TemporaryDirectory(dir=root) as stage, patch.object(bootstrap, "invoke", action):
+                    return list(bootstrap.rebuild(binary, work, Path(stage), [row], options, 2))[0]
+
+            self.assertEqual(rebuild(None)["status"], "ERROR")
+            self.assertEqual(rebuild(b"bad")["status"], "ERROR")
+            self.assertTrue(rebuild(obj)["identical"])
+            self.assertFalse(rebuild(obj + b"new")["identical"])
+            source.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                rebuild(obj)
+
+    def test_bootstrap_link_and_smoke(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib/cfcpp").mkdir(parents=True)
+            options = SimpleNamespace(sysroot=Path("/"), filter="")
+            rows = [{"status": "PASS", "object": "main.o",
+                     "object_sha256": hashlib.sha256(b"obj").hexdigest()}]
+            outputs = (b"no", b"\x7fELF\x02\x01" + bytes(10) + b"\x03\0\x3e\0")
+            success = dict(standard="c++23", result=42, stdout="", stderr="")
+
+            def run(n, executable, payload, exit_code=42, standalone=True):
+                stage = root / str(n)
+                stage.mkdir()
+                (stage / "main.o").write_bytes(b"obj")
+
+                def action(args, cwd, opts, **kwargs):
+                    self.assertEqual(cwd, stage)
+                    if args[0] == root / "cfcpp":
+                        self.assertEqual(args[-1], stage / "bin/cfcpp")
+                        if executable:
+                            args[-1].write_bytes(executable)
+                        return 0, b"", b""
+                    if args[0] == stage / "smoke":
+                        return exit_code, b"", b""
+                    self.assertEqual(args[0], stage / "bin/cfcpp")
+                    if "--target=x86_64-linux" in args:
+                        self.assertEqual(args[-1], stage / "smoke")
+                        if standalone:
+                            args[-1].write_bytes(executable)
+                        return 0, b"", b""
+                    self.assertIn("--target=vm", args)
+                    return 0, payload, b""
+
+                with (patch.object(bootstrap, "invoke", action),
+                      patch("platform.system", return_value="Linux"),
+                      patch("platform.machine", return_value="x86_64")):
+                    return bootstrap.link_stage(root, root, stage, rows, options)
+
+            valid = json.dumps(success).encode()
+            self.assertEqual(run(1, None, valid)["status"], "ERROR")
+            self.assertEqual(run(2, outputs[0], valid)["status"], "ERROR")
+            self.assertEqual(run(3, outputs[1], b"bad json")["status"], "ERROR")
+            different = json.dumps(dict(success, result=41)).encode()
+            self.assertEqual(run(4, outputs[1], different)["status"], "DIFF")
+            result = run(5, outputs[1], valid)
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["phase"], "native-run")
+            self.assertEqual(result["native_exit"], 42)
+            self.assertEqual(run(7, outputs[1], valid, 41)["status"], "DIFF")
+            self.assertEqual(run(8, outputs[1], valid, -6)["status"], "ERROR")
+            self.assertEqual(run(9, outputs[1], valid, standalone=False)["status"], "ERROR")
+            self.assertEqual(result["execution"], success)
+            options.sysroot = root
+            self.assertEqual(run(6, outputs[1], valid)["phase"], "link")
+            rows[0]["object_sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "object changed"):
+                run(10, outputs[1], valid)
+
+    def test_upstream_diagnostic(self):
+        work, source = Path("/run"), Path("/run/fixture.cpp")
+        loc = dict(self.record["location"], file=str(source))
+        expected = {"line": 7, "code": self.case.code}
+
+        def observe(stage, record, code=1):
+            result = (code, b"", json.dumps(record).encode())
+            return audit_verdict(stage, result, source, expected, work)["status"]
+
+        record = dict(self.record, location=loc)
+        self.assertEqual(observe("translation", record), "PASS")
+        self.assertEqual(observe("preprocess", record), "DIFF")
+        self.assertEqual(observe("translation", record, -9), "ERROR")
+        self.assertEqual(observe("translation", record, 0), "DIFF")
+        for change in [dict(location=dict(loc, line=1)), dict(code="E.other"),
+                       dict(location=dict(loc, file="/run/wrong.cpp"))]:
+            self.assertEqual(observe("translation", {**record, **change}), "DIFF")
+
+    def test_reviewed_selection(self):
+        other = replace(self.case, year=23)
+        record = {"editions": {"c++20": {"evidence": [{"id": self.case.id}]}}}
+        with patch("inventory.reviewed_cases", return_value={"one": record, "two": record}):
+            self.assertEqual(selected_cases([self.case, other], {}, None), [self.case])
+        self.assertEqual(selected_cases([self.case, other], {}, "^suite/"), [self.case, other])
+        self.assertFalse(selected_cases([other], {}, "unknown"))
+
+    def test_source_coverage(self):
+        summary = {"lines": {"covered": 3, "count": 4}, "branches": {"covered": 2, "count": 6}}
+        paths = ["src/front/parser.cpp", "src/base/base.cpp", "/usr/include/stdlib.h", "src2/tool.cpp"]
+        files = [dict(filename=name, summary=summary) for name in paths]
+        report = {"type": "llvm.coverage.json.export", "data": [{"files": files}]}
+        result = summarize(report)
+        self.assertEqual(set(result["files"]), set(paths[:2]))
+        self.assertEqual(result["totals"]["lines"], {"covered": 6, "count": 8})
+        self.assertEqual(result["totals"]["branches"], {"covered": 4, "count": 12})
+        files.append(files[0])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            summarize(report)
+        files.pop()
+        summary["branches"]["covered"] = 8
+        with self.assertRaisesRegex(ValueError, "invalid branches"):
+            summarize(report)
+        files.clear()
+        with self.assertRaisesRegex(ValueError, "no compiler"):
+            summarize(report)
 
     def test_run_streams(self):
         with TemporaryDirectory() as work:
@@ -368,6 +1038,77 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(jobs[0].reference_args, ())
         self.assertEqual(jobs[1].reference_args, ("-stdlib=libc++",))
 
+    def test_provisional_reference(self):
+        case = replace(self.case, year=26)
+        features = {"__cplusplus": 202400}
+        self.assertEqual(reference_mode(26, features), "draft")
+        self.assertIn("edition", reference_skip(case, features))
+        self.assertFalse(reference_skip(case, features, True))
+        self.assertIn("edition", reference_skip(case, {"__cplusplus": 202302}, True))
+        self.assertEqual(reference_mode(26, {"__cplusplus": 202603}), "advertised")
+        case = replace(case, reference_requires=(("__cpp_lib_hive", 202502),))
+        self.assertIn("absent", reference_skip(case, features, True))
+
+    def test_gnu_reference_primary_location(self):
+        job = Invocation(self.case, "host", None, "g++")
+        for message, status in ((b"fixture.cpp:7:2: error: bad", "PASS"),
+                                (b"fixture.cpp:7: error: bad", "PASS"),
+                                (b"fixture.cpp:7:8: note: here\nfixture.cpp:3: error: bad", "FAIL"),
+                                (b"fixture.cpp:7: warning: bad", "FAIL"),
+                                (b"otherfixture.cpp:7: error: bad", "FAIL")):
+            with patch("runner.execute.invoke", return_value=CompletedProcess([], 1, b"", message)):
+                self.assertEqual(run_one(job, Path("bin"), "host", 1).status, status)
+
+    def test_differential_rows(self):
+        key = self.case.id, "c++20"
+        row = dict(mode=self.case.mode, source_sha256="digest", unit_sha256={}, observations={})
+        checked = dict(row, mode="vm-ub", observations={})
+        rows = {key: row, ("other", "c++20"): checked}
+        result = dict(id=key[0], standard=key[1], source_sha256="digest", unit_sha256={},
+                      status="PASS", phase="reference", expect={"line": 7})
+        join({"results": [result]}, rows, "gcc", True)
+        self.assertEqual(row["observations"]["gcc"]["expect"], {"line": 7})
+        self.assertFalse(checked["observations"])
+        for invalid in ([], [result, result], [dict(result, source_sha256="stale")],
+                        [dict(result, unit_sha256={"provider.cppm": "stale"})]):
+            with self.assertRaises(ValueError):
+                join({"results": invalid}, rows, "clang", True)
+        with self.assertRaises(ValueError):
+            join({"results": [result]}, rows, "cfcpp", False)
+
+    def test_edg_profile_isolation(self):
+        self.assertFalse(edg_gnu_flags({}))
+        with TemporaryDirectory() as root:
+            env = dict(EDG_USE_SYSTEM_HEADERS="1", EDG_GCC_VER_SCRAPE="140200",
+                       EDG_GCC_INCL_SCRAPE=root)
+            self.assertEqual(edg_gnu_flags(env),
+                             ["--g++", "--gnu_version=140200", "--sys_include", root])
+        self.assertFalse(edg_gnu_flags(env))
+        with patch.dict(os.environ, EDG_USE_SYSTEM_HEADERS="1", EDG_BASE="base"):
+            with reference_environment("edg"):
+                self.assertNotIn("EDG_USE_SYSTEM_HEADERS", os.environ)
+                self.assertEqual(os.environ["EDG_BASE"], "base")
+            with reference_environment("edg-gnu"):
+                self.assertEqual(os.environ["EDG_USE_SYSTEM_HEADERS"], "1")
+
+    def test_reference_failure_categories(self):
+        here = b"fixture.cpp:7:1: error: failure\n"
+        elsewhere = b"other.cpp:7:1: error: failure\n"
+        note = b"fixture.cpp:7:1: note: why\n"
+        for status, message, expected in [
+                (0, b"", "accepted"), (1, here, "expected-line"),
+                (1, elsewhere + here, "expected-line"), (1, elsewhere + note, "different-file"),
+                (1, b"fixture.cpp:71: error: failure\n" + note, "different-line"),
+                (1, b"other/fixture.cpp:7: error: failure\n", "different-file"),
+                (1, b"fixture.cpp:7: fatal error: failure\n", "expected-line"),
+                (1, b"unlocated error\n" + note, "no-location")]:
+            proc = CompletedProcess([], status, b"", message)
+            verdict = negative_reference(self.case, proc, "reference")
+            self.assertEqual(verdict.reference_diagnostic["match"], expected)
+            self.assertEqual(verdict.status, "PASS" if expected == "expected-line" else "FAIL")
+        fault = CompletedProcess([], 2, b"", here)
+        self.assertEqual(negative_reference(self.case, fault, "reference").status, "ERROR")
+
     def test_edg_reference_diagnostics(self):
         job = Invocation(self.case, "host", None, "cpfe", reference_kind="edg")
         target = b'"fixture.cpp", line 7: error #2933: invalid invocation\n'
@@ -389,6 +1130,7 @@ class TestHarness(unittest.TestCase):
                     verdict = run_one(job, Path("."), "host", 1)
                     self.assertEqual(verdict.status, expected)
                     if expected == "PASS":
+                        self.assertEqual(verdict.reference_diagnostic["match"], "expected-line")
                         self.assertEqual(verdict.code, "35" if status == 4 else "2933")
                     self.assertIn("--strict", invoke.call_args.args[0])
                     self.assertEqual(invoke.call_args.args[0][-4:-1],

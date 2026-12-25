@@ -88,11 +88,43 @@ special members. The supported alignment limit is 16 bytes.
 `no_unique_address` is recorded in a member description. The layout
 currently assigns distinct storage to potentially overlapping members.
 
+An [evaluation context](../src/front/reflection.hpp) separates a probe,
+an ordinary constant expression and a declaration-producing consteval
+block. `define_aggregate` stages the record and its members in the
+block. Queries in the same evaluation still observe the incomplete
+declaration. A successful block publishes the completed definition.
+A failed block or a discarded trial cannot publish its pending definitions.
+An ordinary [constant expression](../tests/conformance/cases/diagnostics/reflect-injection-expression.cpp)
+cannot perform that injection. See [constant reflection evaluation](https://timsong-cpp.github.io/cppwp/n5050/expr.const.reflect).
+
+The [generated module](../tests/conformance/cases/modules/units/generated.cppm)
+exposes an injected record and a function template that reads it. The
+[module tests](../tests/modules.py) repeat this through a re-export,
+rebuild after an implementation change and consume the interface without
+the original producer sources.
+
 A failed query can throw [`std::meta::exception`](../lib/c++/include/__cf/meta_exception)
 during constant evaluation. `from()` identifies the query and `where()`
 describes its call site. An escaping exception in a required constant
 expression causes a diagnostic. Evaluation limits and hard errors in a
 nested instantiation still stop translation.
+
+## Reflect an alias specialization
+
+[Substitution](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.substitute)
+returns the reflection of the specialized alias. `template_of` and
+`template_arguments_of` describe that alias, including [defaulted
+arguments](../tests/conformance/cases/library/reflect-typed-alias-default.cpp).
+Use `dealias` to inspect the target. Two different argument lists may
+designate [the same target](../tests/conformance/cases/library/reflect-typed-alias-ignored.cpp).
+
+Class templates and supported alias patterns share the [type binder](../src/front/match.cpp).
+The binder accepts type identities, evaluates dependent defaults and
+keeps the alias arguments separate from the target's arguments. This
+also works for an [injected class reached through a module re-export](../tests/conformance/cases/modules/reflect-typed-alias-import.cpp).
+Constraints, mixed arguments and more complex alias bodies still use
+the ordinary splice and token path. The [semantic log](protocol.md#semantic-observations)
+reports the path, failed probes and when generated classes become visible.
 
 ## Verification and limits
 
@@ -109,8 +141,8 @@ verification. Neither test establishes full clause coverage.
 The current model uses the declarations visible to the parser when the
 query runs. Evaluation contexts spanning module imports, default member
 initializers, template instantiation and repeated evaluations can require
-different visibility or injection timing. A successful aggregate definition
-becomes visible immediately. Delayed injection and rollback across nested
-evaluations are incomplete. Other gaps include overload sets in template
+different visibility or injection timing. The staging mechanism covers
+aggregate definitions. Other speculative parser state and nested
+instantiations can still require rollback. Gaps include overload sets in template
 splices, reachability of implicit special members, and some pointer
 qualification and closure conversions during extraction.
