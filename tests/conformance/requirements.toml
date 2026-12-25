@@ -2767,3 +2767,11 @@ clause = "class.mem"
 claim = "Earlier-field and this->field scalar arithmetic default member initializers work in aggregate class templates and round-trip through semantic module interfaces."
 support = "partial"
 positive = ["templates/dependent-class-self-init", "modules/semantic-self-defaults"]
+
+[empty-expansion-diagnostics]
+clause = "stmt.expand"
+claim = "Empty C++26 template for expansions diagnose misplaced case/default labels, fallthrough attributes without an inner switch, and missing qualified namespace names while preserving dependent expressions on the expansion variable."
+support = "partial"
+years = [26]
+positive = ["language/expand-empty-dependent"]
+negative = ["diagnostics/expand-empty-case", "diagnostics/expand-empty-fallthrough", "diagnostics/expand-empty-lookup"]

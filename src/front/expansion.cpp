@@ -118,11 +118,190 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
     return ctx.make(N::Block, loc, nullptr, std::move(sequence), "expansion");
   };
 
+  // [stmt.expand] An empty expansion never instantiates its body, so diagnose
+  // misplaced switch labels/fallthrough and missing qualified namespace names
+  // without touching dependent uses of the expansion variable.
+  auto check_empty = [&] {
+    if (body.size() < 2 || !body.front().is("{") || !body.back().is("}"))
+      return;
+    size_t end = body.size() - 1;
+    auto match_delim = [&](size_t open, string_view l,
+                           string_view r) -> size_t {
+      int depth = 1;
+      for (size_t k = open + 1; k < end && depth; ++k) {
+        if (body[k].is(l))
+          ++depth;
+        else if (body[k].is(r) && --depth == 0)
+          return k;
+      }
+      return end;
+    };
+    auto resolve_ns = [&](const string &id) -> string {
+      if (id == "::")
+        return "::";
+      auto check = [&](const string &candidate) -> string {
+        if (ctx.namespaces.contains(candidate))
+          return candidate;
+        if (auto it = ctx.namespace_alias.find(candidate);
+            it != ctx.namespace_alias.end())
+          return it->second;
+        return {};
+      };
+      if (id.starts_with("::"))
+        return check(id.substr(2));
+      for (auto &path : paths(id)) {
+        if (auto found = check(path); !found.empty())
+          return found;
+      }
+      return {};
+    };
+    auto exists_qualified = [&](const string &full, const Loc &where) {
+      string trimmed = full.starts_with("::") ? full.substr(2) : full;
+      if (lookup(full, &where) || lookup_type(full, true, &where) ||
+          !function_paths(full).empty() || ctx.namespaces.contains(trimmed) ||
+          ctx.namespace_alias.contains(trimmed) ||
+          ctx.generic.contains(trimmed) || ctx.globals.contains(trimmed) ||
+          ctx.names.contains(trimmed) || ctx.overloads.contains(trimmed))
+        return true;
+      if (full.starts_with("::"))
+        return ctx.generic.contains(full) || ctx.globals.contains(full) ||
+               ctx.names.contains(full) || ctx.overloads.contains(full);
+      return false;
+    };
+    auto skip_prev = [&](size_t i) {
+      if (i <= 1)
+        return false;
+      auto &prev = body[i - 1];
+      return prev.is(".") || prev.is("->") || prev.is(".*") || prev.is("->*") ||
+             prev.is("::") || prev.is("template") || prev.is("~") ||
+             prev.is("operator") || prev.is("goto") || prev.is("struct") ||
+             prev.is("class") || prev.is("union") || prev.is("enum") ||
+             prev.is("typename") || prev.is("namespace");
+    };
+    vector<bool> switch_scopes(1, false);
+    bool pending_switch = false;
+    auto in_switch = [&] {
+      return std::ranges::any_of(switch_scopes, [](bool b) { return b; });
+    };
+    for (size_t i = 1; i < end; ++i) {
+      auto &tok = body[i];
+      if (tok.is("{")) {
+        switch_scopes.push_back(std::exchange(pending_switch, false));
+        continue;
+      }
+      if (tok.is("}")) {
+        if (switch_scopes.size() > 1)
+          switch_scopes.pop_back();
+        pending_switch = false;
+        continue;
+      }
+      if (tok.is("switch") && i + 1 < end && body[i + 1].is("(")) {
+        i = match_delim(i + 1, "(", ")");
+        pending_switch = true;
+        continue;
+      }
+      if (tok.is("case") && !in_switch())
+        diagnostic(tok.loc,
+                   "case label in expansion belongs to an outer switch",
+                   "E.expansion.label");
+      if (tok.is("default") && i + 1 < end && body[i + 1].is(":") &&
+          !in_switch())
+        diagnostic(tok.loc,
+                   "case label in expansion belongs to an outer switch",
+                   "E.expansion.label");
+      if (tok.is("[") && i + 1 < end && body[i + 1].is("[")) {
+        size_t rb = match_delim(i, "[", "]");
+        size_t attr_end = rb < end ? rb + 1 : end;
+        for (size_t k = i + 2; k < attr_end; ++k)
+          if (body[k].is("fallthrough") && !in_switch())
+            diagnostic(body[k].loc,
+                       "fallthrough in an expansion requires an inner switch",
+                       "E.attribute.fallthrough");
+        if (attr_end > i)
+          i = attr_end - 1;
+        continue;
+      }
+      if (tok.is("using") || tok.is("typedef")) {
+        while (i < end && !body[i].is(";"))
+          ++i;
+        continue;
+      }
+      if (tok.is("requires")) {
+        size_t k = i + 1;
+        if (k < end && body[k].is("("))
+          k = match_delim(k, "(", ")") + 1;
+        if (k < end && body[k].is("{"))
+          i = match_delim(k, "{", "}");
+        continue;
+      }
+      if (skip_prev(i))
+        continue;
+      if ((tok.is("::") &&
+           !(i > 1 && (body[i - 1].is(">") || body[i - 1].is(">>") ||
+                       body[i - 1].is(")") || body[i - 1].is("]") ||
+                       body[i - 1].id()))) ||
+          (tok.id() && !keyword(tok.text) && !tok.is(d.name) && i + 1 < end &&
+           body[i + 1].is("::"))) {
+        string ns_path;
+        size_t k = i;
+        if (tok.is("::")) {
+          ns_path = "::";
+          k = i + 1;
+        } else {
+          auto resolved = resolve_ns(tok.text);
+          if (resolved.empty()) {
+            while (k + 1 < end && body[k + 1].is("::")) {
+              k += 2;
+              if (k < end && body[k].is("template"))
+                ++k;
+            }
+            i = k;
+            continue;
+          }
+          ns_path = std::move(resolved);
+          k = i + 2;
+        }
+        while (k < end && body[k].id() && !keyword(body[k].text)) {
+          auto &seg = body[k];
+          if (seg.is("template") || seg.is("operator"))
+            break;
+          string full =
+              ns_path == "::" ? "::" + seg.text : ns_path + "::" + seg.text;
+          if (k + 1 < end && body[k + 1].is("::")) {
+            auto nested = resolve_ns(full);
+            if (!nested.empty()) {
+              ns_path = std::move(nested);
+              k += 2;
+              continue;
+            }
+            if (!exists_qualified(full, seg.loc))
+              diagnostic(seg.loc, "use of undeclared identifier '" + full + "'",
+                         "E.lookup.name");
+            k += 2;
+            while (k < end &&
+                   (body[k].id() || body[k].is("::") || body[k].is("template")))
+              ++k;
+            if (k > i)
+              k -= 1;
+            break;
+          }
+          if (!exists_qualified(full, seg.loc))
+            diagnostic(seg.loc, "use of undeclared identifier '" + full + "'",
+                       "E.lookup.name");
+          break;
+        }
+        i = k;
+      }
+    }
+  };
+
   // [stmt.expand] The list is heterogeneous. Each expression is
   // evaluated immediately before its own instantiation of the body.
   if (enumerating) {
     if (source->text == "designated")
       diagnostic(loc, "designated expansion initializer", "E.expansion.list");
+    if (source->children.empty())
+      check_empty();
     for (auto element : source->children)
       instantiate(element);
     return finish();
@@ -157,6 +336,8 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
     sequence.push_back(bindings);
     if (holder.constant)
       constant(ctx, literal(loc, 0), Args{bindings});
+    if (parts.empty())
+      check_empty();
     for (auto part : parts) {
       auto value = ctx.use(part, loc);
       if (!source->lvalue && part->type->k != K::Ref) {
@@ -205,6 +386,8 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
   auto first = local(".expand.begin", iterator, begin, spec.constant);
   sequence.push_back(range);
   sequence.push_back(first);
+  if (!n)
+    check_empty();
   if (n) {
     auto start = ctx.use(first->var, loc);
     auto diff = binary("-", start, start, loc)->type;

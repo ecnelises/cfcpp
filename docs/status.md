@@ -301,8 +301,11 @@ belongs to one instantiation, and a `continue` can target an enclosing loop.
   A [temporary](../tests/conformance/cases/language/expand-temporary.cpp)
   lives until the expansion finishes.
 
-The implementation instantiates bodies on demand. It can miss errors in
-an empty expansion. Some constant references into enclosing functions and
+The implementation instantiates bodies on demand. For zero-iteration
+expansions it checks misplaced `case`/`default` labels,
+`[[fallthrough]]` without an inner `switch`, and missing qualified
+namespace names while leaving dependent uses of the expansion variable
+intact. Some constant references into enclosing functions and
 objects with self-referential initializers still need work.
 
 ## Implicit moves
