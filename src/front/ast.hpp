@@ -20,6 +20,7 @@ struct Node;
 struct Template;
 struct TemplateParam;
 struct DependentType;
+struct DependentClass;
 struct DependentValue;
 using ValuePattern = std::shared_ptr<const DependentValue>;
 using Ty = Type *;
@@ -616,6 +617,7 @@ struct Template {
   vector<Tokens> pattern;
   Ty template_name = nullptr;
   std::shared_ptr<const DependentType> alias_type;
+  std::shared_ptr<const DependentClass> class_pattern;
   Loc alias_location;
   std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);

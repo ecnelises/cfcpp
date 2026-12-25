@@ -2655,3 +2655,19 @@ support = "partial"
 years = [26]
 positive = ["modules/reflect-object-address"]
 boundary = ["modules/reflect-object-binding"]
+
+[template-field-formation]
+clause = "temp.inst"
+claim = "Completing a selected class definition forms the member types from its own arguments. A pointer to an incomplete specialization can precede this work."
+support = "partial"
+positive = ["templates/field-pattern-array", "templates/field-pattern-nested", "templates/field-pattern-fixed", "templates/field-pattern-reference"]
+negative = ["diagnostics/field-pattern-incomplete", "diagnostics/field-pattern-mutable", "diagnostics/field-pattern-union", "diagnostics/field-pattern-zero"]
+boundary = ["templates/field-pattern-delay", "templates/field-pattern-selection"]
+
+[template-field-arrays]
+clause = "dcl.array"
+claim = "Substitute each bound of an array field in a class template and require a positive extent when the class definition is instantiated."
+support = "partial"
+positive = ["templates/field-pattern-array"]
+negative = ["diagnostics/field-pattern-zero"]
+boundary = ["templates/field-pattern-delay"]

@@ -328,6 +328,13 @@ the declaration sequence at definition and at instantiation.
 | `constant.message` | Code units copied for a computed static assertion message and the cleanup needed to validate it |
 | `conversion.implicit` | Source category, target type, context, conversion steps and success or failure |
 
+A `template.class.complete` event records `class_method` when completion
+starts. The [forward declaration example](../examples/instantiations.cpp)
+first names `Cell<int>`, then completes it with `dependent-type` after
+the definition appears. This path records `field_count` before substituting
+the fields, even if one fails. Other definitions use `token-replay`.
+A deferred class has no selected completion method yet.
+
 In the [layout example](../examples/layout.cpp), the empty base and the
 first member share an address. Each `layout.class` event describes the
 target layout at completion. `layout_origin` distinguishes ordinary

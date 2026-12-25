@@ -33,6 +33,24 @@ struct DependentType {
   bool equivalent(Context &ctx, const DependentType &other) const;
 };
 
+// A simple aggregate definition owns the bound type of each field.
+// Template arguments remain positional until a particular specialization
+// needs a complete layout.
+struct DependentClass {
+  struct Field {
+    string name;
+    Loc loc;
+    bool mutable_field;
+    DependentType type;
+  };
+  Loc loc;
+  bool is_class = false, is_union = false, is_final = false;
+  vector<Field> fields;
+
+  static std::shared_ptr<const DependentClass> parse(Context &ctx,
+                                                     const Template &def);
+};
+
 // [temp.arg.nontype] Positional int expressions can be formed without
 // repeating name lookup. The ordinary operators and constant evaluator
 // still determine their types, value and validity at substitution time.

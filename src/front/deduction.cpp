@@ -121,11 +121,16 @@ Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
                      scopes.back().local_arguments;
   r.enclosing = def.owner;
   r.primary_template = &def;
-  for (auto &token : def.body) {
-    if (token.is("class") || token.is("struct") || token.is("union")) {
-      r.is_union = token.is("union");
-      r.is_class = token.is("class");
-      break;
+  if (def.class_pattern) {
+    r.is_union = def.class_pattern->is_union;
+    r.is_class = def.class_pattern->is_class;
+  } else {
+    for (auto &token : def.body) {
+      if (token.is("class") || token.is("struct") || token.is("union")) {
+        r.is_union = token.is("union");
+        r.is_class = token.is("class");
+        break;
+      }
     }
   }
   ctx.instances[type] = template_instance(def, scopes.back());
@@ -239,9 +244,17 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     p.owner = def->owner;
   }
   p.constrained = !def->constraint.empty();
-  p.tokens = def->body;
-  if (std::ranges::any_of(def->params, &TemplateParam::pack))
-    p.expand_packs();
+  if (event) {
+    event.row()["class_method"] =
+        def->class_pattern ? "dependent-type" : "token-replay";
+    if (def->class_pattern)
+      event.row()["field_count"] = int(def->class_pattern->fields.size());
+  }
+  if (!def->class_pattern) {
+    p.tokens = def->body;
+    if (std::ranges::any_of(def->params, &TemplateParam::pack))
+      p.expand_packs();
+  }
   try {
     p.instantiate_class(*def, type->name, loc);
     event.finish("complete");
@@ -289,7 +302,8 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     alias.finish("substituted");
     return ctx.type_instances[key] = t;
   }
-  name_instance(def, key);
+  if (!def.class_pattern)
+    name_instance(def, key);
   // The ordinary members of an explicitly specialized class share
   // their symbols and definition rules with out-of-class definitions.
   if (def.record && def.partial && def.params.empty())
@@ -297,7 +311,10 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   else
     specialization = key;
   try {
-    translation_unit();
+    if (def.class_pattern)
+      instantiate_fields(def, *ctx.names.at(key)->record);
+    else
+      translation_unit();
   } catch (Error &error) {
     alias.reject(error, "substitution-failed");
     if (error.code == "E.static_assert" ||

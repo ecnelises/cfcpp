@@ -47,6 +47,8 @@ library requirement with a reproducible example.
    [integer expressions](../src/front/dependent_value.cpp) in mixed
    applications, defaults and
    [array bounds](../tests/conformance/cases/templates/alias-array-grid.cpp).
+   [Simple aggregate templates](../src/front/dependent_class.cpp) use
+   the same nodes to form their field types upon completion.
    Reflection shares the binder for types, values, templates and
    constraints on primary class, alias, variable and function templates,
    including members, and on concepts. A [saved function template](reflection.md#reflect-a-function-specialization)

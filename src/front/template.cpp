@@ -1003,6 +1003,8 @@ void Parser::template_decl(bool external) {
         param.default_value = DependentValue::parse(def, param.fallback);
     }
   }
+  if (def.record)
+    def.class_pattern = DependentClass::parse(ctx, def);
   // Keep the written body for deduction and unsupported type-id forms.
   // Attributes and more complex heads still use declaration replay.
   if (def.alias && !def.owner && def.body.size() >= 5 &&

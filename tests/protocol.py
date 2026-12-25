@@ -554,6 +554,26 @@ def semantic_tests():
     completed = next(e for e in by_kind("template.class.complete") if e["entity_id"] == named["id"])
     assert completed["selection"] == "primary" and completed["outcome"] == "complete"
     assert completed["instantiation_epoch"] >= completed["definition_epoch"]
+    assert (completed["class_method"], completed["field_count"]) == ("dependent-type", 1)
+    fields = """template<class T, int N> struct Data { T a[N]; };
+template<class T> struct Box { Data<T, 2> data; mutable int visits; };
+template<class T> struct Late { T a[1]; };
+Late<void> *pending;
+int main(){const Box<int> b{{{20,21}},0}; return b.data.a[0]+b.data.a[1]+ ++b.visits;}
+"""
+    sample = submit(job(fields, observe=["semantics"]))
+    assert sample["execution"]["return"]["decimal"] == "42"
+    formed = [e for e in validate_semantics(sample) if e["kind"] == "template.class.complete"]
+    assert [(e["template"], e["class_method"], e["field_count"]) for e in formed] == [
+        ("Box", "dependent-type", 2), ("Data", "dependent-type", 1)]
+    replay(sample)
+    bad = submit(job(fields.replace("Data<T, 2>", "Data<T, 0>"), operation="check",
+                     observe=["semantics"]))
+    failures = [e for e in validate_semantics(bad) if e["kind"] == "template.class.complete"]
+    assert [e["template"] for e in failures] == ["Box", "Data"]
+    assert all(e["outcome"] == "failed" and e["class_method"] == "dependent-type" and
+               e["reason"]["code"] == "E.type.array" for e in failures)
+    replay(bad)
     assert any(e["outcome"] == "substituted" for e in by_kind("template.alias"))
     forward = next(e for e in by_kind("template.function") if e["template"] == "twice")
     demand = [e for e in by_kind("template.body") if e["entity_id"] == forward["id"]]
@@ -603,6 +623,8 @@ int main() { return pick(40, 2); }
     assert {e["selection"] for e in validate_semantics(partial) if "selection" in e} == {
         "primary", "partial"}
     assert partial["specializations"]["events"][1]["outcome"] == "substitution-failed"
+    assert any(e.get("class_method") == "token-replay" and e.get("selection") == "partial"
+               for e in validate_semantics(partial))
     same = "template<class T> struct Box { T value; };\n"
     paired = job(same + "Box<int> left;", operation="check", observe=["semantics"])
     paired["project"]["roots"].append("peer.cpp")

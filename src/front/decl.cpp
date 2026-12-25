@@ -640,15 +640,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       diagnostic(d.loc,
                  "an anonymous union requires public non-static data members",
                  "E.union.anonymous");
-    if (spec.mutable_field) {
-      Ty t = d.type;
-      while (t->array())
-        t = t->elem;
-      if (d.function || t->ref() || t->is_const)
-        diagnostic(d.loc,
-                   "mutable requires a non-const non-reference data member",
-                   "E.decl.mutable");
-    }
+    if (spec.mutable_field)
+      check_mutable(d.type, d.loc, d.function);
     if (typedef_decl) {
       if (d.function &&
           std::ranges::any_of(d.params, &Variable::has_initializer))
@@ -1078,28 +1071,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       attach_annotations(values, v);
     }
     if (member) {
-      if (owner->field(name) &&
-          !(name == "_" && ctx.opt.dialect.year >= 26 &&
-            !owner->anonymous_union && !owner->anonymous_holder(name)))
-        diagnostic(d.loc, "duplicate member '" + name + "'",
-                   owner->anonymous_holder(name) ? "E.union.conflict"
-                                                 : "E.sema");
-      if (owner->is_union && type->ref())
-        diagnostic(d.loc, "union member cannot have reference type",
-                   "E.union.reference");
-      if (owner->is_union && v->has_initializer() &&
-          std::ranges::any_of(owner->fields, [](auto field) {
-            return field->has_initializer();
-          }))
-        diagnostic(d.loc,
-                   "only one union member may have a default initializer",
-                   "E.union.initializer");
-      v->alignment = std::max(type->ref() ? 8 : type->align(), spec.align);
-      place_field(*owner, *v);
-      if (name.empty())
-        owner->padding.emplace_back(owner->fields.size(), v);
-      else
-        owner->fields.push_back(v);
+      add_field(*owner, *v);
       continue;
     }
     if (storage == Storage::Global && ctx.reflections &&

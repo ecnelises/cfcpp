@@ -342,6 +342,27 @@ becomes active [after parameter initialization](https://timsong-cpp.github.io/cp
 An exception escaping the copy constructor or an argument-producing
 function during this step [terminates execution](https://timsong-cpp.github.io/cppwp/n4950/except.terminate).
 
+## Complete an aggregate template
+
+A [dependent class](../src/front/dependent_class.cpp) records the types
+of simple public fields in declaration order. Each field has its own
+site and can refer to an earlier template, a fixed class or a template
+parameter. The first use of a specialization may need only its name.
+When a [complete type is required](https://timsong-cpp.github.io/cppwp/n4950/temp.inst),
+select the definition before substituting any field. Thus a
+[partial specialization](../tests/conformance/cases/templates/field-pattern-selection.cpp)
+can avoid an invalid array in the primary. The binding survives
+[parameter renaming](../tests/conformance/cases/templates/field-pattern-array.cpp)
+across a forward declaration.
+
+Substitution completes by-value member types, then uses the same
+mutable checks, union restrictions, field placement and implicit
+special members as a source declaration. A failure here is inside the
+selected definition and retains its instantiation context. The
+[completion trace](protocol.md) distinguishes field substitution from
+replay. Definitions with bases, member functions, field initializers or
+declarators outside the supported type grammar still use replay.
+
 ## Substitute a dependent type
 
 The [alias matcher](../src/front/alias_pattern.cpp) supplies a useful

@@ -272,6 +272,38 @@ void merge_members(Context &ctx, Record &r) {
 }
 } // namespace
 
+void Parser::check_mutable(Ty type, const Loc &loc, bool function) const {
+  while (type->array())
+    type = type->elem;
+  if (function || type->ref() || type->is_const)
+    diagnostic(loc, "mutable requires a non-const non-reference data member",
+               "E.decl.mutable");
+}
+
+// A source declarator and a substituted field use the same checks,
+// placement and declaration order.
+void Parser::add_field(Record &record, Variable &v) {
+  auto &name = v.name;
+  if (record.field(name) &&
+      !(name == "_" && ctx.opt.dialect.year >= 26 && !record.anonymous_union &&
+        !record.anonymous_holder(name)))
+    diagnostic(v.loc, "duplicate member '" + name + "'",
+               record.anonymous_holder(name) ? "E.union.conflict" : "E.sema");
+  if (record.is_union && v.type->ref())
+    diagnostic(v.loc, "union member cannot have reference type",
+               "E.union.reference");
+  if (record.is_union && v.has_initializer() &&
+      std::ranges::any_of(record.fields, &Variable::has_initializer))
+    diagnostic(v.loc, "only one union member may have a default initializer",
+               "E.union.initializer");
+  v.alignment = std::max(v.type->ref() ? 8 : v.type->align(), v.alignment);
+  place_field(record, v);
+  if (name.empty())
+    record.padding.emplace_back(record.fields.size(), &v);
+  else
+    record.fields.push_back(&v);
+}
+
 void Parser::record_body(Record *r) {
   auto previous = owner;
   auto previous_access = member_access;
