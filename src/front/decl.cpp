@@ -827,6 +827,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       if (spec.is_static && exporting)
         diagnostic(d.loc, "cannot export a variable with internal linkage",
                    "E.module.linkage");
+      if (module_scope->interface && !spec.is_static && !unit_local)
+        check_exposure(d.loc, d.type);
       v->is_static = spec.is_static;
     }
     if (storage == Storage::Global) {
@@ -1237,6 +1239,22 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (exporting && !owner && current.local)
     diagnostic(d.loc, "cannot export a function with internal linkage",
                "E.module.linkage");
+  if (module_scope && module_scope->interface &&
+      !module_scope->private_fragment && !owner && !friend_class &&
+      !current.local && !spec.is_static && !ns.contains("__anonymous")) {
+    check_exposure(d.loc, current.result);
+    for (auto v : current.params) {
+      auto param = v->type;
+      if (param->ref())
+        param = param->elem;
+      check_exposure(v->loc, param);
+      if (param->object() && param->record->lambda)
+        diagnostic(v->loc,
+                   "declaration in module interface exposes "
+                   "translation-unit-local entity",
+                   "E.module.exposure");
+    }
+  }
   if (owner && owner->lambda)
     current.local = true;
   for (auto v : current.params) {

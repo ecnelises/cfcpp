@@ -296,6 +296,7 @@ void Parser::add_field(Record &record, Variable &v) {
       std::ranges::any_of(record.fields, &Variable::has_initializer))
     diagnostic(v.loc, "only one union member may have a default initializer",
                "E.union.initializer");
+  check_exposure(v.loc, v.type, false, &record);
   v.alignment = std::max(v.type->ref() ? 8 : v.type->align(), v.alignment);
   place_field(record, v);
   if (name.empty())

@@ -41,6 +41,7 @@ void Parser::base_clause(Record *r) {
       if (b->type->plain == t->plain)
         diagnostic(loc, "duplicate direct base '" + t->name + "'",
                    "E.class.base");
+    check_exposure(loc, t, false, r);
     auto base = ctx.variable(unqualified(t->name), t, loc, Storage::Field);
     base->is_base = true;
     base->dependent_base =

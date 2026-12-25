@@ -87,6 +87,8 @@ class Parser {
   bool foreign_module(const string &path) const;
   void publish(const string &name, Ty type = nullptr, Variable *value = nullptr,
                Function *function = nullptr, Template *definition = nullptr);
+  void check_exposure(const Loc &loc, Ty type, bool is_alias = false,
+                      const Record *target_record = nullptr) const;
   friend struct TemplateMatch;
   friend struct DependentValue;
   friend struct DeductionGuide;

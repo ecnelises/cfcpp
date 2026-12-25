@@ -742,6 +742,8 @@ void Parser::alias(string name, Ty t, Loc loc) {
   if (ctx.opt.dialect.year >= 26 && !local &&
       (name != t->name || t->k == K::Info))
     reflections(ctx).locations.try_emplace(name, loc);
+  if (!local && !owner && exporting && t && t->unit_local)
+    check_exposure(loc, t, true);
   publish(name, t);
   if (owner && !local) {
     ctx.type_access[name] = {owner, member_access};

@@ -95,6 +95,24 @@ bool SemanticContext::hidden_header_name(const string &path) const {
   });
 }
 
+void Parser::check_exposure(const Loc &loc, Ty type, bool is_alias,
+                            const Record *target_record) const {
+  if (!module_scope || !module_scope->interface ||
+      module_scope->private_fragment || !type || !type->unit_local)
+    return;
+  if (ns.contains("__anonymous") || fn || friend_class)
+    return;
+  const Record *enclosing = target_record ? target_record : owner;
+  if (enclosing && enclosing->type->unit_local)
+    return;
+  if (is_alias && !exporting)
+    return;
+  diagnostic(
+      loc,
+      "declaration in module interface exposes translation-unit-local entity",
+      "E.module.exposure");
+}
+
 void Parser::publish(const string &name, Ty type, Variable *value,
                      Function *function, Template *definition) {
   if (owner || fn || friend_class)

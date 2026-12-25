@@ -120,8 +120,13 @@ backend keeps them local in the object file.
 [This two-file example](../tests/conformance/cases/templates/identity-local-static.cpp)
 checks both outcomes. The two unnamed enumeration types have separate
 counters. Both uses of the same externally shared specialization observe
-one counter. These checks concern code and storage identity. Full module
-exposure checks under [basic.link](https://timsong-cpp.github.io/cppwp/n4950/basic.link)
+one counter. Module interfaces also reject non-local declarations
+outside `module :private;` that expose translation-unit-local types
+(`E.module.exposure`) in function signatures, variables, exported
+aliases, base classes, or data members, while keeping unnamed
+namespaces, `static` helpers, and non-exported aliases exempt.
+Full exposure checks across inline definitions and templates under
+[basic.link](https://timsong-cpp.github.io/cppwp/n4950/basic.link)
 remain open.
 
 ### Compare definitions across source units
