@@ -46,6 +46,7 @@ struct Options : CompileRequest {
   uint64_t vm_steps = 1000000, vm_memory = 64ull << 20;
   int vm_depth = 512;
   string module_output;
+  bool import_only = false;
   vector<string> link;
   string linker;
   string scan_format = "p1689";

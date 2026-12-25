@@ -140,6 +140,53 @@ export union Number {
             self.invoke("", "--target=vm", "-fsyntax-only",
                         "--module-file=legacy.cfmi", "partition.cpp")
 
+        def test_import_only_interface(self):
+            self.write("secret.cppm", "export module secret;\nexport int detail(){return 40;}")
+            flags = ("--target=vm",)
+            compact = (*flags, "--precompile", "--module-import-only")
+            self.invoke("", *flags, "--precompile", "secret.cppm", "-o", "secret.cfmi")
+            public = "export module answer;\nexport int value();\nmodule :private;\n"
+            self.write("answer.cppm", public + "import secret;\nint value(){return detail()+2;}")
+            self.write("bridge.cppm", "export module bridge;\nexport import answer;")
+            self.write("use.cpp", "import bridge;\nint main(){return value();}")
+            saved = self.invoke("", *compact, "--module-path=.", "answer.cppm")
+            image = json.loads(saved)
+            self.assertEqual(image["format"], "cfcpp.import/1")
+            unit, = image["units"]
+            self.assertEqual(unit["imports"], [])
+            self.assertTrue(unit["private_omitted"])
+            self.assertNotIn("secret", saved)
+            self.assertNotIn("detail", saved)
+            self.write("answer.cfmi", saved)
+            self.diagnostic("E.module.import_only", *flags, "-fsyntax-only", "answer.cfmi")
+            self.write("answer.cppm", public + "int value(){return 42;}")
+            self.assertEqual(self.invoke("", *compact, "answer.cppm"), saved)
+            self.invoke("", *flags, "--precompile", "--module-file=answer.cfmi",
+                        "bridge.cppm", "-o", "bridge.cfmi")
+            # Merge a complete definition and an import-only dependency in
+            # both registration orders, keeping the root's private code.
+            self.check_result("use.cpp", "answer.cppm", "bridge.cfmi")
+            self.check_result("use.cpp", "bridge.cfmi", "answer.cppm")
+            self.write("answer.cppm", public.replace("int value", "long value"))
+            self.diagnostic("E.module.duplicate", *flags, "-fsyntax-only",
+                            "use.cpp", "answer.cppm", "bridge.cfmi")
+            for path in ("answer.cppm", "secret.cppm", "secret.cfmi", "answer.cfmi", "bridge.cppm"):
+                (self.path / path).unlink()
+            self.invoke("", *flags, "-fsyntax-only", "use.cpp", "--module-file=bridge.cfmi")
+            for change in ("body", "missing-marker", "missing-index", "full-root"):
+                broken = json.loads(saved)
+                if change == "body":
+                    broken["units"][0]["tokens"].append(unit["tokens"][-1])
+                if change == "missing-marker":
+                    del broken["units"][0]["private_omitted"]
+                if change == "missing-index":
+                    del broken["export_format"]
+                if change == "full-root":
+                    broken["format"] = "cfcpp.bmi/1"
+                self.write("bad.cfmi", json.dumps(broken))
+                self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                "use.cpp", "--module-file=bad.cfmi")
+
         def test_export_index(self):
             self.write("hidden.cppm", """export module hidden;
 export struct Token;

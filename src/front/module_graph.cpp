@@ -1,6 +1,7 @@
 #include "front/modules.hpp"
 #include <algorithm>
 #include <functional>
+#include <span>
 
 namespace cf::front {
 vector<ModuleDirective> module_directives(const Tokens &ts, bool strict) {
@@ -130,6 +131,15 @@ fs::path header_path(const CompileRequest &opt, const ModuleDirective &d) {
   return {};
 }
 
+// Imported units stop at the private directive. Keep the directive
+// itself so import still checks definitions required at that boundary.
+size_t ModuleUnit::import_limit() const {
+  for (const auto &d : directives)
+    if (d.kind == ModuleDirective::Private)
+      return d.end;
+  return tokens.size();
+}
+
 void ModuleUnit::describe() {
   directives = module_directives(tokens, true);
   bool global = false, private_part = false;
@@ -216,10 +226,16 @@ ModuleUnit source_unit(string path, Preprocessed pp, string header = {}) {
 }
 
 bool same_source(const ModuleUnit &a, const ModuleUnit &b) {
+  auto content = [&](const ModuleUnit &unit) {
+    auto tokens = std::span(unit.tokens);
+    return a.private_omitted || b.private_omitted
+               ? tokens.first(unit.import_limit())
+               : tokens;
+  };
   return a.name == b.name && a.header == b.header &&
          a.interface == b.interface &&
          std::ranges::equal(
-             a.tokens, b.tokens, [](const Token &x, const Token &y) {
+             content(a), content(b), [](const Token &x, const Token &y) {
                return x.kind == y.kind && x.text == y.text &&
                       x.space == y.space && x.loc.file == y.loc.file &&
                       x.loc.line == y.loc.line && x.loc.column == y.loc.column;
@@ -232,9 +248,13 @@ ModuleUnit &ModuleGraph::register_unit(ModuleUnit unit, bool dependency) {
     if (auto seen = providers.find(unit.name); seen != providers.end()) {
       auto &old = *seen->second;
       if ((dependency || !old.primary_input) && same_source(old, unit)) {
+        // A dependency may have arrived before a complete source root.
+        // Retain the full body in the stable, previously registered slot.
+        if (old.private_omitted && !unit.private_omitted)
+          std::swap(old, unit);
         // Identical import spellings can resolve to different header units.
         // Check a source provider again when its imports are resolved.
-        for (size_t i = 0; i < old.directives.size(); ++i) {
+        for (size_t i = 0; i < unit.directives.size(); ++i) {
           auto &d = old.directives[i];
           auto &other = unit.directives[i];
           if (!other.provider)
@@ -263,7 +283,7 @@ ModuleUnit &ModuleGraph::register_unit(ModuleUnit unit, bool dependency) {
 ModuleUnit &ModuleGraph::add(string path, std::optional<string_view> source) {
   auto load = [&]() -> ModuleUnit & {
     if (!source && path.ends_with(".cfmi"))
-      return read_interface(path);
+      return read_interface(path, {}, true);
     auto pp = source ? Preprocessor(opt, &headers).run(path, *source)
                      : Preprocessor(opt, &headers).run(path);
     return register_unit(source_unit(path, std::move(pp)));

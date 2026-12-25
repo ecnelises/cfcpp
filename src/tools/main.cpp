@@ -36,7 +36,7 @@ string usage() {
   -fstacktrace     record call sites even in units without <stacktrace>
   -fcontracts=ignore|observe|enforce|quick-enforce  (default enforce)
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
-  --module-path=dir  --module-output=name.cfmi
+  --module-path=dir  --module-output=name.cfmi  --module-import-only
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
@@ -82,9 +82,9 @@ Result<void> Options::parse(int argc, char **argv) {
     // Normalize options taking a separate argument before dispatch. This
     // keeps a missing argument on the ordinary diagnostic path.
     if (a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-L" ||
-        a == "-l" || a == "--entry" || a == "--proposal" || a == "--resolution" || a == "--target" ||
-        a == "--module-file" || a == "--module-path" ||
-        a == "--module-output" || a == "-target") {
+        a == "-l" || a == "--entry" || a == "--proposal" ||
+        a == "--resolution" || a == "--target" || a == "--module-file" ||
+        a == "--module-path" || a == "--module-output" || a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
@@ -153,6 +153,8 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::Analyze;
     else if (a == "--precompile" || a == "--emit-bmi")
       action = Action::EmitBMI;
+    else if (a == "--module-import-only")
+      import_only = true;
     else if (a.starts_with("--module-file=") ||
              a.starts_with("-fmodule-file=")) {
       if (value().empty())
@@ -269,6 +271,9 @@ Result<void> Options::parse(int argc, char **argv) {
   for (auto &id : resolutions)
     if (auto result = dialect.apply_resolution(std::move(id)); !result)
       return result;
+  if (import_only && action != Action::EmitBMI && module_output.empty())
+    return failure(
+        "--module-import-only requires --precompile or --module-output");
   if (vm_input && vm_input_file)
     return failure("choose either --stdin or --input");
   if (vm_batch && action != Action::Help && action != Action::Version) {

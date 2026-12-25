@@ -5,7 +5,8 @@
 
 namespace cf {
 Result<Compilation> Engine::compile(CompileRequest request, Product product,
-                                    bool emit_interface) const {
+                                    ModuleOutput output) const {
+  bool emit_interface = output != ModuleOutput::None;
   if (request.overloads)
     request.overloads->reset();
   if (request.sites)
@@ -65,7 +66,8 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
       graph.translate(ctx, *source, capture);
       poll(request.cancel, "parse");
       if (capture)
-        result.interface_image = graph.image(*source);
+        result.interface_image =
+            graph.image(*source, output == ModuleOutput::ImportOnly);
       if (product == Product::Interface)
         continue;
       if (product == Product::IR) {

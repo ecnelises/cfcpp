@@ -552,6 +552,8 @@ from future import make_future
 from frontend import suite
 from modules import module_suite
 Modules = module_suite(tool)
+from incremental import incremental_suite
+Incremental = incremental_suite(BIN, TOOL_TIMEOUT)
 Future = make_future(tool)
 Source = suite(tool)
 Translation = make_pp(tool)

@@ -3,12 +3,19 @@
 
 namespace cf::front {
 namespace {
+bool has_private(const ModuleUnit &unit) {
+  return std::ranges::any_of(unit.directives, [](const auto &d) {
+    return d.kind == ModuleDirective::Private;
+  });
+}
+
 // The interface is a source-independent replay of preprocessed tokens.
 // File indices preserve diagnostics without repeating the path per token.
-Json freeze(const ModuleUnit &unit) {
+Json freeze(const ModuleUnit &unit, size_t limit) {
   Json::Array files, tokens, edges;
   Map<int> ids;
-  for (auto &t : unit.tokens) {
+  for (size_t i = 0; i < limit; ++i) {
+    const auto &t = unit.tokens[i];
     auto [it, added] = ids.emplace(t.loc.file, int(files.size()));
     if (added)
       files.push_back(t.loc.file);
@@ -16,7 +23,7 @@ Json freeze(const ModuleUnit &unit) {
                                  t.loc.column, t.space});
   }
   for (auto &d : unit.directives)
-    if (d.provider)
+    if (d.provider && d.end <= limit)
       edges.push_back({{"name", d.name},
                        {"unit", d.provider->name},
                        {"reexport", d.exported},
@@ -61,7 +68,7 @@ ModuleUnit thaw(const Json &stored, Loc loc) {
 }
 } // namespace
 
-Json ModuleGraph::image(const ModuleUnit &root) const {
+Json ModuleGraph::image(const ModuleUnit &root, bool import_only) const {
   if (!root.provides() || root.header)
     fail(root.location, "expected a module interface or partition",
          "E.module.interface");
@@ -70,16 +77,20 @@ Json ModuleGraph::image(const ModuleUnit &root) const {
   auto freeze_unit = [&](auto &&visit, const ModuleUnit &unit) -> void {
     if (!seen.insert(&unit).second)
       return;
+    auto limit = import_only ? unit.import_limit() : unit.tokens.size();
     for (auto &d : unit.directives)
-      if (d.provider)
+      if (d.provider && d.end <= limit)
         visit(visit, *d.provider);
-    auto stored = freeze(unit);
+    auto stored = freeze(unit, limit);
+    if (unit.private_omitted || (import_only && has_private(unit)))
+      stored["private_omitted"] = true;
     if (&unit != &root && !unit.header)
       stored["exports"] = observed_exports.at(&unit);
     sources.push_back(std::move(stored));
   };
   freeze_unit(freeze_unit, root);
-  return opt.dialect.describe({{"format", "cfcpp.bmi/1"},
+  auto format = import_only ? "cfcpp.import/1" : "cfcpp.bmi/1";
+  return opt.dialect.describe({{"format", format},
                                {"target", opt.target.name()},
                                {"freestanding", opt.freestanding},
                                {"module", root.name},
@@ -89,14 +100,18 @@ Json ModuleGraph::image(const ModuleUnit &root) const {
 }
 
 ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
-                                        string_view expected) {
+                                        string_view expected, bool primary) {
   Loc loc{path.string(), 1, 1};
   auto data = opt.project.json(path);
   if (!data)
     fail(loc, data.error().what(), "E.module.image");
   try {
     auto &image = *data;
-    if (image.at("format").str() != "cfcpp.bmi/1")
+    bool import_only = image.at("format").str() == "cfcpp.import/1";
+    if (primary && import_only)
+      fail(loc, "an import-only image cannot define a translation unit",
+           "E.module.import_only");
+    if (!import_only && image.at("format").str() != "cfcpp.bmi/1")
       fail(loc, "unsupported module interface format", "E.module.image");
     if (image.at("target").str() != opt.target.name())
       fail(loc, "interface target does not match this compilation",
@@ -111,6 +126,8 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
            "expected module '" + string(expected) + "', found '" + root + "'",
            "E.module.name");
     bool indexed = !image.get("export_format").null();
+    if (import_only && !indexed)
+      fail(loc, "import-only image requires an export index", "E.module.image");
     if (indexed && image.at("export_format").str() != "cfcpp.exports/1")
       fail(loc, "unsupported export index format", "E.module.image");
     Map<ModuleUnit *> previous;
@@ -118,6 +135,15 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
     ModuleUnit *last = nullptr;
     for (auto &stored : image.at("units").array()) {
       auto unit = thaw(stored, loc);
+      if (!stored.get("private_omitted").null())
+        unit.private_omitted = stored.at("private_omitted").boolean();
+      if ((import_only && !unit.private_omitted && has_private(unit)) ||
+          (unit.private_omitted &&
+           (!indexed || (!import_only && unit.name == root) ||
+            unit.directives.empty() ||
+            unit.directives.back().kind != ModuleDirective::Private ||
+            unit.directives.back().end != unit.tokens.size())))
+        fail(loc, "invalid private fragment in module image", "E.module.image");
       if (previous.contains(unit.name))
         fail(loc, "duplicate unit in interface", "E.module.image");
       auto &imports = stored.at("imports").array();

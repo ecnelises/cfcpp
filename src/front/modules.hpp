@@ -30,6 +30,8 @@ struct ModuleUnit {
   vector<Json> warnings;
   vector<Include> includes;
   bool interface = false, header = false, primary_input = false;
+  bool private_omitted = false;
+  size_t import_limit() const;
   Loc location;
   bool partition() const { return name.contains(':') && !header; }
   bool provides() const { return header || interface || partition(); }
@@ -73,7 +75,8 @@ class ModuleGraph {
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;
   ModuleUnit &register_unit(ModuleUnit unit, bool dependency = false);
-  ModuleUnit &read_interface(const fs::path &path, string_view expected = {});
+  ModuleUnit &read_interface(const fs::path &path, string_view expected = {},
+                             bool primary = false);
   ModuleUnit &resolve(ModuleDirective &directive);
   void visit(ModuleUnit &unit, const Loc &use);
 
@@ -82,6 +85,6 @@ public:
   ModuleUnit &add(string path, std::optional<string_view> source = {});
   const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
   void translate(Context &ctx, const ModuleUnit &root, bool capture = false);
-  Json image(const ModuleUnit &root) const;
+  Json image(const ModuleUnit &root, bool import_only = false) const;
 };
 } // namespace cf::front

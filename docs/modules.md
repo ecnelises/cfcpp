@@ -13,6 +13,57 @@ cfcpp-fe --target=vm "$d"/*.cpp "$d"/*.cppm |
 
 `geometry:point` exports the point and dot product. The primary interface `geometry` forwards partitions via `export import :point;`. The `module geometry;` in the implementation unit implicitly imports the primary interface. The consumer simultaneously imports C++23's `std` to verify the dot product at compile time and outputs `Twice the area is 42` at runtime.
 
+## Incremental native build
+
+The [incremental builder](../scripts/build_modules.py) scans the source
+set, compiles providers before importers and keeps reusable objects and
+interfaces under the build directory. Run the command twice to see
+which units can be reused. With unchanged inputs, the second invocation
+of the builder links the same four objects.
+
+~~~sh
+python3 scripts/build_modules.py --bin build/bin --build-dir build/incremental \
+  -O2 -o build/incremental/triangle examples/modules/*.cpp examples/modules/*.cppm
+build/incremental/triangle
+~~~
+
+Use `--json` for per-unit actions, reasons and output paths. Use
+`--module-file NAME=PATH` to supply an existing interface when the
+provider is outside the source set. An external provider must supply
+its own link definitions where needed. Omit `-o` to stop at objects and
+interfaces. The default dialect is C++23. The driver accepts the target,
+sysroot, resource directory, language profile, optimization level and
+preprocessing options listed by `--help`.
+
+Each invocation repeats the dependency scan. The full scan adds header
+units and their transitive includes to `files`, records conditional
+inclusion and embedding results in `queries`, and reports the resource
+directory. The queries also capture the expanded values of `__DATE__`
+and `__TIME__`. The builder assigns one epoch to all subprocesses.
+Set `SOURCE_DATE_EPOCH` to keep those values stable across invocations. Refer to the [scan implementation](../src/front/deps.cpp)
+for the distinction between full scans and P1689 output. The builder
+compares file contents, compiler binary, flags, scan results and imported
+interface contents. A missing or changed artifact also causes a rebuild.
+An edit to a partition can affect the enclosing module and its importers.
+Unrelated sources remain reusable. Standard module imports additionally
+track the compiler's standard headers and draft manifest.
+
+The builder emits **import-only** interfaces. It rebuilds the provider
+when its private module fragment changes. If the import image stays
+identical, all consumers can keep their objects. The
+[tree test](../tests/incremental.py) builds 31 named interfaces plus a
+consumer. A private definition change rebuilds one object. A change in a
+leaf's public token sequence rebuilds the leaf, its four ancestors and
+the consumer. Both edits affect the linked result.
+
+Compilation is serial. A temporary directory holds changed artifacts
+until compilation, any requested link and the second input scan succeed.
+The tool publishes each file by replacement and writes the manifest last.
+On POSIX hosts a lock serializes writers to the same directory. Keep a
+build directory per configuration for reuse across switches. This
+builder handles a local source set with one flag set. It always runs a
+requested link because it does not track external linker inputs.
+
 ## Step-by-step build
 
 The following Bash command compiles four object files on x86-64 Linux, where each interface and its corresponding object file use the same set of target and language options.
@@ -37,7 +88,44 @@ build/geometry/triangle
 
 `cfcpp.bmi/1` is the JSON interface format. The top-level record contains `standard`, `target`, `freestanding`, the module name `module`, the list of exported names `exports`, and `units` arranged in dependency order. Experimental mode also retains baseline drafts and proposal selections. During import, the language mode, target, interface name, file index, import edges, and declarations are verified. Each unit stores source locations via a file table and preprocessed tokens, and re-establishes types, templates, function bodies, and constants in the current compilation context. This allows the consumer to be translated independently after the original interface file is deleted.
 
-The file contains non-exported implementation details and source paths, where private fragments only control accessibility; treat it as a build artifact containing source code information. The format uses the lexical category numbers of this version, and it is recommended to regenerate the file when upgrading across versions.
+New images set `export_format` to `cfcpp.exports/1`. The root
+`exports` and the individual named dependencies' export lists keep a
+[semantic index](../src/front/module_exports.cpp). It includes ownership,
+type and object descriptions, record layout, function signatures,
+template heads and constraints. The producer captures the public
+boundary before a private fragment, including re-exports. Import checks
+the stored providers and compares the index to the declarations rebuilt
+from tokens. Legacy images without the format marker still use token
+replay. The index alone cannot reconstruct a module.
+
+## Import-only images
+
+Add `--module-import-only` to `--precompile` or `--module-output` when
+the object file will supply the definitions. The C++ engine accepts
+`cf::ModuleOutput::ImportOnly` as the third argument to `compile`.
+Images with format `cfcpp.import/1` require the semantic export index.
+Use `--module-file` or `--module-path` to consume one. Naming it directly
+as a translation unit reports `E.module.import_only`.
+
+The image keeps the `module :private;` directive and marks such units
+with `private_omitted`. Tokens, locations and imports that occur solely
+in the private fragment are omitted, including dependencies reachable
+only through those imports. The compiler still checks the complete
+source before writing the image. When a complete source unit and an
+import-only dependency meet in a compilation, the compiler compares
+the importable token sequence and the provider bindings, then retains
+the complete definition. Two full replay images still have to agree on
+the private fragment too. The [module tests](../tests/modules.py) check
+both load orders, missing source files and malformed boundaries.
+
+Treat both formats as source-bearing build artifacts. They include paths
+and non-exported declarations needed by importers. Regenerate them when
+upgrading across versions. With the default `cfcpp.bmi/1` format a
+private implementation edit can invalidate a full replay image even
+when the exported interface remains identical. The generated template
+rebuild test exercises this distinction.
+
+## Header visibility
 
 When directly importing a header unit, a separate preprocessing environment is used. After the import directive ends, the valid macro definitions from the header unit are visible. Repeated imports and diamond imports track the same identity and `#define` of `#undef`. Declarations imported via named modules do not carry these macros. Since C++23, `import std;` and `import std.compat;` provide the currently implemented standard library namespace interfaces and additional global C interfaces, respectively. Header and imported forms of interfaces share entities.
 

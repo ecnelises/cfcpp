@@ -1,0 +1,234 @@
+"""Check incremental module builds using real object files and interfaces."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/build_modules.py"
+
+
+def incremental_suite(binary, timeout):
+    class Incremental(unittest.TestCase):
+        def setUp(self):
+            temp = tempfile.TemporaryDirectory(prefix="cfcpp-incremental-")
+            self.addCleanup(temp.cleanup)
+            self.root = Path(temp.name)
+
+        def write(self, name, text):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text(text + "\n")
+            return path
+
+        def build(self, *args, failure=None, result=None):
+            command = [sys.executable, SCRIPT, "--bin", binary, "--json",
+                       "--build-dir", "cache", *args]
+            if result is not None:
+                command.extend(["-o", "app"])
+            run = subprocess.run(command, cwd=self.root, text=True, capture_output=True, timeout=timeout)
+            if failure is not None:
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(failure, run.stderr)
+                return
+            self.assertEqual(run.returncode, 0, run.stderr)
+            data = json.loads(run.stdout)
+            self.assertEqual(data["format"], "cfcpp.module-build/1")
+            self.assertEqual(data["built"] + data["reused"], len(data["units"]))
+            if result is not None:
+                self.assertEqual(subprocess.run([self.root / "app"], timeout=timeout).returncode, result)
+            return {unit["source"]: unit for unit in data["units"]}
+
+        def compiled(self, report):
+            return {k for k, v in report.items() if v["action"] == "built"}
+
+        def test_partition(self):
+            self.write("a/mod.cppm", "export module calc;\nexport import :part;")
+            self.write("b/mod.cppm", 'module;\n#include "delta.h"\nexport module calc:part;\n'
+                       'export constexpr int value() { return DELTA; }')
+            header = self.write("b/delta.h", "#define DELTA 40")
+            self.write("main.cpp", "import calc;\nint extra();\nint main(){return value()+extra();}")
+            self.write("extra.cpp", "int extra(){return 2;}")
+            sources = ["main.cpp", "a/mod.cppm", "b/mod.cppm", "extra.cpp"]
+            initial = self.build(*sources, result=42)
+            self.assertEqual(self.compiled(initial), set(sources))
+            self.assertEqual(len({u["object"] for u in initial.values()}), 4)
+            stat = header.stat()
+            header.touch()
+            self.assertEqual(self.compiled(self.build(*sources, result=42)), set())
+            header.write_text("#define DELTA 41\n")
+            os.utime(header, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            changed = self.build(*sources, result=43)
+            self.assertEqual(self.compiled(changed), set(sources) - {"extra.cpp"})
+            self.assertIn("files", changed["b/mod.cppm"]["reasons"])
+            self.assertIn("imports", changed["main.cpp"]["reasons"])
+            # Damage an interface, leaving its inputs and the manifest unchanged.
+            provider = Path(changed["a/mod.cppm"]["interface"])
+            provider.write_text("{}")
+            repaired = self.build(*sources, result=43)
+            self.assertEqual(self.compiled(repaired), {"a/mod.cppm"})
+            self.assertEqual(repaired["a/mod.cppm"]["reasons"], ["interface"])
+            self.assertEqual(self.compiled(self.build("-O2", *sources, result=43)), set(sources))
+
+        def test_module_tree(self):
+            # Four edges from a leaf to the root. A private definition
+            # changes the linked program without changing any importer.
+            for i in range(1, 31):
+                left, right = 2 * i, 2 * i + 1
+                imports, expr = "", "1"
+                if i < 16:
+                    imports = f"import tree.n{left};\nimport tree.n{right};\n"
+                    expr = f"value{left}()+value{right}()"
+                self.write(f"{i}.cppm", f"export module tree.n{i};\n{imports}"
+                           f"export int value{i}(){{return {expr};}}")
+            provider = self.write("31.cppm", "export module tree.n31;\nexport int value31();\n"
+                                  "module :private;\nint value31(){return 1;}")
+            self.write("main.cpp", "import tree.n1;\nint main(){return value1()+26;}")
+            sources = ["main.cpp", *(f"{i}.cppm" for i in range(1, 32))]
+            first = self.build(*sources, result=42)
+            self.assertEqual(self.compiled(first), set(sources))
+            self.assertFalse(self.compiled(self.build(*sources, result=42)))
+            image = Path(first["31.cppm"]["interface"])
+            saved = image.read_bytes()
+            self.assertEqual(json.loads(saved)["format"], "cfcpp.import/1")
+            provider.write_text(provider.read_text().replace("return 1;", "return 2;"))
+            self.assertEqual(self.compiled(self.build(*sources, result=43)), {"31.cppm"})
+            self.assertEqual(image.read_bytes(), saved)
+            self.write("30.cppm", "export module tree.n30;\nexport int value30(){return 2;}")
+            changed = self.build(*sources, result=44)
+            self.assertEqual(self.compiled(changed),
+                             {"main.cpp", "1.cppm", "3.cppm", "7.cppm", "15.cppm", "30.cppm"})
+
+        def test_conditional_and_header_inputs(self):
+            self.write("main.cpp", 'import "outer.hpp";\nint main(){ return number(); }')
+            self.write("outer.hpp", 'import "inner.hpp";\ninline int number(){ return answer(); }')
+            self.write("inner.hpp", '#include "value.h"\n#if __has_include("extra.h")\n'
+                       'inline int answer(){ return N + 1; }\n#else\n'
+                       'inline int answer(){ return N; }\n#endif')
+            self.write("value.h", "#define N 40")
+            self.build("main.cpp", result=40)
+            self.assertFalse(self.compiled(self.build("main.cpp", result=40)))
+            self.write("value.h", "#define N 41")
+            self.assertEqual(self.compiled(self.build("main.cpp", result=41)), {"main.cpp"})
+            self.write("extra.h", "")
+            change = self.build("main.cpp", result=42)
+            self.assertIn("scan", change["main.cpp"]["reasons"])
+            self.assertFalse(self.compiled(self.build("main.cpp", result=42)))
+
+        def test_external_provider(self):
+            self.write("main.cpp", 'import "header.hpp";\nint main(){return value();}')
+            self.write("header.hpp", 'import lib;\ninline int value(){return answer(2);}')
+            self.write("extra.cpp", "int independent(){return 0;}")
+            def provide(n):
+                self.write("lib.cppm", "export module lib;\n"
+                           f"export template<class T> T answer(T x){{return x + {n};}}")
+                subprocess.run([Path(binary) / "cfcpp", "-std=c++23", "--module-output", "lib.cfmi",
+                                "-c", "lib.cppm", "-o", "lib.o"], cwd=self.root, check=True, timeout=timeout)
+
+            args = ["--module-file", "lib=lib.cfmi", "extra.cpp", "main.cpp"]
+            provide(40)
+            self.build(*args, result=42)
+            self.assertFalse(self.compiled(self.build(*args, result=42)))
+            provide(41)
+            report = self.build(*args, result=43)
+            self.assertEqual(self.compiled(report), {"main.cpp"})
+            self.assertEqual(report["main.cpp"]["reasons"], ["imports"])
+            self.build(*args, "lib.cppm", failure="duplicate provider")
+
+        def test_builtin_inputs(self):
+            self.write("main.cpp", "int n(); int main(){return n()+__TIME__[7]-'0';}")
+            self.write("n.cpp", "int n(){return BASE;}")
+            args = ["-DBASE=40", "main.cpp", "n.cpp"]
+            with patch.dict(os.environ, SOURCE_DATE_EPOCH="2"):
+                self.build(*args, result=42)
+                self.assertFalse(self.compiled(self.build(*args, result=42)))
+            with patch.dict(os.environ, SOURCE_DATE_EPOCH="3"):
+                report = self.build(*args, result=43)
+                self.assertEqual(self.compiled(report), {"main.cpp"})
+                self.assertEqual(report["main.cpp"]["reasons"], ["scan"])
+                changed = self.build(*args, "-UBASE", "-DBASE=39", result=42)
+                self.assertEqual(self.compiled(changed), {"main.cpp", "n.cpp"})
+                self.assertIn("options", changed["n.cpp"]["reasons"])
+
+        def test_resource_query(self):
+            self.write("main.cpp", '#if __has_embed("data") == __STDC_EMBED_EMPTY__\n'
+                       'int main(){return 0;}\n#elif __has_embed("data")\n'
+                       'int main(){return 1;}\n#else\nint main(){return 2;}\n#endif')
+            args = ["-std=c++26", "main.cpp"]
+            self.build(*args, result=2)
+            data = self.root / "data"
+            data.touch()
+            empty = self.build(*args, result=0)
+            self.assertIn("scan", empty["main.cpp"]["reasons"])
+            data.write_bytes(b"x")
+            full = self.build(*args, result=1)
+            self.assertIn("scan", full["main.cpp"]["reasons"])
+            # No #embed reads the bytes. A different nonempty resource
+            # satisfies exactly the same queries and can reuse the object.
+            data.write_bytes(b"new content")
+            self.assertFalse(self.compiled(self.build(*args, result=1)))
+
+        def test_failed_rebuild(self):
+            provider = self.write("lib.cppm", "export module lib;\nexport int answer(){return 42;}")
+            main = self.write("main.cpp", "import lib;\nint main(){return answer();}")
+            sources = ["lib.cppm", "main.cpp"]
+            first = self.build(*sources, result=42)
+            paths = [self.root / "cache/units.json", self.root / "app",
+                     Path(first["lib.cppm"]["interface"]), Path(first["lib.cppm"]["object"])]
+            prior = [p.read_bytes() for p in paths]
+            provider.write_text(provider.read_text().replace("42", "43"))
+            main.write_text("import lib;\nint main(){return missing();}\n")
+            self.build(*sources, result=43, failure="missing")
+            self.assertEqual(prior, [p.read_bytes() for p in paths])
+            main.write_text("import lib;\nint main(){return answer();}\n")
+            self.build(*sources, result=43)
+
+        def test_repair_cache(self):
+            self.write("main.cpp", "int main(){return 42;}")
+            first = self.build("main.cpp", result=42)["main.cpp"]
+            obj = Path(first["object"])
+            original = obj.read_bytes()
+            obj.write_bytes(b"broken")
+            self.assertEqual(self.build("main.cpp", result=42)["main.cpp"]["reasons"], ["object"])
+            self.assertEqual(obj.read_bytes(), original)
+            (self.root / "cache/units.json").write_text("{")
+            self.assertEqual(self.build("main.cpp", result=42)["main.cpp"]["reasons"], ["new"])
+            self.assertFalse(self.compiled(self.build("main.cpp", result=42)))
+
+        def test_output_aliases(self):
+            source = self.write("main.cpp", "int main(){return 42;}")
+            first = self.build("main.cpp", result=42)["main.cpp"]
+            for output, message in (("main.cpp", "overwrite a build input"),
+                                    ("cache/units.json", "manifest"),
+                                    ("cache/.lock", "overwrite the build lock"),
+                                    ("cache", "expected an executable file path"),
+                                    (first["object"], "overwrite another file")):
+                with self.subTest(output=output):
+                    self.build("main.cpp", "-o", output, failure=message)
+            self.assertEqual(source.read_text(), "int main(){return 42;}\n")
+            self.assertFalse(self.compiled(self.build("main.cpp", result=42)))
+
+        @unittest.skipUnless(os.name == "posix", "requires advisory file locking")
+        def test_concurrent_publishers(self):
+            self.write("m.cppm", "export module m;\nexport int answer(){return 42;}")
+            self.write("main.cpp", "import m;\nint main(){return answer();}")
+            sources = ["main.cpp", "m.cppm"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                runs = [pool.submit(self.build, *sources) for _ in range(2)]
+                self.assertEqual(sorted(len(self.compiled(run.result())) for run in runs), [0, 2])
+            self.assertFalse(self.compiled(self.build(*sources, result=42)))
+
+        def test_import_graph(self):
+            self.write("a.cppm", "export module a;\nimport b;")
+            self.write("b.cppm", "export module b;\nimport a;")
+            self.build("a.cppm", failure="without a provider")
+            self.build("a.cppm", "b.cppm", failure="cyclic module imports")
+            self.write("b.cppm", "export module a;")
+            self.build("a.cppm", "b.cppm", failure="duplicate provider")
+
+    return Incremental

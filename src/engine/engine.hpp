@@ -6,6 +6,7 @@
 
 namespace cf {
 enum class Product { Check, Tree, Interface, IR };
+enum class ModuleOutput { None, Replay, ImportOnly };
 
 struct Compilation {
   vector<Json> warnings;
@@ -64,7 +65,12 @@ struct RunReport {
 class Engine {
 public:
   Result<Compilation> compile(CompileRequest request, Product product,
-                              bool emit_interface = false) const;
+                              ModuleOutput output = ModuleOutput::None) const;
+  Result<Compilation> compile(CompileRequest request, Product product,
+                              bool emit_interface) const {
+    return compile(std::move(request), product,
+                   emit_interface ? ModuleOutput::Replay : ModuleOutput::None);
+  }
   Result<Compilation> check(CompileRequest request) const {
     return compile(std::move(request), Product::Check);
   }
