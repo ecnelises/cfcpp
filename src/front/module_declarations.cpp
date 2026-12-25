@@ -161,11 +161,9 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
             item.object_arg = true;
             item.object_bytes = img.bytes;
             for (auto &a : captured) {
-              if (a.is_string || a.is_function)
-                unsupported(loc, "a string or function pointer in a template "
-                                 "argument");
-              item.object_addresses.emplace_back(a.slot, a.target, a.offset,
-                                                 a.first, a.last);
+              if (a.is_string)
+                unsupported(loc, "a string pointer in a template argument");
+              item.object_addresses.push_back(a);
             }
             for (auto &state : img.active) {
               if (state.offset < 0 || state.index < 0)
@@ -665,12 +663,8 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
         temp.image = static_storage(temp);
         temp.image->bytes = arg.object_bytes;
         temp.image->active = std::move(active);
-        vector<Object::Address> addresses;
-        addresses.reserve(arg.object_addresses.size());
-        for (auto &[slot, target_name, off, first, last] : arg.object_addresses)
-          addresses.push_back({slot, target_name, off, first, last});
-        Object::restore_fixups(ctx, scope, param.value_type->plain, addresses,
-                               *temp.image, loc);
+        Object::restore_fixups(ctx, scope, param.value_type->plain,
+                               arg.object_addresses, *temp.image, loc);
         auto formed_val = parameter_image(ctx, std::move(temp));
         values.push_back({param.value_type->plain, formed_val.expression});
       } else if (arg.enum_value_type) {

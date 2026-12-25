@@ -12,6 +12,17 @@ class Parser;
 // producing Context. An importer interns them in its own TypeSystem.
 struct ModuleDeclarations {
   static constexpr size_t max_layers = 512;
+  // A slot holds a pointer or reference to a named object (or function),
+  // possibly to an element or subobject of it. All offsets are byte offsets.
+  struct Address {
+    int slot;
+    string target;
+    int offset, first, last;
+    bool is_string = false;
+    string string_bytes;
+    int string_align = 1;
+    bool is_function = false;
+  };
   struct Type {
     struct Layer {
       K kind;
@@ -31,7 +42,7 @@ struct ModuleDeclarations {
       int target_offset = 0;
       bool object_arg = false;
       string object_bytes;
-      vector<std::tuple<int, string, int, int, int>> object_addresses;
+      vector<Address> object_addresses;
       struct ActiveVariant {
         int offset = 0;
         string type;
@@ -62,17 +73,7 @@ struct ModuleDeclarations {
   };
   struct Object {
     static constexpr size_t max_bytes = 65536;
-    // A slot holds a pointer or reference to a named object, possibly
-    // to an element or subobject of it. All offsets are byte offsets.
-    struct Address {
-      int slot;
-      string target;
-      int offset, first, last;
-      bool is_string = false;
-      string string_bytes;
-      int string_align = 1;
-      bool is_function = false;
-    };
+    using Address = ModuleDeclarations::Address;
     Loc location;
     Type type;
     int alignment;

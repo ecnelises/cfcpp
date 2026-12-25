@@ -80,13 +80,17 @@ Json describe(const Description &type) {
         Json item{{"kind", "object"}, {"bytes", hex_bytes(arg.object_bytes)}};
         if (!arg.object_addresses.empty()) {
           Json::Array bindings;
-          for (auto &[slot, target_name, off, first, last] :
-               arg.object_addresses)
-            bindings.emplace_back(Json{{"slot", slot},
-                                       {"name", target_name},
-                                       {"offset", off},
-                                       {"first", first},
-                                       {"last", last}});
+          for (auto &a : arg.object_addresses) {
+            if (a.is_function)
+              bindings.emplace_back(
+                  Json{{"slot", a.slot}, {"function", a.target}});
+            else
+              bindings.emplace_back(Json{{"slot", a.slot},
+                                         {"name", a.target},
+                                         {"offset", a.offset},
+                                         {"first", a.first},
+                                         {"last", a.last}});
+          }
           item["addresses"] = std::move(bindings);
         }
         if (!arg.object_active.empty()) {
@@ -280,11 +284,22 @@ Description type(const Json &row, unsigned depth = 0) {
                     size_t(slot) + 8 <= item.object_bytes.size() &&
                     b.get("symbol").null());
             next = slot + 8;
-            auto &target_name = b.at("name").str();
-            require(!target_name.empty());
-            item.object_addresses.emplace_back(
-                slot, target_name, b.at("offset").integer(),
-                b.at("first").integer(), b.at("last").integer());
+            if (!b.get("function").null()) {
+              require(b.get("name").null() && b.get("string").null() &&
+                      b.get("offset").null() && b.get("first").null() &&
+                      b.get("last").null());
+              auto &target_name = b.at("function").str();
+              require(!target_name.empty());
+              item.object_addresses.push_back(ModuleDeclarations::Address{
+                  slot, target_name, 0, 0, 0, false, {}, 1, true});
+            } else {
+              require(b.get("string").null());
+              auto &target_name = b.at("name").str();
+              require(!target_name.empty());
+              item.object_addresses.push_back(ModuleDeclarations::Address{
+                  slot, target_name, b.at("offset").integer(),
+                  b.at("first").integer(), b.at("last").integer()});
+            }
           }
         }
         if (!arg.get("active").null()) {

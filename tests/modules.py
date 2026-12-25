@@ -1162,6 +1162,52 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_struct_fn_ptr_arg(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_struct_fn_ptr_arg.cppm",
+                         "semantic-struct-fn-ptr-arg.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_struct_fn_ptr_arg.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_struct_fn_ptr_arg.cfmi")
+            text = (self.path / "semantic_struct_fn_ptr_arg.cfmi").read_text()
+            saved = json.loads(text)
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"function":"pick"', text)
+            (self.path / "semantic_struct_fn_ptr_arg.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_struct_fn_ptr_arg.cfmi",
+                        "semantic-struct-fn-ptr-arg.cpp")
+            self.fixture("semantic_struct_fn_ptr_arg.cppm")
+            self.invoke("", "-c", "semantic_struct_fn_ptr_arg.cppm", "-o",
+                        "ssfpa.o", "--module-semantic-only",
+                        "--module-output=ssfpa.cfmi")
+            (self.path / "semantic_struct_fn_ptr_arg.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ssfpa.cfmi",
+                        "semantic-struct-fn-ptr-arg.cpp", "ssfpa.o", "-o",
+                        "ssfpa-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssfpa-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_struct_fn_ptr_arg;")
+            def unknown_fn_addr(d):
+                a = next(x for x in d["aliases"] if x["name"] == "Picked")
+                a["target"]["arguments"][0]["addresses"][0]["function"] = "nope"
+            def string_addr_rejected(d):
+                a = next(x for x in d["aliases"] if x["name"] == "Picked")
+                a["target"]["arguments"][0]["addresses"][0] = {
+                    "slot": 0, "string": "6f6b00", "align": 1
+                }
+            for corrupt in (unknown_fn_addr, string_addr_rejected):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_fn_ptr_const(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_fn_ptr_const.cppm",
