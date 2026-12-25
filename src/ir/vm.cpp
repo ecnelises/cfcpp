@@ -1454,6 +1454,50 @@ int VM::deliver_signal(int number, bool aborting) {
   frame.aborting = aborting;
   return 0;
 }
+// The frame pointer is already an operand of each relevant CFIR
+// operation. Reference counts and the disposer live inside the exception
+// allocation, so an interior store identifies it by its storage owner.
+void VM::observe_exception(const Function &f, const Inst &x, const Value &a,
+                           const Value &b) {
+  auto log = evaluation_calls ? &evaluation_calls->exceptions : lifetime;
+  if (!log)
+    return;
+  auto &site = f.exception_sites.at(x.exception_site - 1);
+  using enum ExceptionAction;
+  uint64_t owner = a.bits, offset = 0;
+  switch (site.action) {
+  case DeferredCleanup:
+  case Unwind:
+    offset = a.bits - a.origin.owner;
+    owner = a.origin.owner;
+    break;
+  case Raise:
+  case Rethrow:
+  case RethrowPointer:
+    owner = a.origin.owner;
+    break;
+  case Handle:
+  case Defer:
+  case Propagate:
+  case Dispatch:
+    owner = b.bits;
+    break;
+  case Terminate:
+    if (x.op == Store)
+      owner = b.bits;
+    break;
+  case Release:
+  case Leave:
+    break;
+  }
+  auto &use = site.location ? site.location
+              : loc         ? loc
+                            : current->trace.back().first;
+  log->exception(site.action, use, site.type, f.name,
+                 unsigned(current->calls.size()), current->id, steps, owner,
+                 offset);
+}
+
 void VM::execute_frame() {
   auto &frame = current->calls.back();
   auto &f = *frame.function;
@@ -1760,6 +1804,9 @@ void VM::execute_frame() {
         resolve(a, n, true, n);
         put(a, pack(desired.bits, n), desired.origin, x.vol);
       }
+      // Failed compare-exchange retries do not start propagation.
+      if (x.exception_site)
+        observe_exception(f, x, a, b);
       break;
     }
     case AtomicStore:
@@ -1772,6 +1819,8 @@ void VM::execute_frame() {
       put(a, pack(b.bits, n), b.origin, x.vol);
       if (b.state != Initialized)
         region->initialized[at] = b.state;
+      if (x.exception_site)
+        observe_exception(f, x, a, b);
       continue;
     }
     case Copy:
@@ -1789,6 +1838,8 @@ void VM::execute_frame() {
       continue;
     case Call:
     case Indirect: {
+      if (x.exception_site)
+        observe_exception(f, x, a, b);
       vector<Value> params;
       for (size_t k = x.op == Indirect; k < x.args.size(); ++k)
         params.push_back(values[x.args[k]]);

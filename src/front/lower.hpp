@@ -110,6 +110,8 @@ struct Lower {
                        bool array);
   int initializing_guard = 0;
   void publish_guard(bool complete);
+  void exception_point(ExceptionAction action, string_view type = {},
+                       const Loc &loc = {});
   int exception_state();
   int exception_operation(Expr e);
   int atomic_expression(Expr e);

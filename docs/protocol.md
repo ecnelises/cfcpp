@@ -31,7 +31,7 @@ Add each header, module image or embedded file with `--file path`. The `-I` and 
 * `capabilities` lists operations, profiles, observations, version and size limits.
 * `profile.resolve` expands aliases and checks draft, target, execution and proposal selections. Defaults are C++23, the LP64 checked VM and the implementation's defect resolutions. `as-written` adds an explicit unresolved deviation. A `future` request can also set `profile.resolutions` to a list of [dated issue IDs](future.md#dated-issue-resolutions). The resolved profile records canonical IDs. An `as-written` request cannot include an explicit resolution. The registry is available as `capabilities.experiments`. Coverage is partial.
 * `check` takes a project with ordered roots and up to 4,096 files. Each relative path has either `utf8` or `hex` content. Include search paths, module paths, standard headers and library resources all refer to this snapshot. See [project layout](engine.md#inputs). The guest starts with its own filesystem.
-* `run` also accepts an entry (default `main`), raw integer arguments as decimal strings, a 32-bit decimal seed for `rand` (default `"1"`) and either `stdin_utf8` or `stdin_hex`. Request `"lifetime"` in `observe` to collect the range-for log. Diagnostics and the outcome are always included.
+* `run` also accepts an entry (default `main`), raw integer arguments as decimal strings, a 32-bit decimal seed for `rand` (default `"1"`) and either `stdin_utf8` or `stdin_hex`. Request `"lifetime"` in `observe` to collect [object, exception and range events](engine.md#object-lifetime-observation). Diagnostics and the outcome are always included.
 
 Each supplied ID is a string of at most 128 UTF-8 bytes. Unknown fields, invalid limits and unsupported observations fail the job. The schema describes the JSON structure. The engine also checks byte lengths, normalized paths, numeric ranges and consistency between fields.
 
@@ -52,6 +52,7 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `overloads` | Optional [named call observations](#overload-observations) with candidate source ranges and rejection reasons. |
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
 | `semantics` | Optional [semantic events](#semantic-observations) for lookup, templates, constraints, reflection, constant evaluation and implicit conversions. |
+| `lifetime` | Optional [object transitions](engine.md#object-lifetime-observation), [unwinding](engine.md#exception-propagation-and-unwinding) and range-for cleanup observations. |
 | `analysis` | Optional [argument orders](#argument-order-analysis) or [thread schedules](#thread-schedule-analysis) with an execution per observed path. |
 | `evidence` | Number of observed paths and the trace truncation flag. No exhaustive claim. |
 
@@ -316,6 +317,11 @@ Depth one counts a call from the evaluator's synthetic entry point.
 Runtime services and the synthetic entry point are excluded. Compare
 `call_count` with the length of `calls` to detect omitted entries.
 This bound is independent of `limits.trace_events`.
+When the evaluator observes exception propagation, `exception_trace`
+holds a separate [lifetime log](engine.md#exception-propagation-and-unwinding)
+for that evaluation. Its first 32 exception events have local IDs and
+step numbers. Inspect its own `truncated` flag for overflow. This field
+requires only `semantics`. Runtime events belong to the outer `lifetime` log.
 
 `result_bits` is an unsigned decimal string preserving the scalar's
 target bits. An address with a relocation uses a `symbol` and signed

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from scheduling import library_schedules, schedule_tests
+from unwinding import unwind_tests
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/requests/range-23.json"
@@ -1519,6 +1520,7 @@ def tests():
     nested_orders()
     order_boundaries()
     object_events()
+    unwind_tests(job, submit, replay)
     overload_tests()
     lookup_tests()
     definition_tests()

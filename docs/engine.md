@@ -141,6 +141,41 @@ The [protocol tests](../tests/protocol.py) compare enabled, disabled,
 truncated and replayed logs. For an exploration the log belongs to the
 first path. Replay another path's choices to inspect its history.
 
+## Exception propagation and unwinding
+
+Run the [nested handler example](../examples/unwind.cpp) with either interface.
+
+```sh
+build/bin/cfcpp --run --json --trace-lifetime examples/unwind.cpp
+python3 scripts/request.py --trace-lifetime examples/unwind.cpp | build/bin/cfcpp --request
+```
+
+In `lifetime.events`, filter on `kind` beginning with `exception.`.
+The first throw creates a log-local `exception_id` equal to the event ID.
+Later events for that exception link to their predecessor through `cause`.
+The handler changes 20 to 21. Unwinding calls the two destructors in order
+2, 1, so the final result is 42.
+
+| Event suffix | Operation |
+|---|---|
+| `throw` | The exception object of the reported `type` finished initialization |
+| `defer` | A destructor threw. Its caller saves the exception while destroying remaining elements, members or bases |
+| `unwind` | A destructor call begins during cleanup. Inspect `target_type` and the object's `storage` and byte `offset` |
+| `dispatch`, `propagate` | Pass control to a local handler search or return the exception to the caller |
+| `catch` | The handler is active after parameter initialization. Its `target_type` can differ from the thrown type or be `...` |
+| `rethrow`, `rethrow-pointer` | Resume propagation through a bare throw or a retained exception pointer |
+| `leave`, `release` | Exit a handler or free the exception allocation after its last reference |
+| `terminate` | Transfer the exception to termination or report an uncaught constant-evaluation exception |
+
+Each event records the VM step, thread, CFIR function and stack depth.
+The propagation stack belongs to the thread. A destructor can throw and
+handle another exception on that stack. The original identity can travel
+to a different thread through a retained pointer. The trace observes
+executed operations and omits failed handler matches. A destructor call
+can itself fail. Its entry alone gives no evidence of completion.
+The [tests](../tests/unwinding.py) also cover partially constructed objects,
+cross-thread rethrow, replay and bounds on the log.
+
 ## Range-for lifetime observation
 
 Run the [same source](../examples/range-lifetime.cpp) under two editions.

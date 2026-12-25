@@ -74,6 +74,11 @@
             "previous_generation": {"type": "integer", "minimum": 1},
             "previous_type": {"type": "string"},
             "transparent": {"type": "boolean"},
+            "exception_id": {"type": "integer", "minimum": 1},
+            "depth": {"type": "integer", "minimum": 1},
+            "thread": {"type": "integer", "minimum": 1},
+            "function": {"type": "string"},
+            "target_type": {"type": "string"},
             "operation": {"enum": ["new", "placement-new", "construct-at", "start-lifetime-as",
                                    "destroy", "launder", "access"]}
           },
@@ -84,6 +89,20 @@
              "required": ["rule", "cleanup"]},
             {"properties": {"kind": {"const": "lifetime.end"}, "phase": {"const": "vm"}}, "required": ["cause"]},
             {"properties": {"kind": {"const": "return.read"}, "phase": {"const": "vm"}}, "required": ["decimal"]},
+            {"properties": {"kind": {"enum": [
+                 "exception.throw", "exception.rethrow", "exception.rethrow-pointer", "exception.unwind",
+                 "exception.defer", "exception.propagate", "exception.dispatch", "exception.catch", "exception.leave",
+                 "exception.release", "exception.terminate"
+               ]}, "phase": {"const": "vm"}},
+             "required": ["exception_id", "rule", "thread", "depth", "function"],
+             "allOf": [
+               {"if": {"properties": {"kind": {"const": "exception.unwind"}}},
+                "then": {"required": ["storage", "offset", "target_type"]}},
+               {"if": {"properties": {"kind": {"const": "exception.catch"}}},
+                "then": {"required": ["target_type"]}},
+               {"if": {"properties": {"kind": {"const": "exception.throw"}}},
+                "then": {"not": {"required": ["cause"]}}, "else": {"required": ["cause"]}}
+             ]},
             {"properties": {"kind": {"enum": ["object.begin", "object.end", "pointer.launder", "pointer.stale"]},
                             "phase": {"const": "vm"}},
              "required": ["storage", "offset", "bytes", "operation", "rule", "generation"]}
@@ -225,6 +244,7 @@
             "symbol": {"type": "string", "minLength": 1},
             "addend": {"type": "string", "pattern": "^-?[0-9]+$"},
             "vm_steps": {"type": "integer", "minimum": 0},
+            "exception_trace": {"$ref": "#/properties/lifetime"},
             "call_count": {"type": "integer", "minimum": 0},
             "max_depth": {"type": "integer", "minimum": 0},
             "calls": {"type": "array", "maxItems": 32, "items": {

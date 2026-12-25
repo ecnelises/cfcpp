@@ -24,6 +24,7 @@ struct EvaluationCalls {
   static constexpr unsigned limit = 32;
   unsigned total = 0, max_depth = 0;
   vector<Entry> entries;
+  LifetimeTrace exceptions{limit};
 };
 
 // A pointer's numeric representation travels separately from the allocation
@@ -210,6 +211,8 @@ class VM {
   void relocate(const Data &d, uint64_t address);
   void enter(Thread &thread, const Function &function, vector<Value> args,
              int destination = 0, const vector<string> *types = nullptr);
+  void observe_exception(const Function &f, const Inst &x, const Value &a,
+                         const Value &b);
   void execute_frame();
   std::optional<uint64_t> floating_operation(Op op, Type from, Type to,
                                              uint64_t a, uint64_t b);

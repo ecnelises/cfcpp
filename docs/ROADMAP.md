@@ -82,8 +82,11 @@ The [Worker overload example](worker.md#inspecting-an-overload-set),
 and [range lifetime trace](engine.md#range-for-lifetime-observation)
 use the job protocol. Excluded lookup results have separate events from
 overload candidates. Follow nested implicit conversions from the
-[selected function to its result](../examples/conversions.cpp). Extend
-observations to unwinding. The [layout trace](../examples/layout.cpp)
+[selected function to its result](../examples/conversions.cpp).
+[Unwinding events](engine.md#exception-propagation-and-unwinding)
+track one exception through destructor calls, handlers and rethrows
+during execution or constant evaluation.
+The [layout trace](../examples/layout.cpp)
 links class completion to base, member and bit-field placement.
 The [constant evaluator](../examples/evaluation.cpp)
 records folded values, calls, returned frames and failing probes. Event IDs belong to a single run.

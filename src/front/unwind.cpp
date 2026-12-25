@@ -42,16 +42,23 @@ int adjust_count(Lower &l, int p, int delta) {
   b.emit(ir::Store, ir::Void, {p, next});
   return next;
 }
-int adjust_references(Lower &l, int frame, int delta) {
+int adjust_references(Lower &l, int frame, int delta,
+                      std::optional<ExceptionAction> rethrow = {}) {
   auto address = l.offset(frame, refs);
-  if (l.eval)
-    return adjust_count(l, address, delta);
+  if (l.eval) {
+    int next = adjust_count(l, address, delta);
+    if (rethrow)
+      l.exception_point(*rethrow);
+    return next;
+  }
   auto &b = l.b;
   auto retry = b.label(), done = b.label();
   b.mark(retry);
   int current = b.emit(ir::AtomicLoad, ir::I32, {address});
   int next = b.emit(ir::Add, ir::I32, {current, b.literal(delta)});
   int observed = b.emit(ir::AtomicCompare, ir::I32, {address, current, next});
+  if (rethrow)
+    l.exception_point(*rethrow);
   b.branch(b.emit(ir::Eq, ir::Bool, {observed, current}), done, retry);
   b.mark(done);
   return next;
@@ -168,9 +175,10 @@ void release_function(Context &ctx, ir::Module &module, bool eval) {
   b.emit(ir::Indirect, ir::Void, {callback, code.offset(p, payload)});
   b.jump(release);
   b.mark(release);
-  if (code.checked)
+  if (code.checked) {
     code.external("__cf_delete", ir::Void, {p});
-  else {
+    code.exception_point(ExceptionAction::Release);
+  } else {
     int cleanup = b.emit(ir::Load, ir::Ptr, {code.offset(p, deallocator)});
     int heap = b.label(), pool = b.label();
     b.branch(code.cast(cleanup, ir::Ptr, ir::Bool), heap, pool);
@@ -248,6 +256,17 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
     native_state(ctx, module, stride);
   release_function(ctx, module, eval);
 }
+// Attach evidence to an operation already required by the exception ABI.
+// Adding a trace must not introduce a call, a register use or a new
+// scheduling point. Link and optimization carry the site with the instruction.
+void Lower::exception_point(ExceptionAction action, string_view type,
+                            const Loc &loc) {
+  if (!checked || (eval ? !ctx.opt.semantics : !ctx.opt.lifetime))
+    return;
+  out.exception_sites.push_back({action, string(type), loc});
+  out.code.back().exception_site = uint32_t(out.exception_sites.size());
+}
+
 int Lower::exception_state() { return external(state_name, ir::Ptr, {}); }
 void Lower::release_exception(int frame) {
   external(release_name, ir::Void, {frame});
@@ -256,6 +275,7 @@ void Lower::end_handler(int frame, int old) {
   int state = exception_state();
   b.emit(ir::Store, ir::Void, {offset(state, active), old});
   release_exception(frame);
+  exception_point(ExceptionAction::Leave);
 }
 void Lower::terminate_exception(int frame) {
   if (eval) {
@@ -263,6 +283,7 @@ void Lower::terminate_exception(int frame) {
     // handler. Report the uncaught type, or the query diagnostic stored
     // in the standard reflection exception itself.
     auto descriptor = b.emit(ir::Load, ir::Ptr, {frame});
+    exception_point(ExceptionAction::Terminate);
     if (auto it = ctx.names.find("std::meta::exception");
         it != ctx.names.end() && it->second->object() &&
         it->second->record->complete && it->second->record->polymorphic()) {
@@ -293,6 +314,7 @@ void Lower::terminate_exception(int frame) {
   // when the selected termination function is entered.
   int state = exception_state();
   b.emit(ir::Store, ir::Void, {offset(state, active), frame});
+  exception_point(ExceptionAction::Terminate);
   adjust_count(*this, offset(state, uncaught), -1);
   terminate(*this);
 }
@@ -323,6 +345,7 @@ void Lower::defer_exception(int pending) {
     b.branch(cast(previous, ir::Ptr, ir::Bool), stop, save);
     b.mark(save);
     b.emit(ir::Store, ir::Void, {pending, frame});
+    exception_point(ExceptionAction::Defer);
     b.jump(done);
     b.mark(stop);
   }
@@ -374,6 +397,8 @@ void Lower::propagate(int frame) {
       (!source || source->no_throw || source->name == "main"))
     return terminate_exception(frame);
   b.emit(ir::Store, ir::Void, {exception_state(), frame});
+  exception_point(handlers.empty() ? ExceptionAction::Propagate
+                                   : ExceptionAction::Dispatch);
   if (!handlers.empty())
     b.jump(handlers.back().label);
   else if (out.result == ir::Void)
@@ -414,6 +439,7 @@ void Lower::throw_object(Ty type, Expr operand, Loc loc) {
   }
   partial_exceptions.pop_back();
   b.emit(ir::Store, ir::Void, {offset(frame, disposer), callback});
+  exception_point(ExceptionAction::Raise, type->name, loc);
   b.loc = loc;
   adjust_count(*this, offset(exception_state(), uncaught), 1);
   propagate(frame);
@@ -447,17 +473,18 @@ int Lower::exception_operation(Expr e) {
   int valid = b.label(), done = b.label();
   b.branch(cast(frame, ir::Ptr, ir::Bool), valid, done);
   b.mark(valid);
-  if (e->text == "release")
-    release_exception(frame);
-  else
-    adjust_references(*this, frame, 1);
   if (e->text == "rethrow") {
+    adjust_references(*this, frame, 1, ExceptionAction::RethrowPointer);
     adjust_count(*this, offset(exception_state(), uncaught), 1);
     propagate(frame);
     b.mark(done);
     terminate(*this);
     return 0;
   }
+  if (e->text == "release")
+    release_exception(frame);
+  else
+    adjust_references(*this, frame, 1);
   b.jump(done);
   b.mark(done);
   return e->text == "current" ? frame : 0;
@@ -474,7 +501,7 @@ void Lower::throw_expression(Expr e) {
   b.mark(invalid);
   terminate(*this);
   b.mark(valid);
-  adjust_references(*this, frame, 1);
+  adjust_references(*this, frame, 1, ExceptionAction::Rethrow);
   adjust_count(*this, offset(state, uncaught), 1);
   propagate(frame);
 }
@@ -581,6 +608,8 @@ void Lower::try_block(Expr e) {
     auto link = offset(state, active);
     int old = b.emit(ir::Load, ir::Ptr, {link});
     b.emit(ir::Store, ir::Void, {link, frame});
+    exception_point(ExceptionAction::Handle, var ? var->type->name : "...",
+                    handler->loc);
     adjust_count(*this, offset(state, uncaught), -1);
     live.push_back({frame, nullptr, nullptr, false, old});
     if (dest)

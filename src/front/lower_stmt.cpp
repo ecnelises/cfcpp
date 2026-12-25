@@ -450,6 +450,10 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
     int previous = post && pending ? b.emit(ir::Load, ir::Ptr, {pending}) : 0;
     if (f && (!f->defaulted_first() || f->contracts)) {
       external(f->symbol, ir::Void, {p});
+      if (ctx.exceptions)
+        exception_point(unwinding ? ExceptionAction::Unwind
+                                  : ExceptionAction::DeferredCleanup,
+                        type->name);
       if (ctx.exceptions && !f->no_throw && f->can_propagate)
         defer_exception(pending);
     }

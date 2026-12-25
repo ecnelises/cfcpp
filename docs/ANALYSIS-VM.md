@@ -148,9 +148,13 @@ both the CLI and the C interface.
 Use the [range initializer example](engine.md#range-for-lifetime-observation)
 as the initial acceptance test. For C++20 and C++23 the cleanup decisions
 differ. A trace links the scheduled cleanup to a VM event, and replay
-checks the result. Extend that causal link to other temporaries, exceptional
-exits and destructors. Check the same program with tracing disabled and
-with a zero-event budget.
+checks the result. [Exception events](engine.md#exception-propagation-and-unwinding)
+connect a throw to destructor calls, handler activation, propagation and
+final release. The checked compiler annotates existing CFIR operations
+so that enabling the log preserves step counts and scheduling points.
+[Tests](../tests/unwinding.py) compare the same program with tracing
+disabled and with a zero-event budget. Extend these links to other
+temporaries and normal destructor exits.
 
 Keep these identities separate when extending storage checks.
 

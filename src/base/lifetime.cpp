@@ -5,6 +5,8 @@ namespace cf {
 void LifetimeTrace::reset() {
   log.clear();
   storage.clear();
+  exceptions.clear();
+  propagating.clear();
   overflow = false;
 }
 bool LifetimeTrace::full() {
@@ -42,6 +44,71 @@ string type_name(string_view id) {
       return name;
   }
   return string(id);
+}
+
+void describe_exception(Json &row, const LifetimeTrace::Event &event) {
+  auto &e = event.exception;
+  using enum ExceptionAction;
+  string_view kind, rule;
+  switch (e.action) {
+  case Raise:
+    kind = "exception.throw";
+    rule = "except.throw";
+    break;
+  case Rethrow:
+    kind = "exception.rethrow";
+    rule = "except.throw";
+    break;
+  case RethrowPointer:
+    kind = "exception.rethrow-pointer";
+    rule = "propagation";
+    break;
+  case Defer:
+    kind = "exception.defer";
+    rule = "except.ctor";
+    break;
+  case DeferredCleanup:
+  case Unwind:
+    kind = "exception.unwind";
+    rule = "except.ctor";
+    row["storage"] = event.object.storage;
+    row["offset"] = to_string(event.object.offset);
+    break;
+  case Propagate:
+    kind = "exception.propagate";
+    rule = "except.throw";
+    break;
+  case Dispatch:
+    kind = "exception.dispatch";
+    rule = "except.handle";
+    break;
+  case Handle:
+    kind = "exception.catch";
+    rule = "except.handle";
+    break;
+  case Leave:
+    kind = "exception.leave";
+    rule = "except.handle";
+    break;
+  case Release:
+    kind = "exception.release";
+    rule = "except.throw";
+    break;
+  case Terminate:
+    kind = "exception.terminate";
+    rule = "except.terminate";
+    break;
+  }
+  row["kind"] = kind;
+  row["rule"] = rule;
+  row["exception_id"] = e.identity;
+  row["thread"] = int64_t(e.thread);
+  row["depth"] = e.depth;
+  row["function"] = e.function;
+  if (!e.target.empty())
+    row["target_type"] = e.target;
+  if (event.cause)
+    row["cause"] = event.cause;
 }
 
 void describe_object(Json &row, const LifetimeTrace::Object &object) {
@@ -107,6 +174,63 @@ void LifetimeTrace::observe(const Loc &loc, uint64_t step, uint64_t owner,
     slot.last = uint32_t(log.size());
 }
 
+void LifetimeTrace::exception(ExceptionAction action, const Loc &loc,
+                              string_view type, string_view function,
+                              unsigned depth, uint64_t thread, uint64_t step,
+                              uint64_t owner, uint64_t offset) {
+  using enum ExceptionAction;
+  // Retained exceptions can be rethrown on a different thread. The
+  // object ID follows the allocation, the stack follows propagation.
+  // A destructor can throw and handle a second exception on that stack.
+  if (overflow)
+    return;
+  auto &stack = propagating[thread];
+  if (action == DeferredCleanup) {
+    // Finishing the remaining siblings after a throwing destructor
+    // can call another function with its own normal cleanup.
+    if (stack.empty() || stack.back().deferred_depth != depth)
+      return;
+    action = Unwind;
+  }
+  if (action == Unwind && stack.empty())
+    return;
+  auto frame = action == Unwind ? stack.back().frame : owner;
+  // A failed construction releases a slot before an exception exists.
+  if (action != Raise && !exceptions.contains(frame))
+    return;
+  if (full())
+    return;
+  auto &slot = exceptions[frame];
+  if (action == Raise)
+    slot = {uint32_t(log.size() + 1)};
+  if (action == Raise || action == Rethrow || action == RethrowPointer)
+    stack.push_back({frame});
+  if (!stack.empty() && stack.back().frame == frame) {
+    if (action == Defer)
+      stack.back().deferred_depth = depth;
+    else if (action == Propagate || action == Dispatch)
+      stack.back().deferred_depth = 0;
+    else if (action == Handle || action == Terminate)
+      stack.pop_back();
+  }
+  auto name = action == Raise ? string(type) : log[slot.id - 1].type;
+  Event event{Kind::Exception, loc, std::move(name), slot.last, step};
+  event.exception = {action, slot.id, depth, thread, string(function), {}};
+  if (action == Handle || action == Unwind)
+    event.exception.target = type;
+  if (action == Unwind) {
+    auto &object =
+        storage.try_emplace(owner, Storage{uint32_t(storage.size() + 1)})
+            .first->second;
+    event.object.storage = object.id;
+    event.object.offset = offset;
+  }
+  log.push_back(std::move(event));
+  slot.last = uint32_t(log.size());
+  if (action == Release)
+    exceptions.erase(frame);
+}
+
 Json LifetimeTrace::json(const Dialect &dialect) const {
   Json::Array list;
   for (auto &event : log) {
@@ -116,7 +240,9 @@ Json LifetimeTrace::json(const Dialect &dialect) const {
     if (event.step) {
       row["phase"] = "vm";
       row["step"] = to_string(event.step);
-      if (event.kind == Kind::Object) {
+      if (event.kind == Kind::Exception)
+        describe_exception(row, event);
+      else if (event.kind == Kind::Object) {
         describe_object(row, event.object);
         if (event.cause)
           row["cause"] = event.cause;

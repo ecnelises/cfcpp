@@ -87,6 +87,32 @@ namespace {
 [[noreturn]] void reject(string msg, Loc loc = {}) {
   fail(loc, std::move(msg), "E.ir.verify");
 }
+bool valid_exception_site(const Function &f, const Inst &x) {
+  if (x.exception_site > f.exception_sites.size())
+    return false;
+  auto &site = f.exception_sites[x.exception_site - 1];
+  using enum ExceptionAction;
+  switch (site.action) {
+  case Raise:
+  case Handle:
+    return x.op == Store && !site.type.empty();
+  case Rethrow:
+  case RethrowPointer:
+    return x.op == Store || x.op == AtomicCompare;
+  case Defer:
+  case Dispatch:
+  case Propagate:
+    return x.op == Store;
+  case Terminate:
+    return x.op == Store || x.op == Load;
+  case Release:
+  case Leave:
+  case DeferredCleanup:
+  case Unwind:
+    return x.op == Call && x.args.size() == 1;
+  }
+  return false;
+}
 void symbol(const string &s) {
   if (s.empty() || s.size() > 65535 ||
       s.find_first_of("\r\n\t ") != string::npos || s.contains('\0'))
@@ -240,6 +266,9 @@ void Module::verify() const {
       auto bad = [&](string msg) {
         reject(f.name + " at instruction " + to_string(i) + ": " + msg, x.loc);
       };
+      if (x.exception_site &&
+          (target.arch != Target::VM || !valid_exception_site(f, x)))
+        bad("invalid exception observation site");
       if (x.dst < 0 || (x.dst == 0) != (x.type == Void))
         bad("invalid result register");
       if (x.dst && defs_at[x.dst] != -1)

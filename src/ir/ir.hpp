@@ -1,5 +1,6 @@
 #pragma once
 #include "base/base.hpp"
+#include "base/lifetime.hpp"
 #include <map>
 #include <optional>
 #include <unordered_map>
@@ -133,6 +134,7 @@ struct Inst {
   // Optional observations on a live checked module. Not serialized in CFIR.
   bool return_read = false;
   uint32_t range_site = 0;
+  uint32_t exception_site = 0;
   uint32_t order_site = 0;
   uint32_t excluded_call = 0;
   // [intro.memory] Distance from the addressed allocation unit to the
@@ -153,6 +155,14 @@ struct Function {
   // Indirect calls must select the initial storage category before the
   // caller constructs a by-value class parameter in its argument slot.
   vector<int> indeterminate_params;
+  // Optional side table for live VM observations, indexed from one.
+  // Instructions keep their original operands and execution cost.
+  struct ExceptionSite {
+    ExceptionAction action;
+    string type;
+    Loc location;
+  };
+  vector<ExceptionSite> exception_sites;
   int max_id() const;
   vector<Type> types() const;
   std::unordered_map<int, int> labels() const;

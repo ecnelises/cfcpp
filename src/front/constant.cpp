@@ -352,7 +352,8 @@ void evaluated(SemanticEvent &event, const Constant &result) {
   event.finish("evaluated");
 }
 
-void describe_calls(SemanticEvent &event, const ir::VM &vm) {
+void describe_calls(SemanticEvent &event, const ir::VM &vm,
+                    const Dialect &dialect) {
   auto &log = *vm.evaluation_calls;
   Json::Array entries;
   for (const auto &entry : log.entries) {
@@ -369,21 +370,23 @@ void describe_calls(SemanticEvent &event, const ir::VM &vm) {
   row["call_count"] = log.total;
   row["max_depth"] = log.max_depth;
   row["calls"] = std::move(entries);
+  if (!log.exceptions.events().empty() || log.exceptions.truncated())
+    row["exception_trace"] = log.exceptions.json(dialect);
 }
 
 // Record the completed prefix even when the VM reports a failure.
 // Nested evaluation may have moved the parent event in the meantime.
 template <class Action>
-auto execute(SemanticEvent &event, ir::VM &vm, Action action) {
+auto execute(Context &ctx, SemanticEvent &event, ir::VM &vm, Action action) {
   if (!event)
     return action();
   vm.evaluation_calls = std::make_unique<ir::EvaluationCalls>();
   try {
     auto result = action();
-    describe_calls(event, vm);
+    describe_calls(event, vm, ctx.opt.dialect);
     return result;
   } catch (const Error &) {
-    describe_calls(event, vm);
+    describe_calls(event, vm, ctx.opt.dialect);
     throw;
   }
 }
@@ -416,7 +419,7 @@ void local_identity(Context &ctx, Variable &var) {
     event.row()["target_type"] = var.type->name;
   }
   try {
-    execute(event, vm, [&] { return vm.run(".Lcf.binding"); });
+    execute(ctx, event, vm, [&] { return vm.run(".Lcf.binding"); });
     event.finish("bound");
   } catch (const Error &ex) {
     event.reject(ex);
@@ -456,7 +459,7 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       vm.cancel = ctx.opt.cancel;
       EvaluationContext evaluation(required);
       evaluation.install(ctx, vm);
-      auto mask = execute(event, vm,
+      auto mask = execute(ctx, event, vm,
                           [&] { return vm.materialize(".Lcf.initialize", d); });
       if (required && !initialized(var.type, mask, d))
         fail(var.loc, "uninitialized subobject in constant initializer",
@@ -538,7 +541,7 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
     vm.cancel = ctx.opt.cancel;
     evaluation.install(ctx, vm);
     uint64_t value =
-        execute(event, vm, [&] { return vm.run(".Lcf.evaluate"); });
+        execute(ctx, event, vm, [&] { return vm.run(".Lcf.evaluate"); });
     if (!evaluation.pending.empty())
       ctx.reflections->commit(evaluation);
     if (e->type->ptr() && value) {
@@ -611,7 +614,7 @@ string constant_message(Context &ctx, Expr data, uint64_t size) {
     EvaluationContext evaluation;
     evaluation.install(ctx, vm);
     ir::Data result{".Lcf.message.text", string(size ? size : 1, 0)};
-    auto mask = execute(event, vm,
+    auto mask = execute(ctx, event, vm,
                         [&] { return vm.materialize(".Lcf.message", result); });
     if (string_view(mask).substr(0, size).find_first_not_of(char(0xff)) !=
         string_view::npos)
