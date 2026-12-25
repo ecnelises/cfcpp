@@ -898,6 +898,58 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_string_const(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_string_const.cppm",
+                         "semantic-string-const.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_string_const.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_string_const.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_string_const.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_string_const.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_string_const.cfmi",
+                        "semantic-string-const.cpp")
+            self.fixture("semantic_string_const.cppm")
+            self.invoke("", "-c", "semantic_string_const.cppm", "-o",
+                        "ssc.o", "--module-semantic-only",
+                        "--module-output=ssc.cfmi")
+            (self.path / "semantic_string_const.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ssc.cfmi",
+                        "semantic-string-const.cpp", "ssc.o", "-o", "ssc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssc-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_string_const;")
+            def no_nul(d):
+                v = next(x for x in d["objects"] if x["name"] == "greeting")
+                v["addresses"][0]["string"] = "616263"
+                v["addresses"][0]["last"] = 3
+            def bad_align(d):
+                v = next(x for x in d["objects"] if x["name"] == "greeting")
+                v["addresses"][0]["align"] = 3
+            def both_name_and_string(d):
+                v = next(x for x in d["objects"] if x["name"] == "greeting")
+                v["addresses"][0]["name"] = "greeting"
+            def wrong_align_for_char(d):
+                v = next(x for x in d["objects"] if x["name"] == "greeting")
+                v["addresses"][0]["align"] = 2
+                v["addresses"][0]["string"] = "61000000"
+                v["addresses"][0]["last"] = 4
+            for corrupt in (no_nul, bad_align, both_name_and_string,
+                            wrong_align_for_char):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_class_using(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_class_using.cppm",
@@ -2596,7 +2648,7 @@ int detail(int x);
 
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "inline int x;",
-                         "int f(); const int &ref = f();", 'constexpr auto p = "x";',
+                         "int f(); const int &ref = f();",
                          "static int ext(); struct X{int a = ext();};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",

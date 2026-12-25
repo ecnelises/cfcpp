@@ -58,6 +58,18 @@ bool designates(Ty slot, Ty type, int first, int offset, int last) {
   return false;
 }
 
+bool valid_string_slot(Ty slot, int align) {
+  if (!slot || !slot->ptr() || !slot->elem->is_const)
+    return false;
+  K k = slot->elem->k;
+  if (k == K::Void)
+    return align == 1 || align == 2 || align == 4;
+  if (k == K::Char || k == K::Char8 || k == K::Char16 || k == K::Char32 ||
+      k == K::WChar)
+    return align == slot->elem->align();
+  return false;
+}
+
 bool valid(Ty type, const Variable &target, const Address &p) {
   if (target.storage != Storage::Global || target.is_static ||
       target.thread_storage || target.type->ref() || target.external ||
@@ -78,11 +90,40 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
   for (auto &[id, v] : ctx.globals)
     if (id.starts_with(prefix) && ctx.declarations.objects.contains(id))
       targets.emplace(v->symbol, id);
+  std::unordered_map<string_view, const ir::Data *> strings;
+  for (auto &s : ctx.strings)
+    strings.emplace(s.name, &s);
   vector<Address> addresses;
   for (auto &fix : image.fixups) {
-    auto target = targets.find(fix.symbol);
-    if (target == targets.end() || !fix.path.empty())
+    if (!fix.path.empty())
       unsupported(loc, "an address outside the named object declarations");
+    auto target = targets.find(fix.symbol);
+    if (target == targets.end()) {
+      auto sit = strings.find(fix.symbol);
+      if (sit == strings.end())
+        unsupported(loc, "an address outside the named object declarations");
+      auto *str = sit->second;
+      if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
+          fix.lo > INT_MAX || fix.hi > INT_MAX)
+        unsupported(loc, "an out-of-range string address");
+      int len = int(str->bytes.size());
+      int hi = fix.hi < 0 ? len : int(fix.hi);
+      if (len <= 0 || size_t(len) > Object::max_bytes || fix.lo > fix.addend ||
+          fix.addend > hi || hi > len ||
+          !(str->align == 1 || str->align == 2 || str->align == 4) ||
+          len % str->align != 0 ||
+          !valid_string_slot(pointer_slot(type, fix.offset), str->align))
+        unsupported(loc, "an unsupported string literal address");
+      addresses.push_back({fix.offset,
+                           {},
+                           int(fix.addend),
+                           int(fix.lo),
+                           hi,
+                           true,
+                           str->bytes,
+                           str->align});
+      continue;
+    }
     auto dest = ctx.globals.at(target->second);
     if (fix.addend < 0 || fix.addend > INT_MAX || fix.lo < 0 ||
         fix.lo > INT_MAX || fix.hi > INT_MAX || dest->type->incomplete())
@@ -98,10 +139,41 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
 }
 
 void ModuleDeclarations::Object::restore_fixups(
-    const Context &ctx, const ModuleScope &scope, Ty type,
+    Context &ctx, const ModuleScope &scope, Ty type,
     const vector<Address> &addresses, ir::Data &image, const Loc &loc) {
   auto prefix = scope.prefix + "::";
   for (auto &p : addresses) {
+    if (p.is_string) {
+      int len = int(p.string_bytes.size());
+      bool nul_ok =
+          len >= p.string_align &&
+          std::all_of(p.string_bytes.end() - p.string_align,
+                      p.string_bytes.end(), [](char ch) { return ch == 0; });
+      if (!p.target.empty() ||
+          !(p.string_align == 1 || p.string_align == 2 ||
+            p.string_align == 4) ||
+          p.string_bytes.empty() || p.string_bytes.size() > Object::max_bytes ||
+          p.string_bytes.size() % size_t(p.string_align) != 0 ||
+          !valid_string_slot(pointer_slot(type, p.slot), p.string_align) ||
+          p.first < 0 || p.first > p.offset || p.offset > p.last ||
+          p.last > len || !nul_ok)
+        fail(loc, "invalid string address in module interface",
+             "E.module.image");
+      auto key = "#sem" + to_string(p.string_align) + "\n" + p.string_bytes;
+      auto &name = ctx.literals[key];
+      if (name.empty()) {
+        name = ".Lcf.str." + to_string(ctx.strings.size());
+        ctx.strings.push_back(
+            {name, p.string_bytes, p.string_align, true, true});
+      }
+      ir::Fixup fix{p.slot, name, p.offset};
+      if (p.first || p.last != len) {
+        fix.lo = p.first;
+        fix.hi = p.last;
+      }
+      image.fixups.push_back(std::move(fix));
+      continue;
+    }
     auto target = ctx.globals.find(prefix + p.target);
     if (target == ctx.globals.end() || !valid(type, *target->second, p))
       fail(loc, "invalid address in module interface", "E.module.image");

@@ -1,5 +1,6 @@
 #include "front/dependent.hpp"
 #include "front/modules.hpp"
+#include <algorithm>
 
 namespace cf::front {
 namespace {
@@ -136,7 +137,8 @@ Json layout(const Record &r) {
 
 // This index belongs to the module boundary. It contains no Context-local
 // pointers, declaration epochs, or ids allocated by the lookup tracer.
-Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
+Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
+                               const vector<ir::Data> &strings) const {
   auto owner = [&](const string &name) { return module_owner(domains, name); };
   Json::Array visible;
   for (auto &[name, binding] : names) {
@@ -161,12 +163,19 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
           entry["value"] = hex_bytes(value);
           if (!v->image->fixups.empty()) {
             Json::Object bindings;
-            for (auto &fix : v->image->fixups)
-              bindings.emplace(to_string(fix.offset),
-                               Json{{"symbol", fix.symbol},
-                                    {"addend", fix.addend},
-                                    {"lo", fix.lo},
-                                    {"hi", fix.hi}});
+            for (auto &fix : v->image->fixups) {
+              Json binding{
+                  {"addend", fix.addend}, {"lo", fix.lo}, {"hi", fix.hi}};
+              if (auto it =
+                      std::ranges::find(strings, fix.symbol, &ir::Data::name);
+                  it != strings.end()) {
+                binding["string"] = hex_bytes(it->bytes);
+                binding["align"] = it->align;
+              } else {
+                binding["symbol"] = fix.symbol;
+              }
+              bindings.emplace(to_string(fix.offset), std::move(binding));
+            }
             entry["addresses"] = std::move(bindings);
           }
         }

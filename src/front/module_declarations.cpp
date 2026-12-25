@@ -160,9 +160,12 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
             Argument item;
             item.object_arg = true;
             item.object_bytes = img.bytes;
-            for (auto &a : captured)
+            for (auto &a : captured) {
+              if (a.is_string)
+                unsupported(loc, "a string literal in a template argument");
               item.object_addresses.emplace_back(a.slot, a.target, a.offset,
                                                  a.first, a.last);
+            }
             for (auto &state : img.active) {
               if (state.offset < 0 || state.index < 0)
                 unsupported(loc, "a concrete class template specialization");

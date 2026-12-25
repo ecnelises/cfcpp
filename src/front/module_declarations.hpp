@@ -68,6 +68,9 @@ struct ModuleDeclarations {
       int slot;
       string target;
       int offset, first, last;
+      bool is_string = false;
+      string string_bytes;
+      int string_align = 1;
     };
     Loc location;
     Type type;
@@ -87,8 +90,8 @@ struct ModuleDeclarations {
                                           const ModuleScope &scope, Ty type,
                                           const ir::Data &image,
                                           const Loc &loc);
-    static void restore_fixups(const Context &ctx, const ModuleScope &scope,
-                               Ty type, const vector<Address> &addresses,
+    static void restore_fixups(Context &ctx, const ModuleScope &scope, Ty type,
+                               const vector<Address> &addresses,
                                ir::Data &image, const Loc &loc);
   };
   struct Parameter {

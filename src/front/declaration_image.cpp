@@ -747,12 +747,19 @@ Json ModuleDeclarations::json() const {
         srow["value"] = hex_bytes(sf.value);
       if (!sf.addresses.empty()) {
         Json::Array bindings;
-        for (auto &p : sf.addresses)
-          bindings.emplace_back(Json{{"slot", p.slot},
-                                     {"name", p.target},
-                                     {"offset", p.offset},
-                                     {"first", p.first},
-                                     {"last", p.last}});
+        for (auto &p : sf.addresses) {
+          Json arow{{"slot", p.slot},
+                    {"offset", p.offset},
+                    {"first", p.first},
+                    {"last", p.last}};
+          if (p.is_string) {
+            arow["string"] = hex_bytes(p.string_bytes);
+            arow["align"] = p.string_align;
+          } else {
+            arow["name"] = p.target;
+          }
+          bindings.push_back(std::move(arow));
+        }
         srow["addresses"] = std::move(bindings);
       }
       static_fields.push_back(std::move(srow));
@@ -824,12 +831,19 @@ Json ModuleDeclarations::json() const {
       row["value"] = hex_bytes(v.value);
     if (!v.addresses.empty()) {
       Json::Array bindings;
-      for (auto &p : v.addresses)
-        bindings.emplace_back(Json{{"slot", p.slot},
-                                   {"name", p.target},
-                                   {"offset", p.offset},
-                                   {"first", p.first},
-                                   {"last", p.last}});
+      for (auto &p : v.addresses) {
+        Json arow{{"slot", p.slot},
+                  {"offset", p.offset},
+                  {"first", p.first},
+                  {"last", p.last}};
+        if (p.is_string) {
+          arow["string"] = hex_bytes(p.string_bytes);
+          arow["align"] = p.string_align;
+        } else {
+          arow["name"] = p.target;
+        }
+        bindings.push_back(std::move(arow));
+      }
       row["addresses"] = std::move(bindings);
     }
     variables.push_back(std::move(row));
@@ -1320,9 +1334,29 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(slot >= next && size_t(slot) + 8 <= sf.value.size() &&
                     item.get("symbol").null());
             next = slot + 8;
-            sf.addresses.push_back(
-                {slot, qualified(item), item.at("offset").integer(),
-                 item.at("first").integer(), item.at("last").integer()});
+            if (!item.get("string").null()) {
+              require(item.get("name").null());
+              auto &shex = item.at("string").str();
+              require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
+                      shex.size() % 2 == 0 &&
+                      shex.find_first_not_of("0123456789abcdef") ==
+                          string::npos);
+              int salign =
+                  item.get("align").null() ? 1 : item.at("align").integer();
+              require(salign == 1 || salign == 2 || salign == 4);
+              sf.addresses.push_back({slot,
+                                      {},
+                                      item.at("offset").integer(),
+                                      item.at("first").integer(),
+                                      item.at("last").integer(),
+                                      true,
+                                      unhex(shex),
+                                      salign});
+            } else {
+              sf.addresses.push_back(
+                  {slot, qualified(item), item.at("offset").integer(),
+                   item.at("first").integer(), item.at("last").integer()});
+            }
           }
         }
         record.static_fields.push_back(std::move(sf));
@@ -1414,9 +1448,28 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           require(slot >= next && size_t(slot) + 8 <= v.value.size() &&
                   item.get("symbol").null());
           next = slot + 8;
-          v.addresses.push_back(
-              {slot, qualified(item), item.at("offset").integer(),
-               item.at("first").integer(), item.at("last").integer()});
+          if (!item.get("string").null()) {
+            require(item.get("name").null());
+            auto &shex = item.at("string").str();
+            require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
+                    shex.size() % 2 == 0 &&
+                    shex.find_first_not_of("0123456789abcdef") == string::npos);
+            int salign =
+                item.get("align").null() ? 1 : item.at("align").integer();
+            require(salign == 1 || salign == 2 || salign == 4);
+            v.addresses.push_back({slot,
+                                   {},
+                                   item.at("offset").integer(),
+                                   item.at("first").integer(),
+                                   item.at("last").integer(),
+                                   true,
+                                   unhex(shex),
+                                   salign});
+          } else {
+            v.addresses.push_back(
+                {slot, qualified(item), item.at("offset").integer(),
+                 item.at("first").integer(), item.at("last").integer()});
+          }
         }
       }
       require(result.objects.emplace(id, std::move(v)).second);

@@ -107,7 +107,8 @@ class ModuleGraph {
   std::unordered_map<const ModuleUnit *, Json> expected_exports,
       observed_exports;
   std::optional<ModuleDeclarations> boundary;
-  Json export_index(const PublicNames &names, bool semantic) const;
+  Json export_index(const PublicNames &names, bool semantic,
+                    const vector<ir::Data> &strings) const;
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;
   ModuleUnit &register_unit(ModuleUnit unit, bool dependency = false);

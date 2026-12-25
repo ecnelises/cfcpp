@@ -3079,3 +3079,9 @@ clause = "class.inhctor.init"
 claim = "Inherited constructors and member using-declarations round-trip through semantic module interfaces while preserving access checks for unexposed protected members."
 support = "partial"
 positive = ["modules/semantic-class-using"]
+
+[semantic-string-const]
+clause = "expr.const"
+claim = "Constexpr string-literal pointers (including inline constexpr variables, offsets, aggregates, arrays, and UTF-16 literals) round-trip through semantic module interfaces with layout and null-termination checks."
+support = "partial"
+positive = ["modules/semantic-string-const"]

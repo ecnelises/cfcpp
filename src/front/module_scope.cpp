@@ -520,7 +520,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       if (!capture && stored == expected_exports.end())
         return;
       auto index = export_index(scope.published,
-                                unit.declarations || (semantic && !imported));
+                                unit.declarations || (semantic && !imported),
+                                ctx.strings);
       if (stored != expected_exports.end() &&
           stored->second.dump() != index.dump())
         fail(unit.location,
