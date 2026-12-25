@@ -56,6 +56,11 @@ struct DependentClass {
     ValuePattern value;
     Access access = Access::Public;
   };
+  struct EnumImport {
+    Ty type;
+    Loc loc;
+    Access access = Access::Public;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -76,6 +81,7 @@ struct DependentClass {
   vector<Base> bases;
   vector<Alias> aliases;
   vector<StaticConst> statics;
+  vector<EnumImport> using_enums;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,

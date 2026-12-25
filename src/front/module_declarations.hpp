@@ -301,6 +301,7 @@ struct ModuleDeclarations {
     vector<TemplateBase> bases;
     vector<TemplateAlias> aliases;
     vector<TemplateStatic> statics;
+    vector<Aggregate::ClassUsingEnum> using_enums;
     vector<Member> fields;
   };
   struct TypeTemplate {

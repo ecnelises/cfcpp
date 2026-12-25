@@ -1,5 +1,6 @@
 #include "front/dependent.hpp"
 #include "front/layout.hpp"
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
@@ -150,6 +151,26 @@ DependentClass::parse(Context &ctx, const Template &def) {
       result->aliases.push_back(
           {aname, members[0].loc, std::move(*pattern), current_access});
       local.insert(aname);
+      members = members.subspan(size_t(end - members.begin()) + 1);
+      continue;
+    }
+    if (members.size() >= 4 && members[0].is("using") &&
+        members[1].is("enum")) {
+      auto end = std::ranges::find(members, ";", &Token::text);
+      if (end == members.end())
+        return {};
+      auto span = std::span(&*(members.begin() + 2),
+                            size_t(end - (members.begin() + 2)));
+      if (span.empty())
+        return {};
+      Ty t = TemplateMatch::fixed_class(ctx, def, span);
+      if (!t || t->k != K::Enum || !span.empty() ||
+          !ctx.enumerators.contains(t->plain))
+        return {};
+      if (std::ranges::none_of(result->using_enums,
+                               [&](auto &e) { return e.type == t->plain; }))
+        result->using_enums.push_back(
+            {t->plain, members[0].loc, current_access});
       members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
     }
@@ -465,6 +486,16 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     static_initialize(ctx, *v, true);
     ctx.globals.emplace(id, v);
+  }
+  for (auto &ue : pattern.using_enums) {
+    for (auto *member : ctx.enumerators.at(ue.type)) {
+      auto [ins, added] =
+          ctx.globals.emplace(record.name + "::" + member->name, member);
+      if (!added && ins->second != member)
+        diagnostic(ue.loc, "conflicting using enum declaration",
+                   "E.enum.conflict");
+    }
+    record.using_enums.push_back({ue.type, ue.loc, ue.access});
   }
   for (auto &field : pattern.fields) {
     auto type = require_input(field.type.substitute(ctx, def, scopes.back()));

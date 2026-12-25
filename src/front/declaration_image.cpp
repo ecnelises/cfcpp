@@ -1075,6 +1075,16 @@ Json ModuleDeclarations::json() const {
         }
         rec["statics"] = std::move(statics);
       }
+      if (!r.using_enums.empty()) {
+        Json::Array ues;
+        for (auto &ue : r.using_enums) {
+          Json urow{{"enum", ue.enum_name}, {"location", site(ue.location)}};
+          if (ue.access != Access::Public)
+            urow["access"] = access_name(ue.access);
+          ues.push_back(std::move(urow));
+        }
+        rec["using_enums"] = std::move(ues);
+      }
       row["record"] = std::move(rec);
     } else
       row["target"] = describe(*def.target);
@@ -1809,6 +1819,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           body.statics.push_back({id, site(s), std::move(st),
                                   read_value(s.at("value"), entry.parameters),
                                   read_access(s)});
+        }
+      }
+      if (!record.get("using_enums").null()) {
+        for (auto &ue : record.at("using_enums").array()) {
+          auto &ename = ue.at("enum").str();
+          require(!ename.empty());
+          body.using_enums.push_back({ename, site(ue), read_access(ue)});
         }
       }
       vector<string> earlier_fields;

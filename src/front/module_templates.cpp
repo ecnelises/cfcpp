@@ -146,6 +146,14 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                                 Pattern::capture(ctx, scope, s.type), s.value,
                                 s.access});
       }
+      for (auto &ue : pattern.using_enums) {
+        if (!ue.type || ue.type->k != K::Enum || ue.type->unit_local ||
+            !ue.type->name.starts_with(prefix) ||
+            !ctx.names.contains(ue.type->name))
+          unsupported(ue.loc, "an unsupported template using enum");
+        body.using_enums.push_back(
+            {ue.type->name.substr(prefix.size()), ue.loc, ue.access});
+      }
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
             (ctx.opt.dialect.year < 26 || field.name != "_"))
@@ -354,6 +362,14 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->statics.push_back({s.name, s.location, std::move(st),
                                     rebind_enums(s.value, ctx, scope),
                                     s.access});
+      }
+      for (auto &ue : body.using_enums) {
+        auto it = ctx.names.find(scope.prefix + "::" + ue.enum_name);
+        if (it == ctx.names.end() || it->second->k != K::Enum ||
+            !ctx.enumerators.contains(it->second->plain))
+          invalid(ue.location, "unknown enumeration in template using enum");
+        pattern->using_enums.push_back(
+            {it->second->plain, ue.location, ue.access});
       }
       for (auto &field : body.fields)
         pattern->fields.push_back(

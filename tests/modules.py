@@ -1124,6 +1124,45 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_using_enum(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_using_enum.cppm",
+                         "semantic-template-using-enum.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_using_enum.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_using_enum.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_using_enum.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"using_enums"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_using_enum.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_using_enum.cfmi",
+                        "semantic-template-using-enum.cpp")
+            self.fixture("semantic_template_using_enum.cppm")
+            self.invoke("", "-c", "semantic_template_using_enum.cppm", "-o",
+                        "stue.o", "--module-semantic-only",
+                        "--module-output=stue.cfmi")
+            (self.path / "semantic_template_using_enum.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stue.cfmi",
+                        "semantic-template-using-enum.cpp", "stue.o", "-o",
+                        "stue-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stue-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_using_enum;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "ModeBox")
+            t["record"]["using_enums"][0]["enum"] = "NoSuchEnum"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_statics(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_statics.cppm",
