@@ -671,6 +671,12 @@ struct DefaultSyntax {
   Loc loc;
   string tokens;
 };
+struct TemplateDefault {
+  size_t position;
+  TemplateArgument argument;
+  string identity;
+  bool local;
+};
 struct TransferUse {
   Ty type;
   Loc loc;
@@ -713,6 +719,7 @@ struct Context {
   // Only populated when comparing definitions across translation units.
   std::unordered_map<Expr, DefaultSyntax> default_syntax;
   std::unordered_map<Expr, Args> used_defaults;
+  std::unordered_map<Expr, vector<TemplateDefault>> used_template_defaults;
   std::unordered_map<Expr, TransferUse> used_transfers;
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;

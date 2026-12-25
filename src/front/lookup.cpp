@@ -452,7 +452,8 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list,
                             const AssociatedClasses *associated, Expr object,
                             Ty address_target, bool implicit, unsigned limit,
-                            OverloadProbe *probe, TemplateLookup lookup) {
+                            OverloadProbe *probe, TemplateLookup lookup,
+                            CandidateDefaults *defaults) {
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
@@ -479,9 +480,10 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (probe)
     probe->exclude(excluded.excluded, true);
   if (generic) {
-    auto selected = specialize(
-        name, explicit_list ? *explicit_list : vector<Tokens>{}, args, loc,
-        associated, object, address_target, implicit, limit, probe, lookup);
+    auto selected =
+        specialize(name, explicit_list ? *explicit_list : vector<Tokens>{},
+                   args, loc, associated, object, address_target, implicit,
+                   limit, probe, lookup, defaults);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   if (!args.empty() && !ctx.inheriting.empty()) {
@@ -714,7 +716,8 @@ struct Associations {
 
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
                                   const vector<Tokens> *explicit_list,
-                                  Overloads initial, OverloadProbe *probe) {
+                                  Overloads initial, OverloadProbe *probe,
+                                  CandidateDefaults *defaults) {
   // [temp.dep.candidate] A concrete parameter stays non-dependent even
   // when a dependent parameter has the same type after substitution.
   unsigned limit = definition_epoch();
@@ -729,7 +732,8 @@ Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
   for (auto &scope : associated.namespaces) {
     string path = scope.empty() ? name : scope + "::" + name;
     for (auto f : functions(path, args, loc, explicit_list, &associated.classes,
-                            nullptr, nullptr, false, limit, probe))
+                            nullptr, nullptr, false, limit, probe,
+                            TemplateLookup::Ordinary, defaults))
       if (std::ranges::find(initial, f) == initial.end()) {
         if (probe && !probe->log.full())
           probe->added_by_adl.insert(f);

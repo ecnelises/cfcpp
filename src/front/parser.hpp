@@ -233,17 +233,23 @@ class Parser {
   Overloads visible_functions(const string &path, unsigned limit = 0,
                               LookupBuffer *buffer = nullptr) const;
   enum class TemplateLookup { Ordinary, Declarator, Reference };
+  // Defaults belong to one attempt at a named call, even if two attempts
+  // select the same cached specialization with different written lists.
+  using CandidateDefaults =
+      std::unordered_map<const Function *, vector<TemplateDefault>>;
   Overloads functions(const string &name, const Args &args, Loc loc,
                       const vector<Tokens> *explicit_list = nullptr,
                       const AssociatedClasses *associated = nullptr,
                       Expr object = nullptr, Ty address_target = nullptr,
                       bool implicit = false, unsigned limit = 0,
                       OverloadProbe *probe = nullptr,
-                      TemplateLookup lookup = TemplateLookup::Ordinary);
+                      TemplateLookup lookup = TemplateLookup::Ordinary,
+                      CandidateDefaults *defaults = nullptr);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {},
-                            OverloadProbe *probe = nullptr);
+                            OverloadProbe *probe = nullptr,
+                            CandidateDefaults *defaults = nullptr);
   Overloads free_operators(const string &name, const Args &args, Loc loc);
   void check_redeclaration(const string &name, const Loc &loc) const;
   void declare(Variable *v, bool injected = false);
@@ -517,6 +523,8 @@ class Parser {
   struct FunctionDeduction {
     bool call;
     string_view rejection = "deduction";
+    SemanticEvent *trace = nullptr;
+    vector<TemplateDefault> *defaults = nullptr;
   };
   string bind(const Template &def, TemplateArguments args,
               const Args &call_args, Loc loc, const Parser &use,
@@ -546,7 +554,8 @@ class Parser {
                        Expr object = nullptr, Ty address_target = nullptr,
                        bool implicit = false, unsigned limit = 0,
                        OverloadProbe *probe = nullptr,
-                       TemplateLookup lookup = TemplateLookup::Ordinary);
+                       TemplateLookup lookup = TemplateLookup::Ordinary,
+                       CandidateDefaults *defaults = nullptr);
 
 public:
   Parser(Context &c, Tokens tokens);

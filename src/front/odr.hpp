@@ -22,6 +22,9 @@ class DefinitionIndex {
     string callee;
     size_t parameter;
     DefaultSyntax syntax;
+    bool template_default = false;
+    string binding;
+    bool local = false;
   };
   struct Definition {
     Loc loc;

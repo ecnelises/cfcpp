@@ -51,6 +51,32 @@ void SemanticEvent::identify(unsigned &identity) {
   row()["entity_id"] = identity;
 }
 
+void SemanticEvent::binding(const TemplateParam &param, size_t index,
+                            string_view origin, string_view argument,
+                            size_t supplied, size_t count) {
+  auto &event = row();
+  event["binding_count"] = unsigned(index + 1);
+  if (index >= 32)
+    return;
+  Json item{{"position", unsigned(index)},
+            {"parameter", param.name},
+            {"kind", param.template_params ? "template"
+                     : param.type          ? "type"
+                                           : "value"},
+            {"origin", origin}};
+  if (param.pack) {
+    item["elements"] = unsigned(count);
+    item["explicit_elements"] = unsigned(supplied);
+  } else {
+    item["argument"] = argument;
+    if (origin == "default")
+      item["default_site"] = param.fallback.front().loc.json();
+  }
+  if (!index)
+    event["bindings"] = Json::Array{};
+  std::get<Json::Array>(event["bindings"].data).push_back(std::move(item));
+}
+
 void SemanticEvent::entity(const void *identity) {
   if (log && identity)
     identify(state.entities[identity]);

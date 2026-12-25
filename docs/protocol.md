@@ -223,6 +223,18 @@ the declaration sequence at definition and at instantiation.
 | `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
 | `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
 
+On a `template.function` event, `bindings` reports the first 32 bound
+parameters in declaration order. `binding_count` includes later
+parameters. A failed attempt can bind just a prefix. Each record gives
+the zero-based `position`, `parameter` name and `kind` of parameter,
+which can be `type`, `value` or `template`. The `origin` distinguishes
+`explicit`, `deduced`, `default` and `pack` arguments. The first three
+include the canonical `argument` from the specialization key. A default
+also records `default_site`. A pack records `elements` and
+`explicit_elements` instead of listing every element. A cached request
+has its own bindings. For example, `f(0)` and `f<int>(0)` can have the
+same `entity_id` and different origins for their first argument.
+
 When deduction fails, `template.function` can record a `rejection` of
 `too-few-arguments`, `too-many-arguments`, `deduction` or `constraints`.
 A mismatched argument count can exclude a template before constraint

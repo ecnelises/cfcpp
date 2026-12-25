@@ -80,6 +80,31 @@ void DefinitionIndex::collect(const Context &ctx, Expr root, Ty result,
     }
     // Only used defaults participate. The syntax can be absent for a
     // library declaration or a compiler-generated default argument.
+    if (e->fn && e->fn->pattern && !ctx.used_template_defaults.empty()) {
+      auto it = ctx.used_template_defaults.find(e);
+      auto &def = *e->fn->pattern;
+      if (it != ctx.used_template_defaults.end() && def.linkage_pattern) {
+        // Match the declaration pattern, not the specialization symbol.
+        // An otherwise identical default can resolve to a different type
+        // or value, changing the specialization itself.
+        auto key = def.name + "@" + *def.linkage_pattern;
+        for (const auto &used : it->second) {
+          const auto &tokens = def.params.at(used.position).fallback;
+          if (!source_definition(tokens))
+            continue;
+          auto type = used.argument.type;
+          auto identity = type && !comparable(type) ? string{} : used.identity;
+          definition.defaults.push_back({e->loc,
+                                         key,
+                                         used.position,
+                                         {tokens.front().loc, sequence(tokens)},
+                                         true,
+                                         std::move(identity),
+                                         used.local});
+          self(self, used.argument.value, e);
+        }
+      }
+    }
     if (e->fn && !ctx.used_defaults.empty()) {
       if (auto it = ctx.used_defaults.find(e); it != ctx.used_defaults.end()) {
         auto index = e->fn->params.size() - it->second.size();
@@ -149,13 +174,23 @@ void DefinitionIndex::compare(const string &name, string key,
   for (size_t i = 0; i < count; ++i) {
     auto &a = prior.defaults[i];
     auto &b = current.defaults[i];
-    if (a.callee != b.callee || a.parameter != b.parameter)
+    if (a.callee != b.callee || a.parameter != b.parameter ||
+        a.template_default != b.template_default)
       break;
-    if (a.syntax.tokens != b.syntax.tokens)
+    if (a.syntax.tokens != b.syntax.tokens) {
+      string kind = b.template_default ? "default template arguments"
+                                       : "default arguments";
       conflict(b.use, a.use, name,
-               "different default arguments for parameter " +
+               "different " + kind + " for parameter " +
                    to_string(b.parameter + 1),
                "default", b.syntax.loc, a.syntax.loc);
+    }
+    if (!a.binding.empty() && !b.binding.empty() &&
+        (a.binding != b.binding || a.local || b.local))
+      conflict(b.use, a.use, name,
+               "different bindings for default template argument " +
+                   to_string(b.parameter + 1),
+               "lookup", b.syntax.loc, a.syntax.loc);
   }
 
   // A different set of analyzed expressions can result from delayed

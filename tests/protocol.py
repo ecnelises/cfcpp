@@ -531,6 +531,47 @@ int main() { return pick(40, 2); }
     assert len({e["entity_id"] for e in boxes}) == 2
 
 
+def template_bindings():
+    source = """template<class T, class U = T, int N = 21>
+int value(T x) { return U(x) + N; }
+int main() { return value(0) + value<int, int, 21>(0); }
+"""
+    request = job(source, observe=["semantics"])
+    result = submit(request)
+    replay(result)
+    assert result["execution"]["return"]["decimal"] == "42"
+    events = validate_semantics(result)
+    a, b = [e for e in events if e["kind"] == "template.function" and e["template"] == "value"]
+    assert a["entity_id"] == b["entity_id"] and b["outcome"] == "cached"
+    assert a["binding_count"] == b["binding_count"] == 3
+    assert [item["origin"] for item in a["bindings"]] == ["deduced", "default", "default"]
+    assert [item["origin"] for item in b["bindings"]] == ["explicit"] * 3
+    assert [item["kind"] for item in a["bindings"]] == ["type", "type", "value"]
+    assert [item["parameter"] for item in a["bindings"]] == ["T", "U", "N"]
+    for i, (x, y) in enumerate(zip(a["bindings"], b["bindings"])):
+        assert x["argument"] == y["argument"] and x["position"] == y["position"] == i
+        assert ("default_site" in x) == (i != 0) and "default_site" not in y
+    assert a["bindings"][1]["default_site"]["span"]["begin"] == source.index("T, int N")
+    assert a["bindings"][2]["default_site"]["span"]["begin"] == source.index("21")
+    assert submit(dict(request, observe=[]))["execution"] == result["execution"]
+    compact = submit(dict(request, limits={"trace_events": a["id"]}))
+    assert validate_semantics(compact) == events[:a["id"]]
+    packed = submit(job("template<class... T> int count(T...) { return sizeof...(T); }\n"
+                        "int main() { return count<int>(1, 2L); }", observe=["semantics"]))
+    assert packed["execution"]["return"]["decimal"] == "2"
+    event = next(e for e in validate_semantics(packed) if e["kind"] == "template.function")
+    item, = event["bindings"]
+    assert item["origin"] == "pack" and item["elements"] == 2 and item["explicit_elements"] == 1
+    assert "argument" not in item
+    limits = ", ".join(f"class T{i} = int" for i in range(40))
+    many = submit(job(f"template<{limits}> int many() {{ return 42; }}\n"
+                      "int main() { return many<>(); }", observe=["semantics"]))
+    assert many["execution"]["return"]["decimal"] == "42"
+    event = next(e for e in validate_semantics(many) if e["kind"] == "template.function")
+    assert event["binding_count"] == 40 and len(event["bindings"]) == 32
+    assert event["bindings"][-1]["position"] == 31
+
+
 def declarator_events():
     source = ("namespace other { template<int> int value() { return 0; } }\n"
               "using namespace other;\n"
@@ -898,6 +939,7 @@ def tests():
     assert caps["experiments"]["resolutions"][0]["id"] == "CWG3189-20260519"
     resolution_tests()
     semantic_tests()
+    template_bindings()
     declarator_events()
     reflection_events()
     specialization_tests()

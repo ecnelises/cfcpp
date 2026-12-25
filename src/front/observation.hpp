@@ -5,6 +5,7 @@
 namespace cf::front {
 struct Context;
 struct Template;
+struct TemplateParam;
 
 // These handles expire with the unit. A specialization can be named
 // before its definition is chosen, or acquire a body after a first use.
@@ -35,6 +36,8 @@ public:
   explicit operator bool() const { return log; }
   Json &row() { return log->at(id); }
   void entity(const void *identity);
+  void binding(const TemplateParam &param, size_t index, string_view origin,
+               string_view argument, size_t supplied = 0, size_t count = 0);
   void application(const string &key);
   void finish(string_view outcome);
   bool satisfied(bool result);

@@ -1270,6 +1270,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
     if (deduced_type)
       key += v->type->plain->name + "=";
     key += argument.key;
+    return v->type->unit_local || argument.unit_local;
   };
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
@@ -1307,8 +1308,32 @@ string Parser::bind(const Template &def, TemplateArguments args,
         if (!input.done())
           input.error("unexpected tokens in template pack argument");
       }
+      if (state && state->trace)
+        state->trace->binding(param, i, "pack", {}, supplied, count);
       continue;
     }
+
+    // Keep evidence of the route to this argument separate from the
+    // specialization key. Explicit, deduced and default arguments can
+    // all name the same specialization.
+    size_t start = key.size() + size_t(i != 0);
+    auto bound = [&](Ty type, Expr expr, bool local) {
+      if (!state || (!state->trace && !state->defaults))
+        return;
+      bool supplied = i < explicit_count;
+      bool fallback = !supplied && !param.fallback.empty() &&
+                      !(param.type ? deduced.contains(param.name)
+                                   : deduction.values.contains(param.name));
+      string_view identity = string_view(key).substr(start);
+      if (state->trace)
+        state->trace->binding(param, i,
+                              supplied   ? "explicit"
+                              : fallback ? "default"
+                                         : "deduced",
+                              identity);
+      if (fallback && state->defaults)
+        state->defaults->push_back({i, {type, expr}, string(identity), local});
+    };
     bool typed_default = i >= explicit_count && param.default_type &&
                          !deduced.contains(param.name);
     if (typed_default || (i < explicit_count && !args.types.empty())) {
@@ -1321,6 +1346,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
         key += ",";
       scopes.back().bind_type(param, param.name, type);
       key += type->name;
+      bound(type, nullptr, type->unit_local);
       continue;
     }
     auto input = i < explicit_count ? args.syntax[i] : param.fallback;
@@ -1376,6 +1402,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
         return {};
       scopes.back().bind_type(param, param.name, type);
       key += type->name;
+      bound(type, nullptr, type->unit_local);
     } else {
       Expr expression = nullptr;
       if (i >= explicit_count && deduction.values.contains(param.name))
@@ -1384,7 +1411,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
         expression = value.expression();
       if (!expression)
         return {};
-      bind_value(param, param.name, expression);
+      auto local = bind_value(param, param.name, expression);
+      bound(nullptr, expression, local);
     }
   }
   if (!deduction.check_arguments(scopes.back()))
@@ -1587,7 +1615,8 @@ Overloads Parser::specialize(const string &name,
                              const Args &args, Loc loc,
                              const AssociatedClasses *associated, Expr object,
                              Ty address_target, bool implicit, unsigned limit,
-                             OverloadProbe *probe, TemplateLookup lookup) {
+                             OverloadProbe *probe, TemplateLookup lookup,
+                             CandidateDefaults *defaults) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
@@ -1640,8 +1669,13 @@ Overloads Parser::specialize(const string &name,
           augmented.push_back(object);
           augmented.insert(augmented.end(), args.begin(), args.end());
         }
+        vector<TemplateDefault> used;
         FunctionDeduction state{lookup == TemplateLookup::Ordinary &&
                                 !address_target};
+        if (deduction)
+          state.trace = &deduction;
+        if (defaults)
+          state.defaults = &used;
         auto key =
             p.bind(*def, explicit_args, augmented.empty() ? args : augmented,
                    loc, *this, address_target, &state);
@@ -1696,6 +1730,8 @@ Overloads Parser::specialize(const string &name,
           deduction.entity(f);
           if (!implicit || !f->explicit_ctor) {
             result.push_back(f);
+            if (defaults && !used.empty() && def->linkage_pattern)
+              defaults->try_emplace(f, std::move(used));
             deduction.finish(cached ? "cached" : "declared");
           } else
             deduction.finish("explicit");

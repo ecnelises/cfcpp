@@ -1132,11 +1132,13 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
         observation->exclude(it->second, false);
     }
     auto probe = observation ? &*observation : nullptr;
+    CandidateDefaults used;
+    auto defaults = ctx.opt.inputs.size() > 1 ? &used : nullptr;
     bool ordinary = unqualified_calls.contains(callee);
     auto limit = definition_epoch();
     auto candidates = [&](const string &path) {
       return functions(path, args, loc, explicit_list, nullptr, object, nullptr,
-                       false, limit, probe);
+                       false, limit, probe, TemplateLookup::Ordinary, defaults);
     };
     auto set = spliced ? Overloads{callee->fn}
                : block ? block->functions
@@ -1150,7 +1152,7 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     }
     if (ordinary && !callee->parenthesized) {
       set = argument_lookup(unqualified(name), args, loc, explicit_list,
-                            std::move(set), probe);
+                            std::move(set), probe, defaults);
       if (set.empty() && (block_calls.contains(callee) ||
                           (!visible_template(name, limit) &&
                            visible_functions(name, limit).empty()))) {
@@ -1164,6 +1166,11 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     spliced_access = spliced;
     auto result = invoke(chosen, std::move(args), object, loc, block, nullptr,
                          callee->access_through);
+    if (defaults && result->fn == chosen) {
+      auto it = used.find(chosen);
+      if (it != used.end())
+        ctx.used_template_defaults.emplace(result, std::move(it->second));
+    }
     if (chosen->is_virtual && result->kind == N::Call)
       result->bits = callee->bits == 1;
     if (chosen->is_static && evaluate_object(object, self)) {
