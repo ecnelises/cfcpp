@@ -1,0 +1,291 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_transform>
+#include <__cf/range_tuple>
+
+namespace std::__cf_ranges {
+template <class T, size_t> using RepeatType = T;
+template <class T, class Indices> struct RepeatedTuple;
+template <class T, size_t... I> struct RepeatedTuple<T, index_sequence<I...>> {
+  using type = tuple<RepeatType<T, I>...>;
+};
+
+struct LastWindow {};
+template <class V, size_t N, bool Const> struct AdjacentIterator {
+  using Base = Qualified<Const, V>;
+  using I = ranges::iterator_t<Base>;
+  using Indices = make_index_sequence<N>;
+  using iterator_category = input_iterator_tag;
+  using iterator_concept = ViewTag<Base>;
+  using value_type =
+      typename RepeatedTuple<ranges::range_value_t<Base>, Indices>::type;
+  using difference_type = ranges::range_difference_t<Base>;
+  array<I, N> __current{};
+
+  AdjacentIterator() = default;
+  constexpr AdjacentIterator(I first, ranges::sentinel_t<Base> last) {
+    __current[0] = std::move(first);
+    for (size_t i = 1; i < N; ++i)
+      __current[i] = ranges::next(__current[i - 1], 1, last);
+  }
+  // A common bidirectional end must support --end(). The last
+  // iterator alone determines equality, even for a short range.
+  constexpr AdjacentIterator(LastWindow, I first, I last) {
+    if constexpr (ranges::bidirectional_range<Base>) {
+      __current[N - 1] = std::move(last);
+      for (size_t i = N - 1; i > 0; --i)
+        __current[i - 1] = ranges::prev(__current[i], 1, first);
+    } else
+      __current.fill(last);
+  }
+
+private:
+  template <bool C, size_t... J>
+  constexpr AdjacentIterator(AdjacentIterator<V, N, C> &x, index_sequence<J...>)
+      : __current{std::move(x.__current[J])...} {}
+
+public:
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::iterator_t<V>, I>)
+  constexpr AdjacentIterator(AdjacentIterator<V, N, C> x)
+      : AdjacentIterator(x, Indices{}) {}
+  constexpr auto operator*() const { return tuple_read(__current, Indices{}); }
+  constexpr AdjacentIterator &operator++() {
+    for (auto &it : __current)
+      ++it;
+    return *this;
+  }
+  constexpr AdjacentIterator operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  constexpr AdjacentIterator &operator--()
+    requires ranges::bidirectional_range<Base>
+  {
+    for (auto &it : __current)
+      --it;
+    return *this;
+  }
+  constexpr AdjacentIterator operator--(int)
+    requires ranges::bidirectional_range<Base>
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr AdjacentIterator &operator+=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    for (auto &it : __current)
+      it += n;
+    return *this;
+  }
+  constexpr AdjacentIterator &operator-=(difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    for (auto &it : __current)
+      it -= n;
+    return *this;
+  }
+  template <size_t... J>
+  constexpr auto at(difference_type n, index_sequence<J...>) const {
+    return tuple<decltype(__current[J][n])...>(__current[J][n]...);
+  }
+  constexpr auto operator[](difference_type n) const
+    requires ranges::random_access_range<Base>
+  {
+    return at(n, Indices{});
+  }
+  friend constexpr AdjacentIterator operator+(AdjacentIterator i,
+                                              difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr AdjacentIterator operator+(difference_type n,
+                                              AdjacentIterator i)
+    requires ranges::random_access_range<Base>
+  {
+    i += n;
+    return i;
+  }
+  friend constexpr AdjacentIterator operator-(AdjacentIterator i,
+                                              difference_type n)
+    requires ranges::random_access_range<Base>
+  {
+    i -= n;
+    return i;
+  }
+  friend constexpr bool operator==(const AdjacentIterator &x,
+                                   const AdjacentIterator &y) {
+    return x.__current.back() == y.__current.back();
+  }
+  friend constexpr bool operator<(const AdjacentIterator &x,
+                                  const AdjacentIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return x.__current.back() < y.__current.back();
+  }
+  friend constexpr bool operator>(const AdjacentIterator &x,
+                                  const AdjacentIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return y < x;
+  }
+  friend constexpr bool operator<=(const AdjacentIterator &x,
+                                   const AdjacentIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return !(y < x);
+  }
+  friend constexpr bool operator>=(const AdjacentIterator &x,
+                                   const AdjacentIterator &y)
+    requires ranges::random_access_range<Base>
+  {
+    return !(x < y);
+  }
+  friend constexpr auto operator<=>(const AdjacentIterator &x,
+                                    const AdjacentIterator &y)
+    requires ranges::random_access_range<Base> && three_way_comparable<I>
+  {
+    return x.__current.back() <=> y.__current.back();
+  }
+  friend constexpr difference_type operator-(const AdjacentIterator &x,
+                                             const AdjacentIterator &y)
+    requires sized_sentinel_for<I, I>
+  {
+    return x.__current.back() - y.__current.back();
+  }
+  friend constexpr auto
+  iter_move(const AdjacentIterator &it) noexcept(moves_nothrow<Base>) {
+    return tuple_move(it.__current, Indices{});
+  }
+  friend constexpr void
+  iter_swap(const AdjacentIterator &x,
+            const AdjacentIterator &y) noexcept(swaps_nothrow<Base>)
+    requires indirectly_swappable<I>
+  {
+    tuple_swap(x.__current, y.__current, Indices{});
+  }
+};
+
+template <class V, size_t N, bool Const> struct AdjacentSentinel {
+  using S = ranges::sentinel_t<Qualified<Const, V>>;
+  S __last{};
+  AdjacentSentinel() = default;
+  constexpr explicit AdjacentSentinel(S s) : __last(std::move(s)) {}
+  template <bool C>
+    requires(Const && !C && convertible_to<ranges::sentinel_t<V>, S>)
+  constexpr AdjacentSentinel(AdjacentSentinel<V, N, C> x)
+      : __last(std::move(x.__last)) {}
+  template <bool C>
+    requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr bool operator==(const AdjacentIterator<V, N, C> &x,
+                                   const AdjacentSentinel &y) {
+    return x.__current.back() == y.__last;
+  }
+  template <bool C>
+    requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr auto operator-(const AdjacentIterator<V, N, C> &x,
+                                  const AdjacentSentinel &y) {
+    return x.__current.back() - y.__last;
+  }
+  template <bool C>
+    requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
+  friend constexpr auto operator-(const AdjacentSentinel &y,
+                                  const AdjacentIterator<V, N, C> &x) {
+    return y.__last - x.__current.back();
+  }
+};
+
+template <size_t N, class S> constexpr S window_size(S size) {
+  using C = common_type_t<size_t, S>;
+  return C(size) < N ? S(0) : S(C(size) - (N - 1));
+}
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class V, size_t N>
+  requires view<V> && forward_range<V> && (N > 0)
+class adjacent_view : public view_interface<adjacent_view<V, N>> {
+  V source = V();
+
+public:
+  adjacent_view()
+    requires default_initializable<V>
+  = default;
+  constexpr explicit adjacent_view(V base) : source(std::move(base)) {}
+  constexpr V base() const &
+    requires copy_constructible<V>
+  {
+    return source;
+  }
+  constexpr V base() && { return std::move(source); }
+  constexpr auto begin()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    return __cf_ranges::AdjacentIterator<V, N, false>(ranges::begin(source),
+                                                      ranges::end(source));
+  }
+  constexpr auto begin() const
+    requires range<const V>
+  {
+    return __cf_ranges::AdjacentIterator<V, N, true>(ranges::begin(source),
+                                                     ranges::end(source));
+  }
+  constexpr auto end()
+    requires(!__cf_ranges::SimpleView<V>)
+  {
+    if constexpr (common_range<V>)
+      return __cf_ranges::AdjacentIterator<V, N, false>(
+          __cf_ranges::LastWindow{}, ranges::begin(source),
+          ranges::end(source));
+    else
+      return __cf_ranges::AdjacentSentinel<V, N, false>(ranges::end(source));
+  }
+  constexpr auto end() const
+    requires range<const V>
+  {
+    if constexpr (common_range<const V>)
+      return __cf_ranges::AdjacentIterator<V, N, true>(
+          __cf_ranges::LastWindow{}, ranges::begin(source),
+          ranges::end(source));
+    else
+      return __cf_ranges::AdjacentSentinel<V, N, true>(ranges::end(source));
+  }
+  constexpr auto size()
+    requires sized_range<V>
+  {
+    return __cf_ranges::window_size<N>(ranges::size(source));
+  }
+  constexpr auto size() const
+    requires sized_range<const V>
+  {
+    return __cf_ranges::window_size<N>(ranges::size(source));
+  }
+};
+template <class V, size_t N>
+inline constexpr bool enable_borrowed_range<adjacent_view<V, N>> =
+    enable_borrowed_range<V>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+template <size_t N> struct Adjacent : Closure<Adjacent<N>> {
+  template <class R>
+    requires(N == 0 || (ranges::viewable_range<R> && ranges::forward_range<R>))
+  constexpr auto operator()(R &&r) const {
+    if constexpr (N == 0)
+      return ranges::empty_view<tuple<>>{};
+    else
+      return ranges::adjacent_view<ranges::views::all_t<R>, N>(
+          ranges::views::all(std::forward<R>(r)));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+template <size_t N> inline constexpr __cf_ranges::Adjacent<N> adjacent{};
+inline constexpr auto pairwise = adjacent<2>;
+} // namespace std::ranges::views
+#endif

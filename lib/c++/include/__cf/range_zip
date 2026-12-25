@@ -1,0 +1,311 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_tuple>
+
+namespace std::__cf_ranges {
+template <class... R>
+concept CommonZip = (sizeof...(R) == 1 && (ranges::common_range<R> && ...)) ||
+                    (!(ranges::bidirectional_range<R> && ...) &&
+                     (ranges::common_range<R> && ...)) ||
+                    ((ranges::random_access_range<R> && ...) &&
+                     (ranges::sized_range<R> && ...));
+
+template <class T, size_t... I>
+constexpr auto zip_size(T &bases, index_sequence<I...>) {
+  using Size = make_unsigned_t<
+      common_type_t<decltype(ranges::size(std::get<I>(bases)))...>>;
+  Size sizes[] = {Size(ranges::size(std::get<I>(bases)))...};
+  Size value = sizes[0];
+  for (auto size : sizes)
+    if (size < value)
+      value = size;
+  return value;
+}
+template <class T, class U, size_t... I>
+constexpr bool zip_equal(const T &a, const U &b, index_sequence<I...>) {
+  return ((std::get<I>(a) == std::get<I>(b)) || ...);
+}
+template <class D> constexpr make_unsigned_t<D> magnitude(D n) {
+  using U = make_unsigned_t<D>;
+  return n < 0 ? U(0) - U(n) : U(n);
+}
+template <class D, class T, class U, size_t... I>
+constexpr D zip_distance(const T &a, const U &b, index_sequence<I...>) {
+  D differences[] = {D(std::get<I>(a) - std::get<I>(b))...};
+  D value = differences[0];
+  for (auto n : differences)
+    if (magnitude(n) < magnitude(value))
+      value = n;
+  return value;
+}
+
+template <bool Const, class... V>
+struct ZipIterator
+    : TupleCategory<(ranges::forward_range<Qualified<Const, V>> && ...)> {
+  static constexpr bool random =
+      (ranges::random_access_range<Qualified<Const, V>> && ...);
+  static constexpr bool bidirectional =
+      (ranges::bidirectional_range<Qualified<Const, V>> && ...);
+  static constexpr bool forward =
+      (ranges::forward_range<Qualified<Const, V>> && ...);
+  using iterator_concept =
+      conditional_t<random, random_access_iterator_tag,
+                    conditional_t<bidirectional, bidirectional_iterator_tag,
+                                  conditional_t<forward, forward_iterator_tag,
+                                                input_iterator_tag>>>;
+  using value_type = tuple<ranges::range_value_t<Qualified<Const, V>>...>;
+  using difference_type =
+      common_type_t<ranges::range_difference_t<Qualified<Const, V>>...>;
+  using Position = tuple<ranges::iterator_t<Qualified<Const, V>>...>;
+  using Indices = index_sequence_for<V...>;
+  Position __current;
+
+  ZipIterator() = default;
+  constexpr explicit ZipIterator(Position x) : __current(std::move(x)) {}
+  template <bool C>
+    requires(Const && !C &&
+             (convertible_to<ranges::iterator_t<V>,
+                             ranges::iterator_t<Qualified<Const, V>>> &&
+              ...))
+  constexpr ZipIterator(ZipIterator<C, V...> x)
+      : __current(std::move(x.__current)) {}
+  constexpr auto operator*() const { return tuple_read(__current, Indices{}); }
+  template <size_t... I> constexpr void increment(index_sequence<I...>) {
+    (++std::get<I>(__current), ...);
+  }
+  template <size_t... I> constexpr void decrement(index_sequence<I...>) {
+    (--std::get<I>(__current), ...);
+  }
+  constexpr ZipIterator &operator++() {
+    increment(Indices{});
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (forward) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr ZipIterator &operator--()
+    requires bidirectional
+  {
+    decrement(Indices{});
+    return *this;
+  }
+  constexpr ZipIterator operator--(int)
+    requires bidirectional
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  template <bool Back, size_t... I>
+  constexpr void advance(difference_type n, index_sequence<I...>) {
+    if constexpr (Back)
+      ((std::get<I>(__current) -=
+        iter_difference_t<tuple_element_t<I, Position>>(n)),
+       ...);
+    else
+      ((std::get<I>(__current) +=
+        iter_difference_t<tuple_element_t<I, Position>>(n)),
+       ...);
+  }
+  constexpr ZipIterator &operator+=(difference_type n)
+    requires random
+  {
+    advance<false>(n, Indices{});
+    return *this;
+  }
+  constexpr ZipIterator &operator-=(difference_type n)
+    requires random
+  {
+    advance<true>(n, Indices{});
+    return *this;
+  }
+  template <size_t... I>
+  constexpr auto at(difference_type n, index_sequence<I...>) const {
+    return tuple<ranges::range_reference_t<Qualified<Const, V>>...>(std::get<I>(
+        __current)[iter_difference_t<tuple_element_t<I, Position>>(n)]...);
+  }
+  constexpr auto operator[](difference_type n) const
+    requires random
+  {
+    return at(n, Indices{});
+  }
+  friend constexpr bool operator==(const ZipIterator &x, const ZipIterator &y)
+    requires(equality_comparable<ranges::iterator_t<Qualified<Const, V>>> &&
+             ...)
+  {
+    if constexpr (bidirectional)
+      return x.__current == y.__current;
+    else
+      return zip_equal(x.__current, y.__current, Indices{});
+  }
+  friend constexpr auto operator<=>(const ZipIterator &x, const ZipIterator &y)
+    requires random
+  {
+    return x.__current <=> y.__current;
+  }
+  friend constexpr ZipIterator operator+(ZipIterator x, difference_type n)
+    requires random
+  {
+    x += n;
+    return x;
+  }
+  friend constexpr ZipIterator operator+(difference_type n, ZipIterator x)
+    requires random
+  {
+    x += n;
+    return x;
+  }
+  friend constexpr ZipIterator operator-(ZipIterator x, difference_type n)
+    requires random
+  {
+    x -= n;
+    return x;
+  }
+  friend constexpr difference_type operator-(const ZipIterator &x,
+                                             const ZipIterator &y)
+    requires(sized_sentinel_for<ranges::iterator_t<Qualified<Const, V>>,
+                                ranges::iterator_t<Qualified<Const, V>>> &&
+             ...)
+  {
+    return zip_distance<difference_type>(x.__current, y.__current, Indices{});
+  }
+  friend constexpr auto iter_move(const ZipIterator &i) noexcept(
+      (moves_nothrow<Qualified<Const, V>> && ...)) {
+    return tuple_move(i.__current, Indices{});
+  }
+  friend constexpr void
+  iter_swap(const ZipIterator &x, const ZipIterator &y) noexcept(
+      (swaps_nothrow<Qualified<Const, V>> && ...))
+    requires(indirectly_swappable<ranges::iterator_t<Qualified<Const, V>>> &&
+             ...)
+  {
+    tuple_swap(x.__current, y.__current, Indices{});
+  }
+};
+
+template <bool Const, class... V> struct ZipSentinel {
+  using Ends = tuple<ranges::sentinel_t<Qualified<Const, V>>...>;
+  Ends __last;
+
+  ZipSentinel() = default;
+  constexpr explicit ZipSentinel(Ends x) : __last(std::move(x)) {}
+  template <bool C>
+    requires(Const && !C &&
+             (convertible_to<ranges::sentinel_t<V>,
+                             ranges::sentinel_t<Qualified<Const, V>>> &&
+              ...))
+  constexpr ZipSentinel(ZipSentinel<C, V...> x) : __last(std::move(x.__last)) {}
+  template <bool C>
+    requires(sentinel_for<ranges::sentinel_t<Qualified<Const, V>>,
+                          ranges::iterator_t<Qualified<C, V>>> &&
+             ...)
+  friend constexpr bool operator==(const ZipIterator<C, V...> &x,
+                                   const ZipSentinel &y) {
+    return zip_equal(x.__current, y.__last, index_sequence_for<V...>{});
+  }
+  template <bool C>
+    requires(sized_sentinel_for<ranges::sentinel_t<Qualified<Const, V>>,
+                                ranges::iterator_t<Qualified<C, V>>> &&
+             ...)
+  friend constexpr auto operator-(const ZipIterator<C, V...> &x,
+                                  const ZipSentinel &y) {
+    using D = typename ZipIterator<C, V...>::difference_type;
+    return zip_distance<D>(x.__current, y.__last, index_sequence_for<V...>{});
+  }
+  template <bool C>
+    requires(sized_sentinel_for<ranges::sentinel_t<Qualified<Const, V>>,
+                                ranges::iterator_t<Qualified<C, V>>> &&
+             ...)
+  friend constexpr auto operator-(const ZipSentinel &y,
+                                  const ZipIterator<C, V...> &x) {
+    return -(x - y);
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class... V>
+  requires(sizeof...(V) > 0 && (view<V> && ...) && (input_range<V> && ...))
+class zip_view : public view_interface<zip_view<V...>> {
+  tuple<V...> bases;
+  using Indices = index_sequence_for<V...>;
+
+public:
+  zip_view() = default;
+  constexpr explicit zip_view(V... views) : bases(std::move(views)...) {}
+  constexpr auto begin()
+    requires(!(__cf_ranges::SimpleView<V> && ...))
+  {
+    return __cf_ranges::ZipIterator<false, V...>(
+        __cf_ranges::tuple_begin(bases, Indices{}));
+  }
+  constexpr auto begin() const
+    requires(range<const V> && ...)
+  {
+    return __cf_ranges::ZipIterator<true, V...>(
+        __cf_ranges::tuple_begin(bases, Indices{}));
+  }
+  constexpr auto end()
+    requires(!(__cf_ranges::SimpleView<V> && ...))
+  {
+    using I = __cf_ranges::ZipIterator<false, V...>;
+    if constexpr (!__cf_ranges::CommonZip<V...>)
+      return __cf_ranges::ZipSentinel<false, V...>(
+          __cf_ranges::tuple_end(bases, Indices{}));
+    else if constexpr ((random_access_range<V> && ...))
+      return begin() + typename I::difference_type(size());
+    else
+      return I(__cf_ranges::tuple_end(bases, Indices{}));
+  }
+  constexpr auto end() const
+    requires(range<const V> && ...)
+  {
+    using I = __cf_ranges::ZipIterator<true, V...>;
+    if constexpr (!__cf_ranges::CommonZip<const V...>)
+      return __cf_ranges::ZipSentinel<true, V...>(
+          __cf_ranges::tuple_end(bases, Indices{}));
+    else if constexpr ((random_access_range<const V> && ...))
+      return begin() + typename I::difference_type(size());
+    else
+      return I(__cf_ranges::tuple_end(bases, Indices{}));
+  }
+  constexpr auto size()
+    requires(sized_range<V> && ...)
+  {
+    return __cf_ranges::zip_size(bases, Indices{});
+  }
+  constexpr auto size() const
+    requires(sized_range<const V> && ...)
+  {
+    return __cf_ranges::zip_size(bases, Indices{});
+  }
+};
+template <class... R> zip_view(R &&...) -> zip_view<views::all_t<R>...>;
+template <class... V>
+inline constexpr bool enable_borrowed_range<zip_view<V...>> =
+    (enable_borrowed_range<V> && ...);
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+struct Zip {
+  constexpr auto operator()() const noexcept {
+    return ranges::empty_view<tuple<>>{};
+  }
+  template <class... R>
+    requires(sizeof...(R) > 0 && (ranges::viewable_range<R> && ...) &&
+             (ranges::input_range<R> && ...))
+  constexpr auto operator()(R &&...sources) const {
+    return ranges::zip_view<ranges::views::all_t<R>...>(
+        ranges::views::all(std::forward<R>(sources))...);
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::Zip zip{};
+} // namespace std::ranges::views
+#endif

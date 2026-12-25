@@ -1,0 +1,229 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_adjacent>
+#include <__cf/range_zip>
+
+namespace std::__cf_ranges {
+template <class F, class... T>
+concept ElementFunction =
+    regular_invocable<F &, T...> && !is_void_v<invoke_result_t<F &, T...>>;
+template <class F, class T> struct TupleFunction;
+template <class F, class... T> struct TupleFunction<F, tuple<T...>> {
+  static constexpr bool valid = ElementFunction<F, T...>;
+};
+
+template <class V, class F> struct TransformAccess<V, F, true> {
+  using I = ranges::iterator_t<V>;
+  using Indices = typename I::Indices;
+
+  // Invoke directly on the underlying iterators. A prvalue tuple of
+  // intermediate results would introduce extra materializations.
+  template <size_t... J>
+  static constexpr decltype(auto)
+  project(F &f, const I &it, index_sequence<J...>) noexcept(
+      noexcept(std::invoke(f, *std::get<J>(it.__current)...))) {
+    return std::invoke(f, *std::get<J>(it.__current)...);
+  }
+  using reference =
+      decltype(project(declval<F &>(), declval<const I &>(), Indices{}));
+  static constexpr decltype(auto)
+  read(F &f, const I &it) noexcept(noexcept(project(f, it, Indices{}))) {
+    return project(f, it, Indices{});
+  }
+  template <size_t... J>
+  static constexpr decltype(auto) subscript(F &f, const I &it,
+                                            ranges::range_difference_t<V> n,
+                                            index_sequence<J...>) {
+    using Position = decltype(it.__current);
+    return std::invoke(
+        f, std::get<J>(
+               it.__current)[iter_difference_t<tuple_element_t<J, Position>>(
+               n)]...);
+  }
+  static constexpr decltype(auto) at(F &f, const I &it,
+                                     ranges::range_difference_t<V> n) {
+    return subscript(f, it, n, Indices{});
+  }
+};
+
+template <class T, class Indices> struct ComponentCategory;
+template <class T, size_t... I>
+struct ComponentCategory<T, index_sequence<I...>> {
+  template <size_t N>
+  using Category =
+      typename iterator_traits<tuple_element_t<N, T>>::iterator_category;
+  using type = conditional_t<
+      (derived_from<Category<I>, random_access_iterator_tag> && ...),
+      random_access_iterator_tag,
+      conditional_t<
+          (derived_from<Category<I>, bidirectional_iterator_tag> && ...),
+          bidirectional_iterator_tag,
+          conditional_t<(derived_from<Category<I>, forward_iterator_tag> &&
+                         ...),
+                        forward_iterator_tag, input_iterator_tag>>>;
+};
+template <class V, class F> struct TransformCategory<V, F, true, true> {
+  using I = ranges::iterator_t<V>;
+  using Position = decltype(declval<I>().__current);
+  using Category =
+      typename ComponentCategory<Position, typename I::Indices>::type;
+  using Result = typename TransformAccess<V, F, true>::reference;
+  using iterator_category =
+      conditional_t<is_reference_v<Result>, Category, input_iterator_tag>;
+};
+
+template <class V, class F>
+concept TupleTransformable =
+    ranges::input_range<V> &&
+    TupleFunction<F, ranges::range_reference_t<V>>::valid;
+template <class Derived, class V, class F>
+class TupleTransform : public ranges::view_interface<Derived> {
+  MovableBox<F> fun;
+
+protected:
+  V inner;
+  TupleTransform() = default;
+  template <class... R>
+  constexpr explicit TupleTransform(F f, R... views)
+      : fun(in_place, std::move(f)), inner(std::move(views)...) {}
+
+public:
+  constexpr auto begin() {
+    return TransformIterator<V, F, false, true>(inner.begin(),
+                                                std::addressof(fun));
+  }
+  constexpr auto end() {
+    if constexpr (ranges::common_range<V>)
+      return TransformIterator<V, F, false, true>(inner.end(),
+                                                  std::addressof(fun));
+    else
+      return TransformSentinel<ranges::sentinel_t<V>>(inner.end());
+  }
+  constexpr auto begin() const
+    requires TupleTransformable<const V, const F>
+  {
+    return TransformIterator<V, F, true, true>(inner.begin(),
+                                               std::addressof(fun));
+  }
+  constexpr auto end() const
+    requires TupleTransformable<const V, const F>
+  {
+    if constexpr (ranges::common_range<const V>)
+      return TransformIterator<V, F, true, true>(inner.end(),
+                                                 std::addressof(fun));
+    else
+      return TransformSentinel<ranges::sentinel_t<const V>>(inner.end());
+  }
+  constexpr auto size()
+    requires ranges::sized_range<V>
+  {
+    return inner.size();
+  }
+  constexpr auto size() const
+    requires ranges::sized_range<const V>
+  {
+    return inner.size();
+  }
+};
+
+template <class F, class... V>
+concept ZipFunction = sizeof...(V) > 0 &&
+                      move_constructible<F> &&is_object_v<F> &&
+                      (ranges::view<V> && ...) &&
+                      (ranges::input_range<V> && ...) &&
+                      ElementFunction<F, ranges::range_reference_t<V>...>;
+template <class V, class F, size_t N>
+concept WindowFunction =
+    N > 0 &&
+    ranges::forward_range<V> &&ranges::view<V> &&move_constructible<F>
+        &&is_object_v<F> &&TupleFunction<
+            F, typename RepeatedTuple<ranges::range_reference_t<V>,
+                                      make_index_sequence<N>>::type>::valid;
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class F, class... V>
+  requires __cf_ranges::ZipFunction<F, V...>
+class zip_transform_view
+    : public __cf_ranges::TupleTransform<zip_transform_view<F, V...>,
+                                         zip_view<V...>, F> {
+  using Base =
+      __cf_ranges::TupleTransform<zip_transform_view, zip_view<V...>, F>;
+
+public:
+  zip_transform_view() = default;
+  constexpr explicit zip_transform_view(F f, V... views)
+      : Base(std::move(f), std::move(views)...) {}
+};
+template <class F, class... R>
+zip_transform_view(F, R &&...) -> zip_transform_view<F, views::all_t<R>...>;
+
+template <class V, class F, size_t N>
+  requires __cf_ranges::WindowFunction<V, F, N>
+class adjacent_transform_view
+    : public __cf_ranges::TupleTransform<adjacent_transform_view<V, F, N>,
+                                         adjacent_view<V, N>, F> {
+  using Base = __cf_ranges::TupleTransform<adjacent_transform_view,
+                                           adjacent_view<V, N>, F>;
+
+public:
+  adjacent_transform_view() = default;
+  constexpr explicit adjacent_transform_view(V base, F f)
+      : Base(std::move(f), std::move(base)) {}
+  constexpr V base() const &
+    requires copy_constructible<adjacent_view<V, N>>
+  {
+    return this->inner.base();
+  }
+  constexpr V base() && { return std::move(this->inner).base(); }
+};
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+template <class F>
+concept NullaryProjection =
+    move_constructible<decay_t<F>> && regular_invocable<decay_t<F> &> &&
+    is_object_v<decay_t<invoke_result_t<decay_t<F> &>>>;
+struct ZipTransform {
+  template <class F>
+    requires NullaryProjection<F>
+  constexpr auto operator()(F &&) const noexcept {
+    return ranges::empty_view<decay_t<invoke_result_t<decay_t<F> &>>>{};
+  }
+  template <class F, class... R>
+    requires(sizeof...(R) > 0 && constructible_from<decay_t<F>, F> &&
+             (ranges::viewable_range<R> && ...) &&
+             ZipFunction<decay_t<F>, ranges::views::all_t<R>...>)
+  constexpr auto operator()(F &&f, R &&...sources) const {
+    return ranges::zip_transform_view<decay_t<F>, ranges::views::all_t<R>...>(
+        std::forward<F>(f), ranges::views::all(std::forward<R>(sources))...);
+  }
+};
+template <size_t N> struct AdjacentTransform {
+  template <class R, class F>
+    requires((N == 0 && NullaryProjection<F>) ||
+             (N > 0 && ranges::viewable_range<R> &&
+              constructible_from<decay_t<F>, F> &&
+              WindowFunction<ranges::views::all_t<R>, decay_t<F>, N>))
+  constexpr auto operator()(R &&r, F &&f) const {
+    if constexpr (N == 0)
+      return ZipTransform{}(std::forward<F>(f));
+    else
+      return ranges::adjacent_transform_view<ranges::views::all_t<R>,
+                                             decay_t<F>, N>(
+          ranges::views::all(std::forward<R>(r)), std::forward<F>(f));
+  }
+  template <class F>
+    requires constructible_from<decay_t<F>, F>
+  constexpr auto operator()(F &&f) const {
+    return Bound<AdjacentTransform, decay_t<F>>(std::forward<F>(f));
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::ZipTransform zip_transform{};
+template <size_t N>
+inline constexpr __cf_ranges::AdjacentTransform<N> adjacent_transform{};
+inline constexpr auto pairwise_transform = adjacent_transform<2>;
+} // namespace std::ranges::views
+#endif

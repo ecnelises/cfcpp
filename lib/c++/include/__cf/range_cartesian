@@ -1,0 +1,345 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_tuple>
+
+namespace std::__cf_ranges {
+template <class R>
+concept CommonFactor =
+    ranges::common_range<R> ||
+    (ranges::sized_range<R> && ranges::random_access_range<R>);
+template <class R> constexpr auto factor_end(R &base) {
+  if constexpr (ranges::common_range<R>)
+    return ranges::end(base);
+  else
+    return ranges::begin(base) + ranges::distance(base);
+}
+template <class T, size_t... I>
+constexpr auto product_end(T &bases, index_sequence<I...>) {
+  // The end position keeps every inner iterator at its initial value.
+  // If any inner range is empty, the first iterator must also be begin.
+  bool empty = (ranges::empty(std::get<I + 1>(bases)) || ...);
+  auto &first = std::get<0>(bases);
+  return tuple<decltype(ranges::begin(first)),
+               decltype(ranges::begin(std::get<I + 1>(bases)))...>(
+      empty ? ranges::begin(first) : factor_end(first),
+      ranges::begin(std::get<I + 1>(bases))...);
+}
+template <class T, size_t... I>
+constexpr size_t product_size(T &bases, index_sequence<I...>) {
+  size_t result = 1;
+  ((result *= ranges::size(std::get<I>(bases))), ...);
+  return result;
+}
+template <class R>
+concept SizedFactor =
+    ranges::sized_range<R> &&
+    sized_sentinel_for<ranges::iterator_t<R>, ranges::iterator_t<R>>;
+template <class R>
+concept BidirectionalFactor = CommonFactor<R> && ranges::bidirectional_range<R>;
+template <class R>
+concept RandomFactor = ranges::random_access_range<R> && ranges::sized_range<R>;
+
+template <bool Const, class First, class... V> struct ProductIterator {
+  using Bases = Qualified<Const, tuple<First, V...>>;
+  using Outer = Qualified<Const, First>;
+  using Position = tuple<ranges::iterator_t<Outer>,
+                         ranges::iterator_t<Qualified<Const, V>>...>;
+  using Indices = index_sequence_for<First, V...>;
+  static constexpr bool random = ranges::random_access_range<Outer> &&
+                                 (RandomFactor<Qualified<Const, V>> && ...);
+  static constexpr bool bidirectional =
+      ranges::bidirectional_range<Outer> &&
+      (BidirectionalFactor<Qualified<Const, V>> && ...);
+  using iterator_category = input_iterator_tag;
+  using iterator_concept = conditional_t<
+      random, random_access_iterator_tag,
+      conditional_t<bidirectional, bidirectional_iterator_tag,
+                    conditional_t<ranges::forward_range<Outer>,
+                                  forward_iterator_tag, input_iterator_tag>>>;
+  using value_type = tuple<ranges::range_value_t<Outer>,
+                           ranges::range_value_t<Qualified<Const, V>>...>;
+  using reference = tuple<ranges::range_reference_t<Outer>,
+                          ranges::range_reference_t<Qualified<Const, V>>...>;
+  using difference_type = ptrdiff_t;
+  Bases *__bases = nullptr;
+  Position __current;
+
+  ProductIterator() = default;
+  constexpr ProductIterator(Bases &bases, Position p)
+      : __bases(std::addressof(bases)), __current(std::move(p)) {}
+  template <bool C>
+    requires(Const && !C &&
+             convertible_to<ranges::iterator_t<First>,
+                            ranges::iterator_t<Outer>> &&
+             (convertible_to<ranges::iterator_t<V>,
+                             ranges::iterator_t<Qualified<Const, V>>> &&
+              ...))
+  constexpr ProductIterator(ProductIterator<C, First, V...> x)
+      : __bases(x.__bases), __current(std::move(x.__current)) {}
+  constexpr auto operator*() const { return tuple_read(__current, Indices{}); }
+
+  template <size_t I> constexpr void next() {
+    auto &it = std::get<I>(__current);
+    ++it;
+    if constexpr (I > 0) {
+      auto &base = std::get<I>(*__bases);
+      if (it == ranges::end(base)) {
+        it = ranges::begin(base);
+        next<I - 1>();
+      }
+    }
+  }
+  template <size_t I> constexpr void prev() {
+    auto &it = std::get<I>(__current);
+    if constexpr (I > 0) {
+      auto &base = std::get<I>(*__bases);
+      if (it == ranges::begin(base)) {
+        it = factor_end(base);
+        prev<I - 1>();
+      }
+    }
+    --it;
+  }
+  constexpr ProductIterator &operator++() {
+    next<sizeof...(V)>();
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (ranges::forward_range<Outer>) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr ProductIterator &operator--()
+    requires bidirectional
+  {
+    prev<sizeof...(V)>();
+    return *this;
+  }
+  constexpr ProductIterator operator--(int)
+    requires bidirectional
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+
+  // The rightmost factor changes fastest. Split the offset before
+  // adding the current position, keeping intermediate values in range.
+  template <size_t I> constexpr void advance(difference_type n) {
+    if (!n)
+      return;
+    auto &it = std::get<I>(__current);
+    if constexpr (I == 0)
+      it += n;
+    else {
+      auto &base = std::get<I>(*__bases);
+      auto first = ranges::begin(base);
+      difference_type width = ranges::size(base);
+      difference_type offset = it - first;
+      auto carry = n / width;
+      auto step = n % width;
+      if (step >= width - offset) {
+        step -= width;
+        ++carry;
+      } else if (step < -offset) {
+        step += width;
+        --carry;
+      }
+      it += step;
+      advance<I - 1>(carry);
+    }
+  }
+  constexpr ProductIterator &operator+=(difference_type n)
+    requires random
+  {
+    advance<sizeof...(V)>(n);
+    return *this;
+  }
+  constexpr ProductIterator &operator-=(difference_type n)
+    requires random
+  {
+    return *this += -n;
+  }
+  constexpr reference operator[](difference_type n) const
+    requires random
+  {
+    return *(*this + n);
+  }
+  friend constexpr ProductIterator operator+(ProductIterator x,
+                                             difference_type n)
+    requires random
+  {
+    x += n;
+    return x;
+  }
+  friend constexpr ProductIterator operator+(difference_type n,
+                                             ProductIterator x)
+    requires random
+  {
+    x += n;
+    return x;
+  }
+  friend constexpr ProductIterator operator-(ProductIterator x,
+                                             difference_type n)
+    requires random
+  {
+    x -= n;
+    return x;
+  }
+  friend constexpr bool operator==(const ProductIterator &x,
+                                   const ProductIterator &y)
+    requires equality_comparable<ranges::iterator_t<Outer>>
+  {
+    return x.__current == y.__current;
+  }
+  template <size_t... I> constexpr bool done(index_sequence<I...>) const {
+    return ((std::get<I>(__current) == ranges::end(std::get<I>(*__bases))) ||
+            ...);
+  }
+  friend constexpr bool operator==(const ProductIterator &i,
+                                   default_sentinel_t) {
+    return i.done(Indices{});
+  }
+  friend constexpr auto operator<=>(const ProductIterator &x,
+                                    const ProductIterator &y)
+    requires(ranges::random_access_range<Outer> &&
+             (ranges::random_access_range<Qualified<Const, V>> && ...))
+  {
+    return x.__current <=> y.__current;
+  }
+  template <size_t I>
+  constexpr difference_type distance(const Position *other,
+                                     difference_type d) const {
+    if constexpr (I <= sizeof...(V)) {
+      auto &base = std::get<I>(*__bases);
+      auto offset = std::get<I>(__current) -
+                    (other ? std::get<I>(*other) : ranges::begin(base));
+      // Intermediate products may exceed the signed range even when
+      // the final signed difference is representable.
+      size_t scaled = size_t(d) * ranges::size(base) + size_t(offset);
+      return distance<I + 1>(other, difference_type(scaled));
+    } else
+      return d;
+  }
+  friend constexpr difference_type operator-(const ProductIterator &x,
+                                             const ProductIterator &y)
+    requires(sized_sentinel_for<ranges::iterator_t<Outer>,
+                                ranges::iterator_t<Outer>> &&
+             (SizedFactor<Qualified<Const, V>> && ...))
+  {
+    return x.template distance<1>(std::addressof(y.__current),
+                                  std::get<0>(x.__current) -
+                                      std::get<0>(y.__current));
+  }
+  static constexpr bool sized_end =
+      sized_sentinel_for<ranges::sentinel_t<Outer>,
+                         ranges::iterator_t<Outer>> &&
+      (SizedFactor<Qualified<Const, V>> && ...);
+  friend constexpr difference_type operator-(const ProductIterator &i,
+                                             default_sentinel_t)
+    requires sized_end
+  {
+    return i.template distance<1>(nullptr,
+                                  std::get<0>(i.__current) -
+                                      ranges::end(std::get<0>(*i.__bases)));
+  }
+  friend constexpr difference_type operator-(default_sentinel_t s,
+                                             const ProductIterator &i)
+    requires sized_end
+  {
+    return -(i - s);
+  }
+  friend constexpr auto iter_move(const ProductIterator &i) noexcept(
+      moves_nothrow<Outer> && (moves_nothrow<Qualified<Const, V>> && ...)) {
+    return tuple_move(i.__current, Indices{});
+  }
+  friend constexpr void
+  iter_swap(const ProductIterator &x, const ProductIterator &y) noexcept(
+      swaps_nothrow<Outer> && (swaps_nothrow<Qualified<Const, V>> && ...))
+    requires(indirectly_swappable<ranges::iterator_t<Outer>> &&
+             (indirectly_swappable<ranges::iterator_t<Qualified<Const, V>>> &&
+              ...))
+  {
+    tuple_swap(x.__current, y.__current, Indices{});
+  }
+};
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class First, class... V>
+  requires(input_range<First> && view<First> && (forward_range<V> && ...) &&
+           (view<V> && ...))
+class cartesian_product_view
+    : public view_interface<cartesian_product_view<First, V...>> {
+  tuple<First, V...> bases;
+  using Indices = index_sequence_for<First, V...>;
+  static constexpr bool simple =
+      __cf_ranges::SimpleView<First> && (__cf_ranges::SimpleView<V> && ...);
+
+public:
+  constexpr cartesian_product_view() = default;
+  constexpr explicit cartesian_product_view(First first, V... rest)
+      : bases(std::move(first), std::move(rest)...) {}
+  constexpr auto begin()
+    requires(!simple)
+  {
+    return __cf_ranges::ProductIterator<false, First, V...>(
+        bases, __cf_ranges::tuple_begin(bases, Indices{}));
+  }
+  constexpr auto begin() const
+    requires(range<const First> && (range<const V> && ...))
+  {
+    return __cf_ranges::ProductIterator<true, First, V...>(
+        bases, __cf_ranges::tuple_begin(bases, Indices{}));
+  }
+  constexpr auto end()
+    requires(!simple && __cf_ranges::CommonFactor<First>)
+  {
+    return __cf_ranges::ProductIterator<false, First, V...>(
+        bases, __cf_ranges::product_end(bases, index_sequence_for<V...>{}));
+  }
+  constexpr auto end() const
+    requires __cf_ranges::CommonFactor<const First>
+  {
+    return __cf_ranges::ProductIterator<true, First, V...>(
+        bases, __cf_ranges::product_end(bases, index_sequence_for<V...>{}));
+  }
+  constexpr default_sentinel_t end() const noexcept { return default_sentinel; }
+  constexpr size_t size()
+    requires(sized_range<First> && (sized_range<V> && ...))
+  {
+    return __cf_ranges::product_size(bases, Indices{});
+  }
+  constexpr size_t size() const
+    requires(sized_range<const First> && (sized_range<const V> && ...))
+  {
+    return __cf_ranges::product_size(bases, Indices{});
+  }
+};
+template <class First, class... R>
+cartesian_product_view(First &&, R &&...)
+    -> cartesian_product_view<views::all_t<First>, views::all_t<R>...>;
+} // namespace std::ranges
+
+namespace std::__cf_ranges {
+struct CartesianProduct {
+  constexpr auto operator()() const { return ranges::views::single(tuple<>{}); }
+  template <class First, class... R>
+    requires(ranges::viewable_range<First> && ranges::input_range<First> &&
+             (ranges::viewable_range<R> && ...) &&
+             (ranges::forward_range<R> && ...))
+  constexpr auto operator()(First &&first, R &&...rest) const {
+    return ranges::cartesian_product_view<ranges::views::all_t<First>,
+                                          ranges::views::all_t<R>...>(
+        ranges::views::all(std::forward<First>(first)),
+        ranges::views::all(std::forward<R>(rest))...);
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::CartesianProduct cartesian_product{};
+} // namespace std::ranges::views
+#endif

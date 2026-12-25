@@ -1,0 +1,48 @@
+#pragma once
+#if __cplusplus >= 202302L
+#include <__cf/range_adaptor>
+#include <__cf/range_single>
+#include <array>
+#include <tuple>
+
+namespace std::__cf_ranges {
+// A tuple of iterators models a proxy reference. The legacy iterator
+// category remains input even when the range supports random access.
+template <bool Forward> struct TupleCategory {};
+template <> struct TupleCategory<true> {
+  using iterator_category = input_iterator_tag;
+};
+
+template <class T, size_t... I>
+constexpr auto tuple_begin(T &bases, index_sequence<I...>) {
+  return tuple<decltype(ranges::begin(std::get<I>(bases)))...>(
+      ranges::begin(std::get<I>(bases))...);
+}
+template <class T, size_t... I>
+constexpr auto tuple_end(T &bases, index_sequence<I...>) {
+  return tuple<decltype(ranges::end(std::get<I>(bases)))...>(
+      ranges::end(std::get<I>(bases))...);
+}
+template <class T, size_t... I>
+constexpr auto tuple_read(const T &current, index_sequence<I...>) {
+  return tuple<decltype(*std::get<I>(current))...>(*std::get<I>(current)...);
+}
+template <class T, size_t... I>
+constexpr auto tuple_move(const T &current, index_sequence<I...>) {
+  return tuple<decltype(ranges::iter_move(std::get<I>(current)))...>(
+      ranges::iter_move(std::get<I>(current))...);
+}
+template <class T, size_t... I>
+constexpr void tuple_swap(const T &a, const T &b, index_sequence<I...>) {
+  (ranges::iter_swap(std::get<I>(a), std::get<I>(b)), ...);
+}
+template <class R>
+inline constexpr bool moves_nothrow =
+    noexcept(ranges::iter_move(declval<const ranges::iterator_t<R> &>())) &&
+    is_nothrow_move_constructible_v<ranges::range_rvalue_reference_t<R>>;
+template <class R>
+inline constexpr bool swaps_nothrow =
+    noexcept(ranges::iter_swap(declval<const ranges::iterator_t<R> &>(),
+                               declval<const ranges::iterator_t<R> &>()));
+} // namespace std::__cf_ranges
+#endif

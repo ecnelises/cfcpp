@@ -1,6 +1,8 @@
 #pragma once
 #if __cplusplus >= 202302L
 #define __cpp_lib_ranges_to_container 202202L
+#define __cpp_lib_ranges_cartesian_product 202207L
+#define __cpp_lib_ranges_zip 202110L
 #define __cpp_lib_ranges_repeat 202207L
 #define __cpp_lib_ranges_as_rvalue 202207L
 #if __cplusplus >= 202603L

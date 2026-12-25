@@ -18,9 +18,23 @@ concept Transformable = ranges::view<V> && is_object_v<F> &&
                         copy_constructible<F> &&
 #endif
                         CanTransform<V, F>;
-template <class V, class F, bool Forward = ranges::forward_range<V>>
+// Tuple adaptors use the same traversal and sentinel operations. Their
+// projections dereference several base iterators in one invocation.
+template <class V, class F, bool Multi> struct TransformAccess {
+  using I = ranges::iterator_t<V>;
+  using reference = invoke_result_t<F &, ranges::range_reference_t<V>>;
+  static constexpr decltype(auto)
+  read(F &f, const I &it) noexcept(noexcept(std::invoke(f, *it))) {
+    return std::invoke(f, *it);
+  }
+  static constexpr decltype(auto) at(F &f, const I &it,
+                                     ranges::range_difference_t<V> n) {
+    return std::invoke(f, it[n]);
+  }
+};
+template <class V, class F, bool Multi, bool Forward = ranges::forward_range<V>>
 struct TransformCategory {};
-template <class V, class F> struct TransformCategory<V, F, true> {
+template <class V, class F> struct TransformCategory<V, F, false, true> {
   using Underlying =
       typename iterator_traits<ranges::iterator_t<V>>::iterator_category;
   using Result = invoke_result_t<F &, ranges::range_reference_t<V>>;
@@ -41,15 +55,15 @@ using ViewTag = conditional_t<
                   conditional_t<ranges::forward_range<V>, forward_iterator_tag,
                                 input_iterator_tag>>>;
 
-template <class V, class F, bool Const>
+template <class V, class F, bool Const, bool Multi = false>
 struct TransformIterator
-    : TransformCategory<Qualified<Const, V>, Qualified<Const, F>> {
+    : TransformCategory<Qualified<Const, V>, Qualified<Const, F>, Multi> {
   using Base = Qualified<Const, V>;
   using I = ranges::iterator_t<Base>;
   using Box = Qualified<Const, MovableBox<F>>;
   using iterator_concept = ViewTag<Base>;
-  using reference =
-      invoke_result_t<Qualified<Const, F> &, ranges::range_reference_t<Base>>;
+  using Access = TransformAccess<Base, Qualified<Const, F>, Multi>;
+  using reference = typename Access::reference;
   using value_type = remove_cvref_t<reference>;
   using difference_type = ranges::range_difference_t<Base>;
   I __current = I();
@@ -62,7 +76,7 @@ struct TransformIterator
       : __current(std::move(it)), __fun(fun) {}
   template <bool C>
     requires(Const && !C && convertible_to<ranges::iterator_t<V>, I>)
-  constexpr TransformIterator(TransformIterator<V, F, C> x)
+  constexpr TransformIterator(TransformIterator<V, F, C, Multi> x)
       : __current(std::move(x.__current)), __fun(x.__fun) {}
 #if __cplusplus >= 202302L
   constexpr const I &base() const & noexcept { return __current; }
@@ -75,8 +89,8 @@ struct TransformIterator
 #endif
   constexpr I base() && { return std::move(__current); }
   constexpr decltype(auto) operator*() const
-      noexcept(noexcept(std::invoke(**__fun, *__current))) {
-    return std::invoke(**__fun, *__current);
+      noexcept(noexcept(Access::read(**__fun, __current))) {
+    return Access::read(**__fun, __current);
   }
   constexpr TransformIterator &operator++() {
     ++__current;
@@ -118,7 +132,7 @@ struct TransformIterator
   constexpr decltype(auto) operator[](difference_type n) const
     requires ranges::random_access_range<Base>
   {
-    return std::invoke(**__fun, __current[n]);
+    return Access::at(**__fun, __current, n);
   }
   friend constexpr bool operator==(const TransformIterator &x,
                                    const TransformIterator &y)
@@ -204,22 +218,22 @@ public:
   constexpr TransformSentinel(TransformSentinel<U> other)
       : last(other.base()) {}
   constexpr S base() const { return last; }
-  template <class V, class F, bool C>
+  template <class V, class F, bool C, bool Multi>
     requires sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
-  friend constexpr bool operator==(const TransformIterator<V, F, C> &it,
+  friend constexpr bool operator==(const TransformIterator<V, F, C, Multi> &it,
                                    const TransformSentinel &s) {
     return it.__current == s.last;
   }
-  template <class V, class F, bool C>
+  template <class V, class F, bool C, bool Multi>
     requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
-  friend constexpr auto operator-(const TransformIterator<V, F, C> &it,
+  friend constexpr auto operator-(const TransformIterator<V, F, C, Multi> &it,
                                   const TransformSentinel &s) {
     return it.__current - s.last;
   }
-  template <class V, class F, bool C>
+  template <class V, class F, bool C, bool Multi>
     requires sized_sentinel_for<S, ranges::iterator_t<Qualified<C, V>>>
   friend constexpr auto operator-(const TransformSentinel &s,
-                                  const TransformIterator<V, F, C> &it) {
+                                  const TransformIterator<V, F, C, Multi> &it) {
     return s.last - it.__current;
   }
 };
