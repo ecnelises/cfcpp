@@ -369,11 +369,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   for (auto &a : pattern.aliases) {
     auto t = require_input(a.type.substitute(ctx, def, scopes.back()));
     auto id = record.name + "::" + a.name;
+    if (ctx.names.contains(id) && ctx.names.at(id) != t)
+      diagnostic(a.loc, "conflicting type alias '" + id + "'");
     ctx.names[id] = t;
     ctx.type_access[id] = {&record, a.access};
     record.declared_types.try_emplace(id, ++record.declaration_count);
-    ctx.declarations.bind(ctx.declarations.types, id, a.loc);
-    if (ctx.opt.dialect.year >= 26)
+    if (ctx.opt.dialect.year >= 26 && (id != t->name || t->k == K::Info))
       reflections(ctx).locations.try_emplace(id, a.loc);
   }
   for (auto &field : pattern.fields) {
