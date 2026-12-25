@@ -1,4 +1,5 @@
 #include "ir/vm.hpp"
+#include <algorithm>
 
 namespace cf::ir {
 int64_t VM::file_time() const {

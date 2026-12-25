@@ -2,6 +2,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <time.h>
 #ifdef __APPLE__
 #include <sys/random.h>
 #else

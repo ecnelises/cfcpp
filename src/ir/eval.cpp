@@ -97,17 +97,24 @@ std::optional<uint64_t> evaluate(Op op, Type from, Type to, uint64_t a,
   int width = size(from) * 8;
   bool less = s ? x < y : a < b;
   uint64_t v = 0;
-  // Use widened arithmetic for constant evaluation, and unsigned bit patterns
-  // for machine arithmetic. The compiler itself must never overflow signed C++.
-  if (strict && s && (op == Add || op == Sub || op == Mul || op == Neg)) {
-    __int128_t lo = -(__int128_t(1) << (width - 1));
-    __int128_t z = op == Add   ? __int128_t(x) + y
-                   : op == Sub ? __int128_t(x) - y
-                   : op == Mul ? __int128_t(x) * y
-                               : -__int128_t(x);
-    if (z < lo || z >= -lo)
+  // Check the bounds before the operation. The arithmetic below uses
+  // unsigned bit patterns even when the guest type is signed.
+  if (strict && s) {
+    uint64_t limit = uint64_t(1) << (width - 1);
+    int64_t lo = int64_t(0 - limit), hi = int64_t(limit - 1);
+    if (op == Neg && x == lo)
       return {};
-    return uint64_t(z);
+    if (op == Add && ((y > 0 && x > hi - y) || (y < 0 && x < lo - y)))
+      return {};
+    if (op == Sub && ((y > 0 && x < lo + y) || (y < 0 && x > hi + y)))
+      return {};
+    if (op == Mul) {
+      // The magnitude of the most negative value fits only in unsigned.
+      uint64_t left = x < 0 ? 0 - a : a, right = y < 0 ? 0 - b : b;
+      uint64_t bound = (x < 0) == (y < 0) ? limit - 1 : limit;
+      if (left && right > bound / left)
+        return {};
+    }
   }
   switch (op) {
   case Clz:

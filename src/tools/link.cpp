@@ -6,7 +6,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 namespace cf {
 namespace {

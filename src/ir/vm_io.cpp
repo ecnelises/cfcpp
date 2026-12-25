@@ -302,7 +302,7 @@ VM::Value VM::print(const string &name, const vector<Value> &args,
         for (char &ch : body)
           ch = char(std::toupper(uint8_t(ch)));
       if (precision > int(body.size()))
-        body.insert(0, precision - body.size(), '0');
+        body.insert(size_t{0}, precision - body.size(), '0');
       if (c == 'o' && flags.contains('#') && !body.starts_with('0'))
         body = "0" + body;
     } else if (string_view("fFeEgGaA").contains(c)) {

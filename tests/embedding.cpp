@@ -1,5 +1,6 @@
 // Standalone consumer. No CLI objects, host provider or target library.
 #include "engine/engine.hpp"
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -22,6 +23,41 @@ struct FixtureServices final : GuestServices {
     return true;
   }
 };
+
+void fixed_calendar() {
+  auto &clock = GuestServices::fixed();
+  GuestServices::Calendar date;
+  for (int days = -146097; days <= 146097; ++days) {
+    int64_t t = int64_t(days) * 86400 - 1;
+    expect(clock.local_time(t, date), "failed to read UTC");
+    auto &v = date.fields;
+    expect(v.tm_sec == 59 && v.tm_min == 59 && v.tm_hour == 23 &&
+               v.tm_wday == ((days + 3) % 7 + 7) % 7 &&
+               clock.make_time(date) == t,
+           "incorrect UTC day boundary");
+  }
+  using Limit = std::numeric_limits<int>;
+  for (int y : {Limit::min(), Limit::max()}) {
+    auto &v = date.fields;
+    v = {};
+    v.tm_year = y;
+    v.tm_mday = 1;
+    auto start = clock.make_time(date);
+    expect(start && v.tm_year == y && v.tm_yday == 0,
+           "calendar limit did not round trip");
+    expect(!clock.local_time(*start + (y < 0 ? -1 : 366 * 86400), date),
+           "accepted an unrepresentable calendar year");
+  }
+  date.fields = {};
+  date.fields.tm_year = 101;
+  date.fields.tm_mday = 1;
+  date.fields.tm_mon = -10;
+  date.fields.tm_sec = -1;
+  expect(clock.make_time(date) == 951868799 && date.fields.tm_year == 100 &&
+             date.fields.tm_mon == 1 && date.fields.tm_mday == 29 &&
+             date.fields.tm_yday == 59,
+         "leap year normalization failed");
+}
 
 void guest_services(const Engine &engine) {
   MemoryProject project({{"services.cpp", R"(
@@ -135,6 +171,7 @@ int main(){ putchar(getchar()); return value + ++count; }
 int main() {
   using namespace cf;
   Engine engine;
+  fixed_calendar();
   guest_services(engine);
   observe_source(engine);
   cancel_stages(engine);

@@ -7,6 +7,10 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include <crt_externs.h>
+#else
+// POSIX exposes environ to an application that declares it. Some libc
+// headers only provide this declaration in their extension modes.
+extern "C" char **environ;
 #endif
 
 namespace cf {
