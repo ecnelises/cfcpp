@@ -3045,3 +3045,10 @@ clause = "class.mi"
 claim = "Virtual base classes and diamond multiple inheritance round-trip through semantic module interfaces with a single shared virtual subobject."
 support = "partial"
 positive = ["modules/semantic-virtual-base"]
+
+[pack-index-qualified]
+clause = "temp.variadic"
+years = [26]
+claim = "C++26 pack indexing and splices are accepted in qualified member lookups, pointers to members, local declarations, explicit destructor calls, and statement starts."
+support = "partial"
+positive = ["templates/pack-index-qualified"]

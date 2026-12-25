@@ -167,6 +167,8 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
   if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
   auto id = qualified ? *qualified : identifier();
+  if (!qualified && is("...") && is("[", 1) && pack(id.text))
+    id.text = pack_index(id.text, id.loc);
   auto object = p->type->elem->plain;
   auto name = unqualified(object->name);
   auto t = lookup_type(id.text);

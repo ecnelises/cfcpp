@@ -723,6 +723,14 @@ void Parser::check_definition_names(const Template &def,
     return body_end;
   };
 
+  auto skip_pack_index = [&](size_t j) -> size_t {
+    if (j + 1 < body_end && def.body[j].is("...") && def.body[j + 1].is("[")) {
+      auto rb = match_delim(j + 1, "[", "]");
+      return rb < body_end ? rb + 1 : body_end;
+    }
+    return j;
+  };
+
   vector<FileSet> local_scopes(1);
   vector<bool> opaque_scopes(1, false);
   auto is_local = [&](string_view name) {
@@ -842,7 +850,7 @@ void Parser::check_definition_names(const Template &def,
       if (!is_stmt_boundary(i))
         return false;
       if (tok.is("auto") || tok.is("typename") || tok.is("decltype") ||
-          is_qualifier(tok.text) || is_builtin_type(tok.text))
+          tok.is("[:") || is_qualifier(tok.text) || is_builtin_type(tok.text))
         return true;
       if (tok.is("::") && i + 1 < body_end && def.body[i + 1].id())
         return true;
@@ -864,13 +872,36 @@ void Parser::check_definition_names(const Template &def,
         k = match_delim(k + 1, "(", ")");
         if (k < body_end)
           ++k;
+        k = skip_nested_type_tail(k);
+        saw_type = true;
+      } else if (k < body_end && def.body[k].is("[:")) {
+        auto end = match_delim(k, "[:", ":]");
+        k = end < body_end ? end + 1 : body_end;
+        if (k < body_end && def.body[k].is("<")) {
+          size_t after = skip_angles(k);
+          if (after != k)
+            k = after;
+        }
+        k = skip_nested_type_tail(k);
         saw_type = true;
       } else if (k < body_end && def.body[k].is("typename")) {
         ++k;
         if (k < body_end && def.body[k].is("::"))
           ++k;
-        if (k < body_end && def.body[k].id() && !keyword(def.body[k].text)) {
+        if (k < body_end && def.body[k].is("[:")) {
+          auto end = match_delim(k, "[:", ":]");
+          k = end < body_end ? end + 1 : body_end;
+          if (k < body_end && def.body[k].is("<")) {
+            size_t after = skip_angles(k);
+            if (after != k)
+              k = after;
+          }
+          k = skip_nested_type_tail(k);
+          saw_type = true;
+        } else if (k < body_end && def.body[k].id() &&
+                   !keyword(def.body[k].text)) {
           ++k;
+          k = skip_pack_index(k);
           if (k < body_end && def.body[k].is("<")) {
             size_t after = skip_angles(k);
             if (after != k)
@@ -962,10 +993,10 @@ void Parser::check_definition_names(const Template &def,
         while (k < body_end &&
                (is_qualifier(def.body[k].text) ||
                 is_builtin_type(def.body[k].text) || def.body[k].is("auto") ||
-                (def.body[k].id() && !keyword(def.body[k].text) &&
+                (!saw_type && def.body[k].id() && !keyword(def.body[k].text) &&
                  (is_tparam(def.body[k].text) ||
-                  (!saw_type && (lookup_type(def.body[k].text, false) ||
-                                 is_type_template(def.body[k].text))))))) {
+                  lookup_type(def.body[k].text, false) ||
+                  is_type_template(def.body[k].text))))) {
           saw_auto |= def.body[k].is("auto");
           saw_type |= is_builtin_type(def.body[k].text) ||
                       (def.body[k].id() && !keyword(def.body[k].text) &&
@@ -974,6 +1005,8 @@ void Parser::check_definition_names(const Template &def,
                         is_type_template(def.body[k].text)));
           ++k;
         }
+        if (saw_type)
+          k = skip_pack_index(k);
         if (saw_type && k < body_end && def.body[k].is("<")) {
           size_t after = skip_angles(k);
           if (after != k)
@@ -983,10 +1016,55 @@ void Parser::check_definition_names(const Template &def,
           k = skip_nested_type_tail(k);
       }
       if (saw_auto || saw_type) {
-        while (k < body_end &&
-               (def.body[k].is("*") || def.body[k].is("&") ||
-                def.body[k].is("&&") || is_qualifier(def.body[k].text)))
-          ++k;
+        auto skip_member_ptr_prefix = [&](size_t j) -> size_t {
+          size_t p = j;
+          if (p < body_end && def.body[p].is("::"))
+            ++p;
+          if (p < body_end && def.body[p].is("[:")) {
+            auto end = match_delim(p, "[:", ":]");
+            p = end < body_end ? end + 1 : body_end;
+            if (p + 1 < body_end && def.body[p].is("::") &&
+                def.body[p + 1].is("*"))
+              return p + 2;
+            if (p < body_end && def.body[p].is("::"))
+              ++p;
+            else
+              return j;
+          }
+          while (p < body_end && def.body[p].id() &&
+                 !keyword(def.body[p].text)) {
+            ++p;
+            p = skip_pack_index(p);
+            if (p < body_end && def.body[p].is("<")) {
+              size_t after = skip_angles(p);
+              if (after != p)
+                p = after;
+            }
+            if (p + 1 < body_end && def.body[p].is("::") &&
+                def.body[p + 1].is("*"))
+              return p + 2;
+            if (p < body_end && def.body[p].is("::")) {
+              ++p;
+              if (p < body_end && def.body[p].is("template"))
+                ++p;
+            } else
+              break;
+          }
+          return j;
+        };
+        while (k < body_end) {
+          if (def.body[k].is("*") || def.body[k].is("&") ||
+              def.body[k].is("&&") || is_qualifier(def.body[k].text)) {
+            ++k;
+            continue;
+          }
+          size_t mp = skip_member_ptr_prefix(k);
+          if (mp > k) {
+            k = mp;
+            continue;
+          }
+          break;
+        }
         if (saw_auto && k < body_end && def.body[k].is("[")) {
           auto rb = match_delim(k, "[", "]");
           for (size_t b = k + 1; b < rb; ++b)
@@ -1016,10 +1094,19 @@ void Parser::check_definition_names(const Template &def,
           // Record every declarator in comma-separated declarations such as
           // `bool dot = false, any = false, sticky = false;`.
           while (k < body_end) {
-            while (k < body_end &&
-                   (def.body[k].is("*") || def.body[k].is("&") ||
-                    def.body[k].is("&&") || is_qualifier(def.body[k].text)))
-              ++k;
+            while (k < body_end) {
+              if (def.body[k].is("*") || def.body[k].is("&") ||
+                  def.body[k].is("&&") || is_qualifier(def.body[k].text)) {
+                ++k;
+                continue;
+              }
+              size_t mp = skip_member_ptr_prefix(k);
+              if (mp > k) {
+                k = mp;
+                continue;
+              }
+              break;
+            }
             if (k < body_end && def.body[k].id() && !keyword(def.body[k].text))
               local_scopes.back().insert(def.body[k].text);
             else
@@ -1069,7 +1156,7 @@ void Parser::check_definition_names(const Template &def,
     if ((tok.is("::") &&
          !(i > body && (def.body[i - 1].is(">") || def.body[i - 1].is(">>") ||
                         def.body[i - 1].is(")") || def.body[i - 1].is("]") ||
-                        def.body[i - 1].id()))) ||
+                        def.body[i - 1].is(":]") || def.body[i - 1].id()))) ||
         (tok.id() && !keyword(tok.text) && !is_tparam(tok.text) &&
          !is_local(tok.text) && i + 1 < body_end && def.body[i + 1].is("::"))) {
       string ns_path;

@@ -457,6 +457,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
       complete_class(r.type, where);
     else if (r.kind != Entity::Namespace)
       diagnostic(where, "invalid splice qualifier", "E.splice.qualifier");
+    if (is("::") && is("*", 1))
+      return r.name;
     name = r.name + "::";
     need("::");
     take("template");
@@ -755,7 +757,7 @@ bool Parser::type_start() const {
     return true;
   if (is("const") || is("volatile") || is("signed") || is("unsigned") ||
       is("decltype") || is("typename") || is("class") || is("struct") ||
-      is("enum") || is("union"))
+      is("enum") || is("union") || is("[:"))
     return true;
   size_t i = 0;
   string name;
@@ -859,8 +861,36 @@ bool Parser::decl_start() const {
   // is a functional conversion, even at the start of a statement.
   size_t i = is("::") ? 1 : 0;
   bool template_scope = false;
+  if (is("[:", i)) {
+    int depth = 1;
+    ++i;
+    while (pos + i < tokens.size() && depth > 0) {
+      if (is("[:", i))
+        ++depth;
+      else if (is(":]", i))
+        --depth;
+      ++i;
+    }
+    if (is("::", i)) {
+      template_scope = true;
+      ++i;
+      if (is("template", i))
+        ++i;
+    }
+  }
   while (peek(i).id()) {
     ++i;
+    if (is("...", i) && is("[", i + 1)) {
+      int depth = 1;
+      i += 2;
+      while (pos + i < tokens.size() && depth > 0) {
+        if (is("[", i))
+          ++depth;
+        else if (is("]", i))
+          --depth;
+        ++i;
+      }
+    }
     if (is("<", i)) {
       int nesting = 1, group = 0;
       while (++i + pos < tokens.size()) {
@@ -884,7 +914,8 @@ bool Parser::decl_start() const {
     }
     if (!is("::", i))
       break;
-    template_scope |= i && (is(">", i - 1) || is(">>", i - 1));
+    template_scope |= i && (is(">", i - 1) || is(">>", i - 1) ||
+                            is("]", i - 1) || is(":]", i - 1));
     ++i;
     if (is("template", i))
       ++i;

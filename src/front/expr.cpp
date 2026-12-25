@@ -232,6 +232,9 @@ Expr Parser::prefix() {
     return reflect_expression(t.loc);
   if (is("&") && is("[:", 1)) {
     pop();
+    if (followed_by_scope())
+      if (auto e = member_address(t.loc))
+        return e;
     return splice_expression(nullptr, false, true);
   }
   if (take("co_await") || take("co_yield")) {
@@ -251,7 +254,8 @@ Expr Parser::prefix() {
     bool qualified =
         t.is("&") &&
         (is("::") || (is("decltype") && followed_by_scope()) ||
-         (peek().id() && !keyword(peek().text) && (is("::", 1) || is("<", 1))));
+         (peek().id() && !keyword(peek().text) &&
+          (is("::", 1) || is("<", 1) || (is("...", 1) && is("[", 2)))));
     if (qualified)
       if (auto e = member_address(t.loc))
         return e;
@@ -630,8 +634,9 @@ Expr Parser::primary() {
     need(")");
     return ctx.make(N::Trap, t.loc, ty[K::Void]);
   }
-  if (type_start() && (is("::", 1) || is("::") || is("<", 1) ||
-                       (is("decltype") && followed_by_scope()))) {
+  if (type_start() &&
+      (is("::", 1) || is("::") || is("<", 1) || (is("...", 1) && is("[", 2)) ||
+       (is("decltype") && followed_by_scope()))) {
     auto start = pos;
     auto name = qualified_id(true);
     if (lookup(name) || !candidates(name).empty())
