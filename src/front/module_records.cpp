@@ -531,7 +531,13 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     if (m->dtor && !m->defaulted && !m->is_deleted)
       unsupported(m->loc, "a user-provided destructor");
     Method entry;
-    entry.name = unqualified(m->name);
+    auto unqual = unqualified(m->name);
+    if (unqual.starts_with("operator ")) {
+      entry.is_conversion = true;
+      entry.name = "operator";
+    } else {
+      entry.name = unqual;
+    }
     entry.location = m->loc;
     entry.access = m->access;
     entry.result = Type::capture(ctx, scope, m->result, m->loc);
@@ -832,11 +838,12 @@ void ModuleDeclarations::define_records(Context &ctx,
       invalid(r.loc, "class alignment weaker than a field");
     for (auto &m : entry.methods) {
       Function f;
-      f.name = r.name + "::" + m.name;
       f.loc = m.location;
       f.owner = &r;
       f.access = m.access;
       f.result = m.result.intern(ctx, scope, m.location);
+      f.name = m.is_conversion ? (r.name + "::operator " + f.result->name)
+                               : (r.name + "::" + m.name);
       f.ctor = m.is_ctor;
       f.dtor = m.is_dtor;
       f.is_static = m.is_static;
@@ -1176,8 +1183,12 @@ void ModuleDeclarations::restore_record_initializers(
     auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
     for (auto &msig : entry.methods) {
       for (auto *m : r.methods) {
-        if (unqualified(m->name) != msig.name ||
-            m->params.size() != msig.parameters.size())
+        bool name_ok =
+            msig.is_conversion
+                ? (unqualified(m->name).starts_with("operator ") &&
+                   m->result == msig.result.intern(ctx, scope, msig.location))
+                : (unqualified(m->name) == msig.name);
+        if (!name_ok || m->params.size() != msig.parameters.size())
           continue;
         bool match = true;
         for (size_t i = 0; i < m->params.size(); ++i)

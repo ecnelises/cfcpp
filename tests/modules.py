@@ -898,6 +898,59 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_conv_member_ptr(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_conv_member_ptr.cppm",
+                         "semantic-conv-member-ptr.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_conv_member_ptr.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_conv_member_ptr.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_conv_member_ptr.cfmi").read_text())
+            (self.path / "semantic_conv_member_ptr.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_conv_member_ptr.cfmi",
+                        "semantic-conv-member-ptr.cpp")
+            self.write("bad_conv.cpp",
+                       "import semantic_conv_member_ptr;\n"
+                       "bool f(ExplicitOnly e){ bool b = e; return b; }")
+            self.diagnostic("E.type.conversion", *flags, "-fsyntax-only",
+                            "--module-file=semantic_conv_member_ptr.cfmi",
+                            "bad_conv.cpp")
+            self.fixture("semantic_conv_member_ptr.cppm")
+            self.invoke("", "-c", "semantic_conv_member_ptr.cppm", "-o",
+                        "scmp.o", "--module-semantic-only",
+                        "--module-output=scmp.cfmi")
+            (self.path / "semantic_conv_member_ptr.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scmp.cfmi",
+                        "semantic-conv-member-ptr.cpp", "scmp.o", "-o",
+                        "scmp-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scmp-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_conv_member_ptr;")
+            def missing_owner(d):
+                a = next(x for x in d["aliases"] if x["name"] == "FieldPtr")
+                del a["target"]["layers"][0]["owner"]
+            def unknown_owner(d):
+                a = next(x for x in d["aliases"] if x["name"] == "FieldPtr")
+                a["target"]["layers"][0]["owner"] = "Missing"
+            def conv_with_params(d):
+                r = next(x for x in d["records"] if x["name"] == "Counter")
+                m = next(x for x in r["methods"] if x.get("conversion"))
+                m["parameters"] = [
+                    {"name": "x", "location": m["location"],
+                     "type": m["result"]}]
+            for corrupt in (missing_owner, unknown_owner, conv_with_params):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_deleted(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_deleted.cppm", "semantic-deleted.cpp"):

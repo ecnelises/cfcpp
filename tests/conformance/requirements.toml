@@ -3027,3 +3027,9 @@ clause = "dcl.fct.def.delete"
 claim = "Deleted free functions, deleted special members, and C++26 deletion messages round-trip and remain enforced across semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-deleted"]
+
+[semantic-conv-member-ptr]
+clause = "class.conv.fct"
+claim = "Conversion operators (including explicit) and data/function member pointers (including nullptr constants) round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-conv-member-ptr"]

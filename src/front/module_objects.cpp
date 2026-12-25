@@ -49,6 +49,8 @@ bool ModuleDeclarations::Object::valid_value(Ty type, string_view bytes,
       return scalar_bits(bytes) <= 1;
     return true;
   }
+  if (type->member())
+    return std::ranges::all_of(bytes, [](char ch) { return ch == 0; });
   if (!type->scalar() || bytes.size() > 8)
     return false;
   if (type->k == K::Bool)

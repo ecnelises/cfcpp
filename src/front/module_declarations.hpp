@@ -17,6 +17,7 @@ struct ModuleDeclarations {
       K kind;
       bool constant, vol;
       int count = 0;
+      string member_owner;
     };
     struct Argument {
       std::shared_ptr<const Type> type;
@@ -148,6 +149,7 @@ struct ModuleDeclarations {
     bool is_pure = false;
     bool is_deleted = false;
     string deletion_message;
+    bool is_conversion = false;
     bool variadic = false;
     bool no_throw = false;
     bool explicit_noexcept = false;

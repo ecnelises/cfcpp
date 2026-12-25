@@ -18,13 +18,22 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
   if (depth >= 96)
     unsupported(loc, "a deeply nested type");
   ModuleDeclarations::Type result;
-  while (type->ptr() || type->ref() || type->array()) {
+  while (type->ptr() || type->ref() || type->array() || type->member()) {
     if (result.layers.size() >= ModuleDeclarations::max_layers)
       unsupported(loc, "a deeply nested type");
     // Array cv is wholly determined by the element type.
     if (type->array())
       result.layers.push_back({K::Array, false, false, type->count});
-    else
+    else if (type->member()) {
+      if (!type->record || type->record->type->unit_local)
+        unsupported(loc, "a pointer to member of a local class");
+      auto owner_rel = string(ModuleVisibility::relative(type->record->name));
+      auto it = ctx.names.find(scope.prefix + "::" + owner_rel);
+      if (it == ctx.names.end() || it->second != type->record->type->plain)
+        unsupported(loc, "a pointer to member of an unbound class");
+      result.layers.push_back({K::Member, type->is_const, type->is_volatile, 0,
+                               std::move(owner_rel)});
+    } else
       result.layers.push_back({type->k, type->is_const, type->is_volatile});
     type = type->elem;
   }
@@ -736,9 +745,22 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
   }
   auto type = is_function ? target : types.qualify(target, constant, vol);
   for (auto &layer : layers) {
-    if (type->ref() || (layer.kind != K::Ptr && (layer.constant || layer.vol)))
+    if (type->ref() || (layer.kind != K::Ptr && layer.kind != K::Member &&
+                        (layer.constant || layer.vol)))
       fail(loc, "invalid reference layer in module interface",
            "E.module.image");
+    if (layer.kind == K::Member) {
+      if (type->k == K::Void || type->ref() || layer.member_owner.empty())
+        fail(loc, "invalid member pointer type in module interface",
+             "E.module.image");
+      auto found = ctx.names.find(scope.prefix + "::" + layer.member_owner);
+      if (found == ctx.names.end() || !found->second->object())
+        fail(loc, "unknown member pointer owner in module interface",
+             "E.module.image");
+      type = types.qualify(types.member(found->second->record, type),
+                           layer.constant, layer.vol);
+      continue;
+    }
     if (layer.kind == K::Array) {
       if (type->k == K::Fn)
         fail(loc, "array of functions in module interface", "E.module.image");

@@ -14,6 +14,8 @@ Json site(Loc loc) {
 string_view kind_name(K kind) {
   if (kind == K::Array)
     return "array";
+  if (kind == K::Member)
+    return "member-pointer";
   return kind == K::Ptr   ? "pointer"
          : kind == K::Ref ? "lvalue-reference"
                           : "rvalue-reference";
@@ -27,6 +29,8 @@ Json describe(const Description &type) {
         {"kind", kind}, {"const", layer.constant}, {"volatile", layer.vol}});
     if (layer.kind == K::Array)
       layers.back()["count"] = layer.count;
+    if (layer.kind == K::Member)
+      layers.back()["owner"] = layer.member_owner;
   }
   Json result{{"base", type.base},
               {"record", type.record},
@@ -361,7 +365,15 @@ Description type(const Json &row, unsigned depth = 0) {
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
-    auto array = layer.at("kind").str() == "array";
+    auto &lkind = layer.at("kind").str();
+    if (lkind == "member-pointer") {
+      auto &owner = layer.at("owner").str();
+      require(!owner.empty() && layer.get("count").null());
+      result.layers.push_back({K::Member, layer.at("const").boolean(),
+                               layer.at("volatile").boolean(), 0, owner});
+      continue;
+    }
+    auto array = lkind == "array";
     auto count = array ? layer.at("count").integer() : 0;
     require(count >= 0 && (array || layer.get("count").null()));
     result.layers.push_back({array ? K::Array : layer_kind(layer),
@@ -689,6 +701,8 @@ Json ModuleDeclarations::json() const {
         mrow["deleted"] = true;
       if (!m.deletion_message.empty())
         mrow["deletion_message"] = m.deletion_message;
+      if (m.is_conversion)
+        mrow["conversion"] = true;
       if (m.ref_qualifier != K::Void)
         mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
       if (!inits.empty())
@@ -1132,6 +1146,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           m.is_override = mrow.at("override").boolean();
         if (!mrow.get("final").null())
           m.is_final = mrow.at("final").boolean();
+        if (!mrow.get("conversion").null())
+          m.is_conversion = mrow.at("conversion").boolean();
         if (!mrow.get("pure").null())
           m.is_pure = mrow.at("pure").boolean();
         if (!mrow.get("deleted").null())
@@ -1153,8 +1169,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(!m.no_throw || m.explicit_noexcept || m.is_defaulted);
         require(!m.is_dtor || m.is_defaulted || m.is_deleted);
         if (m.is_dtor) {
-          require(m.name.starts_with("~"));
+          require(!m.is_conversion && m.name.starts_with("~"));
           identifier(m.name.substr(1), dialect);
+        } else if (m.is_conversion) {
+          require(m.name == "operator" && !m.is_ctor && !m.is_static &&
+                  !m.variadic && mrow.at("parameters").array().empty());
         } else {
           identifier(m.name, dialect, true);
         }
