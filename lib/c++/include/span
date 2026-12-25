@@ -1,6 +1,9 @@
 #pragma once
 #include <__cf/span_storage>
 #include <__cf/version_span>
+#if __cplusplus >= 202603L
+#include <initializer_list>
+#endif
 
 namespace std {
 template <class T, size_t Extent> class span {
@@ -50,6 +53,12 @@ public:
     requires((Extent == dynamic_extent || Extent == N) &&
              __cf::SpanElement<const U, T>)
   constexpr span(const array<U, N> &arr) noexcept : storage(arr.data(), N) {}
+#if __cplusplus >= 202603L
+  constexpr explicit(Extent != dynamic_extent)
+      span(initializer_list<value_type> il) noexcept
+    requires is_const_v<T>
+      : storage(il.begin(), il.size()) {}
+#endif
   template <class R>
     requires __cf::SpanRange<R, T>
   constexpr explicit(Extent != dynamic_extent) span(R &&r)

@@ -1,6 +1,7 @@
 #pragma once
 #if __cplusplus >= 202603L
 #define __cpp_lib_span 202311L
+#define __cpp_lib_span_initializer_list 202311L
 #else
 #define __cpp_lib_span 202002L
 #endif

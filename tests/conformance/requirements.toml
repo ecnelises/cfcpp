@@ -2958,3 +2958,10 @@ clause = "dcl.fct"
 claim = "Function types, noexcept and variadic function pointers, function-pointer parameters, return types, struct fields, and null function-pointer constants round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-fn-types"]
+
+[span-initializer-list]
+clause = "span.cons"
+claim = "C++26 std::span supports construction from std::initializer_list for const element types with implicit dynamic extent and explicit fixed extent."
+support = "partial"
+years = [26]
+positive = ["library/span-initializer-list"]
