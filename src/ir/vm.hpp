@@ -126,6 +126,7 @@ class VM {
     // P2280 supplies an object identity but does not assert a distinct
     // address for every reference used by a constant evaluation.
     bool unknown_binding = false;
+    bool unknown_bound = false;
     void begin_object(size_t at, size_t size, string_view type);
     bool end_object(size_t at, size_t size, string_view type);
   };

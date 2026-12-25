@@ -249,8 +249,9 @@ Expr Parser::prefix() {
       is("++") || is("--")) {
     pop();
     bool qualified =
-        t.is("&") && (is("::") || (is("decltype") && followed_by_scope()) ||
-                      (peek().id() && (is("::", 1) || is("<", 1))));
+        t.is("&") &&
+        (is("::") || (is("decltype") && followed_by_scope()) ||
+         (peek().id() && !keyword(peek().text) && (is("::", 1) || is("<", 1))));
     if (qualified)
       if (auto e = member_address(t.loc))
         return e;

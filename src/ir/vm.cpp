@@ -745,6 +745,14 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     region->unknown_binding = true;
     return 0;
   }
+  if (strict && name == "__cf_unknown_bound" && args.size() == 1) {
+    auto [region, at] = resolve(args.front(), 0);
+    if (at || region->storage != Automatic || region->writable)
+      error("invalid constant evaluation binding");
+    region->unknown_binding = true;
+    region->unknown_bound = true;
+    return 0;
+  }
   if (strict && name == "__cf_local_binding" && args.size() == 1) {
     auto region = resolve(args.front(), 0).first;
     if (region->storage != Automatic || region->unknown_binding)
@@ -1946,6 +1954,11 @@ void VM::execute_frame() {
     default: {
       if (x.op == Add && x.type == Ptr) {
         v = {a.bits + b.bits, a.origin};
+        if (strict && b.bits != 0) {
+          auto it = memory.find(a.origin.owner);
+          if (it != memory.end() && it->second.unknown_bound)
+            error("pointer arithmetic on array of unknown bound");
+        }
         if (checked && (a.bits || b.bits))
           resolve(v, 0);
         break;

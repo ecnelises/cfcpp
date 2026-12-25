@@ -172,6 +172,14 @@ int Lower::variable(Variable *v) {
         locals[v] = p;
         return p;
       }
+      if (unknown_ref && type->array() && !type->count && type->elem &&
+          !type->elem->incomplete() && type->elem->size() > 0) {
+        int p = allocate(type->elem);
+        b.emit(ir::Freeze, ir::Void, {p});
+        external("__cf_unknown_bound", ir::Void, {p});
+        locals[v] = p;
+        return p;
+      }
     }
   }
   fail(b.loc, "cannot access '" + v->name + "' outside its scope",

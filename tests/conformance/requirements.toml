@@ -2789,3 +2789,11 @@ claim = "Corresponding explicit-object and implicit-object operator!= templates 
 support = "partial"
 positive = ["language/comparison-rewrite-explicit-template", "language/comparison-rewrite-builtin"]
 negative = ["diagnostics/comparison-rewrite-builtin-ambiguous"]
+
+[unknown-reference-bounds-this]
+clause = "expr.const"
+claim = "C++23/26 constant evaluation supports unknown-bound array references for element-0 identity while rejecting non-zero pointer arithmetic, and handles implicit/explicit-object base subobject calls while rejecting unprovable aliasing comparisons with this."
+support = "partial"
+years = [23, 26]
+positive = ["language/unknown-reference-unknown-bound", "language/unknown-reference-partial-this"]
+negative = ["diagnostics/unknown-reference-unknown-bound-offset", "diagnostics/unknown-reference-this-alias"]
