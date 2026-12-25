@@ -422,8 +422,9 @@ For a constant parameter such as `template<long long> class P` supplied
 with a `template<auto>` argument, cfcpp passes the
 [converted value](../tests/conformance/cases/templates/template-param-constant-deduce-class.cpp)
 to placeholder deduction. GCC 14 and Clang 19 differ on this example.
-Matching dependent constant parameter types still needs a more general
-equivalence check.
+The matcher also normalizes multi-token integer synonyms, top-level
+cv-qualifiers, type aliases, and positional dependent parameter types
+across [template template arguments](../tests/conformance/cases/templates/template-param-constant-equiv.cpp).
 
 ## Class template instantiation
 

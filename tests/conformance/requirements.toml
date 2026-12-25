@@ -2797,3 +2797,10 @@ support = "partial"
 years = [23, 26]
 positive = ["language/unknown-reference-unknown-bound", "language/unknown-reference-partial-this"]
 negative = ["diagnostics/unknown-reference-unknown-bound-offset", "diagnostics/unknown-reference-this-alias"]
+
+[template-param-constant-equivalence]
+clause = "temp.arg.template"
+claim = "Template template parameter matching normalizes multi-token integer synonyms, top-level cv-qualifiers, type aliases, and positional dependent constant parameter types while rejecting mismatched pointer or signedness forms."
+support = "partial"
+positive = ["templates/template-param-constant-equiv", "templates/template-param-constant-depend"]
+negative = ["diagnostics/template-param-constant-depend-mismatch", "diagnostics/template-param-constant-type"]

@@ -4,9 +4,230 @@
 
 namespace cf::front {
 namespace {
+Tokens value_type_tokens(Ty type, const Loc &loc) {
+  Tokens out;
+  if (!type)
+    return out;
+  if (type->ptr()) {
+    out = value_type_tokens(type->elem, loc);
+    out.push_back({Kind::Punct, "*", loc});
+    if (type->is_const)
+      out.push_back({Kind::Id, "const", loc});
+    if (type->is_volatile)
+      out.push_back({Kind::Id, "volatile", loc});
+    return out;
+  }
+  if (type->ref()) {
+    out = value_type_tokens(type->elem, loc);
+    out.push_back({Kind::Punct, type->k == K::RRef ? "&&" : "&", loc});
+    return out;
+  }
+  if (type->is_const)
+    out.push_back({Kind::Id, "const", loc});
+  if (type->is_volatile)
+    out.push_back({Kind::Id, "volatile", loc});
+  auto name = string_view(type->plain->name);
+  size_t pos = 0;
+  while (pos < name.size()) {
+    while (pos < name.size() && name[pos] == ' ')
+      ++pos;
+    if (pos >= name.size())
+      break;
+    if (name.substr(pos, 2) == "::") {
+      out.push_back({Kind::Punct, "::", loc});
+      pos += 2;
+      continue;
+    }
+    size_t start = pos;
+    while (pos < name.size() && name[pos] != ' ' && name.substr(pos, 2) != "::")
+      ++pos;
+    out.push_back({Kind::Id, string(name.substr(start, pos - start)), loc});
+  }
+  return out;
+}
+
+string canonical_builtin_int(const Tokens &tokens) {
+  bool is_signed = false, is_unsigned = false, is_short = false, is_int = false,
+       is_char = false;
+  int longs = 0;
+  for (const auto &t : tokens) {
+    if (t.is("signed"))
+      is_signed = true;
+    else if (t.is("unsigned"))
+      is_unsigned = true;
+    else if (t.is("short"))
+      is_short = true;
+    else if (t.is("long"))
+      ++longs;
+    else if (t.is("int"))
+      is_int = true;
+    else if (t.is("char"))
+      is_char = true;
+    else
+      return {};
+  }
+  if (is_char && !is_short && !longs && !is_int) {
+    if (is_signed)
+      return "signed char";
+    if (is_unsigned)
+      return "unsigned char";
+    return "char";
+  }
+  if (is_char)
+    return {};
+  if (is_short && !longs)
+    return is_unsigned ? "unsigned short" : "short";
+  if (longs == 1 && !is_short)
+    return is_unsigned ? "unsigned long" : "long";
+  if (longs == 2 && !is_short)
+    return is_unsigned ? "unsigned long long" : "long long";
+  if (!is_short && !longs && (is_int || is_signed || is_unsigned))
+    return is_unsigned ? "unsigned int" : "int";
+  return {};
+}
+
+// Canonicalize a non-type template parameter type for [temp.arg.template]:
+// returns std::nullopt for placeholder 'auto'.
+std::optional<string> canonical_value_type(const TemplateParam &p,
+                                           const Parser *parser,
+                                           const Template *owner_def,
+                                           const Map<string> &renames) {
+  if (!p.value_type && std::ranges::any_of(p.declared, [](const Token &t) {
+        return t.is("auto");
+      }))
+    return std::nullopt;
+  Tokens toks;
+  if (p.value_type)
+    toks = value_type_tokens(p.value_type, {});
+  else if (parser && owner_def && !p.declared.empty()) {
+    Template scope_def = *owner_def;
+    for (const auto &[name, _] : renames) {
+      if (std::ranges::find(scope_def.params, name, &TemplateParam::name) ==
+          scope_def.params.end()) {
+        TemplateParam dummy;
+        dummy.name = name;
+        dummy.type = true;
+        scope_def.params.push_back(std::move(dummy));
+      }
+    }
+    toks = parser->normalize_template_type(scope_def, p.declared);
+  } else
+    toks = p.declared;
+  if (toks.empty())
+    return std::nullopt;
+  // Strip top-level cv-qualifiers per [temp.param]/6.
+  int angle = 0, paren = 0;
+  bool has_top_ref = false;
+  size_t last_top_star = toks.size();
+  size_t first_top_indirection = toks.size();
+  for (size_t i = 0; i < toks.size(); ++i) {
+    auto &t = toks[i];
+    if (t.is("<"))
+      ++angle;
+    else if (t.is(">") && angle > 0)
+      --angle;
+    else if (t.is(">>") && angle > 0)
+      angle = std::max(0, angle - 2);
+    else if (t.is("("))
+      ++paren;
+    else if (t.is(")") && paren > 0)
+      --paren;
+    else if (!angle && !paren) {
+      if (t.is("&") || t.is("&&")) {
+        has_top_ref = true;
+        if (first_top_indirection == toks.size())
+          first_top_indirection = i;
+      } else if (t.is("*")) {
+        last_top_star = i;
+        if (first_top_indirection == toks.size())
+          first_top_indirection = i;
+      }
+    }
+  }
+  if (!has_top_ref) {
+    if (last_top_star < toks.size()) {
+      Tokens stripped(toks.begin(), toks.begin() + last_top_star + 1);
+      for (size_t i = last_top_star + 1; i < toks.size(); ++i)
+        if (!toks[i].is("const") && !toks[i].is("volatile"))
+          stripped.push_back(toks[i]);
+      toks = std::move(stripped);
+    } else {
+      std::erase_if(toks, [](const Token &t) {
+        return t.is("const") || t.is("volatile");
+      });
+    }
+  }
+  if (toks.empty())
+    return std::nullopt;
+  // Canonicalize leaf cv order before the first top-level '*' or '&'/'&&'.
+  size_t leaf_end = first_top_indirection;
+  for (size_t i = 0; i < toks.size(); ++i)
+    if (toks[i].is("*") || toks[i].is("&") || toks[i].is("&&")) {
+      leaf_end = i;
+      break;
+    }
+  bool leaf_c = false, leaf_v = false;
+  Tokens leaf_core;
+  angle = paren = 0;
+  for (size_t i = 0; i < leaf_end; ++i) {
+    auto &t = toks[i];
+    if (t.is("<"))
+      ++angle;
+    else if (t.is(">") && angle > 0)
+      --angle;
+    else if (t.is(">>") && angle > 0)
+      angle = std::max(0, angle - 2);
+    else if (t.is("("))
+      ++paren;
+    else if (t.is(")") && paren > 0)
+      --paren;
+    if (!angle && !paren && t.is("const"))
+      leaf_c = true;
+    else if (!angle && !paren && t.is("volatile"))
+      leaf_v = true;
+    else
+      leaf_core.push_back(t);
+  }
+  string builtin = canonical_builtin_int(leaf_core);
+  Tokens normalized;
+  if (leaf_c)
+    normalized.push_back({Kind::Id, "const", {}});
+  if (leaf_v)
+    normalized.push_back({Kind::Id, "volatile", {}});
+  if (!builtin.empty()) {
+    size_t pos = 0;
+    while (pos < builtin.size()) {
+      size_t space = builtin.find(' ', pos);
+      normalized.push_back({Kind::Id, builtin.substr(pos, space - pos), {}});
+      if (space == string::npos)
+        break;
+      pos = space + 1;
+    }
+  } else
+    normalized.insert(normalized.end(), leaf_core.begin(), leaf_core.end());
+  normalized.insert(normalized.end(), toks.begin() + leaf_end, toks.end());
+  string out;
+  bool qualified = false;
+  for (const auto &t : normalized) {
+    if (!out.empty())
+      out += ' ';
+    auto it = (!qualified && t.id()) ? renames.find(t.text) : renames.end();
+    out += it != renames.end() ? it->second : t.text;
+    qualified = t.is("::") || t.is(".") || t.is("->") ||
+                (qualified && t.is("template"));
+  }
+  return out;
+}
+
 bool accepts_parameters(const vector<TemplateParam> &expected,
-                        const vector<TemplateParam> &provided) {
+                        const vector<TemplateParam> &provided,
+                        const Parser *parser = nullptr,
+                        const Template *expected_def = nullptr,
+                        const Template *provided_def = nullptr,
+                        Map<string> expected_names = {},
+                        Map<string> provided_names = {}) {
   size_t index = 0;
+  size_t pos = expected_names.size();
   for (auto &param : expected) {
     do {
       if (index == provided.size())
@@ -16,20 +237,23 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
           bool(arg.template_params) != bool(param.template_params))
         return false;
       if (arg.template_params &&
-          !accepts_parameters(*param.template_params, *arg.template_params))
+          !accepts_parameters(*param.template_params, *arg.template_params,
+                              parser, expected_def, provided_def,
+                              expected_names, provided_names))
         return false;
       if (!arg.type) {
-        auto simple = [](const TemplateParam &p) -> string_view {
-          if (p.value_type)
-            return p.value_type->name;
-          if (p.declared.size() == 1 && !p.declared.front().is("auto"))
-            return p.declared.front().text;
-          return {};
-        };
-        auto a = simple(param), b = simple(arg);
-        if (!a.empty() && !b.empty() && a != b)
+        auto a =
+            canonical_value_type(param, parser, expected_def, expected_names);
+        auto b =
+            canonical_value_type(arg, parser, provided_def, provided_names);
+        if (b && (!a || *a != *b))
           return false;
       }
+      string slot = "$P" + to_string(pos++);
+      if (!param.name.empty())
+        expected_names[param.name] = slot;
+      if (!arg.name.empty())
+        provided_names[arg.name] = slot;
       if (arg.pack)
         break;
       ++index;
@@ -53,7 +277,14 @@ bool TemplateParam::accepts(Ty argument) const {
 
 bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
                               Ty argument) const {
-  if (!param.accepts(argument))
+  if (!argument)
+    return false;
+  if (!param.template_params)
+    return argument->k != K::Deduced;
+  if (argument->k != K::Deduced || !argument->deduction ||
+      param.template_kind != argument->deduction->kind() ||
+      !accepts_parameters(*param.template_params, argument->deduction->params,
+                          this, &def, argument->deduction))
     return false;
   // [temp.arg.template] Ignore constraints on the argument if the
   // corresponding template template parameter is unconstrained.
