@@ -84,10 +84,17 @@ DependentClass::parse(Context &ctx, const Template &def) {
       if (rest.empty())
         return {};
       if (equal && rest.front().is("{")) {
-        if (rest.size() != 2 || !rest.back().is("}"))
+        if (rest.size() == 2 && rest.back().is("}")) {
+          field.value_init = true;
+          field.brace_init = false;
+        } else if (!result->is_union && rest.back().is("}")) {
+          field.brace_init = false;
+          field.default_value =
+              DependentValue::parse(ctx, def, rest, earlier_fields, true);
+          if (!field.default_value)
+            return {};
+        } else
           return {};
-        field.value_init = true;
-        field.brace_init = false;
       } else if (!equal) {
         if (!rest.back().is("}"))
           return {};
@@ -96,9 +103,15 @@ DependentClass::parse(Context &ctx, const Template &def) {
         if (inner.empty())
           field.value_init = true;
         else {
-          field.default_value = DependentValue::parse(
-              ctx, def, inner,
-              result->is_union ? std::span<const string>{} : earlier_fields);
+          auto allowed_fields =
+              result->is_union ? std::span<const string>{} : earlier_fields;
+          field.default_value =
+              DependentValue::parse(ctx, def, inner, allowed_fields, false);
+          if (!field.default_value && !result->is_union) {
+            auto braced = std::span(&*init, size_t(end - init));
+            field.default_value =
+                DependentValue::parse(ctx, def, braced, earlier_fields, true);
+          }
           if (!field.default_value)
             return {};
         }

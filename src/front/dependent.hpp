@@ -95,7 +95,8 @@ struct DependentValue {
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,
-                            std::span<const string> fields = {});
+                            std::span<const string> fields = {},
+                            bool allow_init = false);
   Result<Expr> substitute(Context &ctx, const Template &def, const Scope &scope,
                           const vector<TemplateArgument> *bindings = nullptr,
                           Variable *self = nullptr,

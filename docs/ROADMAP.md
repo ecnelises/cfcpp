@@ -79,8 +79,9 @@ library requirement with a reproducible example.
    defaults), lvalue-reference and structural aggregate class
    parameters, constant, earlier-field, `this`-dependent, global-object
    and function-call scalar and non-scalar array/aggregate runtime
-   default member initializers on ordinary aggregates and aggregate
-   class templates, concrete class template
+   default member initializers on ordinary aggregates and braced
+   array/aggregate initializers on aggregate class templates, concrete
+   class template
    specializations in exported signatures, aliases, records and objects
    (including named global object pointer/reference and structural
    aggregate class/union bindings, public non-virtual base classes,

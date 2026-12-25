@@ -273,6 +273,7 @@ struct ValueReader {
   std::span<const Token> input;
   std::span<const string> fields;
   size_t count = 0;
+  size_t nodes = 0;
 
   const Token &next() {
     const auto &token = input.front();
@@ -282,7 +283,7 @@ struct ValueReader {
 
   ValuePattern primary(unsigned depth) {
     // Bound both the expression stack and the serialized operator tree.
-    if (input.empty() || depth >= 64 || ++count > 64)
+    if (input.empty() || depth >= 64 || ++count > 64 || ++nodes > 512)
       return {};
     auto &token = next();
     if (token.is("(")) {
@@ -418,6 +419,8 @@ struct ValueReader {
       if (!right)
         return {};
       auto node = std::make_shared<DependentValue>();
+      if (++nodes > 512)
+        return {};
       node->loc = op.loc;
       node->op = op.text;
       node->left = std::move(left);
@@ -426,14 +429,49 @@ struct ValueReader {
     }
     return left;
   }
+
+  ValuePattern initializer(unsigned depth) {
+    if (input.empty() || depth >= 64 || nodes >= 512)
+      return {};
+    if (!input.front().is("{")) {
+      size_t saved = count;
+      count = 0;
+      auto expr = expression(1, depth);
+      count = saved;
+      return expr;
+    }
+    auto &open = next();
+    auto node = std::make_shared<DependentValue>();
+    node->loc = open.loc;
+    node->is_init = true;
+    ++nodes;
+    while (!input.empty() && !input.front().is("}")) {
+      if (node->elements.size() >= 256)
+        return {};
+      auto elem = initializer(depth + 1);
+      if (!elem)
+        return {};
+      node->elements.push_back(std::move(elem));
+      if (!input.empty() && input.front().is(","))
+        next();
+      else
+        break;
+    }
+    if (input.empty() || !next().is("}"))
+      return {};
+    return node;
+  }
 };
 } // namespace
 
 ValuePattern DependentValue::parse(Context &ctx, const Template &def,
                                    std::span<const Token> tokens,
-                                   std::span<const string> fields) {
+                                   std::span<const string> fields,
+                                   bool allow_init) {
   ValueReader reader{ctx, def, tokens, fields};
-  auto value = reader.expression(1, 0);
+  auto value = allow_init && !tokens.empty() && tokens.front().is("{")
+                   ? reader.initializer(0)
+                   : reader.expression(1, 0);
   return reader.input.empty() ? value : nullptr;
 }
 

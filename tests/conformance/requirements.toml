@@ -2905,3 +2905,9 @@ clause = "dcl.fct.default"
 claim = "Constant, enum, aggregate, global-variable, and function-call default arguments on free functions and class methods round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-default-args"]
+
+[template-aggregate-default-init]
+clause = "class.mem"
+claim = "Braced array and nested aggregate default member initializers (including earlier-field, this->field, module global, enum, and function-call elements) work in aggregate class templates and round-trip through semantic module interfaces."
+support = "partial"
+positive = ["templates/dependent-class-aggregate-init", "modules/semantic-template-aggregate-init"]

@@ -366,7 +366,7 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 // limits an expression to 64 primaries and at most 63 binary operators.
 ValuePattern read_value(const Json &row, const Parameters &visible,
                         std::span<const string> fields = {}) {
-  unsigned remaining = 127;
+  unsigned remaining = 512;
   auto read = [&](auto &&self, const Json &part,
                   unsigned depth) -> ValuePattern {
     require(depth < 64 && remaining != 0);
@@ -1114,10 +1114,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           if (!init.get("value_init").null()) {
             item.value_init = init.at("value_init").boolean();
             require(item.value_init && init.get("expression").null());
-          } else
+          } else {
             item.default_value = read_value(
                 init.at("expression"), entry.parameters,
                 body.is_union ? std::span<const string>{} : earlier_fields);
+            if (body.is_union)
+              require(!item.default_value->is_init);
+          }
         }
         if (!body.is_union)
           earlier_fields.push_back(id);

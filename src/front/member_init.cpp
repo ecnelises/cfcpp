@@ -357,6 +357,21 @@ Expr Parser::member_default(Variable *field, const Loc &use) {
         auto empty = ctx.make(N::Init, saved.loc);
         field->init = saved.brace_init ? p.direct_list(field->type, empty)
                                        : p.convert(empty, field->type);
+      } else if (saved.value->is_init) {
+        auto substitute_init = [&](auto &&self_fn,
+                                   const DependentValue &node) -> Expr {
+          if (node.is_init) {
+            auto list = ctx.make(N::Init, node.loc);
+            for (auto &el : node.elements)
+              list->children.push_back(self_fn(self_fn, *el));
+            return list;
+          }
+          return require_input(node.substitute(
+              ctx, *saved.pattern, saved.binding, nullptr, p.self, p.owner));
+        };
+        auto list = substitute_init(substitute_init, *saved.value);
+        field->init = saved.brace_init ? p.direct_list(field->type, list)
+                                       : p.initialize(field->type, list, true);
       } else {
         auto expr = require_input(saved.value->substitute(
             ctx, *saved.pattern, saved.binding, nullptr, p.self, p.owner));

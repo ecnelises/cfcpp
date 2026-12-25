@@ -887,6 +887,55 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_aggregate_init(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("template_aggregate_init.cppm",
+                         "semantic-template-aggregate-init.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "template_aggregate_init.cppm",
+                        "--module-semantic-only", "-o",
+                        "template_aggregate_init.cfmi")
+            saved = json.loads(
+                (self.path / "template_aggregate_init.cfmi").read_text())
+            (self.path / "template_aggregate_init.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=template_aggregate_init.cfmi",
+                        "semantic-template-aggregate-init.cpp")
+            for std_flag in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                tag = std_flag.replace("-std=", "")
+                self.fixture("template_aggregate_init.cppm")
+                self.invoke("", std_flag, "-c", "template_aggregate_init.cppm",
+                            "-o", f"tai_{tag}.o", "--module-semantic-only",
+                            f"--module-output=tai_{tag}.cfmi")
+                (self.path / "template_aggregate_init.cppm").unlink()
+                self.invoke("", std_flag, "-O2",
+                            f"--module-file=tai_{tag}.cfmi",
+                            "semantic-template-aggregate-init.cpp",
+                            f"tai_{tag}.o", "-o", f"tai_{tag}-app")
+                self.assertEqual(
+                    subprocess.run([self.path / f"tai_{tag}-app"],
+                                   timeout=15).returncode, 42)
+            self.write("use.cpp", "import template_aggregate_init;")
+            def break_union(d):
+                tpl = next(t for t in d["templates"] if t["name"] == "Pack")
+                tpl["record"]["key"] = "union"
+                tpl["record"]["fields"] = [
+                    f for f in tpl["record"]["fields"] if f["name"] == "arr"
+                ]
+            def break_callee(d):
+                tpl = next(t for t in d["templates"] if t["name"] == "Pack")
+                arr = next(f for f in tpl["record"]["fields"]
+                           if f["name"] == "arr")
+                arr["initializer"]["expression"]["elements"][2]["callee"] = "missing"
+            for corrupt in (break_union, break_callee):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_default_args(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_default_args.cppm",

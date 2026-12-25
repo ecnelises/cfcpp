@@ -36,6 +36,8 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
   }
   for (auto &a : node->call_args)
     a = rebind_enums(a, ctx, scope);
+  for (auto &el : node->elements)
+    el = rebind_enums(el, ctx, scope);
   node->left = rebind_enums(node->left, ctx, scope);
   node->right = rebind_enums(node->right, ctx, scope);
   return node;

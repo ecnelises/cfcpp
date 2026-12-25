@@ -250,6 +250,33 @@ export struct Agg { int x = 12; int arr[2] = {x, bump(x)}; Pair p = {g, arr[0]};
             report = self.build(*flags, result=42)
             self.assertEqual(self.compiled(report), {"nca_api.cppm", "main.cpp"})
 
+        def test_semantic_template_aggregate_init(self):
+            code = """export module tai_api;
+export int offset = 10;
+export int shift(int x) { return x + offset; }
+export template <int N = 6> struct Box {
+  int lead = N;
+  int vals[2] = {lead, shift(N)};
+};
+"""
+            self.write("tai_api.cppm", code)
+            self.write("main.cpp",
+                       "import tai_api;\nint main(){Box<> b{};return b.vals[0]+b.vals[1]+20;}")
+            self.write("other.cpp", "int unused(){return 0;}")
+            flags = ("--semantic-module=tai_api", "tai_api.cppm", "main.cpp",
+                     "other.cpp")
+            self.build(*flags, result=42)
+            self.write("tai_api.cppm",
+                       code.replace("x + offset", "x + offset - 1"))
+            report = self.build(*flags, result=41)
+            self.assertEqual(self.compiled(report), {"tai_api.cppm"})
+            self.write("tai_api.cppm",
+                       code.replace("x + offset", "x + offset - 1").replace(
+                           "{lead, shift(N)}", "{lead + 1, shift(N)}"))
+            report = self.build(*flags, result=42)
+            self.assertEqual(self.compiled(report),
+                             {"tai_api.cppm", "main.cpp"})
+
         def test_semantic_default_args(self):
             code = """export module defargs_api;
 export int g = 10;
