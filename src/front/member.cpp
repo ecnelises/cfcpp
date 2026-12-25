@@ -9,7 +9,35 @@ namespace cf::front {
 bool Parser::starts_member_pointer(size_t index) const {
   if (is("::", index))
     ++index;
-  if (is("[:", index)) {
+  if (is("template", index) && is("[:", index + 1)) {
+    ++index;
+    int depth = 1;
+    ++index;
+    while (pos + index < tokens.size() && depth > 0) {
+      if (is("[:", index))
+        ++depth;
+      else if (is(":]", index))
+        --depth;
+      ++index;
+    }
+    if (is("<", index)) {
+      int angles = 1;
+      ++index;
+      for (; angles > 0 && pos + index < tokens.size(); ++index) {
+        auto &t = peek(index);
+        if (t.is(";") || t.is("{") || t.is("}"))
+          return false;
+        angles += int(t.is("<")) - int(t.is(">")) - 2 * int(t.is(">>"));
+      }
+    }
+    if (!is("::", index))
+      return false;
+    ++index;
+    if (is("*", index))
+      return true;
+    if (is("template", index))
+      ++index;
+  } else if (is("[:", index)) {
     int depth = 1;
     ++index;
     while (pos + index < tokens.size() && depth > 0) {

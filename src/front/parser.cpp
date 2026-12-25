@@ -447,32 +447,58 @@ void Parser::resolve_qualifier(string &name, const Loc &loc) const {
   }
 }
 string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
-                            string *qualifier, size_t stop) {
-  string name = take("::") ? "::" : "";
-  if (is("[:")) {
-    auto where = peek().loc;
-    auto id = splice();
-    auto &r = reflections(ctx).get(id, where);
-    if (r.represents_type())
-      complete_class(r.type, where);
-    else if (r.kind != Entity::Namespace)
-      diagnostic(where, "invalid splice qualifier", "E.splice.qualifier");
-    if (is("::") && is("*", 1))
-      return r.name;
-    name = r.name + "::";
-    need("::");
+                            string *qualifier, size_t stop, string prefix) {
+  auto anchor = [](const string &s) -> string {
+    return s.empty() ? "::" : (s.starts_with("::") ? s : "::" + s);
+  };
+  string name;
+  if (!prefix.empty()) {
+    name = prefix == "::" ? "::" : anchor(prefix) + "::";
     take("template");
-  }
-  if (is("decltype")) {
-    auto where = peek().loc;
-    auto type = decltype_specifier();
-    complete_class(type, where);
-    if (!type->object() && type->k != K::Enum)
-      diagnostic(where, "decltype does not name a class or enumeration",
-                 "E.type.decltype");
-    need("::");
-    take("template");
-    name = type->plain->name + "::";
+  } else {
+    name = take("::") ? "::" : "";
+    if (is("template") && is("[:", 1)) {
+      auto where = peek().loc;
+      ++pos;
+      auto id = splice();
+      auto &r = reflections(ctx).get(id, where);
+      if (r.kind != Entity::Template ||
+          (!r.pattern->record && !r.pattern->alias))
+        diagnostic(
+            where,
+            "template splice does not designate a class or alias template",
+            "E.splice.template");
+      auto type = template_type("::" + r.name, where);
+      if (type->object())
+        complete_class(type, where);
+      if ((is("::") && is("*", 1)) || !take("::"))
+        return anchor(type->plain->name);
+      name = anchor(type->plain->name) + "::";
+      take("template");
+    } else if (is("[:")) {
+      auto where = peek().loc;
+      auto id = splice();
+      auto &r = reflections(ctx).get(id, where);
+      if (r.represents_type())
+        complete_class(r.type, where);
+      else if (r.kind != Entity::Namespace)
+        diagnostic(where, "invalid splice qualifier", "E.splice.qualifier");
+      if (is("::") && is("*", 1))
+        return anchor(r.name);
+      name = r.name.empty() ? "::" : anchor(r.name) + "::";
+      need("::");
+      take("template");
+    } else if (is("decltype")) {
+      auto where = peek().loc;
+      auto type = decltype_specifier();
+      complete_class(type, where);
+      if (!type->object() && type->k != K::Enum)
+        diagnostic(where, "decltype does not name a class or enumeration",
+                   "E.type.decltype");
+      need("::");
+      take("template");
+      name = type->plain->name + "::";
+    }
   }
   for (;;) {
     if (ops && is("operator"))
@@ -757,7 +783,7 @@ bool Parser::type_start() const {
     return true;
   if (is("const") || is("volatile") || is("signed") || is("unsigned") ||
       is("decltype") || is("typename") || is("class") || is("struct") ||
-      is("enum") || is("union") || is("[:"))
+      is("enum") || is("union") || is("[:") || (is("template") && is("[:", 1)))
     return true;
   size_t i = 0;
   string name;
@@ -861,7 +887,10 @@ bool Parser::decl_start() const {
   // is a functional conversion, even at the start of a statement.
   size_t i = is("::") ? 1 : 0;
   bool template_scope = false;
-  if (is("[:", i)) {
+  bool saw_splice = false;
+  if (is("template", i) && is("[:", i + 1)) {
+    saw_splice = true;
+    ++i;
     int depth = 1;
     ++i;
     while (pos + i < tokens.size() && depth > 0) {
@@ -870,26 +899,6 @@ bool Parser::decl_start() const {
       else if (is(":]", i))
         --depth;
       ++i;
-    }
-    if (is("::", i)) {
-      template_scope = true;
-      ++i;
-      if (is("template", i))
-        ++i;
-    }
-  }
-  while (peek(i).id()) {
-    ++i;
-    if (is("...", i) && is("[", i + 1)) {
-      int depth = 1;
-      i += 2;
-      while (pos + i < tokens.size() && depth > 0) {
-        if (is("[", i))
-          ++depth;
-        else if (is("]", i))
-          --depth;
-        ++i;
-      }
     }
     if (is("<", i)) {
       int nesting = 1, group = 0;
@@ -912,14 +921,73 @@ bool Parser::decl_start() const {
         }
       }
     }
-    if (!is("::", i))
-      break;
-    template_scope |= i && (is(">", i - 1) || is(">>", i - 1) ||
-                            is("]", i - 1) || is(":]", i - 1));
-    ++i;
-    if (is("template", i))
+    if (is("::", i)) {
+      template_scope = true;
       ++i;
+      if (is("template", i))
+        ++i;
+    }
+  } else if (is("[:", i)) {
+    saw_splice = true;
+    int depth = 1;
+    ++i;
+    while (pos + i < tokens.size() && depth > 0) {
+      if (is("[:", i))
+        ++depth;
+      else if (is(":]", i))
+        --depth;
+      ++i;
+    }
+    if (is("::", i)) {
+      template_scope = true;
+      ++i;
+      if (is("template", i))
+        ++i;
+    }
   }
+  if (!saw_splice || template_scope)
+    while (peek(i).id()) {
+      ++i;
+      if (is("...", i) && is("[", i + 1)) {
+        int depth = 1;
+        i += 2;
+        while (pos + i < tokens.size() && depth > 0) {
+          if (is("[", i))
+            ++depth;
+          else if (is("]", i))
+            --depth;
+          ++i;
+        }
+      }
+      if (is("<", i)) {
+        int nesting = 1, group = 0;
+        while (++i + pos < tokens.size()) {
+          if (is("(", i) || is("[", i) || is("{", i))
+            ++group;
+          else if (is(")", i) || is("]", i) || is("}", i))
+            --group;
+          else if (!group) {
+            if (is("<", i) && template_opener(std::span(tokens).first(pos + i)))
+              ++nesting;
+            if (is(">", i))
+              --nesting;
+            if (is(">>", i))
+              nesting -= 2;
+            if (nesting <= 0) {
+              ++i;
+              break;
+            }
+          }
+        }
+      }
+      if (!is("::", i))
+        break;
+      template_scope |= i && (is(">", i - 1) || is(">>", i - 1) ||
+                              is("]", i - 1) || is(":]", i - 1));
+      ++i;
+      if (is("template", i))
+        ++i;
+    }
   if (is("{", i) || (is("(", i) && is(")", i + 1)))
     return false;
   if (is("(", i) && !is("decltype") && !is("alignas")) {
@@ -996,10 +1064,11 @@ bool Parser::decl_start() const {
     probe.ns = ns;
     probe.template_depth = template_depth;
     auto member = probe.qualified_id(true);
+    auto bare = member.starts_with("::") ? member.substr(2) : member;
     if (!probe.lookup_type(member) &&
         (probe.lookup(member) ||
          (is("(", i) &&
-          (!probe.candidates(member).empty() || ctx.generic.contains(member)))))
+          (!probe.candidates(member).empty() || ctx.generic.contains(bare)))))
       return false;
   }
   return true;

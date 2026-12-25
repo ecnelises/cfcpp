@@ -850,7 +850,10 @@ void Parser::check_definition_names(const Template &def,
       if (!is_stmt_boundary(i))
         return false;
       if (tok.is("auto") || tok.is("typename") || tok.is("decltype") ||
-          tok.is("[:") || is_qualifier(tok.text) || is_builtin_type(tok.text))
+          tok.is("[:") ||
+          (tok.is("template") && i + 1 < body_end &&
+           def.body[i + 1].is("[:")) ||
+          is_qualifier(tok.text) || is_builtin_type(tok.text))
         return true;
       if (tok.is("::") && i + 1 < body_end && def.body[i + 1].id())
         return true;
@@ -874,7 +877,12 @@ void Parser::check_definition_names(const Template &def,
           ++k;
         k = skip_nested_type_tail(k);
         saw_type = true;
-      } else if (k < body_end && def.body[k].is("[:")) {
+      } else if (k < body_end &&
+                 (def.body[k].is("[:") ||
+                  (def.body[k].is("template") && k + 1 < body_end &&
+                   def.body[k + 1].is("[:")))) {
+        if (def.body[k].is("template"))
+          ++k;
         auto end = match_delim(k, "[:", ":]");
         k = end < body_end ? end + 1 : body_end;
         if (k < body_end && def.body[k].is("<")) {
@@ -1020,9 +1028,19 @@ void Parser::check_definition_names(const Template &def,
           size_t p = j;
           if (p < body_end && def.body[p].is("::"))
             ++p;
-          if (p < body_end && def.body[p].is("[:")) {
+          if (p < body_end &&
+              (def.body[p].is("[:") ||
+               (def.body[p].is("template") && p + 1 < body_end &&
+                def.body[p + 1].is("[:")))) {
+            if (def.body[p].is("template"))
+              ++p;
             auto end = match_delim(p, "[:", ":]");
             p = end < body_end ? end + 1 : body_end;
+            if (p < body_end && def.body[p].is("<")) {
+              size_t after = skip_angles(p);
+              if (after != p)
+                p = after;
+            }
             if (p + 1 < body_end && def.body[p].is("::") &&
                 def.body[p + 1].is("*"))
               return p + 2;

@@ -237,7 +237,7 @@ class Parser {
                                 bool as_template = false) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
                       Ty *conversion = nullptr, string *qualifier = nullptr,
-                      size_t stop = 0);
+                      size_t stop = 0, string prefix = {});
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
                  const Loc *use = nullptr) const;

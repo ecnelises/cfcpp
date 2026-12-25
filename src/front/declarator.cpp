@@ -202,10 +202,26 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
       t = splice_type();
       continue;
     }
-    if (!peek().id() && !is("::") && !is("[:"))
-      error("expected a type");
+    string name;
     size_t first = pos;
-    string name = qualified_id();
+    if (is("template") && is("[:", 1)) {
+      ++pos;
+      auto base = splice_type();
+      if (!is("::")) {
+        t = base;
+        continue;
+      }
+      if (base->object())
+        complete_class(base, where);
+      need("::");
+      take("template");
+      name = qualified_id(false, nullptr, nullptr, nullptr, 0,
+                          "::" + base->plain->name);
+    } else {
+      if (!peek().id() && !is("::") && !is("[:"))
+        error("expected a type");
+      name = qualified_id();
+    }
     if (concept_name(name)) {
       if (is("<"))
         template_args();

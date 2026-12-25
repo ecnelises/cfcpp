@@ -49,10 +49,14 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
   if (r.kind == Entity::Template && templated) {
     if (r.pattern->record || r.pattern->alias) {
       auto type = template_type("::" + r.name, loc);
-      complete_class(type, loc);
+      if (type->object())
+        complete_class(type, loc);
       need("::");
       take("template");
-      auto key = type->name + "::" + qualified_id(true);
+      auto key = qualified_id(true, nullptr, nullptr, nullptr, 0,
+                              "::" + type->plain->name);
+      if (object)
+        return finish(member(object, key, loc, false));
       return finish(named(key, loc));
     }
     if (!r.pattern->is_concept && !r.pattern->constructor) {
@@ -73,7 +77,8 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
       diagnostic(loc, "expected a class, enumeration or namespace as qualifier",
                  "E.splice.qualifier");
     take("template");
-    auto key = r.name + "::" + qualified_id(true);
+    string prefix = r.name.empty() ? "::" : "::" + r.name;
+    auto key = qualified_id(true, nullptr, nullptr, nullptr, 0, prefix);
     if (object)
       return finish(member(object, key, loc, false));
     return finish(named(key, loc));
