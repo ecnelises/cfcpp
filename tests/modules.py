@@ -265,8 +265,19 @@ export namespace public_api { using detail::value; }""")
             image = json.loads(self.invoke("", "--precompile", "api.cppm"))
             symbols = {e["name"]: e["functions"] for e in image["exports"] if "functions" in e}
             self.assertEqual(symbols["public_api::value"], symbols["detail::value"])
-            self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",
-                            "api.cppm")
+            sem = json.loads(self.invoke("", "--precompile",
+                                         "--module-semantic-only", "api.cppm"))
+            self.assertEqual(sem["format"], "cfcpp.semantic/1")
+            sem_symbols = {
+                e["name"]: e["functions"]
+                for e in sem["exports"] if "functions" in e
+            }
+            self.assertEqual(sem_symbols["public_api::value"],
+                             sem_symbols["detail::value"])
+            self.write("api.cfmi", json.dumps(sem))
+            (self.path / "api.cppm").unlink()
+            self.invoke("", "-fsyntax-only", "--module-file=api.cfmi",
+                        "use.cpp")
 
         def test_semantic_alias_templates(self):
             source = """export module kinds;
