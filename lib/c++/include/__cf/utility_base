@@ -57,7 +57,13 @@ template <class T, class U> constexpr auto &&forward_like(U &&value) noexcept {
 #endif
 template <class T> constexpr const T &as_const(T &x) noexcept { return x; }
 template <class T> void as_const(const T &&) = delete;
-template <class T, class U = T> constexpr T exchange(T &a, U &&b) {
+template <class T, class U = T>
+constexpr T exchange(T &a, U &&b)
+#if __cplusplus >= 202302L
+    noexcept(is_nothrow_move_constructible_v<T> &&
+             is_nothrow_assignable_v<T &, U>)
+#endif
+{
   T old = static_cast<T &&>(a);
   a = static_cast<U &&>(b);
   return old;
