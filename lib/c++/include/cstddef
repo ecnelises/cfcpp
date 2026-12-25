@@ -2,7 +2,6 @@
 #include <__cf/version_cstddef>
 #define NULL nullptr
 #define offsetof(P, D) __builtin_cfcpp_offsetof(P, D)
-namespace std {
 #if __SIZEOF_LONG__ == 8
 using size_t = unsigned long;
 using ptrdiff_t = long;
@@ -10,6 +9,10 @@ using ptrdiff_t = long;
 using size_t = unsigned long long;
 using ptrdiff_t = long long;
 #endif
+// [headers] Expose the C typedefs in both namespaces.
+namespace std {
+using ::ptrdiff_t;
+using ::size_t;
 using nullptr_t = decltype(nullptr);
 struct max_align_t {
   alignas(16) unsigned char data[16];

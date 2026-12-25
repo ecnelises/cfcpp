@@ -1,30 +1,13 @@
 #pragma once
 #include <cstdlib>
+#if defined(__linux__) && (defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || \
+                           (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L))
+extern "C" char *mkdtemp(char *);
+#endif
 using std::size_t;
 using std::div_t;
 using std::ldiv_t;
 using std::lldiv_t;
-using std::abort;
-using std::exit;
-using std::_Exit;
-using std::quick_exit;
-using std::atexit;
-using std::malloc;
-using std::calloc;
-using std::aligned_alloc;
-using std::realloc;
-using std::free;
-using std::atof;
-using std::atoi;
-using std::atol;
-using std::atoll;
-using std::strtof;
-using std::strtod;
-using std::strtold;
-using std::strtol;
-using std::strtoul;
-using std::strtoll;
-using std::strtoull;
 using std::getenv;
 using std::rand;
 using std::srand;

@@ -2,6 +2,11 @@
 #include <cstdio>
 using std::size_t;
 using std::FILE;
+#if defined(__linux__) && (defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || \
+                           (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L))
+extern "C" FILE *popen(const char *, const char *);
+extern "C" int pclose(FILE *);
+#endif
 using std::va_list;
 using std::fpos_t;
 using std::vprintf;

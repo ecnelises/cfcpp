@@ -129,6 +129,26 @@ static_assert(compute(21) == 42);
                 error = tool("", "-E", "--json", "-", input=expr, ok=False)
                 self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
 
+        def test_posix_header_profile(self):
+            source = """#include <time.h>
+#include <stdlib.h>
+#include <stdio.h>
+int probe(char *s) {
+  timespec t;
+  tm out;
+  time_t zero = 0;
+  FILE *f = popen("unused", "r");
+  return !mkdtemp(s) + pclose(f) + clock_getres(CLOCK_MONOTONIC, &t)
+       + clock_gettime(CLOCK_REALTIME, &t) + !gmtime_r(&zero, &out) + !localtime_r(&zero, &out);
+}
+"""
+            for year in (20, 23, 26):
+                tool("", "--target=x86_64-linux", f"-std=c++{year}",
+                     "-D_POSIX_C_SOURCE=200809L", "-fsyntax-only", "-", input=source)
+            out = tool("", "--target=x86_64-linux", "-E", "-",
+                       input="#include <time.h>\nCLOCK_REALTIME\n")
+            self.assertIn("CLOCK_REALTIME", out)
+
         def test_dependencies(self):
             with tempfile.TemporaryDirectory() as d:
                 f = Path(d)

@@ -70,3 +70,7 @@ inline char *setlocale(int category, const char *name) noexcept {
   return const_cast<char *>(__cf::locale_name(bits));
 }
 } // namespace std
+
+using std::lconv;
+using std::localeconv;
+using std::setlocale;
