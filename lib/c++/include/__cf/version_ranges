@@ -21,5 +21,6 @@
 #define __cpp_lib_ranges_as_input 202502L
 #define __cpp_lib_ranges_cache_latest 202411L
 #define __cpp_lib_ranges_filter 202603L
+#define __cpp_lib_ranges_concat 202403L
 #define __cpp_lib_ranges_indices 202506L
 #endif

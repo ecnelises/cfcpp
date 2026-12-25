@@ -141,6 +141,26 @@ In [C++26](https://timsong-cpp.github.io/cppwp/n5050/range.lazy.split.view)
 the const `begin()` member of `lazy_split_view` also requires a pattern
 that supports forward traversal through a const object.
 
+## Concatenating ranges in C++26
+
+[`views::concat`](../lib/c++/include/__cf/range_concat) applies
+`views::all` to a single argument. With several ranges, the iterator
+stores one active position and identifies the segment by index. A new
+segment starts only when the previous one is exhausted, which matters
+when [reading an input stream](../tests/conformance/cases/library/view-concat-defer.cpp).
+
+Moving backward requires a common end for every range except the last.
+A [distinct final sentinel](../tests/conformance/cases/library/view-concat-unsized.cpp)
+can coexist with random access. [Signed-distance tests](../tests/conformance/cases/library/view-concat-matrix.cpp)
+check every ordered pair of positions including the end. Sizes and
+approximate reserve hints are summed separately.
+
+The [reference type](https://timsong-cpp.github.io/cppwp/n5050/range.concat.view)
+is common to the input references. For example, concatenating `int` and
+`long` arrays yields values. Two `int` arrays yield writable references.
+[Iterator customizations](../tests/conformance/cases/library/view-concat-adl.cpp)
+apply even across segment boundaries when the iterator types match.
+
 ## Input streams
 
 [`views::istream<T>`](../lib/c++/include/__cf/range_istream) accepts an
@@ -169,7 +189,7 @@ can also consume the stream in one pass.
 ## Re-test
 
 ~~~sh
-make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide|elements|enumerate|split|lazy-split)-|/ranges-to-"'
+make conformance TEST_FLAGS='--strict --filter "/view-(istream|filter|transform|as-input|cache-latest|while|take-while|drop-while|stride|chunk|slide|elements|enumerate|split|lazy-split|concat)-|/ranges-to-"'
 ~~~
 
 The `cf-test` marker for each test case lists the applicable version, clause, and expected result. External implementation comparisons additionally include `--reference g++`, and configurations where version macros or library feature macros have not yet reached the target value are reported as skipped. The individual tests constrain only specific observable behaviors and do not yet exhaustively constrain degradation, iterator combinations, exception paths, or complexity upper bounds.

@@ -6,6 +6,7 @@
 #include <__cf/range_cartesian>
 #include <__cf/range_chunk>
 #include <__cf/range_chunk_by>
+#include <__cf/range_concat>
 #include <__cf/range_concepts>
 #include <__cf/range_drop>
 #include <__cf/range_elements>

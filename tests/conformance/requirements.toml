@@ -971,10 +971,50 @@ boundary = ["library/view-elements-hint"]
 
 [concat-ranges]
 clause = "range.concat.overview"
-claim = "Concatenate two compatible ranges in order."
-support = "unimplemented"
+claim = "Visit compatible input ranges in order and return views::all for a single argument."
+support = "implemented"
 years = [26]
-probe = { source = "#include <ranges>\nint a[]{1, 2, 3};\nauto v = std::views::concat(a, a);\n", code = "E.lookup.name", line = 3 }
+positive = ["library/view-concat-basic", "library/view-concat-unary", "library/view-concat-class"]
+negative = ["diagnostics/view-concat-zero", "diagnostics/view-concat-bad", "diagnostics/view-concat-scalar"]
+boundary = ["library/view-concat-empty", "library/view-concat-holes"]
+
+[concat-segments]
+clause = "range.concat.iterator"
+claim = "Cross segment boundaries without consuming a later input early, keeping the active iterator during const conversion."
+support = "implemented"
+years = [26]
+positive = ["library/view-concat-input", "library/view-concat-defer", "library/view-concat-bidi"]
+boundary = ["library/view-concat-const", "library/view-concat-owner", "library/view-concat-constexpr"]
+
+[concat-access]
+clause = "range.concat.iterator"
+claim = "Provide random access when all ranges support it and every prefix range is common, accounting for intervening empty segments."
+support = "implemented"
+years = [26]
+positive = ["library/view-concat-index", "library/view-concat-matrix", "library/view-concat-last"]
+boundary = ["library/view-concat-first", "library/view-concat-middle", "library/view-concat-unsized"]
+
+[concat-references]
+clause = "range.concat.iterator"
+claim = "Read via the common reference or value type and preserve indirect move and swap customizations."
+support = "implemented"
+years = [26]
+positive = ["library/view-concat-mix", "library/view-concat-cv", "library/view-concat-swap"]
+boundary = ["library/view-concat-adl", "library/view-concat-different"]
+
+[concat-hints]
+clause = "range.concat.view"
+claim = "Sum exact sizes and approximate reserve hints when all components supply the corresponding information."
+support = "implemented"
+years = [26]
+positive = ["library/view-concat-index", "library/view-concat-empty"]
+boundary = ["library/view-concat-hint"]
+
+[concat-availability]
+clause = "ranges.syn"
+claim = "Expose concat starting in C++26."
+support = "implemented"
+difference = ["library/view-concat-version"]
 
 [chunk-by-adjacency]
 clause = "range.chunk.by.overview"

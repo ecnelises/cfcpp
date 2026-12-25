@@ -1,0 +1,487 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/range_tuple>
+#include <variant>
+
+namespace std::__cf_ranges {
+template <class... R>
+using ConcatReference = common_reference_t<ranges::range_reference_t<R>...>;
+template <class... R>
+using ConcatRvalue = common_reference_t<ranges::range_rvalue_reference_t<R>...>;
+template <class... R>
+using ConcatValue = common_type_t<ranges::range_value_t<R>...>;
+
+template <class Ref, class RRef, class I>
+concept ReadsAs = requires(const I it) {
+  { *it } -> convertible_to<Ref>;
+  { ranges::iter_move(it) } -> convertible_to<RRef>;
+};
+template <class... R>
+concept Concatable =
+    sizeof...(R) > 0 && (ranges::input_range<R> && ...) &&
+    requires {
+      typename ConcatReference<R...>;
+      typename ConcatRvalue<R...>;
+      typename ConcatValue<R...>;
+    } &&
+    common_reference_with<ConcatReference<R...> &&, ConcatValue<R...> &>
+        &&common_reference_with<ConcatReference<R...> &&, ConcatRvalue<R...> &&>
+            &&common_reference_with<ConcatRvalue<R...> &&,
+                                    const ConcatValue<R...> &> &&
+    (ReadsAs<ConcatReference<R...>, ConcatRvalue<R...>,
+             ranges::iterator_t<R>> &&
+     ...);
+
+// A reverse step can enter any earlier range at its end. Only the last
+// range may have a distinct sentinel when moving backward or jumping.
+template <class R, class... Rest> struct ConcatPlan {
+  static constexpr bool common_prefix =
+      ranges::common_range<R> && ConcatPlan<Rest...>::common_prefix;
+  static constexpr bool sized_tail = (ranges::sized_range<Rest> && ...);
+  using Last = typename ConcatPlan<Rest...>::Last;
+};
+template <class R> struct ConcatPlan<R> {
+  static constexpr bool common_prefix = true;
+  static constexpr bool sized_tail = true;
+  using Last = R;
+};
+template <class R>
+using LegacyTag =
+    typename iterator_traits<ranges::iterator_t<R>>::iterator_category;
+template <bool Forward, class... R> struct ConcatCategory {};
+template <class... R> struct ConcatCategory<true, R...> {
+  static constexpr bool back = ConcatPlan<R...>::common_prefix;
+  static constexpr bool random =
+      back && (ranges::random_access_range<R> && ...) &&
+      (derived_from<LegacyTag<R>, random_access_iterator_tag> && ...);
+  static constexpr bool bidi =
+      back && (ranges::bidirectional_range<R> && ...) &&
+      (derived_from<LegacyTag<R>, bidirectional_iterator_tag> && ...);
+  using iterator_category = conditional_t<
+      !is_reference_v<ConcatReference<R...>>, input_iterator_tag,
+      conditional_t<
+          random, random_access_iterator_tag,
+          conditional_t<
+              bidi, bidirectional_iterator_tag,
+              conditional_t<(derived_from<LegacyTag<R>, forward_iterator_tag> &&
+                             ...),
+                            forward_iterator_tag, input_iterator_tag>>>>;
+};
+
+template <class... R>
+struct ConcatTraits : ConcatCategory<(ranges::forward_range<R> && ...), R...> {
+  using Plan = ConcatPlan<R...>;
+  static constexpr bool forward = (ranges::forward_range<R> && ...);
+  static constexpr bool bidirectional =
+      Plan::common_prefix && (ranges::bidirectional_range<R> && ...);
+  static constexpr bool ordered = (ranges::random_access_range<R> && ...);
+  static constexpr bool jump = ordered && Plan::common_prefix;
+  static constexpr bool common =
+      forward && ranges::common_range<typename Plan::Last>;
+  static constexpr bool measured =
+      Plan::sized_tail &&
+      (sized_sentinel_for<ranges::sentinel_t<R>, ranges::iterator_t<R>> && ...);
+  using iterator_concept =
+      conditional_t<jump, random_access_iterator_tag,
+                    conditional_t<bidirectional, bidirectional_iterator_tag,
+                                  conditional_t<forward, forward_iterator_tag,
+                                                input_iterator_tag>>>;
+  using value_type = ConcatValue<R...>;
+  using reference = ConcatReference<R...>;
+  using Rvalue = ConcatRvalue<R...>;
+  using Difference = common_type_t<ranges::range_difference_t<R>...>;
+  using Position = variant<ranges::iterator_t<R>...>;
+  static constexpr bool move_safe =
+      ((noexcept(ranges::iter_move(declval<const ranges::iterator_t<R> &>())) &&
+        is_nothrow_convertible_v<ranges::range_rvalue_reference_t<R>,
+                                 Rvalue>) &&
+       ...);
+};
+
+template <bool C, class... V>
+struct ConcatIterator : ConcatTraits<Qualified<C, V>...> {
+  using Traits = ConcatTraits<Qualified<C, V>...>;
+  using Bases = Qualified<C, tuple<V...>>;
+  using Position = typename Traits::Position;
+  using difference_type = typename Traits::Difference;
+  using Ref = typename Traits::reference;
+  using Rvalue = typename Traits::Rvalue;
+  static constexpr size_t last = sizeof...(V) - 1;
+  Bases *__bases = nullptr;
+  Position __current;
+
+private:
+  // Dispatch on the active index since consecutive bases can have the
+  // same iterator type. Enter a range only when traversal reaches it.
+  template <size_t I = 0, class F> constexpr decltype(auto) active(F f) const {
+    if constexpr (I < last) {
+      if (__current.index() != I)
+        return active<I + 1>(f);
+    }
+    return f.template operator()<I>();
+  }
+  template <size_t I> constexpr void satisfy() {
+    if constexpr (I < last) {
+      if (std::get<I>(__current) == ranges::end(std::get<I>(*__bases))) {
+        __current.template emplace<I + 1>(
+            ranges::begin(std::get<I + 1>(*__bases)));
+        satisfy<I + 1>();
+      }
+    }
+  }
+  template <size_t I> constexpr void previous() {
+    auto &it = std::get<I>(__current);
+    if constexpr (I > 0) {
+      if (it == ranges::begin(std::get<I>(*__bases))) {
+        __current.template emplace<I - 1>(
+            ranges::end(std::get<I - 1>(*__bases)));
+        previous<I - 1>();
+        return;
+      }
+    }
+    --it;
+  }
+  template <size_t I> constexpr void advance_forward(difference_type n) {
+    auto &it = std::get<I>(__current);
+    if constexpr (I < last) {
+      const difference_type left = ranges::end(std::get<I>(*__bases)) - it;
+      if (n >= left) {
+        __current.template emplace<I + 1>(
+            ranges::begin(std::get<I + 1>(*__bases)));
+        advance_forward<I + 1>(n - left);
+        return;
+      }
+    }
+    it += static_cast<iter_difference_t<remove_reference_t<decltype(it)>>>(n);
+  }
+  template <size_t I> constexpr void advance_back(difference_type n) {
+    auto &it = std::get<I>(__current);
+    if constexpr (I > 0) {
+      const difference_type offset = it - ranges::begin(std::get<I>(*__bases));
+      if (n < -offset) {
+        __current.template emplace<I - 1>(
+            ranges::end(std::get<I - 1>(*__bases)));
+        advance_back<I - 1>(n + offset);
+        return;
+      }
+    }
+    it += static_cast<iter_difference_t<remove_reference_t<decltype(it)>>>(n);
+  }
+
+  // Sum only the intervening segments. No size or distance query on a
+  // later input may consume that input just to locate the current one.
+  template <size_t I> constexpr difference_type before() const {
+    auto &base = std::get<I>(*__bases);
+    if constexpr (I == last)
+      return std::get<I>(__current) - ranges::begin(base);
+    else {
+      if (I == __current.index())
+        return std::get<I>(__current) - ranges::begin(base);
+      return ranges::distance(base) + before<I + 1>();
+    }
+  }
+  template <size_t I>
+  constexpr difference_type since(const ConcatIterator &earlier) const {
+    if constexpr (I < last) {
+      if (I != __current.index())
+        return (ranges::end(std::get<I>(*__bases)) -
+                std::get<I>(earlier.__current)) +
+               before<I + 1>();
+    }
+    return std::get<I>(__current) - std::get<I>(earlier.__current);
+  }
+  template <size_t I> constexpr difference_type remaining() const {
+    auto &base = std::get<I>(*__bases);
+    difference_type n = 0;
+    if (I == __current.index())
+      n = ranges::end(base) - std::get<I>(__current);
+    else if constexpr (I > 0) {
+      if (I > __current.index())
+        n = static_cast<difference_type>(ranges::size(base));
+    }
+    if constexpr (I < last)
+      n += remaining<I + 1>();
+    return n;
+  }
+  template <size_t I = 0>
+  static constexpr Position convert(ConcatIterator<false, V...> &from) {
+    if constexpr (I < last) {
+      if (from.__current.index() != I)
+        return convert<I + 1>(from);
+    }
+    return Position(in_place_index<I>, std::get<I>(std::move(from.__current)));
+  }
+
+public:
+  ConcatIterator() = default;
+  template <size_t I, class U>
+  constexpr ConcatIterator(Bases &bases, in_place_index_t<I> tag, U it)
+      : __bases(std::addressof(bases)), __current(tag, std::move(it)) {
+    satisfy<I>();
+  }
+  template <bool B>
+    requires(C && !B &&
+             (convertible_to<ranges::iterator_t<V>,
+                             ranges::iterator_t<Qualified<C, V>>> &&
+              ...))
+  constexpr ConcatIterator(ConcatIterator<B, V...> x)
+      : __bases(x.__bases), __current(convert(x)) {}
+  constexpr Ref operator*() const {
+    return std::visit([](const auto &i) -> Ref { return *i; }, __current);
+  }
+  constexpr ConcatIterator &operator++() {
+    active([this]<size_t I> {
+      ++std::get<I>(__current);
+      satisfy<I>();
+    });
+    return *this;
+  }
+  constexpr auto operator++(int) {
+    if constexpr (Traits::forward) {
+      auto old = *this;
+      ++*this;
+      return old;
+    } else
+      ++*this;
+  }
+  constexpr ConcatIterator &operator--()
+    requires Traits::bidirectional
+  {
+    active([this]<size_t I> { previous<I>(); });
+    return *this;
+  }
+  constexpr ConcatIterator operator--(int)
+    requires Traits::bidirectional
+  {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  constexpr ConcatIterator &operator+=(difference_type n)
+    requires Traits::jump
+  {
+    active([this, n]<size_t I> {
+      if (n < 0)
+        advance_back<I>(n);
+      else
+        advance_forward<I>(n);
+    });
+    return *this;
+  }
+  constexpr ConcatIterator &operator-=(difference_type n)
+    requires Traits::jump
+  {
+    return *this += -n;
+  }
+  constexpr Ref operator[](difference_type n) const
+    requires Traits::jump
+  {
+    return *(*this + n);
+  }
+
+  friend constexpr bool operator==(const ConcatIterator &x,
+                                   const ConcatIterator &y)
+    requires(equality_comparable<ranges::iterator_t<Qualified<C, V>>> && ...)
+  {
+    return x.__current == y.__current;
+  }
+  friend constexpr bool operator==(const ConcatIterator &x,
+                                   default_sentinel_t) {
+    return x.__current.index() == last &&
+           std::get<last>(x.__current) ==
+               ranges::end(std::get<last>(*x.__bases));
+  }
+  friend constexpr bool operator<(const ConcatIterator &x,
+                                  const ConcatIterator &y)
+    requires Traits::ordered
+  {
+    return x.__current < y.__current;
+  }
+  friend constexpr bool operator>(const ConcatIterator &x,
+                                  const ConcatIterator &y)
+    requires Traits::ordered
+  {
+    return x.__current > y.__current;
+  }
+  friend constexpr bool operator<=(const ConcatIterator &x,
+                                   const ConcatIterator &y)
+    requires Traits::ordered
+  {
+    return x.__current <= y.__current;
+  }
+  friend constexpr bool operator>=(const ConcatIterator &x,
+                                   const ConcatIterator &y)
+    requires Traits::ordered
+  {
+    return x.__current >= y.__current;
+  }
+  friend constexpr auto operator<=>(const ConcatIterator &x,
+                                    const ConcatIterator &y)
+    requires(Traits::ordered &&
+             (three_way_comparable<ranges::iterator_t<Qualified<C, V>>> && ...))
+  {
+    return x.__current <=> y.__current;
+  }
+  friend constexpr ConcatIterator operator+(ConcatIterator it,
+                                            difference_type n)
+    requires Traits::jump
+  {
+    it += n;
+    return it;
+  }
+  friend constexpr ConcatIterator operator+(difference_type n,
+                                            ConcatIterator it)
+    requires Traits::jump
+  {
+    it += n;
+    return it;
+  }
+  friend constexpr ConcatIterator operator-(ConcatIterator it,
+                                            difference_type n)
+    requires Traits::jump
+  {
+    it -= n;
+    return it;
+  }
+  friend constexpr difference_type operator-(const ConcatIterator &x,
+                                             const ConcatIterator &y)
+    requires Traits::jump
+  {
+    if (x.__current.index() < y.__current.index())
+      return -(y - x);
+    return y.active([&]<size_t I> { return x.template since<I>(y); });
+  }
+  friend constexpr difference_type operator-(const ConcatIterator &x,
+                                             default_sentinel_t)
+    requires Traits::measured
+  {
+    return -x.template remaining<0>();
+  }
+  friend constexpr difference_type operator-(default_sentinel_t,
+                                             const ConcatIterator &x)
+    requires Traits::measured
+  {
+    return x.template remaining<0>();
+  }
+  friend constexpr Rvalue
+  iter_move(const ConcatIterator &x) noexcept(Traits::move_safe) {
+    return std::visit(
+        [](const auto &it) -> Rvalue { return ranges::iter_move(it); },
+        x.__current);
+  }
+  friend constexpr void
+  iter_swap(const ConcatIterator &x, const ConcatIterator &y) noexcept(
+      noexcept(ranges::swap(*x, *y)) && (swaps_nothrow<Qualified<C, V>> && ...))
+    requires swappable_with<Ref, Ref> &&
+             (indirectly_swappable<ranges::iterator_t<Qualified<C, V>>> && ...)
+  {
+    std::visit(
+        [&](const auto &l, const auto &r) {
+          if constexpr (same_as<decltype(l), decltype(r)>)
+            ranges::iter_swap(l, r);
+          else
+            ranges::swap(*x, *y);
+        },
+        x.__current, y.__current);
+  }
+};
+template <class T, size_t... I>
+constexpr auto concat_size(T &bases, index_sequence<I...>) {
+  using Size = make_unsigned_t<
+      common_type_t<decltype(ranges::size(std::get<I>(bases)))...>>;
+  return (Size(ranges::size(std::get<I>(bases))) + ...);
+}
+template <class T, size_t... I>
+constexpr auto concat_hint(T &bases, index_sequence<I...>) {
+  using Size = make_unsigned_t<
+      common_type_t<decltype(ranges::reserve_hint(std::get<I>(bases)))...>>;
+  return (Size(ranges::reserve_hint(std::get<I>(bases))) + ...);
+}
+} // namespace std::__cf_ranges
+
+namespace std::ranges {
+template <class... V>
+  requires(view<V> && ...) && __cf_ranges::Concatable<V...>
+class concat_view : public view_interface<concat_view<V...>> {
+  tuple<V...> bases;
+  using Indices = index_sequence_for<V...>;
+  static constexpr bool simple = (__cf_ranges::SimpleView<V> && ...);
+  static constexpr bool readable = __cf_ranges::Concatable<const V...>;
+  template <bool C> using It = __cf_ranges::ConcatIterator<C, V...>;
+  template <bool C>
+  static constexpr auto finish(__cf_ranges::Qualified<C, tuple<V...>> &t) {
+    constexpr size_t last = sizeof...(V) - 1;
+    if constexpr (It<C>::common)
+      return It<C>(t, in_place_index<last>, ranges::end(std::get<last>(t)));
+    else
+      return default_sentinel;
+  }
+
+public:
+  concat_view() = default;
+  constexpr explicit concat_view(V... v) : bases(std::move(v)...) {}
+  constexpr auto begin()
+    requires(!simple)
+  {
+    return It<false>(bases, in_place_index<0>,
+                     ranges::begin(std::get<0>(bases)));
+  }
+  constexpr auto end()
+    requires(!simple)
+  {
+    return finish<false>(bases);
+  }
+  constexpr auto begin() const
+    requires readable
+  {
+    return It<true>(bases, in_place_index<0>,
+                    ranges::begin(std::get<0>(bases)));
+  }
+  constexpr auto end() const
+    requires readable
+  {
+    return finish<true>(bases);
+  }
+  constexpr auto size()
+    requires(sized_range<V> && ...)
+  {
+    return __cf_ranges::concat_size(bases, Indices{});
+  }
+  constexpr auto size() const
+    requires(sized_range<const V> && ...)
+  {
+    return __cf_ranges::concat_size(bases, Indices{});
+  }
+  constexpr auto reserve_hint()
+    requires(approximately_sized_range<V> && ...)
+  {
+    return __cf_ranges::concat_hint(bases, Indices{});
+  }
+  constexpr auto reserve_hint() const
+    requires(approximately_sized_range<const V> && ...)
+  {
+    return __cf_ranges::concat_hint(bases, Indices{});
+  }
+};
+template <class... R> concat_view(R &&...) -> concat_view<views::all_t<R>...>;
+} // namespace std::ranges
+namespace std::__cf_ranges {
+struct Concat {
+  template <class R>
+    requires ranges::viewable_range<R> && ranges::input_range<R>
+  constexpr auto operator()(R &&r) const {
+    return ranges::views::all(std::forward<R>(r));
+  }
+  template <class... R>
+    requires(sizeof...(R) > 1) && (ranges::viewable_range<R> && ...) &&
+            Concatable<ranges::views::all_t<R>...>
+  constexpr auto operator()(R &&...r) const {
+    return ranges::concat_view<ranges::views::all_t<R>...>(
+        ranges::views::all(std::forward<R>(r))...);
+  }
+};
+} // namespace std::__cf_ranges
+namespace std::ranges::views {
+inline constexpr __cf_ranges::Concat concat{};
+}
+#endif
