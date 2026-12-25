@@ -351,6 +351,23 @@ int f(){return next(41);}""")
                 self.invoke("", *flags, "-fsyntax-only", "--module-file=leaf.cfmi",
                             "--module-file=wrapper.cfmi", "use.cpp")
 
+        def test_imported_local_bindings(self):
+            for name, unit in (("local_source", "local_impl"),
+                               ("local_templates", "local_template_impl")):
+                with self.subTest(name=name):
+                    self.fixture(name + ".cppm")
+                    self.fixture(unit + ".cppu")
+                    self.write("main.cpp", f"import {name};\nint main(){{return inspect();}}")
+                    self.invoke("", "-c", "-O2", name + ".cppm", "--module-import-only",
+                                "--module-output", name + ".cfmi", "-o", "api.o")
+                    (self.path / (name + ".cppm")).unlink()
+                    self.invoke("", "-O2", "-c", unit + ".cppu", "--module-path=.", "-o", "part.o")
+                    self.invoke("", "main.cpp", "--module-path=.", "api.o", "part.o", "-o", "app")
+                    self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+                    expr = "read()" if name == "local_source" else "probe(42)"
+                    self.write("bad.cpp", f"module {name};\nint inspect(){{return {expr};}}")
+                    self.diagnostic("E.lookup.name", "-fsyntax-only", "--module-path=.", "bad.cpp")
+
         def test_namespace_members_in_images(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("ledger", "ledger_extension", "ledger_peer"):

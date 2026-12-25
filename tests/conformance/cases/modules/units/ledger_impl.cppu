@@ -1,0 +1,6 @@
+module;
+#include <meta>
+module ledger;
+static_assert(std::meta::members_of(^^ledger_data,
+    std::meta::access_context::current()).size() == 7);
+int inspect() { return ledger_data::helper(42); }

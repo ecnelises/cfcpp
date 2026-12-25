@@ -84,6 +84,11 @@ void Parser::namespace_decl(bool inlined) {
                "E.module.export");
   for (auto &[component, is_inline] : components) {
     auto qualified = qualify(component);
+    if (component == "__anonymous" && module_scope &&
+        !module_scope->local_suffix.empty()) {
+      qualified += module_scope->local_suffix;
+      module_scope->unnamed.insert(qualified);
+    }
     if (ctx.opt.dialect.year >= 26)
       reflections(ctx).locations.try_emplace(qualified, loc);
     if (ctx.namespace_alias.contains(qualified))
@@ -853,6 +858,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                     to_string(local_static_index++);
       if (v->symbol.contains("::") || v->symbol.contains("<"))
         v->symbol = "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
+      if (module_scope && v->is_static && !v->owner && !v->block_static)
+        v->symbol += module_scope->local_suffix;
     }
     if (field && take(":")) {
       if (!member || spec.constant || spec.aligned)
@@ -1504,6 +1511,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                  "E.reflect.function");
   }
   current.symbol = ctx.mangle(current);
+  if (module_scope && current.local && !current.owner)
+    current.symbol += module_scope->local_suffix;
   if (current.instantiated && (!friend_class || current.function_template))
     current.symbol += "$I" + hex_bytes(specialization);
   if (pending)

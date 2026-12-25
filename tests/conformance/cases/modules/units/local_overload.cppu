@@ -1,0 +1,2 @@
+module local_source;
+int inspect() { return select(1); }

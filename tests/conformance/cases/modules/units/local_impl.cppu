@@ -1,0 +1,11 @@
+module local_source;
+static int value = 2;
+static int read() { return value; }
+namespace {
+  int extra() { return 0; }
+  struct Token { int n, tag; };
+}
+int inspect() {
+  Token t{read(), extra()};
+  return shared() + t.n + t.tag;
+}

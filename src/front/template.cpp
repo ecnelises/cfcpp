@@ -845,6 +845,15 @@ void Parser::template_decl(bool external) {
       def.partial = true;
     qualified_member =
         !owner && !def.partial && first > start && tokens[first - 1].is("::");
+    if (!owner && !qualified_member && module_scope) {
+      def.unit_local =
+          ns.contains("__anonymous") ||
+          std::any_of(tokens.begin() + start, tokens.begin() + match,
+                      [](const Token &t) { return t.is("static"); });
+      if (def.unit_local && exporting)
+        diagnostic(loc, "cannot export a template with internal linkage",
+                   "E.module.linkage");
+    }
     if (owner && std::any_of(tokens.begin() + start, tokens.begin() + match,
                              [](const Token &t) { return t.is("friend"); })) {
       def.friend_class = owner;

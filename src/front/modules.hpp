@@ -58,6 +58,11 @@ struct ModuleScope {
   bool interface = false, private_fragment = false;
   PublicNames published;
   Loc using_declaration;
+  // Only imported purviews need a disambiguator for internal symbols.
+  string local_suffix;
+  FileSet unnamed;
+  void finish_import(Context &ctx, size_t vars, size_t functions,
+                     size_t templates) const;
 
   ModuleBinding &binding(const string &name);
   void publish_function(Context &ctx, const string &name, Function &function);

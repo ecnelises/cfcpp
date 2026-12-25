@@ -610,7 +610,7 @@ struct Template {
   std::shared_ptr<const DependentType> alias_type;
   std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);
-  bool partial = false, forward = false;
+  bool partial = false, forward = false, unit_local = false;
   bool is_concept = false, guide = false, constructor = false;
   bool explicit_object = false;
   bool exported = false;

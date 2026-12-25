@@ -188,6 +188,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
   }
   std::unordered_map<const ModuleUnit *, PublicNames> views;
   auto &access = ctx.modules.emplace();
+  unsigned import_id = 0;
   std::unordered_map<const ModuleUnit *, FileSet> forwarded;
   auto parse = [&](auto &&visit,
                    const ModuleUnit &unit) -> const PublicNames & {
@@ -250,6 +251,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       if (input.empty())
         return;
       auto vars = ctx.variables.size(), functions = ctx.functions.size();
+      auto templates = ctx.templates.size();
       parser.eof.loc = input.back().loc;
       parser.tokens = std::move(input);
       parser.pos = 0;
@@ -273,19 +275,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
             fail(f.loc, "external function definition in a header unit",
                  "E.module.header.definition");
         }
-      } else if (imported) {
-        for (size_t i = vars; i < ctx.variables.size(); ++i) {
-          auto &v = ctx.variables[i];
-          if (v.storage == Storage::Global && !v.inline_storage &&
-              !v.block_static && !v.is_static)
-            v.imported = true;
-        }
-        for (size_t i = functions; i < ctx.functions.size(); ++i) {
-          auto &f = ctx.functions[i];
-          if (!f.weak && !f.local)
-            f.imported = true;
-        }
-      }
+      } else if (imported)
+        scope.finish_import(ctx, vars, functions, templates);
     };
     size_t begin = 0;
     for (auto &d : unit.directives) {
@@ -293,6 +284,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       begin = d.end;
       if (d.kind == ModuleDirective::Named) {
         scope.prefix = domain;
+        if (imported)
+          scope.local_suffix = "$U" + to_string(++import_id);
         scope.interface = unit.interface;
         parser.module_scope = &scope;
         parser.ns = scope.prefix;

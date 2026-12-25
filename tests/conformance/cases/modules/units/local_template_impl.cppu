@@ -1,0 +1,4 @@
+module local_templates;
+template<class T> static int probe(T n) { return n * 2; }
+template<class T> static int state = 21;
+int inspect() { return available(probe(state<int>)); }

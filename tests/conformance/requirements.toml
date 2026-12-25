@@ -2431,3 +2431,34 @@ years = [26]
 positive = ["modules/reflect-namespace-parent", "modules/reflect-namespace-extend"]
 negative = ["modules/reflect-namespace-name"]
 boundary = ["modules/reflect-namespace-diamond", "modules/reflect-namespace-hidden"]
+
+[module-local-storage]
+clause = "basic.link"
+claim = "An implementation unit may define fresh internally linked helpers and still refer to module-linkage names from its provider."
+support = "partial"
+positive = ["modules/unit-local-independent", "modules/unit-local-part"]
+negative = ["modules/unit-local-variable", "modules/unit-local-function", "modules/unit-local-anonymous"]
+boundary = ["modules/unit-local-overload"]
+
+[module-local-introduction]
+clause = "module.import"
+claim = "Separate the binding lifetime of an internal name from earlier uses of the entity and from the provider's dynamic initialization."
+support = "partial"
+positive = ["modules/unit-local-init", "modules/unit-local-independent"]
+negative = ["modules/unit-local-qualified"]
+boundary = ["modules/unit-local-constant"]
+
+[module-internal-template]
+clause = "basic.link"
+claim = "Separate internally linked function and variable templates in module units and reject an attempt to export them."
+support = "partial"
+positive = ["modules/unit-local-template"]
+negative = ["modules/unit-local-static-template", "modules/unit-local-static-variable-template", "modules/unit-local-template-lookup"]
+
+[module-local-reflection]
+clause = "meta.reflection.member.queries"
+claim = "Querying members from another unit of the same module includes names with module linkage and excludes the provider's internal names."
+support = "partial"
+years = [26]
+positive = ["modules/unit-local-reflection"]
+boundary = ["modules/reflect-namespace-hidden"]

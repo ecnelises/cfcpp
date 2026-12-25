@@ -533,6 +533,11 @@ declarations from locally declared aliases and namespace extensions.
 [Alias reflection](../tests/conformance/cases/modules/reflect-alias-targets.cpp)
 resolves the owning declaration before interning a handle. The canonical
 type alone cannot identify the alias.
+The [end of an import](../src/front/module_local.cpp) also separates
+the lifetime of a declaration from the visibility of its name. An
+implementation unit shares the module domain, even when its static
+declarations have separate identities.
+
 Indices do not replace the private definitions needed by an exported
 template. A declaration's display name alone cannot establish ODR
 equivalence across translation units.

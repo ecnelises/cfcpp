@@ -242,6 +242,23 @@ provider and relinks. A changed signature, name or recorded location
 can also invalidate importers. The [incremental tests](../tests/incremental.py)
 cover both edits through a re-export, switching modes and a failed update.
 
+## Internal linkage across module units
+
+An [implementation unit](../tests/conformance/cases/modules/units/local_impl.cppu)
+can use a module-linkage helper from the primary interface. Its own
+`static` function and object can have the same names as those in that
+[interface](../tests/conformance/cases/modules/units/local_source.cppm).
+An import does not introduce the provider's internal names into a second
+translation unit. See [declaration precedence](https://timsong-cpp.github.io/cppwp/n5050/basic.lookup.general)
+and [linkage](https://timsong-cpp.github.io/cppwp/n5050/basic.link).
+
+The [import step](../src/front/module_local.cpp) ends the affected
+bindings after processing the provider. A mixed overload set retains
+the other candidates. Entities already bound in the provider stay alive
+for constant evaluation. Its [dynamic initialization](../tests/conformance/cases/modules/unit-local-init.cpp)
+runs with the defining unit. These checks do not cover all restrictions
+on exposing translation-unit-local entities in templates and inline bodies.
+
 ## Header visibility
 
 When directly importing a header unit, a separate preprocessing environment is used. After the import directive ends, the valid macro definitions from the header unit are visible. Repeated imports and diamond imports track the same identity and `#define` of `#undef`. Declarations imported via named modules do not carry these macros. Since C++23, `import std;` and `import std.compat;` provide the currently implemented standard library namespace interfaces and additional global C interfaces, respectively. Header and imported forms of interfaces share entities.
