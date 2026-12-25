@@ -257,6 +257,10 @@ struct ModuleDeclarations {
       bool brace_init = false;
       Loc init_location;
       ValuePattern default_value;
+      Access access = Access::Public;
+      bool no_unique_address = false;
+      ValuePattern bit_width;
+      ValuePattern alignment_expr;
       bool has_initializer() const { return value_init || default_value; }
     };
     bool is_class, is_union, is_final;

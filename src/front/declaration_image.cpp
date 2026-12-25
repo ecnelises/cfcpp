@@ -983,6 +983,14 @@ Json ModuleDeclarations::json() const {
                   {"location", site(f.location)},
                   {"mutable", f.mutable_field},
                   {"type", describe(f.type)}};
+        if (f.access != Access::Public)
+          item["access"] = access_name(f.access);
+        if (f.no_unique_address)
+          item["no_unique_address"] = true;
+        if (f.bit_width)
+          item["bit_width"] = f.bit_width->json();
+        if (f.alignment_expr)
+          item["alignment"] = f.alignment_expr->json();
         if (f.has_initializer()) {
           Json init{{"location", site(f.init_location)},
                     {"brace", f.brace_init}};
@@ -1683,6 +1691,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         ClassTemplate::Member item{
             id, site(field), field.at("mutable").boolean(),
             read_pattern(field.at("type"), entry.parameters)};
+        item.access = read_access(field);
+        if (!field.get("no_unique_address").null())
+          item.no_unique_address = field.at("no_unique_address").boolean();
+        if (!field.get("bit_width").null())
+          item.bit_width = read_value(field.at("bit_width"), entry.parameters);
+        if (!field.get("alignment").null())
+          item.alignment_expr =
+              read_value(field.at("alignment"), entry.parameters);
+        require(!item.bit_width ||
+                (!item.no_unique_address && !item.alignment_expr));
         if (!field.get("initializer").null()) {
           require(!body.is_union || ++initialized <= 1);
           auto &init = field.at("initializer");

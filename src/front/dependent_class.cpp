@@ -2,6 +2,7 @@
 #include "front/layout.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
+#include <bit>
 
 namespace cf::front {
 std::shared_ptr<const DependentClass>
@@ -26,7 +27,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
   if (!body[open].is("{"))
     return {};
   auto members = body.subspan(open + 1, body.size() - open - 3);
-  bool accessible = !result->is_class;
+  Access current_access = result->is_class ? Access::Private : Access::Public;
   size_t initialized_fields = 0;
   FileSet local{body[1].text};
   vector<string> earlier_fields;
@@ -35,13 +36,53 @@ DependentClass::parse(Context &ctx, const Template &def) {
       members = members.subspan(1);
       continue;
     }
-    if (members.size() >= 2 && members.front().is("public") &&
-        members[1].is(":")) {
-      accessible = true;
+    if (members.size() >= 2 && members[1].is(":") &&
+        (members[0].is("public") || members[0].is("protected") ||
+         members[0].is("private"))) {
+      current_access = members[0].is("public")      ? Access::Public
+                       : members[0].is("protected") ? Access::Protected
+                                                    : Access::Private;
       members = members.subspan(2);
       continue;
     }
-    if (!accessible)
+    bool no_unique_address = false;
+    ValuePattern align_expr;
+    while (!members.empty()) {
+      if (members.size() >= 5 && members[0].is("[") && members[1].is("[") &&
+          members[2].is("no_unique_address") && members[3].is("]") &&
+          members[4].is("]")) {
+        if (no_unique_address)
+          return {};
+        no_unique_address = true;
+        members = members.subspan(5);
+        continue;
+      }
+      if (members.size() >= 4 && members[0].is("alignas") &&
+          members[1].is("(")) {
+        if (align_expr)
+          return {};
+        int depth = 1;
+        size_t close = 2;
+        while (close < members.size() && depth > 0) {
+          if (members[close].is("("))
+            ++depth;
+          else if (members[close].is(")"))
+            --depth;
+          if (depth > 0)
+            ++close;
+        }
+        if (depth != 0 || close == 2)
+          return {};
+        align_expr =
+            DependentValue::parse(ctx, def, members.subspan(2, close - 2));
+        if (!align_expr)
+          return {};
+        members = members.subspan(close + 1);
+        continue;
+      }
+      break;
+    }
+    if (members.empty())
       return {};
     bool mut = members.front().is("mutable");
     if (mut)
@@ -52,19 +93,37 @@ DependentClass::parse(Context &ctx, const Template &def) {
     auto init = std::find_if(members.begin(), end, [](auto &word) {
       return word.is("=") || word.is("{");
     });
-    // A single identifier directly precedes the array suffix, default
-    // member initializer, or semicolon. Leave other forms to the full grammar.
+    // A single identifier directly precedes the array suffix, bit-field
+    // colon, default member initializer, or semicolon.
+    auto colon = std::find_if(members.begin(), init,
+                              [](auto &word) { return word.is(":"); });
     auto bracket = std::find_if(members.begin(), init,
                                 [](auto &word) { return word.is("["); });
-    if (bracket == members.begin())
-      return {};
-    auto &name = *(bracket - 1);
+    ValuePattern bit_width;
+    Tokens type;
+    const Token *name_tok = nullptr;
+    if (colon != init) {
+      if (no_unique_address || align_expr || colon == members.begin() ||
+          bracket < colon || colon + 1 == init)
+        return {};
+      name_tok = &*(colon - 1);
+      auto wtoks = std::span(&*(colon + 1), size_t(init - (colon + 1)));
+      bit_width = DependentValue::parse(ctx, def, wtoks);
+      if (!bit_width)
+        return {};
+      type.assign(members.begin(), colon - 1);
+    } else {
+      if (bracket == members.begin())
+        return {};
+      name_tok = &*(bracket - 1);
+      type.assign(members.begin(), bracket - 1);
+      type.insert(type.end(), bracket, init);
+    }
+    auto &name = *name_tok;
     if (!name.id() || keyword(name.text) ||
         std::ranges::find(def.params, name.text, &TemplateParam::name) !=
             def.params.end())
       return {};
-    Tokens type(members.begin(), bracket - 1);
-    type.insert(type.end(), bracket, init);
     // An injected class name or an earlier field can hide a namespace
     // binding. The class-scope parser handles those forms.
     if (std::ranges::any_of(type, [&](auto &word) {
@@ -75,6 +134,10 @@ DependentClass::parse(Context &ctx, const Template &def) {
     if (!pattern)
       return {};
     Field field{name.text, name.loc, mut, std::move(*pattern)};
+    field.access = current_access;
+    field.no_unique_address = no_unique_address;
+    field.bit_width = std::move(bit_width);
+    field.alignment_expr = std::move(align_expr);
     if (init != end) {
       if (result->is_union && ++initialized_fields > 1)
         return {};
@@ -155,6 +218,26 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     v->owner = &record;
     v->declared_at = ++record.declaration_count;
     v->mutable_field = field.mutable_field;
+    v->access = field.access;
+    v->no_unique_address = field.no_unique_address;
+    if (field.alignment_expr) {
+      auto expr = require_input(
+          field.alignment_expr->substitute(ctx, def, scopes.back()));
+      auto a = constant(ctx, expr);
+      if (a == 0 || a > 4096 || !std::has_single_bit(a) ||
+          int(a) < type->align())
+        diagnostic(loc, "invalid alignment specifier", "E.attr.alignas");
+      v->alignment = int(a);
+    }
+    if (field.bit_width) {
+      auto expr =
+          require_input(field.bit_width->substitute(ctx, def, scopes.back()));
+      auto w = constant(ctx, expr);
+      if (!type->integral() || w == 0 || int(w) > type->size() * 8 ||
+          field.no_unique_address || field.alignment_expr)
+        diagnostic(loc, "invalid bit-field width", "E.layout.bitfield");
+      v->bit_width = int(w);
+    }
     if (field.has_initializer()) {
       v->pending_default = true;
       ctx.dependent_defaults.emplace(

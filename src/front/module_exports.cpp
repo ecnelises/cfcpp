@@ -228,6 +228,15 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                       {"location", location(f.loc)},
                       {"mutable", f.mutable_field},
                       {"type", type_pattern(f.type, domains)}};
+            if (f.access != Access::Public)
+              item["access"] =
+                  f.access == Access::Private ? "private" : "protected";
+            if (f.no_unique_address)
+              item["no_unique_address"] = true;
+            if (f.bit_width)
+              item["bit_width"] = f.bit_width->json();
+            if (f.alignment_expr)
+              item["alignment"] = f.alignment_expr->json();
             if (f.has_initializer()) {
               Json init{{"brace", f.brace_init}};
               if (f.value_init)

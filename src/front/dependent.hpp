@@ -46,6 +46,10 @@ struct DependentClass {
     bool brace_init = false;
     Loc init_loc;
     ValuePattern default_value;
+    Access access = Access::Public;
+    bool no_unique_address = false;
+    ValuePattern bit_width;
+    ValuePattern alignment_expr;
     bool has_initializer() const { return value_init || default_value; }
   };
   Loc loc;

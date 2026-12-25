@@ -116,7 +116,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.fields.push_back({field.name, field.loc, field.mutable_field,
                                Pattern::capture(ctx, scope, field.type),
                                field.value_init, field.brace_init,
-                               field.init_loc, field.default_value});
+                               field.init_loc, field.default_value,
+                               field.access, field.no_unique_address,
+                               field.bit_width, field.alignment_expr});
       }
       entry.record = std::move(body);
     }
@@ -297,8 +299,10 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->fields.push_back(
             {field.name, field.location, field.mutable_field,
              field.type.intern(ctx, scope), field.value_init, field.brace_init,
-             field.init_location,
-             rebind_enums(field.default_value, ctx, scope)});
+             field.init_location, rebind_enums(field.default_value, ctx, scope),
+             field.access, field.no_unique_address,
+             rebind_enums(field.bit_width, ctx, scope),
+             rebind_enums(field.alignment_expr, ctx, scope)});
       def.class_pattern = std::move(pattern);
     } else {
       def.alias_location = entry.declaration;

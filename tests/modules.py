@@ -1124,6 +1124,50 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_members(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_members.cppm",
+                         "semantic-template-members.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_members.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_members.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_members.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_template_members.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_members.cfmi",
+                        "semantic-template-members.cpp")
+            self.write("bad_access.cpp",
+                       "import semantic_template_members;\n"
+                       "int f(AccessBox<int> b) { return b.priv; }\n")
+            self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_members.cfmi",
+                            "bad_access.cpp")
+            self.fixture("semantic_template_members.cppm")
+            self.invoke("", "-c", "semantic_template_members.cppm", "-o",
+                        "stm.o", "--module-semantic-only",
+                        "--module-output=stm.cfmi")
+            (self.path / "semantic_template_members.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stm.cfmi",
+                        "semantic-template-members.cpp", "stm.o", "-o",
+                        "stm-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stm-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_members;")
+            def bad_bitfield_nua(d):
+                t = next(x for x in d["templates"] if x["name"] == "BitPack")
+                t["record"]["fields"][0]["no_unique_address"] = True
+            image = copy.deepcopy(saved)
+            bad_bitfield_nua(image["units"][0]["declarations"])
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_defaulted_assign(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_defaulted_assign.cppm",
