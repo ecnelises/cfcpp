@@ -351,6 +351,7 @@ module-local `using`-directives, function types and function pointers
 user-defined literal operators,
 deleted functions and methods (including C++26 `= delete("reason")` messages),
 conversion operators, pointers to data and function members (including `nullptr` constants),
+C++23 explicit object parameters on methods,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 

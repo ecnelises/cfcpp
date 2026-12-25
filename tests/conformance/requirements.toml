@@ -3066,3 +3066,10 @@ years = [26]
 claim = "C++26 std::polymorphic provides value-semantic polymorphic storage preserving dynamic type on copy, with constexpr evaluation, stateful allocator propagation, and std::pmr::polymorphic."
 support = "partial"
 positive = ["library/memory-polymorphic"]
+
+[semantic-explicit-object]
+clause = "dcl.fct"
+years = [23, 26]
+claim = "Explicit object parameters on class methods (including lvalue, const lvalue, rvalue, and by-value forms and function pointer addresses) round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-explicit-object"]

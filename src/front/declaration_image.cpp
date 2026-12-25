@@ -663,6 +663,8 @@ Json ModuleDeclarations::json() const {
         Json prows{{"name", p.name},
                    {"location", site(p.location)},
                    {"type", describe(p.type)}};
+        if (p.is_object_param)
+          prows["object"] = true;
         if (p.default_expr)
           prows["default_expression"] = p.default_expr->json();
         else if (p.has_default)
@@ -1218,6 +1220,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tp.value_type = "int";
           visible_params.push_back(std::move(tp));
           Parameter item{pid, site(p), std::move(ptype)};
+          if (!p.get("object").null()) {
+            item.is_object_param = p.at("object").boolean();
+            require(!item.is_object_param ||
+                    (m.parameters.empty() && !m.is_static && !m.is_ctor &&
+                     !m.is_dtor && !m.is_virtual && !m.is_const &&
+                     !m.is_volatile && m.ref_qualifier == K::Void));
+          }
           if (!p.get("default_expression").null()) {
             require(p.get("default_initializer").null());
             item.has_default = true;
@@ -1499,6 +1508,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(names.insert(id).second);
       }
       Parameter item{id, site(p), type(p.at("type"))};
+      if (!p.get("object").null()) {
+        item.is_object_param = p.at("object").boolean();
+        require(!item.is_object_param);
+      }
       if (!p.get("default_expression").null()) {
         require(p.get("default_initializer").null());
         item.has_default = true;

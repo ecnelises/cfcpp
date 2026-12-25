@@ -98,6 +98,7 @@ struct ModuleDeclarations {
     bool has_default = false;
     string default_bytes;
     ValuePattern default_expr;
+    bool is_object_param = false;
   };
   struct Signature {
     string name;

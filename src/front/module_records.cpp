@@ -564,6 +564,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
         unsupported(param->loc, "attributed parameters");
       Parameter item{param->name, param->loc,
                      Type::capture(ctx, scope, param->type, param->loc)};
+      item.is_object_param = param->object_parameter;
       if (param->has_initializer()) {
         if (!capture_default(ctx, scope, *param, item.default_bytes,
                              item.default_expr))
@@ -925,12 +926,19 @@ void ModuleDeclarations::define_records(Context &ctx,
         f.defined =
             !m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr));
       }
-      for (auto &p : m.parameters) {
+      for (size_t pi = 0; pi < m.parameters.size(); ++pi) {
+        auto &p = m.parameters[pi];
+        if (p.is_object_param &&
+            (pi != 0 || m.is_static || m.is_ctor || m.is_dtor || m.is_virtual ||
+             m.is_const || m.is_volatile || m.ref_qualifier != K::Void))
+          invalid(p.location, "invalid explicit object parameter");
         auto ptype = p.type.intern(ctx, scope, p.location);
         if (ptype->k == K::Void || ptype->array())
           invalid(p.location, "invalid method parameter");
-        f.params.push_back(
-            ctx.variable(p.name, ptype, p.location, Storage::Parameter));
+        auto *param =
+            ctx.variable(p.name, ptype, p.location, Storage::Parameter);
+        param->object_parameter = p.is_object_param;
+        f.params.push_back(param);
       }
       if (f.implicit_object()) {
         f.self = ctx.variable(
