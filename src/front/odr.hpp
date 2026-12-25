@@ -32,6 +32,8 @@ class DefinitionIndex {
   };
   Map<Definition> definitions;
   Map<Selection> constructors;
+  void select_constructor(const Record &record, const string &kind,
+                          const Variable &field, size_t index, Selection next);
   void implicit_default(Expr init);
   static void collect(const Context &ctx, Expr root, Ty result,
                       Definition &definition);

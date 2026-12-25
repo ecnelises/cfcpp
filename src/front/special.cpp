@@ -106,6 +106,7 @@ void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
 // throw does not by itself make a destructor potentially throwing. The
 // implicit specification depends on the bases and non-static data members.
 void Parser::complete_special_members(Record &r) {
+  complete_copy_parameters(r);
   auto &ctor = r.default_ctor;
   auto &dtor = r.destructor;
   bool virtual_dtor = false;

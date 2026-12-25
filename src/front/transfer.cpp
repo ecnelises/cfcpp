@@ -11,8 +11,9 @@ bool transfer_member(const Function &f) {
   return param->ref() && param->elem->plain == f.owner->type;
 }
 
-Transfer transfer_for(Ty type, bool assignment, bool rvalue,
-                      bool const_source) {
+namespace {
+Transfer select_transfer(Ty type, bool assignment, bool rvalue,
+                         bool const_source, bool definition) {
   Transfer result;
   result.move = rvalue && !const_source;
   result.const_source = const_source;
@@ -20,10 +21,12 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     result.deleted = true;
   if (type->array()) {
     auto element = transfer_for(type->elem, assignment, rvalue, const_source);
-    // Arrays have no operation of their own. The element function must be
-    // invoked once for each subobject, even when the first address coincides.
+    // Only the element selects a function. Preserve the original source
+    // category for each element in the lowering loop.
     element.method = nullptr;
     element.selected = nullptr;
+    element.move = rvalue;
+    element.const_source = const_source;
     return element;
   }
   if (!type->object()) {
@@ -47,12 +50,15 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     if (method->ctor == assignment)
       continue;
     auto &slot = takes_rvalue ? move : copy;
-    if (!slot || param->elem->is_const == const_source)
+    // An rvalue falling back to copy cannot bind a non-const lvalue
+    // reference even when the source itself is non-const.
+    bool want_const = const_source || (rvalue && !takes_rvalue);
+    if (!slot || param->elem->is_const == want_const)
       slot = method;
   }
-  if (rvalue && move &&
-      move->non_object_parameters().front()->type->elem->is_const)
-    result.move = true;
+  if (rvalue && move)
+    result.move = !const_source ||
+                  move->non_object_parameters().front()->type->elem->is_const;
   if (!move && suppress_move)
     result.move = false;
   auto selected = result.move ? move : copy;
@@ -70,7 +76,11 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
       return result;
     }
   } else if (!result.move) {
-    result.deleted |= declares_move;
+    // The implicit parameter has one signature for the class. Even a
+    // mutable argument can bind to const X& and copy const subobjects.
+    result.const_source = record->accepts_const_copy(assignment);
+    result.deleted |=
+        declares_move || ((const_source || rvalue) && !result.const_source);
   }
   result.trivial = record->virtual_bases.empty() && !record->polymorphic();
   for (auto field : record->fields) {
@@ -82,7 +92,7 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     while (part->array())
       part = part->elem;
     auto sub = transfer_for(part, assignment, result.move,
-                            result.const_source || part->is_const);
+                            result.const_subobject(field, part));
     result.deleted |= sub.deleted || (record->is_union && !sub.trivial);
     if (sub.selected && !sub.selected->owner->permits(
                             sub.selected->access, record, selected,
@@ -99,11 +109,22 @@ Transfer transfer_for(Ty type, bool assignment, bool rvalue,
     result.trivial = false;
     result.no_throw = selected->no_throw;
   }
-  // An implicitly generated move whose definition would be deleted is
-  // ignored by overload resolution. A const copy may still be viable.
-  if (result.move && result.deleted && !selected)
+  // A defaulted move defined as deleted is ignored at a call. Keep
+  // the deleted declaration for class completion and reflection.
+  if (!definition && result.move && result.deleted &&
+      (!selected || selected->defaulted_first()))
     return transfer_for(type, assignment, false, true);
   return result;
+}
+} // namespace
+
+Transfer transfer_for(Ty type, bool assignment, bool rvalue,
+                      bool const_source) {
+  return select_transfer(type, assignment, rvalue, const_source, false);
+}
+
+Transfer declared_transfer(Ty type, bool assignment, bool move, bool is_const) {
+  return select_transfer(type, assignment, move, is_const, true);
 }
 
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source) {
@@ -219,9 +240,9 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
   }
   // An exception from one member destroys the preceding members only.
   size_t start = rollback.size();
-  auto member = [&](int target, int source, Ty part, bool base) {
-    transfer(target, source, part, assignment, plan.move,
-             plan.const_source || part->is_const, base);
+  auto member = [&](int target, int source, Ty part, bool base,
+                    bool immutable) {
+    transfer(target, source, part, assignment, plan.move, immutable, base);
     if (!assignment)
       completed_part(target, part, base);
   };
@@ -232,7 +253,8 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
       // case below so the host's argument order cannot change CFIR.
       int target = offset(dest, delta);
       int source = offset(src, delta);
-      member(target, source, type->elem, false);
+      member(target, source, type->elem, false,
+             plan.const_source || type->elem->is_const);
     }
   } else {
     if (!assignment && !as_base)
@@ -242,7 +264,8 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
         continue;
       int target = subobject_address(dest, type->record, field->offset);
       int source = subobject_address(src, type->record, field->offset);
-      member(target, source, field->type, field->is_base);
+      member(target, source, field->type, field->is_base,
+             plan.const_subobject(field, field->type));
     }
     if (!assignment)
       set_dynamic_type(dest, type->record);

@@ -116,8 +116,9 @@ const Handles &ReflectionStore::implicit_members(Record *r) {
     for (bool move : {false, true}) {
       if (move ? !allow_move : (assign ? copy_assign : copy_ctor))
         continue;
-      auto plan = transfer_for(t, assign, move, !move);
-      auto param = ty.ref(ty.qualify(t, !move), move);
+      bool is_const = !move && r->accepts_const_copy(assign);
+      auto plan = declared_transfer(t, assign, move, is_const);
+      auto param = ty.ref(ty.qualify(t, is_const), move);
       add(!assign, false, param,
           plan.deleted || (!move && (move_ctor || move_assign)), plan.no_throw);
     }

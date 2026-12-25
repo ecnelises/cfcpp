@@ -641,6 +641,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         if (probe)
           probe->candidate(*f, "rejected", reason, argument);
       };
+      if (f->defaulted_first() && f->is_deleted && transfer_member(*f) &&
+          f->non_object_parameters().front()->type->k == K::RRef) {
+        reject("deleted-defaulted-move");
+        continue;
+      }
       if (f->method() && !object && !f->ctor) {
         reject("missing-object");
         continue;
@@ -1202,9 +1207,10 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
   return e;
 }
 void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
-                              bool const_source, const Loc &loc) {
+                              bool const_source, const Loc &loc, Expr use) {
   if (type->array())
-    return prepare_transfer(type->elem, assignment, rvalue, const_source, loc);
+    return prepare_transfer(type->elem, assignment, rvalue, const_source, loc,
+                            use);
   if (!type->object())
     return;
   auto plan = transfer_for(type, assignment, rvalue, const_source);
@@ -1215,7 +1221,12 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
                assignment ? "E.assign.deleted" : "E.copy.deleted");
   if (plan.selected)
     require_access(*plan.selected, loc, type->record);
-  if (unevaluated || plan.trivial)
+  if (unevaluated)
+    return;
+  if (use && !assignment && !plan.method && ctx.opt.inputs.size() > 1)
+    ctx.used_transfers.try_emplace(
+        use, TransferUse{type, loc, plan.move, plan.const_source});
+  if (plan.trivial)
     return;
   require_transfer_parts(type, assignment, plan, loc);
 }
@@ -1239,7 +1250,7 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
       if (!part->object())
         continue;
       auto sub = transfer_for(part, assignment, step.move,
-                              step.const_source || part->is_const);
+                              step.const_subobject(field, part));
       if (!sub.trivial)
         visit(visit, part, sub);
     }
@@ -1294,8 +1305,9 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
         diagnostic(loc, "use of deleted copy or move constructor",
                    "E.copy.deleted");
       if (!plan.method) {
-        prepare_transfer(t, false, arg->xvalue, arg->type->is_const, loc);
-        return ctx.make(N::Construct, loc, t, {arg}, "memberwise");
+        auto init = ctx.make(N::Construct, loc, t, {arg}, "memberwise");
+        prepare_transfer(t, false, arg->xvalue, arg->type->is_const, loc, init);
+        return init;
       }
       return invoke(plan.method, std::move(args), nullptr, loc);
     }

@@ -109,7 +109,7 @@ Expr Parser::lambda() {
                  "implicit capture required only by a contract assertion",
                  "E.contract.capture");
     if (t->object() && (e->lvalue || e->xvalue))
-      prepare_transfer(t, false, e->xvalue, e->type->is_const, name.loc);
+      prepare_transfer(t, false, e->xvalue, e->type->is_const, name.loc, e);
     if (closure.field(name.text))
       diagnostic(name.loc, "duplicate lambda capture '" + name.text + "'",
                  "E.lambda.capture");

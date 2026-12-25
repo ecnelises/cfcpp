@@ -388,8 +388,8 @@ void Parser::record_body(Record *r) {
     if (!method->defaulted || !transfer_member(*method))
       continue;
     auto param = method->non_object_parameters().front()->type;
-    auto plan = transfer_for(r->type, !method->ctor, param->k == K::RRef,
-                             param->elem->is_const);
+    auto plan = declared_transfer(r->type, !method->ctor, param->k == K::RRef,
+                                  param->elem->is_const);
     method->is_deleted = plan.deleted;
     if (!method->explicit_noexcept)
       method->no_throw = plan.no_throw;

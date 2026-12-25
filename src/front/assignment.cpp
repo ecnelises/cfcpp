@@ -1,5 +1,4 @@
 #include "front/assignment.hpp"
-#include <algorithm>
 
 namespace cf::front {
 namespace {
@@ -14,27 +13,41 @@ bool copy_assignment(const Function &fn) {
   return type->plain == fn.owner->type;
 }
 
-// [class.copy.assign] An implicitly declared copy assignment takes X& if
-// any base or class member has only a non-const copy assignment.
-bool const_copy(Ty type) {
-  while (type->array())
-    type = type->elem;
-  if (!type->object())
-    return true;
+// [class.copy.ctor], [class.copy.assign] Determine the signature once,
+// when all subobjects are complete. A deleted const copy still counts
+// when deriving the parameter type of a containing class.
+bool accepts_const(const Record &record, bool assignment) {
   bool declared = false;
-  for (auto fn : type->record->methods) {
-    if (!copy_assignment(*fn))
+  for (auto fn : record.methods) {
+    if (assignment ? !copy_assignment(*fn)
+                   : (!fn->ctor || !transfer_member(*fn)))
+      continue;
+    auto param = fn->non_object_parameters().front()->type;
+    if (param->k == K::RRef)
       continue;
     declared = true;
-    auto param = fn->non_object_parameters().front()->type;
     if (!param->ref() || param->elem->is_const)
       return true;
   }
-  return !declared && std::ranges::all_of(type->record->fields, [](auto field) {
-    return const_copy(field->type);
-  });
+  if (declared)
+    return false;
+  for (auto field : record.fields) {
+    if (field->is_virtual_base && (!assignment && record.abstract))
+      continue;
+    auto type = field->type;
+    while (type->array())
+      type = type->elem;
+    if (type->object() && !type->record->accepts_const_copy(assignment))
+      return false;
+  }
+  return true;
 }
 } // namespace
+
+void complete_copy_parameters(Record &r) {
+  r.const_copy = accepts_const(r, false);
+  r.const_assignment = accepts_const(r, true);
+}
 
 AssignmentCandidates::AssignmentCandidates(TypeSystem &types, Ty type,
                                            Overloads declared)
@@ -48,7 +61,7 @@ AssignmentCandidates::AssignmentCandidates(TypeSystem &types, Ty type,
     if (fn->dtor || transfer_member(*fn))
       suppress_move = true;
   }
-  copy_source.type = types.ref(types.qualify(type, const_copy(type)));
+  copy_source.type = types.ref(types.qualify(type, record->const_assignment));
   copy.owner = record;
   copy.params.push_back(&copy_source);
   candidates.push_back(&copy);

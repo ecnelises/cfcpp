@@ -414,7 +414,7 @@ class Parser {
   Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
-                        bool const_source, const Loc &loc);
+                        bool const_source, const Loc &loc, Expr use = nullptr);
   Expr unary(string op, Expr value, Loc loc, bool postfix = false);
   Expr binary(string op, Expr a, Expr b, Loc loc);
   Expr conditional(Expr cond, Expr yes, Expr no, Loc loc);

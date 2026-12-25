@@ -236,16 +236,42 @@ void DefinitionIndex::add(const Template &pattern,
           std::move(definition));
 }
 
+void DefinitionIndex::select_constructor(const Record &record,
+                                         const string &kind,
+                                         const Variable &field, size_t index,
+                                         Selection next) {
+  auto key = record.name + ":" + kind + ":" +
+             (record.is_union ? field.name : to_string(index));
+  auto [it, inserted] = constructors.try_emplace(key, std::move(next));
+  if (inserted)
+    return;
+  auto &previous = it->second;
+  if (!next.local && !previous.local && previous.symbol == next.symbol)
+    return;
+  auto subobject = field.is_base ? "base '" + field.type->name + "'"
+                                 : "member '" + field.name + "'";
+  conflict(next.use, previous.use, record.name,
+           "implicit " + kind +
+               " constructor selects different constructors for " + subobject,
+           "constructor", next.declaration, previous.declaration);
+}
+
+namespace {
+bool compare_construction(const Record &record) {
+  return !record.enclosing_function && !record.type->unit_local &&
+         comparable(record.type) &&
+         (!record.primary_template ||
+          source_definition(record.primary_template->body));
+}
+} // namespace
+
 // [basic.def.odr] An implicitly defined default constructor must select
 // the same constructor for each corresponding subobject. Match by
 // construction slot even when default arguments add different numbers
 // of expressions to the two calls.
 void DefinitionIndex::implicit_default(Expr init) {
   const auto &record = *init->type->record;
-  if (record.default_ctor.method || record.enclosing_function ||
-      record.type->unit_local || !comparable(record.type) ||
-      (record.primary_template &&
-       !source_definition(record.primary_template->body)))
+  if (record.default_ctor.method || !compare_construction(record))
     return;
   for (size_t i = 0; i < init->children.size(); ++i) {
     auto part = init->children[i];
@@ -259,21 +285,8 @@ void DefinitionIndex::implicit_default(Expr init) {
     if (!field)
       continue;
     auto &fn = *part->fn;
-    auto key =
-        record.name + ":" + (record.is_union ? field->name : to_string(i));
-    auto [it, inserted] = constructors.try_emplace(
-        key, Selection{init->loc, fn.loc, fn.symbol, fn.local});
-    auto &previous = it->second;
-    if (!inserted &&
-        (fn.local || previous.local || previous.symbol != fn.symbol)) {
-      auto subobject = field->is_base ? "base '" + field->type->name + "'"
-                                      : "member '" + field->name + "'";
-      conflict(
-          init->loc, previous.use, record.name,
-          "implicit default constructor selects different constructors for " +
-              subobject,
-          "constructor", fn.loc, previous.declaration);
-    }
+    select_constructor(record, "default", *field, i,
+                       {init->loc, fn.loc, fn.symbol, fn.local});
   }
 }
 
@@ -288,13 +301,58 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
   // substitution, an unevaluated operand or a discarded statement can
   // also build a complete initialization tree.
   std::unordered_set<Expr> visited;
-  std::unordered_set<const Record *> compared;
+  std::unordered_set<const Record *> defaults, copies, moves;
+  // Only a memberwise transfer reaches the subobjects. A user-provided
+  // call has its own body, and a union copies its object representation.
+  auto transfer = [&](auto &&self, const Record &record, const Transfer &plan,
+                      const Loc &use) -> void {
+    if (plan.method || plan.deleted || record.is_union ||
+        !compare_construction(record))
+      return;
+    auto &seen = plan.move ? moves : copies;
+    if (!seen.insert(&record).second)
+      return;
+    for (size_t i = 0; i < record.fields.size(); ++i) {
+      auto field = record.fields[i];
+      if (record.abstract && field->is_virtual_base)
+        continue;
+      auto part = field->type;
+      while (part->array())
+        part = part->elem;
+      if (!part->object())
+        continue;
+      auto sub = transfer_for(part, false, plan.move,
+                              plan.const_subobject(field, part));
+      if (!plan.selected) {
+        auto fn = sub.selected;
+        auto symbol =
+            fn ? fn->symbol
+               : part->plain->name + (sub.move           ? ":move"
+                                      : sub.const_source ? ":const-copy"
+                                                         : ":copy");
+        if (!symbol.empty())
+          select_constructor(record, plan.move ? "move" : "copy", *field, i,
+                             {use, fn ? fn->loc : part->record->loc,
+                              std::move(symbol), fn && fn->local});
+      }
+      self(self, *part->record, sub, use);
+    }
+  };
   auto visit = [&](auto &&self, Expr e) -> void {
-    if (!e || e->children.empty() || !visited.insert(e).second)
+    if (!e || !visited.insert(e).second)
+      return;
+    // Copy-initialization can retain just a name expression. The use
+    // carries the selected parameter even when no call node is emitted.
+    if (auto it = ctx.used_transfers.find(e); it != ctx.used_transfers.end()) {
+      auto &item = it->second;
+      auto step = transfer_for(item.type, false, item.move, item.const_source);
+      transfer(transfer, *item.type->record, step, item.loc);
+    }
+    if (e->children.empty())
       return;
     if (e->kind == N::Init && e->type && e->type->object() &&
         (e->text == "default" || e->text == "value") &&
-        compared.insert(e->type->record).second)
+        defaults.insert(e->type->record).second)
       implicit_default(e);
     if (e->kind == N::Construct && e->text == "inherited") {
       // The second child describes the inherited constructor's layout.

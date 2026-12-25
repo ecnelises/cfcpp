@@ -397,6 +397,10 @@ struct Record {
   Function *deallocation = nullptr;
   SpecialMember default_ctor, destructor;
   bool const_default = false;
+  bool const_copy = true, const_assignment = true;
+  bool accepts_const_copy(bool assignment) const {
+    return assignment ? const_assignment : const_copy;
+  }
   Record *enclosing = nullptr;
   Function *enclosing_function = nullptr;
   std::unordered_set<const Record *> friend_classes;
@@ -450,7 +454,12 @@ struct Transfer {
   bool move = false;
   bool const_source = false;
   bool bind_copy = false;
+  bool const_subobject(const Variable *field, Ty part) const {
+    return part->is_const || (const_source && !field->mutable_field);
+  }
 };
+void complete_copy_parameters(Record &r);
+Transfer declared_transfer(Ty type, bool assignment, bool move, bool is_const);
 bool implicit_operation_throws(Expr e, Ty result = nullptr);
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
 bool transfer_member(const Function &f);
@@ -662,6 +671,11 @@ struct DefaultSyntax {
   Loc loc;
   string tokens;
 };
+struct TransferUse {
+  Ty type;
+  Loc loc;
+  bool move, const_source;
+};
 struct Context {
   const CompileRequest &opt;
   std::optional<ModuleVisibility> modules;
@@ -699,6 +713,7 @@ struct Context {
   // Only populated when comparing definitions across translation units.
   std::unordered_map<Expr, DefaultSyntax> default_syntax;
   std::unordered_map<Expr, Args> used_defaults;
+  std::unordered_map<Expr, TransferUse> used_transfers;
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
   std::unordered_map<Ty, ClassBinding> pending_classes;

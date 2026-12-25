@@ -502,7 +502,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                         "reference");
       result->lvalue = true;
     }
-    prepare_transfer(type, false, result->xvalue, result->type->is_const, loc);
+    prepare_transfer(type, false, result->xvalue, result->type->is_const, loc,
+                     result);
   }
   return result;
 }
