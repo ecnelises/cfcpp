@@ -2575,3 +2575,19 @@ support = "partial"
 positive = ["library/launder-nested-provider", "library/launder-slot-in-member"]
 negative = ["vm/launder-nested-dead", "vm/launder-nested-wrong"]
 boundary = ["library/launder-nested-destroy"]
+
+[potentially-constant-scalar]
+clause = "expr.const"
+claim = "Read a scalar initialized outside the evaluation only when the variable can supply a constant value. A constexpr object or a qualifying const integral or enumeration object can do so."
+support = "partial"
+positive = ["language/constinit-integral-read"]
+negative = ["diagnostics/constant-read-floating", "diagnostics/constant-read-null", "diagnostics/constant-read-local", "diagnostics/constant-read-indirect", "diagnostics/constinit-mutable-read"]
+boundary = ["language/constant-read-initialized"]
+
+[constinit-storage]
+clause = "dcl.constinit"
+claim = "Require static initialization even for writable constinit objects, while distinguishing a constant address from a constant value."
+support = "partial"
+positive = ["language/constinit-integral-read"]
+negative = ["diagnostics/constinit-not-static-init", "diagnostics/constinit-double-read", "diagnostics/constinit-mutable-read", "diagnostics/constinit-local"]
+boundary = ["language/constinit-address-read"]

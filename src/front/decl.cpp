@@ -1110,8 +1110,13 @@ Expr Parser::declaration(bool global, bool field, bool decision,
           d.loc,
           "static or thread storage of consteval-only type requires constexpr",
           "E.reflect.storage");
+    // [expr.const] A successful static initialization alone does not
+    // permit value substitution. In particular constinit can designate
+    // a writable object. Its initializer is still checked below.
+    bool integral_constant = type->is_const && !type->is_volatile &&
+                             (type->integral() || type->k == K::Enum);
     if (v->init && type->scalar() && !type->member_function() &&
-        (spec.constant || spec.init || type->is_const)) {
+        (spec.constant || integral_constant)) {
       bool pointer = type->ptr() && spec.constant && storage == Storage::Local;
       auto c =
           try_constant(ctx, v->init, !pointer && (spec.constant || spec.init));
