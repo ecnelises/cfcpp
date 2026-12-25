@@ -23,8 +23,11 @@ template <class T>
             is_null_pointer_v<T>))
 struct hash<T> {
   __CF_HASH_CX size_t operator()(T value) const noexcept {
-    if constexpr (is_pointer_v<T>)
+    if constexpr (is_pointer_v<T>) {
+      if (value == nullptr)
+        return 0;
       return reinterpret_cast<size_t>(value);
+    }
     else if constexpr (is_null_pointer_v<T>)
       return 0;
     else if constexpr (is_floating_point_v<T>) {
