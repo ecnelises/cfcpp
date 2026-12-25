@@ -1021,11 +1021,24 @@ Json ModuleDeclarations::json() const {
         }
         fields.push_back(std::move(item));
       }
-      row["record"] = Json{{"key", r.is_union   ? "union"
-                                   : r.is_class ? "class"
-                                                : "struct"},
-                           {"final", r.is_final},
-                           {"fields", std::move(fields)}};
+      Json rec{{"key", r.is_union   ? "union"
+                       : r.is_class ? "class"
+                                    : "struct"},
+               {"final", r.is_final},
+               {"fields", std::move(fields)}};
+      if (!r.bases.empty()) {
+        Json::Array bases;
+        for (auto &b : r.bases) {
+          Json brow{{"type", describe(b.type)}, {"location", site(b.location)}};
+          if (b.access != Access::Public)
+            brow["access"] = access_name(b.access);
+          if (b.is_virtual)
+            brow["virtual"] = true;
+          bases.push_back(std::move(brow));
+        }
+        rec["bases"] = std::move(bases);
+      }
+      row["record"] = std::move(rec);
     } else
       row["target"] = describe(*def.target);
     patterns.push_back(std::move(row));
@@ -1717,6 +1730,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(key == "struct" || key == "class" || key == "union");
       ClassTemplate body{key == "class", key == "union",
                          record.at("final").boolean()};
+      if (!record.get("bases").null()) {
+        require(!body.is_union);
+        for (auto &b : record.at("bases").array()) {
+          auto btype = read_pattern(b.at("type"), entry.parameters);
+          require(btype.layers.empty() && !btype.cv.constant && !btype.cv.vol);
+          bool is_virtual =
+              !b.get("virtual").null() && b.at("virtual").boolean();
+          body.bases.push_back(
+              {std::move(btype), site(b), read_access(b), is_virtual});
+        }
+      }
       FileSet fields;
       vector<string> earlier_fields;
       size_t initialized = 0;

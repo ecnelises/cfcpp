@@ -127,6 +127,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       auto &pattern = *def->class_pattern;
       entry.declaration = pattern.loc;
       ClassTemplate body{pattern.is_class, pattern.is_union, pattern.is_final};
+      for (auto &b : pattern.bases)
+        body.bases.push_back({Pattern::capture(ctx, scope, b.type), b.loc,
+                              b.access, b.is_virtual});
       FileSet seen;
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
@@ -314,6 +317,16 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       pattern->is_class = body.is_class;
       pattern->is_union = body.is_union;
       pattern->is_final = body.is_final;
+      for (auto &b : body.bases) {
+        if (body.is_union)
+          invalid(b.location, "base class on union template");
+        auto bt = b.type.intern(ctx, scope);
+        if (!bt.layers.empty() || bt.cv.constant || bt.cv.vol ||
+            (bt.fixed && (!bt.fixed->object() || bt.fixed->record->is_union)))
+          invalid(b.location, "base class type");
+        pattern->bases.push_back(
+            {std::move(bt), b.location, b.access, b.is_virtual});
+      }
       for (auto &field : body.fields)
         pattern->fields.push_back(
             {field.name, field.location, field.mutable_field,

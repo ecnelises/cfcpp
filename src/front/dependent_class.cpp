@@ -3,6 +3,7 @@
 #include "front/parser.hpp"
 #include <algorithm>
 #include <bit>
+#include <climits>
 
 namespace cf::front {
 std::shared_ptr<const DependentClass>
@@ -28,7 +29,79 @@ DependentClass::parse(Context &ctx, const Template &def) {
   result->is_union = body[0].is("union");
   result->is_final = body[2].is("final");
   auto open = result->is_final ? 3u : 2u;
-  if (!body[open].is("{"))
+  if (!result->is_union && open < body.size() && body[open].is(":")) {
+    ++open;
+    for (;;) {
+      if (open >= body.size())
+        return {};
+      auto base_loc = body[open].loc;
+      if (open + 1 < body.size() && body[open].is("[") &&
+          body[open + 1].is("["))
+        return {};
+      Access access = result->is_class ? Access::Private : Access::Public;
+      bool is_virtual = false, explicit_access = false;
+      while (open < body.size() &&
+             (body[open].is("virtual") || body[open].is("public") ||
+              body[open].is("protected") || body[open].is("private"))) {
+        if (body[open].is("virtual")) {
+          if (is_virtual)
+            return {};
+          is_virtual = true;
+        } else {
+          if (explicit_access)
+            return {};
+          explicit_access = true;
+          access = body[open].is("public")      ? Access::Public
+                   : body[open].is("protected") ? Access::Protected
+                                                : Access::Private;
+        }
+        ++open;
+      }
+      auto start = open;
+      int angle = 0, paren = 0, bracket = 0;
+      while (open < body.size()) {
+        auto &tok = body[open];
+        if (!angle && !paren && !bracket && (tok.is(",") || tok.is("{")))
+          break;
+        if (tok.is("("))
+          ++paren;
+        else if (tok.is(")") && paren > 0)
+          --paren;
+        else if (tok.is("["))
+          ++bracket;
+        else if (tok.is("]") && bracket > 0)
+          --bracket;
+        else if (!paren && !bracket && tok.is("<"))
+          ++angle;
+        else if (!paren && !bracket && tok.is(">") && angle > 0)
+          --angle;
+        else if (!paren && !bracket && tok.is(">>") && angle > 0)
+          angle = angle >= 2 ? angle - 2 : 0;
+        ++open;
+      }
+      if (open == start || open >= body.size() || angle || paren || bracket)
+        return {};
+      auto base_tokens = body.subspan(start, open - start);
+      if (base_tokens.back().is("...") ||
+          std::ranges::any_of(base_tokens,
+                              [&](auto &w) { return w.is(body[1].text); }))
+        return {};
+      auto btype = DependentType::parse(ctx, def, base_tokens);
+      if (!btype || !btype->layers.empty() || btype->cv.constant ||
+          btype->cv.vol ||
+          (btype->fixed &&
+           (!btype->fixed->object() || btype->fixed->record->is_union)))
+        return {};
+      result->bases.push_back(
+          {std::move(*btype), base_loc, access, is_virtual});
+      if (body[open].is(",")) {
+        ++open;
+        continue;
+      }
+      break;
+    }
+  }
+  if (open >= body.size() || !body[open].is("{"))
     return {};
   auto members = body.subspan(open + 1, body.size() - open - 3);
   Access current_access = result->is_class ? Access::Private : Access::Public;
@@ -205,6 +278,63 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   record.is_class = pattern.is_class;
   record.is_union = pattern.is_union;
   record.is_final = pattern.is_final;
+  if (!pattern.bases.empty()) {
+    if (record.is_union)
+      diagnostic(record.loc, "invalid base clause", "E.class.base");
+    for (auto &b : pattern.bases) {
+      auto t = require_input(b.type.substitute(ctx, def, scopes.back()));
+      complete_class(t, b.loc);
+      if (!t->object() || t->incomplete() || t->record->is_union)
+        diagnostic(b.loc, "base must be a complete non-union class",
+                   "E.class.base");
+      if (t->record->is_final)
+        diagnostic(b.loc, "cannot derive from final class '" + t->name + "'",
+                   "E.class.final");
+      for (auto *prev : record.bases)
+        if (prev->type->plain == t->plain)
+          diagnostic(b.loc, "duplicate direct base '" + t->name + "'",
+                     "E.class.base");
+      check_exposure(b.loc, t, false, &record);
+      auto base = ctx.variable(unqualified(t->name), t, b.loc, Storage::Field);
+      base->is_base = true;
+      base->dependent_base = !b.type.fixed;
+      base->owner = &record;
+      base->access = b.access;
+      base->is_virtual_base = b.is_virtual;
+      record.align = std::max(record.align, t->align());
+      record.bases.push_back(base);
+      if (!b.is_virtual) {
+        base->offset = int(align_up(record.size, t->align()));
+        auto bytes = t->record->base_size();
+        if (int64_t(base->offset) + bytes > INT_MAX / 2)
+          diagnostic(b.loc, "class size exceeds implementation limit");
+        record.size = base->offset + bytes;
+        record.fields.push_back(base);
+      }
+    }
+    auto include_base = [&](Variable *edge) {
+      auto type = edge->type;
+      if (record.virtual_base(type->record))
+        return;
+      for (auto *direct : record.bases)
+        if (direct->is_virtual_base && direct->type == type) {
+          record.virtual_bases.push_back(direct);
+          return;
+        }
+      auto base = ctx.variable(edge->name, type, edge->loc, Storage::Field);
+      base->owner = &record;
+      base->is_base = base->is_virtual_base = true;
+      record.virtual_bases.push_back(base);
+    };
+    for (auto *direct : record.bases) {
+      for (auto *v : direct->type->record->virtual_bases)
+        include_base(v);
+      if (direct->is_virtual_base)
+        include_base(direct);
+    }
+    record.fields.insert(record.fields.begin(), record.virtual_bases.begin(),
+                         record.virtual_bases.end());
+  }
   for (auto &field : pattern.fields) {
     auto type = require_input(field.type.substitute(ctx, def, scopes.back()));
     auto &loc = field.loc;
@@ -251,9 +381,17 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     add_field(record, *v);
   }
+  record.layout_dispatch();
+  place_empty_bases(record);
   record.size = int(align_up(std::max(1, record.size), record.align));
   record.complete = true;
   observe_layout(ctx, record, "definition");
   complete_special_members(record);
+  if (record.virtual_destructor && !record.abstract) {
+    record.deallocation =
+        select_deallocation(record.type, record.loc, false, false);
+    if (!record.destructor.deleted)
+      request_destruction(record, record.loc, true);
+  }
 }
 } // namespace cf::front

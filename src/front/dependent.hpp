@@ -37,6 +37,12 @@ struct DependentType {
 // Template arguments remain positional until a particular specialization
 // needs a complete layout.
 struct DependentClass {
+  struct Base {
+    DependentType type;
+    Loc loc;
+    Access access = Access::Public;
+    bool is_virtual = false;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -54,6 +60,7 @@ struct DependentClass {
   };
   Loc loc;
   bool is_class = false, is_union = false, is_final = false;
+  vector<Base> bases;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,

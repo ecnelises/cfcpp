@@ -247,12 +247,27 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             fields.push_back(std::move(item));
           }
-          pattern["record"] = Json{{"key", r.is_union   ? "union"
-                                           : r.is_class ? "class"
-                                                        : "struct"},
-                                   {"location", location(r.loc)},
-                                   {"final", r.is_final},
-                                   {"fields", std::move(fields)}};
+          Json rec{{"key", r.is_union   ? "union"
+                           : r.is_class ? "class"
+                                        : "struct"},
+                   {"location", location(r.loc)},
+                   {"final", r.is_final},
+                   {"fields", std::move(fields)}};
+          if (!r.bases.empty()) {
+            Json::Array bases;
+            for (auto &b : r.bases) {
+              Json brow{{"type", type_pattern(b.type, domains)},
+                        {"location", location(b.loc)}};
+              if (b.access != Access::Public)
+                brow["access"] =
+                    b.access == Access::Private ? "private" : "protected";
+              if (b.is_virtual)
+                brow["virtual"] = true;
+              bases.push_back(std::move(brow));
+            }
+            rec["bases"] = std::move(bases);
+          }
+          pattern["record"] = std::move(rec);
         }
         if (!t->constraint.empty())
           pattern["constraint"] = spell(t->constraint);

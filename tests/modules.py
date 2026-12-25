@@ -1124,6 +1124,57 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_bases(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_bases.cppm",
+                         "semantic-template-bases.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_bases.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_bases.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_bases.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"bases"', json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_bases.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_bases.cfmi",
+                        "semantic-template-bases.cpp")
+            self.write("bad_access.cpp",
+                       "import semantic_template_bases;\n"
+                       "int f(SecretBase<int> s) { return s.b; }\n")
+            self.diagnostic("E.class.conversion", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_bases.cfmi",
+                            "bad_access.cpp")
+            self.fixture("semantic_template_bases.cppm")
+            self.invoke("", "-c", "semantic_template_bases.cppm", "-o",
+                        "stb.o", "--module-semantic-only",
+                        "--module-output=stb.cfmi")
+            (self.path / "semantic_template_bases.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stb.cfmi",
+                        "semantic-template-bases.cpp", "stb.o", "-o",
+                        "stb-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stb-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_bases;")
+            def base_with_pointer(d):
+                t = next(x for x in d["templates"] if x["name"] == "WithBase")
+                t["record"]["bases"][0]["type"]["layers"].append(
+                    {"kind": "pointer", "const": False, "volatile": False})
+            def base_on_union(d):
+                t = next(x for x in d["templates"] if x["name"] == "WithBase")
+                t["record"]["key"] = "union"
+            for corrupt in (base_with_pointer, base_on_union):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_builtin_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_builtin_templates.cppm",

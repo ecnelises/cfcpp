@@ -257,6 +257,12 @@ struct ModuleDeclarations {
     ValuePattern default_value;
   };
   struct ClassTemplate {
+    struct TemplateBase {
+      Pattern type;
+      Loc location;
+      Access access = Access::Public;
+      bool is_virtual = false;
+    };
     struct Member {
       string name;
       Loc location;
@@ -273,6 +279,7 @@ struct ModuleDeclarations {
       bool has_initializer() const { return value_init || default_value; }
     };
     bool is_class, is_union, is_final;
+    vector<TemplateBase> bases;
     vector<Member> fields;
   };
   struct TypeTemplate {

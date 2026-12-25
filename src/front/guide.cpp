@@ -481,16 +481,44 @@ void DeductionGuide::gather(Parser &use, const Template &target,
   if (def.class_pattern && def.body.empty()) {
     // A declaration-only class has no body to scan. Project just the
     // parameter forms needed by the fictional function.
-    if (std::ranges::all_of(
+    aggregate_bases =
+        std::ranges::all_of(def.class_pattern->bases, [](auto &b) {
+          return b.access == Access::Public && !b.is_virtual;
+        });
+    if (aggregate_bases &&
+        std::ranges::all_of(
             def.class_pattern->fields,
             [](auto &f) { return f.access == Access::Public; }) &&
-        std::ranges::none_of(def.params, &TemplateParam::pack))
-      for (auto &field : def.class_pattern->fields) {
-        auto form = TemplateMatch::project(field.type, def, &field);
-        if (!form)
-          break;
-        elements.push_back(make_member_element(std::move(*form), field.name));
+        std::ranges::none_of(def.params, &TemplateParam::pack)) {
+      vector<AggregateElement> projected;
+      bool ok = true;
+      if (!designated) {
+        for (auto &base : def.class_pattern->bases) {
+          auto form = TemplateMatch::project(base.type, def);
+          if (!form) {
+            ok = false;
+            break;
+          }
+          AggregateElement elem;
+          elem.form = std::move(*form);
+          elem.is_base = true;
+          projected.push_back(std::move(elem));
+        }
       }
+      if (ok) {
+        for (auto &field : def.class_pattern->fields) {
+          auto form = TemplateMatch::project(field.type, def, &field);
+          if (!form) {
+            ok = false;
+            break;
+          }
+          projected.push_back(
+              make_member_element(std::move(*form), field.name));
+        }
+      }
+      if (ok)
+        elements = std::move(projected);
+    }
   } else if (scan.take("{")) {
     while (!scan.done() && !scan.is("}")) {
       if (scan.take(";"))
@@ -668,10 +696,21 @@ void DeductionGuide::gather(Parser &use, const Template &target,
           result.is_class = tdef.class_pattern->is_class;
           if (tdef.class_pattern->is_union ||
               std::ranges::any_of(tdef.params, &TemplateParam::pack) ||
+              std::ranges::any_of(tdef.class_pattern->bases,
+                                  [](auto &b) {
+                                    return b.access != Access::Public ||
+                                           b.is_virtual;
+                                  }) ||
               std::ranges::any_of(tdef.class_pattern->fields, [](auto &f) {
                 return f.access != Access::Public;
               }))
             return std::nullopt;
+          for (auto &base : tdef.class_pattern->bases) {
+            auto form = TemplateMatch::project(base.type, tdef);
+            if (!form)
+              return std::nullopt;
+            result.bases.push_back(std::move(*form));
+          }
           for (auto &field : tdef.class_pattern->fields) {
             auto form = TemplateMatch::project(field.type, tdef, &field);
             if (!form)
