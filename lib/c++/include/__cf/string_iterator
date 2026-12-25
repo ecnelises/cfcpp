@@ -1,0 +1,85 @@
+#pragma once
+#include <__cf/iterator_traits>
+#include <compare>
+
+namespace std::__cf {
+// A position of zero is also a null pointer constant. Keep the iterator
+// constructor explicit so positional string modifiers and iterator-based
+// modifiers remain distinct overloads.
+template <class C> class StringIterator {
+  C *current = nullptr;
+
+public:
+  using iterator_concept = contiguous_iterator_tag;
+  using iterator_category = random_access_iterator_tag;
+  using value_type = remove_const_t<C>;
+  using difference_type = ptrdiff_t;
+  using pointer = C *;
+  using reference = C &;
+
+  constexpr StringIterator() noexcept = default;
+  constexpr explicit StringIterator(C *p) noexcept : current(p) {}
+  template <class U>
+    requires(!is_const_v<U> && is_same_v<C, const U>)
+  constexpr StringIterator(StringIterator<U> other) noexcept
+      : current(other.operator->()) {}
+
+  constexpr reference operator*() const noexcept { return *current; }
+  constexpr pointer operator->() const noexcept { return current; }
+  constexpr reference operator[](difference_type n) const noexcept {
+    return current[n];
+  }
+  constexpr StringIterator &operator++() noexcept {
+    ++current;
+    return *this;
+  }
+  constexpr StringIterator operator++(int) noexcept {
+    auto copy = *this;
+    ++*this;
+    return copy;
+  }
+  constexpr StringIterator &operator--() noexcept {
+    --current;
+    return *this;
+  }
+  constexpr StringIterator operator--(int) noexcept {
+    auto copy = *this;
+    --*this;
+    return copy;
+  }
+  constexpr StringIterator &operator+=(difference_type n) noexcept {
+    current += n;
+    return *this;
+  }
+  constexpr StringIterator &operator-=(difference_type n) noexcept {
+    current -= n;
+    return *this;
+  }
+  friend constexpr StringIterator operator+(StringIterator i,
+                                            difference_type n) noexcept {
+    i += n;
+    return i;
+  }
+  friend constexpr StringIterator operator+(difference_type n,
+                                            StringIterator i) noexcept {
+    return i + n;
+  }
+  friend constexpr StringIterator operator-(StringIterator i,
+                                            difference_type n) noexcept {
+    i -= n;
+    return i;
+  }
+  friend constexpr difference_type operator-(StringIterator a,
+                                             StringIterator b) noexcept {
+    return a.current - b.current;
+  }
+  friend constexpr bool operator==(StringIterator a,
+                                   StringIterator b) noexcept {
+    return a.current == b.current;
+  }
+  friend constexpr strong_ordering operator<=>(StringIterator a,
+                                               StringIterator b) noexcept {
+    return a.current <=> b.current;
+  }
+};
+} // namespace std::__cf

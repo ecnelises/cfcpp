@@ -1,0 +1,3 @@
+// Shared by <cstdio> and char_traits<char> without pulling stream
+// operations into the character traits. Both headers may define EOF.
+#define EOF (-1)

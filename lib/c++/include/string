@@ -4,6 +4,7 @@
 #include <__cf/polymorphic_allocator>
 #include <__cf/range_access>
 #include <__cf/ranges_begin>
+#include <__cf/string_iterator>
 #include <__cf/string_view>
 #include <__cf/version_string>
 #include <initializer_list>
@@ -32,8 +33,8 @@ public:
   using const_reference = const C &;
   using pointer = typename AT::pointer;
   using const_pointer = typename AT::const_pointer;
-  using iterator = C *;
-  using const_iterator = const C *;
+  using iterator = __cf::StringIterator<C>;
+  using const_iterator = __cf::StringIterator<const C>;
   static constexpr size_type npos = static_cast<size_type>(-1);
 
 private:
@@ -342,10 +343,14 @@ public:
       max_count = limit;
     return max_count > __small ? max_count - 1 : __small;
   }
-  constexpr iterator begin() noexcept { return data(); }
-  constexpr const_iterator begin() const noexcept { return data(); }
-  constexpr iterator end() noexcept { return data() + __len; }
-  constexpr const_iterator end() const noexcept { return data() + __len; }
+  constexpr iterator begin() noexcept { return iterator(data()); }
+  constexpr const_iterator begin() const noexcept {
+    return const_iterator(data());
+  }
+  constexpr iterator end() noexcept { return iterator(data() + __len); }
+  constexpr const_iterator end() const noexcept {
+    return const_iterator(data() + __len);
+  }
   constexpr const_iterator cbegin() const noexcept { return begin(); }
   constexpr const_iterator cend() const noexcept { return end(); }
 #include <__cf/reverse_members>

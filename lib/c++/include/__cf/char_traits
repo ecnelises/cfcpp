@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/eof>
 #include <compare>
 #include <cstdint>
 #include <iosfwd>
@@ -66,7 +67,7 @@ template <class C, class Int, class Position> struct CharacterTraits {
       dest[i] = ch;
     return dest;
   }
-  static constexpr Int eof() noexcept { return static_cast<Int>(-1); }
+  static constexpr Int eof() noexcept { return static_cast<Int>(EOF); }
   static constexpr bool eq_int_type(Int a, Int b) noexcept { return a == b; }
   static constexpr Int not_eof(Int value) noexcept {
     return eq_int_type(value, eof()) ? 0 : value;
