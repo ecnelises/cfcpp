@@ -99,6 +99,9 @@ Json DependentValue::json() const {
   if (parameter) {
     result["kind"] = "value-parameter";
     result["index"] = int(*parameter);
+  } else if (type_query_param) {
+    result["kind"] = op;
+    result["index"] = int(*type_query_param);
   } else if (!field_name.empty()) {
     result["kind"] = "field";
     result["name"] = field_name;
@@ -328,6 +331,18 @@ struct ValueReader {
     } else if (token.is("nullptr")) {
       node->literal_kind = K::Null;
       node->literal = 0;
+    } else if ((token.is("sizeof") || token.is("alignof")) &&
+               input.size() >= 3 && input[0].is("(") && input[1].id() &&
+               input[2].is(")")) {
+      auto p =
+          std::ranges::find(def.params, input[1].text, &TemplateParam::name);
+      if (p == def.params.end() || !p->type || p->pack)
+        return {};
+      next();
+      next();
+      next();
+      node->op = token.text;
+      node->type_query_param = p - def.params.begin();
     } else if (token.is("this") && input.size() >= 2 && input[0].is("->") &&
                input[1].id()) {
       next();
@@ -565,6 +580,35 @@ DependentValue::substitute(Context &ctx, const Template &def,
                            "'",
                        "E.init.member", node.loc);
       return p.invoke(f, std::move(eval_args), nullptr, node.loc);
+    }
+    if (node.type_query_param) {
+      auto index = *node.type_query_param;
+      if (index >= def.params.size())
+        return failure("unbound type template parameter", "E.template",
+                       node.loc);
+      auto it = scope.names.find(def.params[index].name);
+      if (it == scope.names.end() || !it->second)
+        return failure("unbound type template parameter", "E.template",
+                       node.loc);
+      Ty t = it->second;
+      if (t->ref())
+        t = t->elem;
+      if (node.op == "alignof")
+        while (t && t->array())
+          t = t->elem;
+      try {
+        p.complete_class(t, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+      if (!t || t->incomplete())
+        return failure(node.op + " requires a complete type", "E.template",
+                       node.loc);
+      auto e = ctx.literal(node.loc, ctx.types.size_type(),
+                           node.op == "sizeof" ? t->size() : t->align());
+      e->integer_literal = false;
+      return e;
     }
     if (node.parameter) {
       auto index = *node.parameter;

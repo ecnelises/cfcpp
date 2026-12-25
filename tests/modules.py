@@ -898,6 +898,52 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_sizeof_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_sizeof_templates.cppm",
+                         "semantic-sizeof-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_sizeof_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_sizeof_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_sizeof_templates.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_sizeof_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_sizeof_templates.cfmi",
+                        "semantic-sizeof-templates.cpp")
+            self.fixture("semantic_sizeof_templates.cppm")
+            self.invoke("", "-c", "semantic_sizeof_templates.cppm", "-o",
+                        "sst.o", "--module-semantic-only",
+                        "--module-output=sst.cfmi")
+            (self.path / "semantic_sizeof_templates.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sst.cfmi",
+                        "semantic-sizeof-templates.cpp", "sst.o", "-o",
+                        "sst-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sst-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_sizeof_templates;")
+            def bad_sizeof_value_param(d):
+                t = next(x for x in d["templates"] if x["name"] == "Metrics")
+                t["parameters"][1]["default_value"] = {
+                    "kind": "sizeof", "index": 1,
+                    "location": t["location"]
+                }
+            def bad_sizeof_oob(d):
+                t = next(x for x in d["templates"] if x["name"] == "Bytes")
+                t["target"]["layers"][0]["bound"]["index"] = 99
+            for corrupt in (bad_sizeof_value_param, bad_sizeof_oob):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_defaulted_eq(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_defaulted_eq.cppm",
@@ -2736,11 +2782,9 @@ int detail(int x);
                          "static int ext(); struct X{int a = ext();};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
-                         "export template<class T> struct A { int x = sizeof(T); };",
                          "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "export template<class... T> using A = int;",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
-                         "export template<class T> using A = T[sizeof(T)];",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}"):

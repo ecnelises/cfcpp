@@ -3097,3 +3097,9 @@ clause = "class.eq"
 claim = "Defaulted operator== and synthesized operator!= on classes with bases, nested records, and arrays round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-defaulted-eq"]
+
+[semantic-sizeof-templates]
+clause = "expr.sizeof"
+claim = "sizeof(T) and alignof(T) on type parameters in alias and aggregate class template bounds, defaults, and member initializers round-trip through semantic module interfaces."
+support = "partial"
+positive = ["modules/semantic-sizeof-templates"]

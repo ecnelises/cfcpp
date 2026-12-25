@@ -205,6 +205,36 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
         return *p;
     return {};
   }
+  if (value->type_query_param) {
+    if (!bindings)
+      return value;
+    auto i = *value->type_query_param;
+    if (i >= bindings->size())
+      return {};
+    auto dt = std::get_if<DependentType>(&(*bindings)[i]);
+    if (!dt)
+      return {};
+    if (dt->parameter && dt->layers.empty() && !dt->cv.constant &&
+        !dt->cv.vol) {
+      auto result = std::make_shared<DependentValue>(*value);
+      result->type_query_param = *dt->parameter;
+      return result;
+    }
+    if (dt->fixed && dt->layers.empty()) {
+      Ty t = dt->fixed;
+      if (t->ref())
+        t = t->elem;
+      if (t->incomplete())
+        return {};
+      auto result = std::make_shared<DependentValue>(*value);
+      result->literal_kind = state.ctx.types.size_type()->k;
+      result->literal = value->op == "sizeof" ? t->size() : t->align();
+      result->op.clear();
+      result->type_query_param.reset();
+      return result;
+    }
+    return {};
+  }
   if (!value->left)
     return value;
   auto result = std::make_shared<DependentValue>(*value);
@@ -219,7 +249,7 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
   // [temp.type] Fixed operands may arise after remapping an alias.
   // Fold from the leaves so shared argument graphs stay bounded.
   auto number = [](const ValuePattern &p) {
-    return !p || (!p->parameter && !p->left);
+    return !p || (!p->parameter && !p->type_query_param && !p->left);
   };
   if (number(result->left) && number(result->right)) {
     auto formed = result->substitute(state.ctx, {}, {});
@@ -306,9 +336,11 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
     return a == b;
   if (!seen.values[a.get()].insert(b.get()).second)
     return true;
-  return a->parameter == b->parameter && a->literal_kind == b->literal_kind &&
-         a->literal == b->literal && a->op == b->op &&
-         same(a->left, b->left, seen) && same(a->right, b->right, seen);
+  return a->parameter == b->parameter &&
+         a->type_query_param == b->type_query_param &&
+         a->literal_kind == b->literal_kind && a->literal == b->literal &&
+         a->op == b->op && same(a->left, b->left, seen) &&
+         same(a->right, b->right, seen);
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || a.fixed != b.fixed || a.cv != b.cv ||

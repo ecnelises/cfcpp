@@ -509,6 +509,11 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type());
       node->parameter = size_t(i);
+    } else if (kind == "sizeof" || kind == "alignof") {
+      auto i = part.at("index").integer();
+      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type());
+      node->op = kind;
+      node->type_query_param = size_t(i);
     } else {
       require(kind == "binary" || kind == "unary");
       node->op = part.at("operator").str();
