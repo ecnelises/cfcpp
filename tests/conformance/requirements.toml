@@ -2228,6 +2228,64 @@ positive = ["language/odr-nested-supplied"]
 negative = ["diagnostics/odr-nested-call", "diagnostics/odr-nested-chain", "diagnostics/odr-nested-sibling"]
 boundary = ["language/odr-nested-unused-call", "diagnostics/odr-nested-macro"]
 
+[common-return]
+clause = "range.common.overview"
+claim = "Use views::all for a common input and a common view for a non-common input with copyable iterators."
+support = "partial"
+positive = ["library/view-common-identity", "library/view-common-ctad", "library/view-common-pipe"]
+boundary = ["library/view-common-move-iterator", "library/view-common-constraints"]
+
+[common-construction]
+clause = "range.common.view"
+claim = "Require distinct endpoint types for the class and preserve the edition-specific converting constructor and base ownership rules."
+support = "partial"
+positive = ["library/view-common-ctad", "library/view-common-base"]
+negative = ["library/view-common-common-class"]
+boundary = ["library/view-common-constraints"]
+difference = ["library/view-common-forwarding"]
+
+[common-contiguous]
+clause = "range.common.view"
+claim = "Obtain the end of a sized random-access base from its beginning and distance, choosing independently for const access."
+support = "partial"
+positive = ["library/view-common-sized", "library/view-common-distance"]
+boundary = ["library/view-common-const"]
+
+[common-wrapped]
+clause = "range.common.view"
+claim = "For other bases use a common iterator for the iterator and sentinel and forward size only where supported."
+support = "partial"
+positive = ["library/view-common-unsized", "library/view-common-input", "library/view-common-legacy", "library/view-common-counted"]
+boundary = ["library/view-common-empty", "library/view-common-no-size", "library/view-common-reserve-absent"]
+
+[common-borrowing]
+clause = "ranges.syn"
+claim = "From C++23 propagate the borrowed-range property of the underlying view."
+support = "partial"
+difference = ["library/view-common-borrowed"]
+
+[common-reserve]
+clause = "range.common.view"
+claim = "Forward reserve hints separately for mutable and const approximately sized access."
+support = "partial"
+years = [26]
+positive = ["library/view-common-hint"]
+boundary = ["library/view-common-reserve-absent"]
+
+[ranges-feature-headers]
+clause = "support.limits.general"
+claim = "Provide the ranges feature-test value for the selected edition in each specified header and expose the reserve hint in <ranges> and <version> from C++26."
+support = "implemented"
+positive = ["library/ranges-feature-version", "library/ranges-feature-algorithm", "library/ranges-feature-functional", "library/ranges-feature-iterator", "library/ranges-feature-memory", "library/ranges-feature-ranges"]
+
+[common-default-initializable]
+clause = "range.common.view"
+claim = "Permit a non-default-initializable base view and conditionally declare the default constructor."
+support = "implemented"
+years = [23, 26]
+positive = ["library/view-common-base"]
+boundary = ["library/view-common-no-default"]
+
 [enclosed-type-block]
 clause = "basic.scope.block"
 claim = "Retrying a parenthesized type-id as an expression preserves the innermost block and ends local bindings at its closing brace."

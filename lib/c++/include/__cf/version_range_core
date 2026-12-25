@@ -1,0 +1,8 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_ranges 202406L
+#elif __cplusplus >= 202302L
+#define __cpp_lib_ranges 202302L
+#else
+#define __cpp_lib_ranges 201911L
+#endif

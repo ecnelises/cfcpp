@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_range_core>
 #define __cpp_lib_atomic_shared_ptr 201711L
 #define __cpp_lib_atomic_value_initialization 201911L
 #define __cpp_lib_assume_aligned 201811L

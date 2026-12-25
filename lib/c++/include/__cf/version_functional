@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_range_core>
 #define __cpp_lib_boyer_moore_searcher 201603L
 #define __cpp_lib_constexpr_functional 201907L
 #define __cpp_lib_transparent_operators 201510L

@@ -13,6 +13,7 @@
 #include <__cf/ranges_reverse>
 #include <__cf/ranges_size>
 #include <__cf/stream_iterator>
+#include <__cf/version_range_core>
 #include <compare>
 #include <concepts>
 #include <initializer_list>

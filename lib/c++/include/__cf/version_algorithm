@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_range_core>
 #define __cpp_lib_clamp 201603L
 #if __cplusplus >= 202302L
 #define __cpp_lib_shift 202202L

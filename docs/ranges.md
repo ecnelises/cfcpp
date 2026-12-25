@@ -24,6 +24,38 @@ int main() {
 
 [N4950](https://timsong-cpp.github.io/cppwp/n4950/range.utility.conv) specifies the incremental addition path using `back_inserter` or `inserter`. [N5050](https://timsong-cpp.github.io/cppwp/n5050/range.utility.conv) selects in the order of `emplace_back`, `push_back`, `emplace`, and `insert`, allowing space to be reserved with `reserve_hint`. The tests separately check the priority of each candidate, hints without exact length, [cleanup after a conversion throws](../tests/conformance/cases/library/ranges-to-cleanup.cpp), and single-pass coroutine input.
 
+## Matching endpoints
+
+[`views::common`](../lib/c++/include/__cf/range_common) adapts a range
+for an [algorithm that accepts two iterators of the same type](../tests/conformance/cases/library/view-common-legacy.cpp).
+If the endpoints already have the same type, the result is
+`views::all`. Otherwise the iterator must be copyable.
+
+* For a sized random-access view, `end()` advances the starting iterator
+  by the size. This [keeps a raw pointer](../tests/conformance/cases/library/view-common-sized.cpp)
+  when the range starts with one.
+* Other inputs store an iterator or sentinel in
+  [`common_iterator`](../lib/c++/include/__cf/common_iterator). This path
+  supports [single-pass input](../tests/conformance/cases/library/view-common-input.cpp).
+  An [unsized pointer range](../tests/conformance/cases/library/view-common-unsized.cpp)
+  retains forward iteration. Const and mutable access
+  [can select different paths](../tests/conformance/cases/library/view-common-const.cpp).
+
+The [C++20 constructor](https://timsong-cpp.github.io/cppwp/n4861/range.common)
+can explicitly construct a base from `views::all`.
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/range.common)
+conditions default construction on the base and the
+[synopsis](https://timsong-cpp.github.io/cppwp/n4950/ranges.syn)
+propagates its borrowing. [C++26](https://timsong-cpp.github.io/cppwp/n5050/range.adaptors#range.common)
+forwards reserve hints for approximately sized ranges.
+
+The values of `__cpp_lib_ranges` in the six specified headers follow
+[N4861](https://github.com/cplusplus/draft/blob/n4861/source/support.tex#L616),
+[N4950](https://github.com/cplusplus/draft/blob/n4950/source/support.tex#L653)
+and [N5050](https://github.com/cplusplus/draft/blob/n5050/source/support.tex#L753).
+The [C++26 reserve hint macro](https://github.com/cplusplus/draft/blob/n5050/source/support.tex#L773)
+is available in `<ranges>` and `<version>`.
+
 ## Predicate prefixes
 
 [`take_while` and `drop_while`](../lib/c++/include/__cf/range_while)

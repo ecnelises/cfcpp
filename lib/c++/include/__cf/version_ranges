@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_range_core>
 #if __cplusplus >= 202302L
 #define __cpp_lib_ranges_to_container 202202L
 #define __cpp_lib_ranges_cartesian_product 202207L
@@ -19,6 +20,7 @@
 #endif
 #if __cplusplus >= 202603L
 #define __cpp_lib_ranges_as_input 202502L
+#define __cpp_lib_ranges_reserve_hint 202502L
 #define __cpp_lib_ranges_cache_latest 202411L
 #define __cpp_lib_ranges_filter 202603L
 #define __cpp_lib_ranges_concat 202403L
