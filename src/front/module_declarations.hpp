@@ -275,6 +275,13 @@ struct ModuleDeclarations {
       Pattern type;
       Access access = Access::Public;
     };
+    struct TemplateStatic {
+      string name;
+      Loc location;
+      Pattern type;
+      ValuePattern value;
+      Access access = Access::Public;
+    };
     struct Member {
       string name;
       Loc location;
@@ -293,6 +300,7 @@ struct ModuleDeclarations {
     bool is_class, is_union, is_final;
     vector<TemplateBase> bases;
     vector<TemplateAlias> aliases;
+    vector<TemplateStatic> statics;
     vector<Member> fields;
   };
   struct TypeTemplate {

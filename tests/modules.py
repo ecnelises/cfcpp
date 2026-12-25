@@ -1124,6 +1124,51 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_statics(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_statics.cppm",
+                         "semantic-template-statics.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_statics.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_statics.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_statics.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"statics"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_statics.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_statics.cfmi",
+                        "semantic-template-statics.cpp")
+            self.write("bad_access.cpp",
+                       "import semantic_template_statics;\n"
+                       "int f() { return HiddenConst<int>::secret; }\n")
+            self.diagnostic("E.member.access", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_statics.cfmi",
+                            "bad_access.cpp")
+            self.fixture("semantic_template_statics.cppm")
+            self.invoke("", "-c", "semantic_template_statics.cppm", "-o",
+                        "sts.o", "--module-semantic-only",
+                        "--module-output=sts.cfmi")
+            (self.path / "semantic_template_statics.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sts.cfmi",
+                        "semantic-template-statics.cpp", "sts.o", "-o",
+                        "sts-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sts-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_statics;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Traits")
+            t["record"]["statics"][0]["value"]["index"] = 99
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_aliases(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_aliases.cppm",

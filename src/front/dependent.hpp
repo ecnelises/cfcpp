@@ -49,6 +49,13 @@ struct DependentClass {
     DependentType type;
     Access access = Access::Public;
   };
+  struct StaticConst {
+    string name;
+    Loc loc;
+    DependentType type;
+    ValuePattern value;
+    Access access = Access::Public;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -68,6 +75,7 @@ struct DependentClass {
   bool is_class = false, is_union = false, is_final = false;
   vector<Base> bases;
   vector<Alias> aliases;
+  vector<StaticConst> statics;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,

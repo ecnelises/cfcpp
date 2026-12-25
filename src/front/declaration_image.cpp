@@ -1062,6 +1062,19 @@ Json ModuleDeclarations::json() const {
         }
         rec["aliases"] = std::move(aliases);
       }
+      if (!r.statics.empty()) {
+        Json::Array statics;
+        for (auto &s : r.statics) {
+          Json srow{{"name", s.name},
+                    {"location", site(s.location)},
+                    {"type", describe(s.type)},
+                    {"value", s.value->json()}};
+          if (s.access != Access::Public)
+            srow["access"] = access_name(s.access);
+          statics.push_back(std::move(srow));
+        }
+        rec["statics"] = std::move(statics);
+      }
       row["record"] = std::move(rec);
     } else
       row["target"] = describe(*def.target);
@@ -1784,6 +1797,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           body.aliases.push_back({id, site(a),
                                   read_pattern(a.at("type"), entry.parameters),
                                   read_access(a)});
+        }
+      }
+      if (!record.get("statics").null()) {
+        for (auto &s : record.at("statics").array()) {
+          auto &id = s.at("name").str();
+          identifier(id, dialect);
+          require(!seen.contains(id) && fields.insert(id).second);
+          auto st = read_pattern(s.at("type"), entry.parameters);
+          require(st.layers.empty());
+          body.statics.push_back({id, site(s), std::move(st),
+                                  read_value(s.at("value"), entry.parameters),
+                                  read_access(s)});
         }
       }
       vector<string> earlier_fields;

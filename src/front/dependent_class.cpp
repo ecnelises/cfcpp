@@ -153,6 +153,65 @@ DependentClass::parse(Context &ctx, const Template &def) {
       members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
     }
+    if (members.size() >= 5 &&
+        (members[0].is("static") || members[0].is("constexpr") ||
+         members[0].is("inline"))) {
+      bool saw_static = false, saw_constexpr = false, saw_inline = false;
+      size_t s = 0;
+      bool dup = false;
+      while (s < members.size() &&
+             (members[s].is("static") || members[s].is("constexpr") ||
+              members[s].is("inline"))) {
+        bool &flag = members[s].is("static")      ? saw_static
+                     : members[s].is("constexpr") ? saw_constexpr
+                                                  : saw_inline;
+        if (flag) {
+          dup = true;
+          break;
+        }
+        flag = true;
+        ++s;
+      }
+      if (saw_static && saw_constexpr) {
+        if (dup)
+          return {};
+        auto spec_end = members.begin() + s;
+        auto end = std::ranges::find(members, ";", &Token::text);
+        if (end == members.end())
+          return {};
+        auto eq =
+            std::find_if(spec_end, end, [](auto &w) { return w.is("="); });
+        if (eq == end || eq - spec_end < 2 || eq + 1 == end)
+          return {};
+        if (std::any_of(spec_end, eq,
+                        [](auto &w) { return w.is("(") || w.is("["); }))
+          return {};
+        auto &name_tok = *(eq - 1);
+        if (!name_tok.id() || keyword(name_tok.text) ||
+            std::ranges::find(def.params, name_tok.text,
+                              &TemplateParam::name) != def.params.end() ||
+            local.contains(name_tok.text))
+          return {};
+        auto type_toks = std::span(&*spec_end, size_t((eq - 1) - spec_end));
+        if (std::ranges::any_of(type_toks, [&](auto &w) {
+              return w.id() && local.contains(w.text);
+            }))
+          return {};
+        auto pattern = DependentType::parse(ctx, def, type_toks);
+        if (!pattern || !pattern->layers.empty())
+          return {};
+        auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
+        auto val = DependentValue::parse(ctx, def, init_toks);
+        if (!val)
+          return {};
+        result->statics.push_back({name_tok.text, name_tok.loc,
+                                   std::move(*pattern), std::move(val),
+                                   current_access});
+        local.insert(name_tok.text);
+        members = members.subspan(size_t(end - members.begin()) + 1);
+        continue;
+      }
+    }
     bool no_unique_address = false;
     ValuePattern align_expr;
     while (!members.empty()) {
@@ -376,6 +435,36 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     record.declared_types.try_emplace(id, ++record.declaration_count);
     if (ctx.opt.dialect.year >= 26 && (id != t->name || t->k == K::Info))
       reflections(ctx).locations.try_emplace(id, a.loc);
+  }
+  for (auto &s : pattern.statics) {
+    auto type = require_input(s.type.substitute(ctx, def, scopes.back()));
+    if (!type->ref())
+      type = ctx.types.qualify(type, true, type->is_volatile);
+    if (type->k == K::Void || type->k == K::RRef)
+      diagnostic(s.loc, "invalid static data member type");
+    complete_class(type, s.loc);
+    if (type->incomplete())
+      diagnostic(s.loc, "incomplete object type '" + type->name + "'");
+    auto expr = require_input(s.value->substitute(ctx, def, scopes.back()));
+    expr = convert(expr, type);
+    auto id = record.name + "::" + s.name;
+    if (ctx.globals.contains(id))
+      diagnostic(s.loc, "redefinition of '" + id + "'", "E.decl.redefinition");
+    auto v = ctx.variable(id, type, s.loc, Storage::Global);
+    v->owner = &record;
+    v->access = s.access;
+    v->declared_at = ++record.declaration_count;
+    v->constant = true;
+    v->inline_storage = !record.type->unit_local;
+    v->is_static = record.type->unit_local;
+    v->symbol = v->object_symbol();
+    v->init = expr;
+    if (type->scalar() && !type->member_function()) {
+      if (auto c = try_constant(ctx, v->init, true); c && c->address.empty())
+        v->folded = ctx.literal(s.loc, type->plain, c->bits);
+    }
+    static_initialize(ctx, *v, true);
+    ctx.globals.emplace(id, v);
   }
   for (auto &field : pattern.fields) {
     auto type = require_input(field.type.substitute(ctx, def, scopes.back()));

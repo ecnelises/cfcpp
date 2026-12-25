@@ -139,6 +139,13 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.aliases.push_back(
             {a.name, a.loc, Pattern::capture(ctx, scope, a.type), a.access});
       }
+      for (auto &s : pattern.statics) {
+        if (!seen.insert(s.name).second)
+          unsupported(s.loc, "duplicate template static member");
+        body.statics.push_back({s.name, s.loc,
+                                Pattern::capture(ctx, scope, s.type), s.value,
+                                s.access});
+      }
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
             (ctx.opt.dialect.year < 26 || field.name != "_"))
@@ -340,6 +347,14 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       for (auto &a : body.aliases)
         pattern->aliases.push_back(
             {a.name, a.location, a.type.intern(ctx, scope), a.access});
+      for (auto &s : body.statics) {
+        auto st = s.type.intern(ctx, scope);
+        if (!st.layers.empty())
+          invalid(s.location, "static member type");
+        pattern->statics.push_back({s.name, s.location, std::move(st),
+                                    rebind_enums(s.value, ctx, scope),
+                                    s.access});
+      }
       for (auto &field : body.fields)
         pattern->fields.push_back(
             {field.name, field.location, field.mutable_field,

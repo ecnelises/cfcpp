@@ -280,6 +280,20 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["aliases"] = std::move(aliases);
           }
+          if (!r.statics.empty()) {
+            Json::Array statics;
+            for (auto &s : r.statics) {
+              Json srow{{"name", s.name},
+                        {"location", location(s.loc)},
+                        {"type", type_pattern(s.type, domains)},
+                        {"value", s.value->json()}};
+              if (s.access != Access::Public)
+                srow["access"] =
+                    s.access == Access::Private ? "private" : "protected";
+              statics.push_back(std::move(srow));
+            }
+            rec["statics"] = std::move(statics);
+          }
           pattern["record"] = std::move(rec);
         }
         if (t->constraint_expr && (semantic || t->constraint.empty()))
