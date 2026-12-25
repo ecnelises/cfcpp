@@ -4,7 +4,11 @@ export template <class T> struct Box {
   T v;
 };
 
+export inline constexpr int spec_seed = 42;
+
 template <> struct Box<int> {
+  static constexpr int magic = 42;
+  inline static constexpr const int *seed_ptr = &spec_seed;
   int a = 20;
   int b = 22;
   constexpr Box() = default;

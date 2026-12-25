@@ -8,6 +8,8 @@ units = ["units/semantic_explicit_spec.cppm"]
 */
 import semantic_explicit_spec;
 
+static_assert(Box<int>::magic == 42);
+static_assert(*Box<int>::seed_ptr == 42);
 static_assert(sizeof(Box<int>) == 2 * sizeof(int));
 static_assert(sizeof(Box<double>) == sizeof(double));
 constexpr Box<int> cb1{};
@@ -22,7 +24,8 @@ int main() {
   Box<double> d{3.5};
   Box<long> bl{};
   IntHidden h{};
-  if (d.v != 3.5 || bl.tag + bl.extra != 42 || h.val != 42)
+  if (d.v != 3.5 || bl.tag + bl.extra != 42 || h.val != 42 ||
+      *Box<int>::seed_ptr != 42)
     return 1;
   return b.a + b.b;
 }

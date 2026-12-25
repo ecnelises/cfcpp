@@ -393,7 +393,8 @@ struct ModuleDeclarations {
   void capture_addresses(const Context &ctx, const ModuleScope &scope);
   void restore_addresses(Context &ctx, const ModuleScope &scope) const;
   void capture_objects(const Context &ctx, const ModuleScope &scope);
-  void restore_objects(Context &ctx, ModuleScope &scope) const;
+  void restore_objects(Context &ctx, ModuleScope &scope,
+                       const vector<Record *> &spec_records) const;
   void restore_nested_aliases(Context &ctx, const ModuleScope &scope,
                               const vector<Record *> &spec_records = {}) const;
   void restore_friends(Context &ctx, const ModuleScope &scope,

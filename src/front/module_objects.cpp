@@ -183,8 +183,9 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
   capture_addresses(ctx, scope);
 }
 
-void ModuleDeclarations::restore_objects(Context &ctx,
-                                         ModuleScope &scope) const {
+void ModuleDeclarations::restore_objects(
+    Context &ctx, ModuleScope &scope,
+    const vector<Record *> &spec_records) const {
   for (auto &[name, entry] : objects) {
     auto &loc = entry.location;
     auto id = scope.prefix + "::" + name;
@@ -242,10 +243,9 @@ void ModuleDeclarations::restore_objects(Context &ctx,
     if (entry.exported)
       scope.publish_object(ctx, id, *v);
   }
-  for (auto &[rname, rentry] : records) {
+  auto restore_record_statics = [&](Record &r, const Aggregate &rentry) {
     if (rentry.static_fields.empty())
-      continue;
-    auto &r = *ctx.names.at(scope.prefix + "::" + rname)->record;
+      return;
     for (auto &sf : rentry.static_fields) {
       auto &loc = sf.location;
       auto id = r.name + "::" + sf.name;
@@ -303,13 +303,17 @@ void ModuleDeclarations::restore_objects(Context &ctx,
       ctx.globals.emplace(id, v);
       ctx.declarations.bind(ctx.declarations.objects, id, loc);
     }
-  }
+  };
+  for (auto &[rname, rentry] : records)
+    restore_record_statics(*ctx.names.at(scope.prefix + "::" + rname)->record,
+                           rentry);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    restore_record_statics(*spec_records[i], specializations[i].body);
   // Every object has an identity before we resolve even a self-reference.
   restore_addresses(ctx, scope);
-  for (auto &[rname, rentry] : records) {
+  auto restore_record_static_fixups = [&](Record &r, const Aggregate &rentry) {
     if (rentry.static_fields.empty())
-      continue;
-    auto &r = *ctx.names.at(scope.prefix + "::" + rname)->record;
+      return;
     for (auto &sf : rentry.static_fields) {
       auto v = ctx.globals.at(r.name + "::" + sf.name);
       if (v->type->ref() && !v->external && sf.addresses.size() != 1)
@@ -321,6 +325,11 @@ void ModuleDeclarations::restore_objects(Context &ctx,
         Object::restore_fixups(ctx, scope, v->type, sf.addresses, *v->image,
                                sf.location);
     }
-  }
+  };
+  for (auto &[rname, rentry] : records)
+    restore_record_static_fixups(
+        *ctx.names.at(scope.prefix + "::" + rname)->record, rentry);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    restore_record_static_fixups(*spec_records[i], specializations[i].body);
 }
 } // namespace cf::front

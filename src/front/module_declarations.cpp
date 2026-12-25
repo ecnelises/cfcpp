@@ -1216,7 +1216,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   for (auto &signature : functions)
     if (!sig_uses_late_arg(signature))
       restore_fn(signature);
-  restore_objects(ctx, scope);
+  restore_objects(ctx, scope, spec_records);
   for (auto &[name, alias] : aliases) {
     auto id = path(name);
     auto type = alias.target.intern(ctx, scope, alias.location);
