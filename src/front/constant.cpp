@@ -338,6 +338,56 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
   }
   m.verify();
 }
+// A scalar value either has a portable bit representation or refers to
+// a symbol. An interpreter address is meaningful only while its VM lives.
+void evaluated(SemanticEvent &event, const Constant &result) {
+  if (!event)
+    return;
+  if (result.address.empty())
+    event.row()["result_bits"] = to_string(result.bits);
+  else {
+    event.row()["symbol"] = result.address;
+    event.row()["addend"] = to_string(result.offset);
+  }
+  event.finish("evaluated");
+}
+
+void describe_calls(SemanticEvent &event, const ir::VM &vm) {
+  auto &log = *vm.evaluation_calls;
+  Json::Array entries;
+  for (const auto &entry : log.entries) {
+    Json call{{"function", entry.function},
+              {"location", entry.location.json()},
+              {"depth", entry.depth},
+              {"step", int64_t(entry.step)}};
+    if (entry.returned)
+      call["return_step"] = int64_t(entry.returned);
+    entries.push_back(std::move(call));
+  }
+  auto &row = event.row();
+  row["vm_steps"] = int64_t(vm.steps);
+  row["call_count"] = log.total;
+  row["max_depth"] = log.max_depth;
+  row["calls"] = std::move(entries);
+}
+
+// Record the completed prefix even when the VM reports a failure.
+// Nested evaluation may have moved the parent event in the meantime.
+template <class Action>
+auto execute(SemanticEvent &event, ir::VM &vm, Action action) {
+  if (!event)
+    return action();
+  vm.evaluation_calls = std::make_unique<ir::EvaluationCalls>();
+  try {
+    auto result = action();
+    describe_calls(event, vm);
+    return result;
+  } catch (const Error &) {
+    describe_calls(event, vm);
+    throw;
+  }
+}
+
 // [expr.const.init] A pointer or reference declared at block scope may
 // designate an automatic object in this function, including a temporary
 // whose lifetime the reference extends. Check the binding while the
@@ -360,16 +410,37 @@ void local_identity(Context &ctx, Variable &var) {
   vm.cancel = ctx.opt.cancel;
   EvaluationContext evaluation;
   evaluation.install(ctx, vm);
-  vm.run(".Lcf.binding");
+  SemanticEvent event(ctx, "constant.binding", "expr.const.init", var.loc);
+  if (event) {
+    event.row()["object"] = var.name;
+    event.row()["target_type"] = var.type->name;
+  }
+  try {
+    execute(event, vm, [&] { return vm.run(".Lcf.binding"); });
+    event.finish("bound");
+  } catch (const Error &ex) {
+    event.reject(ex);
+    throw;
+  }
 }
 } // namespace
 void static_initialize(Context &ctx, Variable &var, bool required) {
   auto init = var.folded ? var.folded : var.init;
   if (!init || var.external)
     return;
+  SemanticEvent event(ctx, "constant.initialize", "basic.start.static", var.loc,
+                      nullptr, !required);
+  if (event) {
+    event.row()["object"] = var.name;
+    event.row()["target_type"] = var.type->name;
+    event.row()["required"] = required;
+    event.row()["method"] = "data";
+  }
   auto d = storage(var);
   try {
     if (!data_init(ctx, d, 0, var.type, init)) {
+      if (event)
+        event.row()["method"] = "vm";
       auto m = evaluation_context(ctx);
       Lower evaluator(ctx, m, true);
       evaluator.out.name = ".Lcf.initialize";
@@ -385,10 +456,16 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       vm.cancel = ctx.opt.cancel;
       EvaluationContext evaluation(required);
       evaluation.install(ctx, vm);
-      auto mask = vm.materialize(".Lcf.initialize", d);
+      auto mask = execute(event, vm,
+                          [&] { return vm.materialize(".Lcf.initialize", d); });
       if (required && !initialized(var.type, mask, d))
         fail(var.loc, "uninitialized subobject in constant initializer",
              "E.constexpr");
+    }
+    if (event) {
+      event.row()["bytes"] = int64_t(d.bytes.size());
+      event.row()["relocations"] = unsigned(d.fixups.size());
+      event.finish("initialized");
     }
     var.image = std::move(d);
   } catch (const Error &ex) {
@@ -396,11 +473,13 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
         var.storage == Storage::Local && (var.type->ref() || var.type->ptr())) {
       try {
         local_identity(ctx, var);
+        event.finish("local-binding");
         return;
       } catch (const Error &) {
         // Report the original failure with the initializer's location.
       }
     }
+    event.reject(ex, required ? "failed" : "not-constant");
     if (required)
       constant_failure(ex, var.loc,
                        "constant initialization of '" + var.name +
@@ -412,13 +491,35 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
                                  EvaluationContext evaluation,
                                  std::span<const Expr> setup) {
   bool required = evaluation.mode != EvaluationContext::Mode::Probe;
-  if (setup.empty())
-    if (auto c = quick(e))
-      return c;
+  auto folded = setup.empty() ? quick(e) : Maybe{};
+  // Skip opportunistic folds of already known values. Required
+  // evaluations are observable even when lowering can be avoided.
+  if (!required && folded)
+    return folded;
+  bool block = evaluation.mode == EvaluationContext::Mode::Block;
+  auto kind = block ? "constant.block" : "constant.evaluate";
+  SemanticEvent event(ctx, kind, block ? "dcl.pre" : "expr.const",
+                      e ? e->loc : Loc{}, nullptr, !required);
+  if (event) {
+    event.row()["required"] = required;
+    event.row()["method"] = folded ? "fold" : "vm";
+    if (e && e->type)
+      event.row()["target_type"] = e->type->name;
+    if (!setup.empty())
+      event.row()["setup_count"] = unsigned(setup.size());
+  }
+  if (folded) {
+    evaluated(event, *folded);
+    return folded;
+  }
   if (!e || !e->type || (!e->type->scalar() && e->type->k != K::Void)) {
+    if (event)
+      event.row()["method"] = "type-check";
+    Error error(e ? e->loc : Loc{}, "expected a scalar constant expression",
+                "E.constexpr");
+    event.reject(error, required ? "failed" : "not-constant");
     if (required)
-      fail(e ? e->loc : Loc{}, "expected a scalar constant expression",
-           "E.constexpr");
+      throw error;
     return {};
   }
   try {
@@ -436,19 +537,28 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
     ir::VM vm(m, true);
     vm.cancel = ctx.opt.cancel;
     evaluation.install(ctx, vm);
-    uint64_t value = vm.run(".Lcf.evaluate");
+    uint64_t value =
+        execute(event, vm, [&] { return vm.run(".Lcf.evaluate"); });
     if (!evaluation.pending.empty())
       ctx.reflections->commit(evaluation);
     if (e->type->ptr() && value) {
       auto [name, offset] = vm.symbol_at(value);
       if (!name.empty() && !std::ranges::any_of(m.data, [&](const auto &data) {
             return data.thread_storage && data.name == name;
-          }))
-        return Constant{0, std::move(name), offset};
+          })) {
+        Constant address{0, std::move(name), offset};
+        evaluated(event, address);
+        return address;
+      }
       fail(e->loc, "pointer is not a constant address", "E.constexpr");
     }
+    if (e->type->k == K::Void)
+      event.finish("evaluated");
+    else
+      evaluated(event, Constant{value});
     return Constant{value};
   } catch (const Error &ex) {
+    event.reject(ex, required ? "failed" : "not-constant");
     if (required)
       constant_failure(ex, e->loc, "not a constant expression: ");
     return {};
@@ -477,6 +587,9 @@ string constant_message(Context &ctx, Expr data, uint64_t size) {
   if (size > 1000000)
     fail(data->loc, "static assertion message exceeds 1000000 bytes",
          "E.static_assert.size");
+  SemanticEvent event(ctx, "constant.message", "dcl.pre", data->loc);
+  if (event)
+    event.row()["bytes"] = int64_t(size);
   try {
     auto m = evaluation_context(ctx);
     Lower evaluator(ctx, m, true);
@@ -498,14 +611,17 @@ string constant_message(Context &ctx, Expr data, uint64_t size) {
     EvaluationContext evaluation;
     evaluation.install(ctx, vm);
     ir::Data result{".Lcf.message.text", string(size ? size : 1, 0)};
-    auto mask = vm.materialize(".Lcf.message", result);
+    auto mask = execute(event, vm,
+                        [&] { return vm.materialize(".Lcf.message", result); });
     if (string_view(mask).substr(0, size).find_first_not_of(char(0xff)) !=
         string_view::npos)
       fail(data->loc, "uninitialized character in static assertion message",
            "E.constexpr");
     result.bytes.resize(size);
+    event.finish("evaluated");
     return std::move(result.bytes);
   } catch (const Error &e) {
+    event.reject(e);
     constant_failure(e, data->loc, "invalid static assertion message: ");
   }
 }

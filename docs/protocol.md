@@ -51,7 +51,7 @@ A successful `--request` invocation means a result was delivered. Inspect the fi
 | `diagnostics[].behavior` | `ill-formed-no-diagnostic-required` for a detected [conflict between definitions](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units). See the related note for the previous source site. |
 | `overloads` | Optional [named call observations](#overload-observations) with candidate source ranges and rejection reasons. |
 | `specializations` | Optional [template selection log](future.md#comparing-specialization-decisions) on accepted and rejected translations. |
-| `semantics` | Optional [semantic events](#semantic-observations) for lookup, templates, constraints, reflection and implicit conversions. |
+| `semantics` | Optional [semantic events](#semantic-observations) for lookup, templates, constraints, reflection, constant evaluation and implicit conversions. |
 | `analysis` | Optional [argument orders](#argument-order-analysis) or [thread schedules](#thread-schedule-analysis) with an execution per observed path. |
 | `evidence` | Number of observed paths and the trace truncation flag. No exhaustive claim. |
 
@@ -275,7 +275,35 @@ the declaration sequence at definition and at instantiation.
 | `constraint.order` | Subsumption in both directions when both comparisons are available |
 | `reflection.substitute` | Query name, argument count, binding path and the result of a substitution or probe |
 | `reflection.inject`, `reflection.publish` | Staged definition, publication, member count, size and alignment |
+| `constant.evaluate`, `constant.block` | Required evaluation or speculative probe, method, scalar bits or a symbolic address, and calls reached by the VM |
+| `constant.initialize`, `constant.binding` | Object type, initialized storage and relocations or the live binding of a local pointer or reference |
+| `constant.message` | Code units copied for a computed static assertion message and the cleanup needed to validate it |
 | `conversion.implicit` | Source category, target type, context, conversion steps and success or failure |
+
+Try the [constant evaluation example](../examples/evaluation.cpp) to see
+the constructor of `Total` and a recursive call to `sum`. The event for
+`answer` reports `method: vm`. A scalar folded without lowering uses
+`fold`. A static image built directly uses `data`. An operand rejected
+before evaluation uses `type-check`. Optional probes have `required: false`
+and are tentative. The log omits opportunistic probes that only fold
+already known values. A probe with outcome `not-constant` need not cause
+a diagnostic.
+
+A VM evaluation records `vm_steps`, `max_depth`, `call_count` and the
+first 32 entries in `calls`. Each entry has a CFIR function name, call
+site, depth and entry step. A frame that returned has a `return_step`.
+Depth one counts a call from the evaluator's synthetic entry point.
+Runtime services and the synthetic entry point are excluded. Compare
+`call_count` with the length of `calls` to detect omitted entries.
+This bound is independent of `limits.trace_events`.
+
+`result_bits` is an unsigned decimal string preserving the scalar's
+target bits. An address with a relocation uses a `symbol` and signed
+decimal `addend`. Neither form exposes a host address. The
+[block evaluation](https://timsong-cpp.github.io/cppwp/n5050/dcl.pre)
+is the parent of reflection injection and publication events.
+If evaluation fails, `reason` retains the original failure even if a
+surrounding declaration reports a different diagnostic.
 
 Use the [conversion example](../examples/conversions.cpp) in the same
 command to follow a user-defined conversion and a promotion. Each

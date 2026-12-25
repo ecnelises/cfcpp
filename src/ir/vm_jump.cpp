@@ -27,6 +27,8 @@ void VM::leave_frame(bool jumping) {
   for (auto p : frame.slots)
     if (p && memory.contains(p))
       release(p);
+  if (frame.observed_call && !jumping)
+    evaluation_calls->entries[frame.observed_call - 1].returned = steps;
   current->trace.pop_back();
   registers -= frame.values.size();
   current->calls.pop_back();

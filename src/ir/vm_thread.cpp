@@ -32,6 +32,15 @@ void VM::enter(Thread &thread, const Function &f, vector<Value> args,
   frame.variadic_types = types ? types : &empty;
   frame.destination = destination;
   frame.serial = next_serial++;
+  if (evaluation_calls && thread.calls.size() > 1) {
+    auto &calls = *evaluation_calls;
+    auto depth = unsigned(thread.calls.size() - 1);
+    calls.max_depth = std::max(calls.max_depth, depth);
+    if (++calls.total <= EvaluationCalls::limit) {
+      frame.observed_call = uint8_t(calls.total);
+      calls.entries.push_back({loc, f.name, depth, steps});
+    }
+  }
 }
 
 VM::Value VM::invoke(const string &name, vector<Value> args) {

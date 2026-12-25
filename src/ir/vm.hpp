@@ -12,6 +12,20 @@
 #include <span>
 
 namespace cf::ir {
+// A constant evaluation owns one VM and one root frame. A frontend
+// observer can request a bounded prefix of calls below that frame.
+struct EvaluationCalls {
+  struct Entry {
+    Loc location;
+    string function;
+    unsigned depth;
+    uint64_t step, returned = 0;
+  };
+  static constexpr unsigned limit = 32;
+  unsigned total = 0, max_depth = 0;
+  vector<Entry> entries;
+};
+
 // A pointer's numeric representation travels separately from the allocation
 // and subobject it designates. No source address is ever a host pointer.
 class VM {
@@ -132,6 +146,7 @@ class VM {
     bool saved_context = false;
     int signal = 0;
     bool pending = false, aborting = false;
+    unsigned char observed_call = 0;
     vector<std::pair<uint64_t, Value>> bindings;
   };
   // Runtime calls can reach several disjoint pieces of guest storage.
@@ -381,6 +396,7 @@ public:
   uint64_t output_limit = UINT64_MAX;
   const CancelCheck *cancel = nullptr;
   LifetimeTrace *lifetime = nullptr;
+  std::unique_ptr<EvaluationCalls> evaluation_calls;
   ChoiceTrace *choices = nullptr;
   string output, input, errors;
   vector<string> program_arguments;

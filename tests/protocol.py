@@ -842,6 +842,94 @@ def declarator_events():
     assert event["excluded_count"] == 40 and len(event["excluded"]) == len(event["paths"]) == 32
 
 
+def evaluation_events():
+    example = "examples/evaluation.cpp"
+    request = json.loads(subprocess.check_output(
+        ["python3", "scripts/request.py", "--trace-semantics", example], cwd=ROOT))
+    report = submit(request)
+    assert not report["diagnostics"] and report["execution"]["return"]["decimal"] == "42"
+    assert report["execution"] == submit(dict(request, observe=[]))["execution"]
+    assert report["semantics"] == submit(dict(request, operation="check"))["semantics"]
+    replay(report)
+    events = validate_semantics(report)
+    image = next(e for e in events if e.get("object") == "answer"
+                 and e["kind"] == "constant.initialize")
+    assert image["required"] and image["method"] == "vm" and image["outcome"] == "initialized"
+    assert image["bytes"] == 4 and image["relocations"] == 0
+    assert 9 <= image["max_depth"] <= image["call_count"] == len(image["calls"])
+    assert all(0 < c["step"] <= c["return_step"] <= image["vm_steps"] for c in image["calls"])
+    assert any("sum" in c["function"] and c["depth"] > 1 for c in image["calls"])
+    assert any(e.get("result_bits") == "1" and e.get("required") for e in events)
+    for limit in (0, 1, image["id"], len(events) - 1, len(events)):
+        limited = submit(dict(request, limits={"trace_events": limit}))
+        assert validate_semantics(limited) == events[:limit]
+        assert limited["semantics"]["truncated"] == (limit < len(events))
+        assert limited["execution"] == report["execution"]
+
+    def trace(source, year=23, operation="check"):
+        request = job(source, profile={"edition": f"c++{year}"}, operation=operation,
+                      observe=["semantics"])
+        traced = submit(request)
+        plain = submit(dict(request, observe=[]))
+        assert traced["diagnostics"] == plain["diagnostics"]
+        assert traced.get("execution") == plain.get("execution")
+        return traced, [e for e in validate_semantics(traced) if e["kind"].startswith("constant.")]
+
+    deep, log = trace("""constexpr int sum(int n){return n ? n + sum(n-1) : 0;}
+constexpr int n = sum(42);
+static_assert(n == 903);
+""")
+    assert not deep["diagnostics"]
+    value = next(e for e in log if e.get("result_bits") == "903")
+    assert value["method"] == "vm" and value["call_count"] == value["max_depth"] == 43
+    assert len(value["calls"]) == 32 and not deep["semantics"]["truncated"]
+    first = value["calls"][0]
+    assert first["location"]["line"] == 2 and first["depth"] == 1
+    assert value["calls"][-1]["return_step"] < first["return_step"]
+
+    for year in (20, 23, 26):
+        result, log = trace("""int data[4] = {};
+constexpr int *p = &data[2];
+constexpr unsigned long long all = 18446744073709551615ULL;
+static_assert(all != 0);
+""", year)
+        assert not result["diagnostics"]
+        assert any(e.get("symbol") and e["addend"] == "8" and "result_bits" not in e for e in log)
+        assert any(e.get("result_bits") == "18446744073709551615" and e["method"] == "fold"
+                   for e in log)
+
+    failed, log = trace("""constexpr int divide(int n) {return 1/n;}
+constexpr int outer(int n) {return divide(n);}
+constexpr int answer = outer(0);
+""")
+    assert failed["diagnostics"][0]["code"] == "E.constexpr"
+    failure = next(e for e in log if e["outcome"] == "failed" and e.get("call_count") == 2)
+    assert failure["required"] and failure["reason"]["location"]["line"] == 1
+    assert all("return_step" not in c for c in failure["calls"])
+    assert failure["vm_steps"] >= failure["calls"][-1]["step"]
+    replay(failed)
+
+    dynamic, log = trace("""int runtime(){return 42;}
+int value = runtime();
+int main(){return value;}
+""", operation="run")
+    assert dynamic["execution"]["return"]["decimal"] == "42"
+    assert any(not e["required"] and e["tentative"] and "reason" in e
+               for e in log if e["outcome"] == "not-constant")
+
+    bound, log = trace("int main(){int n = 0; constexpr int &ref = n; ref = 42; return n;}",
+                       26, "run")
+    assert bound["execution"]["return"]["decimal"] == "42"
+    local = next(e for e in log if e["kind"] == "constant.binding")
+    assert local["outcome"] == "bound" and "result_bits" not in local
+    assert any(e["id"] == local["parent"] and e["outcome"] == "local-binding" for e in log)
+    source = ROOT / "tests/conformance/cases/diagnostics/assert-message-offset.cpp"
+    failed, log = trace(source.read_text(), 26)
+    assert failed["diagnostics"][0]["code"] == "E.static_assert"
+    assert any(e["kind"] == "constant.message" and e["bytes"] == 3 and e["vm_steps"] > 0
+               and e["outcome"] == "evaluated" for e in log)
+
+
 def reflection_events():
     # Exercise the same intrinsics as <meta> without spending thousands
     # of trace entries on the supporting headers.
@@ -890,6 +978,9 @@ int main() { return 41 + sizeof(Item); }
     assert published["member_count"] == staged["member_count"] == 0
     assert published["size"] == published["alignment"] == 1
     assert published["location"] == staged["location"]
+    block = next(e for e in events if e["kind"] == "constant.block")
+    assert block["outcome"] == "evaluated" and block["required"]
+    assert staged["parent"] == published["parent"] == block["id"]
     queries = [e for e in events if e["kind"] == "reflection.substitute"]
     failed, typed, constrained, value, function = queries
     assert failed["operation"] == "can_substitute" and failed["tentative"]
@@ -927,6 +1018,8 @@ int main() { return 41 + sizeof(Item); }
     events = [e for e in validate_semantics(rejected) if e["kind"].startswith("reflection.")]
     assert [e["outcome"] for e in events] == ["staged", "failed"]
     assert events[1]["previous"] == events[0]["id"]
+    failed_block = next(e for e in validate_semantics(rejected) if e["kind"] == "constant.block")
+    assert failed_block["outcome"] == "failed" and failed_block["reason"]
 
     # A reflected declaration is fixed even when a later overload has
     # the same name. Only the original participates, even on cache hits.
@@ -1363,6 +1456,7 @@ def tests():
     scalar_initialization()
     template_bindings()
     declarator_events()
+    evaluation_events()
     reflection_events()
     specialization_tests()
     assert submit(dict(BASE, operation="profile.resolve", profile={"edition": "c++2c"}))["profile"]["draft"] == "n5050"
