@@ -551,6 +551,15 @@ and completes implicit special members. Named and unnamed bit-fields
 keep their positions. A completed reflected aggregate goes through
 the same process as a handwritten definition.
 
+A [type-only alias template](../src/front/module_templates.cpp) owns its
+parameter positions, defaults, cv and declarator layers. The defining
+module determines the entities referenced by a fixed type or an earlier
+alias. Import rebinds the whole pattern before publishing the template,
+so an application cannot refer to itself or a later alias. Ordinary
+instantiation, deduction and reflection use these bound nodes.
+The import path supplies a source location for the alias even when
+there is no declaration body to replay.
+
 The [end of an import](../src/front/module_local.cpp) also separates
 the lifetime of a declaration from the visibility of its name. An
 implementation unit shares the module domain, even when its static

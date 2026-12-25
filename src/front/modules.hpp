@@ -66,6 +66,7 @@ struct ModuleScope {
 
   ModuleBinding &binding(const string &name);
   void publish_function(Context &ctx, const string &name, Function &function);
+  void publish_template(Context &ctx, const string &name, Template &pattern);
   void publish_type(Context &ctx, const string &name, Ty type);
   void expose(Context &ctx, const PublicNames &names, bool reexport, Loc loc);
 };
@@ -83,7 +84,7 @@ class ModuleGraph {
   std::unordered_map<const ModuleUnit *, Json> expected_exports,
       observed_exports;
   std::optional<ModuleDeclarations> boundary;
-  Json export_index(const PublicNames &names) const;
+  Json export_index(const PublicNames &names, bool semantic) const;
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;
   ModuleUnit &register_unit(ModuleUnit unit, bool dependency = false);

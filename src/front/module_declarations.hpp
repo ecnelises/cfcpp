@@ -1,5 +1,5 @@
 #pragma once
-#include "front/ast.hpp"
+#include "front/dependent.hpp"
 #include <map>
 
 namespace cf::front {
@@ -51,6 +51,31 @@ struct ModuleDeclarations {
     static Aggregate capture(const Context &ctx, const ModuleScope &scope,
                              const Record &r);
   };
+  // Only the explicitly supplied arguments are owned by an application.
+  // Defaults are shared through the referenced declaration.
+  struct Pattern {
+    Loc location;
+    DependentType::Cv cv;
+    vector<DependentType::Layer> layers;
+    std::optional<size_t> parameter;
+    std::optional<Type> fixed;
+    string application;
+    vector<Pattern> arguments;
+    static Pattern capture(const Context &ctx, const ModuleScope &scope,
+                           const DependentType &type, unsigned depth = 0);
+    DependentType intern(Context &ctx, const ModuleScope &scope) const;
+  };
+  struct TypeParameter {
+    string name;
+    std::optional<Pattern> fallback;
+  };
+  struct AliasTemplate {
+    string name;
+    Loc location, declaration;
+    bool exported;
+    Pattern target;
+    vector<TypeParameter> parameters;
+  };
   struct Alias {
     Loc location;
     Type target;
@@ -72,8 +97,11 @@ struct ModuleDeclarations {
   std::map<string, Aggregate> records;
   std::map<string, Alias> aliases;
   vector<Signature> functions;
+  vector<AliasTemplate> templates;
 
   [[noreturn]] static void unsupported(const Loc &loc, string feature);
+  void capture_templates(const Context &ctx, const ModuleScope &scope);
+  void restore_templates(Context &ctx, ModuleScope &scope) const;
   void restore_records(Context &ctx, ModuleScope &scope) const;
   static ModuleDeclarations capture(const Context &ctx, const ModuleUnit &unit,
                                     const ModuleScope &scope);

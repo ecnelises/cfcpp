@@ -268,6 +268,91 @@ export namespace public_api { using detail::value; }""")
             self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",
                             "api.cppm")
 
+        def test_semantic_alias_templates(self):
+            source = """export module kinds;
+namespace impl {
+  template<class T> using ZPtr = T*;
+  template<class T> using Locked = const T;
+}
+export namespace api {
+  struct Item { int n; };
+  template<class T = Item> using Ptr = impl::ZPtr<T>;
+  template<class T, class U = Ptr<T>> using Handle = U;
+  template<class T> using AView = Handle<T>;
+  template<class T> using CPtr = impl::Locked<AView<T>>;
+  template<class T> using Ref = T &;
+  template<class T> using Any = const Item &;
+  int get(Ptr<> p){return p->n;}
+}"""
+            self.write("use.cpp", """import kinds;
+struct Item { char private_value; };
+template<class T> int load(api::AView<T> p){return *p;}
+template<class T> struct Code { static constexpr int n = 0; };
+template<class T> struct Code<api::CPtr<T>> { static constexpr int n = 2; };
+static_assert(Code<long *const>::n == 2 && Code<const long*>::n == 0);
+template<template<class> class P> int use(P<int> p) { return load(p); }
+int main(){
+  api::Item it{19};
+  api::Ptr<> p = &it;
+  api::Any<char> ref = it;
+  api::Ref<int> n = it.n;
+  return api::get(p) + use<api::Handle>(&n) + Code<int *const>::n + (ref.n == 19 ? 2 : 0);
+}""")
+            for year in (20, 23, 26):
+                self.write("kinds.cppm", source)
+                flags = (f"-std=c++{year}",)
+                self.invoke("", *flags, "-c", "kinds.cppm", "-o", "kinds.o",
+                            "--module-semantic-only", "--module-output=kinds.cfmi")
+                (self.path / "kinds.cppm").unlink()
+                saved = json.loads((self.path / "kinds.cfmi").read_text())
+                hidden = "impl::ZPtr"
+                visible = {e["name"]: e for e in saved["exports"]}
+                self.assertNotIn(hidden, visible)
+                self.assertNotIn("tokens", saved["units"][0])
+                pattern = visible["api::Handle"]["patterns"][0]
+                default = pattern["parameters"][1]
+                self.assertNotIn("default", default)
+                self.assertEqual(default["default_type"]["name"], "api::Ptr")
+                self.invoke("", *flags, "-O2", "--module-file=kinds.cfmi", "use.cpp",
+                            "kinds.o", "-o", "app")
+                self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+            self.write("hidden.cpp", "import kinds;\nimpl::ZPtr<int> bad;")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=kinds.cfmi",
+                        "hidden.cpp", ok=False)
+            self.write("reflect.cpp", """#include <meta>
+import kinds;
+using namespace std::meta;
+constexpr auto p = substitute(^^api::Handle, {^^int});
+static_assert(template_of(p) == ^^api::Handle);
+static_assert(template_arguments_of(p)[1] == ^^int *);
+static_assert(dealias(p) == ^^int *);
+static_assert(can_substitute(^^api::Ref, {^^int}));
+static_assert(!can_substitute(^^api::Ref, {^^void}));
+static_assert(dealias(substitute(^^api::Ptr, {})) == ^^api::Item *);
+static_assert(dealias(substitute(^^api::Any, {^^void})) == ^^const api::Item &);""")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=kinds.cfmi", "reflect.cpp")
+
+            for corrupt in (
+                    lambda t: t[hidden]["target"].update(index=2),
+                    lambda t: t["api::Ptr"]["target"].update(name="api::Ptr"),
+                    lambda t: t["api::Ptr"]["target"].update(name="api::Handle"),
+                    lambda t: t["api::Ptr"]["target"].update(arguments=[]),
+                    lambda t: t["api::Handle"]["parameters"][1].update(name="T"),
+                    lambda t: t["api::Handle"]["parameters"][1]["default_type"]
+                    ["arguments"][0].update(index=1),
+                    lambda t: t["api::Ref"]["target"]["layers"][0].update(const=True),
+                    lambda t: t["api::Any"]["target"]["type"].update(base="missing"),
+                    lambda t: t["api::Handle"].update(name="api::Item"),
+                    lambda t: t["api::Handle"].update(parameters=[]),
+                    lambda t: t["api::Handle"]["target"].update(index=0)):
+                with self.subTest(line=corrupt.__code__.co_firstlineno):
+                    data = copy.deepcopy(saved)
+                    fields = data["units"][0]["declarations"]["templates"]
+                    corrupt({d["name"]: d for d in fields})
+                    self.write("bad.cfmi", json.dumps(data))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_records(self):
             self.write("shape.cppm", """export module shape;
 export struct ZRow;
@@ -344,11 +429,13 @@ consteval {
     std::meta::data_member_spec(^^int, {.name = "value"})
   });
 }
+export template<class T = Row> using RowPtr = T *;
 export int delta(Row r) {return r.key - r.value;}
 """)
             self.write("box.cppm", """export module box;
 export import generated_row;
 export struct Box { Row row; };
+export template<class T, class U = RowPtr<T>> using Path = U;
 export int read(const Box &b){return delta(b.row);}""")
             self.write("bridge.cppm", """export module bridge;
 export import box;
@@ -362,6 +449,10 @@ static_assert(members.size() == 2);
 static_assert(identifier_of(members[0]) == "key");
 static_assert(parent_of(members[1]) == ^^Row);
 static_assert(sum(Row{1, 41}) == 42);
+constexpr auto path = substitute(^^Path, {^^Row});
+static_assert(template_of(path) == ^^Path);
+static_assert(template_arguments_of(path)[1] == ^^Row *);
+static_assert(dealias(path) == dealias(^^RowPtr<>));
 int main(){
   Box b{{21, 19}};
   return read(b) + sum(b.row);
@@ -692,6 +783,10 @@ int detail(int x);
                          "struct X{private: int x;};", "struct X{static int x;};",
                          "struct X{using T = int;};", "struct X{int x[2];};",
                          "export template<class T> T f(T x);",
+                         "export template<class... T> using A = int;",
+                         "export template<int N> using A = int;",
+                         "export template<class T> using A = T[3];",
+                         "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}", 'extern "C" int g();',
                          "namespace n {} namespace m = n;",

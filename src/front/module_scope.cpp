@@ -35,6 +35,13 @@ void ModuleScope::publish_function(Context &ctx, const string &name,
   extend(binding(name).functions, Overloads{&function});
 }
 
+void ModuleScope::publish_template(Context &ctx, const string &name,
+                                   Template &pattern) {
+  ctx.modules->exported_names.insert(name);
+  pattern.exported = true;
+  extend(binding(name).templates, vector<Template *>{&pattern});
+}
+
 void ModuleScope::publish_type(Context &ctx, const string &name, Ty type) {
   ctx.modules->exported_names.insert(name);
   auto &dest = binding(name);
@@ -105,14 +112,13 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     return module_scope->publish_function(ctx, name, *function);
   if (type)
     return module_scope->publish_type(ctx, name, type);
+  if (definition)
+    return module_scope->publish_template(ctx, name, *definition);
   ctx.modules->exported_names.insert(name);
   auto &dest = module_scope->binding(name);
   if (value)
     dest.value = value;
-  else if (definition) {
-    definition->exported = true;
-    extend(dest.templates, vector<Template *>{definition});
-  } else
+  else
     dest.is_namespace = true;
 }
 
@@ -212,7 +218,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       auto stored = expected_exports.find(&unit);
       if (!capture && stored == expected_exports.end())
         return;
-      auto index = export_index(scope.published);
+      auto index = export_index(scope.published, semantic && !imported);
       if (stored != expected_exports.end() &&
           stored->second.dump() != index.dump())
         fail(unit.location,

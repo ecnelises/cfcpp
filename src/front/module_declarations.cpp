@@ -124,14 +124,10 @@ ModuleDeclarations ModuleDeclarations::capture(const Context &ctx,
   for (auto &[name, point] : index.objects)
     if (belongs(name))
       unsupported(point.site, "an object declaration");
-  for (auto &[name, patterns] : ctx.generic)
-    if (belongs(name) && !patterns.empty())
-      unsupported(patterns.front()->loc, "templates");
+  result.capture_templates(ctx, scope);
   for (auto &[name, entry] : scope.published)
-    if (entry.value || !entry.namespace_alias.empty() ||
-        !entry.templates.empty())
-      unsupported(unit.location,
-                  "exported variables, namespace aliases or templates");
+    if (entry.value || !entry.namespace_alias.empty())
+      unsupported(unit.location, "exported variables or namespace aliases");
 
   for (auto &f : ctx.functions) {
     if (!f.name.starts_with(prefix))
@@ -234,6 +230,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (alias.exported)
       scope.publish_type(ctx, id, type);
   }
+  restore_templates(ctx, scope);
   std::unordered_set<string> symbols;
   for (auto &signature : functions) {
     auto &loc = signature.location;
@@ -258,8 +255,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     // The image never chooses an arbitrary linker symbol. Recompute
     // it using the same canonical types and owner as a source declaration.
     f.symbol = ctx.mangle(f);
-    if (!symbols.insert(f.symbol).second || ctx.namespaces.contains(f.name) ||
-        ctx.names.contains(f.name))
+    if (!symbols.insert(f.symbol).second || ctx.generic.contains(f.name) ||
+        ctx.namespaces.contains(f.name) || ctx.names.contains(f.name))
       fail(loc, "conflicting module declarations", "E.module.image");
     auto entry = ctx.introduce_function(std::move(f));
     if (signature.exported)

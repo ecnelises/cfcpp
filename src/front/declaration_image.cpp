@@ -9,12 +9,16 @@ Json site(Loc loc) {
   return loc.json();
 }
 
+string_view kind_name(K kind) {
+  return kind == K::Ptr   ? "pointer"
+         : kind == K::Ref ? "lvalue-reference"
+                          : "rvalue-reference";
+}
+
 Json describe(const Description &type) {
   Json::Array layers;
   for (auto &layer : type.layers) {
-    auto kind = layer.kind == K::Ptr   ? "pointer"
-                : layer.kind == K::Ref ? "lvalue-reference"
-                                       : "rvalue-reference";
+    auto kind = kind_name(layer.kind);
     layers.emplace_back(Json{
         {"kind", kind}, {"const", layer.constant}, {"volatile", layer.vol}});
   }
@@ -30,13 +34,22 @@ void require(bool valid) {
     throw std::runtime_error("invalid module declaration");
 }
 
-Loc site(const Json &row) {
-  auto &value = row.at("location");
+Loc site(const Json &row, string_view key = "location") {
+  auto &value = row.at(key);
   Loc loc{value.at("file").str(), value.at("line").integer(),
           value.at("column").integer()};
   require(!loc.file.empty() && !loc.file.contains('\0') && loc.line >= 0 &&
           loc.column >= 0);
   return loc;
+}
+
+K layer_kind(const Json &layer) {
+  auto &kind = layer.at("kind").str();
+  require(kind == "pointer" || kind == "lvalue-reference" ||
+          kind == "rvalue-reference");
+  return kind == "pointer"            ? K::Ptr
+         : kind == "lvalue-reference" ? K::Ref
+                                      : K::RRef;
 }
 
 Description type(const Json &row) {
@@ -46,14 +59,69 @@ Description type(const Json &row) {
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
-    auto &kind = layer.at("kind").str();
-    require(kind == "pointer" || kind == "lvalue-reference" ||
-            kind == "rvalue-reference");
-    result.layers.push_back({kind == "pointer"            ? K::Ptr
-                             : kind == "lvalue-reference" ? K::Ref
-                                                          : K::RRef,
-                             layer.at("const").boolean(),
+    result.layers.push_back({layer_kind(layer), layer.at("const").boolean(),
                              layer.at("volatile").boolean()});
+  }
+  return result;
+}
+
+using Pattern = ModuleDeclarations::Pattern;
+
+Json describe(const Pattern &p) {
+  Json::Array layers;
+  for (auto &layer : p.layers)
+    layers.emplace_back(Json{{"kind", kind_name(layer.kind)},
+                             {"location", site(layer.loc)},
+                             {"const", layer.cv.constant},
+                             {"volatile", layer.cv.vol}});
+  Json row{{"location", site(p.location)},
+           {"const", p.cv.constant},
+           {"volatile", p.cv.vol},
+           {"layers", std::move(layers)}};
+  if (p.parameter) {
+    row["kind"] = "parameter";
+    row["index"] = int(*p.parameter);
+  } else if (p.fixed) {
+    row["kind"] = "type";
+    row["type"] = describe(*p.fixed);
+  } else {
+    row["kind"] = "alias";
+    row["name"] = p.application;
+    Json::Array arguments;
+    for (auto &arg : p.arguments)
+      arguments.push_back(describe(arg));
+    row["arguments"] = std::move(arguments);
+  }
+  return row;
+}
+
+Pattern read_pattern(const Json &row, size_t visible, unsigned depth = 0) {
+  require(depth < 96);
+  Pattern result{site(row),
+                 {row.at("const").boolean(), row.at("volatile").boolean()}};
+  auto &kind = row.at("kind").str();
+  if (kind == "parameter") {
+    auto index = row.at("index").integer();
+    require(index >= 0 && size_t(index) < visible);
+    result.parameter = size_t(index);
+  } else if (kind == "type")
+    result.fixed = type(row.at("type"));
+  else {
+    require(kind == "alias");
+    result.application = row.at("name").str();
+    require(!result.application.empty());
+    for (auto &arg : row.at("arguments").array())
+      result.arguments.push_back(read_pattern(arg, visible, depth + 1));
+  }
+  auto &layers = row.at("layers").array();
+  require(layers.size() <= ModuleDeclarations::max_layers);
+  for (auto &layer : layers) {
+    DependentType::Cv cv{layer.at("const").boolean(),
+                         layer.at("volatile").boolean()};
+    auto op = layer_kind(layer);
+    require(op == K::Ptr ||
+            (&layer == &layers.back() && !cv.constant && !cv.vol));
+    result.layers.push_back({op, site(layer), cv});
   }
   return result;
 }
@@ -133,12 +201,29 @@ Json ModuleDeclarations::json() const {
                                    {"explicit_noexcept", f.explicit_noexcept},
                                    {"noreturn", f.no_return}});
   }
+  Json::Array patterns;
+  for (auto &def : templates) {
+    Json::Array params;
+    for (auto &param : def.parameters) {
+      Json item{{"name", param.name}};
+      if (param.fallback)
+        item["default_type"] = describe(*param.fallback);
+      params.push_back(std::move(item));
+    }
+    patterns.emplace_back(Json{{"name", def.name},
+                               {"location", site(def.location)},
+                               {"declaration", site(def.declaration)},
+                               {"exported", def.exported},
+                               {"parameters", std::move(params)},
+                               {"target", describe(def.target)}});
+  }
   return {{"format", "cfcpp.declarations/1"},
           {"location", site(location)},
           {"imports", std::move(dependencies)},
           {"namespaces", std::move(namespaces)},
           {"records", std::move(aggregates)},
           {"aliases", std::move(types)},
+          {"templates", std::move(patterns)},
           {"functions", std::move(declarations)}};
 }
 
@@ -216,6 +301,29 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 .emplace(id, Alias{site(row), type(row.at("target")),
                                    row.at("exported").boolean()})
                 .second);
+  }
+  for (auto &row : stored.at("templates").array()) {
+    auto &params = row.at("parameters").array();
+    require(!params.empty());
+    AliasTemplate entry{qualified(row), site(row), site(row, "declaration"),
+                        row.at("exported").boolean(),
+                        read_pattern(row.at("target"), params.size())};
+    FileSet seen;
+    bool defaults = false;
+    for (auto &p : params) {
+      auto &id = p.at("name").str();
+      identifier(id, dialect);
+      require(seen.insert(id).second);
+      TypeParameter item{id};
+      if (!p.get("default_type").null()) {
+        item.fallback =
+            read_pattern(p.at("default_type"), entry.parameters.size());
+        defaults = true;
+      } else
+        require(!defaults);
+      entry.parameters.push_back(std::move(item));
+    }
+    result.templates.push_back(std::move(entry));
   }
   for (auto &row : stored.at("functions").array()) {
     Signature f{qualified(row, true),

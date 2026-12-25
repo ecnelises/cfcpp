@@ -196,7 +196,7 @@ rebuild test exercises this distinction.
 ## Declaration-only interfaces
 
 For a named module containing ordinary non-inline free functions,
-simple aggregates or aliases of supported types, use
+simple aggregates, aliases or type-only alias templates, use
 `--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
 and the requirement to link the provider object are the same as for
@@ -240,9 +240,20 @@ layout on every target. They also import the result of a C++26
 template, after deleting the original source files. The producer needs
 the generator, while downstream code can reflect directly on its result.
 
+A type-only alias template may use plain type parameters, an earlier
+alias template, a fixed fundamental type or a named class. Supported
+declarators include cv-qualification, pointers and references.
+[Parameter defaults](../tests/modules.py) can refer to earlier
+parameters. An application contains the original binding and its
+explicit arguments. The importer resolves that binding before use
+and checks argument positions and declaration order. A hidden
+`template<class T> using Ptr = T*;` can supply the target of a public
+alias without adding `Ptr` to the consumer's lookup scope.
+
 A provider with an unsupported declaration or dependency reports
-`E.module.semantic`. For instance, use the replay formats for templates,
-default arguments, bases, member functions, member initializers,
+`E.module.semantic`. Use the replay formats for class and function
+templates, constrained aliases, packs, constant template parameters,
+default function arguments, bases, member functions, member initializers,
 inline definitions, header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
@@ -253,6 +264,9 @@ edit that preserves the table and export index only rebuilds that
 provider and relinks. A changed signature, field, name or recorded location
 can also invalidate importers. The [incremental tests](../tests/incremental.py)
 cover both edits through a re-export, switching modes and a failed update.
+Changing a hidden alias default can also change an instantiation in
+another module. The builder tracks that dependency even if the export
+index is unchanged.
 
 ## Internal linkage across module units
 

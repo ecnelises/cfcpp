@@ -44,8 +44,8 @@ Json value_pattern(const DependentValue &value) {
   return result;
 }
 
-Json parameters(const vector<TemplateParam> &params,
-                const Map<string> &domains) {
+Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
+                bool semantic) {
   Json::Array result;
   for (auto &p : params) {
     Json param{{"name", p.name},
@@ -54,12 +54,12 @@ Json parameters(const vector<TemplateParam> &params,
                                           : "value"},
                {"pack", p.pack}};
     if (p.template_params)
-      param["parameters"] = parameters(*p.template_params, domains);
+      param["parameters"] = parameters(*p.template_params, domains, semantic);
     if (!p.declared.empty())
       param["declaration"] = spell(p.declared);
     if (!p.template_constraint.empty())
       param["constraint"] = spell(p.template_constraint);
-    if (!p.fallback.empty())
+    if (!semantic && !p.fallback.empty())
       param["default"] = spell(p.fallback);
     if (p.default_type)
       param["default_type"] = type_pattern(*p.default_type, domains);
@@ -145,7 +145,7 @@ Json layout(const Record &r) {
 
 // This index belongs to the module boundary. It contains no Context-local
 // pointers, declaration epochs, or ids allocated by the lookup tracer.
-Json ModuleGraph::export_index(const PublicNames &names) const {
+Json ModuleGraph::export_index(const PublicNames &names, bool semantic) const {
   auto owner = [&](const string &name) { return module_owner(domains, name); };
   Json::Array visible;
   for (auto &[name, binding] : names) {
@@ -197,7 +197,7 @@ Json ModuleGraph::export_index(const PublicNames &names) const {
                      {"owner", owner(t->name)},
                      {"location", location(t->loc)},
                      {"forward", t->forward},
-                     {"parameters", parameters(t->params, domains)}};
+                     {"parameters", parameters(t->params, domains, semantic)}};
         if (t->alias_type)
           pattern["target"] = type_pattern(*t->alias_type, domains);
         if (!t->constraint.empty())

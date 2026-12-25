@@ -124,6 +124,32 @@ export int get(const Row &r){return r.value;}"""
                              set(sources) - {"other.cpp"})
             self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
 
+        def test_semantic_template_defaults(self):
+            source = """export module schema;
+template<class T, class U = int> using Select = U;
+export template<class T> using Item = Select<T>;
+export int offset(){return 34;}"""
+            self.write("schema.cppm", source)
+            self.write("box.cppm", "export module box;\nexport import schema;\n"
+                       "export template<class T> using Field = Item<T>;")
+            self.write("main.cpp", "import box;\nint main(){return offset()+sizeof(Field<void>);}")
+            self.write("other.cpp", "void unrelated(){}")
+            sources = ("schema.cppm", "box.cppm", "main.cpp", "other.cpp")
+            flags = ("--semantic-module=schema", "--semantic-module=box", *sources)
+            first = self.build(*flags, result=38)
+            schema = Path(first["schema.cppm"]["interface"])
+            before = json.loads(schema.read_text())
+            self.write("schema.cppm", source.replace("34", "35"))
+            self.assertEqual(self.compiled(self.build(*flags, result=39)), {"schema.cppm"})
+            # A hidden default participates even if no public name changed.
+            self.write("schema.cppm", source.replace("U = int", "U = double"))
+            self.assertEqual(self.compiled(self.build(*flags, result=42)),
+                             set(sources) - {"other.cpp"})
+            after = json.loads(schema.read_text())
+            self.assertEqual(before["exports"], after["exports"])
+            self.assertNotEqual(before["units"], after["units"])
+            self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
+
         def test_definition_indexes(self):
             header = "template<class T = int> struct Inner;\n" \
                      "template<class U = Inner<>> struct Box;\n" \
