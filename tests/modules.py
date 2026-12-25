@@ -1124,6 +1124,49 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_explicit_spec(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_explicit_spec.cppm",
+                         "semantic-explicit-spec.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_explicit_spec.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_explicit_spec.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_explicit_spec.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn("specializations", saved["units"][0]["declarations"])
+            (self.path / "semantic_explicit_spec.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_explicit_spec.cfmi",
+                        "semantic-explicit-spec.cpp")
+            self.fixture("semantic_explicit_spec.cppm")
+            self.invoke("", "-c", "semantic_explicit_spec.cppm", "-o",
+                        "ses.o", "--module-semantic-only",
+                        "--module-output=ses.cfmi")
+            (self.path / "semantic_explicit_spec.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ses.cfmi",
+                        "semantic-explicit-spec.cpp", "ses.o", "-o",
+                        "ses-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ses-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_explicit_spec;")
+            def unknown_primary(d):
+                d["specializations"][0]["primary"] = "NoSuchTemplate"
+            def duplicate_spec(d):
+                d["specializations"].append(
+                    copy.deepcopy(d["specializations"][0]))
+            for corrupt in (unknown_primary, duplicate_spec):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_pack_class(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_pack_class.cppm",
@@ -3182,7 +3225,6 @@ int detail(int x);
                          "static int ext(); struct X{int a = ext();};",
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
-                         "template<class T> struct A { T v; }; template<> struct A<int> { int v; }; using B = A<int>;",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
                          "export template<class T> requires true using A = T;",
                          "export constexpr int g(){return 7;}",

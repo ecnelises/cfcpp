@@ -12,6 +12,160 @@ namespace cf::front {
        "E.module.semantic");
 }
 
+vector<ModuleDeclarations::Type::Argument>
+ModuleDeclarations::Type::capture_arguments(
+    const Context &ctx, const ModuleScope &scope, const Template &primary,
+    const vector<TemplateArgument> &args, const Loc &loc, unsigned depth) {
+  vector<Argument> out;
+  out.reserve(primary.params.size());
+  for (size_t i = 0; i < primary.params.size(); ++i) {
+    auto &param = primary.params[i];
+    auto &arg = args[i];
+    if (param.pack || param.template_params)
+      unsupported(loc, "a concrete class template specialization");
+    if (param.type) {
+      if (!arg.type)
+        unsupported(loc, "a concrete class template specialization");
+      out.push_back({std::make_shared<Type>(
+          capture(ctx, scope, arg.type, loc, depth + 1))});
+    } else {
+      if (!DependentValue::supported(param) || !arg.value)
+        unsupported(loc, "a concrete class template specialization");
+      auto vkind = param.value_type->plain->k;
+      if (vkind == K::Ptr || vkind == K::Ref) {
+        if (vkind == K::Ptr && arg.value->kind == N::Literal &&
+            arg.value->bits == 0) {
+          Argument item;
+          item.ptr_arg = true;
+          out.push_back(std::move(item));
+        } else if (vkind == K::Ptr &&
+                   param.value_type->plain->elem->k == K::Fn) {
+          if (arg.value->kind != N::ConstantAddress || arg.value->bits != 0)
+            unsupported(loc, "a concrete class template specialization");
+          auto prefix = scope.prefix + "::";
+          string found_rel;
+          for (auto &fn : ctx.functions) {
+            if (!fn.name.starts_with(prefix) || fn.owner || fn.local ||
+                fn.is_deleted || fn.symbol != arg.value->text)
+              continue;
+            auto expected = param.value_type->plain->elem;
+            bool same_sig = fn.result == expected->elem &&
+                            fn.variadic == expected->variadic &&
+                            fn.no_throw == expected->no_throw &&
+                            !expected->function_const &&
+                            !expected->function_volatile &&
+                            expected->function_ref == K::Void &&
+                            fn.params.size() == expected->params.size();
+            if (same_sig)
+              for (size_t pi = 0; pi < fn.params.size(); ++pi)
+                if (fn.params[pi]->type->plain != expected->params[pi]) {
+                  same_sig = false;
+                  break;
+                }
+            if (!same_sig)
+              unsupported(loc, "a mismatched function template argument");
+            found_rel = fn.name.substr(prefix.size());
+            break;
+          }
+          if (found_rel.empty())
+            unsupported(loc, "an unbound template function argument");
+          Argument item;
+          item.fn_arg = true;
+          item.target_object = std::move(found_rel);
+          out.push_back(std::move(item));
+        } else {
+          Expr addr =
+              vkind == K::Ptr ? arg.value
+              : (arg.value->kind == N::Deref && !arg.value->children.empty())
+                  ? arg.value->arg()
+                  : nullptr;
+          if (!addr || addr->kind != N::ConstantAddress || addr->bits > INT_MAX)
+            unsupported(loc, "a concrete class template specialization");
+          auto prefix = scope.prefix + "::";
+          string found_rel;
+          for (auto &[id, v] : ctx.globals) {
+            if (!id.starts_with(prefix) ||
+                !ctx.declarations.objects.contains(id) ||
+                v->symbol != addr->text)
+              continue;
+            if (v->storage != Storage::Global || v->is_static ||
+                v->thread_storage || v->type->ref() || v->owner)
+              unsupported(loc, "an unexported template object argument");
+            found_rel = id.substr(prefix.size());
+            break;
+          }
+          if (found_rel.empty())
+            unsupported(loc, "an unbound template object argument");
+          Argument item;
+          item.ptr_arg = vkind == K::Ptr;
+          item.ref_arg = vkind == K::Ref;
+          item.target_object = std::move(found_rel);
+          item.target_offset = int(addr->bits);
+          out.push_back(std::move(item));
+        }
+        continue;
+      }
+      if (param.value_type->plain->object()) {
+        if (arg.value->kind != N::Name || !arg.value->var ||
+            !arg.value->var->image)
+          unsupported(loc, "a concrete class template specialization");
+        auto &img = *arg.value->var->image;
+        if (!img.inactive.empty() || img.bytes.size() > Object::max_bytes ||
+            !Object::valid_union_value(param.value_type->plain, img.bytes,
+                                       img.active))
+          unsupported(loc, "a concrete class template specialization");
+        if (!img.fixups.empty() && !img.active.empty())
+          unsupported(loc,
+                      "a union template argument with pointer relocations");
+        auto captured = Object::capture_fixups(
+            ctx, scope, param.value_type->plain, img, loc);
+        Argument item;
+        item.object_arg = true;
+        item.object_bytes = img.bytes;
+        for (auto &a : captured) {
+          if (a.is_string)
+            unsupported(loc, "a string pointer in a template argument");
+          item.object_addresses.push_back(a);
+        }
+        for (auto &state : img.active) {
+          if (state.offset < 0 || state.index < 0)
+            unsupported(loc, "a concrete class template specialization");
+          auto rel = ModuleVisibility::relative(state.type);
+          auto found = ctx.names.find(scope.prefix + "::" + string(rel));
+          if (found == ctx.names.end() || !found->second->object() ||
+              !found->second->record->is_union ||
+              found->second->plain->name != state.type)
+            unsupported(loc, "an unbound union template variant");
+          item.object_active.push_back(
+              {state.offset, string(rel), state.index});
+        }
+        out.push_back(std::move(item));
+        continue;
+      }
+      if (arg.value->kind != N::Literal || !arg.value->type ||
+          (!arg.value->type->plain->integral() &&
+           !arg.value->type->plain->real() &&
+           arg.value->type->plain->k != K::Null &&
+           arg.value->type->plain->k != K::Enum))
+        unsupported(loc, "a concrete class template specialization");
+      bool is_enum_arg = vkind == K::Enum;
+      if (is_enum_arg) {
+        auto rel_enum =
+            ModuleVisibility::relative(param.value_type->plain->name);
+        auto enum_it = ctx.names.find(scope.prefix + "::" + string(rel_enum));
+        if (enum_it == ctx.names.end() ||
+            enum_it->second != param.value_type->plain)
+          unsupported(loc, "an unbound enumeration template argument");
+        out.push_back({nullptr, string(rel_enum), true, arg.value->bits});
+      } else {
+        out.push_back({nullptr, string(DependentValue::scalar_name(vkind)),
+                       false, arg.value->bits});
+      }
+    }
+  }
+  return out;
+}
+
 ModuleDeclarations::Type
 ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
                                   Ty type, const Loc &loc, unsigned depth) {
@@ -44,8 +198,12 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
           primary->partial || !primary->class_pattern)
         unsupported(loc, "a concrete class template specialization");
       auto inst = ctx.instances.find(type->plain);
-      if (inst == ctx.instances.end() || !inst->second.from_primary ||
-          inst->second.explicit_specialization || inst->second.explicit_class ||
+      if (inst == ctx.instances.end() ||
+          (!inst->second.from_primary &&
+           !(inst->second.explicit_specialization &&
+             inst->second.explicit_class &&
+             !inst->second.explicit_class->owner &&
+             !inst->second.explicit_class->unit_local)) ||
           inst->second.args.size() != primary->params.size())
         unsupported(loc, "a concrete class template specialization");
       auto rel = ModuleVisibility::relative(primary->name);
@@ -55,155 +213,8 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
       result.specialization = true;
       result.complete = type->record->complete;
       result.base = rel;
-      for (size_t i = 0; i < primary->params.size(); ++i) {
-        auto &param = primary->params[i];
-        auto &arg = inst->second.args[i];
-        if (param.pack || param.template_params)
-          unsupported(loc, "a concrete class template specialization");
-        if (param.type) {
-          if (!arg.type)
-            unsupported(loc, "a concrete class template specialization");
-          result.arguments.push_back({std::make_shared<Type>(
-              capture(ctx, scope, arg.type, loc, depth + 1))});
-        } else {
-          if (!DependentValue::supported(param) || !arg.value)
-            unsupported(loc, "a concrete class template specialization");
-          auto vkind = param.value_type->plain->k;
-          if (vkind == K::Ptr || vkind == K::Ref) {
-            if (vkind == K::Ptr && arg.value->kind == N::Literal &&
-                arg.value->bits == 0) {
-              Argument item;
-              item.ptr_arg = true;
-              result.arguments.push_back(std::move(item));
-            } else if (vkind == K::Ptr &&
-                       param.value_type->plain->elem->k == K::Fn) {
-              if (arg.value->kind != N::ConstantAddress || arg.value->bits != 0)
-                unsupported(loc, "a concrete class template specialization");
-              auto prefix = scope.prefix + "::";
-              string found_rel;
-              for (auto &fn : ctx.functions) {
-                if (!fn.name.starts_with(prefix) || fn.owner || fn.local ||
-                    fn.is_deleted || fn.symbol != arg.value->text)
-                  continue;
-                auto expected = param.value_type->plain->elem;
-                bool same_sig = fn.result == expected->elem &&
-                                fn.variadic == expected->variadic &&
-                                fn.no_throw == expected->no_throw &&
-                                !expected->function_const &&
-                                !expected->function_volatile &&
-                                expected->function_ref == K::Void &&
-                                fn.params.size() == expected->params.size();
-                if (same_sig)
-                  for (size_t pi = 0; pi < fn.params.size(); ++pi)
-                    if (fn.params[pi]->type->plain != expected->params[pi]) {
-                      same_sig = false;
-                      break;
-                    }
-                if (!same_sig)
-                  unsupported(loc, "a mismatched function template argument");
-                found_rel = fn.name.substr(prefix.size());
-                break;
-              }
-              if (found_rel.empty())
-                unsupported(loc, "an unbound template function argument");
-              Argument item;
-              item.fn_arg = true;
-              item.target_object = std::move(found_rel);
-              result.arguments.push_back(std::move(item));
-            } else {
-              Expr addr = vkind == K::Ptr ? arg.value
-                          : (arg.value->kind == N::Deref &&
-                             !arg.value->children.empty())
-                              ? arg.value->arg()
-                              : nullptr;
-              if (!addr || addr->kind != N::ConstantAddress ||
-                  addr->bits > INT_MAX)
-                unsupported(loc, "a concrete class template specialization");
-              auto prefix = scope.prefix + "::";
-              string found_rel;
-              for (auto &[id, v] : ctx.globals) {
-                if (!id.starts_with(prefix) ||
-                    !ctx.declarations.objects.contains(id) ||
-                    v->symbol != addr->text)
-                  continue;
-                if (v->storage != Storage::Global || v->is_static ||
-                    v->thread_storage || v->type->ref() || v->owner)
-                  unsupported(loc, "an unexported template object argument");
-                found_rel = id.substr(prefix.size());
-                break;
-              }
-              if (found_rel.empty())
-                unsupported(loc, "an unbound template object argument");
-              Argument item;
-              item.ptr_arg = vkind == K::Ptr;
-              item.ref_arg = vkind == K::Ref;
-              item.target_object = std::move(found_rel);
-              item.target_offset = int(addr->bits);
-              result.arguments.push_back(std::move(item));
-            }
-            continue;
-          }
-          if (param.value_type->plain->object()) {
-            if (arg.value->kind != N::Name || !arg.value->var ||
-                !arg.value->var->image)
-              unsupported(loc, "a concrete class template specialization");
-            auto &img = *arg.value->var->image;
-            if (!img.inactive.empty() || img.bytes.size() > Object::max_bytes ||
-                !Object::valid_union_value(param.value_type->plain, img.bytes,
-                                           img.active))
-              unsupported(loc, "a concrete class template specialization");
-            if (!img.fixups.empty() && !img.active.empty())
-              unsupported(loc,
-                          "a union template argument with pointer relocations");
-            auto captured = Object::capture_fixups(
-                ctx, scope, param.value_type->plain, img, loc);
-            Argument item;
-            item.object_arg = true;
-            item.object_bytes = img.bytes;
-            for (auto &a : captured) {
-              if (a.is_string)
-                unsupported(loc, "a string pointer in a template argument");
-              item.object_addresses.push_back(a);
-            }
-            for (auto &state : img.active) {
-              if (state.offset < 0 || state.index < 0)
-                unsupported(loc, "a concrete class template specialization");
-              auto rel = ModuleVisibility::relative(state.type);
-              auto found = ctx.names.find(scope.prefix + "::" + string(rel));
-              if (found == ctx.names.end() || !found->second->object() ||
-                  !found->second->record->is_union ||
-                  found->second->plain->name != state.type)
-                unsupported(loc, "an unbound union template variant");
-              item.object_active.push_back(
-                  {state.offset, string(rel), state.index});
-            }
-            result.arguments.push_back(std::move(item));
-            continue;
-          }
-          if (arg.value->kind != N::Literal || !arg.value->type ||
-              (!arg.value->type->plain->integral() &&
-               !arg.value->type->plain->real() &&
-               arg.value->type->plain->k != K::Null &&
-               arg.value->type->plain->k != K::Enum))
-            unsupported(loc, "a concrete class template specialization");
-          bool is_enum_arg = vkind == K::Enum;
-          if (is_enum_arg) {
-            auto rel_enum =
-                ModuleVisibility::relative(param.value_type->plain->name);
-            auto enum_it =
-                ctx.names.find(scope.prefix + "::" + string(rel_enum));
-            if (enum_it == ctx.names.end() ||
-                enum_it->second != param.value_type->plain)
-              unsupported(loc, "an unbound enumeration template argument");
-            result.arguments.push_back(
-                {nullptr, string(rel_enum), true, arg.value->bits});
-          } else {
-            result.arguments.push_back(
-                {nullptr, string(DependentValue::scalar_name(vkind)), false,
-                 arg.value->bits});
-          }
-        }
-      }
+      result.arguments = capture_arguments(ctx, scope, *primary,
+                                           inst->second.args, loc, depth);
     } else {
       result.record = true;
       result.base = ModuleVisibility::relative(type->plain->name);
@@ -427,6 +438,14 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   result.capture_enums(ctx, scope);
   result.capture_objects(ctx, scope);
   result.capture_templates(ctx, scope);
+  result.capture_specializations(ctx, scope);
+  std::unordered_set<const Record *> spec_owners;
+  for (auto &[ty, info] : ctx.instances)
+    if (info.explicit_specialization && info.explicit_class &&
+        info.explicit_class->name.starts_with(prefix) &&
+        !info.explicit_class->owner && !info.explicit_class->unit_local &&
+        ty->object())
+      spec_owners.insert(ty->record);
   for (auto &[name, entry] : scope.published)
     if (!entry.namespace_alias.empty()) {
       if (!result.namespace_aliases.contains(name))
@@ -445,7 +464,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     if (!f.name.starts_with(prefix))
       continue;
     if (f.owner) {
-      if (result.records.contains(f.owner->name.substr(prefix.size())))
+      if (result.records.contains(f.owner->name.substr(prefix.size())) ||
+          spec_owners.contains(f.owner))
         continue;
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     }
@@ -545,6 +565,264 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   return result;
 }
 
+vector<TemplateArgument> ModuleDeclarations::Type::intern_arguments(
+    Context &ctx, const ModuleScope &scope, const Template &primary,
+    const vector<Argument> &arguments, const Loc &loc, unsigned depth) {
+  auto &types = ctx.types;
+  vector<TemplateArgument> values;
+  values.reserve(arguments.size());
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    auto &param = primary.params[i];
+    auto &arg = arguments[i];
+    if (param.pack || param.template_params || param.type != bool(arg.type))
+      fail(loc, "invalid template argument in module interface",
+           "E.module.image");
+    if (arg.type)
+      values.push_back({arg.type->intern(ctx, scope, loc, depth + 1)});
+    else if (arg.fn_arg) {
+      if (!param.value_type || param.value_type->plain->k != K::Ptr ||
+          !param.value_type->plain->elem ||
+          param.value_type->plain->elem->k != K::Fn ||
+          arg.target_object.empty())
+        fail(loc, "invalid function template argument in module interface",
+             "E.module.image");
+      auto ov = ctx.overloads.find(scope.prefix + "::" + arg.target_object);
+      if (ov == ctx.overloads.end())
+        fail(loc, "unknown template function argument in module interface",
+             "E.module.image");
+      Function *matched = nullptr;
+      for (auto *fn : ov->second) {
+        if (fn->owner || fn->local || fn->is_deleted)
+          continue;
+        if (fn->type(ctx.types) == param.value_type->plain->elem) {
+          if (matched)
+            fail(loc,
+                 "ambiguous template function argument in module interface",
+                 "E.module.image");
+          matched = fn;
+        }
+      }
+      if (!matched)
+        fail(loc, "unmatched template function argument in module interface",
+             "E.module.image");
+      auto expr = ctx.make(N::ConstantAddress, loc, param.value_type->plain, {},
+                           matched->symbol);
+      expr->bits = 0;
+      values.push_back({param.value_type->plain, expr});
+    } else if (arg.ptr_arg || arg.ref_arg) {
+      if (!param.value_type ||
+          (arg.ptr_arg && param.value_type->plain->k != K::Ptr) ||
+          (arg.ref_arg && param.value_type->plain->k != K::Ref))
+        fail(loc,
+             "invalid pointer/reference template argument in module interface",
+             "E.module.image");
+      if (arg.ptr_arg && arg.target_object.empty()) {
+        if (arg.target_offset != 0)
+          fail(loc, "invalid null pointer offset in module interface",
+               "E.module.image");
+        values.push_back({param.value_type->plain,
+                          ctx.literal(loc, param.value_type->plain, 0)});
+      } else {
+        auto dest_it =
+            ctx.globals.find(scope.prefix + "::" + arg.target_object);
+        if (dest_it == ctx.globals.end())
+          fail(loc, "unknown template object argument in module interface",
+               "E.module.image");
+        auto dest = dest_it->second;
+        if (dest->storage != Storage::Global || dest->is_static ||
+            dest->thread_storage || dest->type->ref() || dest->owner ||
+            arg.target_offset < 0 ||
+            (dest->type->incomplete() ? arg.target_offset != 0
+                                      : arg.target_offset > dest->type->size()))
+          fail(loc, "invalid template object argument in module interface",
+               "E.module.image");
+        if (arg.ptr_arg) {
+          auto expr = ctx.make(N::ConstantAddress, loc, param.value_type->plain,
+                               {}, dest->symbol);
+          expr->bits = uint64_t(arg.target_offset);
+          values.push_back({param.value_type->plain, expr});
+        } else if (arg.target_offset == 0 &&
+                   dest->type->plain == param.value_type->elem->plain) {
+          values.push_back({param.value_type->plain, ctx.use(dest, loc)});
+        } else {
+          auto addr =
+              ctx.make(N::ConstantAddress, loc,
+                       types.ptr(param.value_type->elem), {}, dest->symbol);
+          addr->bits = uint64_t(arg.target_offset);
+          auto ref_expr =
+              ctx.make(N::Deref, loc, param.value_type->elem, {addr});
+          ref_expr->lvalue = true;
+          values.push_back({param.value_type->plain, ref_expr});
+        }
+      }
+    } else if (arg.object_arg) {
+      if (!param.value_type || !param.value_type->plain->object() ||
+          !param.value_type->plain->record->complete ||
+          !structural(param.value_type->plain) ||
+          arg.object_bytes.size() > Object::max_bytes)
+        fail(loc, "invalid structural template argument in module interface",
+             "E.module.image");
+      if (!arg.object_addresses.empty() && !arg.object_active.empty())
+        fail(loc, "invalid union template relocation in module interface",
+             "E.module.image");
+      vector<ir::UnionState> active;
+      active.reserve(arg.object_active.size());
+      for (auto &a : arg.object_active) {
+        auto found = ctx.names.find(scope.prefix + "::" + a.type);
+        if (found == ctx.names.end() || !found->second->object() ||
+            !found->second->record->complete ||
+            !found->second->record->is_union || a.offset < 0 || a.index < 0 ||
+            size_t(a.index) >= found->second->record->fields.size() ||
+            size_t(a.offset) + size_t(found->second->size()) >
+                arg.object_bytes.size())
+          fail(loc, "invalid union variant in module interface",
+               "E.module.image");
+        active.push_back({a.offset, found->second->plain->name,
+                          found->second->size(), a.index});
+      }
+      if (!Object::valid_union_value(param.value_type->plain, arg.object_bytes,
+                                     active))
+        fail(loc, "invalid structural template argument in module interface",
+             "E.module.image");
+      Variable temp{"template parameter",
+                    types.qualify(param.value_type->plain, true), loc,
+                    Storage::Global};
+      temp.constant = true;
+      temp.inline_storage = true;
+      temp.image = static_storage(temp);
+      temp.image->bytes = arg.object_bytes;
+      temp.image->active = std::move(active);
+      Object::restore_fixups(ctx, scope, param.value_type->plain,
+                             arg.object_addresses, *temp.image, loc);
+      auto formed_val = parameter_image(ctx, std::move(temp));
+      values.push_back({param.value_type->plain, formed_val.expression});
+    } else if (arg.enum_value_type) {
+      auto found = ctx.names.find(scope.prefix + "::" + arg.value_type);
+      if (found == ctx.names.end() || found->second->k != K::Enum ||
+          !param.value_type || found->second->plain != param.value_type->plain)
+        fail(loc, "invalid enumeration template argument in module interface",
+             "E.module.image");
+      auto expr = ctx.literal(loc, found->second->plain, arg.bits);
+      expr->integer_literal = false;
+      values.push_back({found->second->plain, expr});
+    } else {
+      auto found = types.builtins.find(arg.value_type);
+      if (found == types.builtins.end() ||
+          (!found->second->integral() && !found->second->real() &&
+           found->second->k != K::Null) ||
+          !param.value_type || found->second->plain != param.value_type->plain)
+        fail(loc, "invalid constant template argument in module interface",
+             "E.module.image");
+      if (found->second->k == K::Bool && arg.bits > 1)
+        fail(loc, "invalid bool template argument in module interface",
+             "E.module.image");
+      if (found->second->k == K::Null && arg.bits != 0)
+        fail(loc, "invalid nullptr_t template argument in module interface",
+             "E.module.image");
+      auto expr = ctx.literal(loc, found->second->plain, arg.bits);
+      expr->integer_literal =
+          found->second->integral() && found->second->k != K::Bool;
+      values.push_back({found->second->plain, expr});
+    }
+  }
+  return values;
+}
+
+void ModuleDeclarations::capture_specializations(Context &ctx,
+                                                 const ModuleScope &scope) {
+  auto prefix = scope.prefix + "::";
+  vector<std::pair<Ty, const TemplateInstance *>> ordered;
+  for (auto &[ty, info] : ctx.instances) {
+    if (!info.explicit_specialization || !info.explicit_class)
+      continue;
+    if (!info.explicit_class->name.starts_with(prefix) ||
+        info.explicit_class->owner || info.explicit_class->unit_local)
+      continue;
+    if (!ty->object() || !ty->record->primary_template)
+      unsupported(info.explicit_class->loc,
+                  "an unsupported explicit specialization");
+    ordered.emplace_back(ty, &info);
+  }
+  std::ranges::sort(ordered, [](const auto &a, const auto &b) {
+    return std::tuple(a.second->explicit_class->first_declaration,
+                      a.first->name) <
+           std::tuple(b.second->explicit_class->first_declaration,
+                      b.first->name);
+  });
+  for (auto &[ty, info] : ordered) {
+    auto *primary = ty->record->primary_template;
+    auto *exact = info->explicit_class;
+    auto rel = ModuleVisibility::relative(primary->name);
+    if (find_type_template(ctx, scope, string(rel)) != primary ||
+        info->args.size() != primary->params.size())
+      unsupported(exact->loc, "an unbound explicit class specialization");
+    auto arguments =
+        Type::capture_arguments(ctx, scope, *primary, info->args, exact->loc);
+    auto body = Aggregate::capture(ctx, scope, *ty->record, true);
+    body.exported = exact->exported;
+    specializations.push_back(
+        {string(rel), exact->loc, std::move(arguments), std::move(body)});
+  }
+}
+
+vector<Record *>
+ModuleDeclarations::declare_specializations(Context &ctx,
+                                            ModuleScope &scope) const {
+  vector<Record *> out;
+  out.reserve(specializations.size());
+  std::unordered_set<Ty> seen;
+  for (auto &spec : specializations) {
+    auto *primary = find_type_template(ctx, scope, spec.primary);
+    if (!primary || !primary->record ||
+        primary->params.size() != spec.arguments.size())
+      fail(spec.location,
+           "unknown primary class template for specialization in module "
+           "interface",
+           "E.module.image");
+    auto values = Type::intern_arguments(ctx, scope, *primary, spec.arguments,
+                                         spec.location);
+    auto formed =
+        TemplateMatch::name_record(ctx, *primary, values, spec.location);
+    if (!formed)
+      fail(spec.location, formed.error().what(), "E.module.image");
+    Ty type = *formed;
+    if (!seen.insert(type).second || !type->object())
+      fail(spec.location,
+           "duplicate explicit specialization in module interface",
+           "E.module.image");
+    auto &info = ctx.instances.at(type);
+    if (info.explicit_class)
+      fail(spec.location,
+           "duplicate explicit specialization in module interface",
+           "E.module.image");
+    auto &def = ctx.templates.emplace_back();
+    def.name = primary->name;
+    def.scope = primary->scope;
+    def.loc = spec.location;
+    def.first_declaration = ++ctx.declarations.epoch;
+    def.record = true;
+    def.partial = true;
+    def.forward = !spec.body.complete;
+    def.exported = spec.body.exported;
+    info.explicit_class = &def;
+    info.explicit_specialization = true;
+    info.from_primary = false;
+    ctx.generic[def.name].push_back(&def);
+    if (def.exported)
+      scope.publish_template(ctx, def.name, def);
+    auto &r = *type->record;
+    r.loc = spec.body.location;
+    r.is_class = spec.body.is_class;
+    r.is_union = spec.body.is_union;
+    r.is_final = spec.body.is_final;
+    r.declared_alignment.requested = spec.body.alignment;
+    if (spec.body.complete)
+      ctx.pending_classes.erase(type);
+    out.push_back(&r);
+  }
+  return out;
+}
+
 Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
                                     const Loc &loc, unsigned depth) const {
   if (depth >= 96)
@@ -556,166 +834,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
     if (!def || !def->record || def->params.size() != arguments.size())
       fail(loc, "unknown class template specialization in module interface",
            "E.module.image");
-    vector<TemplateArgument> values;
-    values.reserve(arguments.size());
-    for (size_t i = 0; i < arguments.size(); ++i) {
-      auto &param = def->params[i];
-      auto &arg = arguments[i];
-      if (param.pack || param.template_params || param.type != bool(arg.type))
-        fail(loc, "invalid template argument in module interface",
-             "E.module.image");
-      if (arg.type)
-        values.push_back({arg.type->intern(ctx, scope, loc, depth + 1)});
-      else if (arg.fn_arg) {
-        if (!param.value_type || param.value_type->plain->k != K::Ptr ||
-            !param.value_type->plain->elem ||
-            param.value_type->plain->elem->k != K::Fn ||
-            arg.target_object.empty())
-          fail(loc, "invalid function template argument in module interface",
-               "E.module.image");
-        auto ov = ctx.overloads.find(scope.prefix + "::" + arg.target_object);
-        if (ov == ctx.overloads.end())
-          fail(loc, "unknown template function argument in module interface",
-               "E.module.image");
-        Function *matched = nullptr;
-        for (auto *fn : ov->second) {
-          if (fn->owner || fn->local || fn->is_deleted)
-            continue;
-          if (fn->type(ctx.types) == param.value_type->plain->elem) {
-            if (matched)
-              fail(loc,
-                   "ambiguous template function argument in module interface",
-                   "E.module.image");
-            matched = fn;
-          }
-        }
-        if (!matched)
-          fail(loc, "unmatched template function argument in module interface",
-               "E.module.image");
-        auto expr = ctx.make(N::ConstantAddress, loc, param.value_type->plain,
-                             {}, matched->symbol);
-        expr->bits = 0;
-        values.push_back({param.value_type->plain, expr});
-      } else if (arg.ptr_arg || arg.ref_arg) {
-        if (!param.value_type ||
-            (arg.ptr_arg && param.value_type->plain->k != K::Ptr) ||
-            (arg.ref_arg && param.value_type->plain->k != K::Ref))
-          fail(loc,
-               "invalid pointer/reference template argument in module "
-               "interface",
-               "E.module.image");
-        if (arg.ptr_arg && arg.target_object.empty()) {
-          if (arg.target_offset != 0)
-            fail(loc, "invalid null pointer offset in module interface",
-                 "E.module.image");
-          values.push_back({param.value_type->plain,
-                            ctx.literal(loc, param.value_type->plain, 0)});
-        } else {
-          auto dest_it =
-              ctx.globals.find(scope.prefix + "::" + arg.target_object);
-          if (dest_it == ctx.globals.end())
-            fail(loc, "unknown template object argument in module interface",
-                 "E.module.image");
-          auto dest = dest_it->second;
-          if (dest->storage != Storage::Global || dest->is_static ||
-              dest->thread_storage || dest->type->ref() || dest->owner ||
-              arg.target_offset < 0 ||
-              (dest->type->incomplete()
-                   ? arg.target_offset != 0
-                   : arg.target_offset > dest->type->size()))
-            fail(loc, "invalid template object argument in module interface",
-                 "E.module.image");
-          if (arg.ptr_arg) {
-            auto expr = ctx.make(N::ConstantAddress, loc,
-                                 param.value_type->plain, {}, dest->symbol);
-            expr->bits = uint64_t(arg.target_offset);
-            values.push_back({param.value_type->plain, expr});
-          } else if (arg.target_offset == 0 &&
-                     dest->type->plain == param.value_type->elem->plain) {
-            values.push_back({param.value_type->plain, ctx.use(dest, loc)});
-          } else {
-            auto addr =
-                ctx.make(N::ConstantAddress, loc,
-                         types.ptr(param.value_type->elem), {}, dest->symbol);
-            addr->bits = uint64_t(arg.target_offset);
-            auto ref_expr =
-                ctx.make(N::Deref, loc, param.value_type->elem, {addr});
-            ref_expr->lvalue = true;
-            values.push_back({param.value_type->plain, ref_expr});
-          }
-        }
-      } else if (arg.object_arg) {
-        if (!param.value_type || !param.value_type->plain->object() ||
-            !param.value_type->plain->record->complete ||
-            !structural(param.value_type->plain) ||
-            arg.object_bytes.size() > Object::max_bytes)
-          fail(loc, "invalid structural template argument in module interface",
-               "E.module.image");
-        if (!arg.object_addresses.empty() && !arg.object_active.empty())
-          fail(loc, "invalid union template relocation in module interface",
-               "E.module.image");
-        vector<ir::UnionState> active;
-        active.reserve(arg.object_active.size());
-        for (auto &a : arg.object_active) {
-          auto found = ctx.names.find(scope.prefix + "::" + a.type);
-          if (found == ctx.names.end() || !found->second->object() ||
-              !found->second->record->complete ||
-              !found->second->record->is_union || a.offset < 0 || a.index < 0 ||
-              size_t(a.index) >= found->second->record->fields.size() ||
-              size_t(a.offset) + size_t(found->second->size()) >
-                  arg.object_bytes.size())
-            fail(loc, "invalid union variant in module interface",
-                 "E.module.image");
-          active.push_back({a.offset, found->second->plain->name,
-                            found->second->size(), a.index});
-        }
-        if (!Object::valid_union_value(param.value_type->plain,
-                                       arg.object_bytes, active))
-          fail(loc, "invalid structural template argument in module interface",
-               "E.module.image");
-        Variable temp{"template parameter",
-                      types.qualify(param.value_type->plain, true), loc,
-                      Storage::Global};
-        temp.constant = true;
-        temp.inline_storage = true;
-        temp.image = static_storage(temp);
-        temp.image->bytes = arg.object_bytes;
-        temp.image->active = std::move(active);
-        Object::restore_fixups(ctx, scope, param.value_type->plain,
-                               arg.object_addresses, *temp.image, loc);
-        auto formed_val = parameter_image(ctx, std::move(temp));
-        values.push_back({param.value_type->plain, formed_val.expression});
-      } else if (arg.enum_value_type) {
-        auto found = ctx.names.find(scope.prefix + "::" + arg.value_type);
-        if (found == ctx.names.end() || found->second->k != K::Enum ||
-            !param.value_type ||
-            found->second->plain != param.value_type->plain)
-          fail(loc, "invalid enumeration template argument in module interface",
-               "E.module.image");
-        auto expr = ctx.literal(loc, found->second->plain, arg.bits);
-        expr->integer_literal = false;
-        values.push_back({found->second->plain, expr});
-      } else {
-        auto found = types.builtins.find(arg.value_type);
-        if (found == types.builtins.end() ||
-            (!found->second->integral() && !found->second->real() &&
-             found->second->k != K::Null) ||
-            !param.value_type ||
-            found->second->plain != param.value_type->plain)
-          fail(loc, "invalid constant template argument in module interface",
-               "E.module.image");
-        if (found->second->k == K::Bool && arg.bits > 1)
-          fail(loc, "invalid bool template argument in module interface",
-               "E.module.image");
-        if (found->second->k == K::Null && arg.bits != 0)
-          fail(loc, "invalid nullptr_t template argument in module interface",
-               "E.module.image");
-        auto expr = ctx.literal(loc, found->second->plain, arg.bits);
-        expr->integer_literal =
-            found->second->integral() && found->second->k != K::Bool;
-        values.push_back({found->second->plain, expr});
-      }
-    }
+    auto values = intern_arguments(ctx, scope, *def, arguments, loc, depth);
     auto formed = TemplateMatch::name_record(ctx, *def, values, loc);
     if (!formed)
       fail(loc, formed.error().what(), "E.module.image");
@@ -982,8 +1101,9 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   declare_records(ctx, scope);
   restore_enums(ctx, scope);
   restore_templates(ctx, scope);
-  define_records(ctx, scope);
-  restore_nested_aliases(ctx, scope);
+  auto spec_records = declare_specializations(ctx, scope);
+  define_records(ctx, scope, spec_records);
+  restore_nested_aliases(ctx, scope, spec_records);
   for (auto &entry : templates) {
     auto id = path(entry.name);
     auto &def = *ctx.generic.at(id).front();
@@ -1121,7 +1241,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   for (auto &signature : functions)
     if (sig_uses_late_arg(signature))
       restore_fn(signature);
-  restore_friends(ctx, scope);
+  restore_friends(ctx, scope, spec_records);
   if (!friend_comparisons.empty()) {
     Parser parser(ctx, {});
     for (auto &[rec, comp] : friend_comparisons) {
@@ -1133,7 +1253,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       }
     }
   }
-  restore_record_initializers(ctx, scope);
+  restore_record_initializers(ctx, scope, spec_records);
   for (auto &d : using_directives) {
     auto sp = d.space.empty() ? scope.prefix : path(d.space);
     auto target = path(d.target);

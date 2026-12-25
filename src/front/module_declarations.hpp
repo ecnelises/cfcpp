@@ -66,6 +66,15 @@ struct ModuleDeclarations {
     std::shared_ptr<const Type> fn_result;
     vector<Type> fn_params;
     vector<Argument> arguments;
+    static vector<Argument>
+    capture_arguments(const Context &ctx, const ModuleScope &scope,
+                      const Template &primary,
+                      const vector<TemplateArgument> &args, const Loc &loc,
+                      unsigned depth = 0);
+    static vector<TemplateArgument>
+    intern_arguments(Context &ctx, const ModuleScope &scope,
+                     const Template &primary, const vector<Argument> &arguments,
+                     const Loc &loc, unsigned depth = 0);
     static Type capture(const Context &ctx, const ModuleScope &scope, Ty type,
                         const Loc &loc, unsigned depth = 0);
     Ty intern(Context &ctx, const ModuleScope &scope, const Loc &loc,
@@ -215,7 +224,7 @@ struct ModuleDeclarations {
     string enclosing_record;
     Access access = Access::Public;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
-                             const Record &r);
+                             const Record &r, bool allow_primary = false);
   };
   // Only the explicitly supplied arguments are owned by an application.
   // Defaults are shared through the referenced declaration.
@@ -273,6 +282,12 @@ struct ModuleDeclarations {
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;
     vector<TemplateParameter> parameters;
+  };
+  struct Specialization {
+    string primary;
+    Loc location;
+    vector<Type::Argument> arguments;
+    Aggregate body;
   };
   struct Alias {
     Loc location;
@@ -336,6 +351,7 @@ struct ModuleDeclarations {
   std::map<string, Object> objects;
   vector<Signature> functions;
   vector<TypeTemplate> templates;
+  vector<Specialization> specializations;
   vector<UsingDeclaration> using_declarations;
   vector<UsingEnum> using_enums;
   vector<UsingDirective> using_directives;
@@ -348,14 +364,20 @@ struct ModuleDeclarations {
   void restore_addresses(Context &ctx, const ModuleScope &scope) const;
   void capture_objects(const Context &ctx, const ModuleScope &scope);
   void restore_objects(Context &ctx, ModuleScope &scope) const;
-  void restore_nested_aliases(Context &ctx, const ModuleScope &scope) const;
-  void restore_friends(Context &ctx, const ModuleScope &scope) const;
+  void restore_nested_aliases(Context &ctx, const ModuleScope &scope,
+                              const vector<Record *> &spec_records = {}) const;
+  void restore_friends(Context &ctx, const ModuleScope &scope,
+                       const vector<Record *> &spec_records = {}) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope) const;
+  void capture_specializations(Context &ctx, const ModuleScope &scope);
+  vector<Record *> declare_specializations(Context &ctx,
+                                           ModuleScope &scope) const;
   void capture_enums(const Context &ctx, const ModuleScope &scope);
   void restore_enums(Context &ctx, ModuleScope &scope) const;
   void declare_records(Context &ctx, ModuleScope &scope) const;
-  void define_records(Context &ctx, ModuleScope &scope) const;
+  void define_records(Context &ctx, ModuleScope &scope,
+                      const vector<Record *> &spec_records = {}) const;
   static Expr reconstruct_field_init(Context &ctx, Parser &parser,
                                      const ModuleScope &scope, Ty target,
                                      const ValuePattern &pattern,
@@ -368,8 +390,9 @@ struct ModuleDeclarations {
                               const ModuleScope &scope, Ty target,
                               const string &bytes, const ValuePattern &expr,
                               const Loc &loc);
-  void restore_record_initializers(Context &ctx,
-                                   const ModuleScope &scope) const;
+  void
+  restore_record_initializers(Context &ctx, const ModuleScope &scope,
+                              const vector<Record *> &spec_records = {}) const;
   static ModuleDeclarations capture(Context &ctx, const ModuleUnit &unit,
                                     const ModuleScope &scope);
   void restore(Context &ctx, ModuleScope &scope) const;

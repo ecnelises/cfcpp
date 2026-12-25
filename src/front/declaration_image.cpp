@@ -21,6 +21,87 @@ string_view kind_name(K kind) {
                           : "rvalue-reference";
 }
 
+Json describe(const Description &type);
+
+Json describe_arguments(const vector<Description::Argument> &arguments) {
+  Json::Array args;
+  for (auto &arg : arguments) {
+    if (arg.type)
+      args.emplace_back(Json{{"kind", "type"}, {"type", describe(*arg.type)}});
+    else if (arg.fn_arg) {
+      args.emplace_back(
+          Json{{"kind", "function"}, {"target", arg.target_object}});
+    } else if (arg.ptr_arg) {
+      if (arg.target_object.empty())
+        args.emplace_back(Json{{"kind", "pointer"}, {"null", true}});
+      else
+        args.emplace_back(Json{{"kind", "pointer"},
+                               {"target", arg.target_object},
+                               {"offset", arg.target_offset}});
+    } else if (arg.ref_arg) {
+      args.emplace_back(Json{{"kind", "reference"},
+                             {"target", arg.target_object},
+                             {"offset", arg.target_offset}});
+    } else if (arg.object_arg) {
+      Json item{{"kind", "object"}, {"bytes", hex_bytes(arg.object_bytes)}};
+      if (!arg.object_addresses.empty()) {
+        Json::Array bindings;
+        for (auto &a : arg.object_addresses) {
+          if (a.is_function)
+            bindings.emplace_back(
+                Json{{"slot", a.slot}, {"function", a.target}});
+          else
+            bindings.emplace_back(Json{{"slot", a.slot},
+                                       {"name", a.target},
+                                       {"offset", a.offset},
+                                       {"first", a.first},
+                                       {"last", a.last}});
+        }
+        item["addresses"] = std::move(bindings);
+      }
+      if (!arg.object_active.empty()) {
+        Json::Array active;
+        for (auto &a : arg.object_active)
+          active.emplace_back(
+              Json{{"offset", a.offset}, {"type", a.type}, {"index", a.index}});
+        item["active"] = std::move(active);
+      }
+      args.emplace_back(std::move(item));
+    } else if (arg.enum_value_type) {
+      args.emplace_back(Json{{"kind", "value"},
+                             {"type", arg.value_type},
+                             {"enum_value_type", true},
+                             {"value", to_string(arg.bits)}});
+    } else {
+      auto parsed_kind = DependentValue::scalar_kind(arg.value_type);
+      if (parsed_kind && *parsed_kind == K::Null) {
+        args.emplace_back(
+            Json{{"kind", "value"}, {"type", arg.value_type}, {"value", "0"}});
+      } else if (parsed_kind && DependentValue::real_kind(*parsed_kind)) {
+        int width =
+            (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4 : 8;
+        string bytes(width, '\0');
+        for (int i = 0; i < width; ++i)
+          bytes[i] = char((arg.bits >> (i * 8)) & 0xffu);
+        args.emplace_back(Json{{"kind", "value"},
+                               {"type", arg.value_type},
+                               {"bits", hex_bytes(bytes)}});
+      } else {
+        Json val;
+        if (parsed_kind && *parsed_kind == K::Bool)
+          val = arg.bits != 0;
+        else if (parsed_kind && DependentValue::signed_kind(*parsed_kind))
+          val = to_string(int64_t(arg.bits));
+        else
+          val = to_string(arg.bits);
+        args.emplace_back(
+            Json{{"kind", "value"}, {"type", arg.value_type}, {"value", val}});
+      }
+    }
+  }
+  return args;
+}
+
 Json describe(const Description &type) {
   Json::Array layers;
   for (auto &layer : type.layers) {
@@ -57,85 +138,9 @@ Json describe(const Description &type) {
       result["fn_ref"] = type.fn_ref == K::RRef ? "rvalue" : "lvalue";
   }
   if (type.specialization) {
-    Json::Array args;
-    for (auto &arg : type.arguments) {
-      if (arg.type)
-        args.emplace_back(
-            Json{{"kind", "type"}, {"type", describe(*arg.type)}});
-      else if (arg.fn_arg) {
-        args.emplace_back(
-            Json{{"kind", "function"}, {"target", arg.target_object}});
-      } else if (arg.ptr_arg) {
-        if (arg.target_object.empty())
-          args.emplace_back(Json{{"kind", "pointer"}, {"null", true}});
-        else
-          args.emplace_back(Json{{"kind", "pointer"},
-                                 {"target", arg.target_object},
-                                 {"offset", arg.target_offset}});
-      } else if (arg.ref_arg) {
-        args.emplace_back(Json{{"kind", "reference"},
-                               {"target", arg.target_object},
-                               {"offset", arg.target_offset}});
-      } else if (arg.object_arg) {
-        Json item{{"kind", "object"}, {"bytes", hex_bytes(arg.object_bytes)}};
-        if (!arg.object_addresses.empty()) {
-          Json::Array bindings;
-          for (auto &a : arg.object_addresses) {
-            if (a.is_function)
-              bindings.emplace_back(
-                  Json{{"slot", a.slot}, {"function", a.target}});
-            else
-              bindings.emplace_back(Json{{"slot", a.slot},
-                                         {"name", a.target},
-                                         {"offset", a.offset},
-                                         {"first", a.first},
-                                         {"last", a.last}});
-          }
-          item["addresses"] = std::move(bindings);
-        }
-        if (!arg.object_active.empty()) {
-          Json::Array active;
-          for (auto &a : arg.object_active)
-            active.emplace_back(Json{
-                {"offset", a.offset}, {"type", a.type}, {"index", a.index}});
-          item["active"] = std::move(active);
-        }
-        args.emplace_back(std::move(item));
-      } else if (arg.enum_value_type) {
-        args.emplace_back(Json{{"kind", "value"},
-                               {"type", arg.value_type},
-                               {"enum_value_type", true},
-                               {"value", to_string(arg.bits)}});
-      } else {
-        auto parsed_kind = DependentValue::scalar_kind(arg.value_type);
-        if (parsed_kind && *parsed_kind == K::Null) {
-          args.emplace_back(Json{
-              {"kind", "value"}, {"type", arg.value_type}, {"value", "0"}});
-        } else if (parsed_kind && DependentValue::real_kind(*parsed_kind)) {
-          int width =
-              (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4 : 8;
-          string bytes(width, '\0');
-          for (int i = 0; i < width; ++i)
-            bytes[i] = char((arg.bits >> (i * 8)) & 0xffu);
-          args.emplace_back(Json{{"kind", "value"},
-                                 {"type", arg.value_type},
-                                 {"bits", hex_bytes(bytes)}});
-        } else {
-          Json val;
-          if (parsed_kind && *parsed_kind == K::Bool)
-            val = arg.bits != 0;
-          else if (parsed_kind && DependentValue::signed_kind(*parsed_kind))
-            val = to_string(int64_t(arg.bits));
-          else
-            val = to_string(arg.bits);
-          args.emplace_back(Json{
-              {"kind", "value"}, {"type", arg.value_type}, {"value", val}});
-        }
-      }
-    }
     result["specialization"] = true;
     result["complete"] = type.complete;
-    result["arguments"] = std::move(args);
+    result["arguments"] = describe_arguments(type.arguments);
   }
   return result;
 }
@@ -219,7 +224,131 @@ uint64_t read_integral_value(K kind, const Json &value) {
   return uint64_t(v);
 }
 
-Description type(const Json &row, unsigned depth = 0) {
+Description type(const Json &row, unsigned depth = 0);
+
+vector<Description::Argument> read_arguments(const Json::Array &args,
+                                             unsigned depth) {
+  require(!args.empty());
+  vector<Description::Argument> out;
+  for (auto &arg : args) {
+    auto &kind = arg.at("kind").str();
+    if (kind == "type") {
+      out.push_back(
+          {std::make_shared<Description>(type(arg.at("type"), depth + 1))});
+    } else if (kind == "function") {
+      Description::Argument item;
+      item.fn_arg = true;
+      item.target_object = arg.at("target").str();
+      require(!item.target_object.empty());
+      out.push_back(std::move(item));
+    } else if (kind == "pointer") {
+      Description::Argument item;
+      item.ptr_arg = true;
+      if (!arg.get("null").null() && arg.at("null").boolean()) {
+        require(arg.get("target").null() && arg.get("offset").null());
+      } else {
+        item.target_object = arg.at("target").str();
+        item.target_offset = arg.at("offset").integer();
+        require(!item.target_object.empty() && item.target_offset >= 0);
+      }
+      out.push_back(std::move(item));
+    } else if (kind == "reference") {
+      Description::Argument item;
+      item.ref_arg = true;
+      item.target_object = arg.at("target").str();
+      item.target_offset = arg.at("offset").integer();
+      require(!item.target_object.empty() && item.target_offset >= 0);
+      out.push_back(std::move(item));
+    } else if (kind == "object") {
+      Description::Argument item;
+      item.object_arg = true;
+      auto &text = arg.at("bytes").str();
+      require(!text.empty() &&
+              text.size() <= 2 * ModuleDeclarations::Object::max_bytes &&
+              text.size() % 2 == 0 &&
+              text.find_first_not_of("0123456789abcdef") == string::npos);
+      item.object_bytes = unhex(text);
+      if (!arg.get("addresses").null()) {
+        auto &bindings = arg.at("addresses").array();
+        require(!bindings.empty() &&
+                bindings.size() <= item.object_bytes.size() / 8);
+        int next = 0;
+        for (auto &b : bindings) {
+          auto slot = b.at("slot").integer();
+          require(slot >= next &&
+                  size_t(slot) + 8 <= item.object_bytes.size() &&
+                  b.get("symbol").null());
+          next = slot + 8;
+          if (!b.get("function").null()) {
+            require(b.get("name").null() && b.get("string").null() &&
+                    b.get("offset").null() && b.get("first").null() &&
+                    b.get("last").null());
+            auto &target_name = b.at("function").str();
+            require(!target_name.empty());
+            item.object_addresses.push_back(ModuleDeclarations::Address{
+                slot, target_name, 0, 0, 0, false, {}, 1, true});
+          } else {
+            require(b.get("string").null());
+            auto &target_name = b.at("name").str();
+            require(!target_name.empty());
+            item.object_addresses.push_back(ModuleDeclarations::Address{
+                slot, target_name, b.at("offset").integer(),
+                b.at("first").integer(), b.at("last").integer()});
+          }
+        }
+      }
+      if (!arg.get("active").null()) {
+        auto &active = arg.at("active").array();
+        require(!active.empty());
+        for (auto &a : active) {
+          auto off = a.at("offset").integer();
+          auto &tname = a.at("type").str();
+          auto idx = a.at("index").integer();
+          require(off >= 0 && !tname.empty() && idx >= 0);
+          item.object_active.push_back({off, tname, idx});
+        }
+      }
+      out.push_back(std::move(item));
+    } else {
+      require(kind == "value");
+      auto &vname = arg.at("type").str();
+      bool is_enum_val = !arg.get("enum_value_type").null() &&
+                         arg.at("enum_value_type").boolean();
+      if (is_enum_val) {
+        const auto &s = arg.at("value").str();
+        require(!s.empty());
+        uint64_t bits = 0;
+        auto parsed = std::from_chars(s.data(), s.data() + s.size(), bits);
+        require(parsed.ec == std::errc{} && parsed.ptr == s.data() + s.size());
+        out.push_back({nullptr, vname, true, bits});
+      } else {
+        auto parsed_kind = DependentValue::scalar_kind(vname);
+        require(parsed_kind.has_value());
+        if (*parsed_kind == K::Null) {
+          require(read_integral_value(K::ULLong, arg.at("value")) == 0);
+          out.push_back({nullptr, vname, false, 0});
+        } else if (DependentValue::real_kind(*parsed_kind)) {
+          const auto &text = arg.at("bits").str();
+          size_t width =
+              (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4 : 8;
+          require(text.size() == 2 * width &&
+                  text.find_first_not_of("0123456789abcdef") == string::npos);
+          auto bytes = unhex(text);
+          uint64_t bits = 0;
+          for (size_t i = width; i; --i)
+            bits = (bits << 8) | uint8_t(bytes[i - 1]);
+          out.push_back({nullptr, vname, false, bits});
+        } else {
+          out.push_back({nullptr, vname, false,
+                         read_integral_value(*parsed_kind, arg.at("value"))});
+        }
+      }
+    }
+  }
+  return out;
+}
+
+Description type(const Json &row, unsigned depth) {
   require(depth < 96);
   Description result{row.at("base").str(), row.at("const").boolean(),
                      row.at("volatile").boolean()};
@@ -233,126 +362,7 @@ Description type(const Json &row, unsigned depth = 0) {
     require(result.specialization && result.record);
     if (!row.get("complete").null())
       result.complete = row.at("complete").boolean();
-    auto &args = row.at("arguments").array();
-    require(!args.empty());
-    for (auto &arg : args) {
-      auto &kind = arg.at("kind").str();
-      if (kind == "type") {
-        result.arguments.push_back(
-            {std::make_shared<Description>(type(arg.at("type"), depth + 1))});
-      } else if (kind == "function") {
-        Description::Argument item;
-        item.fn_arg = true;
-        item.target_object = arg.at("target").str();
-        require(!item.target_object.empty());
-        result.arguments.push_back(std::move(item));
-      } else if (kind == "pointer") {
-        Description::Argument item;
-        item.ptr_arg = true;
-        if (!arg.get("null").null() && arg.at("null").boolean()) {
-          require(arg.get("target").null() && arg.get("offset").null());
-        } else {
-          item.target_object = arg.at("target").str();
-          item.target_offset = arg.at("offset").integer();
-          require(!item.target_object.empty() && item.target_offset >= 0);
-        }
-        result.arguments.push_back(std::move(item));
-      } else if (kind == "reference") {
-        Description::Argument item;
-        item.ref_arg = true;
-        item.target_object = arg.at("target").str();
-        item.target_offset = arg.at("offset").integer();
-        require(!item.target_object.empty() && item.target_offset >= 0);
-        result.arguments.push_back(std::move(item));
-      } else if (kind == "object") {
-        Description::Argument item;
-        item.object_arg = true;
-        auto &text = arg.at("bytes").str();
-        require(!text.empty() &&
-                text.size() <= 2 * ModuleDeclarations::Object::max_bytes &&
-                text.size() % 2 == 0 &&
-                text.find_first_not_of("0123456789abcdef") == string::npos);
-        item.object_bytes = unhex(text);
-        if (!arg.get("addresses").null()) {
-          auto &bindings = arg.at("addresses").array();
-          require(!bindings.empty() &&
-                  bindings.size() <= item.object_bytes.size() / 8);
-          int next = 0;
-          for (auto &b : bindings) {
-            auto slot = b.at("slot").integer();
-            require(slot >= next &&
-                    size_t(slot) + 8 <= item.object_bytes.size() &&
-                    b.get("symbol").null());
-            next = slot + 8;
-            if (!b.get("function").null()) {
-              require(b.get("name").null() && b.get("string").null() &&
-                      b.get("offset").null() && b.get("first").null() &&
-                      b.get("last").null());
-              auto &target_name = b.at("function").str();
-              require(!target_name.empty());
-              item.object_addresses.push_back(ModuleDeclarations::Address{
-                  slot, target_name, 0, 0, 0, false, {}, 1, true});
-            } else {
-              require(b.get("string").null());
-              auto &target_name = b.at("name").str();
-              require(!target_name.empty());
-              item.object_addresses.push_back(ModuleDeclarations::Address{
-                  slot, target_name, b.at("offset").integer(),
-                  b.at("first").integer(), b.at("last").integer()});
-            }
-          }
-        }
-        if (!arg.get("active").null()) {
-          auto &active = arg.at("active").array();
-          require(!active.empty());
-          for (auto &a : active) {
-            auto off = a.at("offset").integer();
-            auto &tname = a.at("type").str();
-            auto idx = a.at("index").integer();
-            require(off >= 0 && !tname.empty() && idx >= 0);
-            item.object_active.push_back({off, tname, idx});
-          }
-        }
-        result.arguments.push_back(std::move(item));
-      } else {
-        require(kind == "value");
-        auto &vname = arg.at("type").str();
-        bool is_enum_val = !arg.get("enum_value_type").null() &&
-                           arg.at("enum_value_type").boolean();
-        if (is_enum_val) {
-          const auto &s = arg.at("value").str();
-          require(!s.empty());
-          uint64_t bits = 0;
-          auto parsed = std::from_chars(s.data(), s.data() + s.size(), bits);
-          require(parsed.ec == std::errc{} &&
-                  parsed.ptr == s.data() + s.size());
-          result.arguments.push_back({nullptr, vname, true, bits});
-        } else {
-          auto parsed_kind = DependentValue::scalar_kind(vname);
-          require(parsed_kind.has_value());
-          if (*parsed_kind == K::Null) {
-            require(read_integral_value(K::ULLong, arg.at("value")) == 0);
-            result.arguments.push_back({nullptr, vname, false, 0});
-          } else if (DependentValue::real_kind(*parsed_kind)) {
-            const auto &text = arg.at("bits").str();
-            size_t width =
-                (*parsed_kind == K::Float || *parsed_kind == K::Float32) ? 4
-                                                                         : 8;
-            require(text.size() == 2 * width &&
-                    text.find_first_not_of("0123456789abcdef") == string::npos);
-            auto bytes = unhex(text);
-            uint64_t bits = 0;
-            for (size_t i = width; i; --i)
-              bits = (bits << 8) | uint8_t(bytes[i - 1]);
-            result.arguments.push_back({nullptr, vname, false, bits});
-          } else {
-            result.arguments.push_back(
-                {nullptr, vname, false,
-                 read_integral_value(*parsed_kind, arg.at("value"))});
-          }
-        }
-      }
-    }
+    result.arguments = read_arguments(row.at("arguments").array(), depth);
   }
   if (!row.get("function").null() && row.at("function").boolean()) {
     require(!result.record && !result.is_enum && !result.specialization &&
@@ -658,7 +668,7 @@ Json ModuleDeclarations::json() const {
                                  {"location", site(alias.location)},
                                  {"target", alias.target},
                                  {"exported", alias.exported}});
-  for (auto &[name, r] : records) {
+  auto describe_record = [&](const Aggregate &r, const string &name) -> Json {
     Json::Array bases, fields, methods;
     for (auto &b : r.bases) {
       Json brow{{"type", describe(b.type)}, {"location", site(b.location)}};
@@ -867,8 +877,17 @@ Json ModuleDeclarations::json() const {
       if (r.access != Access::Public)
         rec["access"] = access_name(r.access);
     }
-    aggregates.push_back(std::move(rec));
-  }
+    return rec;
+  };
+  for (auto &[name, r] : records)
+    aggregates.push_back(describe_record(r, name));
+  Json::Array spec_list;
+  for (auto &spec : specializations)
+    spec_list.emplace_back(
+        Json{{"primary", spec.primary},
+             {"location", site(spec.location)},
+             {"arguments", describe_arguments(spec.arguments)},
+             {"body", describe_record(spec.body, "")}});
   for (auto &[name, alias] : aliases)
     types.emplace_back(Json{{"name", name},
                             {"location", site(alias.location)},
@@ -1074,6 +1093,8 @@ Json ModuleDeclarations::json() const {
                                       {"exported", u.exported}});
   if (!using_dirs.empty())
     result["using_directives"] = std::move(using_dirs);
+  if (!spec_list.empty())
+    result["specializations"] = std::move(spec_list);
   if (!using_enum_list.empty())
     result["using_enums"] = std::move(using_enum_list);
   if (!using_decl_list.empty())
@@ -1191,13 +1212,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
       require(result.enums.emplace(id, std::move(entry)).second);
     }
-  for (auto &row : stored.at("records").array()) {
+  auto read_record = [&](const Json &row) -> Aggregate {
     string enclosing;
     if (!row.get("enclosing").null())
       enclosing = row.at("enclosing").str();
     require(row.get("access").null() || !enclosing.empty());
-    auto id =
-        enclosing.empty() ? qualified(row) : nested_qualified(row, enclosing);
     auto &key = row.at("key").str();
     require(key == "struct" || key == "class" || key == "union");
     Aggregate record{site(row),
@@ -1536,7 +1555,26 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         record.inherited_bases.push_back(base_name);
       }
     }
-    require(result.records.emplace(id, std::move(record)).second);
+    return record;
+  };
+  for (auto &row : stored.at("records").array()) {
+    string enclosing;
+    if (!row.get("enclosing").null())
+      enclosing = row.at("enclosing").str();
+    auto id =
+        enclosing.empty() ? qualified(row) : nested_qualified(row, enclosing);
+    require(result.records.emplace(id, read_record(row)).second);
+  }
+  if (!stored.get("specializations").null()) {
+    for (auto &srow : stored.at("specializations").array()) {
+      auto &primary = srow.at("primary").str();
+      require(!primary.empty());
+      auto &brow = srow.at("body");
+      require(brow.get("enclosing").null());
+      result.specializations.push_back(
+          {primary, site(srow), read_arguments(srow.at("arguments").array(), 0),
+           read_record(brow)});
+    }
   }
   for (auto &[rname, rec] : result.records) {
     if (rec.enclosing_record.empty())

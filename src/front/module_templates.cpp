@@ -9,13 +9,19 @@ const Template *ModuleDeclarations::find_type_template(const Context &ctx,
   // Imported template bindings retain their original owner. Look up a
   // reference relative to this provider, including its own import edges.
   auto it = ctx.generic.find(scope.prefix + "::" + name);
-  if (it == ctx.generic.end() || it->second.size() != 1)
+  if (it == ctx.generic.end())
     return nullptr;
-  auto def = it->second.front();
-  return (def->alias_type || def->class_pattern) &&
-                 ModuleVisibility::relative(def->name) == name
-             ? def
-             : nullptr;
+  const Template *found = nullptr;
+  for (auto *def : it->second) {
+    if (def->params.empty() || def->partial ||
+        (!def->alias_type && !def->class_pattern) ||
+        ModuleVisibility::relative(def->name) != name)
+      continue;
+    if (found)
+      return nullptr;
+    found = def;
+  }
+  return found;
 }
 namespace {
 [[noreturn]] void invalid(const Loc &loc, string feature) {
@@ -86,10 +92,23 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                    u.target == def->name.substr(prefix.size());
           }))
         continue;
+      if (def->name == id && def->record && def->params.empty() &&
+          def->partial && !def->owner && !def->unit_local)
+        continue;
       if (def->name != id || (!def->alias_type && !def->class_pattern) ||
           def->owner || def->unit_local || def->partial ||
           def->params.empty() || !def->constraint.empty() ||
-          !def->trailing.empty() || items.size() != 1)
+          !def->trailing.empty())
+        unsupported(
+            def->loc,
+            "a template other than an unconstrained alias or aggregate");
+      bool extra_primary = false;
+      for (auto *other : items)
+        if (other != def && other->name == id &&
+            !(other->record && other->params.empty() && other->partial &&
+              !other->owner && !other->unit_local))
+          extra_primary = true;
+      if (extra_primary)
         unsupported(
             def->loc,
             "a template other than an unconstrained alias or aggregate");

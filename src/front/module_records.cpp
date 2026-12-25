@@ -305,7 +305,7 @@ Expr ModuleDeclarations::reconstruct_field_init(
 
 ModuleDeclarations::Aggregate
 ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
-                                       const Record &r) {
+                                       const Record &r, bool allow_primary) {
   auto prefix = scope.prefix + "::";
   string enclosing_record;
   Access record_access = Access::Public;
@@ -320,7 +320,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     record_access = ctx.type_access.at(r.name).second;
   }
   if (r.enclosing_function || r.lambda || r.anonymous_union ||
-      r.primary_template || !r.friend_templates.empty() ||
+      (r.primary_template && !allow_primary) || !r.friend_templates.empty() ||
       !r.introduced_friends.empty() || r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
@@ -626,7 +626,14 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       unsupported(m->loc, "an out-of-line defaulted special member");
     Method entry;
     auto unqual = unqualified(m->name);
-    if (unqual.starts_with("operator ")) {
+    if (m->ctor) {
+      entry.name = string(
+          unqualified(r.primary_template ? r.primary_template->name : r.name));
+    } else if (m->dtor) {
+      entry.name =
+          "~" + string(unqualified(r.primary_template ? r.primary_template->name
+                                                      : r.name));
+    } else if (unqual.starts_with("operator ")) {
       entry.is_conversion = true;
       entry.name = "operator";
     } else {
@@ -722,7 +729,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                               m->name.ends_with("::operator=");
       if (!defaulted_eq && !defaulted_assign)
         unsupported(m->loc, "a constexpr member function");
-    } else if (!m->ctor && !m->dtor && m->weak && !m->pure && !m->is_deleted) {
+    } else if (!m->ctor && !m->dtor && m->weak && m->defined && !m->pure &&
+               !m->is_deleted) {
       bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
                           m->result->k == K::Bool;
       bool defaulted_assign = m->defaulted && transfer_member(*m) &&
@@ -860,15 +868,19 @@ void ModuleDeclarations::declare_records(Context &ctx,
   }
 }
 
-void ModuleDeclarations::define_records(Context &ctx,
-                                        ModuleScope &scope) const {
-  if (records.empty())
+void ModuleDeclarations::define_records(
+    Context &ctx, ModuleScope &scope,
+    const vector<Record *> &spec_records) const {
+  if (records.empty() && specializations.empty())
     return;
   auto path = [&](const string &name) { return scope.prefix + "::" + name; };
   // A by-value edge requires a complete type. Use the ordinary layout and
   // special-member services. No byte offset comes from the interface.
   Parser parser(ctx, {});
   FileSet visiting;
+  std::unordered_map<const Record *, size_t> spec_by_record;
+  for (size_t i = 0; i < spec_records.size(); ++i)
+    spec_by_record[spec_records[i]] = i;
   auto prepare_value_types = [&](auto &&visit, auto &&prepare, const Type &t,
                                  bool in_argument) -> void {
     if (t.record && (in_argument || t.layers.empty() ||
@@ -881,16 +893,16 @@ void ModuleDeclarations::define_records(Context &ctx,
         auto nested = records.find(t.base);
         if (nested != records.end() &&
             !(in_argument && visiting.contains(nested->first)))
-          visit(visit, nested->first, nested->second);
+          visit(visit, *ctx.names.at(path(nested->first))->record,
+                nested->second, nested->first);
       }
     }
   };
-  auto define = [&](auto &&visit, const string &name,
-                    const Aggregate &entry) -> void {
-    auto &r = *ctx.names.at(path(name))->record;
+  auto define = [&](auto &&visit, Record &r, const Aggregate &entry,
+                    const string &visit_key) -> void {
     if (r.complete || !entry.complete)
       return;
-    if (visiting.size() >= max_layers || !visiting.insert(name).second)
+    if (visiting.size() >= max_layers || !visiting.insert(visit_key).second)
       invalid(r.loc, "invalid by-value class dependency");
     r.align = std::max(r.align, entry.alignment);
     for (auto &base_entry : entry.bases) {
@@ -1045,10 +1057,17 @@ void ModuleDeclarations::define_records(Context &ctx,
         while (elem->array())
           elem = elem->elem;
         if (elem->object() && !elem->record->complete) {
-          try {
-            parser.complete_class(elem, loc);
-          } catch (const Error &e) {
-            invalid(loc, e.what());
+          if (auto sit = spec_by_record.find(elem->record);
+              sit != spec_by_record.end() &&
+              !visiting.contains(elem->record->name)) {
+            visit(visit, *elem->record, specializations[sit->second].body,
+                  elem->record->name);
+          } else {
+            try {
+              parser.complete_class(elem, loc);
+            } catch (const Error &e) {
+              invalid(loc, e.what());
+            }
           }
         }
       }
@@ -1125,8 +1144,21 @@ void ModuleDeclarations::define_records(Context &ctx,
       f.owner = &r;
       f.access = m.access;
       f.result = m.result.intern(ctx, scope, m.location);
-      f.name = m.is_conversion ? (r.name + "::operator " + f.result->name)
-                               : (r.name + "::" + m.name);
+      auto expected_owner = string(
+          unqualified(r.primary_template ? r.primary_template->name : r.name));
+      if (m.is_conversion) {
+        f.name = r.name + "::operator " + f.result->name;
+      } else if (m.is_ctor) {
+        if (m.name != expected_owner)
+          invalid(m.location, "mismatched constructor name");
+        f.name = r.name + "::" + unqualified(r.name);
+      } else if (m.is_dtor) {
+        if (m.name != "~" + expected_owner)
+          invalid(m.location, "mismatched destructor name");
+        f.name = r.name + "::~" + unqualified(r.name);
+      } else {
+        f.name = r.name + "::" + m.name;
+      }
       f.ctor = m.is_ctor;
       f.dtor = m.is_dtor;
       f.is_static = m.is_static;
@@ -1408,18 +1440,19 @@ void ModuleDeclarations::define_records(Context &ctx,
       if (plan.deleted)
         method->body = nullptr;
     }
-    visiting.erase(name);
+    visiting.erase(visit_key);
   };
   for (auto &[name, entry] : records)
-    define(define, name, entry);
+    define(define, *ctx.names.at(path(name))->record, entry, name);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    define(define, *spec_records[i], specializations[i].body,
+           spec_records[i]->name);
 }
 
 void ModuleDeclarations::restore_nested_aliases(
-    Context &ctx, const ModuleScope &scope) const {
-  for (auto &[name, entry] : records) {
-    if (entry.nested_aliases.empty())
-      continue;
-    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
+    Context &ctx, const ModuleScope &scope,
+    const vector<Record *> &spec_records) const {
+  auto restore_one = [&](Record &r, const Aggregate &entry) {
     for (auto &a : entry.nested_aliases) {
       auto id = r.name + "::" + a.name;
       auto target = a.target.intern(ctx, scope, a.location);
@@ -1441,15 +1474,19 @@ void ModuleDeclarations::restore_nested_aliases(
       if (ctx.opt.dialect.year >= 26)
         reflections(ctx).locations.try_emplace(id, a.location);
     }
-  }
+  };
+  for (auto &[name, entry] : records)
+    if (!entry.nested_aliases.empty())
+      restore_one(*ctx.names.at(scope.prefix + "::" + name)->record, entry);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    if (!specializations[i].body.nested_aliases.empty())
+      restore_one(*spec_records[i], specializations[i].body);
 }
 
-void ModuleDeclarations::restore_friends(Context &ctx,
-                                         const ModuleScope &scope) const {
-  for (auto &[name, entry] : records) {
-    if (entry.friend_classes.empty() && entry.friend_functions.empty())
-      continue;
-    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
+void ModuleDeclarations::restore_friends(
+    Context &ctx, const ModuleScope &scope,
+    const vector<Record *> &spec_records) const {
+  auto restore_one = [&](Record &r, const Aggregate &entry) {
     for (auto &fc_name : entry.friend_classes) {
       auto it = ctx.names.find(scope.prefix + "::" + fc_name);
       if (it == ctx.names.end() || !it->second->object())
@@ -1490,7 +1527,14 @@ void ModuleDeclarations::restore_friends(Context &ctx,
              "E.module.image");
       r.friend_functions.insert(matched);
     }
-  }
+  };
+  for (auto &[name, entry] : records)
+    if (!entry.friend_classes.empty() || !entry.friend_functions.empty())
+      restore_one(*ctx.names.at(scope.prefix + "::" + name)->record, entry);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    if (!specializations[i].body.friend_classes.empty() ||
+        !specializations[i].body.friend_functions.empty())
+      restore_one(*spec_records[i], specializations[i].body);
 }
 
 bool ModuleDeclarations::capture_default(Context &ctx, const ModuleScope &scope,
@@ -1564,7 +1608,8 @@ Expr ModuleDeclarations::restore_default(Context &ctx, Parser &parser,
 }
 
 void ModuleDeclarations::restore_record_initializers(
-    Context &ctx, const ModuleScope &scope) const {
+    Context &ctx, const ModuleScope &scope,
+    const vector<Record *> &spec_records) const {
   Parser parser(ctx, {});
   auto validate_pattern = [&](auto &&self_fn, const ValuePattern &pattern,
                               const Loc &loc) -> void {
@@ -1592,9 +1637,8 @@ void ModuleDeclarations::restore_record_initializers(
     self_fn(self_fn, pattern->left, loc);
     self_fn(self_fn, pattern->right, loc);
   };
-  for (auto &[name, entry] : records) {
+  auto refresh_record = [&](Record &r, const Aggregate &entry) {
     bool updated = false;
-    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
     for (auto &f : entry.fields) {
       if (!f.expression || !needs_module_entities(f.expression))
         continue;
@@ -1619,7 +1663,11 @@ void ModuleDeclarations::restore_record_initializers(
               },
               r, *m);
     }
-  }
+  };
+  for (auto &[name, entry] : records)
+    refresh_record(*ctx.names.at(scope.prefix + "::" + name)->record, entry);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    refresh_record(*spec_records[i], specializations[i].body);
   for (auto &def : templates) {
     if (!def.record)
       continue;
