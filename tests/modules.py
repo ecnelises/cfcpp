@@ -1692,6 +1692,35 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_trailing_return(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_trailing_return.cppm",
+                         "semantic-trailing-return.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_trailing_return.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_trailing_return.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_trailing_return.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_trailing_return.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_trailing_return.cfmi",
+                        "semantic-trailing-return.cpp")
+            self.fixture("semantic_trailing_return.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_trailing_return.cppm", "-o", "str.o",
+                        "--module-semantic-only", "--module-output=str.cfmi")
+            (self.path / "semantic_trailing_return.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=str.cfmi",
+                        "semantic-trailing-return.cpp", "str.o", "-o",
+                        "str-app")
+            self.assertEqual(
+                subprocess.run([self.path / "str-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

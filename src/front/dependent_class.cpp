@@ -35,6 +35,37 @@ bool parse_paren_value(Context &ctx, const Template &def,
   pos = close + 1;
   return true;
 }
+
+bool parse_trailing_ret(std::span<const Token> toks, size_t &pos,
+                        size_t &ret_start, size_t &ret_end) {
+  if (pos >= toks.size() || !toks[pos].is("->"))
+    return false;
+  ++pos;
+  ret_start = pos;
+  int pd = 0, bd = 0, brd = 0;
+  while (pos < toks.size() &&
+         (pd || bd || brd ||
+          (!toks[pos].is("{") && !toks[pos].is("requires") &&
+           !toks[pos].is(";")))) {
+    if (toks[pos].is("("))
+      ++pd;
+    else if (toks[pos].is(")") && pd > 0)
+      --pd;
+    else if (toks[pos].is("["))
+      ++bd;
+    else if (toks[pos].is("]") && bd > 0)
+      --bd;
+    else if (toks[pos].is("{"))
+      ++brd;
+    else if (toks[pos].is("}") && brd > 0)
+      --brd;
+    ++pos;
+  }
+  if (pd || bd || brd || pos <= ret_start)
+    return false;
+  ret_end = pos;
+  return true;
+}
 } // namespace
 
 std::shared_ptr<const DependentClass>
@@ -1183,6 +1214,15 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   is_noexcept = true;
                 }
               }
+              bool has_trailing_ret = false;
+              size_t tr_start = 0, tr_end = 0;
+              if (tail < members.size() && members[tail].is("->")) {
+                if (name_start - s != 1 || !members[s].is("auto"))
+                  return {};
+                if (!parse_trailing_ret(members, tail, tr_start, tr_end))
+                  return {};
+                has_trailing_ret = true;
+              }
               if (tail + 1 < members.size() && members[tail].is("{")) {
                 int bdepth = 0;
                 size_t close_b = tail;
@@ -1197,7 +1237,10 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 }
                 if (close_b < members.size() && bdepth == 0 &&
                     close_b >= tail + 1) {
-                  auto ret_type_toks = members.subspan(s, name_start - s);
+                  auto ret_type_toks =
+                      has_trailing_ret
+                          ? members.subspan(tr_start, tr_end - tr_start)
+                          : members.subspan(s, name_start - s);
                   auto res_type = DependentType::parse(ctx, def, ret_type_toks,
                                                        0, body[1].text);
                   if (!res_type)
@@ -2552,6 +2595,15 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       is_noexcept = true;
     }
   }
+  bool has_trailing_ret = false;
+  size_t tr_start = 0, tr_end = 0;
+  if (tail < body.size() && body[tail].is("->")) {
+    if ((scan - 1) - s != 1 || !body[s].is("auto"))
+      return {};
+    if (!parse_trailing_ret(body, tail, tr_start, tr_end))
+      return {};
+    has_trailing_ret = true;
+  }
   if (!def.trailing.empty()) {
     if (tail >= body.size() || !body[tail].is("requires"))
       return {};
@@ -2597,7 +2649,9 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     return {};
   size_t ret_start = tail + 1;
   size_t ret_end = close_b;
-  auto ret_type_toks = body.subspan(s, (scan - 1) - s);
+  auto ret_type_toks = has_trailing_ret
+                           ? body.subspan(tr_start, tr_end - tr_start)
+                           : body.subspan(s, (scan - 1) - s);
   auto res_type = DependentType::parse(ctx, def, ret_type_toks);
   if (!res_type)
     return {};
