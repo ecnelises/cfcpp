@@ -3258,6 +3258,30 @@ void emit_canonical_value(Tokens &out, const Template &def,
                           const DependentValue &v) {
   if (v.parameter) {
     emit_canonical_id(out, def.params[*v.parameter].name, v.loc, true);
+  } else if (v.op == "fold" && v.fold_pack && v.left) {
+    out.push_back({Kind::Punct, "(", v.loc});
+    if (v.right && !v.fold_right) {
+      emit_canonical_value(out, def, *v.right);
+      out.push_back({Kind::Punct, v.fold_op, v.loc});
+      out.push_back({Kind::Punct, "...", v.loc});
+      out.push_back({Kind::Punct, v.fold_op, v.loc});
+      emit_canonical_value(out, def, *v.left);
+    } else if (v.right && v.fold_right) {
+      emit_canonical_value(out, def, *v.left);
+      out.push_back({Kind::Punct, v.fold_op, v.loc});
+      out.push_back({Kind::Punct, "...", v.loc});
+      out.push_back({Kind::Punct, v.fold_op, v.loc});
+      emit_canonical_value(out, def, *v.right);
+    } else if (!v.fold_right) {
+      out.push_back({Kind::Punct, "...", v.loc});
+      out.push_back({Kind::Punct, v.fold_op, v.loc});
+      emit_canonical_value(out, def, *v.left);
+    } else {
+      emit_canonical_value(out, def, *v.left);
+      out.push_back({Kind::Punct, v.fold_op, v.loc});
+      out.push_back({Kind::Punct, "...", v.loc});
+    }
+    out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.pack_size_param) {
     emit_canonical_id(out, "sizeof", v.loc);
     out.push_back({Kind::Punct, "...", v.loc});

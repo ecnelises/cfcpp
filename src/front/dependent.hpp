@@ -256,6 +256,9 @@ struct DependentValue {
   K let_decl = K::Void;
   vector<string> bind_names;
   vector<ValuePattern> elements;
+  std::optional<size_t> fold_pack;
+  string fold_op;
+  bool fold_right = false;
   string op;
   ValuePattern left, right, third;
 

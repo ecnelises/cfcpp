@@ -1863,6 +1863,33 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_fold(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_fold.cppm", "semantic-fold.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_fold.cppm",
+                        "--module-semantic-only", "-o", "semantic_fold.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_fold.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "fold"', dumped)
+            (self.path / "semantic_fold.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_fold.cfmi",
+                        "semantic-fold.cpp")
+            self.fixture("semantic_fold.cppm")
+            self.invoke("", "-std=c++20", "-c", "semantic_fold.cppm", "-o",
+                        "sf.o", "--module-semantic-only",
+                        "--module-output=sf.cfmi")
+            (self.path / "semantic_fold.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=sf.cfmi",
+                        "semantic-fold.cpp", "sf.o", "-o", "sf-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sf-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_template_dtor_body(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_template_dtor_body.cppm",

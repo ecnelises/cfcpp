@@ -470,6 +470,15 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
+  std::optional<size_t> active_fold_pack;
+  auto param_ok = [&](size_t i, bool want_type) {
+    return i < cur_visible.size() && cur_visible[i].is_type() == want_type &&
+           (!cur_visible[i].is_pack || active_fold_pack == i);
+  };
+  auto vis_param_ok = [&](size_t i, bool want_type) {
+    return i < visible.size() && visible[i].is_type() == want_type &&
+           (!visible[i].is_pack || active_fold_pack == i);
+  };
   auto read = [&](auto &&self, const Json &part, unsigned depth,
                   bool in_if = false, bool can_break = false,
                   bool can_continue = false,
@@ -562,8 +571,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
           auto &ak = arg.at("kind").str();
           if (ak == "type-parameter") {
             auto i = arg.at("index").integer();
-            require(i >= 0 && size_t(i) < visible.size() &&
-                    visible[i].is_type() && !visible[i].is_pack);
+            require(i >= 0 && vis_param_ok(size_t(i), true));
             node->callee_template_args.push_back(
                 {size_t(i), std::nullopt, nullptr});
           } else if (ak == "scalar") {
@@ -584,8 +592,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->call_args.push_back(self(self, a, depth + 1));
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < cur_visible.size() &&
-              !cur_visible[i].is_type() && !cur_visible[i].is_pack);
+      require(i >= 0 && param_ok(size_t(i), false));
       node->parameter = size_t(i);
     } else if (kind == "method-parameter") {
       auto i = part.at("index").integer();
@@ -602,8 +609,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         auto &ak = arg.at("kind").str();
         if (ak == "type-parameter") {
           auto i = arg.at("index").integer();
-          require(i >= 0 && size_t(i) < visible.size() &&
-                  visible[i].is_type() && !visible[i].is_pack);
+          require(i >= 0 && vis_param_ok(size_t(i), true));
           node->concept_args.push_back({size_t(i), std::nullopt, nullptr});
         } else if (ak == "scalar") {
           auto sk = DependentValue::scalar_kind(arg.at("type").str());
@@ -618,8 +624,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       }
     } else if (kind == "type-member") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&
-              !visible[i].is_pack);
+      require(i >= 0 && vis_param_ok(size_t(i), true));
       auto &fname = part.at("name").str();
       require(!fname.empty() && !fname.contains("::") && !keyword(fname));
       node->op = "::";
@@ -627,8 +632,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->field_name = fname;
     } else if (kind == "sizeof" || kind == "alignof") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&
-              !visible[i].is_pack);
+      require(i >= 0 && vis_param_ok(size_t(i), true));
       node->op = kind;
       node->type_query_param = size_t(i);
     } else if (kind == "sizeof-scalar" || kind == "alignof-scalar") {
@@ -644,6 +648,30 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
       node->op = kind;
       node->pack_size_param = size_t(i);
+    } else if (kind == "fold") {
+      auto &fop = part.at("operator").str();
+      require(fop == "+" || fop == "-" || fop == "*" || fop == "/" ||
+              fop == "%" || fop == "&" || fop == "|" || fop == "^" ||
+              fop == "<<" || fop == ">>" || fop == "&&" || fop == "||" ||
+              fop == "==" || fop == "!=" || fop == "<" || fop == "<=" ||
+              fop == ">" || fop == ">=" || fop == ",");
+      auto p_idx = part.at("pack").integer();
+      require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
+              visible[size_t(p_idx)].is_pack);
+      node->op = "fold";
+      node->fold_op = fop;
+      node->fold_pack = size_t(p_idx);
+      node->fold_right = part.at("right_fold").boolean();
+      auto saved_fold = active_fold_pack;
+      active_fold_pack = size_t(p_idx);
+      node->left = self(self, part.at("pattern"), depth + 1);
+      active_fold_pack = saved_fold;
+      if (!part.get("init").null()) {
+        auto saved2 = active_fold_pack;
+        active_fold_pack.reset();
+        node->right = self(self, part.at("init"), depth + 1);
+        active_fold_pack = saved2;
+      }
     } else if (kind == "cast") {
       node->op = "cast";
       if (!part.get("index").null()) {

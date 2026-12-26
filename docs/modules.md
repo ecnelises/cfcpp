@@ -199,8 +199,9 @@ For a named module containing ordinary free functions,
 simple return-expression `constexpr`, `consteval`, and `inline` free or
 member functions, namespace variables, simple aggregates, aliases,
 unconstrained or simple-constrained alias, class, and variable templates
-(including multiple constrained destructors, class-scope
-`using`-declarations, and array-reference/pointer declarators),
+(including multiple constrained and custom-body destructors, class-scope
+`using`-declarations, array-reference/pointer declarators, and parameter
+pack fold expressions),
 or simple concepts, use
 `--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
