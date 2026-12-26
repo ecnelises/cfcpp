@@ -2991,6 +2991,94 @@ void Parser::instantiate_semantic_function(const Template &def) {
                               : ctx.make(N::Empty, node.loc);
       return ctx.make(N::Case, node.loc, nullptr, {child}, "default");
     }
+    if (node.op == "range_for" && node.left && node.right &&
+        !node.field_name.empty()) {
+      if (node.let_self)
+        diagnostic(node.loc, "invalid class-local type in free function");
+      Expr source = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      auto type = source->type;
+      if (type && type->object())
+        complete_class(type, node.loc);
+      if (!type || !type->aggregate())
+        diagnostic(node.loc, "range must be an array or class");
+      Ty range_ref = source->lvalue ? ty.ref(type, false) : ty.ref(type, true);
+      auto *rv = ctx.variable(".range", range_ref, node.loc, Storage::Local);
+      rv->init = initialize(range_ref, source);
+      Expr range_decl = ctx.make(N::Decl, node.loc, nullptr, {rv->init});
+      range_decl->var = rv;
+      Expr seq = ctx.use(rv, node.loc);
+      Expr begin, end;
+      if (type->array()) {
+        begin = decay(seq);
+        end = binary("+", begin, literal(node.loc, type->count), node.loc);
+      } else if (member_owner(type->record, "begin", node.loc) &&
+                 member_owner(type->record, "end", node.loc)) {
+        begin = call(member(seq, "begin", node.loc, false), {}, node.loc);
+        end = call(member(seq, "end", node.loc, false), {}, node.loc);
+      } else {
+        auto find = [&](const string &name) {
+          auto set = argument_lookup(name, {seq}, node.loc);
+          auto *chosen = resolve(set, {seq}, nullptr, node.loc, name);
+          return invoke(chosen, {seq}, nullptr, node.loc);
+        };
+        begin = find("begin");
+        end = find("end");
+      }
+      auto *it_var = ctx.variable(".begin", ty.decay(begin->type), node.loc,
+                                  Storage::Local);
+      it_var->init = initialize(it_var->type, begin);
+      Expr it_decl = ctx.make(N::Decl, node.loc, nullptr, {it_var->init});
+      it_decl->var = it_var;
+      auto *stop_var =
+          ctx.variable(".end", ty.decay(end->type), node.loc, Storage::Local);
+      stop_var->init = initialize(stop_var->type, end);
+      Expr stop_decl = ctx.make(N::Decl, node.loc, nullptr, {stop_var->init});
+      stop_decl->var = stop_var;
+      Expr init = ctx.make(N::Block, node.loc, nullptr,
+                           {range_decl, it_decl, stop_decl}, "declarations");
+      Expr iterator = ctx.use(it_var, node.loc);
+      Expr cond = boolean(
+          binary("!=", iterator, ctx.use(stop_var, node.loc), node.loc));
+      Expr step = unary("++", iterator, node.loc);
+      Expr element = unary("*", iterator, node.loc);
+      bool is_auto = !node.cast_param && !node.cast_kind;
+      Ty var_type = element->type->plain;
+      if (node.cast_param) {
+        auto it = scopes.back().names.find(def.params[*node.cast_param].name);
+        if (it == scopes.back().names.end() || !it->second)
+          diagnostic(node.loc, "unbound type template parameter");
+        var_type = it->second;
+      } else if (node.cast_kind) {
+        var_type = ctx.types[*node.cast_kind];
+      }
+      bool deduced_const = is_auto && node.let_decl != K::Void &&
+                           (element->type->ref() ? element->type->elem->is_const
+                                                 : element->type->is_const);
+      bool qconst = node.let_const || deduced_const;
+      if (node.let_decl == K::Ref)
+        var_type = ctx.types.ref(ctx.types.qualify(var_type, qconst, false));
+      else if (node.let_decl == K::RRef) {
+        bool lval = is_auto && element->lvalue;
+        var_type =
+            ctx.types.ref(ctx.types.qualify(var_type, qconst, false), !lval);
+      } else if (qconst)
+        var_type = ctx.types.qualify(var_type, true, false);
+      if (!var_type->ref())
+        complete_class(var_type, node.loc);
+      Expr elem_init = initialize(var_type, element);
+      auto *lv =
+          ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
+      lv->init = elem_init;
+      Expr elem_decl = ctx.make(N::Decl, node.loc, nullptr, {elem_init});
+      elem_decl->var = lv;
+      param_bindings.push_back({nullptr, ctx.use(lv, node.loc)});
+      Expr body_stmt = self_fn(self_fn, *node.right);
+      param_bindings.pop_back();
+      Expr loop_body =
+          ctx.make(N::Block, node.loc, nullptr, {elem_decl, body_stmt});
+      return ctx.make(N::For, node.loc, nullptr, {init, cond, step, loop_body});
+    }
     if (node.op == "for" && node.third) {
       Expr cond = node.left ? boolean(require_input(node.left->substitute(
                                   ctx, def, scopes.back(), nullptr, nullptr,
@@ -3015,7 +3103,8 @@ void Parser::instantiate_semantic_function(const Template &def) {
            node.left->op == "while" || node.left->op == "do_while" ||
            node.left->op == "switch" || node.left->op == "case" ||
            node.left->op == "default" || node.left->op == "for" ||
-           node.left->op == "break" || node.left->op == "continue")
+           node.left->op == "range_for" || node.left->op == "break" ||
+           node.left->op == "continue")
               ? self_fn(self_fn, *node.left)
               : require_input(node.left->substitute(ctx, def, scopes.back(),
                                                     nullptr, nullptr, nullptr,

@@ -428,7 +428,7 @@ constexpr function pointers (including overloaded functions,
 defaulted `operator==` on classes,
 non-empty `constexpr` constructor bodies, unqualified member calls,
 cross-module semantic template calls/concepts/constants, and
-`while`/`for`/`do-while` loops (with `break`/`continue`) and `switch`
+`while`/`for`/range-`for`/`do-while` loops (with `break`/`continue`) and `switch`
 statements in semantic template bodies,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.

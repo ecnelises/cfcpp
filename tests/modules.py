@@ -1540,6 +1540,42 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_range_for(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_range_for.cppm", "semantic-range-for.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_range_for.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_range_for.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_range_for.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "range-for"', dumped)
+            (self.path / "semantic_range_for.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_range_for.cfmi",
+                        "semantic-range-for.cpp")
+            self.fixture("semantic_range_for.cppm")
+            self.invoke("", "-c", "semantic_range_for.cppm", "-o", "srf.o",
+                        "--module-semantic-only", "--module-output=srf.cfmi")
+            (self.path / "semantic_range_for.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=srf.cfmi",
+                        "semantic-range-for.cpp", "srf.o", "-o", "srf-app")
+            self.assertEqual(
+                subprocess.run([self.path / "srf-app"],
+                               timeout=15).returncode, 42)
+            # Tamper: "decl": "ptr" is invalid on range-for
+            self.write("use.cpp", "import semantic_range_for;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "sum_range")
+            t["function"]["return_expr"]["body"]["first"]["decl"] = "ptr"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

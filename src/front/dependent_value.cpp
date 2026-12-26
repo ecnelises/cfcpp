@@ -238,6 +238,23 @@ Json DependentValue::json() const {
       result["decl"] = "ptr";
     result["init"] = left->json();
     result["body"] = right->json();
+  } else if (op == "range_for" && left && right && !field_name.empty()) {
+    result["kind"] = "range-for";
+    result["name"] = field_name;
+    if (let_self)
+      result["self"] = true;
+    else if (cast_param)
+      result["index"] = int(*cast_param);
+    else if (cast_kind)
+      result["type"] = scalar_name(*cast_kind);
+    if (let_const)
+      result["const"] = true;
+    if (let_decl == K::Ref)
+      result["decl"] = "lvalue";
+    else if (let_decl == K::RRef)
+      result["decl"] = "rvalue";
+    result["range"] = left->json();
+    result["body"] = right->json();
   } else if (!field_name.empty()) {
     result["kind"] = "field";
     result["name"] = field_name;
@@ -1978,6 +1995,100 @@ ValuePattern DependentValue::parse_return_body(
           --brd;
         else if (!pd && !bd && !brd && t.is(";"))
           semis.push_back(i);
+      }
+      if (semis.empty()) {
+        size_t colon = header.size();
+        int cpd = 0, cbd = 0, cbrd = 0;
+        for (size_t i = 0; i < header.size(); ++i) {
+          auto &t = header[i];
+          if (t.is("("))
+            ++cpd;
+          else if (t.is(")") && cpd > 0)
+            --cpd;
+          else if (t.is("["))
+            ++cbd;
+          else if (t.is("]") && cbd > 0)
+            --cbd;
+          else if (t.is("{"))
+            ++cbrd;
+          else if (t.is("}") && cbrd > 0)
+            --cbrd;
+          else if (!cpd && !cbd && !cbrd && t.is(":")) {
+            if (colon != header.size())
+              return {};
+            colon = i;
+          }
+        }
+        if (colon == 0 || colon + 1 >= header.size())
+          return {};
+        auto decl_toks = header.subspan(0, colon);
+        auto range_toks = header.subspan(colon + 1);
+        size_t dpos = 0;
+        bool is_const = false;
+        if (dpos < decl_toks.size() && decl_toks[dpos].is("const")) {
+          is_const = true;
+          ++dpos;
+        }
+        if (decl_toks.size() < dpos + 2)
+          return {};
+        auto &vname_tok = decl_toks.back();
+        if (!vname_tok.id() || keyword(vname_tok.text) ||
+            std::ranges::find(def.params, vname_tok.text,
+                              &TemplateParam::name) != def.params.end() ||
+            std::ranges::find(cur_params, vname_tok.text) != cur_params.end())
+          return {};
+        auto type_toks = decl_toks.subspan(dpos, decl_toks.size() - dpos - 1);
+        K decl_kind = K::Void;
+        if (type_toks.size() >= 2) {
+          if (type_toks.back().is("&")) {
+            decl_kind = K::Ref;
+            type_toks = type_toks.first(type_toks.size() - 1);
+          } else if (type_toks.back().is("&&")) {
+            decl_kind = K::RRef;
+            type_toks = type_toks.first(type_toks.size() - 1);
+          }
+        }
+        if (type_toks.empty())
+          return {};
+        auto rf_node = std::make_shared<DependentValue>();
+        rf_node->loc = for_loc;
+        rf_node->op = "range_for";
+        rf_node->field_name = vname_tok.text;
+        rf_node->let_const = is_const;
+        rf_node->let_decl = decl_kind;
+        if (type_toks.size() == 1 && type_toks[0].is("auto")) {
+        } else if (!class_name.empty() && type_toks.size() == 1 &&
+                   type_toks[0].is(class_name)) {
+          rf_node->let_self = true;
+        } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
+          rf_node->cast_kind = *sk;
+        } else if (type_toks.size() == 1 && type_toks[0].id()) {
+          auto tp = std::ranges::find(def.params, type_toks[0].text,
+                                      &TemplateParam::name);
+          if (tp == def.params.end() || !tp->type || tp->pack)
+            return {};
+          rf_node->cast_param = size_t(tp - def.params.begin());
+        } else {
+          return {};
+        }
+        rf_node->left = DependentValue::parse(
+            ctx, def, range_toks, fields, false, cur_params, allow_this_fields,
+            false, methods, allow_this);
+        if (!rf_node->left)
+          return {};
+        cur_params.push_back(vname_tok.text);
+        auto [loop_body, after_loop] = parse_loop_body(close_p + 1);
+        cur_params.pop_back();
+        if (!loop_body)
+          return {};
+        rf_node->right = std::move(loop_body);
+        if (after_loop == toks.size())
+          return must_return ? nullptr : rf_node;
+        auto tail = self_fn(self_fn, toks.subspan(after_loop), depth + 1,
+                            cur_params, must_return, can_break, can_continue);
+        if (!tail)
+          return {};
+        return make_seq_node(for_loc, std::move(rf_node), std::move(tail));
       }
       if (semis.size() != 2)
         return {};

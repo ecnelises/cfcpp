@@ -96,7 +96,7 @@ library requirement with a reproducible example.
    simple return-expression, `if`/`if constexpr` return, local
    `const`/`constexpr`, injected-class-name, reference, and pointer
    variable, mutating statement-sequence, compound
-   assignment, increment/decrement, `while`/`for`/`do-while` loop (with
+   assignment, increment/decrement, `while`/`for`/range-`for`/`do-while` loop (with
    `break`/`continue`), `switch` (`case`/`default`), `sizeof`/`alignof`
    scalar and expression queries, reference-returning, bare-`this`, and
    `void`-returning `constexpr`,
