@@ -428,6 +428,10 @@ Json describe(const Pattern &p) {
            {"layers", std::move(layers)}};
   if (p.self_type) {
     row["kind"] = "self";
+  } else if (p.parameter && p.pack_index) {
+    row["kind"] = "pack-index";
+    row["index"] = int(*p.parameter);
+    row["pack_index"] = p.pack_index->json();
   } else if (p.parameter) {
     row["kind"] = "parameter";
     row["index"] = int(*p.parameter);
@@ -1023,6 +1027,12 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
   if (kind == "self") {
     require(allow_self);
     result.self_type = true;
+  } else if (kind == "pack-index") {
+    auto index = row.at("index").integer();
+    require(index >= 0 && size_t(index) < visible.size() &&
+            visible[size_t(index)].is_type() && visible[size_t(index)].is_pack);
+    result.parameter = size_t(index);
+    result.pack_index = read_value(row.at("pack_index"), visible);
   } else if (kind == "parameter") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&

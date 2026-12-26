@@ -63,7 +63,7 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     unsigned depth) {
   if (depth >= 96 || type.layers.size() > max_layers)
     unsupported(type.loc, "a deeply nested template pattern");
-  Pattern p{type.loc, type.cv, type.layers, type.parameter};
+  Pattern p{type.loc, type.cv, type.layers, type.parameter, type.pack_index};
   p.self_type = type.self_type;
   p.member_path = type.member_path;
   if (type.self_type)
@@ -363,6 +363,7 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   for (auto &layer : result.layers)
     layer.bound = rebind_enums(layer.bound, ctx, scope);
   result.parameter = parameter;
+  result.pack_index = rebind_enums(pack_index, ctx, scope);
   result.self_type = self_type;
   result.member_path = member_path;
   if (self_type)

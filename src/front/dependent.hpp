@@ -20,6 +20,7 @@ struct DependentType {
   Loc loc;
   Ty fixed = nullptr;
   std::optional<size_t> parameter;
+  ValuePattern pack_index;
   std::shared_ptr<const DependentApplication> nested;
   bool self_type = false;
   vector<string> member_path;

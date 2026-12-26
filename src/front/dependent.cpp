@@ -88,10 +88,42 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
   };
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
   if (param != def.params.end()) {
-    if (!param->type || param->pack || param->template_params)
+    if (!param->type || param->template_params)
       return {};
-    result.parameter = param - def.params.begin();
-    tokens = tokens.subspan(1);
+    if (param->pack) {
+      if (tokens.size() < 4 || !tokens[1].is("...") || !tokens[2].is("["))
+        return {};
+      int bd = 1, pd = 0, brd = 0;
+      size_t close = 3;
+      while (close < tokens.size() && bd > 0) {
+        auto &t = tokens[close];
+        if (t.is("["))
+          ++bd;
+        else if (t.is("]"))
+          --bd;
+        else if (t.is("("))
+          ++pd;
+        else if (t.is(")") && pd > 0)
+          --pd;
+        else if (t.is("{"))
+          ++brd;
+        else if (t.is("}") && brd > 0)
+          --brd;
+        if (bd > 0)
+          ++close;
+      }
+      if (bd != 0 || pd != 0 || brd != 0 || close <= 3)
+        return {};
+      auto idx = DependentValue::parse(ctx, def, tokens.subspan(3, close - 3));
+      if (!idx)
+        return {};
+      result.parameter = param - def.params.begin();
+      result.pack_index = std::move(idx);
+      tokens = tokens.subspan(close + 1);
+    } else {
+      result.parameter = param - def.params.begin();
+      tokens = tokens.subspan(1);
+    }
   } else if (!self_name.empty() && leaf.is(self_name)) {
     if (tokens.size() >= 2 && tokens[1].is("<")) {
       if (def.partial)
@@ -514,6 +546,14 @@ std::optional<DependentType> canonical(const DependentType &type,
         return {};
       result = std::move(*value);
     }
+  } else if (type.parameter && type.pack_index) {
+    if (bindings)
+      return {};
+    result.loc = type.loc;
+    result.parameter = type.parameter;
+    result.pack_index = canonical(type.pack_index, bindings, state);
+    if (!result.pack_index)
+      return {};
   } else if (type.parameter && bindings) {
     if (*type.parameter >= bindings->size())
       return {};
@@ -565,9 +605,9 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
          same(a->left, b->left, seen) && same(a->right, b->right, seen);
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
-  if (a.parameter != b.parameter || a.fixed != b.fixed ||
-      a.self_type != b.self_type || a.member_path != b.member_path ||
-      a.cv != b.cv ||
+  if (a.parameter != b.parameter || !same(a.pack_index, b.pack_index, seen) ||
+      a.fixed != b.fixed || a.self_type != b.self_type ||
+      a.member_path != b.member_path || a.cv != b.cv ||
       !std::ranges::equal(a.layers, b.layers, [&](auto &x, auto &y) {
         return x.kind == y.kind && x.cv == y.cv && same(x.bound, y.bound, seen);
       }))
@@ -613,6 +653,26 @@ struct Substitution {
       if (!result)
         return result;
       input = *result;
+    } else if (node.parameter && node.pack_index) {
+      auto index = *node.parameter;
+      auto pit = scope.packs.find(def.params[index].name);
+      if (pit == scope.packs.end())
+        return failure("unbound parameter pack", "E.template.pack", node.loc);
+      auto idx_res = node.pack_index->substitute(ctx, def, scope, arguments);
+      if (!idx_res)
+        return std::unexpected(idx_res.error());
+      auto c = try_constant(ctx, *idx_res);
+      if (!c || !(*idx_res)->type || !(*idx_res)->type->plain->integral())
+        return failure("pack index must be an integral constant expression",
+                       "E.template.pack", node.loc);
+      if ((ir::sign((*idx_res)->type->ir_type()) && int64_t(c->bits) < 0) ||
+          c->bits >= pit->second.names.size())
+        return failure("pack index out of range", "E.template.pack", node.loc);
+      auto nit = scope.names.find(pit->second.names[c->bits]);
+      if (nit == scope.names.end() || !nit->second)
+        return failure("unbound type pack element", "E.template.pack",
+                       node.loc);
+      input = nit->second;
     } else if (node.parameter) {
       auto index = *node.parameter;
       if (!arguments) {

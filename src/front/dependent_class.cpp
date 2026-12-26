@@ -321,8 +321,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
         ++comma;
       }
       auto part = plist.first(comma);
-      if (part.empty() ||
-          std::ranges::any_of(part, [](auto &tok) { return tok.is("..."); }))
+      if (part.empty() || [&]() {
+            for (size_t i = 0; i < part.size(); ++i)
+              if (part[i].is("...") &&
+                  (i + 1 >= part.size() || !part[i + 1].is("[")))
+                return true;
+            return false;
+          }())
         return false;
       bool is_object_param = false;
       if (out_params.empty() && part.front().is("this")) {
@@ -1544,8 +1549,25 @@ DependentClass::parse(Context &ctx, const Template &def) {
     });
     // A single identifier directly precedes the array suffix, bit-field
     // colon, default member initializer, or semicolon.
-    auto bracket = std::find_if(members.begin(), init,
-                                [](auto &word) { return word.is("["); });
+    auto bracket = members.begin();
+    while (bracket != init) {
+      if (bracket->is("[") &&
+          (bracket == members.begin() || !(bracket - 1)->is("...")))
+        break;
+      if (bracket->is("[")) {
+        int bd = 1;
+        ++bracket;
+        while (bracket != init && bd > 0) {
+          if (bracket->is("["))
+            ++bd;
+          else if (bracket->is("]"))
+            --bd;
+          ++bracket;
+        }
+        continue;
+      }
+      ++bracket;
+    }
     auto colon = std::find_if(members.begin(), bracket,
                               [](auto &word) { return word.is(":"); });
     ValuePattern bit_width;
@@ -3167,8 +3189,13 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       ++comma;
     }
     auto part = plist.first(comma);
-    if (part.empty() ||
-        std::ranges::any_of(part, [](auto &tok) { return tok.is("..."); }))
+    if (part.empty() || [&]() {
+          for (size_t i = 0; i < part.size(); ++i)
+            if (part[i].is("...") &&
+                (i + 1 >= part.size() || !part[i + 1].is("[")))
+              return true;
+          return false;
+        }())
       return {};
     ValuePattern dval;
     auto decl_part = part;
@@ -3421,6 +3448,12 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
     emit_canonical_id(out, "typename", dt.loc);
   if (dt.self_type) {
     emit_canonical_id(out, string(unqualified(def.name)), dt.loc);
+  } else if (dt.parameter && dt.pack_index) {
+    emit_canonical_id(out, def.params[*dt.parameter].name, dt.loc, true);
+    out.push_back({Kind::Punct, "...", dt.loc});
+    out.push_back({Kind::Punct, "[", dt.loc});
+    emit_canonical_value(out, def, *dt.pack_index);
+    out.push_back({Kind::Punct, "]", dt.loc});
   } else if (dt.parameter) {
     emit_canonical_id(out, def.params[*dt.parameter].name, dt.loc, true);
   } else if (dt.fixed) {

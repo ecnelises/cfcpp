@@ -248,6 +248,7 @@ struct ModuleDeclarations {
     DependentType::Cv cv;
     vector<DependentType::Layer> layers;
     std::optional<size_t> parameter;
+    ValuePattern pack_index;
     std::optional<Type> fixed;
     string application;
     bool class_application = false;
