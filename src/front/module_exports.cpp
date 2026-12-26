@@ -272,13 +272,16 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
               prow["default"] = p.default_value->json();
             ps.push_back(std::move(prow));
           }
-          Json frow{{"location", location(fp.loc)},
-                    {"parameters", std::move(ps)},
-                    {"return_expr", fp.return_expr->json()},
-                    {"constexpr", fp.is_constexpr},
-                    {"consteval", fp.is_consteval},
-                    {"inline", fp.is_inline},
-                    {"noexcept", fp.is_noexcept}};
+          Json frow{
+              {"location", location(fp.loc)}, {"parameters", std::move(ps)},
+              {"constexpr", fp.is_constexpr}, {"consteval", fp.is_consteval},
+              {"inline", fp.is_inline},       {"noexcept", fp.is_noexcept}};
+          if (fp.is_deleted)
+            frow["deleted"] = true;
+          else
+            frow["return_expr"] = fp.return_expr->json();
+          if (!fp.deletion_message.empty())
+            frow["deletion_message"] = fp.deletion_message;
           if (fp.deduced_result != DeducedReturn::None)
             frow["deduced_result"] =
                 fp.deduced_result == DeducedReturn::DecltypeAuto

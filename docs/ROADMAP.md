@@ -87,7 +87,11 @@ library requirement with a reproducible example.
    deduced `auto`/`decltype(auto)` return types, C++20 abbreviated function
    templates (including variadic packs and folds), `decltype(expr)` type patterns,
    `requires`-expressions in semantic concepts and templates, C++23 `auto(x)`/`auto{x}`
-   decay-copy, C++26 `= delete("reason")` on class template members, dependent qualified
+   decay-copy, C++26 `= delete("reason")` on class template members and free
+   function templates, member function templates (including constrained,
+   deduced, static, const, ref-qualified, and variadic forms), nested enums
+   (scoped, unscoped, and anonymous), and nested structs/classes inside
+   semantic class templates, dependent qualified
    member types (`typename T::member`, nested chains,
    `typename Template<T>::member`, and `typename Self::member`), simple
    `requires`-clauses, simple `DependentValue` concepts, `constexpr` and

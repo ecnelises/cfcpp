@@ -2969,7 +2969,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
   }
   f.constant = fp.is_constexpr || fp.is_consteval;
   f.immediate = fp.is_consteval;
-  f.inline_decl = true;
+  f.is_deleted = fp.is_deleted;
+  f.deletion_message = fp.deletion_message;
+  f.inline_decl = !fp.is_deleted;
   f.weak = true;
   f.defined = true;
   f.instantiated = true;
@@ -3439,19 +3441,21 @@ void Parser::instantiate_semantic_function(const Template &def) {
     Expr val = eval_ret(eval_ret, f.result, node);
     return ctx.make(N::Return, node.loc, nullptr, {val});
   };
-  auto saved_fn = fn;
-  auto saved_owner = owner;
-  auto saved_self = self;
-  fn = &f;
-  if (f.owner) {
-    owner = f.owner;
-    self = f.self;
+  if (!fp.is_deleted) {
+    auto saved_fn = fn;
+    auto saved_owner = owner;
+    auto saved_self = self;
+    fn = &f;
+    if (f.owner) {
+      owner = f.owner;
+      self = f.self;
+    }
+    f.body = ctx.make(N::Block, fp.loc, nullptr,
+                      {emit_ret_stmt(emit_ret_stmt, *fp.return_expr)});
+    fn = saved_fn;
+    owner = saved_owner;
+    self = saved_self;
   }
-  f.body = ctx.make(N::Block, fp.loc, nullptr,
-                    {emit_ret_stmt(emit_ret_stmt, *fp.return_expr)});
-  fn = saved_fn;
-  owner = saved_owner;
-  self = saved_self;
   if (f.return_pattern && f.result->placeholder())
     f.result = ty[K::Void];
   f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);

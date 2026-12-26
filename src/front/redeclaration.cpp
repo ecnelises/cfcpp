@@ -1229,8 +1229,16 @@ bool Parser::merge_redeclaration(Template &def,
   if (!def.record && !def.alias && !def.variable && !def.guide &&
       !def.friend_class) {
     auto n = def.body.size();
-    def.forward =
-        n && def.body.back().is(";") && !(n >= 3 && def.body[n - 3].is("="));
+    bool is_deleted_or_defaulted = n >= 3 && def.body[n - 3].is("=");
+    if (!is_deleted_or_defaulted && n >= 6 && def.body[n - 2].is(")")) {
+      size_t k = n - 3;
+      while (k > 0 && def.body[k].kind == Kind::String)
+        --k;
+      if (k >= 2 && def.body[k].is("(") && def.body[k - 1].is("delete") &&
+          def.body[k - 2].is("="))
+        is_deleted_or_defaulted = true;
+    }
+    def.forward = n && def.body.back().is(";") && !is_deleted_or_defaulted;
     if (def.owner && !external_member)
       return false;
     for (auto previous : declarations) {

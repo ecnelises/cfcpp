@@ -277,6 +277,8 @@ struct DependentFunction {
   bool is_consteval = false;
   bool is_inline = false;
   bool is_noexcept = false;
+  bool is_deleted = false;
+  string deletion_message;
   ValuePattern noexcept_expr;
 
   static std::shared_ptr<const DependentFunction> parse(Context &ctx,

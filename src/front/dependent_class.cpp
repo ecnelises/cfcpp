@@ -3963,8 +3963,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     flag = true;
     ++s;
   }
-  if (!(saw_constexpr || saw_consteval || saw_inline) ||
-      (saw_constexpr && saw_consteval) || s >= body.size())
+  if ((saw_constexpr && saw_consteval) || s >= body.size())
     return {};
   size_t scan = s;
   while (scan < body.size() && !body[scan].is(";") && !body[scan].is("=") &&
@@ -4029,7 +4028,8 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       return {};
     ++tail;
     int pd = 0, bd = 0, brd = 0;
-    while (tail < body.size() && (pd || bd || brd || !body[tail].is("{"))) {
+    while (tail < body.size() &&
+           (pd || bd || brd || (!body[tail].is("{") && !body[tail].is("=")))) {
       if (body[tail].is("("))
         ++pd;
       else if (body[tail].is(")") && pd > 0)
@@ -4047,28 +4047,63 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (pd || bd || brd)
       return {};
   }
-  if (tail + 1 >= body.size() || !body[tail].is("{"))
-    return {};
-  int bdepth = 0;
-  size_t close_b = tail;
-  while (close_b < body.size()) {
-    if (body[close_b].is("{"))
-      ++bdepth;
-    else if (body[close_b].is("}")) {
-      if (--bdepth == 0)
-        break;
+  bool is_deleted = false;
+  string deletion_message;
+  size_t ret_start = 0, ret_end = 0;
+  if (tail + 2 < body.size() && body[tail].is("=") &&
+      body[tail + 1].is("delete")) {
+    size_t k = tail + 2;
+    if (k < body.size() && body[k].is("(")) {
+      if (ctx.opt.dialect.year < 26)
+        return {};
+      ++k;
+      if (k >= body.size() || body[k].kind != Kind::String)
+        return {};
+      while (k < body.size() && body[k].kind == Kind::String) {
+        try {
+          auto text = decode(body[k], ctx.opt.dialect);
+          if (!text.suffix.empty() || !text.prefix.empty() ||
+              text.numeric_escape)
+            return {};
+          deletion_message += text.bytes;
+        } catch (const Error &) {
+          return {};
+        }
+        ++k;
+      }
+      if (k >= body.size() || !body[k].is(")"))
+        return {};
+      ++k;
     }
-    ++close_b;
+    if (k + 1 != body.size() || !body[k].is(";"))
+      return {};
+    is_deleted = true;
+  } else {
+    if (!(saw_constexpr || saw_consteval || saw_inline))
+      return {};
+    if (tail + 1 >= body.size() || !body[tail].is("{"))
+      return {};
+    int bdepth = 0;
+    size_t close_b = tail;
+    while (close_b < body.size()) {
+      if (body[close_b].is("{"))
+        ++bdepth;
+      else if (body[close_b].is("}")) {
+        if (--bdepth == 0)
+          break;
+      }
+      ++close_b;
+    }
+    if (close_b >= body.size() || bdepth != 0 || close_b < tail + 1)
+      return {};
+    size_t after = close_b + 1;
+    if (after < body.size() && body[after].is(";"))
+      ++after;
+    if (after != body.size())
+      return {};
+    ret_start = tail + 1;
+    ret_end = close_b;
   }
-  if (close_b >= body.size() || bdepth != 0 || close_b < tail + 1)
-    return {};
-  size_t after = close_b + 1;
-  if (after < body.size() && body[after].is(";"))
-    ++after;
-  if (after != body.size())
-    return {};
-  size_t ret_start = tail + 1;
-  size_t ret_end = close_b;
   auto ret_type_toks = has_trailing_ret
                            ? body.subspan(tr_start, tr_end - tr_start)
                            : body.subspan(s, (scan - 1) - s);
@@ -4095,6 +4130,8 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   fn->is_consteval = saw_consteval;
   fn->is_inline = saw_inline;
   fn->is_noexcept = is_noexcept;
+  fn->is_deleted = is_deleted;
+  fn->deletion_message = std::move(deletion_message);
   fn->noexcept_expr = std::move(noexcept_expr);
   auto plist = body.subspan(scan + 1, close_p - (scan + 1));
   vector<string> param_names;
@@ -4202,15 +4239,17 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (!fn->trailing_constraint)
       return {};
   }
-  auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
-  bool is_deduced = fn->deduced_result != DeducedReturn::None;
-  bool is_void = !is_deduced && fn->result.fixed &&
-                 fn->result.fixed->k == K::Void && fn->result.layers.empty();
-  fn->return_expr = DependentValue::parse_return_body(
-      ctx, def, ret_tokens, {}, param_names, {}, false, is_void, {}, false, {},
-      is_deduced, method_pack);
-  if (!fn->return_expr)
-    return {};
+  if (!is_deleted) {
+    auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
+    bool is_deduced = fn->deduced_result != DeducedReturn::None;
+    bool is_void = !is_deduced && fn->result.fixed &&
+                   fn->result.fixed->k == K::Void && fn->result.layers.empty();
+    fn->return_expr = DependentValue::parse_return_body(
+        ctx, def, ret_tokens, {}, param_names, {}, false, is_void, {}, false,
+        {}, is_deduced, method_pack);
+    if (!fn->return_expr)
+      return {};
+  }
   return fn;
 }
 

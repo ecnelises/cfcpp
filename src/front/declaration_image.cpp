@@ -2120,11 +2120,16 @@ Json ModuleDeclarations::json() const {
         ps.push_back(std::move(prow));
       }
       Json frow{{"parameters", std::move(ps)},
-                {"return_expr", ft.return_expr->json()},
                 {"constexpr", ft.is_constexpr},
                 {"consteval", ft.is_consteval},
                 {"inline", ft.is_inline},
                 {"noexcept", ft.is_noexcept}};
+      if (ft.is_deleted)
+        frow["deleted"] = true;
+      else
+        frow["return_expr"] = ft.return_expr->json();
+      if (!ft.deletion_message.empty())
+        frow["deletion_message"] = ft.deletion_message;
       if (ft.deduced_result != DeducedReturn::None)
         frow["deduced_result"] =
             ft.deduced_result == DeducedReturn::DecltypeAuto ? "decltype(auto)"
@@ -3598,7 +3603,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       bool is_consteval = frow.at("consteval").boolean();
       bool is_inline = frow.at("inline").boolean();
       bool is_noexcept = frow.at("noexcept").boolean();
-      require((is_constexpr || is_consteval || is_inline) &&
+      bool is_deleted =
+          !frow.get("deleted").null() && frow.at("deleted").boolean();
+      string del_msg;
+      if (!frow.get("deletion_message").null()) {
+        del_msg = frow.at("deletion_message").str();
+        require(is_deleted && dialect.year >= 26);
+      }
+      require((is_deleted || is_constexpr || is_consteval || is_inline) &&
               !(is_constexpr && is_consteval));
       FunctionTemplate ft;
       if (!frow.get("deduced_result").null()) {
@@ -3637,9 +3649,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                              read_pattern(p.at("type"), entry.parameters),
                              std::move(dval), false, is_pack});
       }
-      ft.return_expr = read_value(frow.at("return_expr"), entry.parameters, {},
-                                  false, ft.params.size(), true, false, false,
-                                  false, false, cur_method_pack);
+      if (is_deleted) {
+        require(frow.get("return_expr").null());
+      } else {
+        ft.return_expr = read_value(frow.at("return_expr"), entry.parameters,
+                                    {}, false, ft.params.size(), true, false,
+                                    false, false, false, cur_method_pack);
+      }
       if (!frow.get("trailing_constraint").null())
         ft.trailing_constraint =
             read_value(frow.at("trailing_constraint"), entry.parameters, {},
@@ -3649,6 +3665,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       ft.is_consteval = is_consteval;
       ft.is_inline = is_inline;
       ft.is_noexcept = is_noexcept;
+      ft.is_deleted = is_deleted;
+      ft.deletion_message = std::move(del_msg);
       if (!frow.get("noexcept_expr").null()) {
         require(!is_noexcept);
         ft.noexcept_expr =

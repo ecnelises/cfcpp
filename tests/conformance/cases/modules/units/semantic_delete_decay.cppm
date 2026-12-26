@@ -16,3 +16,5 @@ export template <class T> constexpr auto clone_val(const T &x) {
 export template <class T> constexpr auto clone_brace(const T &x) {
   return auto{x};
 }
+
+export template <class T> void forbid_call(T) = delete("blocked call");

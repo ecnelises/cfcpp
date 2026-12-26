@@ -223,6 +223,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       ft.is_consteval = fp.is_consteval;
       ft.is_inline = fp.is_inline;
       ft.is_noexcept = fp.is_noexcept;
+      ft.is_deleted = fp.is_deleted;
+      ft.deletion_message = fp.deletion_message;
       ft.noexcept_expr = fp.noexcept_expr;
       entry.function = std::move(ft);
     } else {
@@ -1142,10 +1144,14 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         invalid(entry.location, "concept constraint");
     } else if (entry.function) {
       auto &ft = *entry.function;
-      if (!ft.return_expr ||
-          !(ft.is_constexpr || ft.is_consteval || ft.is_inline) ||
+      if ((!ft.is_deleted && !ft.return_expr) ||
+          (ft.is_deleted && ft.return_expr) ||
+          (!ft.is_deleted &&
+           !(ft.is_constexpr || ft.is_consteval || ft.is_inline)) ||
           (ft.is_constexpr && ft.is_consteval) ||
-          (ft.is_noexcept && ft.noexcept_expr))
+          (ft.is_noexcept && ft.noexcept_expr) ||
+          (!ft.deletion_message.empty() &&
+           (!ft.is_deleted || ctx.opt.dialect.year < 26)))
         invalid(entry.location, "invalid function template");
       auto fp = std::make_shared<DependentFunction>();
       fp->loc = entry.declaration;
@@ -1169,6 +1175,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       fp->is_consteval = ft.is_consteval;
       fp->is_inline = ft.is_inline;
       fp->is_noexcept = ft.is_noexcept;
+      fp->is_deleted = ft.is_deleted;
+      fp->deletion_message = ft.deletion_message;
       fp->noexcept_expr = rebind_enums(ft.noexcept_expr, ctx, scope);
       def.body = fp->canonical_signature(def);
       def.func_pattern = std::move(fp);

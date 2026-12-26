@@ -444,7 +444,10 @@ dependent type patterns and concept arguments, constrained placeholder
 `auto` NTTPs (`template <Concept auto N>`), `requires`-expressions in
 concepts and templates, function parameter packs with folds/`sizeof...(xs)`/
 `xs...[I]`, template-template parameters, C++23 `auto(x)`/`auto{x}`
-decay-copy, C++26 `= delete("reason")` on class template members,
+decay-copy, C++26 `= delete("reason")` on class template members and free
+function templates, member function templates (static, const, ref-qualified,
+constrained, deduced, and variadic packs), nested enums (scoped, unscoped,
+and anonymous), nested structs/classes inside semantic class templates,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 

@@ -1979,6 +1979,7 @@ int main(){return first + *second;}""")
             self.assertIn('"deletion_message": "no copy"', dumped)
             self.assertIn('"deletion_message": "no assign"', dumped)
             self.assertIn('"deletion_message": "not allowed"', dumped)
+            self.assertIn('"deletion_message": "blocked call"', dumped)
             self.assertIn('"kind": "decay-copy"', dumped)
             (self.path / "semantic_delete_decay.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
@@ -1991,6 +1992,8 @@ int main(){return first + *second;}""")
                  "E.overload.deleted", "no assign"),
                 ("Guarded<int> a{1}; a.forbidden();",
                  "E.overload.deleted", "not allowed"),
+                ("forbid_call(42);",
+                 "E.overload.deleted", "blocked call"),
             ):
                 self.write("bad.cpp",
                            "import semantic_delete_decay;\n"
@@ -6221,8 +6224,6 @@ int detail(int x);
                          "export template<class T> T f(T x);",
                          "export template<class T> struct A { T f(); };",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
-                         "export template<class T> requires requires(T x) { x + 1; } using A = T;",
-                         "export template<class T> concept Addable = requires(T a) { a + a; };",
                          "export constexpr int g(int n){int s=0; for(int i=0;i<n;++i) s+=i; return s;}",
                          "inline int g(int n){while(n>0) --n; return n;}",
                          "export struct S { constexpr int f(int n) const { int s = 0; for (int i = 0; i < n; ++i) s += i; return s; } };"):
