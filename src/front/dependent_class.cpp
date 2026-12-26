@@ -132,13 +132,19 @@ DependentClass::parse(Context &ctx, const Template &def) {
                                  vector<MethodParam> &out_params,
                                  vector<string> &out_names) -> bool {
     FileSet pseen;
+    bool saw_default = false;
     while (!plist.empty()) {
-      int angle = 0, paren = 0, bracket = 0;
+      int angle = 0, paren = 0, bracket = 0, brace = 0;
       size_t comma = 0;
+      size_t eq = size_t(-1);
       while (comma < plist.size()) {
         auto &tok = plist[comma];
-        if (!angle && !paren && !bracket && tok.is(","))
-          break;
+        if (!angle && !paren && !bracket && !brace) {
+          if (tok.is(","))
+            break;
+          if (tok.is("=") && eq == size_t(-1))
+            eq = comma;
+        }
         if (tok.is("("))
           ++paren;
         else if (tok.is(")") && paren > 0)
@@ -147,35 +153,52 @@ DependentClass::parse(Context &ctx, const Template &def) {
           ++bracket;
         else if (tok.is("]") && bracket > 0)
           --bracket;
-        else if (!paren && !bracket && tok.is("<"))
+        else if (tok.is("{"))
+          ++brace;
+        else if (tok.is("}") && brace > 0)
+          --brace;
+        else if (!paren && !bracket && !brace && tok.is("<"))
           ++angle;
-        else if (!paren && !bracket && tok.is(">") && angle > 0)
+        else if (!paren && !bracket && !brace && tok.is(">") && angle > 0)
           --angle;
-        else if (!paren && !bracket && tok.is(">>") && angle > 0)
+        else if (!paren && !bracket && !brace && tok.is(">>") && angle > 0)
           angle = angle >= 2 ? angle - 2 : 0;
         ++comma;
       }
       auto part = plist.first(comma);
-      if (part.empty() || std::ranges::any_of(part, [](auto &tok) {
-            return tok.is("=") || tok.is("...");
-          }))
+      if (part.empty() ||
+          std::ranges::any_of(part, [](auto &tok) { return tok.is("..."); }))
         return false;
+      ValuePattern dval;
+      auto decl_part = part;
+      if (eq != size_t(-1)) {
+        if (eq == 0 || eq + 1 >= part.size())
+          return false;
+        saw_default = true;
+        dval = DependentValue::parse(ctx, def, part.subspan(eq + 1), {}, true);
+        if (!dval)
+          return false;
+        decl_part = part.first(eq);
+      } else if (saw_default) {
+        return false;
+      }
       string pname;
-      Loc ploc = part.front().loc;
-      auto ptype_span = part;
-      if (part.size() >= 2 && part.back().id() && !keyword(part.back().text) &&
-          std::ranges::find(def.params, part.back().text,
+      Loc ploc = decl_part.front().loc;
+      auto ptype_span = decl_part;
+      if (decl_part.size() >= 2 && decl_part.back().id() &&
+          !keyword(decl_part.back().text) &&
+          std::ranges::find(def.params, decl_part.back().text,
                             &TemplateParam::name) == def.params.end()) {
-        pname = part.back().text;
-        ploc = part.back().loc;
-        ptype_span = part.first(part.size() - 1);
+        pname = decl_part.back().text;
+        ploc = decl_part.back().loc;
+        ptype_span = decl_part.first(decl_part.size() - 1);
       }
       if (!pname.empty() && !pseen.insert(pname).second)
         return false;
       auto ptype = DependentType::parse(ctx, def, ptype_span);
       if (!ptype)
         return false;
-      out_params.push_back({pname, ploc, std::move(*ptype)});
+      out_params.push_back({pname, ploc, std::move(*ptype), std::move(dval)});
       out_names.push_back(std::move(pname));
       if (comma == plist.size())
         break;
@@ -1536,6 +1559,9 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       if (!pt || pt->k == K::Void || pt->array())
         diagnostic(tp.loc, "invalid parameter type in template constructor");
       auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+      if (tp.default_value)
+        param->init =
+            eval_init_expr(eval_init_expr, pt, *tp.default_value, nullptr, {});
       f.params.push_back(param);
       param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
     }
@@ -1701,6 +1727,9 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
         diagnostic(tp.loc,
                    "invalid parameter type in template member function");
       auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+      if (tp.default_value)
+        param->init =
+            eval_init_expr(eval_init_expr, pt, *tp.default_value, nullptr, {});
       f.params.push_back(param);
       param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
     }
@@ -1891,13 +1920,19 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   auto plist = body.subspan(scan + 1, close_p - (scan + 1));
   vector<string> param_names;
   FileSet pseen;
+  bool saw_default = false;
   while (!plist.empty()) {
-    int angle = 0, paren = 0, bracket = 0;
+    int angle = 0, paren = 0, bracket = 0, brace = 0;
     size_t comma = 0;
+    size_t eq = size_t(-1);
     while (comma < plist.size()) {
       auto &tok = plist[comma];
-      if (!angle && !paren && !bracket && tok.is(","))
-        break;
+      if (!angle && !paren && !bracket && !brace) {
+        if (tok.is(","))
+          break;
+        if (tok.is("=") && eq == size_t(-1))
+          eq = comma;
+      }
       if (tok.is("("))
         ++paren;
       else if (tok.is(")") && paren > 0)
@@ -1906,35 +1941,52 @@ DependentFunction::parse(Context &ctx, const Template &def) {
         ++bracket;
       else if (tok.is("]") && bracket > 0)
         --bracket;
-      else if (!paren && !bracket && tok.is("<"))
+      else if (tok.is("{"))
+        ++brace;
+      else if (tok.is("}") && brace > 0)
+        --brace;
+      else if (!paren && !bracket && !brace && tok.is("<"))
         ++angle;
-      else if (!paren && !bracket && tok.is(">") && angle > 0)
+      else if (!paren && !bracket && !brace && tok.is(">") && angle > 0)
         --angle;
-      else if (!paren && !bracket && tok.is(">>") && angle > 0)
+      else if (!paren && !bracket && !brace && tok.is(">>") && angle > 0)
         angle = angle >= 2 ? angle - 2 : 0;
       ++comma;
     }
     auto part = plist.first(comma);
-    if (part.empty() || std::ranges::any_of(part, [](auto &tok) {
-          return tok.is("=") || tok.is("...");
-        }))
+    if (part.empty() ||
+        std::ranges::any_of(part, [](auto &tok) { return tok.is("..."); }))
       return {};
+    ValuePattern dval;
+    auto decl_part = part;
+    if (eq != size_t(-1)) {
+      if (eq == 0 || eq + 1 >= part.size())
+        return {};
+      saw_default = true;
+      dval = DependentValue::parse(ctx, def, part.subspan(eq + 1), {}, true);
+      if (!dval)
+        return {};
+      decl_part = part.first(eq);
+    } else if (saw_default) {
+      return {};
+    }
     string pname;
-    Loc ploc = part.front().loc;
-    auto ptype_span = part;
-    if (part.size() >= 2 && part.back().id() && !keyword(part.back().text) &&
-        std::ranges::find(def.params, part.back().text, &TemplateParam::name) ==
-            def.params.end()) {
-      pname = part.back().text;
-      ploc = part.back().loc;
-      ptype_span = part.first(part.size() - 1);
+    Loc ploc = decl_part.front().loc;
+    auto ptype_span = decl_part;
+    if (decl_part.size() >= 2 && decl_part.back().id() &&
+        !keyword(decl_part.back().text) &&
+        std::ranges::find(def.params, decl_part.back().text,
+                          &TemplateParam::name) == def.params.end()) {
+      pname = decl_part.back().text;
+      ploc = decl_part.back().loc;
+      ptype_span = decl_part.first(decl_part.size() - 1);
     }
     if (!pname.empty() && !pseen.insert(pname).second)
       return {};
     auto ptype = DependentType::parse(ctx, def, ptype_span);
     if (!ptype)
       return {};
-    fn->params.push_back({pname, ploc, std::move(*ptype)});
+    fn->params.push_back({pname, ploc, std::move(*ptype), std::move(dval)});
     param_names.push_back(std::move(pname));
     if (comma == plist.size())
       break;
@@ -2144,6 +2196,10 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
     emit_canonical_type(out, def, params[i].type);
     if (!params[i].name.empty())
       emit_canonical_id(out, params[i].name, params[i].loc);
+    if (params[i].default_value) {
+      out.push_back({Kind::Punct, "=", params[i].default_value->loc});
+      emit_canonical_value(out, def, *params[i].default_value);
+    }
   }
   out.push_back({Kind::Punct, ")", loc});
   if (is_noexcept)

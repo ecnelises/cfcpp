@@ -322,6 +322,7 @@ struct ModuleDeclarations {
       string name;
       Loc location;
       Pattern type;
+      ValuePattern default_value;
     };
     struct TemplateCtorInit {
       string target;

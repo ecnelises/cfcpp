@@ -95,6 +95,7 @@ struct DependentClass {
     string name;
     Loc loc;
     DependentType type;
+    ValuePattern default_value;
   };
   struct CtorInit {
     string target;

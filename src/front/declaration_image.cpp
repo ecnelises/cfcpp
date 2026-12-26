@@ -1208,10 +1208,14 @@ Json ModuleDeclarations::json() const {
         Json::Array cs;
         for (auto &c : r.ctors) {
           Json::Array ps;
-          for (auto &p : c.params)
-            ps.emplace_back(Json{{"name", p.name},
-                                 {"location", site(p.location)},
-                                 {"type", describe(p.type)}});
+          for (auto &p : c.params) {
+            Json prow{{"name", p.name},
+                      {"location", site(p.location)},
+                      {"type", describe(p.type)}};
+            if (p.default_value)
+              prow["default"] = p.default_value->json();
+            ps.push_back(std::move(prow));
+          }
           Json::Array inits;
           for (auto &ci : c.inits) {
             Json::Array args;
@@ -1270,10 +1274,14 @@ Json ModuleDeclarations::json() const {
         Json::Array ms;
         for (auto &m : r.methods) {
           Json::Array ps;
-          for (auto &p : m.params)
-            ps.emplace_back(Json{{"name", p.name},
-                                 {"location", site(p.location)},
-                                 {"type", describe(p.type)}});
+          for (auto &p : m.params) {
+            Json prow{{"name", p.name},
+                      {"location", site(p.location)},
+                      {"type", describe(p.type)}};
+            if (p.default_value)
+              prow["default"] = p.default_value->json();
+            ps.push_back(std::move(prow));
+          }
           Json mrow{{"name", m.name},
                     {"location", site(m.location)},
                     {"result", describe(m.result)},
@@ -1305,10 +1313,14 @@ Json ModuleDeclarations::json() const {
     } else if (def.function) {
       auto &ft = *def.function;
       Json::Array ps;
-      for (auto &p : ft.params)
-        ps.emplace_back(Json{{"name", p.name},
-                             {"location", site(p.location)},
-                             {"type", describe(p.type)}});
+      for (auto &p : ft.params) {
+        Json prow{{"name", p.name},
+                  {"location", site(p.location)},
+                  {"type", describe(p.type)}};
+        if (p.default_value)
+          prow["default"] = p.default_value->json();
+        ps.push_back(std::move(prow));
+      }
       row["function"] = Json{{"result", describe(ft.result)},
                              {"parameters", std::move(ps)},
                              {"return_expr", ft.return_expr->json()},
@@ -2207,14 +2219,23 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tc.is_copy = is_copy;
           tc.is_move = is_move;
           FileSet pseen;
+          bool saw_default = false;
           for (auto &p : crow.at("parameters").array()) {
             auto &pid = p.at("name").str();
             if (!pid.empty()) {
               identifier(pid, dialect);
               require(pseen.insert(pid).second);
             }
-            tc.params.push_back(
-                {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
+            ValuePattern dval;
+            if (!p.get("default").null()) {
+              saw_default = true;
+              dval = read_value(p.at("default"), entry.parameters);
+            } else {
+              require(!saw_default);
+            }
+            tc.params.push_back({pid, site(p),
+                                 read_pattern(p.at("type"), entry.parameters),
+                                 std::move(dval)});
           }
           FileSet seen_fields;
           vector<bool> seen_bases(body.bases.size(), false);
@@ -2309,14 +2330,23 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               is_conversion,
               is_explicit};
           FileSet pseen;
+          bool saw_default = false;
           for (auto &p : mrow.at("parameters").array()) {
             auto &pid = p.at("name").str();
             if (!pid.empty()) {
               identifier(pid, dialect);
               require(pseen.insert(pid).second);
             }
-            tm.params.push_back(
-                {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
+            ValuePattern dval;
+            if (!p.get("default").null()) {
+              saw_default = true;
+              dval = read_value(p.at("default"), entry.parameters);
+            } else {
+              require(!saw_default);
+            }
+            tm.params.push_back({pid, site(p),
+                                 read_pattern(p.at("type"), entry.parameters),
+                                 std::move(dval)});
           }
           if (is_conversion)
             require(tm.params.empty());
@@ -2355,14 +2385,23 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       FunctionTemplate ft;
       ft.result = read_pattern(frow.at("result"), entry.parameters);
       FileSet pseen;
+      bool saw_default = false;
       for (auto &p : frow.at("parameters").array()) {
         auto &pid = p.at("name").str();
         if (!pid.empty()) {
           identifier(pid, dialect);
           require(pseen.insert(pid).second);
         }
-        ft.params.push_back(
-            {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
+        ValuePattern dval;
+        if (!p.get("default").null()) {
+          saw_default = true;
+          dval = read_value(p.at("default"), entry.parameters);
+        } else {
+          require(!saw_default);
+        }
+        ft.params.push_back({pid, site(p),
+                             read_pattern(p.at("type"), entry.parameters),
+                             std::move(dval)});
       }
       ft.return_expr = read_value(frow.at("return_expr"), entry.parameters, {},
                                   false, ft.params.size());

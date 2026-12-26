@@ -2787,16 +2787,6 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.pattern = &def;
   vector<TemplateArgument> param_bindings;
   param_bindings.reserve(fp.params.size());
-  for (auto &tp : fp.params) {
-    auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
-    complete_class(pt, tp.loc);
-    if (!pt || pt->k == K::Void || pt->array())
-      diagnostic(tp.loc,
-                 "invalid parameter type in semantic function template");
-    auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
-    f.params.push_back(param);
-    param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
-  }
   auto eval_ret = [&](auto &&self_fn, Ty target,
                       const DependentValue &node) -> Expr {
     if (node.is_init) {
@@ -2835,6 +2825,18 @@ void Parser::instantiate_semantic_function(const Template &def) {
         ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
     return initialize(target, sub);
   };
+  for (auto &tp : fp.params) {
+    auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+    complete_class(pt, tp.loc);
+    if (!pt || pt->k == K::Void || pt->array())
+      diagnostic(tp.loc,
+                 "invalid parameter type in semantic function template");
+    auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+    if (tp.default_value)
+      param->init = eval_ret(eval_ret, pt, *tp.default_value);
+    f.params.push_back(param);
+    param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+  }
   Expr val = eval_ret(eval_ret, f.result, *fp.return_expr);
   Expr ret = ctx.make(N::Return, fp.return_expr->loc, nullptr, {val});
   f.body = ctx.make(N::Block, fp.loc, nullptr, {ret});

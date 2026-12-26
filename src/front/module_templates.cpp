@@ -172,8 +172,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       FunctionTemplate ft;
       ft.result = Pattern::capture(ctx, scope, fp.result);
       for (auto &p : fp.params)
-        ft.params.push_back(
-            {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
+        ft.params.push_back({p.name, p.loc,
+                             Pattern::capture(ctx, scope, p.type),
+                             p.default_value});
       ft.return_expr = fp.return_expr;
       ft.is_constexpr = fp.is_constexpr;
       ft.is_consteval = fp.is_consteval;
@@ -236,8 +237,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         entry_c.is_copy = c.is_copy;
         entry_c.is_move = c.is_move;
         for (auto &p : c.params)
-          entry_c.params.push_back(
-              {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
+          entry_c.params.push_back({p.name, p.loc,
+                                    Pattern::capture(ctx, scope, p.type),
+                                    p.default_value});
         for (auto &ci : c.inits)
           entry_c.inits.push_back(
               {ci.target, ci.base_index, ci.loc, ci.args, ci.value_init});
@@ -259,8 +261,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_conversion,
             m.is_explicit};
         for (auto &p : m.params)
-          entry_m.params.push_back(
-              {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
+          entry_m.params.push_back({p.name, p.loc,
+                                    Pattern::capture(ctx, scope, p.type),
+                                    p.default_value});
         body.methods.push_back(std::move(entry_m));
       }
       for (auto &field : pattern.fields) {
@@ -553,8 +556,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         dc.is_deleted = c.is_deleted;
         dc.is_copy = c.is_copy;
         dc.is_move = c.is_move;
-        for (auto &p : c.params)
-          dc.params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
+        bool saw_default = false;
+        for (auto &p : c.params) {
+          if (p.default_value)
+            saw_default = true;
+          else if (saw_default)
+            invalid(p.location, "missing default argument in template ctor");
+          dc.params.push_back({p.name, p.location, p.type.intern(ctx, scope),
+                               rebind_enums(p.default_value, ctx, scope)});
+        }
         for (auto &ci : c.inits) {
           if (ci.base_index && *ci.base_index >= body.bases.size())
             invalid(ci.location, "invalid base initializer index in template");
@@ -590,8 +600,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_noexcept,
                                   m.is_conversion,
                                   m.is_explicit};
-        for (auto &p : m.params)
-          dm.params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
+        bool saw_default = false;
+        for (auto &p : m.params) {
+          if (p.default_value)
+            saw_default = true;
+          else if (saw_default)
+            invalid(p.location, "missing default argument in template method");
+          dm.params.push_back({p.name, p.location, p.type.intern(ctx, scope),
+                               rebind_enums(p.default_value, ctx, scope)});
+        }
         pattern->methods.push_back(std::move(dm));
       }
       for (auto &field : body.fields)
@@ -625,8 +642,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       auto fp = std::make_shared<DependentFunction>();
       fp->loc = entry.declaration;
       fp->result = ft.result.intern(ctx, scope);
-      for (auto &p : ft.params)
-        fp->params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
+      bool saw_default = false;
+      for (auto &p : ft.params) {
+        if (p.default_value)
+          saw_default = true;
+        else if (saw_default)
+          invalid(p.location, "missing default argument in function template");
+        fp->params.push_back({p.name, p.location, p.type.intern(ctx, scope),
+                              rebind_enums(p.default_value, ctx, scope)});
+      }
       fp->return_expr = rebind_enums(ft.return_expr, ctx, scope);
       fp->is_constexpr = ft.is_constexpr;
       fp->is_consteval = ft.is_consteval;

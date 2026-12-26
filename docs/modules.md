@@ -335,15 +335,19 @@ image stores data members of a `struct`, `class` or `union` in
 declaration order (preserving access specifiers, `alignas`, bit-fields,
 and `[[no_unique_address]]`), along with concrete, dependent,
 template-id, multiple, private and virtual base classes, nested type
-aliases, `static constexpr` data members, class-scope `using enum`,
+aliases, `static constexpr` data members, `static_assert` declarations,
+class-scope `using enum`,
 member and hidden-friend defaulted `operator==`, defaulted/deleted
 default, copy, and move constructors, defaulted/deleted copy and move
 assignment operators and destructors, empty-body `constexpr`, `consteval`,
 and `inline` constructors with member and fixed or dependent base
-initializers, and simple return-expression `constexpr`, `consteval`, and
+initializers, overloaded member operators (`operator[]`, `operator()`,
+arithmetic, bitwise, and comparison), explicit/implicit conversion
+operators, and simple return-expression `constexpr`, `consteval`, and
 `inline` member functions (including forward-referenced fields).
 Simple return-expression `constexpr`, `consteval`, and `inline` free
-function templates (with argument deduction, default arguments, simple
+function templates (with argument deduction, parameter and template
+default arguments, simple
 `requires`-clauses, trailing parameter packs, overloads, mixed
 non-template overloads, and braced aggregate returns), partial class
 and variable template specializations (with pointer, array-bound,

@@ -232,10 +232,14 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
         if (t->func_pattern && (semantic || t->body.empty())) {
           auto &fp = *t->func_pattern;
           Json::Array ps;
-          for (auto &p : fp.params)
-            ps.emplace_back(Json{{"name", p.name},
-                                 {"location", location(p.loc)},
-                                 {"type", type_pattern(p.type, domains)}});
+          for (auto &p : fp.params) {
+            Json prow{{"name", p.name},
+                      {"location", location(p.loc)},
+                      {"type", type_pattern(p.type, domains)}};
+            if (p.default_value)
+              prow["default"] = p.default_value->json();
+            ps.push_back(std::move(prow));
+          }
           pattern["function"] =
               Json{{"location", location(fp.loc)},
                    {"result", type_pattern(fp.result, domains)},
@@ -362,10 +366,14 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             Json::Array cs;
             for (auto &c : r.ctors) {
               Json::Array ps;
-              for (auto &p : c.params)
-                ps.emplace_back(Json{{"name", p.name},
-                                     {"location", location(p.loc)},
-                                     {"type", type_pattern(p.type, domains)}});
+              for (auto &p : c.params) {
+                Json prow{{"name", p.name},
+                          {"location", location(p.loc)},
+                          {"type", type_pattern(p.type, domains)}};
+                if (p.default_value)
+                  prow["default"] = p.default_value->json();
+                ps.push_back(std::move(prow));
+              }
               Json::Array inits;
               for (auto &ci : c.inits) {
                 Json::Array args;
@@ -428,10 +436,14 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             Json::Array ms;
             for (auto &m : r.methods) {
               Json::Array ps;
-              for (auto &p : m.params)
-                ps.emplace_back(Json{{"name", p.name},
-                                     {"location", location(p.loc)},
-                                     {"type", type_pattern(p.type, domains)}});
+              for (auto &p : m.params) {
+                Json prow{{"name", p.name},
+                          {"location", location(p.loc)},
+                          {"type", type_pattern(p.type, domains)}};
+                if (p.default_value)
+                  prow["default"] = p.default_value->json();
+                ps.push_back(std::move(prow));
+              }
               Json mrow{{"name", m.name},
                         {"location", location(m.loc)},
                         {"result", type_pattern(m.result, domains)},
