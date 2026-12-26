@@ -870,8 +870,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             is_noexcept = true;
             ++tail;
           }
-          if (tail + 3 < members.size() && members[tail].is("{") &&
-              (members[tail + 1].is("return") || members[tail + 1].is("if"))) {
+          if (tail + 3 < members.size() && members[tail].is("{")) {
             int bdepth = 0;
             size_t close_b = tail;
             while (close_b < members.size()) {
@@ -1013,9 +1012,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 is_noexcept = true;
                 ++tail;
               }
-              if (tail + 3 < members.size() && members[tail].is("{") &&
-                  (members[tail + 1].is("return") ||
-                   members[tail + 1].is("if"))) {
+              if (tail + 3 < members.size() && members[tail].is("{")) {
                 int bdepth = 0;
                 size_t close_b = tail;
                 while (close_b < members.size()) {
@@ -1743,6 +1740,42 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                             tm.loc, Storage::Parameter);
     auto emit_ret_stmt = [&](auto &&self_fn,
                              const DependentValue &node) -> Expr {
+      if ((node.op == "let" || node.op == "let_constexpr") && node.left &&
+          node.right && !node.field_name.empty()) {
+        Expr init_expr = require_input(
+            node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                  &record, &param_bindings));
+        Ty var_type = init_expr->type->plain;
+        if (node.cast_param) {
+          auto it = scopes.back().names.find(def.params[*node.cast_param].name);
+          if (it == scopes.back().names.end() || !it->second)
+            diagnostic(node.loc, "unbound type template parameter");
+          var_type = it->second;
+          complete_class(var_type, node.loc);
+          init_expr = initialize(var_type, init_expr);
+        } else if (node.cast_kind) {
+          var_type = ctx.types[*node.cast_kind];
+          init_expr = initialize(var_type, init_expr);
+        }
+        bool is_ce = node.op == "let_constexpr";
+        if (is_ce)
+          var_type = ctx.types.qualify(var_type, true, false);
+        auto *lv =
+            ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
+        lv->constant = is_ce;
+        lv->init = init_expr;
+        if (is_ce) {
+          if (auto c = try_constant(ctx, init_expr, true);
+              c && c->address.empty())
+            lv->folded = ctx.literal(node.loc, var_type->plain, c->bits);
+        }
+        Expr decl = ctx.make(N::Decl, node.loc, nullptr, {init_expr});
+        decl->var = lv;
+        param_bindings.push_back({nullptr, ctx.use(lv, node.loc)});
+        Expr rest = self_fn(self_fn, *node.right);
+        param_bindings.pop_back();
+        return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
+      }
       if (node.op == "if_constexpr" && node.left && node.right && node.third) {
         Expr cond = require_input(
             node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
@@ -1912,8 +1945,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (pd || bd || brd)
       return {};
   }
-  if (tail + 3 >= body.size() || !body[tail].is("{") ||
-      !(body[tail + 1].is("return") || body[tail + 1].is("if")))
+  if (tail + 3 >= body.size() || !body[tail].is("{"))
     return {};
   int bdepth = 0;
   size_t close_b = tail;

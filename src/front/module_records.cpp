@@ -92,7 +92,9 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     }
     return node;
   }
-  if (e->kind == N::Name && e->var && e->var->storage == Storage::Parameter) {
+  if (e->kind == N::Name && e->var &&
+      (e->var->storage == Storage::Parameter ||
+       e->var->storage == Storage::Local)) {
     if (params) {
       auto it = std::ranges::find(*params, e->var);
       if (it != params->end()) {
@@ -438,7 +440,7 @@ ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
                                                      const Record *owner,
                                                      const FileSet *fields) {
   if (!f.defined || !f.body || f.body->kind != N::Block ||
-      f.body->children.empty() || f.body->children.size() > 2)
+      f.body->children.empty() || f.body->children.size() > 16)
     return {};
   if (!f.result || f.result->ref() || f.result->is_volatile ||
       f.result->incomplete() ||
@@ -448,6 +450,7 @@ ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
     return {};
   const Record empty_record{"", {}};
   const FileSet empty_fields;
+  Vars cur_params = f.params;
   auto extract_stmt = [&](auto &&self_fn, Expr stmt,
                           unsigned depth) -> ValuePattern {
     if (!stmt || depth >= 16)
@@ -463,13 +466,14 @@ ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
         val = val->arg();
       return extract_field_expr(ctx, scope, val, owner ? f.self : nullptr,
                                 owner ? *owner : empty_record,
-                                fields ? *fields : empty_fields, 0, &f.params);
+                                fields ? *fields : empty_fields, 0,
+                                &cur_params);
     }
     if (stmt->kind == N::If && stmt->children.size() == 3 && stmt->arg(2)) {
       auto cond =
           extract_field_expr(ctx, scope, stmt->arg(0), owner ? f.self : nullptr,
                              owner ? *owner : empty_record,
-                             fields ? *fields : empty_fields, 0, &f.params);
+                             fields ? *fields : empty_fields, 0, &cur_params);
       auto yes = self_fn(self_fn, stmt->arg(1), depth + 1);
       auto no = self_fn(self_fn, stmt->arg(2), depth + 1);
       if (!cond || !yes || !no)
@@ -484,29 +488,65 @@ ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
     }
     return {};
   };
-  if (f.body->children.size() == 1)
-    return extract_stmt(extract_stmt, f.body->children[0], 0);
-  Expr first = f.body->children[0];
-  Expr second = f.body->children[1];
-  if (first && first->kind == N::If && first->children.size() == 3 &&
-      !first->arg(2)) {
-    auto cond =
-        extract_field_expr(ctx, scope, first->arg(0), owner ? f.self : nullptr,
-                           owner ? *owner : empty_record,
-                           fields ? *fields : empty_fields, 0, &f.params);
-    auto yes = extract_stmt(extract_stmt, first->arg(1), 1);
-    auto no = extract_stmt(extract_stmt, second, 1);
-    if (!cond || !yes || !no)
+  auto extract_seq = [&](auto &&self_fn, size_t idx,
+                         unsigned depth) -> ValuePattern {
+    if (idx >= f.body->children.size() || depth >= 16)
       return {};
-    auto node = std::make_shared<DependentValue>();
-    node->loc = first->loc;
-    node->op = "if";
-    node->left = std::move(cond);
-    node->right = std::move(yes);
-    node->third = std::move(no);
-    return node;
-  }
-  return {};
+    Expr stmt = f.body->children[idx];
+    while (stmt && stmt->kind == N::Block && stmt->children.size() == 1)
+      stmt = stmt->children[0];
+    if (stmt && stmt->kind == N::Decl && stmt->var &&
+        stmt->children.size() == 1 && !stmt->var->is_static &&
+        !stmt->var->thread_storage && stmt->var->type &&
+        stmt->var->type->scalar() && !stmt->var->type->ref() &&
+        idx + 1 < f.body->children.size()) {
+      auto init =
+          extract_field_expr(ctx, scope, stmt->arg(), owner ? f.self : nullptr,
+                             owner ? *owner : empty_record,
+                             fields ? *fields : empty_fields, 0, &cur_params);
+      if (!init)
+        return {};
+      cur_params.push_back(stmt->var);
+      auto rest = self_fn(self_fn, idx + 1, depth + 1);
+      cur_params.pop_back();
+      if (!rest)
+        return {};
+      auto node = std::make_shared<DependentValue>();
+      node->loc = stmt->loc;
+      node->op = stmt->var->constant ? "let_constexpr" : "let";
+      node->field_name = stmt->var->name;
+      node->cast_kind = stmt->var->type->plain->k;
+      node->left = std::move(init);
+      node->right = std::move(rest);
+      return node;
+    }
+    size_t rem = f.body->children.size() - idx;
+    if (rem == 1)
+      return extract_stmt(extract_stmt, stmt, depth);
+    if (rem == 2) {
+      Expr second = f.body->children[idx + 1];
+      if (stmt && stmt->kind == N::If && stmt->children.size() == 3 &&
+          !stmt->arg(2)) {
+        auto cond = extract_field_expr(
+            ctx, scope, stmt->arg(0), owner ? f.self : nullptr,
+            owner ? *owner : empty_record, fields ? *fields : empty_fields, 0,
+            &cur_params);
+        auto yes = extract_stmt(extract_stmt, stmt->arg(1), depth + 1);
+        auto no = extract_stmt(extract_stmt, second, depth + 1);
+        if (!cond || !yes || !no)
+          return {};
+        auto node = std::make_shared<DependentValue>();
+        node->loc = stmt->loc;
+        node->op = "if";
+        node->left = std::move(cond);
+        node->right = std::move(yes);
+        node->third = std::move(no);
+        return node;
+      }
+    }
+    return {};
+  };
+  return extract_seq(extract_seq, 0, 0);
 }
 
 Expr ModuleDeclarations::reconstruct_field_init(
@@ -2020,6 +2060,34 @@ void ModuleDeclarations::restore_record_initializers(
           param_bindings.push_back({nullptr, ctx.use(p, f->loc)});
         Record empty_record{scope.prefix + "::", f->loc};
         auto emit_ret = [&](auto &&self_fn, const ValuePattern &expr) -> Expr {
+          if ((expr->op == "let" || expr->op == "let_constexpr") &&
+              expr->left && expr->right && !expr->field_name.empty()) {
+            Ty var_type = expr->cast_kind ? ctx.types[*expr->cast_kind]
+                                          : ctx.types[K::Int];
+            Expr init_expr = reconstruct_field_init(
+                ctx, parser, scope, var_type, expr->left, nullptr, empty_record,
+                expr->loc, 0, &param_bindings);
+            if (!expr->cast_kind)
+              var_type = init_expr->type->plain;
+            bool is_ce = expr->op == "let_constexpr";
+            if (is_ce)
+              var_type = ctx.types.qualify(var_type, true, false);
+            auto *lv = ctx.variable(expr->field_name, var_type, expr->loc,
+                                    Storage::Local);
+            lv->constant = is_ce;
+            lv->init = init_expr;
+            if (is_ce) {
+              if (auto c = try_constant(ctx, init_expr, true);
+                  c && c->address.empty())
+                lv->folded = ctx.literal(expr->loc, var_type->plain, c->bits);
+            }
+            Expr decl = ctx.make(N::Decl, expr->loc, nullptr, {init_expr});
+            decl->var = lv;
+            param_bindings.push_back({nullptr, ctx.use(lv, expr->loc)});
+            Expr rest = self_fn(self_fn, expr->right);
+            param_bindings.pop_back();
+            return ctx.make(N::Block, expr->loc, nullptr, {decl, rest});
+          }
           if (expr->op == "if" && expr->left && expr->right && expr->third) {
             Expr cond = reconstruct_field_init(
                 ctx, parser, scope, ctx.types[K::Bool], expr->left, nullptr,
@@ -2069,6 +2137,34 @@ void ModuleDeclarations::restore_record_initializers(
         for (auto *p : m->params)
           param_bindings.push_back({nullptr, ctx.use(p, m->loc)});
         auto emit_ret = [&](auto &&self_fn, const ValuePattern &expr) -> Expr {
+          if ((expr->op == "let" || expr->op == "let_constexpr") &&
+              expr->left && expr->right && !expr->field_name.empty()) {
+            Ty var_type = expr->cast_kind ? ctx.types[*expr->cast_kind]
+                                          : ctx.types[K::Int];
+            Expr init_expr = reconstruct_field_init(
+                ctx, parser, scope, var_type, expr->left, m->self, r, expr->loc,
+                0, &param_bindings);
+            if (!expr->cast_kind)
+              var_type = init_expr->type->plain;
+            bool is_ce = expr->op == "let_constexpr";
+            if (is_ce)
+              var_type = ctx.types.qualify(var_type, true, false);
+            auto *lv = ctx.variable(expr->field_name, var_type, expr->loc,
+                                    Storage::Local);
+            lv->constant = is_ce;
+            lv->init = init_expr;
+            if (is_ce) {
+              if (auto c = try_constant(ctx, init_expr, true);
+                  c && c->address.empty())
+                lv->folded = ctx.literal(expr->loc, var_type->plain, c->bits);
+            }
+            Expr decl = ctx.make(N::Decl, expr->loc, nullptr, {init_expr});
+            decl->var = lv;
+            param_bindings.push_back({nullptr, ctx.use(lv, expr->loc)});
+            Expr rest = self_fn(self_fn, expr->right);
+            param_bindings.pop_back();
+            return ctx.make(N::Block, expr->loc, nullptr, {decl, rest});
+          }
           if (expr->op == "if" && expr->left && expr->right && expr->third) {
             Expr cond = reconstruct_field_init(
                 ctx, parser, scope, ctx.types[K::Bool], expr->left, m->self, r,

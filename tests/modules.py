@@ -1216,6 +1216,50 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_local_vars(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_local_vars.cppm",
+                         "semantic-local-vars.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_local_vars.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_local_vars.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_local_vars.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "let"', dumped)
+            self.assertIn('"kind": "let-constexpr"', dumped)
+            (self.path / "semantic_local_vars.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_local_vars.cfmi",
+                        "semantic-local-vars.cpp")
+            self.fixture("semantic_local_vars.cppm")
+            self.invoke("", "-c", "semantic_local_vars.cppm", "-o", "slv.o",
+                        "--module-semantic-only", "--module-output=slv.cfmi")
+            (self.path / "semantic_local_vars.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=slv.cfmi",
+                        "semantic-local-vars.cpp", "slv.o", "-o", "slv-app")
+            self.assertEqual(
+                subprocess.run([self.path / "slv-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_local_vars;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "hyp_sq")
+            init = t["function"]["return_expr"]["init"]
+            t["function"]["return_expr"]["init"] = {
+                "kind": "let",
+                "location": init["location"],
+                "name": "bad",
+                "init": init,
+                "body": init,
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_trailing_requires(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_trailing_requires.cppm",

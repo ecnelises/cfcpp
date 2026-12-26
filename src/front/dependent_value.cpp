@@ -218,6 +218,16 @@ Json DependentValue::json() const {
   } else if (pack_size_param) {
     result["kind"] = "sizeof...";
     result["index"] = int(*pack_size_param);
+  } else if ((op == "let" || op == "let_constexpr") && left && right &&
+             !field_name.empty()) {
+    result["kind"] = op == "let_constexpr" ? "let-constexpr" : "let";
+    result["name"] = field_name;
+    if (cast_param)
+      result["index"] = int(*cast_param);
+    else if (cast_kind)
+      result["type"] = scalar_name(*cast_kind);
+    result["init"] = left->json();
+    result["body"] = right->json();
   } else if (!field_name.empty()) {
     result["kind"] = "field";
     result["name"] = field_name;
@@ -1032,7 +1042,8 @@ ValuePattern DependentValue::parse_return_body(
     return toks.size();
   };
   auto parse_stmt = [&](auto &&self_fn, std::span<const Token> toks,
-                        unsigned depth) -> ValuePattern {
+                        unsigned depth,
+                        vector<string> &cur_params) -> ValuePattern {
     if (toks.empty() || depth >= 16)
       return {};
     if (toks.front().is("return")) {
@@ -1057,7 +1068,7 @@ ValuePattern DependentValue::parse_return_body(
           expr_toks.back().is("}"))
         expr_toks = expr_toks.subspan(1);
       return DependentValue::parse(ctx, def, expr_toks, fields, true,
-                                   method_params);
+                                   cur_params);
     }
     if (toks.front().is("if")) {
       auto if_loc = toks.front().loc;
@@ -1073,8 +1084,8 @@ ValuePattern DependentValue::parse_return_body(
       if (close_p >= toks.size() || close_p <= pos + 1)
         return {};
       auto cond_toks = toks.subspan(pos + 1, close_p - (pos + 1));
-      auto cond = DependentValue::parse(ctx, def, cond_toks, fields, false,
-                                        method_params);
+      auto cond =
+          DependentValue::parse(ctx, def, cond_toks, fields, false, cur_params);
       if (!cond)
         return {};
       size_t arm_start = close_p + 1;
@@ -1087,7 +1098,7 @@ ValuePattern DependentValue::parse_return_body(
         if (close_b >= toks.size())
           return {};
         auto inner = toks.subspan(arm_start + 1, close_b - (arm_start + 1));
-        then_branch = self_fn(self_fn, inner, depth + 1);
+        then_branch = self_fn(self_fn, inner, depth + 1, cur_params);
         after_then = close_b + 1;
       } else if (toks[arm_start].is("return")) {
         int bdepth = 0;
@@ -1106,7 +1117,7 @@ ValuePattern DependentValue::parse_return_body(
         if (semi >= toks.size())
           return {};
         auto inner = toks.subspan(arm_start, semi - arm_start + 1);
-        then_branch = self_fn(self_fn, inner, depth + 1);
+        then_branch = self_fn(self_fn, inner, depth + 1, cur_params);
         after_then = semi + 1;
       } else {
         return {};
@@ -1123,13 +1134,13 @@ ValuePattern DependentValue::parse_return_body(
           size_t close_b = find_match(rest, 0, "{", "}");
           if (close_b + 1 != rest.size())
             return {};
-          else_branch =
-              self_fn(self_fn, rest.subspan(1, close_b - 1), depth + 1);
+          else_branch = self_fn(self_fn, rest.subspan(1, close_b - 1),
+                                depth + 1, cur_params);
         } else {
-          else_branch = self_fn(self_fn, rest, depth + 1);
+          else_branch = self_fn(self_fn, rest, depth + 1, cur_params);
         }
       } else {
-        else_branch = self_fn(self_fn, rest, depth + 1);
+        else_branch = self_fn(self_fn, rest, depth + 1, cur_params);
       }
       if (!else_branch)
         return {};
@@ -1141,9 +1152,83 @@ ValuePattern DependentValue::parse_return_body(
       node->third = std::move(else_branch);
       return node;
     }
-    return {};
+    // Simple local variable declaration: [constexpr|const] (auto|scalar|T) x =
+    // init; rest...
+    size_t pos = 0;
+    bool is_ce = false, is_const = false;
+    while (pos < toks.size() &&
+           (toks[pos].is("constexpr") || toks[pos].is("const"))) {
+      bool &flag = toks[pos].is("constexpr") ? is_ce : is_const;
+      if (flag)
+        return {};
+      flag = true;
+      ++pos;
+    }
+    size_t eq = toks.size(), semi = toks.size();
+    int pd = 0, bd = 0, brd = 0;
+    for (size_t i = pos; i < toks.size(); ++i) {
+      auto &t = toks[i];
+      if (t.is("("))
+        ++pd;
+      else if (t.is(")") && pd > 0)
+        --pd;
+      else if (t.is("["))
+        ++bd;
+      else if (t.is("]") && bd > 0)
+        --bd;
+      else if (t.is("{"))
+        ++brd;
+      else if (t.is("}") && brd > 0)
+        --brd;
+      else if (!pd && !bd && !brd) {
+        if (t.is("=") && eq == toks.size())
+          eq = i;
+        else if (t.is(";")) {
+          semi = i;
+          break;
+        }
+      }
+    }
+    if (eq < pos + 2 || semi == toks.size() || semi <= eq + 1 ||
+        semi + 1 >= toks.size())
+      return {};
+    auto &name_tok = toks[eq - 1];
+    if (!name_tok.id() || keyword(name_tok.text) ||
+        std::ranges::find(def.params, name_tok.text, &TemplateParam::name) !=
+            def.params.end() ||
+        std::ranges::find(cur_params, name_tok.text) != cur_params.end())
+      return {};
+    auto type_toks = toks.subspan(pos, (eq - 1) - pos);
+    auto node = std::make_shared<DependentValue>();
+    node->loc = name_tok.loc;
+    node->op = is_ce ? "let_constexpr" : "let";
+    node->field_name = name_tok.text;
+    if (type_toks.size() == 1 && type_toks[0].is("auto")) {
+      // deduced
+    } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
+      node->cast_kind = *sk;
+    } else if (type_toks.size() == 1 && type_toks[0].id()) {
+      auto tp = std::ranges::find(def.params, type_toks[0].text,
+                                  &TemplateParam::name);
+      if (tp == def.params.end() || !tp->type || tp->pack)
+        return {};
+      node->cast_param = size_t(tp - def.params.begin());
+    } else {
+      return {};
+    }
+    auto init_toks = toks.subspan(eq + 1, semi - (eq + 1));
+    node->left =
+        DependentValue::parse(ctx, def, init_toks, fields, false, cur_params);
+    if (!node->left)
+      return {};
+    cur_params.push_back(name_tok.text);
+    node->right =
+        self_fn(self_fn, toks.subspan(semi + 1), depth + 1, cur_params);
+    cur_params.pop_back();
+    return node->right ? node : nullptr;
   };
-  return parse_stmt(parse_stmt, body_tokens, 0);
+  vector<string> init_params(method_params.begin(), method_params.end());
+  return parse_stmt(parse_stmt, body_tokens, 0, init_params);
 }
 
 Result<Expr> DependentValue::substitute(

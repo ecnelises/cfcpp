@@ -85,15 +85,17 @@ library requirement with a reproducible example.
    braced aggregate/array initializers, and explicit specializations),
    conditional ternary expressions (`?:`), `static_cast`, single-token
    scalar/template-parameter functional casts, dependent `T::member`
-   static constants and enumerators, member access (`.`),
+   static constants and enumerators, concept-id expressions, member access (`.`),
    arrow (`->`), subscript (`[]`), postfix member calls, and unary
    `*`/`&` in `DependentValue`,
-   simple return-expression and `if`/`if constexpr` return `constexpr`,
+   simple return-expression, `if`/`if constexpr` return, and local
+   `const`/`constexpr` variable `constexpr`,
    `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
    methods, unambiguous same-class member calls, explicit specialization
    methods, class-template member functions, and free function templates
-   with deduction, constraints, overloads, and aggregate returns),
+   with deduction, trailing `requires`-clauses, constraints, overloads,
+   and aggregate returns),
    defaulted `operator==`, `static_assert`, overloaded member and
    conversion operators, parameter default arguments, injected-class-name
    self-references, dependent template-id base constructor initializers,

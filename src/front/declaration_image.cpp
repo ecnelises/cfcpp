@@ -457,8 +457,11 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 ValuePattern read_value(const Json &row, const Parameters &visible,
                         std::span<const string> fields = {},
                         bool allow_member_calls = false,
-                        size_t method_param_count = 0, bool allow_if = false) {
+                        size_t method_param_count = 0, bool allow_if = false,
+                        bool ordinary_params = false) {
   unsigned remaining = 512;
+  Parameters cur_visible = visible;
+  size_t cur_mp = method_param_count;
   auto read = [&](auto &&self, const Json &part, unsigned depth,
                   bool in_if = false) -> ValuePattern {
     require(depth < 64 && remaining != 0);
@@ -546,12 +549,12 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->call_args.push_back(self(self, a, depth + 1));
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type() &&
-              !visible[i].is_pack);
+      require(i >= 0 && size_t(i) < cur_visible.size() &&
+              !cur_visible[i].is_type() && !cur_visible[i].is_pack);
       node->parameter = size_t(i);
     } else if (kind == "method-parameter") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < method_param_count);
+      require(i >= 0 && size_t(i) < cur_mp);
       node->method_param = size_t(i);
     } else if (kind == "concept-id") {
       auto &cname = part.at("name").str();
@@ -637,6 +640,35 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->op = "[]";
       node->left = self(self, part.at("object"), depth + 1);
       node->right = self(self, part.at("index"), depth + 1);
+    } else if (kind == "let" || kind == "let-constexpr") {
+      require(in_if);
+      auto &vname = part.at("name").str();
+      require(!vname.empty() && !vname.contains("::") && !keyword(vname));
+      if (!part.get("index").null()) {
+        auto i = part.at("index").integer();
+        require(i >= 0 && size_t(i) < cur_visible.size() &&
+                cur_visible[i].is_type() && !cur_visible[i].is_pack);
+        node->cast_param = size_t(i);
+      } else if (!part.get("type").null()) {
+        auto sk = DependentValue::scalar_kind(part.at("type").str());
+        require(sk.has_value() && *sk != K::Null);
+        node->cast_kind = *sk;
+      }
+      node->op = kind == "let-constexpr" ? "let_constexpr" : "let";
+      node->field_name = vname;
+      node->left = self(self, part.at("init"), depth + 1, false);
+      if (ordinary_params) {
+        ModuleDeclarations::TemplateParameter dummy;
+        dummy.name = vname;
+        dummy.value_type = "int";
+        cur_visible.push_back(std::move(dummy));
+        node->right = self(self, part.at("body"), depth + 1, true);
+        cur_visible.pop_back();
+      } else {
+        ++cur_mp;
+        node->right = self(self, part.at("body"), depth + 1, true);
+        --cur_mp;
+      }
     } else if (kind == "if" || kind == "if-constexpr") {
       require(in_if);
       node->op = kind == "if-constexpr" ? "if_constexpr" : "if";
@@ -1811,7 +1843,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                      (m.is_static || record.is_union)
                                          ? std::span<const string>{}
                                          : earlier_fields,
-                                     !record.is_union, 0, true);
+                                     !record.is_union, 0, true, true);
         }
         if (!m.is_ctor && !m.is_dtor && !m.is_defaulted && !m.is_deleted)
           require(!(m.is_constexpr || m.is_consteval || m.is_inline) ||
@@ -2568,8 +2600,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     if (!row.get("return_expr").null()) {
       require(f.defined && !f.is_deleted && !f.is_defaulted && !f.variadic &&
               !f.c_link && (is_constexpr || is_consteval || is_inline));
-      f.return_expr =
-          read_value(row.at("return_expr"), visible_params, {}, false, 0, true);
+      f.return_expr = read_value(row.at("return_expr"), visible_params, {},
+                                 false, 0, true, true);
     }
     require(!(is_constexpr || is_consteval || is_inline) || f.is_defaulted ||
             bool(f.return_expr));
