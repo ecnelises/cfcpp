@@ -42,6 +42,25 @@ Kernel32 and synchronization. Cross-linking the MSVC profile on a
 non-Windows host without a sysroot also uses these definitions.
 Freestanding executables use the built-in startup without the SDK CRT.
 
+## Stack unwinding
+
+Both x64 profiles emit [Windows function tables](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+in `.pdata` with unwind codes in `.xdata`. The [COFF writer](../src/backend/coff.cpp)
+uses image-relative relocations and associates both tables with the code
+when an inline definition goes into a COMDAT. Assembly listings carry the
+corresponding `.seh_*` directives.
+
+The [encoder](../src/backend/x64.cpp) probes large allocations one page
+at a time before changing RSP. A single allocation instruction and a
+fixed stack pointer let Windows recover the caller even partway through
+the [prologue or epilogue](https://learn.microsoft.com/en-us/cpp/build/prolog-and-epilog).
+The [stack walk test](../tests/abi/unwind.cpp) uses
+[`RtlVirtualUnwind`](https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtlvirtualunwind)
+to check live frames, including a shared inline definition and a frame
+larger than 512 KiB, at both optimization levels and in both link orders.
+These records describe register and stack restoration. C++ exceptions
+still use the cfcpp runtime and cannot cross the MSVC boundary.
+
 ## Interoperability checks
 
 The [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)

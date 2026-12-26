@@ -97,6 +97,12 @@ struct Segment : Bytes {
     refs.push_back({pos(), kind, std::move(symbol), addend});
   }
 };
+// Windows x64 uses a saved RBP followed by one fixed allocation.
+// Keep code offsets here until the writer splits weak text sections.
+struct X64Unwind {
+  uint32_t prolog;
+  uint32_t allocation;
+};
 struct Image {
   Target target;
   std::array<Segment, Undefined> seg;
@@ -107,6 +113,7 @@ struct Image {
     return 3;
   }
   vector<Symbol> symbols;
+  std::map<uint32_t, X64Unwind> unwind;
   bool listing = false;
   void finish();
   string object() const;

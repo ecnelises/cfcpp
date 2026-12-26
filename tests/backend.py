@@ -104,6 +104,74 @@ def make_suite(tool, loop):
                         else:
                             self.assertEqual(struct.unpack_from("<II", binary), (0xfeedfacf, machine))
 
+        def test_windows_x64_unwind(self):
+            # Cover a saved RBP alone, both sides of the 128 and 512K
+            # encoding thresholds and a probed frame in a separate COMDAT.
+            functions = []
+            for size in (0, 120, 136, 4088, 524264, 524280):
+                code = []
+                if size:
+                    code.append(dict(op="alloc", type="ptr", id=1, imm=size, extra=16))
+                code.append(dict(op="ret"))
+                functions.append({"name": f"frame{size}", "params": [], "return": "void",
+                                  "weak": size == 4088, "code": code})
+            with tempfile.TemporaryDirectory() as tmp:
+                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                    source = json.dumps(dict(format="cfcpp.ir/1", target=target, functions=functions))
+                    obj = Path(tmp) / "frames.obj"
+                    tool("codegen", "-o", obj, input=source)
+                    self.check_unwind(obj.read_bytes())
+                    listing = tool("codegen", "-S", "-o", "-", input=source)
+                    for directive in (".seh_proc ", ".seh_pushreg ", ".seh_endprologue", ".seh_endproc"):
+                        self.assertEqual(listing.count(directive), len(functions))
+                    self.assertIn(".seh_stackalloc 524288", listing)
+
+        def check_unwind(self, data):
+            count, symbols = struct.unpack_from("<H4xI", data, 2)
+            sections = {}
+            for i in range(count):
+                name, size, raw, refs, num, flags = struct.unpack_from("<8s8xIII4xH2xI", data, 20 + 40*i)
+                sections[i+1] = name.rstrip(b"\0"), data[raw:raw+size], refs, num, flags
+            allocations = []
+            for name, table, refs, num, flags in sections.values():
+                if name != b".pdata":
+                    continue
+                self.assertEqual(len(table), 4 * num)
+                self.assertFalse(flags & 0x80000000)
+                for i in range(0, num, 3):
+                    parts = []
+                    for j in range(i, i+3):
+                        offset, index, kind = struct.unpack_from("<IIH", data, refs + 10*j)
+                        self.assertEqual((offset, kind), (4*j, 3))  # ADDR32NB
+                        section, = struct.unpack_from("<H", data, symbols + 18*index + 12)
+                        parts.append(sections[section])
+                    self.assertEqual([part[0] for part in parts], [b".text", b".text", b".xdata"])
+                    self.assertTrue(all((part[4] ^ flags) & 0x1000 == 0 for part in parts))
+                    begin, end, at = struct.unpack_from("<III", table, 4*i)
+                    code = parts[0][1][begin:end]
+                    self.assertEqual(code[0], 0x55)
+                    self.assertEqual(code[-2:], b"\x5d\xc3")
+                    self.assertEqual(at % 4, 0)
+                    info = parts[2][1][at:]
+                    version, prolog, slots, frame = info[:4]
+                    self.assertEqual((version, frame), (1, 0))
+                    self.assertEqual(info[2+slots*2:4+slots*2], b"\x01\x50")
+                    allocation = 0
+                    if slots > 1:
+                        self.assertEqual(info[4], prolog)
+                        if slots == 2:
+                            self.assertEqual(info[5] & 15, 2)
+                            allocation = ((info[5] >> 4) + 1) * 8
+                        elif slots == 3:
+                            self.assertEqual(info[5], 1)
+                            allocation = int.from_bytes(info[6:8], "little") * 8
+                        else:
+                            self.assertEqual((slots, info[5]), (4, 17))
+                            allocation = int.from_bytes(info[6:10], "little")
+                        self.assertEqual(int.from_bytes(code[prolog-4:prolog], "little"), allocation)
+                    allocations.append(allocation)
+            self.assertEqual(sorted(allocations), [0, 128, 144, 4096, 524272, 524288])
+
         @unittest.skipUnless(importlib.util.find_spec("unicorn"), "needs unicorn")
         def test_thread_callbacks(self):
             from emulate import activate_thread, invoke, load_program

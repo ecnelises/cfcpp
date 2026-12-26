@@ -39,17 +39,86 @@ struct Part {
   Segment segment;
   bool comdat = false;
   uint32_t align = 16;
+  string_view name = names[section];
+  int associated = 0;
+  // Every DWORD of a RUNTIME_FUNCTION is an RVA relative to one
+  // section contribution. Use section symbols, never weak aliases.
+  vector<int> rvas;
+  void rva(int index, uint32_t addend) {
+    rvas.push_back(index);
+    segment.u32(addend);
+  }
+  uint32_t relocations() const {
+    return uint32_t(segment.refs.size() + rvas.size());
+  }
+  uint16_t relocation_count() const {
+    return uint16_t(std::min(relocations(), 0xffffu));
+  }
 };
 struct Location {
   int section = 0;
   uint32_t offset = 0;
 };
+// UNWIND_INFO version 1, no language handler. RBP addresses incoming
+// arguments but the stack pointer is fixed throughout the body.
+void unwind_info(Segment &out, X64Unwind frame) {
+  auto size = frame.allocation;
+  if (frame.prolog > 255 || size % 8)
+    fail("invalid Windows x64 frame");
+  out.u8(1);
+  out.u8(frame.prolog);
+  out.u8(!size ? 1 : size <= 128 ? 2 : size / 8 <= 65535 ? 3 : 4);
+  out.u8(0);
+  // Unwind operations appear in reverse prologue order. Code offsets
+  // point immediately past the instruction being reversed.
+  if (size) {
+    out.u8(frame.prolog);
+    if (size <= 128)
+      out.u8(((size / 8 - 1) << 4) | 2); // UWOP_ALLOC_SMALL
+    else if (size / 8 <= 65535) {
+      out.u8(1); // UWOP_ALLOC_LARGE, scaled
+      out.u16(size / 8);
+    } else {
+      out.u8(0x11); // UWOP_ALLOC_LARGE, unscaled
+      out.u32(size);
+    }
+  }
+  out.u8(1);
+  out.u8(0x50); // UWOP_PUSH_NONVOL RBP
+  out.align(4);
+}
 // IMAGE_COMDAT_SELECT_ANY applies to an entire section. Give each weak
 // definition its own contribution and rebase both the symbols and fixups.
 // Keep all the startup hooks, including those without named definitions.
 struct Layout {
   vector<Part> parts;
   std::unordered_map<string, Location> locations;
+  void unwind(const Image &im) {
+    if (im.unwind.empty())
+      return;
+    std::map<int, vector<const Symbol *>> groups;
+    for (auto &s : im.symbols)
+      if (s.section == Text && im.unwind.contains(s.offset))
+        groups[locations.at(s.name).section].push_back(&s);
+    for (auto &[text, functions] : groups) {
+      // Discard both tables with a discarded copy of an inline function.
+      bool weak = parts[text - 1].comdat;
+      int parent = weak ? text : 0;
+      int records = int(parts.size()) + 1;
+      Part xdata{RoData, {}, weak, 4, ".xdata", parent};
+      Part pdata{RoData, {}, weak, 4, ".pdata", parent};
+      std::ranges::sort(functions, {}, &Symbol::offset);
+      for (auto s : functions) {
+        auto begin = locations.at(s->name).offset;
+        pdata.rva(text, begin);
+        pdata.rva(text, begin + s->size);
+        pdata.rva(records, xdata.segment.pos());
+        unwind_info(xdata.segment, im.unwind.at(s->offset));
+      }
+      parts.push_back(std::move(xdata));
+      parts.push_back(std::move(pdata));
+    }
+  }
   explicit Layout(const Image &im) {
     for (int k = 0; k < im.section_count(); ++k) {
       auto section = Section(k);
@@ -95,6 +164,7 @@ struct Layout {
       if (it != refs.end())
         fail("COFF relocation outside symbol");
     }
+    unwind(im);
     if (parts.size() > 32767)
       fail("COFF section count exceeds small object format");
   }
@@ -114,23 +184,26 @@ string coff(const Image &im) {
   out.pad(count * 40);
   strings.u32(0);
   std::unordered_map<string, uint32_t> index;
+  vector<uint32_t> section_symbols(count + 1);
   for (int i = 0; i < count; ++i) {
     auto &part = layout.parts[i];
-    if (!part.comdat)
+    if (!part.comdat &&
+        (im.unwind.empty() || (part.section != Text && part.name != ".xdata")))
       continue;
     auto &s = part.segment;
-    symbols.fixed(names[part.section], 8);
+    section_symbols[i + 1] = symbols.pos() / 18;
+    symbols.fixed(part.name, 8);
     symbols.u32(0);
     symbols.u16(i + 1);
     symbols.u16(0);
     symbols.u8(3); // IMAGE_SYM_CLASS_STATIC
     symbols.u8(1);
     symbols.u32(s.pos());
-    symbols.u16(std::min<size_t>(s.refs.size(), 65535));
+    symbols.u16(part.relocation_count());
     symbols.u16(0);
     symbols.u32(0);
-    symbols.u16(i + 1);
-    symbols.u8(2); // IMAGE_COMDAT_SELECT_ANY
+    symbols.u16(part.associated ? part.associated : i + 1);
+    symbols.u8(part.associated ? 5 : part.comdat ? 2 : 0); // ASSOCIATIVE / ANY
     symbols.pad(3);
   }
   auto name = [&](const string &n) {
@@ -171,10 +244,16 @@ string coff(const Image &im) {
     uint32_t start = out.pos();
     out.data += s.data;
     uint32_t reloc = out.pos();
-    bool overflow = s.refs.size() >= 0xffff;
+    auto relocations = part.relocations();
+    bool overflow = relocations >= 0xffff;
     if (overflow) {
-      out.u32(s.refs.size() + 1);
+      out.u32(relocations + 1);
       out.pad(6);
+    }
+    for (uint32_t j = 0; j < part.rvas.size(); ++j) {
+      out.u32(j * 4);
+      out.u32(section_symbols.at(part.rvas[j]));
+      out.u16(3); // IMAGE_REL_AMD64_ADDR32NB
     }
     for (auto &r : s.refs) {
       out.u32(r.offset);
@@ -187,13 +266,13 @@ string coff(const Image &im) {
       }
     }
     Bytes hdr;
-    hdr.fixed(names[part.section], 8);
+    hdr.fixed(part.name, 8);
     hdr.pad(8);
     hdr.u32(s.pos());
     hdr.u32(s.pos() ? start : 0);
-    hdr.u32(s.refs.empty() ? 0 : reloc);
+    hdr.u32(relocations ? reloc : 0);
     hdr.u32(0);
-    hdr.u16(overflow ? 0xffff : s.refs.size());
+    hdr.u16(part.relocation_count());
     hdr.u16(0);
     uint32_t align_bits = (std::countr_zero(part.align) + 1u) << 20;
     uint32_t flags = part.section == Text     ? (0x60000020 | align_bits)

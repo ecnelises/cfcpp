@@ -8,6 +8,23 @@ import tempfile
 from windows import run
 
 
+def check_unwind(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "unwind.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp unwind ") as tmp, chdir(tmp):
+        exe = Path("unwind.exe").resolve()
+        run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
+            "/O2", "/c", source, "/Fowalk.obj")
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for opt in ("-O0", "-O2"):
+                args = [compiler, "--target=" + target, opt, "-ffreestanding", "-c", source]
+                run(*args, "-o", "first.obj")
+                run(*args, "-DSECOND_UNIT", "-o", "second.obj")
+                for order in (("first.obj", "second.obj"), ("second.obj", "first.obj")):
+                    run(reference, "/nologo", "walk.obj", *order, "/Fe" + str(exe),
+                        "/link", "kernel32.lib", "/INCREMENTAL:NO", "/STACK:2097152")
+                    run(exe, expected=42)
+
+
 def check(compiler, reference, librarian):
     source = Path(__file__).resolve().parent / "abi" / "msvc.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp abi ") as tmp, chdir(tmp):
@@ -35,3 +52,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
+    check_unwind(args.compiler.resolve(), args.reference)
+    print("8 Windows x64 stack walks passed")

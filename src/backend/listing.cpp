@@ -76,6 +76,16 @@ string Image::assembly() const {
                                        : ", %object\n");
           prefix += ".size " + n + ", " + to_string(def.size) + "\n";
         }
+        if (i == Text && unwind.contains(def.offset)) {
+          auto info = unwind.at(def.offset);
+          prefix += ".seh_proc " + n + "\n";
+          labels[def.offset + 1] += "  .seh_pushreg %rbp\n";
+          auto &end = labels[def.offset + info.prolog];
+          if (info.allocation)
+            end += "  .seh_stackalloc " + to_string(info.allocation) + "\n";
+          end += "  .seh_endprologue\n";
+          labels[def.offset + def.size].insert(0, ".seh_endproc\n");
+        }
         labels[def.offset] += prefix + n + ":\n";
       }
     for (auto &ref : s.refs)
@@ -185,6 +195,8 @@ string Image::assembly() const {
         text += '\n';
       }
     }
+    if (i == Text && !unwind.empty() && labels.contains(s.pos()))
+      text += labels.at(s.pos());
   }
   if (target.os == Target::Linux)
     text += ".section .note.GNU-stack,\"\",%progbits\n";

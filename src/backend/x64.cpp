@@ -522,24 +522,39 @@ struct X64 : Encoder {
     out.patch(patch, out.pos() - patch - 4);
     save(x.dst);
   }
+  void probe_stack() {
+    // Probe down to the last byte of the allocation without changing
+    // RSP. The unwinder must see only the saved RBP at every probe.
+    bytes({0x49, 0x89, 0xe2}); // mov r10,rsp
+    bytes({0x4c, 0x8d});
+    memory(11, sp, -frame.bytes); // lea r11,[rsp-size]
+    auto loop = out.pos();
+    bytes({0x49, 0x81, 0xea, 0, 0x10, 0, 0}); // sub r10,4096
+    bytes({0x4d, 0x39, 0xda});                // cmp r10,r11
+    int last = skip(0x76);                    // jbe
+    bytes({0x41, 0x85, 0x02, 0xeb});          // test [r10],eax; jmp
+    out.u8(loop - out.pos() - 1);
+    here(last);
+    bytes({0x41, 0x85, 0x03}); // test [r11],eax
+  }
+  void adjust_stack(bool release) {
+    if (!frame.bytes)
+      return;
+    bool small = target.os == Target::Windows && frame.bytes < 128;
+    bytes({0x48, small ? 0x83u : 0x81u, release ? 0xc4u : 0xecu});
+    if (small)
+      out.u8(frame.bytes);
+    else
+      out.u32(frame.bytes);
+  }
   void run() {
+    auto start = out.pos();
     bytes({0x55, 0x48, 0x89, 0xe5}); // push rbp; mov rbp,rsp
-    if (frame.bytes) {
-      if (target.os == Target::Windows && frame.bytes >= 4096) {
-        literal(frame.bytes, 11);
-        auto loop = out.pos();
-        bytes({0x49, 0x81, 0xfb, 0, 0x10, 0, 0});
-        int small = skip(0x72);
-        bytes({0x48, 0x81, 0xec, 0, 0x10, 0, 0, 0x85, 0x04, 0x24, 0x49, 0x81,
-               0xeb, 0, 0x10, 0, 0, 0xeb});
-        out.u8(loop - out.pos() - 1);
-        here(small);
-        bytes({0x4c, 0x29, 0xdc});
-      } else {
-        bytes({0x48, 0x81, 0xec});
-        out.u32(frame.bytes);
-      }
-    }
+    if (target.os == Target::Windows && frame.bytes >= 4096)
+      probe_stack();
+    adjust_stack(false);
+    if (target.os == Target::Windows)
+      image.unwind[start] = {out.pos() - start, uint32_t(frame.bytes)};
     arguments();
     for (auto &x : frame.fn.code) {
       note(x);
@@ -669,7 +684,12 @@ struct X64 : Encoder {
           else
             get(x.args[0]);
         }
-        bytes({0xc9, 0xc3});
+        if (target.os == Target::Windows) {
+          // RtlVirtualUnwind recognizes add/pop/ret, but not leave.
+          adjust_stack(true);
+          bytes({0x5d, 0xc3});
+        } else
+          bytes({0xc9, 0xc3});
         break;
       case Cast:
         cast(x);
