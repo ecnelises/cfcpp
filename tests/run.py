@@ -985,6 +985,52 @@ int main() {
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
+    def test_windows_dll(self):
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for bad in (
+                "__declspec(dllimport) int x = 0;",
+                "__declspec(dllimport) int f() { return 7; }",
+                "__declspec(dllimport) int x; int x;",
+                "__declspec(dllimport) int f(); int f() { return 7; }",
+                "int x; __declspec(dllimport) int x;",
+                "__declspec(dllimport) __declspec(dllexport) int f();",
+                "__declspec(dllexport) int f(); __declspec(dllimport) int f();",
+                "static __declspec(dllexport) int f();",
+                "__declspec(dllexport) static int x;",
+                "__declspec(dllexport) thread_local int x;",
+                "void f() { __declspec(dllimport) int i; }",
+                "struct S { __declspec(dllexport) int i; };",
+            ):
+                with self.subTest(target=target, source=bad):
+                    error = tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
+                    self.assertIn("E.windows.dll", error)
+        for args in (("-shared", "-c"), ("--implib=x.lib",), ("-shared", "--implib="),
+                     ("-shared", "--target=vm"), ("-shared", "--target=x86_64-linux"),
+                     ("-shared", "--target=x86_64-windows", "-o", "x.dll", "--implib=./x.dll"),
+                     ("-shared", "--target=x86_64-windows-msvc", "-nostdlib")):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as tmp:
+                error = tool("", *args, "-", input="int f(); int x = f();", ok=False, cwd=tmp)
+                self.assertIn("E.driver.shared", error)
+                self.assertFalse(list(Path(tmp).iterdir()))
+
+    def test_windows_dll_outputs(self):
+        source = 'extern "C" __declspec(dllexport) int answer() { return 42; }'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.cpp").write_text(source)
+            outputs = [("-o", "./a.cpp"), ("--implib=./a.cpp",),
+                       ("-o", "a.exp"), ("--implib=other.exp",),
+                       ("-o", "a.lib"), ("--implib=-",)]
+            if os.name == "nt":
+                outputs.append(("-o", "a.DLL", "--implib=a.dll"))
+            for args in outputs:
+                with self.subTest(args=args):
+                    error = tool("", "--target=x86_64-windows-msvc", "-shared",
+                                 "-nostdlib", "a.cpp", *args, cwd=tmp, ok=False)
+                    self.assertIn("E.driver.shared", error)
+                    self.assertEqual((root / "a.cpp").read_text(), source)
+                    self.assertEqual(list(root.iterdir()), [root / "a.cpp"])
+
     def test_microsoft_template_order(self):
         # Both patterns substitute to int *(int *) with T = int *. They
         # have one decorated name but remain distinct overload candidates.

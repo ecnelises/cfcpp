@@ -125,6 +125,8 @@ string triple(Target t) {
 string native_output(const Options &opt, Target t) {
   if (!opt.output.empty())
     return opt.output;
+  if (opt.shared)
+    return "a.dll";
   if (t.arch == Target::VM)
     return "a.cfvm";
   if (t.arch == Target::Wasm64)
@@ -138,10 +140,38 @@ string native_output(const Options &opt, Target t) {
                  : t.os == Target::Windows      ? ".obj"
                                                 : ".o");
 }
+Result<string> import_library(const Options &opt, Target target) {
+  fs::path output(native_output(opt, target));
+  fs::path archive(opt.implib);
+  if (archive.empty()) {
+    auto stem = output.stem().string();
+    if (target.abi != Target::MSVC && !stem.starts_with("lib"))
+      stem = "lib" + stem;
+    archive = output.parent_path() /
+              (stem + (target.abi == Target::MSVC ? ".lib" : ".a"));
+  }
+  // LINK also writes an export file alongside the import library.
+  vector<string> outputs{output.string(), archive.string(),
+                         fs::path(archive).replace_extension(".exp").string()};
+  for (size_t i = 0; i < outputs.size(); ++i) {
+    auto aliases = [&](const string &other) {
+      return same_path(opt.project, outputs[i], other);
+    };
+    if (outputs[i] == "-" || std::ranges::any_of(opt.inputs, aliases) ||
+        std::any_of(outputs.begin(), outputs.begin() + i, aliases) ||
+        aliases(opt.module_output) || aliases(opt.odr_output))
+      return failure("use distinct DLL, import library, export and input paths",
+                     "E.driver.shared");
+  }
+  return archive.string();
+}
+
 Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                         const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
   auto path = native_output(opt, t);
+  if (opt.shared && !t.windows_x64())
+    return failure("-shared requires a Windows x64 target", "E.driver.shared");
   if (t.arch == Target::Wasm64) {
     if (modules.size() != 1 || !objects.empty() || !opt.link.empty() ||
         !opt.linker.empty() || opt.action == Action::Assembly ||
@@ -168,7 +198,8 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     bool direct = t.os == Target::Darwin
                       ? !hosted || (opt.sysroot.empty() && t != Target::host())
                       : t.os == Target::Windows && opt.nostdlib;
-    if (opt.action == Action::Link && opt.entry.empty() && direct)
+    if (opt.action == Action::Link && opt.entry.empty() && direct &&
+        !opt.shared)
       ir::wrap_main(module);
     if (t.os == Target::Darwin && hosted)
       darwin_termination(module);
@@ -323,19 +354,30 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     // Folding byte-identical COMDATs also merges the observable addresses
     // of distinct template specializations. Keep their C++ identities.
     auto pe_linker = linker(windows_linker());
-    bool msvc = t.abi == Target::MSVC && hosted &&
-                (!opt.sysroot.empty() || Target::host().os == Target::Windows);
+    bool sdk = hosted &&
+               (opt.sysroot.empty() ? Target::host().os == Target::Windows &&
+                                          (t.abi == Target::MSVC || opt.shared)
+                                    : t.abi == Target::MSVC);
     args = {pe_linker,
             "/nologo",
             "/opt:noicf",
-            "/subsystem:console",
+            opt.shared ? "/dll" : "/subsystem:console",
             fs::path(pe_linker).stem() == "link" ? "/Brepro" : "/timestamp:0",
             t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
             "/out:" + path};
-    if (!msvc)
+    if (opt.shared) {
+      auto archive = import_library(opt, t);
+      if (!archive)
+        return std::unexpected(std::move(archive).error());
+      args.push_back("/implib:" + *archive);
+      if (hosted && !sdk && opt.sysroot.empty())
+        return failure("a hosted DLL requires a Windows SDK or target sysroot",
+                       "E.driver.shared");
+    }
+    if (!sdk)
       args.push_back("/nodefaultlib");
-    if (msvc) {
-      // Let the SDK select the console entry point and consume .drectve
+    if (sdk) {
+      // Let the SDK select the console or DLL entry and consume .drectve
       // from cl objects. Search an explicit target sysroot first.
       if (!opt.sysroot.empty()) {
         auto lib = opt.sysroot / "lib";
@@ -363,9 +405,17 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     } else if (hosted && !opt.sysroot.empty()) {
       auto lib = opt.sysroot / "lib";
       args.push_back("/libpath:" + lib.string());
-      args.push_back("/entry:" + entry("mainCRTStartup"));
-      args.push_back((lib / "crt2.o").string());
+      args.push_back("/entry:" + entry(opt.shared ? "DllMainCRTStartup"
+                                                  : "mainCRTStartup"));
+      args.push_back((lib / (opt.shared ? "dllcrt2.o" : "crt2.o")).string());
       tail = {"libmingw32.a", "libmingwex.a", "libucrt.a", "libkernel32.a"};
+    } else if (opt.shared) {
+      if (opt.entry.empty())
+        for (auto &m : modules)
+          if (std::ranges::any_of(m.functions, &ir::Function::startup))
+            return failure("a freestanding DLL with initializers needs --entry",
+                           "E.driver.shared");
+      args.push_back(opt.entry.empty() ? "/noentry" : "/entry:" + opt.entry);
     } else if (!opt.nostdlib) {
       args.push_back("/entry:" + entry("__cf_start"));
       if (opt.entry.empty()) {
@@ -382,7 +432,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       }
     } else
       args.push_back("/entry:" + entry("main"));
-    if (hosted && !msvc) {
+    if (hosted && !sdk) {
       for (string library : {"ucrtbase", "kernel32", "synchronization"}) {
         if (!opt.sysroot.empty() && library != "synchronization")
           continue;

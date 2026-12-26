@@ -104,6 +104,84 @@ def make_suite(tool, loop):
                         else:
                             self.assertEqual(struct.unpack_from("<II", binary), (0xfeedfacf, machine))
 
+        def test_windows_x64_dll(self):
+            source = """
+extern "C" {
+__declspec(dllimport) int input[2];
+__declspec(dllimport) int fetch(int);
+__declspec(dllexport) int result = 8;
+__declspec(dllexport) int read();
+__declspec(dllexport) int only_declared();
+int read() { return fetch(input[1]) + result; }
+__declspec(dllexport) inline int extra() { return 42; }
+}
+"""
+            with tempfile.TemporaryDirectory() as tmp:
+                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                    module = tool("fe", "--target=" + target, "-", input=source)
+                    optimized = tool("opt", "-O2", "-", input=module)
+                    ir = json.loads(optimized)
+                    self.assertEqual(ir["dll_imports"], ["fetch", "input"])
+                    self.assertEqual(ir["dll_exports"], ["extra", "read", "result"])
+                    obj = Path(tmp) / "dll.obj"
+                    tool("codegen", "-o", obj, input=optimized)
+                    binary = obj.read_bytes()
+                    count, = struct.unpack_from("<H", binary, 2)
+                    sections = {}
+                    for i in range(count):
+                        name, size, raw, num, flags = struct.unpack_from(
+                            "<8s8xII8xH2xI", binary, 20 + 40*i)
+                        sections[name.rstrip(b"\0")] = binary[raw:raw+size], num, flags
+                    directives, num, flags = sections[b".drectve"]
+                    self.assertEqual((num, flags), (0, 0x100a00))
+                    self.assertCountEqual(directives.split(), [
+                        b"/EXPORT:result,DATA", b"/EXPORT:read", b"/EXPORT:extra"])
+                    self.assertIn(b"__imp_fetch\0", binary)
+                    self.assertIn(b"__imp_input\0", binary)
+                    self.assertIn(b"\xff\x15", binary)
+                    self.assertIn(b"\x48\x8b\x05", binary)
+                    listing = tool("codegen", "-S", "-o", "-", input=optimized)
+                    for name in (".drectve", "__imp_fetch", "__imp_input", "/EXPORT:result,DATA"):
+                        self.assertIn(name, listing)
+
+        def test_merge_dll_ir(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                files = []
+                for i, source in enumerate((
+                    '__declspec(dllimport) int x; __declspec(dllexport) int get() { return x; }',
+                    '__declspec(dllimport) int x; __declspec(dllexport) void put(int i) { x = i; }',
+                    'int x = 0;',
+                )):
+                    unit = tool("fe", "--target=x86_64-windows-msvc", "-",
+                                input='extern "C" { ' + source + ' }')
+                    path = Path(tmp) / f"unit{i}.cfir"
+                    path.write_text(unit)
+                    files.append(path)
+                ir = json.loads(tool("", "--emit-ir", *files[:2]))
+                self.assertEqual(ir["dll_imports"], ["x"])
+                self.assertEqual(ir["dll_exports"], ["get", "put"])
+                for order in (files, files[::-1]):
+                    self.assertIn("definition of DLL import", tool("", "--emit-ir", *order, ok=False))
+
+        def test_invalid_dll_ir(self):
+            m = dict(format="cfcpp.ir/1", target="x86_64-windows", functions=[])
+            def obj(name, **kw):
+                return dict(name=name, bytes="0000000000000000", align=8, **kw)
+            for change in (
+                dict(target="x86_64-linux", dll_imports=["f"]),
+                dict(dll_imports=["x", "x"]),
+                dict(dll_imports=["x"], data=[obj("x")]),
+                dict(dll_exports=["x"], data=[obj("x", local=True)]),
+                dict(dll_exports=["x"], data=[obj("x", thread_local=True)]),
+                dict(dll_exports=["x"]),
+                dict(dll_exports=["x,DATA"], data=[obj("x,DATA")]),
+                dict(dll_exports=["x /EXPORT:y"], data=[obj("x /EXPORT:y")]),
+                dict(dll_imports=["x"], data=[obj("p", fixups=[dict(offset=0, symbol="x")])]),
+            ):
+                with self.subTest(change=change):
+                    error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
+                    self.assertIn("E.ir.verify", error)
+
         def test_windows_x64_unwind(self):
             # Cover a saved RBP alone, both sides of the 128 and 512K
             # encoding thresholds and a probed frame in a separate COMDAT.

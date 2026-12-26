@@ -60,6 +60,51 @@ int main(int argc, char **argv) {
                 b"two units", b"thread 2", b"thread 1", b"after", b"local", b"before", b"global"]
 
 
+def check_dll_lifetime(driver, exe, target):
+    # Load the same image twice to catch missing termination and stale
+    # initialization state. Keep DllMain free of calls under the loader lock.
+    library = b"""
+int *log;
+int state;
+struct Global {
+  Global() { state = 4; }
+  ~Global() { if (log) *log += 2; }
+} global;
+extern "C" int __stdcall DllMain(void *, unsigned long why, void *) {
+  if (why == 1) state *= 10;
+  if (why == 0 && log) *log = state;
+  return 1;
+}
+extern "C" __declspec(dllexport) int observe(int *p) {
+  log = p;
+  return state;
+}
+"""
+    client = br"""
+using Observer = int (*)(int *);
+extern "C" {
+__declspec(dllimport) void *__stdcall LoadLibraryW(const wchar_t *);
+__declspec(dllimport) Observer __stdcall GetProcAddress(void *, const char *);
+__declspec(dllimport) int __stdcall FreeLibrary(void *);
+}
+int main() {
+  for (int i = 0; i < 2; ++i) {
+    int value = 0;
+    void *lib = LoadLibraryW(L".\\life cycle.dll");
+    if (!lib) return 1;
+    auto observe = GetProcAddress(lib, "observe");
+    if (!observe || observe(&value) != 40 || value) return 2;
+    if (!FreeLibrary(lib) || value != 42) return 3;
+  }
+  return 42;
+}
+"""
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, "-shared", "-o", "life cycle.dll", "-", data=library)
+        run(driver, target, opt, "-o", exe, "-", data=client)
+        run(exe, expected=42)
+
+
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
@@ -109,6 +154,8 @@ int main(int argc, char **argv) {
         check_startup(driver, exe)
         if host == "x86_64-windows":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                check_dll_lifetime(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
             data=b"int seed(){return 42;} int n=seed(); int value(){return n;}")
         run(driver, "-ffreestanding", "-c", "-", "-o", "main.obj",

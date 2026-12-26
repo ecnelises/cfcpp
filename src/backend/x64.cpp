@@ -283,8 +283,13 @@ struct X64 : Encoder {
     if (!win && x.extra)
       literal(sig.fp);
     if (x.op == Call) {
-      out.u8(0xe8);
-      out.ref(CallTarget, x.symbol);
+      if (image.dll_imports.contains(x.symbol)) {
+        bytes({0xff, 0x15}); // call [rip + IAT slot]
+        out.ref(Pc32, "__imp_" + x.symbol);
+      } else {
+        out.u8(0xe8);
+        out.ref(CallTarget, x.symbol);
+      }
       out.u32(0);
     } else {
       get(x.args[0], 11);
@@ -582,7 +587,10 @@ struct X64 : Encoder {
       }
       case ThreadAddr:
       case Addr:
-        if (x.op == Addr) {
+        if (x.op == Addr && image.dll_imports.contains(x.symbol)) {
+          bytes({0x48, 0x8b, 0x05}); // mov rax,[rip + IAT slot]
+          out.ref(Pc32, "__imp_" + x.symbol);
+        } else if (x.op == Addr) {
           bytes({0x48, 0x8d, 0x05});
           out.ref(Pc32, x.symbol);
         } else if (target.os == Target::Windows) {

@@ -93,6 +93,7 @@ struct ModuleDeclarations {
     string value;
     vector<Address> addresses;
     bool c_link = false;
+    bool dll_import = false;
     static string representation(const Variable &v);
     static uint64_t scalar_bits(string_view value);
     static bool valid_value(Ty type, string_view bytes, size_t depth = 0);
@@ -132,6 +133,7 @@ struct ModuleDeclarations {
     ValuePattern return_expr;
     vector<string> hidden_in;
     string ordering;
+    bool dll_import = false;
   };
   struct Field {
     string name;
@@ -189,6 +191,7 @@ struct ModuleDeclarations {
     ValuePattern return_expr;
     Access access = Access::Public;
     string ordering;
+    bool dll_import = false;
   };
   struct Aggregate {
     struct NestedAlias {
@@ -209,6 +212,7 @@ struct ModuleDeclarations {
       bool thread_storage = false;
       string value;
       vector<Object::Address> addresses;
+      bool dll_import = false;
     };
     struct FriendFunction {
       string name;

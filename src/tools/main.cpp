@@ -48,6 +48,7 @@ string usage() {
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
+  -shared [--implib=path]  build a Windows x64 DLL and import library
   --list-proposals  --proposal=PnnnnRn  --resolution=CWGnnnn-YYYYMMDD
                     (selections require -std=future)
   --list-targets  --version  --json  --pretty  --help
@@ -99,7 +100,7 @@ Result<void> Options::parse(int argc, char **argv) {
         a == "-l" || a == "--entry" || a == "--proposal" ||
         a == "--resolution" || a == "--target" || a == "--module-file" ||
         a == "--module-path" || a == "--module-output" || a == "--odr-output" ||
-        a == "-target") {
+        a == "--implib" || a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
@@ -234,7 +235,13 @@ Result<void> Options::parse(int argc, char **argv) {
       freestanding = true;
     else if (a == "-nostdlib")
       nostdlib = true;
-    else if (a == "-nostdinc" || a == "-nostdinc++")
+    else if (a == "-shared")
+      shared = true;
+    else if (a.starts_with("--implib=")) {
+      implib = value();
+      if (implib.empty())
+        return failure("expected an import library path", "E.driver.shared");
+    } else if (a == "-nostdinc" || a == "-nostdinc++")
       nostdinc = true;
     else if (a.starts_with("--sysroot="))
       sysroot = value();
@@ -306,6 +313,10 @@ Result<void> Options::parse(int argc, char **argv) {
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");
+  if (shared && action != Action::Link)
+    return failure("-shared requires linking", "E.driver.shared");
+  if (!shared && !implib.empty())
+    return failure("--implib requires -shared", "E.driver.shared");
   if (vm_input && vm_input_file)
     return failure("choose either --stdin or --input");
   if (vm_batch && action != Action::Help && action != Action::Version) {

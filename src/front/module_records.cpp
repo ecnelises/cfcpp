@@ -928,12 +928,12 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     if (!value.empty() && v->image && !v->image->fixups.empty())
       addresses =
           Object::capture_fixups(ctx, scope, v->type, *v->image, v->loc);
-    result.static_fields.push_back({unqualified(v->name), v->loc,
-                                    Type::capture(ctx, scope, v->type, v->loc),
-                                    v->access, v->declared_alignment.requested,
-                                    !v->external, v->constant,
-                                    v->inline_storage, v->thread_storage,
-                                    std::move(value), std::move(addresses)});
+    result.static_fields.push_back(
+        {unqualified(v->name), v->loc,
+         Type::capture(ctx, scope, v->type, v->loc), v->access,
+         v->declared_alignment.requested, !v->external, v->constant,
+         v->inline_storage, v->thread_storage, std::move(value),
+         std::move(addresses), ctx.dll_imports.contains(v->symbol)});
   }
   size_t synth_eq_count = 0;
   for (auto *m : r.methods)
@@ -1013,6 +1013,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     entry.no_throw = m->no_throw;
     entry.explicit_noexcept = m->explicit_noexcept;
     entry.no_return = m->no_return;
+    entry.dll_import = ctx.dll_imports.contains(m->symbol);
     entry.ref_qualifier = m->ref_qualifier;
     for (auto *param : m->params) {
       if (param->indeterminate)
@@ -1645,6 +1646,8 @@ void ModuleDeclarations::define_records(
             f.loc, Storage::Parameter);
       }
       f.symbol = ctx.mangle(f);
+      if (m.dll_import)
+        ctx.dll_linkage(f.symbol, DllStorage::Import, f.loc, f.defined, false);
       ctx.introduce_function(std::move(f));
     }
     try {

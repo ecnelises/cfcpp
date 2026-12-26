@@ -190,13 +190,24 @@ void Module::verify() const {
         tls.insert(x.symbol);
   std::unordered_set<string> defs;
   std::unordered_map<string, const Function *> decls;
-  auto define = [&](const string &s) {
+  if ((!dll_imports.empty() || !dll_exports.empty()) && !target.windows_x64())
+    reject("DLL linkage requires a Windows x64 target");
+  for (auto &name : dll_imports) {
+    symbol(name);
+    if (tls.contains(name))
+      reject("DLL import cannot use thread storage");
+  }
+  auto define = [&](const string &s, bool local) {
     symbol(s);
+    if (dll_imports.contains(s))
+      reject("definition of DLL import '" + s + "'");
+    if ((local || tls.contains(s)) && dll_exports.contains(s))
+      reject("DLL export requires external, non-thread-local storage");
     if (!defs.insert(s).second)
       reject("duplicate definition of '" + s + "'");
   };
   for (auto &d : data) {
-    define(d.name);
+    define(d.name, d.local);
     if (d.thread_storage != tls.contains(d.name))
       reject("inconsistent thread storage for '" + d.name + "'");
     if (d.thread_storage && d.bytes.empty())
@@ -231,6 +242,8 @@ void Module::verify() const {
           reject("relocation outside its union path");
       }
       symbol(r.symbol);
+      if (dll_imports.contains(r.symbol))
+        reject("static relocation to DLL import '" + r.symbol + "'");
       if (tls.contains(r.symbol))
         reject("relocation to thread storage '" + r.symbol + "'");
       if (r.lo < 0 || r.hi < -1 || (r.hi < 0 && r.lo != 0) ||
@@ -248,7 +261,7 @@ void Module::verify() const {
     }
   }
   for (auto &f : functions) {
-    define(f.name);
+    define(f.name, f.local);
     if (tls.contains(f.name))
       reject("function used as thread storage '" + f.name + "'");
     decls[f.name] = &f;
@@ -269,6 +282,15 @@ void Module::verify() const {
         reject("invalid indeterminate parameter in '" + f.name + "'");
       previous = i;
     }
+  }
+  for (auto &name : dll_exports) {
+    // An export is written to a linker command line in .drectve.
+    // Admit only one plain or decorated name, without option syntax.
+    if (!defs.contains(name) ||
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyz"
+                               "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                               "0123456789_.$?@") != string::npos)
+      reject("invalid DLL export name or missing definition");
   }
   for (auto &f : functions) {
     int n = int(f.code.size());

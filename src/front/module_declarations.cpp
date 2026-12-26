@@ -561,7 +561,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         simple_inline && (f.inline_decl || f.weak),
                         std::move(return_expr),
                         std::move(hidden_in),
-                        std::move(ord)};
+                        std::move(ord),
+                        ctx.dll_imports.contains(f.symbol)};
     for (auto param : f.params) {
       if (param->indeterminate)
         unsupported(param->loc, "attributed parameters");
@@ -1463,6 +1464,9 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       fail(loc, "conflicting module declarations", "E.module.image");
     auto entry = ctx.introduce_function(std::move(f));
     ctx.check_c_name(*entry, entry->defined, loc);
+    if (signature.dll_import)
+      ctx.dll_linkage(entry->symbol, DllStorage::Import, loc, entry->defined,
+                      false);
     if (comparison_owner && !entry->is_deleted)
       friend_comparisons.emplace_back(comparison_owner, entry);
     if (signature.exported)

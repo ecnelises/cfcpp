@@ -3,8 +3,31 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace cf {
+// Compare both existing files (including hard links) and paths for
+// outputs that do not yet exist.
+bool same_path(const Project &project, const string &a, const string &b) {
+  if (a.empty() || b.empty())
+    return false;
+  if (a == "-" || b == "-")
+    return a == b;
+  std::error_code ec;
+  if (fs::equivalent(a, b, ec))
+    return true;
+  auto x = project.identity(fs::absolute(a));
+  auto y = project.identity(fs::absolute(b));
+#ifdef _WIN32
+  return CompareStringOrdinal(fs::path(x).c_str(), -1, fs::path(y).c_str(), -1,
+                              TRUE) == CSTR_EQUAL;
+#else
+  return x == y;
+#endif
+}
+
 Result<string> read_file(const fs::path &path) {
   std::ifstream f;
   if (path != "-") {

@@ -252,6 +252,16 @@ Json Module::json() const {
                                   {"target", target.name()},
                                   {"data", std::move(objects)},
                                   {"functions", std::move(fns)}});
+  auto linkage = [&](const char *key, const auto &names) {
+    if (!names.empty()) {
+      Json::Array values;
+      for (auto &s : names)
+        values.emplace_back(s);
+      result[key] = std::move(values);
+    }
+  };
+  linkage("dll_imports", dll_imports);
+  linkage("dll_exports", dll_exports);
   if (!occupants.empty()) {
     Json::Array types;
     for (const auto &[key, ids] : occupants) {
@@ -315,6 +325,14 @@ Module Module::parse(const Json &j) {
   Module m;
   m.target = require_input(Target::parse(j.at("target").str()));
   m.dialect = require_input(Dialect::from_ir(j));
+  auto linkage = [&](const char *key, auto &names) {
+    if (!j.get(key).null())
+      for (auto &s : j.at(key).array())
+        if (!names.insert(s.str()).second)
+          fail({}, "duplicate DLL symbol", "E.ir.verify");
+  };
+  linkage("dll_imports", m.dll_imports);
+  linkage("dll_exports", m.dll_exports);
   if (!j.get("occupants").null())
     for (auto &v : j.at("occupants").array()) {
       auto [pos, inserted] = m.occupants.try_emplace(v.at("type").str());

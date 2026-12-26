@@ -3,9 +3,55 @@
 import argparse
 from contextlib import chdir
 from pathlib import Path
+import struct
 import tempfile
 
 from windows import run
+
+
+def check_dll(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "dll.cpp"
+    for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+            with tempfile.TemporaryDirectory(prefix="cfcpp dll ") as tmp, chdir(tmp):
+                exe = Path("client.exe").resolve()
+                cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                      "/MD", "/GS-", level, source]
+                cf = [compiler, "--target=" + target, "-std=c++20", opt]
+                msvc = target.endswith("-msvc")
+                if msvc:
+                    cl.append("/DCPP_API")
+                    cf.append("-DCPP_API")
+                # MSVC produces the import library, cfcpp consumes it.
+                run(*cl, "/DPROVIDER", "/LD", "/Fepeer.dll",
+                    "/link", "/INCREMENTAL:NO", "/IMPLIB:peer.lib")
+                run(*cf, source, "peer.lib", "-o", exe)
+                run(exe, expected=42)
+                # Reverse the roles. Also check a separate compile and
+                # link, and lookup of the default archive with -l.
+                if level == "/Od":
+                    run(*cf, "-DPROVIDER", source, "-shared", "-o", "mine.dll")
+                    archive = Path("mine.lib" if msvc else "libmine.a")
+                    peer = ["-L.", "-lmine"]
+                else:
+                    archive = Path("import libs") / "custom.lib"
+                    archive.parent.mkdir()
+                    run(*cf, "-DPROVIDER", "-c", source, "-o", "server.obj")
+                    run(*cf, "-shared", "server.obj", "--implib", archive, "-o", "mine.dll")
+                    peer = [archive]
+                run(*cl, "/Feclient.exe", "/link", "/INCREMENTAL:NO", archive)
+                run(exe, expected=42)
+                run(*cf, source, *peer, "-o", exe)
+                run(exe, expected=42)
+                # A pure freestanding DLL has no CRT startup or entry point.
+                run(*cf, "-shared", "-nostdlib", "-",
+                    data=b'extern "C" __declspec(dllexport) int answer() { return 42; }')
+                image = Path("a.dll").read_bytes()
+                pe, = struct.unpack_from("<I", image, 60)
+                if not struct.unpack_from("<H", image, pe+22)[0] & 0x2000:
+                    raise AssertionError("missing IMAGE_FILE_DLL")
+                if struct.unpack_from("<I", image, pe+40)[0]:
+                    raise AssertionError("expected zero AddressOfEntryPoint")
 
 
 def check_templates(compiler, reference):
@@ -77,3 +123,5 @@ if __name__ == "__main__":
     print("8 mixed x64 template executions passed")
     check_unwind(args.compiler.resolve(), args.reference)
     print("8 Windows x64 stack walks passed")
+    check_dll(args.compiler.resolve(), args.reference)
+    print("12 Windows x64 DLL executions passed")

@@ -20,4 +20,5 @@ public:
 };
 [[nodiscard]] Result<string> read_file(const fs::path &path);
 [[nodiscard]] Result<void> write_file(const fs::path &path, string_view data);
+bool same_path(const Project &project, const string &a, const string &b);
 } // namespace cf

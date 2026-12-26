@@ -640,6 +640,13 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
         fail(var.loc, "uninitialized subobject in constant initializer",
              "E.constexpr");
     }
+    // A COFF address relocation can name an import slot but cannot
+    // dereference it. Leave the initializer for startup in that case.
+    if (var.storage == Storage::Global && !ctx.dll_imports.empty())
+      for (auto &fix : d.fixups)
+        if (ctx.dll_imports.contains(fix.symbol))
+          fail(var.loc, "address of DLL import needs dynamic initialization",
+               "E.windows.dll.constant");
     if (event) {
       event.row()["bytes"] = int64_t(d.bytes.size());
       event.row()["relocations"] = unsigned(d.fixups.size());
@@ -819,6 +826,8 @@ std::unordered_set<string> select_definitions(ir::Module &m,
       pending.push_back(name);
   };
   mark(ctx.opt.entry);
+  for (auto &name : m.dll_exports)
+    mark(name);
   // A different translation unit may be the only user of this weak body.
   for (auto &f : ctx.functions)
     if (f.instantiation == Instantiation::Definition && !f.immediate)
@@ -1047,6 +1056,18 @@ ir::Module lower_unit(Context &ctx) {
     }
   if (trace || ctx.opt.stacktrace)
     attach_stacktrace(ctx, module);
+  module.dll_imports = ctx.dll_imports;
+  // An exported declaration can appear in every source including a
+  // header. Only the object providing the definition contributes an
+  // export directive, including for an otherwise unused inline function.
+  if (!ctx.dll_exports.empty()) {
+    for (auto &f : module.functions)
+      if (ctx.dll_exports.contains(f.name))
+        module.dll_exports.insert(f.name);
+    for (auto &d : module.data)
+      if (ctx.dll_exports.contains(d.name))
+        module.dll_exports.insert(d.name);
+  }
   module.verify();
   return module;
 }

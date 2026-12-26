@@ -198,6 +198,8 @@ string Image::assembly() const {
     if (i == Text && !unwind.empty() && labels.contains(s.pos()))
       text += labels.at(s.pos());
   }
+  if (!directives.empty())
+    text += ".section .drectve,\"yn\"\n  .ascii " + quote(directives) + "\n";
   if (target.os == Target::Linux)
     text += ".section .note.GNU-stack,\"\",%progbits\n";
   if (target.arch == Target::RV64)

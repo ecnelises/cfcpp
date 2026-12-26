@@ -165,6 +165,10 @@ struct Layout {
         fail("COFF relocation outside symbol");
     }
     unwind(im);
+    if (!im.directives.empty()) {
+      parts.push_back({RoData, {}, false, 1, ".drectve"});
+      parts.back().segment.data = im.directives;
+    }
     if (parts.size() > 32767)
       fail("COFF section count exceeds small object format");
   }
@@ -281,6 +285,8 @@ string coff(const Image &im) {
     if (part.section == InitArray || part.section == FiniArray ||
         (part.section >= InitStart && part.section <= FiniEnd))
       flags = 0x40400040;
+    if (part.name == ".drectve")
+      flags = align_bits | 0xa00; // IMAGE_SCN_LNK_INFO | IMAGE_SCN_LNK_REMOVE
     if (part.comdat)
       flags |= 0x00001000;
     hdr.u32(flags | (overflow ? 0x01000000 : 0));

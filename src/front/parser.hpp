@@ -20,6 +20,7 @@ struct Spec {
   bool is_virtual = false, aligned = false;
   int align = 0;
   bool thread_storage = false;
+  DllStorage dll = DllStorage::None;
   Tokens type_constraint;
   DeclarationAttributes attrs;
 };

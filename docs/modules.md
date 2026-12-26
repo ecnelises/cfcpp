@@ -475,7 +475,9 @@ namespace-scope `using`-declarations (types, aliases, objects,
 enumerators, overload sets, and type templates), `using enum`,
 module-local `using`-directives, function types and function pointers
 (including `noexcept`, variadic, struct fields, and `nullptr` constants),
-`extern "C"` free functions (retaining unmangled C symbol linkage),
+`extern "C"` free functions and variables (retaining unmangled C symbol linkage),
+[Windows x64 DLL imports](windows.md#dynamic-libraries) of functions,
+objects, methods and static members,
 `inline` variables and `inline static` data members with constant or
 zero initializers,
 user-defined literal operators,

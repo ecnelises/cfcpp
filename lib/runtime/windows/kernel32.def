@@ -10,6 +10,7 @@ EXPORTS
     FindClose
     FindFirstFileW
     FindNextFileW
+    FreeLibrary
     GetActiveProcessorCount
     GetCurrentDirectoryW
     GetCurrentThreadId
@@ -21,8 +22,10 @@ EXPORTS
     GetFinalPathNameByHandleW
     GetFullPathNameW
     GetLastError
+    GetProcAddress
     GetSystemTimePreciseAsFileTime
     GetTempPathW
+    LoadLibraryW
     MoveFileExW
     QueryPerformanceCounter
     QueryPerformanceFrequency

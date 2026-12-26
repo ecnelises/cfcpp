@@ -13,17 +13,8 @@ Result<int> compile(const Options &opt) {
   if (!opt.module_output.empty() || opt.export_definitions) {
     auto output =
         opt.action == Object ? native_output(opt, opt.target) : opt.output;
-    // Compare both existing files (including hard links) and paths for
-    // outputs that do not yet exist.
     auto same = [&](const string &a, const string &b) {
-      if (a.empty() || b.empty())
-        return false;
-      if (a == "-" || b == "-")
-        return a == b;
-      std::error_code ec;
-      return fs::equivalent(a, b, ec) ||
-             opt.project.identity(fs::absolute(a)) ==
-                 opt.project.identity(fs::absolute(b));
+      return same_path(opt.project, a, b);
     };
     if (!opt.module_output.empty() &&
         (opt.inputs.size() != 1 || opt.action == EmitBMI ||
@@ -36,6 +27,10 @@ Result<int> compile(const Options &opt) {
          same(opt.odr_output, output) ||
          same(opt.odr_output, opt.inputs.front())))
       return failure("use distinct outputs with one source for --odr-output");
+    // An interface is written before the linker is invoked.
+    if (opt.shared)
+      if (auto result = import_library(opt, opt.target); !result)
+        return std::unexpected(std::move(result).error());
   }
   vector<ir::Module> units;
   CompileRequest request = opt;

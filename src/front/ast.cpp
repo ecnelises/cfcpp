@@ -123,6 +123,26 @@ Ty Function::type(TypeSystem &ts) const {
   return ts.signature(ts.function(result, types, variadic), false, false,
                       K::Void, no_throw);
 }
+void Context::dll_linkage(const string &symbol, DllStorage kind,
+                          const Loc &where, bool defined, bool internal,
+                          bool thread_storage) {
+  if (kind == DllStorage::None && dll_imports.empty() && dll_exports.empty())
+    return;
+  bool importing = kind == DllStorage::Import || dll_imports.contains(symbol);
+  bool exporting = kind == DllStorage::Export || dll_exports.contains(symbol);
+  if (!importing && !exporting)
+    return;
+  if (!opt.target.windows_x64() || symbol.empty() || internal || thread_storage)
+    fail(where,
+         "DLL linkage requires an external Windows x64 function or "
+         "non-thread-local object",
+         "E.windows.dll");
+  if (importing && exporting)
+    fail(where, "conflicting DLL linkage", "E.windows.dll");
+  if (importing && defined)
+    fail(where, "definition of a dllimport entity", "E.windows.dll");
+  (importing ? dll_imports : dll_exports).insert(symbol);
+}
 void Context::check_c_name(Variable &v) {
   if (v.storage != Storage::Global || v.owner || v.block_static)
     return;

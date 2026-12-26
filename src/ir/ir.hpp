@@ -3,6 +3,7 @@
 #include "base/lifetime.hpp"
 #include <map>
 #include <optional>
+#include <set>
 #include <unordered_map>
 
 namespace cf::ir {
@@ -251,6 +252,9 @@ struct Module {
   std::map<string, vector<string>, std::less<>> occupants;
   // Optional direct member layouts for [intro.object] storage reuse.
   std::map<string, MemberLayout, std::less<>> members;
+  // Windows x64 import address slots and exported definitions. Keep
+  // source symbols in instructions until platform instruction selection.
+  std::set<string> dll_imports, dll_exports;
   Json json() const;
   static Module parse(const Json &);
   void verify() const;

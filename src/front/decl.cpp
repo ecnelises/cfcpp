@@ -680,6 +680,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  "E.linkage.storage");
     spec.external = true;
   }
+  if (spec.dll != DllStorage::None &&
+      (typedef_decl || decision || is(";") || spec.friend_decl ||
+       spec.thread_storage || spec.immediate))
+    diagnostic(loc, "invalid DLL declaration", "E.windows.dll");
   auto check_access = [&](Record *context, Function *function = nullptr) {
     for (auto &use : accesses)
       if (!use.declaring->permits(use.access, context, function))
@@ -739,7 +743,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     auto pattern = pointer_ops(base);
     if (is("[")) {
       if (field || typedef_decl || spec.external ||
-          base->plain == ty.decltype_auto)
+          base->plain == ty.decltype_auto || spec.dll != DllStorage::None)
         error("invalid structured binding declaration");
       spec.attrs.check(global || spec.is_static ? DeclTarget::Other
                                                 : DeclTarget::Automatic);
@@ -903,6 +907,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     auto storage = member                                     ? Storage::Field
                    : global || spec.is_static || block_extern ? Storage::Global
                                                               : Storage::Local;
+    if (spec.dll != DllStorage::None &&
+        (storage != Storage::Global || (!global && !block_extern) ||
+         (spec.dll == DllStorage::Import && spec.constant)))
+      diagnostic(d.loc, "invalid DLL variable", "E.windows.dll");
     string name = global && !member ? qualify(d.name) : d.name;
     // A substituted variable template name can contain qualified type
     // arguments. Only a scope operator outside those arguments qualifies
@@ -997,7 +1005,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         spec.is_static ||
         (spec.constant && global && !spec.inline_decl && !spec.external) ||
         (!field && !v->owner && global && d.type->is_const && !spec.external &&
-         !spec.inline_decl);
+         !spec.inline_decl && spec.dll != DllStorage::Import);
     if (module_scope && !field && global && !module_scope->private_fragment &&
         !ns.contains("__anonymous")) {
       if (exporting && ctx.globals.contains(name) &&
@@ -1082,9 +1090,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  "E.member.initializer");
     // An in-class, non-inline static member declaration may name the
     // still incomplete enclosing type. Its definition follows the class.
-    v->external = (spec.external || (field && spec.is_static &&
-                                     !spec.inline_decl && !spec.constant)) &&
-                  !equal && !direct;
+    v->external =
+        (spec.external || spec.dll == DllStorage::Import ||
+         (field && spec.is_static && !spec.inline_decl && !spec.constant)) &&
+        !equal && !direct;
     // [temp.inst] The declaration of an inline static member is needed
     // before its initializer. A placeholder still needs its initializer
     // now to determine the type of the member.
@@ -1133,6 +1142,15 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         bindings[d.name] = binding;
       } else
         declare(v);
+      if (storage == Storage::Global && !v->block_static) {
+        bool defined = !v->external;
+        if (spec.dll == DllStorage::Import) {
+          auto it = ctx.globals.find(name);
+          defined |= it != ctx.globals.end() && !it->second->external;
+        }
+        ctx.dll_linkage(v->symbol, spec.dll, d.loc, defined,
+                        v->is_static && !v->owner, v->thread_storage);
+      }
       ctx.check_c_name(*v);
     }
     if (delay_data) {
@@ -2013,6 +2031,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     f = ctx.introduce_function(std::move(current));
   }
   ctx.check_c_name(*f, defined, d.loc);
+  ctx.dll_linkage(f->symbol, spec.dll, d.loc, defined || f->defined, f->local);
   if (pending)
     ctx.member_constraints.insert_or_assign(f, std::move(*pending));
   if (delayed_spec)

@@ -66,6 +66,50 @@ Kernel32 and synchronization. Cross-linking the MSVC profile on a
 non-Windows host without a sysroot also uses these definitions.
 Freestanding executables use the built-in startup without the SDK CRT.
 
+## Dynamic libraries
+
+Use `-shared` with either x64 target to build a DLL. The default output is
+`a.dll`. When the DLL exports symbols, the linker also creates an
+[import library](https://learn.microsoft.com/en-us/cpp/build/reference/implib-name-import-library).
+For `peer.dll` this is `peer.lib` with the MSVC profile and `libpeer.a`
+with the MinGW profile. Override the path with `--implib=path`. Give the
+DLL, import library, linker's `.exp` file and inputs distinct paths.
+
+The [two-sided test](../tests/abi/dll.cpp) can be run as follows.
+
+```powershell
+$cf = "build-win/bin/cfcpp.exe"
+$flags = "--target=x86_64-windows-msvc", "-std=c++20", "-DCPP_API"
+& $cf @flags -shared -DPROVIDER tests/abi/dll.cpp -o build-win/peer.dll
+& $cf @flags tests/abi/dll.cpp -Lbuild-win -lpeer -o build-win/client.exe
+build-win/client.exe
+$LASTEXITCODE  # 42
+```
+
+Mark functions, global data, methods and static data members with
+[`__declspec(dllexport)` or `__declspec(dllimport)`](https://learn.microsoft.com/en-us/cpp/cpp/dllexport-dllimport).
+Use an `extern` declaration for shared data in a header, and define it
+once on the exporting side. Use C linkage and compatible types across
+different C++ ABIs. The MSVC test also exercises overloaded functions,
+an instance method and a writable static member across the DLL boundary.
+
+The optional IR lists `dll_exports` and `dll_imports` contain decorated
+symbol names. Only definitions emit [export directives](https://learn.microsoft.com/en-us/cpp/build/reference/export-exports-a-function)
+in [`.drectve`](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-drectve-section-object-only).
+Clients use `__imp_` slots for direct calls and address loads. Initializing
+a global pointer to an imported object or function takes place at startup.
+Thread-local imports and exports and constant initialization requiring
+these address loads are unsupported.
+
+On Windows without a sysroot both profiles use the SDK's
+[DLL startup](https://learn.microsoft.com/en-us/cpp/build/run-time-library-behavior)
+for hosted DLLs. A MinGW sysroot must supply `lib/dllcrt2.o`. With
+`-nostdlib` or `-ffreestanding`, a DLL defaults to no entry point.
+Use `--entry=name` and provide startup code for a DLL that needs
+initialization, including when linking separate objects. The
+[host test](../tests/windows.py) checks constructor, `DllMain` and
+destructor order across repeated `LoadLibraryW` and `FreeLibrary` calls.
+
 ## Stack unwinding
 
 Both x64 profiles emit [Windows function tables](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)

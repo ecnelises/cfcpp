@@ -32,7 +32,7 @@ ctest --test-dir build-win -j 2 --output-on-failure
 .\build-win\bin\cfcpp.exe --run --json examples/records.cpp
 ~~~
 
-The Windows driver uses the configured MSVC linker by default. Use `--ld=path` to select another linker. Run the Python tools as `python build-win/bin/cfcpp-verify.py` and `python build-win/bin/cfcpp-sysroot.py`.
+The Windows driver uses the configured MSVC linker by default. Use `--ld=path` to select another linker and `-shared` to build an [x64 DLL and import library](docs/windows.md#dynamic-libraries). Run the Python tools as `python build-win/bin/cfcpp-verify.py` and `python build-win/bin/cfcpp-sysroot.py`.
 
 The [CMake build](CMakeLists.txt) splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with MSVC, upstream Clang or GCC providing dependency scanning, builds layered C++23 named module libraries (`cfcpp_base_modules`, `cfcpp_ir_modules`, `cfcpp_front_modules`, `cfcpp_backend_modules`, `cfcpp_engine_modules`, `cfcpp_tools_modules`, and the `cfcpp_modules` umbrella) exporting `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:pp`, `:ast`, `:reflection`, `:odr`, `:parser`, `:modules`, `:lower`), `cfcpp.backend` (`:object`, `:codegen`), `cfcpp` (`:engine`, `:protocol`), and `cfcpp.tools` (`:fs`, `:link`).
 

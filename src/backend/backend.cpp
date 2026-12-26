@@ -249,7 +249,10 @@ Image generate(const Module &m, bool listing) {
   m.verify();
   Image im{m.target};
   im.listing = listing;
+  im.dll_imports = m.dll_imports;
   for (auto &d : m.data) {
+    if (m.dll_exports.contains(d.name))
+      im.directives += " /EXPORT:" + d.name + ",DATA";
     auto k = d.thread_storage ? ThreadData : d.readonly ? RoData : Writable;
     auto &s = im.seg[k];
     s.align(d.align);
@@ -269,6 +272,8 @@ Image generate(const Module &m, bool listing) {
     windows_tls(im, std::ranges::find(m.functions, "__cf_tls_callback",
                                       &Function::name) != m.functions.end());
   for (auto &f : m.functions) {
+    if (m.dll_exports.contains(f.name))
+      im.directives += " /EXPORT:" + f.name;
     if (f.startup) {
       auto &table = im.seg[f.startup == 1 ? InitArray : FiniArray];
       table.ref(Absolute, f.name);

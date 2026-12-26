@@ -54,6 +54,9 @@ Module merge(vector<Module> modules) {
       fail("cannot link different targets");
     if (m.dialect != out.dialect)
       fail({}, "cannot merge IR from different language modes", "E.ir.dialect");
+    used.insert(m.dll_imports.begin(), m.dll_imports.end());
+    out.dll_imports.insert(m.dll_imports.begin(), m.dll_imports.end());
+    out.dll_exports.insert(m.dll_exports.begin(), m.dll_exports.end());
     for (auto &d : m.data) {
       used.insert(d.name);
       for (auto &fix : d.fixups)

@@ -792,6 +792,7 @@ struct TransferUse {
   Loc loc;
   bool move, const_source;
 };
+enum class DllStorage { None, Import, Export };
 struct Context {
   const CompileRequest &opt;
   std::optional<ModuleVisibility> modules;
@@ -813,6 +814,10 @@ struct Context {
   Map<Function *> c_functions;
   void check_c_name(Variable &v);
   void check_c_name(Function &f, bool defining, const Loc &where);
+  // Linkage follows the symbol through redeclarations and C aliases.
+  std::set<string> dll_imports, dll_exports;
+  void dll_linkage(const string &symbol, DllStorage kind, const Loc &where,
+                   bool defined, bool internal, bool thread_storage = false);
   // A block extern declaration participates in namespace redeclaration
   // checks without making the name visible for ordinary namespace lookup.
   Map<Variable *> block_externals;

@@ -184,7 +184,8 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
                            v.thread_storage,
                            std::move(value),
                            {},
-                           v.c_link});
+                           v.c_link,
+                           ctx.dll_imports.contains(v.symbol)});
   }
   capture_addresses(ctx, scope);
 }
@@ -229,6 +230,9 @@ void ModuleDeclarations::restore_objects(
     v->constant = entry.constant;
     v->thread_storage = entry.thread_storage;
     v->inline_storage = entry.inline_storage;
+    if (entry.dll_import)
+      ctx.dll_linkage(v->symbol, DllStorage::Import, loc, entry.defined, false,
+                      entry.thread_storage);
     // As for a replay import, only inline definitions emit storage.
     v->imported = !v->inline_storage;
     if (!entry.value.empty()) {
@@ -293,6 +297,9 @@ void ModuleDeclarations::restore_objects(
       v->constant = sf.constant;
       v->thread_storage = sf.thread_storage;
       v->inline_storage = sf.inline_storage;
+      if (sf.dll_import)
+        ctx.dll_linkage(v->symbol, DllStorage::Import, loc, sf.defined, false,
+                        sf.thread_storage);
       v->imported = !v->inline_storage;
       if (!sf.value.empty()) {
         if (!usable(*v, sf.value))

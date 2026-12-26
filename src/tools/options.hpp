@@ -50,6 +50,8 @@ struct Options : CompileRequest {
   bool import_only = false, semantic_only = false;
   vector<string> link;
   string linker;
+  bool shared = false;
+  string implib;
   string scan_format = "p1689";
   Result<void> parse(int argc, char **argv);
   Result<int> send(string_view data) const;

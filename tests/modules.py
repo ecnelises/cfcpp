@@ -5240,6 +5240,45 @@ export template<class T> struct Box {
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_dll(self):
+            self.write("use.cpp", """
+import api;
+int read() { Box b{7}; return b.add(total) + Box::shared + twice(2); }
+""")
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                flags = ("--target=" + target, "-std=c++20")
+                self.write("api.cppm", """
+export module api;
+export extern "C" __declspec(dllimport) int total;
+export extern "C" __declspec(dllimport) int twice(int);
+export struct Box {
+  int n;
+  __declspec(dllimport) int add(int) const;
+  static __declspec(dllimport) int shared;
+};
+""")
+                self.invoke("", *flags, "--precompile", "api.cppm",
+                            "--module-semantic-only", "-o", "api.cfmi")
+                (self.path / "api.cppm").unlink()
+                self.invoke("", *flags, "--emit-ir", "--module-file=api.cfmi",
+                            "use.cpp", "-o", "use.cfir")
+                module = json.loads((self.path / "use.cfir").read_text())
+                imports = module["dll_imports"]
+                self.assertEqual(len(imports), 4)
+                self.assertIn("total", imports)
+                self.assertIn("twice", imports)
+                uses = [op["op"] for f in module["functions"] for op in f["code"]
+                        if op.get("symbol") in imports]
+                self.assertCountEqual(uses, ["addr", "addr", "call", "call"])
+                for kind in ("functions", "objects"):
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    declaration = image["units"][0]["declarations"][kind][0]
+                    self.assertTrue(declaration["dllimport"])
+                    declaration["dllimport"] = "yes"
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_c_link(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_c_link.cppm", "semantic-c-link.cpp"):

@@ -114,6 +114,8 @@ struct Image {
   }
   vector<Symbol> symbols;
   std::map<uint32_t, X64Unwind> unwind;
+  std::set<string> dll_imports;
+  string directives;
   bool listing = false;
   void finish();
   string object() const;

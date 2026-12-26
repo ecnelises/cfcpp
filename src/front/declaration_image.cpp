@@ -1775,6 +1775,8 @@ Json ModuleDeclarations::json() const {
                 {"noexcept", m.no_throw},
                 {"explicit_noexcept", m.explicit_noexcept},
                 {"noreturn", m.no_return}};
+      if (m.dll_import)
+        mrow["dllimport"] = true;
       if (m.access != Access::Public)
         mrow["access"] = access_name(m.access);
       if (m.is_virtual)
@@ -1833,6 +1835,8 @@ Json ModuleDeclarations::json() const {
                 {"constexpr", sf.constant},
                 {"inline", sf.inline_storage},
                 {"thread_local", sf.thread_storage}};
+      if (sf.dll_import)
+        srow["dllimport"] = true;
       if (sf.access != Access::Public)
         srow["access"] = access_name(sf.access);
       if (!sf.value.empty())
@@ -1925,6 +1929,8 @@ Json ModuleDeclarations::json() const {
              {"thread_local", v.thread_storage}};
     if (v.c_link)
       row["c_link"] = true;
+    if (v.dll_import)
+      row["dllimport"] = true;
     if (!v.value.empty())
       row["value"] = hex_bytes(v.value);
     if (!v.addresses.empty())
@@ -1972,6 +1978,8 @@ Json ModuleDeclarations::json() const {
               {"noreturn", f.no_return}};
     if (f.c_link)
       frow["c_link"] = true;
+    if (f.dll_import)
+      frow["dllimport"] = true;
     if (f.is_deleted)
       frow["deleted"] = true;
     if (!f.deletion_message.empty())
@@ -2745,6 +2753,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         m.no_throw = mrow.at("noexcept").boolean();
         m.explicit_noexcept = mrow.at("explicit_noexcept").boolean();
         m.no_return = mrow.at("noreturn").boolean();
+        m.dll_import =
+            !mrow.get("dllimport").null() && mrow.at("dllimport").boolean();
         require(!m.no_throw || m.explicit_noexcept || m.is_defaulted);
         require(!m.is_dtor || m.is_defaulted || m.is_deleted);
         if (m.is_dtor) {
@@ -2858,6 +2868,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                   srow.at("constexpr").boolean(),
                                   srow.at("inline").boolean(),
                                   srow.at("thread_local").boolean()};
+        sf.dll_import =
+            !srow.get("dllimport").null() && srow.at("dllimport").boolean();
+        require(!sf.dll_import || (!sf.defined && !sf.thread_storage));
         if (!srow.get("value").null()) {
           auto &text = srow.at("value").str();
           require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
@@ -2967,6 +2980,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                row.at("inline").boolean(),
                row.at("thread_local").boolean()};
       v.c_link = !row.get("c_link").null() && row.at("c_link").boolean();
+      v.dll_import =
+          !row.get("dllimport").null() && row.at("dllimport").boolean();
+      require(!v.dll_import || (!v.defined && !v.thread_storage));
       require(row.get("symbol").null());
       if (!row.get("value").null()) {
         auto &text = row.at("value").str();
@@ -3699,6 +3715,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 {},
                 std::move(hidden_in),
                 std::move(ordering)};
+    f.dll_import =
+        !row.get("dllimport").null() && row.at("dllimport").boolean();
+    require(!f.dll_import || !f.defined);
     if (f.is_defaulted)
       require((unqualified(f.name) == "operator==" ||
                (unqualified(f.name) == "operator<=>" && !f.ordering.empty())) &&
