@@ -1380,7 +1380,7 @@ int main() { return Check<0>::value + Check<-1>::value; }
     capped = submit(job(wide, operation="check", observe=["specializations"]))
     use = capped["specializations"]["events"][1]["last_substitution"]
     assert use["defaults_truncated"] and len(use["expansions"][0]["defaults"]) == 64
-    nested = source.replace("Discard<T &>", "Discard<typename T::type>")
+    nested = source.replace("Discard<T &>", "Discard<typename T::template Inner<int>>")
     deferred = submit(job(nested, operation="check", observe=["specializations"]))
     attempted = deferred["specializations"]["events"][1]
     assert attempted["outcome"] == "substitution-failed"

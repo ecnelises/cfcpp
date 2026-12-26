@@ -292,10 +292,15 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
   auto label = unqualified(def.name) + key.substr(def.name.size());
   if (def.alias_type) {
     auto &type = *def.alias_type;
-    auto result = type.substitute(ctx, def, scopes.back());
-    if (!result)
-      alias.reject(result.error(), "substitution-failed");
-    auto t = require_input(std::move(result));
+    Ty t = nullptr;
+    try {
+      t = require_input(type.substitute(ctx, def, scopes.back()));
+    } catch (Error &error) {
+      alias.reject(error, "substitution-failed");
+      if (error.code == "E.static_assert")
+        note_instantiation(error, ctx.opt, loc, key);
+      throw;
+    }
     declare_alias(label, t, def.alias_location, {});
     if (alias)
       alias.row()["type"] = t->name;
