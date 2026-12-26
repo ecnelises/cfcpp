@@ -398,6 +398,7 @@ struct ModuleDeclarations {
     Pattern result;
     vector<ClassTemplate::TemplateMethodParam> params;
     ValuePattern return_expr;
+    ValuePattern trailing_constraint;
     bool is_constexpr = false;
     bool is_consteval = false;
     bool is_inline = false;

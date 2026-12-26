@@ -1377,13 +1377,16 @@ Json ModuleDeclarations::json() const {
           prow["default"] = p.default_value->json();
         ps.push_back(std::move(prow));
       }
-      row["function"] = Json{{"result", describe(ft.result)},
-                             {"parameters", std::move(ps)},
-                             {"return_expr", ft.return_expr->json()},
-                             {"constexpr", ft.is_constexpr},
-                             {"consteval", ft.is_consteval},
-                             {"inline", ft.is_inline},
-                             {"noexcept", ft.is_noexcept}};
+      Json frow{{"result", describe(ft.result)},
+                {"parameters", std::move(ps)},
+                {"return_expr", ft.return_expr->json()},
+                {"constexpr", ft.is_constexpr},
+                {"consteval", ft.is_consteval},
+                {"inline", ft.is_inline},
+                {"noexcept", ft.is_noexcept}};
+      if (ft.trailing_constraint)
+        frow["trailing_constraint"] = ft.trailing_constraint->json();
+      row["function"] = std::move(frow);
     } else
       row["target"] = describe(*def.target);
     patterns.push_back(std::move(row));
@@ -2464,6 +2467,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
       ft.return_expr = read_value(frow.at("return_expr"), entry.parameters, {},
                                   false, ft.params.size(), true);
+      if (!frow.get("trailing_constraint").null())
+        ft.trailing_constraint =
+            read_value(frow.at("trailing_constraint"), entry.parameters, {},
+                       false, ft.params.size(), false);
       ft.is_constexpr = is_constexpr;
       ft.is_consteval = is_consteval;
       ft.is_inline = is_inline;

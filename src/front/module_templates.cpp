@@ -112,13 +112,16 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           !def->unit_local && !def->params.empty() &&
           ((def->record && def->class_pattern) ||
            (def->variable && !def->is_concept && def->var_pattern));
+      bool has_valid_trailing =
+          def->trailing.empty() ||
+          (def->func_pattern && def->func_pattern->trailing_constraint);
       if (def->name != id ||
           (!def->alias_type && !def->class_pattern && !def->var_pattern &&
            !def->func_pattern && !(def->is_concept && def->constraint_expr)) ||
           def->owner || def->unit_local ||
           (def->partial && !semantic_partial) || def->params.empty() ||
           (!def->constraint.empty() && !def->constraint_expr) ||
-          !def->trailing.empty())
+          !has_valid_trailing)
         unsupported(
             def->loc,
             "a template other than an unconstrained alias or aggregate");
@@ -182,6 +185,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                              Pattern::capture(ctx, scope, p.type),
                              p.default_value});
       ft.return_expr = fp.return_expr;
+      ft.trailing_constraint = fp.trailing_constraint;
       ft.is_constexpr = fp.is_constexpr;
       ft.is_consteval = fp.is_consteval;
       ft.is_inline = fp.is_inline;
@@ -355,7 +359,9 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
     auto resolved_in_restore = [](const Template &t, size_t arity) {
       if (t.owner || t.partial ||
           (!t.constraint.empty() && !t.constraint_expr) ||
-          !t.trailing.empty() || arity > t.params.size())
+          (!t.trailing.empty() &&
+           !(t.func_pattern && t.func_pattern->trailing_constraint)) ||
+          arity > t.params.size())
         return false;
       for (auto &p : t.params) {
         if (p.pack || p.template_params)
@@ -661,6 +667,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                               rebind_enums(p.default_value, ctx, scope)});
       }
       fp->return_expr = rebind_enums(ft.return_expr, ctx, scope);
+      fp->trailing_constraint =
+          rebind_enums(ft.trailing_constraint, ctx, scope);
       fp->is_constexpr = ft.is_constexpr;
       fp->is_consteval = ft.is_consteval;
       fp->is_inline = ft.is_inline;

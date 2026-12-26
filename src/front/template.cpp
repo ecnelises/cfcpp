@@ -1981,7 +1981,9 @@ void Parser::template_decl(bool external) {
   if ((def.class_pattern || def.alias_type || def.var_pattern ||
        def.func_pattern) &&
       !def.owner && (!def.partial || def.partial_pattern) &&
-      !def.constraint.empty() && def.trailing.empty())
+      !def.constraint.empty() &&
+      (def.trailing.empty() ||
+       (def.func_pattern && def.func_pattern->trailing_constraint)))
     def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)
@@ -2780,7 +2782,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.defined = true;
   f.instantiated = true;
   f.function_template = true;
-  f.constrained = constrained;
+  f.constrained = constrained || bool(fp.trailing_constraint);
   f.template_order = template_order;
   f.no_throw = fp.is_noexcept;
   f.explicit_noexcept = fp.is_noexcept;
@@ -2836,6 +2838,15 @@ void Parser::instantiate_semantic_function(const Template &def) {
       param->init = eval_ret(eval_ret, pt, *tp.default_value);
     f.params.push_back(param);
     param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+  }
+  if (fp.trailing_constraint) {
+    auto cond = fp.trailing_constraint->substitute(
+        ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings);
+    if (!cond)
+      return;
+    auto val = try_constant(ctx, boolean(*cond));
+    if (!val || !val->bits)
+      return;
   }
   auto emit_ret_stmt = [&](auto &&self_fn, const DependentValue &node) -> Expr {
     if (node.op == "if_constexpr" && node.left && node.right && node.third) {

@@ -1889,6 +1889,29 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     is_noexcept = true;
     ++tail;
   }
+  if (!def.trailing.empty()) {
+    if (tail >= body.size() || !body[tail].is("requires"))
+      return {};
+    ++tail;
+    int pd = 0, bd = 0, brd = 0;
+    while (tail < body.size() && (pd || bd || brd || !body[tail].is("{"))) {
+      if (body[tail].is("("))
+        ++pd;
+      else if (body[tail].is(")") && pd > 0)
+        --pd;
+      else if (body[tail].is("["))
+        ++bd;
+      else if (body[tail].is("]") && bd > 0)
+        --bd;
+      else if (body[tail].is("{"))
+        ++brd;
+      else if (body[tail].is("}") && brd > 0)
+        --brd;
+      ++tail;
+    }
+    if (pd || bd || brd)
+      return {};
+  }
   if (tail + 3 >= body.size() || !body[tail].is("{") ||
       !(body[tail + 1].is("return") || body[tail + 1].is("if")))
     return {};
@@ -2002,6 +2025,12 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (comma == plist.size())
       break;
     plist = plist.subspan(comma + 1);
+  }
+  if (!def.trailing.empty()) {
+    fn->trailing_constraint =
+        DependentValue::parse(ctx, def, def.trailing, {}, false, param_names);
+    if (!fn->trailing_constraint)
+      return {};
   }
   auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
   fn->return_expr =

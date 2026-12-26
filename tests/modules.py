@@ -1216,6 +1216,58 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_trailing_requires(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_trailing_requires.cppm",
+                         "semantic-trailing-requires.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_trailing_requires.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_trailing_requires.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_trailing_requires.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"trailing_constraint"', dumped)
+            (self.path / "semantic_trailing_requires.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_trailing_requires.cfmi",
+                        "semantic-trailing-requires.cpp")
+            self.write("bad_call.cpp",
+                       "import semantic_trailing_requires;\n"
+                       "int f(){return safe_dbl(char{1});}")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_trailing_requires.cfmi",
+                            "bad_call.cpp")
+            self.fixture("semantic_trailing_requires.cppm")
+            self.invoke("", "-c", "semantic_trailing_requires.cppm", "-o",
+                        "strq.o", "--module-semantic-only",
+                        "--module-output=strq.cfmi")
+            (self.path / "semantic_trailing_requires.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=strq.cfmi",
+                        "semantic-trailing-requires.cpp", "strq.o", "-o",
+                        "strq-app")
+            self.assertEqual(
+                subprocess.run([self.path / "strq-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_trailing_requires;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "safe_dbl")
+            tc = t["function"]["trailing_constraint"]
+            t["function"]["trailing_constraint"] = {
+                "kind": "if",
+                "location": tc["location"],
+                "condition": tc,
+                "then": tc,
+                "else": tc,
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_concept_id(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_concept_id.cppm",

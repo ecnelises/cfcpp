@@ -242,15 +242,17 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
               prow["default"] = p.default_value->json();
             ps.push_back(std::move(prow));
           }
-          pattern["function"] =
-              Json{{"location", location(fp.loc)},
-                   {"result", type_pattern(fp.result, domains)},
-                   {"parameters", std::move(ps)},
-                   {"return_expr", fp.return_expr->json()},
-                   {"constexpr", fp.is_constexpr},
-                   {"consteval", fp.is_consteval},
-                   {"inline", fp.is_inline},
-                   {"noexcept", fp.is_noexcept}};
+          Json frow{{"location", location(fp.loc)},
+                    {"result", type_pattern(fp.result, domains)},
+                    {"parameters", std::move(ps)},
+                    {"return_expr", fp.return_expr->json()},
+                    {"constexpr", fp.is_constexpr},
+                    {"consteval", fp.is_consteval},
+                    {"inline", fp.is_inline},
+                    {"noexcept", fp.is_noexcept}};
+          if (fp.trailing_constraint)
+            frow["trailing_constraint"] = fp.trailing_constraint->json();
+          pattern["function"] = std::move(frow);
         }
         if (t->class_pattern && (semantic || t->body.empty())) {
           auto &r = *t->class_pattern;
@@ -473,7 +475,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
           pattern["constraint_expr"] = t->constraint_expr->json();
         else if (!t->constraint.empty())
           pattern["constraint"] = spell(t->constraint);
-        if (!t->trailing.empty())
+        if (!t->trailing.empty() &&
+            !(t->func_pattern && t->func_pattern->trailing_constraint))
           pattern["trailing"] = spell(t->trailing);
         patterns.push_back(std::move(pattern));
       }
