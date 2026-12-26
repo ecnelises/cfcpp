@@ -5,7 +5,7 @@ namespace std::filesystem::__fs {
 inline int query(const path &p, bool follow, Metadata &result) noexcept {
   Handle file(p, follow);
   if (!file)
-    return last_error();
+    return file.error;
   Information info;
   if (!GetFileInformationByHandle(file.value, &info))
     return last_error();
@@ -40,7 +40,8 @@ inline int volume(const path &p, space_info &info) noexcept {
       directory = L".";
     directory /= path();
     uint64_t available, total, free;
-    if (!GetDiskFreeSpaceExW(directory.c_str(), &available, &total, &free))
+    __cf::WindowsPath name(directory.c_str());
+    if (!GetDiskFreeSpaceExW(name.c_str(), &available, &total, &free))
       return last_error();
     info = {total, free, available};
     return 0;
@@ -69,7 +70,8 @@ inline int current(path &result) {
   });
 }
 inline int change(const path &p) noexcept {
-  return SetCurrentDirectoryW(p.c_str()) ? 0 : last_error();
+  __cf::WindowsPath name(p.c_str());
+  return SetCurrentDirectoryW(name.c_str()) ? 0 : last_error();
 }
 inline int temporary(path &result) {
   return read_path(result,
@@ -77,7 +79,7 @@ inline int temporary(path &result) {
 }
 inline int absolute_name(const path &p, path &result) {
   return read_path(result, [&](wchar_t *s, unsigned n) {
-    return GetFullPathNameW(p.c_str(), n, s, nullptr);
+    return __cf::GetFullPathNameW(p.c_str(), n, s, nullptr);
   });
 }
 inline path dos_name(wstring_view text) {
@@ -91,7 +93,7 @@ inline path dos_name(wstring_view text) {
 inline int full_path(const path &p, path &result) {
   Handle file(p, true);
   if (!file)
-    return last_error();
+    return file.error;
   path raw;
   int error = read_path(raw, [&](wchar_t *s, unsigned n) {
     return GetFinalPathNameByHandleW(file.value, s, n, 0);
@@ -101,13 +103,14 @@ inline int full_path(const path &p, path &result) {
   return error;
 }
 inline bool directory_link(const path &p) noexcept {
-  auto attributes = GetFileAttributesW(p.c_str());
+  __cf::WindowsPath name(p.c_str());
+  auto attributes = GetFileAttributesW(name.c_str());
   return attributes != 0xffffffffu && (attributes & directory_bit);
 }
 inline int read_link(const path &p, path &result) {
   Handle file(p, false);
   if (!file)
-    return last_error();
+    return file.error;
   // FSCTL_GET_REPARSE_POINT returns byte offsets relative to PathBuffer.
   // Mount points omit the four-byte flags field used by symbolic links.
   struct Record {
@@ -138,39 +141,45 @@ inline int read_link(const path &p, path &result) {
   return 0;
 }
 inline int make_directory(const path &p, perms) noexcept {
-  return CreateDirectoryW(p.c_str(), nullptr) ? 0 : last_error();
+  __cf::WindowsPath name(p.c_str());
+  return CreateDirectoryW(name.c_str(), nullptr) ? 0 : last_error();
 }
 inline int hard_link(const path &from, const path &to) noexcept {
-  return CreateHardLinkW(to.c_str(), from.c_str(), nullptr) ? 0 : last_error();
+  __cf::WindowsPath src(from.c_str()), dest(to.c_str());
+  return CreateHardLinkW(dest.c_str(), src.c_str(), nullptr) ? 0 : last_error();
 }
 inline int sym_link(const path &from, const path &to, bool directory) noexcept {
+  // Preserve a relative target verbatim, including any parent components.
+  __cf::WindowsPath dest(to.c_str());
   // Permit unprivileged creation on systems configured for developer mode.
   unsigned flags = directory ? 1 : 0;
-  if (CreateSymbolicLinkW(to.c_str(), from.c_str(), flags | 2))
+  if (CreateSymbolicLinkW(dest.c_str(), from.c_str(), flags | 2))
     return 0;
   auto code = GetLastError();
   if (code != 87)
     return win_error(code);
-  return CreateSymbolicLinkW(to.c_str(), from.c_str(), flags) ? 0
-                                                              : last_error();
+  return CreateSymbolicLinkW(dest.c_str(), from.c_str(), flags) ? 0
+                                                                : last_error();
 }
 inline int erase(const path &p) noexcept {
-  auto attrs = GetFileAttributesW(p.c_str());
+  __cf::WindowsPath name(p.c_str());
+  auto attrs = GetFileAttributesW(name.c_str());
   if (attrs == 0xffffffffu)
     return last_error();
   if (attrs & directory_bit)
-    return RemoveDirectoryW(p.c_str()) ? 0 : last_error();
-  return DeleteFileW(p.c_str()) ? 0 : last_error();
+    return RemoveDirectoryW(name.c_str()) ? 0 : last_error();
+  return DeleteFileW(name.c_str()) ? 0 : last_error();
 }
 inline int move_name(const path &from, const path &to) noexcept {
-  return MoveFileExW(from.c_str(), to.c_str(), 1) ? 0 : last_error();
+  __cf::WindowsPath src(from.c_str()), dest(to.c_str());
+  return MoveFileExW(src.c_str(), dest.c_str(), 1) ? 0 : last_error();
 }
 inline int resize(const path &p, uintmax_t size) noexcept {
   if (size > 0x7fffffffffffffffULL)
     return EFBIG;
   Handle file(p, true, 0x40000000u);
   if (!file)
-    return last_error();
+    return file.error;
   if (!SetFilePointerEx(file.value, static_cast<long long>(size), nullptr, 0) ||
       !SetEndOfFile(file.value))
     return last_error();
@@ -179,7 +188,7 @@ inline int resize(const path &p, uintmax_t size) noexcept {
 inline int mode(const path &p, perms perm, bool follow) noexcept {
   Handle file(p, follow, write_attributes);
   if (!file)
-    return last_error();
+    return file.error;
   Information info;
   if (!GetFileInformationByHandle(file.value, &info))
     return last_error();
@@ -202,7 +211,7 @@ inline int set_time(const path &p, file_time_type time) noexcept {
   FileTime modified{unsigned(ticks), unsigned(ticks >> 32)};
   Handle file(p, true, write_attributes);
   if (!file)
-    return last_error();
+    return file.error;
   return SetFileTime(file.value, nullptr, nullptr, &modified) ? 0
                                                               : last_error();
 }
@@ -223,7 +232,8 @@ public:
     if (p.empty())
       return ENOENT;
     path pattern = p / L"*";
-    handle = FindFirstFileW(pattern.c_str(), &data);
+    __cf::WindowsPath name(pattern.c_str());
+    handle = FindFirstFileW(name.c_str(), &data);
     if (invalid(handle)) {
       handle = nullptr;
       auto code = GetLastError();

@@ -144,13 +144,20 @@ def terminated(phase, status, stderr):
     return failure(phase, detail, "signal." + str(-status))
 
 
-def compare(case, status, out, err, phase="execute"):
+def compare(case, status, out, err, phase="execute", *, windows_text=False):
     # Only subprocess return codes have the POSIX signal convention. The
     # VM reports signed C++ return values, including legitimate negatives.
     if phase == "reference-execute" and status < 0:
         return terminated(phase, status, err)
     actual = (status, out, err)
     expected = (case.result, case.stdout.encode(), case.stderr.encode())
+    # Native UCRT text streams expand LF to CRLF. Keep exact binary
+    # matches and never normalize guest output, input or lone CR bytes.
+    if windows_text or (phase == "reference-execute" and os.name == "nt"):
+        def stream(data, want):
+            return want if data == want.replace(b"\n", b"\r\n") else data
+
+        actual = (status, stream(out, expected[1]), stream(err, expected[2]))
     if actual != expected:
         return failure(phase, f"expected {expected!r}, got {repr(actual)[:1600]}")
     return Verdict("PASS", phase)
@@ -200,7 +207,8 @@ def native(job, exe, host, tmp, timeout, models):
         imports = tuple(report["imports"])
         return replace(result, engine="unicorn-c-abi-model" if imports else "unicorn",
                        imports=imports)
-    return replace(compare(job.case, proc.returncode, proc.stdout, proc.stderr),
+    return replace(compare(job.case, proc.returncode, proc.stdout, proc.stderr,
+                           windows_text=job.target == host and os.name == "nt"),
                    engine="native" if job.target == host else "qemu-user")
 
 

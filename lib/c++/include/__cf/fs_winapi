@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/windows_path>
 
 namespace std::filesystem::__fs {
 struct FileTime {
@@ -40,7 +41,6 @@ int GetDiskFreeSpaceExW(const wchar_t *, uint64_t *, uint64_t *, uint64_t *);
 unsigned GetCurrentDirectoryW(unsigned, wchar_t *);
 int SetCurrentDirectoryW(const wchar_t *);
 unsigned GetTempPathW(unsigned, wchar_t *);
-unsigned GetFullPathNameW(const wchar_t *, unsigned, wchar_t *, wchar_t **);
 unsigned GetFinalPathNameByHandleW(void *, wchar_t *, unsigned, unsigned);
 int CreateDirectoryW(const wchar_t *, void *);
 int CreateHardLinkW(const wchar_t *, const wchar_t *, void *);
@@ -123,11 +123,15 @@ inline bool invalid(void *handle) noexcept {
 class Handle {
 public:
   void *value;
+  int error = 0;
   // Share reads, writes and deletion. BACKUP_SEMANTICS also admits
   // directory handles. OPEN_REPARSE_POINT inspects the link itself.
-  Handle(const path &p, bool follow, unsigned access = 0) noexcept
-      : value(CreateFileW(p.c_str(), access, 7, nullptr, 3,
-                          0x02000000u | (follow ? 0u : 0x00200000u), nullptr)) {
+  Handle(const path &p, bool follow, unsigned access = 0) noexcept {
+    __cf::WindowsPath name(p.c_str());
+    value = CreateFileW(name.c_str(), access, 7, nullptr, 3,
+                        0x02000000u | (follow ? 0u : 0x00200000u), nullptr);
+    if (invalid(value))
+      error = last_error();
   }
   Handle(const Handle &) = delete;
   Handle &operator=(const Handle &) = delete;

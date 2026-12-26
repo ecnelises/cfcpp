@@ -85,9 +85,13 @@ result. The implementation provides no transactional guarantees.
   attribute controls all three write permission bits. The implementation
   does not translate access control lists. Symbolic links and junctions
   are read from [reparse records](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer).
-  Creation can require developer mode or a specific privilege. Extended
-  device paths, unusual reparse tags, remote shares, long path policies
-  and file identity on ReFS have limited coverage.
+  Creation can require developer mode or a specific privilege.
+  [File streams and filesystem operations](../lib/c++/include/__cf/windows_path)
+  resolve long names before adding the Windows
+  [extended-length prefix](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation).
+  The original path and relative symbolic link targets retain their spelling.
+  Device paths, unusual reparse tags, remote shares and file identity on
+  ReFS have limited coverage.
 
 File time values use signed 64-bit nanoseconds relative to the Unix epoch.
 An out-of-range last write time reports an overflow error. The target
@@ -99,10 +103,13 @@ data streams when copying files.
 
 `python3 tests/run.py build/bin Source.test_filesystem_tree` exercises
 [1,024 binary copies and 128 directory levels](../tests/programs/filesystem_tree.cpp)
-in an isolated working directory at both optimization levels.
+in an isolated working directory at both optimization levels. On Windows
+the harness checks link privileges first and expects the corresponding
+error code if the host denies link creation.
 `python3 tests/conformance/run.py --bin build/bin --filter /filesystem-`
 also checks negative results, directory ranges and timestamps.
 The [test model](../tests/filesystem_model.py) decodes file system calls
 from Mach-O and PE binaries in Unicorn. These tests check ABI argument
 passing, record offsets and the library's interpretation of simulated OS
-responses. Testing on native Darwin and Windows remains necessary.
+responses. The native Windows tests also exercise long paths with the
+system long path setting disabled.

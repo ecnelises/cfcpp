@@ -14,6 +14,14 @@ def tool_name(name):
     return name + ".exe" if os.name == "nt" else name
 
 
+def alias_tool(driver, alias):
+    """Expose a sibling tool without requiring Windows symlink privileges."""
+    if os.name == "nt":
+        shutil.copy(driver, alias)
+    else:
+        alias.symlink_to(driver.name)
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -61,7 +69,7 @@ def snapshot_tools(source, destination, base=BASE, driver=None):
     for name in TOOLS:
         path = original if name == "cfcpp" else source / tool_name(name)
         if name != "cfcpp" and path.resolve(strict=True) == original:
-            (binary / tool_name(name)).symlink_to(tool_name("cfcpp"))
+            alias_tool(binary / tool_name("cfcpp"), binary / tool_name(name))
         else:
             shutil.copy(path, binary / tool_name(name))
     artifacts = {"tools": {name: digest(binary / tool_name(name)) for name in TOOLS},

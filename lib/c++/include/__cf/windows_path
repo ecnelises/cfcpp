@@ -1,0 +1,47 @@
+#pragma once
+#include <cstdlib>
+
+namespace std::__cf {
+extern "C" unsigned GetFullPathNameW(const wchar_t *, unsigned, wchar_t *,
+                                     wchar_t **);
+
+// Directory creation reserves 12 characters below MAX_PATH. For a longer
+// name, let Windows resolve the drive, separators and dot components before
+// adding the extended-length prefix. Keep the caller's path unchanged.
+class WindowsPath {
+  const wchar_t *name;
+  wchar_t *storage = nullptr;
+
+public:
+  explicit WindowsPath(const wchar_t *p) noexcept : name(p) {
+    if (!p || !*p || (p[0] == L'\\' && p[1] == L'\\' &&
+                       (p[2] == L'?' || p[2] == L'.') && p[3] == L'\\'))
+      return;
+    auto size = GetFullPathNameW(p, 0, nullptr, nullptr);
+    if (size <= 248 || size > 32768)
+      return;
+    storage = static_cast<wchar_t *>(std::malloc((size + 6) * sizeof(wchar_t)));
+    if (!storage)
+      return;
+    auto full = storage + 6;
+    auto count = GetFullPathNameW(p, size, full, nullptr);
+    if (count < 3 || count >= size)
+      return;
+    if (full[0] == L'\\' && full[1] == L'\\') {
+      const wchar_t *prefix = L"\\\\?\\UNC\\";
+      for (int i = 0; i < 8; ++i)
+        storage[i] = prefix[i];
+      name = storage;
+    } else if (full[1] == L':' && full[2] == L'\\') {
+      const wchar_t *prefix = L"\\\\?\\";
+      for (int i = 0; i < 4; ++i)
+        storage[i + 2] = prefix[i];
+      name = storage + 2;
+    }
+  }
+  WindowsPath(const WindowsPath &) = delete;
+  WindowsPath &operator=(const WindowsPath &) = delete;
+  ~WindowsPath() { std::free(storage); }
+  const wchar_t *c_str() const noexcept { return name; }
+};
+} // namespace std::__cf

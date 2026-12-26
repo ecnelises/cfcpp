@@ -17,7 +17,7 @@ import tomllib
 from types import SimpleNamespace
 import hashlib
 from runner import audit, bootstrap, edg, limits
-from runner.snapshot import snapshot, verify_snapshot, TOOLS
+from runner.snapshot import TOOLS, alias_tool, snapshot, tool_name, verify_snapshot
 from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
@@ -95,9 +95,9 @@ class TestHarness(unittest.TestCase):
             prefix = Path(work)
             source = prefix / "install/bin"
             source.mkdir(parents=True)
-            (source / "cfcpp").write_bytes(b"first compiler")
+            (source / tool_name("cfcpp")).write_bytes(b"first compiler")
             for name in TOOLS[1:]:
-                (source / name).symlink_to("cfcpp")
+                alias_tool(source / tool_name("cfcpp"), source / tool_name(name))
             headers = prefix / "install/lib/cfcpp/c++/include"
             headers.mkdir(parents=True)
             (headers / "string").write_bytes(b"first header")
@@ -111,23 +111,23 @@ class TestHarness(unittest.TestCase):
             file = base / "cases/valid.cpp"
             file.write_bytes(b"first case")
             old = 946684800
-            for path in (source / "cfcpp", headers / "string", file, base.parent / "emulate.py"):
+            for path in (source / tool_name("cfcpp"), headers / "string", file, base.parent / "emulate.py"):
                 os.utime(path, (old, old))
-            (source / "cfcpp").chmod(0o755)
+            (source / tool_name("cfcpp")).chmod(0o755)
             case = replace(self.case, path=file, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
             root = prefix / "snapshot"
             root.mkdir()
             binary, frozen, hashes = snapshot(source, [case], root, base)
-            for path in (binary / "cfcpp", root / "lib/cfcpp/c++/include/string",
+            for path in (binary / tool_name("cfcpp"), root / "lib/cfcpp/c++/include/string",
                          frozen[0].path, root / "models/emulate.py"):
                 self.assertGreater(path.stat().st_mtime, old)
-            self.assertTrue(os.access(binary / "cfcpp", os.X_OK))
+            self.assertTrue(os.access(binary / tool_name("cfcpp"), os.X_OK))
             (base.parent / "emulate.py").write_bytes(b"changed test model")
             self.assertEqual((root / "models/emulate.py").read_bytes(), b"test model")
-            (source / "cfcpp").write_bytes(b"second compiler")
+            (source / tool_name("cfcpp")).write_bytes(b"second compiler")
             (headers / "string").write_bytes(b"second header")
             file.write_bytes(b"second case")
-            self.assertEqual((binary / "cfcpp-fe").read_bytes(), b"first compiler")
+            self.assertEqual((binary / tool_name("cfcpp-fe")).read_bytes(), b"first compiler")
             self.assertEqual((root / "lib/cfcpp/c++/include/string").read_bytes(), b"first header")
             self.assertEqual(frozen[0].path.read_bytes(), b"first case")
             self.assertEqual(hashes["tools"]["cfcpp-vm"], hashes["tools"]["cfcpp"])
@@ -1085,9 +1085,10 @@ class TestHarness(unittest.TestCase):
     def test_frontend_and_link_agree_on_runtime(self):
         host = "x86_64-linux"
         module = json.dumps({"format": "cfcpp.ir/1", "standard": "c++20", "target": host}).encode()
-        for hosted, flags in ((False, ["-ffreestanding"]), (True, ["--sysroot=/sysroot"])):
+        root = Path("/sysroot")
+        for hosted, flags in ((False, ["-ffreestanding"]), (True, [f"--sysroot={root}"])):
             case = replace(self.case, mode="run", result=0, hosted=hosted)
-            job = Invocation(case, host, 0, sysroot=Path("/sysroot") if hosted else None)
+            job = Invocation(case, host, 0, sysroot=root if hosted else None)
             replies = (module, b'{"valid":true}', module, b"", b"")
             with patch("runner.execute.invoke",
                        side_effect=[CompletedProcess([], 0, data, b"") for data in replies]) as log:
@@ -1378,6 +1379,14 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(compare(case, 4, b"hi\n", b"").status, "PASS")
         for args in [(5, b"hi\n", b""), (4, b"hi", b""), (4, b"hi\n", b"x")]:
             self.assertEqual(compare(case, *args).status, "FAIL")
+
+    def test_windows_text_output(self):
+        case = replace(self.case, mode="run", stdout="hi\n\0", stderr="\r!\n", result=4)
+        for out, err in [(b"hi\n\0", b"\r!\n"), (b"hi\r\n\0", b"\r!\r\n")]:
+            self.assertEqual(compare(case, 4, out, err, windows_text=True).status, "PASS")
+        self.assertEqual(compare(case, 4, b"hi\r\n\0", b"\r!\n").status, "FAIL")
+        for out in (b"hi\r\0", b"hi\r\r\n\0", b"hi\r\n"):
+            self.assertEqual(compare(case, 4, out, b"\r!\n", windows_text=True).status, "FAIL")
 
     def test_known_failure_narrowness(self):
         gap = Gap("front", "E.parse", "feature missing", "virtual method")

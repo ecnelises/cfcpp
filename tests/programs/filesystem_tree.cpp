@@ -1,4 +1,5 @@
 // Run from an isolated temporary working directory.
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -32,11 +33,28 @@ int main() {
     if (!out)
       return 3;
   }
-  fs::create_directory_symlink("..", src / "0" / "back");
-  fs::create_hard_link(name(src, 0), src / "alias");
+  std::error_code ec;
+  fs::create_directory_symlink("..", src / "0" / "back", ec);
+#ifdef TEST_DENY_SYMLINK
+  if (ec.value() != EPERM)
+    return 12;
+#else
+  if (ec)
+    return 12;
+#endif
+  bool symlink = !ec;
+  fs::create_hard_link(name(src, 0), src / "alias", ec);
+#ifdef TEST_DENY_HARDLINK
+  if (ec.value() != EACCES)
+    return 13;
+#else
+  if (ec)
+    return 13;
+#endif
+  bool hardlink = !ec;
   fs::copy(src, dest,
            fs::copy_options::recursive | fs::copy_options::copy_symlinks);
-  if (fs::hard_link_count(name(src, 0)) != 2 ||
+  if (fs::hard_link_count(name(src, 0)) != 1u + hardlink ||
       fs::hard_link_count(name(dest, 0)) != 1)
     return 4;
   for (unsigned i = 0; i < 1024; ++i) {
@@ -49,7 +67,7 @@ int main() {
       if (data[j] != value(i, j))
         return 6;
   }
-  if (fs::read_symlink(dest / "0" / "back") != "..")
+  if (symlink && fs::read_symlink(dest / "0" / "back") != "..")
     return 7;
   unsigned dirs = 0, links = 0, files = 0;
   for (const auto &entry : fs::recursive_directory_iterator(root)) {
@@ -62,12 +80,25 @@ int main() {
     else
       return 8;
   }
-  if (dirs != 290 || links != 2 || files != 2050)
+  if (dirs != 290 || links != 2u * symlink || files != 2048u + 2u * hardlink)
     return 9;
   auto p = root / "deep";
   for (int i = 0; i < 128; ++i)
     p /= "child";
   fs::create_directories(p);
+  auto file = p / ".." / "child" / "payload";
+  auto copy = fs::absolute(p) / "copy";
+  {
+    std::ofstream out(file, std::ios::binary);
+    out << "data";
+    if (!out)
+      return 14;
+  }
+  if (!fs::copy_file(file, copy) || fs::file_size(copy) != 4)
+    return 15;
+  fs::rename(copy, p / "renamed");
+  if (!fs::remove(file) || !fs::remove(p / "renamed"))
+    return 16;
   fs::rename(root / "deep", root / "moved");
   int depth = 0;
   for (auto i = fs::recursive_directory_iterator(root / "moved");

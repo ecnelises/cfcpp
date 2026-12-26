@@ -332,8 +332,27 @@ int main() { example::Site::record(); }
                         self.assertEqual(run.returncode, 42, run.stderr)
 
         def test_filesystem_tree(self):
+            flags = []
+            if os.name == "nt":
+                # Check the host's privileges independently of the target
+                # library. Exercise its error paths when links are denied.
+                with tempfile.TemporaryDirectory() as tmp:
+                    base = Path(tmp)
+                    try:
+                        (base / "sym").symlink_to(".", target_is_directory=True)
+                    except OSError as error:
+                        if error.winerror != 1314:
+                            raise
+                        flags.append("-DTEST_DENY_SYMLINK")
+                    (base / "file").touch()
+                    try:
+                        (base / "alias").hardlink_to(base / "file")
+                    except OSError as error:
+                        if error.winerror != 5:
+                            raise
+                        flags.append("-DTEST_DENY_HARDLINK")
             self.check_native_model("filesystem_tree", 20,
-                                    "1024 binary copies and 128 directory levels\n")
+                                    "1024 binary copies and 128 directory levels\n", *flags)
 
         def test_regex_limits(self):
             self.check_native_model("regex_limits", 20, "1048577 characters and two resource limits\n")

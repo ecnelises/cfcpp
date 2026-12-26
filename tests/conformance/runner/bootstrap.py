@@ -8,7 +8,7 @@ from tempfile import mkdtemp
 
 from .audit import DARWIN, LINUX, check, invoke, native_header, object_verdict, verdict
 from .plan import DRAFTS, require
-from .snapshot import TOOLS, copy_inputs, digest
+from .snapshot import TOOLS, alias_tool, copy_inputs, digest
 
 SMOKE = """template<class T> constexpr T plus_two(T n) { return n + 2; }
 static_assert(plus_two(1) == 3);
@@ -119,7 +119,7 @@ def link_stage(binary, work, stage, rows, options):
             result["binary_sha256"] = digest(output)
             for tool in TOOLS:
                 if tool != "cfcpp":
-                    (output.parent / tool).symlink_to("cfcpp")
+                    alias_tool(output, output.parent / tool)
             shutil.copytree(work / "lib/cfcpp", stage / "lib/cfcpp")
         elif phase == "native-build":
             if not native_header(stage / "smoke", target, executable=True):
