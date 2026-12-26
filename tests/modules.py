@@ -1807,6 +1807,54 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_structured_bindings(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_structured_bindings.cppm",
+                         "semantic-structured-bindings.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_structured_bindings.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_structured_bindings.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_structured_bindings.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "bind"', dumped)
+            (self.path / "semantic_structured_bindings.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_structured_bindings.cfmi",
+                        "semantic-structured-bindings.cpp")
+            self.fixture("semantic_structured_bindings.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_structured_bindings.cppm", "-o", "ssb.o",
+                        "--module-semantic-only", "--module-output=ssb.cfmi")
+            (self.path / "semantic_structured_bindings.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=ssb.cfmi",
+                        "semantic-structured-bindings.cpp", "ssb.o", "-o",
+                        "ssb-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssb-app"],
+                               timeout=15).returncode, 0)
+            self.write("use.cpp", "import semantic_structured_bindings;")
+            # Tamper 1: duplicate binding name
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "sum_pair")
+            t["function"]["return_expr"]["names"] = ["x", "x"]
+            self.write("bad1.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad1.cfmi", "use.cpp")
+            # Tamper 2: invalid decl kind "ptr" on bind
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "sum_pair")
+            t["function"]["return_expr"]["decl"] = "ptr"
+            self.write("bad2.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad2.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

@@ -238,6 +238,21 @@ Json DependentValue::json() const {
       result["decl"] = "ptr";
     result["init"] = left->json();
     result["body"] = right->json();
+  } else if ((op == "bind" || op == "bind_constexpr") && left && right &&
+             !bind_names.empty()) {
+    result["kind"] = op == "bind_constexpr" ? "bind-constexpr" : "bind";
+    Json::Array names;
+    for (auto &n : bind_names)
+      names.emplace_back(n);
+    result["names"] = std::move(names);
+    if (let_const)
+      result["const"] = true;
+    if (let_decl == K::Ref)
+      result["decl"] = "lvalue";
+    else if (let_decl == K::RRef)
+      result["decl"] = "rvalue";
+    result["init"] = left->json();
+    result["body"] = right->json();
   } else if (op == "range_for" && left && right && !field_name.empty()) {
     result["kind"] = "range-for";
     result["name"] = field_name;
@@ -1454,6 +1469,81 @@ ValuePattern DependentValue::parse_return_body(
     seq->right = std::move(next);
     return seq;
   };
+  auto try_parse_binding_decl =
+      [&](std::span<const Token> decl_toks,
+          const vector<string> &cur_params) -> std::shared_ptr<DependentValue> {
+    size_t pos = 0;
+    bool is_ce = false, is_const = false;
+    while (pos < decl_toks.size() &&
+           (decl_toks[pos].is("constexpr") || decl_toks[pos].is("const"))) {
+      bool &flag = decl_toks[pos].is("constexpr") ? is_ce : is_const;
+      if (flag)
+        return {};
+      flag = true;
+      ++pos;
+    }
+    if (is_ce && ctx.opt.dialect.year < 26)
+      return {};
+    if (pos >= decl_toks.size() || !decl_toks[pos].is("auto"))
+      return {};
+    ++pos;
+    if (pos < decl_toks.size() && decl_toks[pos].is("const")) {
+      if (is_const)
+        return {};
+      is_const = true;
+      ++pos;
+    }
+    K decl_kind = K::Void;
+    if (pos < decl_toks.size() &&
+        (decl_toks[pos].is("&") || decl_toks[pos].is("&&"))) {
+      decl_kind = decl_toks[pos].is("&&") ? K::RRef : K::Ref;
+      ++pos;
+    }
+    if (pos >= decl_toks.size() || !decl_toks[pos].is("["))
+      return {};
+    size_t close_br = find_match(decl_toks, pos, "[", "]");
+    if (close_br >= decl_toks.size() || close_br + 1 >= decl_toks.size() ||
+        !decl_toks[close_br + 1].is("=") || close_br + 2 >= decl_toks.size())
+      return {};
+    vector<string> names;
+    FileSet seen_bind;
+    for (size_t i = pos + 1; i < close_br;) {
+      auto &nt = decl_toks[i];
+      if (!nt.id() || keyword(nt.text))
+        return {};
+      bool is_placeholder = ctx.opt.dialect.year >= 26 && nt.text == "_";
+      if (!is_placeholder) {
+        if (!seen_bind.insert(nt.text).second ||
+            std::ranges::find(def.params, nt.text, &TemplateParam::name) !=
+                def.params.end() ||
+            std::ranges::find(cur_params, nt.text) != cur_params.end())
+          return {};
+      }
+      names.push_back(nt.text);
+      ++i;
+      if (i == close_br)
+        break;
+      if (!decl_toks[i].is(",") || i + 1 >= close_br)
+        return {};
+      ++i;
+    }
+    if (names.empty())
+      return {};
+    auto init_toks = decl_toks.subspan(close_br + 2);
+    auto init =
+        DependentValue::parse(ctx, def, init_toks, fields, true, cur_params,
+                              allow_this_fields, false, methods, allow_this);
+    if (!init)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = decl_toks.front().loc;
+    node->op = is_ce ? "bind_constexpr" : "bind";
+    node->bind_names = std::move(names);
+    node->let_const = is_const;
+    node->let_decl = decl_kind;
+    node->left = std::move(init);
+    return node;
+  };
   auto try_parse_local_decl =
       [&](std::span<const Token> decl_toks,
           const vector<string> &cur_params) -> std::shared_ptr<DependentValue> {
@@ -2189,10 +2279,22 @@ ValuePattern DependentValue::parse_return_body(
         return {};
       return make_seq_node(for_loc, std::move(loop_expr), std::move(tail));
     }
-    // Simple local variable declaration: [constexpr|const] (auto|scalar|T) x =
-    // init; rest...
+    // Simple local variable declaration or structured binding:
+    // [constexpr|const] (auto|scalar|T) x = init; rest...
     size_t lsemi = find_semi(toks, 0);
     if (lsemi < toks.size() && lsemi + 1 < toks.size()) {
+      if (auto bnode =
+              try_parse_binding_decl(toks.subspan(0, lsemi), cur_params)) {
+        for (auto &bn : bnode->bind_names)
+          cur_params.push_back(
+              (ctx.opt.dialect.year >= 26 && bn == "_") ? string{} : bn);
+        bnode->right =
+            self_fn(self_fn, toks.subspan(lsemi + 1), depth + 1, cur_params,
+                    must_return, can_break, can_continue);
+        for (size_t i = 0; i < bnode->bind_names.size(); ++i)
+          cur_params.pop_back();
+        return bnode->right ? bnode : nullptr;
+      }
       if (auto node =
               try_parse_local_decl(toks.subspan(0, lsemi), cur_params)) {
         cur_params.push_back(node->field_name);

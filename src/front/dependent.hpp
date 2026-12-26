@@ -240,6 +240,7 @@ struct DependentValue {
   bool let_self = false;
   bool let_const = false;
   K let_decl = K::Void;
+  vector<string> bind_names;
   vector<ValuePattern> elements;
   string op;
   ValuePattern left, right, third;

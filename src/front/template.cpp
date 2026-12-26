@@ -2894,6 +2894,33 @@ void Parser::instantiate_semantic_function(const Template &def) {
       return;
   }
   auto emit_ret_stmt = [&](auto &&self_fn, const DependentValue &node) -> Expr {
+    if ((node.op == "bind" || node.op == "bind_constexpr") && node.left &&
+        node.right && !node.bind_names.empty()) {
+      Expr init_expr = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Ty pat = ty[K::Auto];
+      if (node.let_const)
+        pat = ty.qualify(pat, true);
+      if (node.let_decl == K::Ref)
+        pat = ty.ref(pat, false);
+      else if (node.let_decl == K::RRef)
+        pat = ty.ref(pat, true);
+      Spec spec;
+      spec.constant = node.op == "bind_constexpr";
+      Tokens btoks;
+      btoks.reserve(node.bind_names.size());
+      for (auto &bn : node.bind_names)
+        btoks.push_back({Kind::Id, bn, node.loc});
+      Vars bound_vars;
+      push();
+      Expr decl = decompose(btoks, pat, spec, init_expr, false, &bound_vars);
+      for (auto *bv : bound_vars)
+        param_bindings.push_back({nullptr, ctx.use(bv, node.loc)});
+      Expr rest = self_fn(self_fn, *node.right);
+      param_bindings.resize(param_bindings.size() - bound_vars.size());
+      leave();
+      return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
+    }
     if ((node.op == "let" || node.op == "let_constexpr") && node.left &&
         node.right && !node.field_name.empty()) {
       Expr init_expr = require_input(node.left->substitute(
@@ -3106,7 +3133,8 @@ void Parser::instantiate_semantic_function(const Template &def) {
           (node.left->op == "if" || node.left->op == "if_constexpr" ||
            node.left->op == "if_consteval" ||
            node.left->op == "if_not_consteval" || node.left->op == "let" ||
-           node.left->op == "let_constexpr" || node.left->op == "seq" ||
+           node.left->op == "let_constexpr" || node.left->op == "bind" ||
+           node.left->op == "bind_constexpr" || node.left->op == "seq" ||
            node.left->op == "void_return" || node.left->op == "void_empty" ||
            node.left->op == "void_stmt" || node.left->op == "while" ||
            node.left->op == "do_while" || node.left->op == "switch" ||

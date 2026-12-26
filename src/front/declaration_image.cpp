@@ -683,6 +683,48 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->op = "[]";
       node->left = self(self, part.at("object"), depth + 1);
       node->right = self(self, part.at("index"), depth + 1);
+    } else if (kind == "bind" || kind == "bind-constexpr") {
+      require(in_if);
+      auto &narr = part.at("names").array();
+      require(!narr.empty());
+      FileSet seen_bind;
+      vector<string> bnames;
+      bnames.reserve(narr.size());
+      for (auto &nval : narr) {
+        auto &vname = nval.str();
+        require(!vname.empty() && !vname.contains("::") && !keyword(vname));
+        if (vname != "_")
+          require(seen_bind.insert(vname).second);
+        bnames.push_back(vname);
+      }
+      if (!part.get("const").null())
+        node->let_const = part.at("const").boolean();
+      if (!part.get("decl").null()) {
+        auto &dk = part.at("decl").str();
+        require(dk == "lvalue" || dk == "rvalue");
+        node->let_decl = dk == "lvalue" ? K::Ref : K::RRef;
+      }
+      node->op = kind == "bind-constexpr" ? "bind_constexpr" : "bind";
+      node->left = self(self, part.at("init"), depth + 1, false, can_break,
+                        can_continue, false);
+      if (ordinary_params) {
+        for (auto &bn : bnames) {
+          ModuleDeclarations::TemplateParameter dummy;
+          dummy.name = bn;
+          dummy.value_type = "int";
+          cur_visible.push_back(std::move(dummy));
+        }
+        node->right = self(self, part.at("body"), depth + 1, true, can_break,
+                           can_continue, false);
+        for (size_t i = 0; i < bnames.size(); ++i)
+          cur_visible.pop_back();
+      } else {
+        cur_mp += bnames.size();
+        node->right = self(self, part.at("body"), depth + 1, true, can_break,
+                           can_continue, false);
+        cur_mp -= bnames.size();
+      }
+      node->bind_names = std::move(bnames);
     } else if (kind == "let" || kind == "let-constexpr") {
       require(in_if);
       auto &vname = part.at("name").str();
