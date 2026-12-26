@@ -648,6 +648,14 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
       node->op = kind;
       node->pack_size_param = size_t(i);
+    } else if (kind == "pack-index") {
+      auto p_idx = part.at("pack").integer();
+      require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
+              visible[size_t(p_idx)].is_pack &&
+              !visible[size_t(p_idx)].is_type());
+      node->op = "pack-index";
+      node->pack_index_param = size_t(p_idx);
+      node->left = self(self, part.at("index"), depth + 1);
     } else if (kind == "fold") {
       auto &fop = part.at("operator").str();
       require(fop == "+" || fop == "-" || fop == "*" || fop == "/" ||

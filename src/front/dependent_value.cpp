@@ -226,6 +226,10 @@ Json DependentValue::json() const {
   } else if (pack_size_param) {
     result["kind"] = "sizeof...";
     result["index"] = int(*pack_size_param);
+  } else if (pack_index_param && left) {
+    result["kind"] = "pack-index";
+    result["pack"] = int(*pack_index_param);
+    result["index"] = left->json();
   } else if ((op == "let" || op == "let_constexpr") && left && right &&
              !field_name.empty()) {
     result["kind"] = op == "let_constexpr" ? "let-constexpr" : "let";
@@ -1100,10 +1104,44 @@ struct ValueReader {
         } else {
           auto p =
               std::ranges::find(def.params, token.text, &TemplateParam::name);
-          if (p != def.params.end() &&
-              (!p->pack || record_pack(size_t(p - def.params.begin()))) &&
-              p->type && input.size() >= 2 && input[0].is("::") &&
-              input[1].id() && !keyword(input[1].text)) {
+          if (p != def.params.end() && p->pack && !p->type &&
+              DependentValue::supported(*p) && input.size() >= 3 &&
+              input[0].is("...") && input[1].is("[")) {
+            next();
+            next();
+            int bd = 1, pd = 0, brd = 0;
+            size_t close = 0;
+            while (close < input.size() && bd > 0) {
+              auto &t = input[close];
+              if (t.is("["))
+                ++bd;
+              else if (t.is("]"))
+                --bd;
+              else if (t.is("("))
+                ++pd;
+              else if (t.is(")") && pd > 0)
+                --pd;
+              else if (t.is("{"))
+                ++brd;
+              else if (t.is("}") && brd > 0)
+                --brd;
+              if (bd > 0)
+                ++close;
+            }
+            if (bd != 0 || pd != 0 || brd != 0 || close == 0)
+              return {};
+            auto idx = parse_sub(input.first(close), depth);
+            if (!idx)
+              return {};
+            input = input.subspan(close + 1);
+            node->op = "pack-index";
+            node->pack_index_param = size_t(p - def.params.begin());
+            node->left = std::move(idx);
+          } else if (p != def.params.end() &&
+                     (!p->pack ||
+                      record_pack(size_t(p - def.params.begin()))) &&
+                     p->type && input.size() >= 2 && input[0].is("::") &&
+                     input[1].id() && !keyword(input[1].text)) {
             next();
             auto &mem_tok = next();
             if (!input.empty() && input.front().is("::"))
@@ -3016,6 +3054,29 @@ Result<Expr> DependentValue::substitute(
         return failure(e.what(), e.code.empty() ? "E.template" : e.code,
                        node.loc);
       }
+    }
+    if (node.pack_index_param && node.left) {
+      auto p_idx = *node.pack_index_param;
+      if (p_idx >= def.params.size())
+        return failure("unbound parameter pack", "E.template.pack", node.loc);
+      auto pit = scope.packs.find(def.params[p_idx].name);
+      if (pit == scope.packs.end())
+        return failure("unbound parameter pack", "E.template.pack", node.loc);
+      auto idx_res = self_fn(self_fn, *node.left);
+      if (!idx_res)
+        return idx_res;
+      auto c = try_constant(ctx, *idx_res);
+      if (!c || !(*idx_res)->type || !(*idx_res)->type->plain->integral())
+        return failure("pack index must be an integral constant expression",
+                       "E.template.pack", node.loc);
+      if ((ir::sign((*idx_res)->type->ir_type()) && int64_t(c->bits) < 0) ||
+          c->bits >= pit->second.names.size())
+        return failure("pack index out of range", "E.template.pack", node.loc);
+      auto vit = scope.vars.find(pit->second.names[c->bits]);
+      if (vit == scope.vars.end() || !vit->second || !vit->second->folded)
+        return failure("unbound value pack element", "E.template.pack",
+                       node.loc);
+      return vit->second->folded;
     }
     if (node.pack_size_param) {
       auto index = *node.pack_size_param;

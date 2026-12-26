@@ -3282,6 +3282,12 @@ void emit_canonical_value(Tokens &out, const Template &def,
       out.push_back({Kind::Punct, "...", v.loc});
     }
     out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.pack_index_param && v.left) {
+    emit_canonical_id(out, def.params[*v.pack_index_param].name, v.loc, true);
+    out.push_back({Kind::Punct, "...", v.loc});
+    out.push_back({Kind::Punct, "[", v.loc});
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, "]", v.loc});
   } else if (v.pack_size_param) {
     emit_canonical_id(out, "sizeof", v.loc);
     out.push_back({Kind::Punct, "...", v.loc});

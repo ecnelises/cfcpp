@@ -231,6 +231,7 @@ struct DependentValue {
   std::optional<size_t> method_param;
   std::optional<size_t> type_query_param;
   std::optional<size_t> pack_size_param;
+  std::optional<size_t> pack_index_param;
   std::optional<K> cast_kind;
   std::optional<size_t> cast_param;
   uint64_t literal = 0;

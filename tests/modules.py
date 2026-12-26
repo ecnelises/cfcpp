@@ -1863,6 +1863,35 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_pack_index(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_pack_index.cppm",
+                         "semantic-pack-index.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_pack_index.cppm", "--module-semantic-only",
+                        "-o", "semantic_pack_index.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_pack_index.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "pack-index"', dumped)
+            (self.path / "semantic_pack_index.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_pack_index.cfmi",
+                        "semantic-pack-index.cpp")
+            self.fixture("semantic_pack_index.cppm")
+            self.invoke("", "-std=c++26", "-c", "semantic_pack_index.cppm",
+                        "-o", "spi.o", "--module-semantic-only",
+                        "--module-output=spi.cfmi")
+            (self.path / "semantic_pack_index.cppm").unlink()
+            self.invoke("", "-std=c++26", "-O2", "--module-file=spi.cfmi",
+                        "semantic-pack-index.cpp", "spi.o", "-o", "spi-app")
+            self.assertEqual(
+                subprocess.run([self.path / "spi-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_fold(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_fold.cppm", "semantic-fold.cpp"):
