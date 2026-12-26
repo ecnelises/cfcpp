@@ -612,16 +612,29 @@ DependentClass::parse(Context &ctx, const Template &def) {
             ++tail;
           }
           bool is_noexcept = false;
+          ValuePattern noexcept_expr;
           if (tail < limit && members[tail].is("noexcept")) {
-            is_noexcept = true;
             ++tail;
+            if (tail < limit && members[tail].is("(")) {
+              if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+                return {};
+            } else {
+              is_noexcept = true;
+            }
+          }
+          ValuePattern constraint_expr;
+          if (tail < limit && members[tail].is("requires")) {
+            if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
+                                     false))
+              return {};
           }
           if (tail + 2 != limit || !members[tail].is("=") ||
               !members[tail + 1].is("default"))
             return {};
-          result->defaulted_eqs.push_back({members[0].loc, current_access,
-                                           is_friend, by_value, is_noexcept,
-                                           is_spaceship, std::move(ordering)});
+          result->defaulted_eqs.push_back(
+              {members[0].loc, current_access, is_friend, by_value, is_noexcept,
+               is_spaceship, std::move(ordering), std::move(noexcept_expr),
+               std::move(constraint_expr)});
           members = members.subspan(limit + 1);
           continue;
         }
@@ -673,9 +686,21 @@ DependentClass::parse(Context &ctx, const Template &def) {
           return {};
         size_t tail = s + 4;
         bool is_noexcept = false;
+        ValuePattern noexcept_expr;
         if (tail < members.size() && members[tail].is("noexcept")) {
-          is_noexcept = true;
           ++tail;
+          if (tail < members.size() && members[tail].is("(")) {
+            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+              return {};
+          } else {
+            is_noexcept = true;
+          }
+        }
+        ValuePattern constraint_expr;
+        if (tail < members.size() && members[tail].is("requires")) {
+          if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
+                                   false))
+            return {};
         }
         if (tail + 2 >= members.size() || !members[tail].is("=") ||
             !(members[tail + 1].is("default") ||
@@ -687,7 +712,9 @@ DependentClass::parse(Context &ctx, const Template &def) {
                                    saw_constexpr,
                                    is_noexcept,
                                    members[tail + 1].is("default"),
-                                   members[tail + 1].is("delete")};
+                                   members[tail + 1].is("delete"),
+                                   std::move(noexcept_expr),
+                                   std::move(constraint_expr)};
         members = members.subspan(tail + 3);
         continue;
       }
@@ -726,19 +753,32 @@ DependentClass::parse(Context &ctx, const Template &def) {
           return {};
         size_t tail = close_p + 1;
         bool is_noexcept = false;
+        ValuePattern noexcept_expr;
         if (tail < members.size() && members[tail].is("noexcept")) {
-          is_noexcept = true;
           ++tail;
+          if (tail < members.size() && members[tail].is("(")) {
+            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+              return {};
+          } else {
+            is_noexcept = true;
+          }
+        }
+        ValuePattern constraint_expr;
+        if (tail < members.size() && members[tail].is("requires")) {
+          if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
+                                   false))
+            return {};
         }
         if (tail + 2 >= members.size() || !members[tail].is("=") ||
             !(members[tail + 1].is("default") ||
               members[tail + 1].is("delete")) ||
             !members[tail + 2].is(";"))
           return {};
-        result->assigns.push_back({members[s].loc, current_access, is_move,
-                                   saw_constexpr, is_noexcept,
-                                   members[tail + 1].is("default"),
-                                   members[tail + 1].is("delete")});
+        result->assigns.push_back(
+            {members[s].loc, current_access, is_move, saw_constexpr,
+             is_noexcept, members[tail + 1].is("default"),
+             members[tail + 1].is("delete"), std::move(noexcept_expr),
+             std::move(constraint_expr)});
         members = members.subspan(tail + 3);
         continue;
       }
@@ -1777,6 +1817,13 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   record.size = int(align_up(std::max(1, record.size), record.align));
   record.complete = true;
   for (auto &eq : pattern.defaulted_eqs) {
+    if (eq.constraint_expr) {
+      bool satisfied =
+          constant(ctx, boolean(require_input(eq.constraint_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      if (!satisfied)
+        continue;
+    }
     Function f;
     f.loc = eq.loc;
     if (eq.is_spaceship) {
@@ -1794,11 +1841,19 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     f.constant = true;
     f.defaulted = true;
+    f.constrained = bool(eq.constraint_expr);
     f.inline_decl = true;
     f.weak = true;
     f.defined = true;
-    f.no_throw = eq.is_noexcept;
-    f.explicit_noexcept = eq.is_noexcept;
+    if (eq.noexcept_expr) {
+      f.no_throw =
+          constant(ctx, boolean(require_input(eq.noexcept_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      f.explicit_noexcept = true;
+    } else {
+      f.no_throw = eq.is_noexcept;
+      f.explicit_noexcept = eq.is_noexcept;
+    }
     string opname = eq.is_spaceship ? "operator<=>" : "operator==";
     if (!eq.is_friend) {
       f.owner = &record;
@@ -1823,6 +1878,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     f.symbol = ctx.mangle(f);
     auto *entry = ctx.introduce_function(std::move(f));
+    if (eq.constraint_expr)
+      ctx.member_constraints.insert_or_assign(
+          entry, MemberConstraint{
+                     DelayedBody{eq.constraint_expr->canonical_tokens(def),
+                                 scopes, def.scope, &record, template_depth},
+                     entry->self, true});
     if (eq.is_friend)
       record.friend_functions.insert(entry);
     record.comparisons.push_back(entry);
@@ -2087,6 +2148,13 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     self = saved_self;
   }
   for (auto &ta : pattern.assigns) {
+    if (ta.constraint_expr) {
+      bool satisfied =
+          constant(ctx, boolean(require_input(ta.constraint_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      if (!satisfied)
+        continue;
+    }
     Function f;
     f.owner = &record;
     f.name = record.name + "::operator=";
@@ -2095,8 +2163,16 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.declared_at = ++record.declaration_count;
     f.result = ty.ref(record.type);
     f.constant = ta.is_constexpr;
-    f.no_throw = ta.is_noexcept;
-    f.explicit_noexcept = ta.is_noexcept;
+    f.constrained = bool(ta.constraint_expr);
+    if (ta.noexcept_expr) {
+      f.no_throw =
+          constant(ctx, boolean(require_input(ta.noexcept_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      f.explicit_noexcept = true;
+    } else {
+      f.no_throw = ta.is_noexcept;
+      f.explicit_noexcept = ta.is_noexcept;
+    }
     f.defaulted = ta.is_defaulted;
     f.is_deleted = ta.is_deleted;
     f.inline_decl = !ta.is_deleted;
@@ -2110,32 +2186,60 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     if (ta.is_defaulted)
       f.body = ctx.make(N::Block, ta.loc, nullptr, {});
     f.symbol = ctx.mangle(f);
-    ctx.introduce_function(std::move(f));
+    Function *introduced = ctx.introduce_function(std::move(f));
+    if (ta.constraint_expr)
+      ctx.member_constraints.insert_or_assign(
+          introduced,
+          MemberConstraint{
+              DelayedBody{ta.constraint_expr->canonical_tokens(def), scopes,
+                          def.scope, &record, template_depth},
+              introduced->self, true});
   }
   if (pattern.dtor) {
     auto &td = *pattern.dtor;
-    Function f;
-    f.owner = &record;
-    f.name = record.name + "::~" + unqualified(record.name);
-    f.loc = td.loc;
-    f.access = td.access;
-    f.declared_at = ++record.declaration_count;
-    f.dtor = true;
-    f.result = ty[K::Void];
-    f.constant = td.is_constexpr;
-    f.no_throw = td.is_noexcept;
-    f.explicit_noexcept = td.is_noexcept;
-    f.defaulted = td.is_defaulted;
-    f.is_deleted = td.is_deleted;
-    f.inline_decl = !td.is_deleted;
-    f.weak = true;
-    f.defined = true;
-    f.self =
-        ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
-    if (td.is_defaulted)
-      f.body = ctx.make(N::Block, td.loc, nullptr, {});
-    f.symbol = ctx.mangle(f);
-    ctx.introduce_function(std::move(f));
+    bool dtor_ok =
+        !td.constraint_expr ||
+        constant(ctx, boolean(require_input(td.constraint_expr->substitute(
+                          ctx, def, scopes.back())))) != 0;
+    if (dtor_ok) {
+      Function f;
+      f.owner = &record;
+      f.name = record.name + "::~" + unqualified(record.name);
+      f.loc = td.loc;
+      f.access = td.access;
+      f.declared_at = ++record.declaration_count;
+      f.dtor = true;
+      f.result = ty[K::Void];
+      f.constant = td.is_constexpr;
+      f.constrained = bool(td.constraint_expr);
+      if (td.noexcept_expr) {
+        f.no_throw =
+            constant(ctx, boolean(require_input(td.noexcept_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        f.explicit_noexcept = true;
+      } else {
+        f.no_throw = td.is_noexcept;
+        f.explicit_noexcept = td.is_noexcept;
+      }
+      f.defaulted = td.is_defaulted;
+      f.is_deleted = td.is_deleted;
+      f.inline_decl = !td.is_deleted;
+      f.weak = true;
+      f.defined = true;
+      f.self =
+          ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
+      if (td.is_defaulted)
+        f.body = ctx.make(N::Block, td.loc, nullptr, {});
+      f.symbol = ctx.mangle(f);
+      Function *introduced = ctx.introduce_function(std::move(f));
+      if (td.constraint_expr)
+        ctx.member_constraints.insert_or_assign(
+            introduced,
+            MemberConstraint{
+                DelayedBody{td.constraint_expr->canonical_tokens(def), scopes,
+                            def.scope, &record, template_depth},
+                introduced->self, true});
+    }
   }
   for (auto &tm : pattern.methods) {
     if (tm.constraint_expr) {

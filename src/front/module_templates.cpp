@@ -230,15 +230,17 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &eq : pattern.defaulted_eqs)
         body.defaulted_eqs.push_back({eq.loc, eq.access, eq.is_friend,
                                       eq.by_value, eq.is_noexcept,
-                                      eq.is_spaceship, eq.ordering});
+                                      eq.is_spaceship, eq.ordering,
+                                      eq.noexcept_expr, eq.constraint_expr});
       for (auto &a : pattern.assigns)
         body.assigns.push_back({a.loc, a.access, a.is_move, a.is_constexpr,
-                                a.is_noexcept, a.is_defaulted, a.is_deleted});
+                                a.is_noexcept, a.is_defaulted, a.is_deleted,
+                                a.noexcept_expr, a.constraint_expr});
       if (pattern.dtor) {
         auto &d = *pattern.dtor;
         body.dtor = ClassTemplate::TemplateSpecialDtor{
-            d.loc,         d.access,       d.is_constexpr,
-            d.is_noexcept, d.is_defaulted, d.is_deleted};
+            d.loc,          d.access,     d.is_constexpr,  d.is_noexcept,
+            d.is_defaulted, d.is_deleted, d.noexcept_expr, d.constraint_expr};
       }
       for (auto &c : pattern.ctors) {
         ClassTemplate::TemplateCtor entry_c;
@@ -550,6 +552,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       }
       for (auto &eq : body.defaulted_eqs) {
         if (body.is_union || (eq.by_value && !eq.is_friend) ||
+            (eq.is_noexcept && eq.noexcept_expr) ||
             (!eq.ordering.empty() &&
              (!eq.is_spaceship || (eq.ordering != "strong_ordering" &&
                                    eq.ordering != "weak_ordering" &&
@@ -557,24 +560,36 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(eq.location,
                   eq.is_spaceship ? "invalid defaulted operator<=> in template"
                                   : "invalid defaulted operator== in template");
-        pattern->defaulted_eqs.push_back({eq.location, eq.access, eq.is_friend,
-                                          eq.by_value, eq.is_noexcept,
-                                          eq.is_spaceship, eq.ordering});
+        pattern->defaulted_eqs.push_back(
+            {eq.location, eq.access, eq.is_friend, eq.by_value, eq.is_noexcept,
+             eq.is_spaceship, eq.ordering,
+             rebind_enums(eq.noexcept_expr, ctx, scope),
+             rebind_enums(eq.constraint_expr, ctx, scope)});
       }
       for (auto &a : body.assigns) {
-        if (body.is_union || a.is_defaulted == a.is_deleted)
+        if (body.is_union || (a.is_noexcept && a.noexcept_expr) ||
+            a.is_defaulted == a.is_deleted)
           invalid(a.location, "invalid defaulted assignment in template");
-        pattern->assigns.push_back({a.location, a.access, a.is_move,
-                                    a.is_constexpr, a.is_noexcept,
-                                    a.is_defaulted, a.is_deleted});
+        pattern->assigns.push_back(
+            {a.location, a.access, a.is_move, a.is_constexpr, a.is_noexcept,
+             a.is_defaulted, a.is_deleted,
+             rebind_enums(a.noexcept_expr, ctx, scope),
+             rebind_enums(a.constraint_expr, ctx, scope)});
       }
       if (body.dtor) {
         auto &d = *body.dtor;
-        if (body.is_union || d.is_defaulted == d.is_deleted)
+        if (body.is_union || (d.is_noexcept && d.noexcept_expr) ||
+            d.is_defaulted == d.is_deleted)
           invalid(d.location, "invalid destructor in template");
         pattern->dtor = DependentClass::SpecialDtor{
-            d.location,    d.access,       d.is_constexpr,
-            d.is_noexcept, d.is_defaulted, d.is_deleted};
+            d.location,
+            d.access,
+            d.is_constexpr,
+            d.is_noexcept,
+            d.is_defaulted,
+            d.is_deleted,
+            rebind_enums(d.noexcept_expr, ctx, scope),
+            rebind_enums(d.constraint_expr, ctx, scope)};
       }
       for (auto &c : body.ctors) {
         if (body.is_union || (c.is_explicit && c.explicit_expr) ||

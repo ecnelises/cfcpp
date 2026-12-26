@@ -1589,6 +1589,10 @@ Json ModuleDeclarations::json() const {
             eqrow["spaceship"] = true;
           if (!eq.ordering.empty())
             eqrow["ordering"] = eq.ordering;
+          if (eq.noexcept_expr)
+            eqrow["noexcept_expr"] = eq.noexcept_expr->json();
+          if (eq.constraint_expr)
+            eqrow["constraint_expr"] = eq.constraint_expr->json();
           if (eq.access != Access::Public)
             eqrow["access"] = access_name(eq.access);
           eqs.push_back(std::move(eqrow));
@@ -1654,6 +1658,10 @@ Json ModuleDeclarations::json() const {
           Json arow{{"location", site(a.location)}, {"move", a.is_move},
                     {"constexpr", a.is_constexpr},  {"noexcept", a.is_noexcept},
                     {"defaulted", a.is_defaulted},  {"deleted", a.is_deleted}};
+          if (a.noexcept_expr)
+            arow["noexcept_expr"] = a.noexcept_expr->json();
+          if (a.constraint_expr)
+            arow["constraint_expr"] = a.constraint_expr->json();
           if (a.access != Access::Public)
             arow["access"] = access_name(a.access);
           as.push_back(std::move(arow));
@@ -1667,6 +1675,10 @@ Json ModuleDeclarations::json() const {
                   {"noexcept", d.is_noexcept},
                   {"defaulted", d.is_defaulted},
                   {"deleted", d.is_deleted}};
+        if (d.noexcept_expr)
+          drow["noexcept_expr"] = d.noexcept_expr->json();
+        if (d.constraint_expr)
+          drow["constraint_expr"] = d.constraint_expr->json();
         if (d.access != Access::Public)
           drow["access"] = access_name(d.access);
         rec["destructor"] = std::move(drow);
@@ -2573,6 +2585,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           bool is_friend = eq.at("friend").boolean();
           bool by_value = eq.at("by_value").boolean();
           bool is_noexcept = eq.at("noexcept").boolean();
+          ValuePattern noexcept_expr;
+          if (!eq.get("noexcept_expr").null()) {
+            require(!is_noexcept);
+            noexcept_expr =
+                read_value(eq.at("noexcept_expr"), entry.parameters);
+          }
+          ValuePattern constraint_expr;
+          if (!eq.get("constraint_expr").null())
+            constraint_expr =
+                read_value(eq.at("constraint_expr"), entry.parameters);
           bool is_spaceship =
               !eq.get("spaceship").null() && eq.at("spaceship").boolean();
           string ordering;
@@ -2583,9 +2605,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                   (is_spaceship && (ordering == "strong_ordering" ||
                                     ordering == "weak_ordering" ||
                                     ordering == "partial_ordering")));
-          body.defaulted_eqs.push_back({site(eq), read_access(eq), is_friend,
-                                        by_value, is_noexcept, is_spaceship,
-                                        std::move(ordering)});
+          body.defaulted_eqs.push_back(
+              {site(eq), read_access(eq), is_friend, by_value, is_noexcept,
+               is_spaceship, std::move(ordering), std::move(noexcept_expr),
+               std::move(constraint_expr)});
         }
       }
       vector<string> earlier_fields;
@@ -2735,11 +2758,23 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         for (auto &arow : record.at("assignments").array()) {
           bool is_defaulted = arow.at("defaulted").boolean();
           bool is_deleted = arow.at("deleted").boolean();
+          bool is_noexcept = arow.at("noexcept").boolean();
+          ValuePattern noexcept_expr;
+          if (!arow.get("noexcept_expr").null()) {
+            require(!is_noexcept);
+            noexcept_expr =
+                read_value(arow.at("noexcept_expr"), entry.parameters);
+          }
+          ValuePattern constraint_expr;
+          if (!arow.get("constraint_expr").null())
+            constraint_expr =
+                read_value(arow.at("constraint_expr"), entry.parameters);
           require(is_defaulted != is_deleted);
           body.assigns.push_back(
               {site(arow), read_access(arow), arow.at("move").boolean(),
-               arow.at("constexpr").boolean(), arow.at("noexcept").boolean(),
-               is_defaulted, is_deleted});
+               arow.at("constexpr").boolean(), is_noexcept, is_defaulted,
+               is_deleted, std::move(noexcept_expr),
+               std::move(constraint_expr)});
         }
       }
       if (!record.get("destructor").null()) {
@@ -2747,14 +2782,27 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         auto &drow = record.at("destructor");
         bool is_defaulted = drow.at("defaulted").boolean();
         bool is_deleted = drow.at("deleted").boolean();
+        bool is_noexcept = drow.at("noexcept").boolean();
+        ValuePattern noexcept_expr;
+        if (!drow.get("noexcept_expr").null()) {
+          require(!is_noexcept);
+          noexcept_expr =
+              read_value(drow.at("noexcept_expr"), entry.parameters);
+        }
+        ValuePattern constraint_expr;
+        if (!drow.get("constraint_expr").null())
+          constraint_expr =
+              read_value(drow.at("constraint_expr"), entry.parameters);
         require(is_defaulted != is_deleted);
         body.dtor =
             ClassTemplate::TemplateSpecialDtor{site(drow),
                                                read_access(drow),
                                                drow.at("constexpr").boolean(),
-                                               drow.at("noexcept").boolean(),
+                                               is_noexcept,
                                                is_defaulted,
-                                               is_deleted};
+                                               is_deleted,
+                                               std::move(noexcept_expr),
+                                               std::move(constraint_expr)};
       }
       if (!record.get("methods").null()) {
         require(!body.is_union);

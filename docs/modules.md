@@ -425,12 +425,13 @@ constexpr string-literal pointers (including `inline constexpr` variables,
 aggregates, arrays, nonzero offsets, and wide/UTF character literals),
 constexpr function pointers (including overloaded functions,
 `inline constexpr` variables, aggregates, and arrays),
-defaulted `operator==` on classes,
+defaulted `operator==` and `operator<=>` on classes,
 non-empty `constexpr` constructor bodies, unqualified member calls,
 cross-module semantic template calls/concepts/constants, and
-`while`/`for`/range-`for`/`do-while` loops (with `break`/`continue`), `switch`
+`while`/`for`/range-`for`/`do-while` loops (with `break`/`continue`),
+structured bindings (standalone and in range-`for`), `switch`
 statements, C++23 `if consteval`/`if !consteval`, trailing return types,
-member trailing `requires`-clauses, and conditional
+member and special-member trailing `requires`-clauses, and conditional
 `explicit(expr)`/`noexcept(expr)` specifiers in semantic template bodies,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.

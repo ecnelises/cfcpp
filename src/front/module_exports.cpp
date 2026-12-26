@@ -371,6 +371,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 eqrow["spaceship"] = true;
               if (!eq.ordering.empty())
                 eqrow["ordering"] = eq.ordering;
+              if (eq.noexcept_expr)
+                eqrow["noexcept_expr"] = eq.noexcept_expr->json();
+              if (eq.constraint_expr)
+                eqrow["constraint_expr"] = eq.constraint_expr->json();
               if (eq.access != Access::Public)
                 eqrow["access"] =
                     eq.access == Access::Private ? "private" : "protected";
@@ -439,6 +443,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                   {"location", location(a.loc)}, {"move", a.is_move},
                   {"constexpr", a.is_constexpr}, {"noexcept", a.is_noexcept},
                   {"defaulted", a.is_defaulted}, {"deleted", a.is_deleted}};
+              if (a.noexcept_expr)
+                arow["noexcept_expr"] = a.noexcept_expr->json();
+              if (a.constraint_expr)
+                arow["constraint_expr"] = a.constraint_expr->json();
               if (a.access != Access::Public)
                 arow["access"] =
                     a.access == Access::Private ? "private" : "protected";
@@ -453,6 +461,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                       {"noexcept", d.is_noexcept},
                       {"defaulted", d.is_defaulted},
                       {"deleted", d.is_deleted}};
+            if (d.noexcept_expr)
+              drow["noexcept_expr"] = d.noexcept_expr->json();
+            if (d.constraint_expr)
+              drow["constraint_expr"] = d.constraint_expr->json();
             if (d.access != Access::Public)
               drow["access"] =
                   d.access == Access::Private ? "private" : "protected";

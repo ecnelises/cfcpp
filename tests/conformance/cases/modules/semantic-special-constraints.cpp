@@ -1,0 +1,24 @@
+/* cf-test
+purpose = "Support noexcept(expr) and requires-clauses on semantic special members"
+clauses = ["module.interface", "special", "temp.constr.decl"]
+mode = "run"
+result = 0
+years = [20, 23, 26]
+units = ["units/semantic_special_constraints.cppm"]
+*/
+import semantic_special_constraints;
+
+constexpr Cell<int> a{5};
+constexpr Cell<int> b{5};
+constexpr Cell<int> c{6};
+static_assert(a == b);
+static_assert(a != c);
+static_assert(noexcept(a == b));
+
+int main() {
+  Cell<int> x{1}, y{2};
+  bool eq_noex = noexcept(x = y);
+  x = y;
+  Cell<double> d{3.0};
+  return (eq_noex && x == y && d.value == 3.0) ? 0 : 1;
+}

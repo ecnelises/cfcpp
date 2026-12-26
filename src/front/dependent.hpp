@@ -78,6 +78,8 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_spaceship = false;
     string ordering;
+    ValuePattern noexcept_expr;
+    ValuePattern constraint_expr;
   };
   struct SpecialAssign {
     Loc loc;
@@ -87,6 +89,8 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_defaulted = false;
     bool is_deleted = false;
+    ValuePattern noexcept_expr;
+    ValuePattern constraint_expr;
   };
   struct SpecialDtor {
     Loc loc;
@@ -95,6 +99,8 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_defaulted = false;
     bool is_deleted = false;
+    ValuePattern noexcept_expr;
+    ValuePattern constraint_expr;
   };
   struct MethodParam {
     string name;

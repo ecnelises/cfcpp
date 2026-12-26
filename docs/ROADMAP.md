@@ -97,7 +97,8 @@ library requirement with a reproducible example.
    `const`/`constexpr`, injected-class-name, reference, and pointer
    variable, mutating statement-sequence, compound
    assignment, increment/decrement, `while`/`for`/range-`for`/`do-while` loop (with
-   `break`/`continue`), `switch` (`case`/`default`), `sizeof`/`alignof`
+   `break`/`continue`), structured bindings (standalone and in range-`for`),
+   `switch` (`case`/`default`), `sizeof`/`alignof`
    scalar and expression queries, reference-returning, bare-`this`, and
    `void`-returning `constexpr`,
    `consteval` and `inline` free and
@@ -113,12 +114,14 @@ library requirement with a reproducible example.
    with deduction, trailing `requires`-clauses, constraints, overloads,
    and aggregate returns),
    defaulted `operator==` and `operator<=>` (auto and explicit ordering
-   categories), `static_assert`, overloaded member (including compound
+   categories, on both class templates and ordinary exported classes),
+   `static_assert`, overloaded member (including compound
    assignment, inc/dec, `->`, `<=>`, and C++23 static `operator()`/`[]`)
    and conversion operators, parameter default arguments, injected-class-name
    self-references, dependent template-id base constructor initializers,
    partial class and variable template specializations, defaulted/deleted
-   assignment operators and destructors,
+   assignment operators and destructors (with `noexcept(expr)` and
+   `requires`-clauses),
    and defaulted/deleted, delegating, or `constexpr` (empty- or
    statement-body) constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,

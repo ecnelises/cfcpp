@@ -1863,6 +1863,55 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_special_constraints(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_special_constraints.cppm",
+                         "semantic-special-constraints.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_special_constraints.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_special_constraints.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_special_constraints.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"noexcept_expr"', dumped)
+            self.assertIn('"constraint_expr"', dumped)
+            (self.path / "semantic_special_constraints.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_special_constraints.cfmi",
+                        "semantic-special-constraints.cpp")
+            self.fixture("semantic_special_constraints.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_special_constraints.cppm", "-o", "ssc.o",
+                        "--module-semantic-only", "--module-output=ssc.cfmi")
+            (self.path / "semantic_special_constraints.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=ssc.cfmi",
+                        "semantic-special-constraints.cpp", "ssc.o", "-o",
+                        "ssc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssc-app"],
+                               timeout=15).returncode, 0)
+            self.write("use.cpp", "import semantic_special_constraints;")
+            # Tamper: both noexcept and noexcept_expr on destructor
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Cell")
+            t["record"]["destructor"]["noexcept"] = True
+            self.write("bad1.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad1.cfmi", "use.cpp")
+            # Tamper: both noexcept and noexcept_expr on defaulted_eq
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Cell")
+            t["record"]["defaulted_eqs"][0]["noexcept"] = True
+            self.write("bad2.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad2.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",
