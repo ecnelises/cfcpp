@@ -1521,6 +1521,8 @@ Json ModuleDeclarations::json() const {
             Json prow{{"name", p.name},
                       {"location", site(p.location)},
                       {"type", describe(p.type)}};
+            if (p.is_object_param)
+              prow["object"] = true;
             if (p.default_value)
               prow["default"] = p.default_value->json();
             ps.push_back(std::move(prow));
@@ -1535,6 +1537,8 @@ Json ModuleDeclarations::json() const {
                     {"constexpr", m.is_constexpr},
                     {"consteval", m.is_consteval},
                     {"noexcept", m.is_noexcept}};
+          if (m.ref_qualifier != K::Void)
+            mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
           if (m.is_conversion)
             mrow["conversion"] = true;
           if (m.is_explicit)
@@ -2578,6 +2582,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           bool is_constexpr = mrow.at("constexpr").boolean();
           bool is_consteval = mrow.at("consteval").boolean();
           bool is_noexcept = mrow.at("noexcept").boolean();
+          K ref_qualifier = K::Void;
+          if (!mrow.get("ref").null()) {
+            auto &rk = mrow.at("ref").str();
+            require(!is_static && (rk == "lvalue" || rk == "rvalue"));
+            ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
+          }
           if (is_conversion)
             require(mname.empty() && !is_static);
           else {
@@ -2602,15 +2612,20 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                            is_consteval,
                                            is_noexcept,
                                            is_conversion,
-                                           is_explicit};
+                                           is_explicit,
+                                           ref_qualifier};
           FileSet pseen;
           bool saw_default = false;
-          for (auto &p : mrow.at("parameters").array()) {
+          auto &mparams = mrow.at("parameters").array();
+          for (size_t pi = 0; pi < mparams.size(); ++pi) {
+            auto &p = mparams[pi];
             auto &pid = p.at("name").str();
             if (!pid.empty()) {
               identifier(pid, dialect);
               require(pseen.insert(pid).second);
             }
+            bool is_object_param =
+                !p.get("object").null() && p.at("object").boolean();
             ValuePattern dval;
             if (!p.get("default").null()) {
               saw_default = true;
@@ -2618,18 +2633,25 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             } else {
               require(!saw_default);
             }
+            if (is_object_param)
+              require(dialect.year >= 23 && pi == 0 && !is_static &&
+                      !is_const && ref_qualifier == K::Void && !is_conversion &&
+                      !dval);
             tm.params.push_back(
                 {pid, site(p),
                  read_pattern(p.at("type"), entry.parameters, 0, true),
-                 std::move(dval)});
+                 std::move(dval), is_object_param});
           }
           if (is_conversion)
             require(tm.params.empty());
-          tm.return_expr =
-              read_value(mrow.at("return_expr"), entry.parameters,
-                         is_static ? std::span<const string>{} : earlier_fields,
-                         true, tm.params.size(), true, false,
-                         !is_static && !body.bases.empty(), !is_static);
+          bool has_object_param =
+              !tm.params.empty() && tm.params[0].is_object_param;
+          bool implicit_obj = !is_static && !has_object_param;
+          tm.return_expr = read_value(
+              mrow.at("return_expr"), entry.parameters,
+              implicit_obj ? earlier_fields : std::span<const string>{}, true,
+              tm.params.size(), true, false,
+              implicit_obj && !body.bases.empty(), implicit_obj);
           body.methods.push_back(std::move(tm));
         }
       }

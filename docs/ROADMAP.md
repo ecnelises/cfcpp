@@ -100,7 +100,8 @@ library requirement with a reproducible example.
    scalar and expression queries, reference-returning, bare-`this`, and
    `void`-returning `constexpr`,
    `consteval` and `inline` free and
-   non-virtual member functions (including `const` overloads, `static`
+   non-virtual member functions (including `const` and ref-qualified
+   `&`/`&&` overloads, C++23 explicit object parameters, `static`
    methods, unambiguous same-class and unqualified member calls,
    inherited fields and dependent `this->field`, cross-module semantic
    template calls/concepts/constants, explicit specialization

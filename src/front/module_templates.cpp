@@ -275,11 +275,12 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_consteval,
             m.is_noexcept,
             m.is_conversion,
-            m.is_explicit};
+            m.is_explicit,
+            m.ref_qualifier};
         for (auto &p : m.params)
           entry_m.params.push_back({p.name, p.loc,
                                     Pattern::capture(ctx, scope, p.type),
-                                    p.default_value});
+                                    p.default_value, p.is_object_param});
         body.methods.push_back(std::move(entry_m));
       }
       for (auto &field : pattern.fields) {
@@ -619,7 +620,10 @@ void ModuleDeclarations::restore_templates(Context &ctx,
              (m.is_explicit ||
               (m.is_static && m.name.starts_with("operator") &&
                !(ctx.opt.dialect.year >= 23 &&
-                 (m.name == "operator()" || m.name == "operator[]"))))))
+                 (m.name == "operator()" || m.name == "operator[]"))))) ||
+            (m.ref_qualifier != K::Void &&
+             (m.is_static ||
+              (m.ref_qualifier != K::Ref && m.ref_qualifier != K::RRef))))
           invalid(m.location, "invalid member function in template");
         DependentClass::Method dm{m.name,
                                   m.location,
@@ -633,15 +637,24 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_consteval,
                                   m.is_noexcept,
                                   m.is_conversion,
-                                  m.is_explicit};
+                                  m.is_explicit,
+                                  m.ref_qualifier};
         bool saw_default = false;
-        for (auto &p : m.params) {
+        for (size_t pi = 0; pi < m.params.size(); ++pi) {
+          auto &p = m.params[pi];
+          if (p.is_object_param &&
+              (ctx.opt.dialect.year < 23 || pi != 0 || m.is_static ||
+               m.is_const || m.ref_qualifier != K::Void || m.is_conversion ||
+               bool(p.default_value)))
+            invalid(p.location,
+                    "invalid explicit object parameter in template method");
           if (p.default_value)
             saw_default = true;
           else if (saw_default)
             invalid(p.location, "missing default argument in template method");
           dm.params.push_back({p.name, p.location, p.type.intern(ctx, scope),
-                               rebind_enums(p.default_value, ctx, scope)});
+                               rebind_enums(p.default_value, ctx, scope),
+                               p.is_object_param});
         }
         pattern->methods.push_back(std::move(dm));
       }

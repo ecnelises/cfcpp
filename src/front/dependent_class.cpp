@@ -130,9 +130,9 @@ DependentClass::parse(Context &ctx, const Template &def) {
     Tokens ret_tokens;
   };
   vector<PendingMethod> pending_methods;
-  auto parse_method_params = [&](std::span<const Token> plist,
-                                 vector<MethodParam> &out_params,
-                                 vector<string> &out_names) -> bool {
+  auto parse_method_params =
+      [&](std::span<const Token> plist, vector<MethodParam> &out_params,
+          vector<string> &out_names, bool allow_object_param = false) -> bool {
     FileSet pseen;
     bool saw_default = false;
     while (!plist.empty()) {
@@ -171,6 +171,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
       if (part.empty() ||
           std::ranges::any_of(part, [](auto &tok) { return tok.is("..."); }))
         return false;
+      bool is_object_param = false;
+      if (out_params.empty() && part.front().is("this")) {
+        if (!allow_object_param || eq != size_t(-1) || part.size() < 2)
+          return false;
+        is_object_param = true;
+        part = part.subspan(1);
+      }
       ValuePattern dval;
       auto decl_part = part;
       if (eq != size_t(-1)) {
@@ -200,7 +207,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
       auto ptype = DependentType::parse(ctx, def, ptype_span, 0, body[1].text);
       if (!ptype)
         return false;
-      out_params.push_back({pname, ploc, std::move(*ptype), std::move(dval)});
+      out_params.push_back(
+          {pname, ploc, std::move(*ptype), std::move(dval), is_object_param});
       out_names.push_back(std::move(pname));
       if (comma == plist.size())
         break;
@@ -925,8 +933,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
             return {};
           size_t tail = type_end + 2;
           bool is_const = false, is_noexcept = false;
+          K ref_qualifier = K::Void;
           if (tail < members.size() && members[tail].is("const")) {
             is_const = true;
+            ++tail;
+          }
+          if (tail < members.size() &&
+              (members[tail].is("&") || members[tail].is("&&"))) {
+            ref_qualifier = members[tail].is("&&") ? K::RRef : K::Ref;
             ++tail;
           }
           if (tail < members.size() && members[tail].is("noexcept")) {
@@ -959,6 +973,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             pm.method.is_noexcept = is_noexcept;
             pm.method.is_conversion = true;
             pm.method.is_explicit = saw_explicit;
+            pm.method.ref_qualifier = ref_qualifier;
             pm.ret_tokens.assign(members.begin() + tail + 1,
                                  members.begin() + close_b);
             pending_methods.push_back(std::move(pm));
@@ -1069,9 +1084,15 @@ DependentClass::parse(Context &ctx, const Template &def) {
             if (close_p < members.size() && pdepth == 0) {
               size_t tail = close_p + 1;
               bool is_const = false, is_noexcept = false;
+              K ref_qualifier = K::Void;
               if (!saw_static && tail < members.size() &&
                   members[tail].is("const")) {
                 is_const = true;
+                ++tail;
+              }
+              if (!saw_static && tail < members.size() &&
+                  (members[tail].is("&") || members[tail].is("&&"))) {
+                ref_qualifier = members[tail].is("&&") ? K::RRef : K::Ref;
                 ++tail;
               }
               if (tail < members.size() && members[tail].is("noexcept")) {
@@ -1107,10 +1128,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   pm.method.is_constexpr = saw_constexpr;
                   pm.method.is_consteval = saw_consteval;
                   pm.method.is_noexcept = is_noexcept;
+                  pm.method.ref_qualifier = ref_qualifier;
                   auto plist =
                       members.subspan(open_p + 1, close_p - (open_p + 1));
+                  bool allow_obj = !saw_static && !is_const &&
+                                   ref_qualifier == K::Void &&
+                                   ctx.opt.dialect.year >= 23;
                   if (!parse_method_params(plist, pm.method.params,
-                                           pm.param_names))
+                                           pm.param_names, allow_obj))
                     return {};
                   pm.ret_tokens.assign(members.begin() + tail + 1,
                                        members.begin() + close_b);
@@ -1371,12 +1396,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
     result->ctors.push_back(std::move(pc.ctor));
   }
   for (auto &pm : pending_methods) {
-    auto allowed_fields = pm.method.is_static
-                              ? std::span<const string>{}
-                              : std::span<const string>(method_fields);
-    auto allowed_methods = pm.method.is_static
-                               ? std::span<const string>(static_methods)
-                               : std::span<const string>(member_methods);
+    bool has_object_param =
+        !pm.method.params.empty() && pm.method.params[0].is_object_param;
+    bool implicit_obj = !pm.method.is_static && !has_object_param;
+    auto allowed_fields = implicit_obj ? std::span<const string>(method_fields)
+                                       : std::span<const string>{};
+    auto allowed_methods = implicit_obj
+                               ? std::span<const string>(member_methods)
+                               : std::span<const string>(static_methods);
     string_view self_name =
         pm.method.result.self_type && pm.method.result.layers.empty()
             ? string_view(body[1].text)
@@ -1386,8 +1413,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                    pm.method.result.layers.empty();
     pm.method.return_expr = DependentValue::parse_return_body(
         ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name,
-        !pm.method.is_static && has_bases, is_void, allowed_methods,
-        !pm.method.is_static);
+        implicit_obj && has_bases, is_void, allowed_methods, implicit_obj);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));
@@ -1914,6 +1940,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.result = res;
     f.is_static = tm.is_static;
     f.is_const = tm.is_const;
+    f.ref_qualifier = tm.ref_qualifier;
     f.constant = tm.is_constexpr || tm.is_consteval;
     f.immediate = tm.is_consteval;
     f.inline_decl = true;
@@ -1931,13 +1958,14 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
         diagnostic(tp.loc,
                    "invalid parameter type in template member function");
       auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+      param->object_parameter = tp.is_object_param;
       if (tp.default_value)
         param->init =
             eval_init_expr(eval_init_expr, pt, *tp.default_value, nullptr, {});
       f.params.push_back(param);
       param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
     }
-    if (!f.is_static)
+    if (!f.is_static && (f.params.empty() || !f.params[0]->object_parameter))
       f.self = ctx.variable("this",
                             ty.ptr(ty.qualify(record.type, f.is_const, false)),
                             tm.loc, Storage::Parameter);

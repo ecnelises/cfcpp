@@ -458,6 +458,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 Json prow{{"name", p.name},
                           {"location", location(p.loc)},
                           {"type", type_pattern(p.type, domains)}};
+                if (p.is_object_param)
+                  prow["object"] = true;
                 if (p.default_value)
                   prow["default"] = p.default_value->json();
                 ps.push_back(std::move(prow));
@@ -472,6 +474,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                         {"constexpr", m.is_constexpr},
                         {"consteval", m.is_consteval},
                         {"noexcept", m.is_noexcept}};
+              if (m.ref_qualifier != K::Void)
+                mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
               if (m.is_conversion)
                 mrow["conversion"] = true;
               if (m.is_explicit)

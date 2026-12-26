@@ -351,7 +351,9 @@ self-references in constructor and method signatures, overloaded member
 operators (`operator[]`, `operator()`, C++23 static `operator()`/`operator[]`,
 compound assignment, inc/dec, `->`, `<=>`,
 arithmetic, bitwise, and comparison), explicit/implicit conversion
-operators, reference-returning methods and function templates, bare `this`,
+operators, method and conversion ref-qualifiers (`&`/`&&`), C++23
+explicit object parameters, reference-returning methods and function
+templates, bare `this`,
 and simple return-expression, `if`/`if constexpr` return,
 local `const`/`constexpr` variable, mutating statement-sequence,
 compound assignment, increment/decrement, or `void`-returning

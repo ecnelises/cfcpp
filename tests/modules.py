@@ -1445,6 +1445,55 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_refqual_this(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_refqual_this.cppm",
+                         "semantic-refqual-this.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_refqual_this.cppm", "--module-semantic-only",
+                        "-o", "semantic_refqual_this.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_refqual_this.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"ref": "lvalue"', dumped)
+            self.assertIn('"ref": "rvalue"', dumped)
+            self.assertIn('"object": true', dumped)
+            (self.path / "semantic_refqual_this.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_refqual_this.cfmi",
+                        "semantic-refqual-this.cpp")
+            self.fixture("semantic_refqual_this.cppm")
+            self.invoke("", "-c", "semantic_refqual_this.cppm", "-o", "srt.o",
+                        "--module-semantic-only", "--module-output=srt.cfmi")
+            (self.path / "semantic_refqual_this.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=srt.cfmi",
+                        "semantic-refqual-this.cpp", "srt.o", "-o", "srt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "srt-app"],
+                               timeout=15).returncode, 42)
+            # Tamper 1: ref-qualifier on a static method
+            self.write("use.cpp", "import semantic_refqual_this;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "QualBox")
+            t["record"]["methods"][0]["static"] = True
+            self.write("bad1.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad1.cfmi", "use.cpp")
+            # Tamper 2: explicit object parameter combined with const
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "QualBox")
+            m = next(x for x in t["record"]["methods"]
+                     if x["name"] == "get_explicit")
+            m["const"] = True
+            self.write("bad2.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad2.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

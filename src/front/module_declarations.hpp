@@ -327,6 +327,7 @@ struct ModuleDeclarations {
       Loc location;
       Pattern type;
       ValuePattern default_value;
+      bool is_object_param = false;
     };
     struct TemplateCtorInit {
       string target;
@@ -365,6 +366,7 @@ struct ModuleDeclarations {
       bool is_noexcept = false;
       bool is_conversion = false;
       bool is_explicit = false;
+      K ref_qualifier = K::Void;
     };
     struct Member {
       string name;
