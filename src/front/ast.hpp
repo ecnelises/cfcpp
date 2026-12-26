@@ -406,12 +406,14 @@ SpecialMember destruction_of(Ty type);
 SpecialMember default_construction_of(Ty type);
 bool const_default_constructible(Ty type, int year);
 
+enum class DllStorage { None, Import, Export };
 struct Record {
   string name;
   Loc loc;
   Ty type = nullptr;
   int size = 0, align = 1;
   DeclaredAlignment declared_alignment;
+  DllStorage dll = DllStorage::None;
   bool complete = false, is_union = false, is_class = false;
   bool anonymous_union = false;
   bool lambda = false, captureless = false, contract_scope = false;
@@ -792,7 +794,6 @@ struct TransferUse {
   Loc loc;
   bool move, const_source;
 };
-enum class DllStorage { None, Import, Export };
 struct Context {
   const CompileRequest &opt;
   std::optional<ModuleVisibility> modules;

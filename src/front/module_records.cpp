@@ -1647,7 +1647,8 @@ void ModuleDeclarations::define_records(
       }
       f.symbol = ctx.mangle(f);
       if (m.dll_import)
-        ctx.dll_linkage(f.symbol, DllStorage::Import, f.loc, f.defined, false);
+        ctx.dll_linkage(f.symbol, DllStorage::Import, f.loc,
+                        f.defined && !f.inline_decl, false);
       ctx.introduce_function(std::move(f));
     }
     try {

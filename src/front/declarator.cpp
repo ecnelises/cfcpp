@@ -68,6 +68,10 @@ int Parser::alignment_specifier(const Loc &loc) {
   return int(alignment);
 }
 
+bool Parser::dll_specifier() const {
+  return is("__declspec") && ctx.opt.target.windows_x64() &&
+         (is("dllimport", 2) || is("dllexport", 2));
+}
 void Parser::windows_declspec(Spec &spec, bool class_head) {
   need("__declspec");
   need("(");
@@ -80,15 +84,15 @@ void Parser::windows_declspec(Spec &spec, bool class_head) {
                    "E.windows.declspec");
       spec.aligned = true;
       spec.align = std::max(spec.align, alignment);
-    } else if (class_head)
-      diagnostic(attr.loc, "unsupported class attribute '" + attr.text + "'",
-                 "E.windows.declspec");
-    else if (attr.is("dllimport") || attr.is("dllexport")) {
+    } else if (attr.is("dllimport") || attr.is("dllexport")) {
       auto dll = attr.is("dllimport") ? DllStorage::Import : DllStorage::Export;
       if (spec.dll != DllStorage::None && spec.dll != dll)
         diagnostic(attr.loc, "conflicting DLL linkage", "E.windows.dll");
       spec.dll = dll;
-    } else if (attr.is("thread")) {
+    } else if (class_head)
+      diagnostic(attr.loc, "unsupported class attribute '" + attr.text + "'",
+                 "E.windows.declspec");
+    else if (attr.is("thread")) {
       if (spec.thread_storage)
         diagnostic(attr.loc, "duplicate thread storage", "E.decl.thread");
       spec.thread_storage = true;

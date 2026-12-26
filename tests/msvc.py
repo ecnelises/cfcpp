@@ -54,6 +54,27 @@ def check_dll(compiler, reference):
                     raise AssertionError("expected zero AddressOfEntryPoint")
 
 
+def check_dll_classes(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "dll_class.cpp"
+    for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+        with tempfile.TemporaryDirectory(prefix="cfcpp dll class ") as tmp, chdir(tmp):
+            exe = Path("caller.exe").resolve()
+            cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                  "/MD", "/GS-", level, "/Ob0", source]
+            cf = [compiler, "--target=x86_64-windows-msvc", "-std=c++20", opt, source]
+            run(*cl, "/DPROVIDER", "/LD", "/Fepeer.dll", "/link", "/INCREMENTAL:NO")
+            run(*cf, "peer.lib", "-o", exe)
+            run(exe, expected=42)
+            run(*cf, "-DPROVIDER", "-shared", "-o", "mine.dll")
+            run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", "mine.lib")
+            run(exe, expected=42)
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                args = [compiler, "--target=" + target, "-std=c++20", opt, source]
+                run(*args, "-DPROVIDER", "-shared", "-o", "self.dll")
+                run(*args, "-L.", "-lself", "-o", exe)
+                run(exe, expected=42)
+
+
 def check_templates(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "msvc_templates.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp templates ") as tmp, chdir(tmp):
@@ -125,3 +146,5 @@ if __name__ == "__main__":
     print("8 Windows x64 stack walks passed")
     check_dll(args.compiler.resolve(), args.reference)
     print("12 Windows x64 DLL executions passed")
+    check_dll_classes(args.compiler.resolve(), args.reference)
+    print("8 Windows x64 DLL class executions passed")

@@ -297,9 +297,15 @@ void ModuleDeclarations::restore_objects(
       v->constant = sf.constant;
       v->thread_storage = sf.thread_storage;
       v->inline_storage = sf.inline_storage;
-      if (sf.dll_import)
-        ctx.dll_linkage(v->symbol, DllStorage::Import, loc, sf.defined, false,
+      if (sf.dll_import) {
+        bool constant = type->is_const && !type->is_volatile &&
+                        (type->integral() || type->k == K::Enum) &&
+                        !sf.value.empty();
+        if (sf.defined && !sf.inline_storage && !constant)
+          invalid(loc, "invalid imported static member initializer");
+        ctx.dll_linkage(v->symbol, DllStorage::Import, loc, false, false,
                         sf.thread_storage);
+      }
       v->imported = !v->inline_storage;
       if (!sf.value.empty()) {
         if (!usable(*v, sf.value))

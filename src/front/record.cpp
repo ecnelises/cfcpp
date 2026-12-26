@@ -55,6 +55,9 @@ Ty Parser::record(bool define) {
   if (aligned && !class_head)
     diagnostic(key.loc, "alignment requires a class declaration",
                "E.align.target");
+  if (spec.dll != DllStorage::None && (!class_head || unnamed || fn))
+    diagnostic(key.loc, "DLL linkage requires a named non-local class",
+               "E.windows.dll");
   // A block declaration can hide an outer class with the same spelling.
   // An elaborated type in an object declaration still finds that class.
   if (!t || (declares &&
@@ -90,6 +93,13 @@ Ty Parser::record(bool define) {
   if (class_head) {
     bool defining = !is(";");
     auto r = t->record;
+    if (spec.dll != DllStorage::None) {
+      if (t->unit_local ||
+          (r->dll != spec.dll && (r->complete || r->dll != DllStorage::None)))
+        diagnostic(key.loc, "invalid or conflicting DLL class linkage",
+                   "E.windows.dll");
+      r->dll = spec.dll;
+    }
     r->declared_alignment.merge(aligned ? alignment : -1,
                                 r->complete ? r->align : 0, r->complete,
                                 defining, key.loc);
@@ -217,8 +227,10 @@ void Parser::conversion_declaration(Spec spec, size_t start) {
 Spec Parser::member_specifiers() {
   Spec spec;
   while (is("constexpr") || is("explicit") || is("inline") || is("consteval") ||
-         is("virtual")) {
-    if (take("constexpr"))
+         is("virtual") || dll_specifier()) {
+    if (dll_specifier())
+      windows_declspec(spec);
+    else if (take("constexpr"))
       spec.constant = true;
     else if (take("consteval"))
       spec.immediate = true;
@@ -230,8 +242,8 @@ Spec Parser::member_specifiers() {
         spec.explicit_ctor = constant(ctx, boolean(expression()));
         need(")");
       }
-    } else
-      take("inline");
+    } else if (take("inline"))
+      spec.inline_decl = true;
   }
   return spec;
 }
@@ -499,6 +511,41 @@ void Parser::record_body(Record *r) {
         require_body(f, f->loc);
     }
     deferred.resize(pending_start);
+  }
+  // An MSVC client can take the address of either implicitly declared
+  // assignment operator. Materialize the callable definitions without
+  // putting synthetic declarations in class lookup or changing the
+  // special member properties of the class.
+  if (r->dll == DllStorage::Export && ctx.opt.target.abi == Target::MSVC) {
+    for (bool assign : {false, true}) {
+      for (bool move : {false, true}) {
+        auto plan = transfer_for(r->type, assign, move, false);
+        if (plan.deleted || plan.move != move || (!assign && plan.trivial))
+          continue;
+        auto f = plan.selected;
+        if (f && !f->defaulted_first())
+          continue;
+        if (!f) {
+          f = &ctx.functions.emplace_back();
+          f->name =
+              r->name + "::" + (assign ? "operator=" : unqualified(r->name));
+          f->loc = r->loc;
+          f->owner = r;
+          f->result = assign ? ty.ref(r->type) : ty[K::Void];
+          f->ctor = !assign;
+          f->defined = f->weak = f->inline_decl = f->defaulted = true;
+          f->no_throw = plan.no_throw;
+          f->self =
+              ctx.variable("this", ty.ptr(r->type), r->loc, Storage::Parameter);
+          auto src = ty.ref(ty.qualify(r->type, plan.const_source), move);
+          f->params.push_back(
+              ctx.variable("", src, r->loc, Storage::Parameter));
+          f->symbol = ctx.mangle(*f);
+        }
+        require_body(f, f->loc);
+        ctx.dll_linkage(f->symbol, r->dll, f->loc, true, f->local);
+      }
+    }
   }
   leave();
   owner = previous;

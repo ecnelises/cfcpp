@@ -1465,8 +1465,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     auto entry = ctx.introduce_function(std::move(f));
     ctx.check_c_name(*entry, entry->defined, loc);
     if (signature.dll_import)
-      ctx.dll_linkage(entry->symbol, DllStorage::Import, loc, entry->defined,
-                      false);
+      ctx.dll_linkage(entry->symbol, DllStorage::Import, loc,
+                      entry->defined && !entry->inline_decl, false);
     if (comparison_owner && !entry->is_deleted)
       friend_comparisons.emplace_back(comparison_owner, entry);
     if (signature.exported)

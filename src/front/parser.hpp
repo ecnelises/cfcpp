@@ -307,6 +307,7 @@ class Parser {
   Ty enclosed_type();
   int alignment_specifier(const Loc &loc);
   void windows_declspec(Spec &spec, bool class_head = false);
+  bool dll_specifier() const;
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
   Ty member_address_type(const Function &function) const;

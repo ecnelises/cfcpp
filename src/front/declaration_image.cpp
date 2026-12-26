@@ -2870,7 +2870,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                   srow.at("thread_local").boolean()};
         sf.dll_import =
             !srow.get("dllimport").null() && srow.at("dllimport").boolean();
-        require(!sf.dll_import || (!sf.defined && !sf.thread_storage));
+        require(!sf.dll_import || !sf.thread_storage);
         if (!srow.get("value").null()) {
           auto &text = srow.at("value").str();
           require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
@@ -3717,7 +3717,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 std::move(ordering)};
     f.dll_import =
         !row.get("dllimport").null() && row.at("dllimport").boolean();
-    require(!f.dll_import || !f.defined);
+    require(!f.dll_import || (!f.is_consteval && !f.is_deleted &&
+                              (!f.defined || f.is_inline || f.is_constexpr)));
     if (f.is_defaulted)
       require((unqualified(f.name) == "operator==" ||
                (unqualified(f.name) == "operator<=>" && !f.ordering.empty())) &&

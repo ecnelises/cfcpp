@@ -5279,6 +5279,38 @@ export struct Box {
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_inline_dll(self):
+            flags = ("--target=x86_64-windows-msvc", "-std=c++23")
+            self.write("runtime.cppm", """
+export module runtime;
+export __declspec(dllimport) constexpr int plus(int x) { return x + 1; }
+export struct __declspec(dllimport) Counter {
+  static constexpr int factor = 7;
+  static inline int count = 6;
+  constexpr int scale(int x) const { return x * 7; }
+};
+""")
+            self.write("use.cpp", """
+import runtime;
+static_assert(plus(41) == 42);
+static_assert(Counter{}.scale(6) == 42);
+static_assert(Counter::factor == 7);
+const int *p = &Counter::factor;
+int read() { return plus(Counter{}.scale(Counter::count)); }
+""")
+            self.invoke("", *flags, "--precompile", "runtime.cppm",
+                        "--module-semantic-only", "-o", "runtime.cfmi")
+            (self.path / "runtime.cppm").unlink()
+            self.invoke("", *flags, "--emit-ir", "--module-file=runtime.cfmi",
+                        "use.cpp", "-o", "use.cfir")
+            ir = json.loads((self.path / "use.cfir").read_text())
+            imports = ir["dll_imports"]
+            self.assertEqual(len(imports), 4)
+            for name in ("plus", "scale", "factor", "count"):
+                self.assertTrue(any(name in symbol for symbol in imports), name)
+            self.assertFalse(any(v["name"] in imports for k in ("data", "functions")
+                                 for v in ir.get(k, [])))
+
         def test_semantic_c_link(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_c_link.cppm", "semantic-c-link.cpp"):

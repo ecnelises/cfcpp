@@ -312,7 +312,7 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
   };
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding ||
-        (complete && v.imported))
+        (complete && (v.imported || ctx.dll_imports.contains(v.symbol))))
       continue;
     if (complete && ctx.reflections && ctx.reflections->active &&
         consteval_only(v.type))
@@ -1005,7 +1005,8 @@ ir::Module lower_unit(Context &ctx) {
   }
   Vars begin, end, thread_begin, thread_end;
   for (auto &v : ctx.variables) {
-    if (v.storage != Storage::Global || v.external || v.binding || v.imported)
+    if (v.storage != Storage::Global || v.external || v.binding || v.imported ||
+        ctx.dll_imports.contains(v.symbol))
       continue;
     if (ctx.reflections && ctx.reflections->active && consteval_only(v.type))
       continue;
@@ -1047,6 +1048,7 @@ ir::Module lower_unit(Context &ctx) {
   }
   for (auto &f : ctx.functions)
     if (f.body && !f.immediate && !f.imported &&
+        !ctx.dll_imports.contains(f.symbol) &&
         f.instantiation != Instantiation::Declaration) {
       Lower(ctx, module).function(f);
       if (f.ctor && !f.owner->virtual_bases.empty())
@@ -1065,7 +1067,7 @@ ir::Module lower_unit(Context &ctx) {
       if (ctx.dll_exports.contains(f.name))
         module.dll_exports.insert(f.name);
     for (auto &d : module.data)
-      if (ctx.dll_exports.contains(d.name))
+      if (!d.local && ctx.dll_exports.contains(d.name))
         module.dll_exports.insert(d.name);
   }
   module.verify();

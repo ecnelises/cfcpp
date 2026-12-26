@@ -9,6 +9,16 @@
 #include <climits>
 
 namespace cf::front {
+namespace {
+DllStorage member_dll(Record *owner, DllStorage dll, const Loc &loc) {
+  if (!owner || owner->dll == DllStorage::None)
+    return dll;
+  if (dll != DllStorage::None)
+    fail(loc, "member of a DLL class cannot specify DLL linkage",
+         "E.windows.dll");
+  return owner->dll;
+}
+} // namespace
 void Parser::translation_unit() {
   if (definitions)
     for (auto &token : tokens)
@@ -508,7 +518,12 @@ void Parser::item(bool direct_linkage) {
     size_t start = pos;
     Spec spec;
     spec.attrs = prefix;
-    while (is("constexpr") || is("consteval") || is("inline")) {
+    while (is("constexpr") || is("consteval") || is("inline") ||
+           dll_specifier()) {
+      if (dll_specifier()) {
+        windows_declspec(spec);
+        continue;
+      }
       auto token = pop();
       spec.inline_decl |= token.is("inline");
       spec.constant |= token.is("constexpr");
@@ -909,7 +924,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                                                               : Storage::Local;
     if (spec.dll != DllStorage::None &&
         (storage != Storage::Global || (!global && !block_extern) ||
-         (spec.dll == DllStorage::Import && spec.constant)))
+         (!field && spec.dll == DllStorage::Import && spec.constant)))
       diagnostic(d.loc, "invalid DLL variable", "E.windows.dll");
     string name = global && !member ? qualify(d.name) : d.name;
     // A substituted variable template name can contain qualified type
@@ -957,6 +972,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                                          type->align(), prev->constant,
                                          !prev->constant, d.loc);
           if (!prev->constant) {
+            ctx.dll_linkage(prev->symbol,
+                            member_dll(prev->owner, spec.dll, d.loc), d.loc,
+                            true, unit_local, prev->thread_storage);
             prev->is_static = unit_local || prev->owner->type->unit_local;
             prev->inline_storage = external_member && !prev->is_static;
             if (prev->image) {
@@ -994,6 +1012,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                    "E.member.definition");
     }
     v->constant = spec.constant;
+    if (spec.constant && !v->type->placeholder() && !v->type->ref())
+      v->type = ty.qualify(v->type, true);
     v->anonymous_union = anonymous;
     v->thread_storage = spec.thread_storage;
     v->alignment = spec.align;
@@ -1091,7 +1111,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // An in-class, non-inline static member declaration may name the
     // still incomplete enclosing type. Its definition follows the class.
     v->external =
-        (spec.external || spec.dll == DllStorage::Import ||
+        (spec.external || (!field && spec.dll == DllStorage::Import) ||
          (field && spec.is_static && !spec.inline_decl && !spec.constant)) &&
         !equal && !direct;
     // [temp.inst] The declaration of an inline static member is needed
@@ -1105,8 +1125,6 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     v->external |= delay_data;
     if (!v->external)
       complete_class(d.type, d.loc);
-    if (spec.constant && !v->type->placeholder() && !v->type->ref())
-      v->type = ty.qualify(v->type, true);
     if (!member) {
       if (!global && (spec.is_static || block_extern)) {
         check_redeclaration(d.name, d.loc);
@@ -1142,18 +1160,27 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         bindings[d.name] = binding;
       } else
         declare(v);
-      if (storage == Storage::Global && !v->block_static) {
-        bool defined = !v->external;
-        if (spec.dll == DllStorage::Import) {
-          auto it = ctx.globals.find(name);
-          defined |= it != ctx.globals.end() && !it->second->external;
-        }
-        ctx.dll_linkage(v->symbol, spec.dll, d.loc, defined,
-                        v->is_static && !v->owner, v->thread_storage);
-      }
       ctx.check_c_name(*v);
     }
+    auto check_dll = [&] {
+      if (storage != Storage::Global || v->block_static)
+        return;
+      auto dll = member_dll(v->owner, spec.dll, d.loc);
+      // An imported class may supply an inline or constant
+      // initializer. Only its provider emits storage.
+      bool defined = !v->external && !field;
+      if (!field && dll == DllStorage::Import) {
+        auto it = ctx.globals.find(name);
+        defined |= it != ctx.globals.end() && !it->second->external;
+        if (v->c_link)
+          defined |= !ctx.c_objects.at(unqualified(name))->external;
+      }
+      ctx.dll_linkage(v->symbol, dll, d.loc, defined,
+                      unit_local || (v->is_static && !v->owner),
+                      v->thread_storage);
+    };
     if (delay_data) {
+      check_dll();
       Tokens source(tokens.begin() + declaration_start,
                     tokens.begin() + first_declarator);
       source.insert(source.end(), tokens.begin() + declarator_start,
@@ -1231,7 +1258,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);
     type = array_bound(type, init, d.loc);
+    // A Microsoft data name encodes the deduced type. Do not leave
+    // a placeholder in the symbol or the DLL import/export tables.
+    bool redecorate = global && !member && !v->is_static &&
+                      ctx.opt.target.abi == Target::MSVC && type != v->type;
     v->type = type;
+    if (redecorate)
+      v->symbol = v->object_symbol(ctx);
+    check_dll();
     if (!v->external && type != d.type)
       complete_class(type, d.loc);
     if (!v->external && type->object() && type->record->abstract)
@@ -2031,7 +2065,18 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     f = ctx.introduce_function(std::move(current));
   }
   ctx.check_c_name(*f, defined, d.loc);
-  ctx.dll_linkage(f->symbol, spec.dll, d.loc, defined || f->defined, f->local);
+  auto dll = member_dll(f->owner, spec.dll, d.loc);
+  // Imported inline bodies remain available for constant evaluation.
+  // An out-of-line call still goes through the DLL's import slot.
+  if (!f->immediate && !(is("=") && (is("default", 1) || is("delete", 1)))) {
+    auto prior = dll == DllStorage::Import && f->c_link
+                     ? ctx.c_functions.at(unqualified(f->name))
+                     : f;
+    ctx.dll_linkage(f->symbol, dll, d.loc,
+                    (defined || prior->defined) &&
+                        !(prior->inline_decl && prior->weak),
+                    f->local);
+  }
   if (pending)
     ctx.member_constraints.insert_or_assign(f, std::move(*pending));
   if (delayed_spec)

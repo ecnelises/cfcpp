@@ -93,6 +93,18 @@ once on the exporting side. Use C linkage and compatible types across
 different C++ ABIs. The MSVC test also exercises overloaded functions,
 an instance method and a writable static member across the DLL boundary.
 
+For a named non-local class, put the attribute after the class key,
+as in `class __declspec(dllimport) Scale`. As in
+[MSVC](https://learn.microsoft.com/en-us/cpp/cpp/using-dllimport-and-dllexport-in-cpp-classes?view=vs-2017),
+the attribute applies to member functions and static data, including
+those declared after a forward declaration. Omit the attribute on the
+members themselves. Imported inline functions can still participate in
+constant evaluation. Runtime calls and address loads use the provider's
+definitions. The [class test](../tests/abi/dll_class.cpp) checks shared
+state, constructors, destructors, inline functions and MSVC clients
+taking the addresses of implicit assignment operators. The layout and
+calling convention restrictions below apply to DLLs as well.
+
 The optional IR lists `dll_exports` and `dll_imports` contain decorated
 symbol names. Only definitions emit [export directives](https://learn.microsoft.com/en-us/cpp/build/reference/export-exports-a-function)
 in [`.drectve`](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-drectve-section-object-only).

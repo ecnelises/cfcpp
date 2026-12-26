@@ -1031,6 +1031,53 @@ int main() {
                     self.assertEqual((root / "a.cpp").read_text(), source)
                     self.assertEqual(list(root.iterdir()), [root / "a.cpp"])
 
+    def test_windows_dll_classes(self):
+        target = "--target=x86_64-windows-msvc"
+        code = """
+struct API S;
+struct S {
+  static constexpr int a = 6;
+  static constexpr auto b = 7;
+  static inline auto x = 1;
+  constexpr int product() const { return a * b; }
+  int load() const { return x; }
+};
+API inline int plus(int n) { return n + 1; }
+static_assert(S{}.product() == 42);
+int read() { return plus(S{}.load()); }
+"""
+        expected = {"?a@S@@2HB", "?b@S@@2HB", "?x@S@@2HA",
+                    "?product@S@@QEBAHXZ", "?load@S@@QEBAHXZ", "?plus@@YAHH@Z"}
+        for year in (20, 23, 26):
+            for storage, key in (("dllexport", "dll_exports"), ("dllimport", "dll_imports")):
+                with self.subTest(year=year, storage=storage):
+                    source = code.replace("API", "__declspec(" + storage + ")")
+                    m = json.loads(tool("fe", target, f"-std=c++{year}", "-", input=source))
+                    self.assertTrue(expected <= set(m[key]), m[key])
+                    defs = {item["name"] for key in ("functions", "data") for item in m.get(key, [])}
+                    self.assertEqual(expected & defs, expected if storage == "dllexport" else set())
+                    if storage == "dllexport":
+                        self.assertIn("??4S@@QEAAAEAU0@AEBU0@@Z", m[key])
+                        self.assertIn("??4S@@QEAAAEAU0@$$QEAU0@@Z", m[key])
+        for bad in (
+            "struct __declspec(dllexport) S { __declspec(dllexport) int f(); };",
+            "struct __declspec(dllimport) S { static __declspec(dllimport) int x; };",
+            "struct __declspec(dllimport) S; struct __declspec(dllexport) S {};",
+            "struct __declspec(dllimport) S { static int x; }; int S::x;",
+            "struct __declspec(dllimport) S { static const int x = 1; }; const int S::x;",
+            "struct __declspec(dllimport) S { int f(); }; int S::f() { return 42; }",
+            "struct __declspec(dllexport) S { static thread_local int x; };",
+            "void f() { struct __declspec(dllexport) S {}; }",
+            "namespace { struct __declspec(dllimport) S {}; }",
+            "struct __declspec(dllexport) { int x; } s;",
+            '__declspec(dllimport) inline int x = 42;',
+            'extern "C" { int x; } namespace N { extern "C" __declspec(dllimport) int x; }',
+            'extern "C" int f() {return 0;} namespace N { extern "C" __declspec(dllimport) int f(); }',
+        ):
+            with self.subTest(source=bad):
+                error = tool("", target, "-fsyntax-only", "-", input=bad, ok=False)
+                self.assertIn("E.windows.dll", error)
+
     def test_microsoft_template_order(self):
         # Both patterns substitute to int *(int *) with T = int *. They
         # have one decorated name but remain distinct overload candidates.
