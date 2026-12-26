@@ -139,6 +139,30 @@ identical signatures remain outside this check.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:(?:diagnostics|language)/linkage-|modules/semantic-c-link$)' --json build-win/linkage.json
 ~~~
 
+## Destructor completion on Windows
+
+The [return-order test](../tests/conformance/cases/language/destructor-return-order.cpp)
+records the destructor body's local object, the elements of a member
+array and a base. An explicit return still runs each destructor in that
+sequence under [N4861](https://timsong-cpp.github.io/cppwp/n4861/class.dtor),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/class.dtor) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/class.dtor).
+When a member destructor throws, the [remaining subobjects](../tests/conformance/cases/language/destructor-throw-part.cpp)
+are destroyed before the handler runs, including through a
+[nested object](../tests/conformance/cases/language/destructor-throw-nested.cpp).
+See [C++20](https://timsong-cpp.github.io/cppwp/n4861/except.ctor),
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/except.ctor) and
+[C++26](https://timsong-cpp.github.io/cppwp/n5050/except.ctor).
+
+The VM and MSVC 19.52.37032 each passed all 18 edition checks on the
+six sources below. The C++26 reference uses the draft mode above.
+[Mixed-object tests](windows.md#dynamic-libraries) additionally check
+which side of a call performs the subobject destruction.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^language/destructor-(return|throw)-'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

@@ -343,6 +343,7 @@ class Parser {
                      int alignment);
   void record_body(Record *r);
   void complete_special_members(Record &record);
+  void export_special_members(Record &record);
   void add_field(Record &record, Variable &field);
   void check_mutable(Ty type, const Loc &loc, bool function = false) const;
   void instantiate_members(const Template &def, const DependentClass &pattern,

@@ -1050,7 +1050,13 @@ ir::Module lower_unit(Context &ctx) {
     if (f.body && !f.immediate && !f.imported &&
         !ctx.dll_imports.contains(f.symbol) &&
         f.instantiation != Instantiation::Declaration) {
-      Lower(ctx, module).function(f);
+      bool implicit_dtor = f.dtor && f.defaulted_first() && !f.contracts &&
+                           module.target.abi == Target::MSVC &&
+                           ctx.dll_exports.contains(f.symbol);
+      if (!implicit_dtor)
+        Lower(ctx, module).function(f);
+      if (implicit_dtor || msvc_destructor(module.target, f))
+        Lower(ctx, module).complete_destructor(f);
       if (f.ctor && !f.owner->virtual_bases.empty())
         Lower(ctx, module).function(f, true);
       if (f.dtor && f.has_postconditions())

@@ -448,12 +448,41 @@ void Lower::declare(Variable *v) {
   bind_reflection(v);
   live.push_back({p, v->type});
 }
+// A Microsoft non-virtual destructor destroys the members and bases
+// before returning to its caller. Keep a private entry for the written
+// body so all of its exits share the normal subobject cleanup sequence.
+bool msvc_destructor(Target target, const Function &f) {
+  if (target.abi != Target::MSVC || !f.dtor ||
+      (f.defaulted_first() && !f.contracts) || f.owner->polymorphic() ||
+      !f.owner->virtual_bases.empty())
+    return false;
+  return f.has_postconditions() ||
+         (!f.owner->is_union &&
+          std::ranges::any_of(f.owner->fields, [](Variable *part) {
+            return needs_destruction(part->type);
+          }));
+}
+void Lower::complete_destructor(Function &f) {
+  source = &f;
+  out.name = f.symbol;
+  out.local = f.local;
+  out.weak = f.weak;
+  out.constant = f.constant;
+  out.params.push_back(ir::Ptr);
+  b.loc = f.loc;
+  object = b.emit(ir::Arg, ir::Ptr, {}, 0);
+  int pending = begin_destruction(f.owner->type);
+  destroy_parts(object, f.owner->type, pending, false, true);
+  finish_destruction(pending);
+  b.emit(ir::Ret);
+}
 void Lower::destroy(int p, Ty type, bool as_base) {
   int pending = begin_destruction(type);
   destroy_parts(p, type, pending, as_base);
   finish_destruction(pending);
 }
-void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
+void Lower::destroy_parts(int p, Ty type, int pending, bool as_base,
+                          bool in_destructor) {
   if (!needs_destruction(type))
     return;
   if (type->object()) {
@@ -461,16 +490,20 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
     if (dtor.no_throw)
       pending = 0;
     auto f = dtor.method;
-    bool post = f && f->has_postconditions();
+    bool complete =
+        !eval && !in_destructor && f && msvc_destructor(module.target, *f);
+    bool post = !complete && f && f->has_postconditions();
     int previous = post && pending ? b.emit(ir::Load, ir::Ptr, {pending}) : 0;
     if (f && (!f->defaulted_first() || f->contracts)) {
-      external(f->symbol, ir::Void, {p});
+      external(in_destructor ? f->symbol + ".body" : f->symbol, ir::Void, {p});
       if (ctx.exceptions)
         exception_point(unwinding ? ExceptionAction::Unwind
                                   : ExceptionAction::DeferredCleanup,
                         type->name);
-      if (ctx.exceptions && !f->no_throw && f->can_propagate)
+      if (ctx.exceptions && !f->no_throw && (f->can_propagate || complete))
         defer_exception(pending);
+      if (complete)
+        return;
     }
     if (!type->record->is_union)
       for (auto it = type->record->fields.rbegin();
@@ -839,11 +872,12 @@ void Lower::normal_return(int result, const Loc &loc) {
 void Lower::function(Function &f, bool as_base) {
   source = &f;
   base_constructor = as_base;
-  out.name = f.symbol + (as_base ? ".base" : "");
+  bool body = !eval && msvc_destructor(module.target, f);
+  out.name = f.symbol + (as_base ? ".base" : body ? ".body" : "");
   out.result = CallingConvention{module.target}.result(f).type;
   out.variadic = f.variadic;
-  out.local = f.local;
-  out.weak = f.weak;
+  out.local = f.local || body;
+  out.weak = !body && f.weak;
   out.constant = f.constant;
   out.library = checked && is_library_location(f.loc, ctx.opt);
   b.loc = f.loc;

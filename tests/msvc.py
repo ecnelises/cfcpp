@@ -75,6 +75,31 @@ def check_dll_classes(compiler, reference):
                 run(exe, expected=42)
 
 
+def check_destructors(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "msvc_destruct.cpp"
+    for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+        for shared in (False, True):
+            with tempfile.TemporaryDirectory(prefix="cfcpp dtor ") as tmp, chdir(tmp):
+                exe = Path("caller.exe").resolve()
+                cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                      "/MD", "/GS-", level, source]
+                cf = [compiler, "--target=x86_64-windows-msvc", "-std=c++20", opt, source]
+                if shared:
+                    cl.append("/DSHARED")
+                    cf.append("-DSHARED")
+                    run(*cl, "/DPROVIDER", "/LD", "/Fepeer.dll", "/link", "/INCREMENTAL:NO")
+                    run(*cf, "-DPROVIDER", "-shared", "-o", "mine.dll")
+                    peer, mine = "peer.lib", "mine.lib"
+                else:
+                    run(*cl, "/DPROVIDER", "/c", "/Fopeer.obj")
+                    run(*cf, "-DPROVIDER", "-c", "-o", "mine.obj")
+                    peer, mine = "peer.obj", "mine.obj"
+                run(*cf, peer, "-o", exe)
+                run(exe, expected=42)
+                run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", mine)
+                run(exe, expected=42)
+
+
 def check_templates(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "msvc_templates.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp templates ") as tmp, chdir(tmp):
@@ -148,3 +173,5 @@ if __name__ == "__main__":
     print("12 Windows x64 DLL executions passed")
     check_dll_classes(args.compiler.resolve(), args.reference)
     print("8 Windows x64 DLL class executions passed")
+    check_destructors(args.compiler.resolve(), args.reference)
+    print("8 mixed x64 destructor executions passed")

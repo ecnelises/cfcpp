@@ -512,41 +512,8 @@ void Parser::record_body(Record *r) {
     }
     deferred.resize(pending_start);
   }
-  // An MSVC client can take the address of either implicitly declared
-  // assignment operator. Materialize the callable definitions without
-  // putting synthetic declarations in class lookup or changing the
-  // special member properties of the class.
-  if (r->dll == DllStorage::Export && ctx.opt.target.abi == Target::MSVC) {
-    for (bool assign : {false, true}) {
-      for (bool move : {false, true}) {
-        auto plan = transfer_for(r->type, assign, move, false);
-        if (plan.deleted || plan.move != move || (!assign && plan.trivial))
-          continue;
-        auto f = plan.selected;
-        if (f && !f->defaulted_first())
-          continue;
-        if (!f) {
-          f = &ctx.functions.emplace_back();
-          f->name =
-              r->name + "::" + (assign ? "operator=" : unqualified(r->name));
-          f->loc = r->loc;
-          f->owner = r;
-          f->result = assign ? ty.ref(r->type) : ty[K::Void];
-          f->ctor = !assign;
-          f->defined = f->weak = f->inline_decl = f->defaulted = true;
-          f->no_throw = plan.no_throw;
-          f->self =
-              ctx.variable("this", ty.ptr(r->type), r->loc, Storage::Parameter);
-          auto src = ty.ref(ty.qualify(r->type, plan.const_source), move);
-          f->params.push_back(
-              ctx.variable("", src, r->loc, Storage::Parameter));
-          f->symbol = ctx.mangle(*f);
-        }
-        require_body(f, f->loc);
-        ctx.dll_linkage(f->symbol, r->dll, f->loc, true, f->local);
-      }
-    }
-  }
+  if (r->dll == DllStorage::Export && ctx.opt.target.abi == Target::MSVC)
+    export_special_members(*r);
   leave();
   owner = previous;
   member_access = previous_access;

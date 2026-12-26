@@ -175,7 +175,11 @@ Other records use an aligned copy. A non-static member returning a class
 receives its result address immediately after `this`. Free and static functions that need
 result storage receive its address first. The mixed tests check both
 orders, constructor return values, copy construction and parameter
-destruction. Layout-sensitive types, including multiple and virtual
+destruction. For non-polymorphic classes without virtual bases, the
+MSVC entry for a user-provided destructor includes member and base
+destruction. The [destructor test](../tests/abi/msvc_destruct.cpp)
+checks both link directions with objects and with DLLs. Layout-sensitive
+types, including multiple and virtual
 inheritance, require separate verification.
 
 ```powershell

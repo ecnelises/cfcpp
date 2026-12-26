@@ -1467,6 +1467,20 @@ negative = ["diagnostics/destructor-definition-deleted", "diagnostics/destructor
 boundary = ["language/destructor-definition-union", "language/destructor-definition-virtual", "language/destructor-definition-opaque"]
 difference = ["diagnostics/destructor-definition-incomplete"]
 
+[destructor-return]
+clause = "class.dtor"
+claim = "An early return still destroys automatic objects of the destructor body, members and bases in that order. Explicit destructor calls and constant evaluation follow the same sequence."
+support = "partial"
+positive = ["language/destructor-return-order", "language/destructor-return-constexpr"]
+boundary = ["language/destructor-return-explicit"]
+
+[destructor-throw]
+clause = "except.ctor"
+claim = "An exception from the destructor body or a subobject destructor destroys the remaining non-variant subobjects in reverse construction order."
+support = "partial"
+positive = ["language/destructor-throw-body", "language/destructor-throw-part"]
+boundary = ["language/destructor-throw-nested", "language/unwind-throwing"]
+
 [destructor-nontrivial-union]
 clause = "class.dtor"
 claim = "For a named union with scalar variants the C++26 deletion test for a defaulted destructor considers the constructor selected by default-initialization."

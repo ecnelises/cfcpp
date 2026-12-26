@@ -1078,6 +1078,28 @@ int read() { return plus(S{}.load()); }
                 error = tool("", target, "-fsyntax-only", "-", input=bad, ok=False)
                 self.assertIn("E.windows.dll", error)
 
+    def test_microsoft_destructor(self):
+        source = ROOT / "tests/abi/msvc_destruct.cpp"
+        for level in ("-O0", "-O2"):
+            m = json.loads(tool("", "--emit-ir", "--target=x86_64-windows-msvc",
+                                level, "-DPROVIDER", "-DSHARED", source))
+            exports = set(m["dll_exports"])
+            functions = {f["name"]: f for f in m["functions"]}
+            for name in ("Wrap", "Defaulted"):
+                self.assertIn(f"??0{name}@@QEAA@XZ", exports)
+                self.assertIn(f"??1{name}@@QEAA@XZ", exports)
+            self.assertIn("??0Wrap@@QEAA@AEBU0@@Z", exports)
+            self.assertIn("??0Wrap@@QEAA@$$QEAU0@@Z", exports)
+            for name, children in (("Branch", ("Leaf", "Leaf")),
+                                   ("Tree", ("Leaf", "Branch")),
+                                   ("Wrap", ("Tracker",)), ("Defaulted", ("Tracker",))):
+                symbol = f"??1{name}@@QEAA@XZ"
+                self.assertIn(symbol, exports)
+                calls = [op["symbol"] for op in functions[symbol]["code"]
+                         if op["op"] == "call" and op["symbol"] in exports]
+                self.assertEqual(calls, [f"??1{child}@@QEAA@XZ" for child in children])
+            self.assertFalse(any(functions[s].get("local") for s in exports if s in functions))
+
     def test_microsoft_template_order(self):
         # Both patterns substitute to int *(int *) with T = int *. They
         # have one decorated name but remain distinct overload candidates.

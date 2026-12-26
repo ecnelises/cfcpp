@@ -102,6 +102,72 @@ void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
   }
 }
 
+// An MSVC client calls non-trivial constructors and destructors of
+// exported classes and can take the address of an implicit assignment.
+// Materialize these entries without adding declarations to class lookup
+// or changing the special member properties of an aggregate.
+void Parser::export_special_members(Record &r) {
+  auto make = [&](bool ctor, bool dtor, bool no_throw, Ty param = nullptr) {
+    auto &f = ctx.functions.emplace_back();
+    f.name = r.name + "::" + (dtor ? "~" : "") +
+             (ctor || dtor ? unqualified(r.name) : "operator=");
+    f.loc = r.loc;
+    f.owner = &r;
+    f.result = ctor || dtor ? ty[K::Void] : ty.ref(r.type);
+    f.ctor = ctor;
+    f.dtor = dtor;
+    f.defined = f.weak = f.inline_decl = f.defaulted = true;
+    f.no_throw = no_throw;
+    f.self = ctx.variable("this", ty.ptr(r.type), r.loc, Storage::Parameter);
+    if (param)
+      f.params.push_back(ctx.variable("", param, r.loc, Storage::Parameter));
+    f.symbol = ctx.mangle(f);
+    return &f;
+  };
+  auto emit = [&](Function *f) {
+    require_body(f, f->loc);
+    ctx.dll_linkage(f->symbol, r.dll, f->loc, true, f->local);
+  };
+  if (!r.polymorphic() && r.virtual_bases.empty()) {
+    for (bool ctor : {true, false}) {
+      auto &op = ctor ? r.default_ctor : r.destructor;
+      if (op.deleted || op.trivial)
+        continue;
+      auto f = op.method;
+      if (f && !f->defaulted_first())
+        continue;
+      if (!f) {
+        if (ctor && r.has_constructor_template)
+          continue;
+        f = make(ctor, !ctor, op.no_throw);
+        Parser body(ctx, {});
+        body.owner = &r;
+        body.ns = scope_of(r.name);
+        body.fn = f;
+        body.self = f->self;
+        f->body = ctx.make(N::Block, r.loc, nullptr,
+                           body.member_prelude(f, {}, nullptr, {}));
+      }
+      emit(f);
+    }
+  }
+  for (bool assign : {false, true}) {
+    for (bool move : {false, true}) {
+      auto plan = transfer_for(r.type, assign, move, false);
+      if (plan.deleted || plan.move != move || (!assign && plan.trivial))
+        continue;
+      auto f = plan.selected;
+      if (f && !f->defaulted_first())
+        continue;
+      if (!f) {
+        auto src = ty.ref(ty.qualify(r.type, plan.const_source), move);
+        f = make(!assign, false, plan.no_throw, src);
+      }
+      emit(f);
+    }
+  }
+}
+
 // [class.default.ctor], [class.dtor], [except.spec]. A body which contains a
 // throw does not by itself make a destructor potentially throwing. The
 // implicit specification depends on the bases and non-static data members.

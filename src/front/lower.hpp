@@ -10,6 +10,7 @@ void attach_stacktrace(const Context &ctx, ir::Module &module);
 ir::Op unary_operation(string_view op);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);
+bool msvc_destructor(Target target, const Function &f);
 inline bool use_atexit(const CompileRequest &opt) {
   return opt.target.arch == Target::VM ||
          (!opt.freestanding && !opt.nostdlib && !opt.cross_linux &&
@@ -36,6 +37,7 @@ struct Lower {
   void normal_return(int result, const Loc &loc);
   void bind_parameters(Function &f);
   void destructor_post(Function &f);
+  void complete_destructor(Function &f);
   void contract(Expr e);
   void violation(Expr e, bool exception);
   std::unordered_map<Variable *, int> initializer_objects;
@@ -71,7 +73,8 @@ struct Lower {
   std::optional<size_t> live_limit, temp_limit;
   bool unwinding = false;
   int begin_destruction(Ty type);
-  void destroy_parts(int p, Ty type, int pending, bool as_base = false);
+  void destroy_parts(int p, Ty type, int pending, bool as_base = false,
+                     bool in_destructor = false);
   void defer_exception(int pending);
   void finish_destruction(int pending);
   void terminate_exception(int frame);
