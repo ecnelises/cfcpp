@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/binary_float>
+#include <__cf/float_special>
 #include <__cf/version_cmath>
 #include <cerrno>
 #include <climits>
@@ -18,8 +19,6 @@
 #define HUGE_VAL (std::numeric_limits<double>::infinity())
 #define HUGE_VALF (std::numeric_limits<float>::infinity())
 #define HUGE_VALL (std::numeric_limits<long double>::infinity())
-#define INFINITY HUGE_VALF
-#define NAN (std::numeric_limits<float>::quiet_NaN())
 #if __cplusplus >= 202302L
 #define __CF_MATH_CX constexpr
 #else

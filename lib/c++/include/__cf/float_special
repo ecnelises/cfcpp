@@ -1,0 +1,6 @@
+#pragma once
+#include <bit>
+
+// [depr.c.macros] These names are also available from <cmath>.
+#define INFINITY (::std::bit_cast<float>(0x7f800000u))
+#define NAN (::std::bit_cast<float>(0x7fc00000u))

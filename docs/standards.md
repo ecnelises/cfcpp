@@ -78,6 +78,35 @@ They do not establish complete checking of dependent bodies.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(templates|diagnostics)/template-shadow-' --json build-win/template-scope.json
 ~~~
 
+## Floating-point limits on Windows
+
+The [C++20](https://timsong-cpp.github.io/cppwp/n4861/cfloat.syn) and
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/cfloat.syn) synopses
+include separate decimal conversion widths for all three floating-point
+types. [C++26](https://timsong-cpp.github.io/cppwp/n5050/support.limits#cfloat.syn)
+adds the C23 header version and special values. The older subnormal
+macros and `DECIMAL_DIG` move to
+[Annex D](https://timsong-cpp.github.io/cppwp/n5050/depr.c.macros).
+The [preprocessor fixture](../tests/conformance/cases/library/cfloat-macros.cpp)
+checks that the width macros exist before comparing their values.
+An absent macro could otherwise count as zero.
+
+The VM passed all 21 edition checks on nine sources. MSVC 19.52.37032
+with the installed headers agreed on 11. The ten differences fall into three groups.
+
+* Three modes lacked `LDBL_DECIMAL_DIG` and differed on the types of
+  [long double constants](../tests/conformance/cases/library/cfloat-long-double.cpp).
+  Three more checks caught missing width macros in `<float.h>`.
+* Draft mode lacked the [C23 version](../tests/conformance/cases/library/cfloat-special.cpp)
+  and [signaling NaNs](../tests/conformance/cases/library/cfloat-compat.cpp).
+* Two [extended type checks](../tests/conformance/cases/library/stdfloat-limits.cpp)
+  require the optional binary32 and binary64 types and their literal
+  suffixes. These differences reflect implementation choices.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^library/(cfloat-|limits-real|fenv-hold|stdfloat-limits|atomic-record-long-double)' --json build-win/float.json
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

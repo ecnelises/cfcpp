@@ -569,6 +569,23 @@ The [boundary test](../tests/conformance/cases/language/literal-subnormal.cpp)
 includes a decimal input whose result would change if converted to
 binary64 before rounding to binary32.
 
+### Floating-point limits
+
+[`<cfloat>`](../lib/c++/include/cfloat) and `<float.h>` expose the
+[precision and range](../tests/conformance/cases/library/cfloat-long-double.cpp)
+of all three standard floating-point types. The `LDBL_*` floating constants
+have type `long double`. Their values match the binary64 arithmetic used
+by the compiler, including on targets reserving 16 bytes for storage.
+The [rounding test](../tests/conformance/cases/library/fenv-hold.cpp)
+checks `FLT_ROUNDS` against changes to the floating-point environment.
+
+In [C++26](https://timsong-cpp.github.io/cppwp/n5050/support.limits#cfloat.syn),
+`<cfloat>` also provides [special values](../tests/conformance/cases/library/cfloat-special.cpp)
+including the three signaling NaNs. `<cmath>` supplies `INFINITY` and
+`NAN` in every edition. The
+[deprecated macros](https://timsong-cpp.github.io/cppwp/n5050/depr.c.macros)
+for subnormal support and decimal precision remain available.
+
 ### Fixed-width floating-point types
 
 In C++23 and C++26, [`<stdfloat>`](../lib/c++/include/stdfloat)

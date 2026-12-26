@@ -1,5 +1,28 @@
 # A review applies only to the stated behavior. Each fixture must cite
 # the clause in every listed edition. An observation never changes a review.
+[cfloat-long-double]
+clause = "cfloat.syn"
+claim = "Expose the long double limits as long double constants and keep the decimal precision and subnormal macros usable in preprocessing conditions."
+support = "implemented"
+positive = ["library/cfloat-long-double"]
+boundary = ["library/cfloat-macros"]
+
+[cfloat-special]
+clause = "cfloat.syn"
+claim = "Expose the C23 header version, infinity, quiet NaN and typed signaling NaN macros in C++26."
+years = [26]
+support = "implemented"
+positive = ["library/cfloat-special"]
+boundary = ["library/cfloat-compat"]
+
+[cfloat-before-c23]
+clause = "cfloat.syn"
+claim = "Keep the C23 floating macros out of cfloat in C++20 and C++23. Obtain infinity and quiet NaN from cmath."
+years = [20, 23]
+support = "implemented"
+positive = ["library/cfloat-macros"]
+boundary = ["library/cfloat-pre-special"]
+
 [sized-sentinel-difference]
 clause = "iterator.concept.sizedsentinel"
 claim = "Both differences have exactly the iterator difference type, which for an object pointer is ptrdiff_t. An explicit opt-out prevents the sized distance shortcut."
