@@ -6,7 +6,7 @@ namespace cf::front {
 // their sites until the declaration kind and storage are known.
 enum class DeclTarget { Other, Function, Field, Automatic };
 struct DeclarationAttributes {
-  Loc indeterminate, no_return, no_unique_address;
+  Loc indeterminate, no_return, no_unique_address, no_inline;
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };
@@ -305,6 +305,7 @@ class Parser {
   Ty type_id(bool name_only = false);
   Ty enclosed_type();
   int alignment_specifier(const Loc &loc);
+  void windows_declspec(Spec &spec, bool class_head = false);
   bool starts_member_pointer(size_t offset = 0) const;
   Ty pointer_ops(Ty type);
   Ty member_address_type(const Function &function) const;

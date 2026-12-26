@@ -130,9 +130,15 @@ TypeSystem::TypeSystem(Target t) : target(t) {
   make(ULong, "unsigned long", t.long_size());
   make(LLong, "long long", 8);
   make(ULLong, "unsigned long long", 8);
+  if (t.windows_x64()) {
+    builtins["__int8"] = builtins["_int8"] = (*this)[Char];
+    builtins["__int16"] = builtins["_int16"] = (*this)[Short];
+    builtins["__int32"] = builtins["_int32"] = (*this)[Int];
+    builtins["__int64"] = builtins["_int64"] = (*this)[LLong];
+  }
   make(Float, "float", 4);
   make(Double, "double", 8);
-  make(LongDouble, "long double", t.os == Target::Darwin ? 8 : 16);
+  make(LongDouble, "long double", t.long_double_size());
   make(Float32, "__cf_float32", 4);
   make(Float64, "__cf_float64", 8);
   make(Null, "decltype(nullptr)", 8);
@@ -329,6 +335,14 @@ Ty TypeSystem::promote(Ty t) {
   if (t->k == K::WChar)
     return t->elem;
   return t;
+}
+Ty TypeSystem::sized_integer(const string &name) const {
+  if (target.windows_x64() &&
+      (name.starts_with("__int") || name.starts_with("_int"))) {
+    if (auto it = builtins.find(name); it != builtins.end())
+      return it->second;
+  }
+  return nullptr;
 }
 Ty TypeSystem::unsigned_of(Ty t) {
   switch (t->k) {

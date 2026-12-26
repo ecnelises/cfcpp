@@ -16,6 +16,30 @@ Both define `_WIN32` and `_WIN64`. The first defines `__MINGW32__` and
 `__CFCPP__` and leaves `_MSC_VER` undefined. Select the same target
 for each translation unit and the link.
 
+## Windows declarations
+
+Both x64 targets accept the Microsoft
+[sized integer types](https://learn.microsoft.com/en-us/cpp/cpp/int8-int16-int32-int64),
+including the single-underscore spellings. Plain `__int8` is `char`.
+Use `signed __int8` for `signed char`. The
+[Microsoft profile](https://learn.microsoft.com/en-us/cpp/cpp/data-type-ranges)
+uses eight-byte size and alignment for `long double`, which remains a
+distinct C++ type. The MinGW profile reserves 16 bytes. In both profiles
+arithmetic uses binary64. Avoid mixing MinGW extended precision with this
+representation at an object boundary.
+
+The [x64 convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+applies to `__cdecl`, `__stdcall`, `__fastcall` and `__thiscall`, including
+callback types. Preprocessing preserves these spellings. The compiler
+diagnoses `__vectorcall` because it needs a different register assignment.
+It accepts `__inline` and `__forceinline` as `inline` and accepts
+`__restrict` on pointers without assuming that they do not alias.
+
+The supported [`__declspec`](https://learn.microsoft.com/en-us/cpp/cpp/declspec)
+attributes include `thread`, `noreturn`, `noinline` and `align(n)`. Use a
+power of two up to 4096 for alignment. The same layout rules apply as
+for `alignas`. The optimizer currently leaves function calls out of line.
+
 ## Linking
 
 In an x64 Developer PowerShell with the Windows SDK installed, follow the

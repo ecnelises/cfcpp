@@ -780,6 +780,7 @@ int main() {
 #error wrong platform
 #endif
 static_assert(sizeof(long) == 4 && sizeof(void*) == 8 && sizeof(wchar_t) == 2);
+static_assert(sizeof(long double) == __SIZEOF_LONG_DOUBLE__);
 """
                     if canonical.endswith("msvc"):
                         source += """
@@ -787,12 +788,14 @@ static_assert(sizeof(long) == 4 && sizeof(void*) == 8 && sizeof(wchar_t) == 2);
 #error wrong ABI
 #endif
 static_assert(_M_X64 == 100 && _M_AMD64 == 100 && _MSVC_LANG == __cplusplus);
+static_assert(sizeof(long double) == 8 && alignof(long double) == 8);
 """
                     else:
                         source += """
 #if defined(__CFCPP_MSVC_ABI__) || !defined(__MINGW32__) || !defined(__MINGW64__) || defined(_M_X64)
 #error wrong ABI
 #endif
+static_assert(sizeof(long double) == 16);
 """
                     module = json.loads(tool("fe", "--target=" + triple, f"-std=c++{year}", "-",
                                              input=source + "int f(int x){return x;}"))
@@ -900,6 +903,62 @@ int main() {
         })
         for level in ("-O0", "-O2"):
             self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+
+    def test_windows_extensions(self):
+        source = """
+#include <type_traits>
+#define CONV(name) __##name
+#define SPELL(x) #x
+static_assert(SPELL(__stdcall)[2] == 's');
+static_assert(std::is_same_v<__int8, char>);
+static_assert(std::is_same_v<signed __int8, signed char>);
+static_assert(std::is_same_v<unsigned __int8, unsigned char>);
+static_assert(std::is_same_v<_int16, short>);
+static_assert(std::is_same_v<unsigned __int16, unsigned short>);
+static_assert(std::is_same_v<signed __int32, int>);
+static_assert(std::is_same_v<unsigned _int32, unsigned int>);
+static_assert(std::is_same_v<__int64, long long>);
+static_assert(std::is_same_v<unsigned __int64, unsigned long long>);
+using Callback = int (CONV(stdcall) *)(__int32);
+typedef int (__fastcall *Other)(int);
+static_assert(std::is_same_v<Callback, Other>);
+struct __declspec(align(32)) Block { __int64 value; };
+static_assert(alignof(Block) == 32 && sizeof(Block) == 32);
+__declspec(thread) unsigned __int64 base = 0x100000000ULL;
+__declspec(noreturn noinline) void stop();
+__inline int __cdecl add(int n) { return n + 2; }
+template<class T> __forceinline T invoke(T (__stdcall *fn)(T), T x) {
+  return fn(x);
+}
+int main() {
+  _declspec(align(32)) Block b{40};
+  const Block * __restrict p = &b;
+  Callback fn = add;
+  return invoke(fn, int(base - _int64(0x100000000LL) + p->value));
+}
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for year in (20, 23, 26):
+                with self.subTest(target=target, year=year):
+                    flags = ("--target=" + target, f"-std=c++{year}")
+                    module = tool("fe", *flags, "-", input=source)
+                    for level in ("-O0", "-O2"):
+                        self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+            text = tool("", "--target=" + target, "-E", "-", input="int __stdcall f(int);")
+            self.assertIn("__stdcall", text)
+            for bad, code in (
+                ("int __vectorcall f(int);", "E.windows.vectorcall"),
+                ("__declspec(align(0)) int n;", "E.windows.declspec"),
+                ("__declspec(thread) void f();", "E.decl.thread"),
+                ("__declspec(noinline) int n;", "E.windows.declspec"),
+                ("__declspec(noreturn) int n;", "E.attribute.noreturn"),
+                ("__declspec(unknown) int n;", "E.windows.declspec"),
+            ):
+                error = tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
+                self.assertIn(code, error)
+        for target in ("vm", "x86_64-linux", "aarch64-windows"):
+            for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
+                tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
     def test_microsoft_template_order(self):
         # Both patterns substitute to int *(int *) with T = int *. They

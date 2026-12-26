@@ -11,7 +11,12 @@
 
 namespace exchange {
 enum class State : unsigned short { ready = 65530, done = 1 };
-using Callback = int (*)(const int &, const int &);
+using Callback = int(__stdcall *)(const int &, const int &);
+struct Sample {
+  unsigned __int8 tag;
+  long double value;
+};
+static_assert(sizeof(long double) == 8 && sizeof(Sample) == 16);
 struct Empty {};
 struct Byte {
   unsigned char x;
@@ -39,11 +44,15 @@ namespace OWN {
 
 int counter;
 int data[3] = {13, 29, -1};
-int add(const int &a, const int &b) { return a + b; }
+int __cdecl add(const int &a, const int &b) { return a + b; }
 long long add(long long a, int b) { return a + b; }
-State call(Callback fn, int &out, const int &in, State s) {
+State __fastcall call(Callback fn, int &out, const int &in, State s) {
   out = fn(in, data[1]);
   return s == State::ready ? State::done : State::ready;
+}
+__declspec(noinline) long double __stdcall
+measure(Sample s, signed __int8 a, unsigned __int16 b, __int32 c, __int64 d) {
+  return s.value + (s.tag + a + b + c + d);
 }
 double mix(int a, double b, float c, long long d, int e, double f, short g,
            unsigned char h) {
@@ -150,6 +159,9 @@ int run() {
   } tagged{42, PEER::mark({}, out)};
   if (tagged.value != 42 || out != 43)
     return 10;
+  if (PEER::measure({255, 1.5L}, -128, 65535, -66000, 0x100000000LL) !=
+      4294966959.5L)
+    return 11;
   return 0;
 }
 } // namespace OWN
@@ -160,7 +172,7 @@ int main() {
   if (int n = exchange::cf::run())
     return n;
   if (int n = exchange::msvc::run())
-    return n + 10;
+    return n + 11;
   return exchange::cf::counter == 1 && exchange::msvc::counter == 1 ? 42 : 20;
 }
 #endif

@@ -65,7 +65,9 @@ struct Target {
   string name() const;
   string symbol(string_view s) const;
   string format() const;
+  bool windows_x64() const { return os == Windows && arch == X64; }
   int long_size() const { return os == Windows ? 4 : 8; }
+  int long_double_size() const { return os == Darwin || abi == MSVC ? 8 : 16; }
   int wchar_size() const { return os == Windows ? 2 : 4; }
   bool unsigned_char() const { return os == Linux && arch != X64; }
   bool unsigned_wchar() const {

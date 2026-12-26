@@ -68,14 +68,54 @@ int Parser::alignment_specifier(const Loc &loc) {
   return int(alignment);
 }
 
+void Parser::windows_declspec(Spec &spec, bool class_head) {
+  need("__declspec");
+  need("(");
+  for (;;) {
+    auto attr = identifier();
+    if (attr.is("align")) {
+      int alignment = alignment_specifier(attr.loc);
+      if (!alignment)
+        diagnostic(attr.loc, "align requires a positive power of two",
+                   "E.windows.declspec");
+      spec.aligned = true;
+      spec.align = std::max(spec.align, alignment);
+    } else if (class_head)
+      diagnostic(attr.loc, "unsupported class attribute '" + attr.text + "'",
+                 "E.windows.declspec");
+    else if (attr.is("thread")) {
+      if (spec.thread_storage)
+        diagnostic(attr.loc, "duplicate thread storage", "E.decl.thread");
+      spec.thread_storage = true;
+    } else if (attr.is("noreturn"))
+      spec.attrs.no_return = attr.loc;
+    else if (attr.is("noinline"))
+      spec.attrs.no_inline = attr.loc;
+    else
+      diagnostic(attr.loc, "unsupported __declspec '" + attr.text + "'",
+                 "E.windows.declspec");
+    if (take(")"))
+      return;
+    take(",");
+  }
+}
+
 Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
   Depth guard(*this);
   bool c = false, v = false, sg = false, us = false;
+  bool sized = false;
   int longs = 0, shorts = 0;
   Ty t = nullptr;
   auto loc = peek().loc;
   for (;;) {
     attributes();
+    if (is("__declspec") && ctx.opt.target.windows_x64()) {
+      if (!allow_definition)
+        diagnostic(peek().loc, "__declspec requires a declaration",
+                   "E.windows.declspec");
+      windows_declspec(spec);
+      continue;
+    }
     if (take("const")) {
       c = true;
       continue;
@@ -169,6 +209,12 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
     }
     if (t)
       break;
+    if (auto integer = ty.sized_integer(peek().text)) {
+      t = integer;
+      sized = true;
+      ++pos;
+      continue;
+    }
     if (is("int") || is("char") || is("double")) {
       t = ty.builtins.at(pop().text);
       continue;
@@ -252,13 +298,16 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
   }
   if (!t)
     t = ty[K::Int];
-  if ((us && sg) || longs > 2 || shorts > 1 || (longs && shorts))
+  if ((us && sg) || longs > 2 || shorts > 1 || (longs && shorts) ||
+      (sized && (longs || shorts)))
     diagnostic(loc, "conflicting type specifiers");
   if (sg || us || longs || shorts) {
     if (t->k == K::Double && longs == 1 && !us && !sg && !shorts)
       t = ty[K::LongDouble];
     else if (t->k == K::Char && !longs && !shorts)
       t = ty[us ? K::UChar : K::SChar];
+    else if (sized)
+      t = us ? ty.unsigned_of(t) : t;
     else if (t->k == K::Int) {
       t = ty[longs == 2 ? K::LLong
              : longs    ? K::Long
@@ -295,7 +344,10 @@ Ty Parser::pointer_ops(Ty t) {
                   : require_input(ty.indirect(t, kind, op.loc));
     if (kind == K::Ptr) {
       attributes();
-      while (is("const") || is("volatile")) {
+      while (is("const") || is("volatile") ||
+             (ctx.opt.target.windows_x64() && is("__restrict"))) {
+        if (take("__restrict"))
+          continue;
         bool c = pop().is("const");
         t = ty.qualify(t, c, !c);
       }

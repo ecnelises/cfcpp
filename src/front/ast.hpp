@@ -148,6 +148,7 @@ struct TypeSystem {
   Ty promote(Expr e);
   Ty common(Ty lhs, Ty rhs);
   Ty unsigned_of(Ty t);
+  Ty sized_integer(const string &name) const;
   Ty size_type() const {
     return (*this)[target.long_size() == 8 ? K::ULong : K::ULLong];
   }

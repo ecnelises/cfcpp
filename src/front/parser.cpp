@@ -63,6 +63,8 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
 void DeclarationAttributes::check(DeclTarget target) const {
+  if (no_inline && target != DeclTarget::Function)
+    fail(no_inline, "noinline requires a function", "E.windows.declspec");
   if (no_return && target != DeclTarget::Function)
     fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
   if (no_unique_address && target != DeclTarget::Field)
@@ -895,6 +897,8 @@ bool Parser::type_start() const {
   return false;
 }
 bool Parser::decl_start() const {
+  if (is("__declspec") && ctx.opt.target.windows_x64())
+    return true;
   if (is("[") && is("[", 1))
     return true;
   // A class-key cannot start a functional conversion. The opening brace

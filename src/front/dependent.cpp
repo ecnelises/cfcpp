@@ -127,9 +127,10 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   auto &leaf = tokens.front();
   result.loc = leaf.loc;
-  auto is_fundamental = [](string_view w) {
+  auto is_fundamental = [&](const string &w) {
     return w == "signed" || w == "unsigned" || w == "short" || w == "long" ||
-           w == "char" || w == "int" || w == "double";
+           w == "char" || w == "int" || w == "double" ||
+           ctx.types.sized_integer(w);
   };
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
   if (param != def.params.end()) {
@@ -322,6 +323,7 @@ DependentType::parse(Context &ctx, const Template &def,
     tokens = tokens.subspan(close + 1);
   } else if (is_fundamental(leaf.text)) {
     bool sg = false, us = false;
+    bool sized = false;
     int longs = 0, shorts = 0;
     Ty base = nullptr;
     while (!tokens.empty()) {
@@ -343,6 +345,11 @@ DependentType::parse(Context &ctx, const Template &def,
         ++longs;
       } else if (w.is("short")) {
         ++shorts;
+      } else if (auto integer = ctx.types.sized_integer(w.text)) {
+        if (base)
+          return {};
+        base = integer;
+        sized = true;
       } else if (w.is("char") || w.is("int") || w.is("double")) {
         if (base)
           return {};
@@ -354,13 +361,16 @@ DependentType::parse(Context &ctx, const Template &def,
     }
     if (!base)
       base = ctx.types[K::Int];
-    if ((us && sg) || longs > 2 || shorts > 1 || (longs && shorts))
+    if ((us && sg) || longs > 2 || shorts > 1 || (longs && shorts) ||
+        (sized && (longs || shorts)))
       return {};
     if (sg || us || longs || shorts) {
       if (base->k == K::Double && longs == 1 && !us && !sg && !shorts)
         base = ctx.types[K::LongDouble];
       else if (base->k == K::Char && !longs && !shorts)
         base = ctx.types[us ? K::UChar : K::SChar];
+      else if (sized)
+        base = us ? ctx.types.unsigned_of(base) : base;
       else if (base->k == K::Int) {
         base = ctx.types[longs == 2 ? K::LLong
                          : longs    ? K::Long

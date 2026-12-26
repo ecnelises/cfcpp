@@ -96,6 +96,7 @@ vector<fs::path> header_search(const CompileRequest &opt) {
 Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     : opt(opts), headers(cache ? *cache : local_cache),
       search(header_search(opt)) {
+  result.windows_x64 = opt.target.windows_x64();
   if (!opt.epoch)
     fail("invalid SOURCE_DATE_EPOCH");
   GuestServices::Calendar date_time;
@@ -142,6 +143,7 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   add("__SIZEOF_POINTER__", "8");
   add("__CHAR_BIT__", "8");
   add("__SIZEOF_WCHAR_T__", to_string(t.wchar_size()));
+  add("__SIZEOF_LONG_DOUBLE__", to_string(t.long_double_size()));
   add("__WCHAR_TYPE__", t.wchar_size() == 2  ? "unsigned short"
                         : t.unsigned_wchar() ? "unsigned int"
                                              : "int");
@@ -178,7 +180,6 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     add("__arm64__");
     add("_LP64");
     add("__LITTLE_ENDIAN__");
-    add("__SIZEOF_LONG_DOUBLE__", "8");
   }
   if (t.arch == Target::Wasm64) {
     add("__wasm__");
@@ -448,6 +449,22 @@ Tokens Preprocessed::parser_tokens() const {
   Tokens out;
   for (auto t : tokens)
     if (t.kind != Kind::Newline) {
+      // On Windows x64 these calling conventions denote the same
+      // function type, including in a pointer or a template argument.
+      // Normalize after macro expansion so -E, # and ## see the spelling.
+      if (windows_x64 && t.id() && t.text.starts_with('_')) {
+        if (t.is("__cdecl") || t.is("__stdcall") || t.is("__fastcall") ||
+            t.is("__thiscall") || t.is("_cdecl") || t.is("_stdcall") ||
+            t.is("_fastcall") || t.is("_thiscall"))
+          continue;
+        if (t.is("__vectorcall") || t.is("_vectorcall"))
+          fail(t.loc, "unsupported x64 vector calling convention",
+               "E.windows.vectorcall");
+        if (t.is("__forceinline") || t.is("__inline") || t.is("_inline"))
+          t.text = "inline";
+        if (t.is("_declspec"))
+          t.text = "__declspec";
+      }
       if (t.kind == Kind::Id || t.kind == Kind::Punct) {
         auto alt = alternative(t.text);
         if (alt != t.text) {

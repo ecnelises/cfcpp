@@ -16,13 +16,18 @@ Ty Parser::record(bool define) {
   auto first_token = pos;
   auto key = pop();
   attributes();
-  bool aligned = is("alignas");
-  int alignment = 0;
-  while (is("alignas")) {
-    auto at = pop().loc;
-    alignment = std::max(alignment, alignment_specifier(at));
+  Spec spec;
+  while (is("alignas") || (is("__declspec") && ctx.opt.target.windows_x64())) {
+    if (is("alignas")) {
+      auto at = pop().loc;
+      spec.aligned = true;
+      spec.align = std::max(spec.align, alignment_specifier(at));
+    } else
+      windows_declspec(spec, true);
     attributes();
   }
+  bool aligned = spec.aligned;
+  int alignment = spec.align;
   bool unnamed = !peek().id();
   auto values = std::exchange(annotations, {});
   string name = !unnamed ? qualified_id()

@@ -2,7 +2,9 @@ extern int counter;
 extern int data[3];
 int add(const int &, const int &);
 long long add(long long, int);
-State call(Callback, int &, const int &, State);
+State __fastcall call(Callback, int &, const int &, State);
+long double __stdcall measure(Sample, signed __int8, unsigned __int16,
+                              __int32, __int64);
 double mix(int, double, float, long long, int, double, short, unsigned char);
 Empty mark(Empty, int &);
 Byte bump(Byte);
@@ -16,7 +18,7 @@ struct Number {
   explicit Number(int);
   ~Number();
   static int scale(int);
-  int get() const &;
+  int __thiscall get() const &;
   int operator+(int) const;
   Number &set(int);
   Pair split(int) const;

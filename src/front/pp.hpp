@@ -19,6 +19,7 @@ struct Preprocessed {
   // Conditional input probes can change when no previously opened file
   // changed. Dependency scans retain their results, including misses.
   vector<Json> queries;
+  bool windows_x64 = false;
   string text() const { return render(tokens); }
   Tokens parser_tokens() const;
 };
