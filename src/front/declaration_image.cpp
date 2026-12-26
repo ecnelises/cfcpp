@@ -470,7 +470,9 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
   auto read = [&](auto &&self, const Json &part, unsigned depth,
-                  bool in_if = false, bool in_loop = false) -> ValuePattern {
+                  bool in_if = false, bool can_break = false,
+                  bool can_continue = false,
+                  bool in_switch = false) -> ValuePattern {
     require(depth < 64 && remaining != 0);
     --remaining;
     auto node = std::make_shared<DependentValue>();
@@ -688,17 +690,20 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       }
       node->op = kind == "let-constexpr" ? "let_constexpr" : "let";
       node->field_name = vname;
-      node->left = self(self, part.at("init"), depth + 1, false, in_loop);
+      node->left = self(self, part.at("init"), depth + 1, false, can_break,
+                        can_continue, false);
       if (ordinary_params) {
         ModuleDeclarations::TemplateParameter dummy;
         dummy.name = vname;
         dummy.value_type = "int";
         cur_visible.push_back(std::move(dummy));
-        node->right = self(self, part.at("body"), depth + 1, true, in_loop);
+        node->right = self(self, part.at("body"), depth + 1, true, can_break,
+                           can_continue, false);
         cur_visible.pop_back();
       } else {
         ++cur_mp;
-        node->right = self(self, part.at("body"), depth + 1, true, in_loop);
+        node->right = self(self, part.at("body"), depth + 1, true, can_break,
+                           can_continue, false);
         --cur_mp;
       }
     } else if (kind == "void-empty") {
@@ -707,50 +712,94 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
     } else if (kind == "void-return") {
       require(in_if);
       node->op = "void_return";
-    } else if (kind == "break" || kind == "continue") {
-      require(in_if && in_loop);
-      node->op = kind;
+    } else if (kind == "break") {
+      require(in_if && can_break);
+      node->op = "break";
+    } else if (kind == "continue") {
+      require(in_if && can_continue);
+      node->op = "continue";
     } else if (kind == "while") {
       require(in_if);
       node->op = "while";
-      node->left = self(self, part.at("condition"), depth + 1, false, in_loop);
-      node->right = self(self, part.at("body"), depth + 1, true, true);
+      node->left = self(self, part.at("condition"), depth + 1, false, can_break,
+                        can_continue, false);
+      node->right =
+          self(self, part.at("body"), depth + 1, true, true, true, false);
+    } else if (kind == "do-while") {
+      require(in_if);
+      node->op = "do_while";
+      node->left = self(self, part.at("condition"), depth + 1, false, can_break,
+                        can_continue, false);
+      node->right =
+          self(self, part.at("body"), depth + 1, true, true, true, false);
+    } else if (kind == "switch") {
+      require(in_if);
+      node->op = "switch";
+      node->left = self(self, part.at("condition"), depth + 1, false, can_break,
+                        can_continue, false);
+      node->right = self(self, part.at("body"), depth + 1, true, true,
+                         can_continue, true);
+    } else if (kind == "case") {
+      require(in_if && in_switch);
+      node->op = "case";
+      node->left =
+          self(self, part.at("value"), depth + 1, false, false, false, false);
+      if (!part.get("body").null())
+        node->right = self(self, part.at("body"), depth + 1, true, true,
+                           can_continue, false);
+    } else if (kind == "default") {
+      require(in_if && in_switch);
+      node->op = "default";
+      if (!part.get("body").null())
+        node->right = self(self, part.at("body"), depth + 1, true, true,
+                           can_continue, false);
     } else if (kind == "for") {
       require(in_if);
       node->op = "for";
       if (!part.get("condition").null())
-        node->left =
-            self(self, part.at("condition"), depth + 1, false, in_loop);
+        node->left = self(self, part.at("condition"), depth + 1, false,
+                          can_break, can_continue, false);
       if (!part.get("step").null())
-        node->right = self(self, part.at("step"), depth + 1, false, in_loop);
-      node->third = self(self, part.at("body"), depth + 1, true, true);
+        node->right = self(self, part.at("step"), depth + 1, false, can_break,
+                           can_continue, false);
+      node->third =
+          self(self, part.at("body"), depth + 1, true, true, true, false);
     } else if (kind == "void-stmt") {
       require(in_if);
       node->op = "void_stmt";
-      node->left = self(self, part.at("value"), depth + 1, false, in_loop);
+      node->left = self(self, part.at("value"), depth + 1, false, can_break,
+                        can_continue, false);
     } else if (kind == "seq") {
       require(in_if);
       node->op = "seq";
-      node->left = self(self, part.at("first"), depth + 1, true, in_loop);
-      node->right = self(self, part.at("next"), depth + 1, true, in_loop);
+      node->left = self(self, part.at("first"), depth + 1, true, can_break,
+                        can_continue, in_switch);
+      node->right = self(self, part.at("next"), depth + 1, true, can_break,
+                         can_continue, in_switch);
     } else if (kind == "assign") {
       require(allow_if);
       node->op = part.at("operator").str();
       require(DependentValue::assign_op(node->op));
-      node->left = self(self, part.at("left"), depth + 1, false, in_loop);
-      node->right = self(self, part.at("right"), depth + 1, false, in_loop);
+      node->left = self(self, part.at("left"), depth + 1, false, can_break,
+                        can_continue, false);
+      node->right = self(self, part.at("right"), depth + 1, false, can_break,
+                         can_continue, false);
     } else if (kind == "update") {
       require(allow_if);
       node->op = part.at("operator").str();
       require(DependentValue::update_op(node->op));
-      node->left = self(self, part.at("operand"), depth + 1, false, in_loop);
+      node->left = self(self, part.at("operand"), depth + 1, false, can_break,
+                        can_continue, false);
     } else if (kind == "if" || kind == "if-constexpr") {
       require(in_if);
       node->op = kind == "if-constexpr" ? "if_constexpr" : "if";
-      node->left = self(self, part.at("condition"), depth + 1, false, in_loop);
-      node->right = self(self, part.at("then"), depth + 1, true, in_loop);
+      node->left = self(self, part.at("condition"), depth + 1, false, can_break,
+                        can_continue, false);
+      node->right = self(self, part.at("then"), depth + 1, true, can_break,
+                         can_continue, false);
       if (!part.get("else").null())
-        node->third = self(self, part.at("else"), depth + 1, true, in_loop);
+        node->third = self(self, part.at("else"), depth + 1, true, can_break,
+                           can_continue, false);
     } else if (kind == "conditional") {
       node->op = "?:";
       node->left = self(self, part.at("condition"), depth + 1);

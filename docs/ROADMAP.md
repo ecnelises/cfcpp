@@ -95,13 +95,15 @@ library requirement with a reproducible example.
    `*`/`&` in `DependentValue`,
    simple return-expression, `if`/`if constexpr` return, local
    `const`/`constexpr` variable, mutating statement-sequence, compound
-   assignment, increment/decrement, `while`/`for` loop (with
-   `break`/`continue`), and `void`-returning `constexpr`,
+   assignment, increment/decrement, `while`/`for`/`do-while` loop (with
+   `break`/`continue`), `switch` (`case`/`default`), and `void`-returning `constexpr`,
    `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
-   methods, unambiguous same-class member calls, inherited fields and
-   dependent `this->field`, explicit specialization
-   methods, class-template member functions, and free function templates
+   methods, unambiguous same-class and unqualified member calls,
+   inherited fields and dependent `this->field`, cross-module semantic
+   template calls/concepts/constants, explicit specialization
+   methods, class-template member functions with deferred body
+   instantiation, and free function templates
    with deduction, trailing `requires`-clauses, constraints, overloads,
    and aggregate returns),
    defaulted `operator==`, `static_assert`, overloaded member and

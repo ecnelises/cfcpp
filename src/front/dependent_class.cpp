@@ -2039,6 +2039,33 @@ void Parser::instantiate_semantic_method(Function *f, const Template &def,
       Expr body = self_fn(self_fn, *node.right);
       return ctx.make(N::While, node.loc, nullptr, {boolean(cond), body});
     }
+    if (node.op == "do_while" && node.left && node.right) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f->self, &record, &param_bindings));
+      Expr body = self_fn(self_fn, *node.right);
+      return ctx.make(N::Do, node.loc, nullptr, {boolean(cond), body});
+    }
+    if (node.op == "switch" && node.left && node.right) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f->self, &record, &param_bindings));
+      Expr body = self_fn(self_fn, *node.right);
+      return ctx.make(N::Switch, node.loc, nullptr, {cond, body});
+    }
+    if (node.op == "case" && node.left) {
+      Expr val = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f->self, &record, &param_bindings));
+      uint64_t bits = constant(ctx, val);
+      Expr child = node.right ? self_fn(self_fn, *node.right)
+                              : ctx.make(N::Empty, node.loc);
+      auto n = ctx.make(N::Case, node.loc, nullptr, {child}, "case");
+      n->bits = bits;
+      return n;
+    }
+    if (node.op == "default") {
+      Expr child = node.right ? self_fn(self_fn, *node.right)
+                              : ctx.make(N::Empty, node.loc);
+      return ctx.make(N::Case, node.loc, nullptr, {child}, "default");
+    }
     if (node.op == "for" && node.third) {
       Expr cond = node.left ? boolean(require_input(node.left->substitute(
                                   ctx, def, scopes.back(), nullptr, f->self,
@@ -2060,7 +2087,9 @@ void Parser::instantiate_semantic_method(Function *f, const Template &def,
            node.left->op == "let" || node.left->op == "let_constexpr" ||
            node.left->op == "seq" || node.left->op == "void_return" ||
            node.left->op == "void_empty" || node.left->op == "void_stmt" ||
-           node.left->op == "while" || node.left->op == "for" ||
+           node.left->op == "while" || node.left->op == "do_while" ||
+           node.left->op == "switch" || node.left->op == "case" ||
+           node.left->op == "default" || node.left->op == "for" ||
            node.left->op == "break" || node.left->op == "continue")
               ? self_fn(self_fn, *node.left)
               : require_input(node.left->substitute(ctx, def, scopes.back(),

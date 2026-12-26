@@ -1267,6 +1267,66 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_switch_do(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_switch_do.cppm", "semantic-switch-do.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_switch_do.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_switch_do.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_switch_do.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "do-while"', dumped)
+            self.assertIn('"kind": "switch"', dumped)
+            self.assertIn('"kind": "case"', dumped)
+            self.assertIn('"kind": "default"', dumped)
+            (self.path / "semantic_switch_do.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_switch_do.cfmi",
+                        "semantic-switch-do.cpp")
+            self.fixture("semantic_switch_do.cppm")
+            self.invoke("", "-c", "semantic_switch_do.cppm", "-o", "ssd.o",
+                        "--module-semantic-only", "--module-output=ssd.cfmi")
+            (self.path / "semantic_switch_do.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ssd.cfmi",
+                        "semantic-switch-do.cpp", "ssd.o", "-o", "ssd-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssd-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_switch_do;")
+            # case outside switch
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "classify")
+            t["function"]["return_expr"] = {
+                "kind": "case",
+                "location": t["location"],
+                "value": {"kind": "integer", "location": t["location"], "value": 1},
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+            # continue inside switch outside loop
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "classify")
+            t["function"]["return_expr"] = {
+                "kind": "switch",
+                "location": t["location"],
+                "condition": {"kind": "integer", "location": t["location"], "value": 0},
+                "body": {
+                    "kind": "default",
+                    "location": t["location"],
+                    "body": {"kind": "continue", "location": t["location"]},
+                },
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",
