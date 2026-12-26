@@ -622,6 +622,10 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
           auto sk = DependentValue::scalar_kind(arg.at("type").str());
           require(sk.has_value() && *sk != K::Null);
           node->concept_args.push_back({std::nullopt, *sk, nullptr});
+        } else if (ak == "decltype") {
+          node->concept_args.push_back(
+              {std::nullopt, std::nullopt, nullptr,
+               self(self, arg.at("expression"), depth + 1)});
         } else {
           require(ak == "value");
           node->concept_args.push_back(

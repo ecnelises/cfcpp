@@ -182,6 +182,9 @@ Json DependentValue::json() const {
       else if (a.scalar_type)
         args.emplace_back(
             Json{{"kind", "scalar"}, {"type", scalar_name(*a.scalar_type)}});
+      else if (a.decltype_expr)
+        args.emplace_back(Json{{"kind", "decltype"},
+                               {"expression", a.decltype_expr->json()}});
       else
         args.emplace_back(
             Json{{"kind", "value"}, {"expression", a.value->json()}});
@@ -1266,6 +1269,32 @@ struct ValueReader {
                               {size_t(tp - def.params.begin()), std::nullopt,
                                nullptr});
                           continue;
+                        }
+                      }
+                      if (as.size() >= 4 && as[0].is("decltype") &&
+                          as[1].is("(") && as.back().is(")")) {
+                        int pd = 1;
+                        size_t k = 2;
+                        while (k < as.size() && pd > 0) {
+                          if (as[k].is("("))
+                            ++pd;
+                          else if (as[k].is(")"))
+                            --pd;
+                          if (pd > 0)
+                            ++k;
+                        }
+                        if (pd == 0 && k == as.size() - 1 && k > 2) {
+                          auto inner = as.subspan(2, k - 2);
+                          if (!(inner.size() == 1 && inner[0].is("auto"))) {
+                            auto val = parse_sub(inner, depth);
+                            if (!val) {
+                              ok = false;
+                              break;
+                            }
+                            parsed_cargs.push_back({std::nullopt, std::nullopt,
+                                                    nullptr, std::move(val)});
+                            continue;
+                          }
                         }
                       }
                       if (auto sk = DependentValue::parse_scalar_type(as)) {
@@ -2697,6 +2726,25 @@ Result<Expr> DependentValue::substitute(
           args.push_back({t});
         } else if (a.scalar_type) {
           args.push_back({ctx.types[*a.scalar_type]});
+        } else if (a.decltype_expr) {
+          auto val = self_fn(self_fn, *a.decltype_expr);
+          if (!val)
+            return val;
+          Expr e = *val;
+          Ty t = nullptr;
+          if (!e->parenthesized &&
+              ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
+            t = e->var->type;
+          else if (!e->parenthesized && e->kind == N::Function && e->type)
+            t = e->type;
+          else if (!e->type)
+            return failure("decltype of unresolved overloaded function",
+                           "E.type.decltype", node.loc);
+          else if (e->lvalue || e->xvalue)
+            t = ctx.types.ref(e->type, e->xvalue);
+          else
+            t = e->type;
+          args.push_back({t});
         } else {
           auto val = self_fn(self_fn, *a.value);
           if (!val)

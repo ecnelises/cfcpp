@@ -43,12 +43,18 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
   }
   for (auto &a : node->call_args)
     a = rebind_enums(a, ctx, scope);
-  for (auto &a : node->callee_template_args)
+  for (auto &a : node->callee_template_args) {
     if (a.value)
       a.value = rebind_enums(a.value, ctx, scope);
-  for (auto &a : node->concept_args)
+    if (a.decltype_expr)
+      a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
+  }
+  for (auto &a : node->concept_args) {
     if (a.value)
       a.value = rebind_enums(a.value, ctx, scope);
+    if (a.decltype_expr)
+      a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
+  }
   for (auto &el : node->elements)
     el = rebind_enums(el, ctx, scope);
   node->left = rebind_enums(node->left, ctx, scope);

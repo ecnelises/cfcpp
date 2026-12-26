@@ -307,9 +307,16 @@ void Parser::template_parameters(Template &def) {
     param.pack = name_index && part[name_index - 1].is("...");
     if (!param.type && (name_index == end || name_index == end - 1)) {
       size_t stop = name_index - size_t(param.pack);
+      bool is_placeholder_nttp =
+          stop > 0 && (part[stop - 1].is("auto") ||
+                       (stop >= 4 && part[stop - 4].is("decltype") &&
+                        part[stop - 3].is("(") && part[stop - 2].is("auto") &&
+                        part[stop - 1].is(")")));
       string name;
-      for (size_t k = 0; k < stop && !part[k].is("<"); ++k)
-        name += part[k].text;
+      if (!is_placeholder_nttp) {
+        for (size_t k = 0; k < stop && !part[k].is("<"); ++k)
+          name += part[k].text;
+      }
       if (!name.empty() &&
           (concept_parameter(def, name) ||
            (std::ranges::find(def.params, name, &TemplateParam::name) ==
@@ -328,6 +335,71 @@ void Parser::template_parameters(Template &def) {
         param.declared.erase(param.declared.begin() + name_index);
       if (param.pack)
         param.declared.erase(param.declared.begin() + name_index - 1);
+      // [temp.param] A constrained placeholder non-type parameter
+      // `C auto N` or `C decltype(auto) N` introduces C<decltype(N)>.
+      size_t placeholder_pos = param.declared.size();
+      for (size_t pi = 0; pi < param.declared.size(); ++pi) {
+        if (param.declared[pi].is("auto")) {
+          placeholder_pos = pi;
+          break;
+        }
+        if (pi + 3 < param.declared.size() &&
+            param.declared[pi].is("decltype") &&
+            param.declared[pi + 1].is("(") &&
+            param.declared[pi + 2].is("auto") &&
+            param.declared[pi + 3].is(")")) {
+          placeholder_pos = pi;
+          break;
+        }
+      }
+      if (placeholder_pos != param.declared.size() && placeholder_pos > 0) {
+        size_t concept_end = placeholder_pos;
+        while (concept_end > 0 &&
+               (param.declared[concept_end - 1].is("const") ||
+                param.declared[concept_end - 1].is("volatile")))
+          --concept_end;
+        size_t last = concept_end;
+        if (last > 0 && (param.declared[last - 1].is(">") ||
+                         param.declared[last - 1].is(">>"))) {
+          int angles = 0;
+          do {
+            auto &token = param.declared[--last];
+            if (token.is("<"))
+              --angles;
+            if (token.is(">") || token.is(">>"))
+              angles += token.is(">>") ? 2 : 1;
+          } while (last && angles);
+        }
+        if (last > 0 && param.declared[last - 1].id()) {
+          size_t start = last - 1;
+          while (start >= 2 && param.declared[start - 1].is("::") &&
+                 param.declared[start - 2].id())
+            start -= 2;
+          if (start && param.declared[start - 1].is("::"))
+            --start;
+          string prefix;
+          for (size_t j = start; j < last; ++j)
+            prefix += param.declared[j].text;
+          if (!prefix.empty() &&
+              (concept_parameter(def, prefix) ||
+               (std::ranges::find(def.params, prefix, &TemplateParam::name) ==
+                    def.params.end() &&
+                concept_name(prefix)))) {
+            Tokens concept_toks(param.declared.begin() + start,
+                                param.declared.begin() + concept_end);
+            Loc ploc = param.declared[placeholder_pos].loc;
+            Tokens arg_toks{{Kind::Id, "decltype", ploc},
+                            {Kind::Punct, "(", ploc},
+                            {Kind::Id, param.name, ploc},
+                            {Kind::Punct, ")", ploc}};
+            add_constraint(def,
+                           applied_constraint(std::move(concept_toks),
+                                              std::move(arg_toks), param.pack));
+            param.declared.erase(param.declared.begin() + start,
+                                 param.declared.begin() + concept_end);
+          }
+        }
+      }
       auto resolve_nontype_param = [&]() -> Ty {
         Tokens tokens_copy = param.declared;
         // Strip trailing top-level cv-qualifiers on the parameter itself.

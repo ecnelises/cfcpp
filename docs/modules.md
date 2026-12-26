@@ -438,6 +438,10 @@ structured bindings (standalone and in range-`for`), `switch`
 statements, C++23 `if consteval`/`if !consteval`, trailing return types,
 member and special-member trailing `requires`-clauses, and conditional
 `explicit(expr)`/`noexcept(expr)` specifiers in semantic template bodies,
+deduced `auto`/`decltype(auto)` return types (preserving parenthesized
+expressions), C++20 abbreviated function templates, `decltype(expr)` in
+dependent type patterns and concept arguments, constrained placeholder
+`auto` NTTPs (`template <Concept auto N>`),
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 

@@ -82,7 +82,9 @@ library requirement with a reproducible example.
    parameters, trailing parameter packs, `sizeof...(P)`, C++26 pack indexing
    (`Ts...[I]`, `Ns...[I]`), and deduced `constexpr auto` variable templates
    and static data members, constrained
-   template parameters (`template <Concept T>`), dependent qualified
+   template parameters (`template <Concept T>` and `template <Concept auto N>`),
+   deduced `auto`/`decltype(auto)` return types, C++20 abbreviated function
+   templates, `decltype(expr)` type patterns, dependent qualified
    member types (`typename T::member`, nested chains,
    `typename Template<T>::member`, and `typename Self::member`), simple
    `requires`-clauses, simple `DependentValue` concepts, `constexpr` and

@@ -254,6 +254,7 @@ struct DependentValue {
     std::optional<size_t> type_param;
     std::optional<K> scalar_type;
     ValuePattern value;
+    ValuePattern decltype_expr;
   };
   vector<ConceptArg> callee_template_args;
   string concept_name;

@@ -562,6 +562,7 @@ class Parser {
   bool is_noexcept(Function *method);
   Tokens requires_clause();
   bool concept_name(const string &name) const;
+  Tokens applied_constraint(Tokens prefix, Tokens arg, bool pack);
   Tokens applied_constraint(Tokens prefix, const Token &param, bool pack);
   Ty placeholder_argument(Ty pattern, Ty type);
   void constrain_deduction(const Tokens &prefix, Ty pattern, Ty type, Loc loc);

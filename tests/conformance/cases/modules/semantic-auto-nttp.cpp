@@ -23,12 +23,15 @@ static_assert(AutoBox<Tag::Lo>::value == 10);
 static_assert(AutoBox<7>().get() == 7);
 static_assert(auto_sum_v<10, 20L, true, Tag::Lo> == 41);
 static_assert(add_auto<Tag::Hi>(10) == 42);
+static_assert(wide_val_v<42> == 42);
+static_assert(wide_add<32>(10) == 42);
 
 int main() {
   AutoBox<> b{};
   return (b.get() == 42 && add_auto<Tag::Hi>(10) == 42 &&
           auto_sum_v<10, 20L, 2, Tag::Lo> == 42 &&
-          identity_v<42> == 42 && AutoHolder<Tag::Hi>::value == Tag::Hi)
+          identity_v<42> == 42 && AutoHolder<Tag::Hi>::value == Tag::Hi &&
+          wide_val_v<42> == 42 && wide_add<32>(10) == 42)
              ? 0
              : 1;
 }

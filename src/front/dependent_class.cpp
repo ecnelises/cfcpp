@@ -3501,7 +3501,12 @@ void emit_canonical_value(Tokens &out, const Template &def,
       else if (a.scalar_type)
         emit_canonical_qualified(
             out, string(DependentValue::scalar_name(*a.scalar_type)), v.loc);
-      else
+      else if (a.decltype_expr) {
+        emit_canonical_id(out, "decltype", v.loc);
+        out.push_back({Kind::Punct, "(", v.loc});
+        emit_canonical_value(out, def, *a.decltype_expr);
+        out.push_back({Kind::Punct, ")", v.loc});
+      } else
         emit_canonical_value(out, def, *a.value);
     }
     out.push_back({Kind::Punct, ">", v.loc});

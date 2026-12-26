@@ -1951,10 +1951,17 @@ int main(){return first + *second;}""")
             dumped = json.dumps(saved["units"][0]["declarations"])
             self.assertNotIn("tokens", saved["units"][0])
             self.assertIn('"value_type": "auto"', dumped)
+            self.assertIn('"kind": "decltype"', dumped)
             (self.path / "semantic_auto_nttp.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_auto_nttp.cfmi",
                         "semantic-auto-nttp.cpp")
+            self.write("bad_wide.cpp",
+                       "import semantic_auto_nttp;\n"
+                       "int x = wide_add<short{1}>(1);\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_auto_nttp.cfmi",
+                            "bad_wide.cpp")
             self.fixture("semantic_auto_nttp.cppm")
             self.invoke("", "-std=c++20", "-c", "semantic_auto_nttp.cppm",
                         "-o", "san.o", "--module-semantic-only",

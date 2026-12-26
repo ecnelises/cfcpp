@@ -60,19 +60,17 @@ bool Parser::concept_name(const string &spelling) const {
   return false;
 }
 
-Tokens Parser::applied_constraint(Tokens prefix, const Token &param,
-                                  bool pack) {
-  auto loc = param.loc;
+Tokens Parser::applied_constraint(Tokens prefix, Tokens arg, bool pack) {
+  auto loc = arg.front().loc;
   auto angle = std::ranges::find(prefix, "<", &Token::text);
   if (angle == prefix.end()) {
     prefix.push_back({Kind::Punct, "<", loc});
-    prefix.push_back(param);
+    prefix.insert(prefix.end(), arg.begin(), arg.end());
     prefix.push_back({Kind::Punct, ">", loc});
   } else {
     if (!(angle + 1)->is(">"))
-      prefix.insert(angle + 1, {param, {Kind::Punct, ",", loc}});
-    else
-      prefix.insert(angle + 1, param);
+      arg.push_back({Kind::Punct, ",", loc});
+    prefix.insert(angle + 1, arg.begin(), arg.end());
   }
   if (pack) {
     prefix.insert(prefix.begin(), {Kind::Punct, "(", loc});
@@ -81,6 +79,11 @@ Tokens Parser::applied_constraint(Tokens prefix, const Token &param,
                                  {Kind::Punct, ")", loc}});
   }
   return prefix;
+}
+
+Tokens Parser::applied_constraint(Tokens prefix, const Token &param,
+                                  bool pack) {
+  return applied_constraint(std::move(prefix), Tokens{param}, pack);
 }
 
 // The replacement for auto excludes the explicit declarator. Only an

@@ -22,3 +22,12 @@ inline constexpr int auto_sum_v = (0 + ... + static_cast<int>(Ns));
 export template <auto N> constexpr int add_auto(int x) {
   return x + static_cast<int>(N);
 }
+
+export template <class T> concept Wide = sizeof(T) >= 4;
+
+export template <Wide auto N>
+inline constexpr auto wide_val_v = N;
+
+export template <Wide auto N> constexpr int wide_add(int x) {
+  return x + static_cast<int>(N);
+}
