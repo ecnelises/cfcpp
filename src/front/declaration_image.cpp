@@ -2547,7 +2547,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           require(!vname.empty());
           item.enum_value_type = true;
         } else
-          require(DependentValue::scalar_kind(vname).has_value());
+          require(vname == "auto" ||
+                  DependentValue::scalar_kind(vname).has_value());
         item.value_type = vname;
       }
       if (!p.get("default_type").null()) {

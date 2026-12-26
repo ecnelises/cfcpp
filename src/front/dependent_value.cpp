@@ -501,8 +501,13 @@ bool supported_fn_param_type(Ty t, unsigned depth = 0) {
 // objects, void, or ordinary free functions), lvalue references to non-local
 // scalars/enums/records, and structural aggregate/class types.
 bool DependentValue::supported(const TemplateParam &param) {
-  if (param.type || !param.value_type)
+  if (param.type)
     return false;
+  if (!param.value_type)
+    return param.declared.size() == 1 && param.declared[0].is("auto") &&
+           param.template_constraint.empty();
+  if (param.value_type->plain->k == K::Auto)
+    return param.template_constraint.empty();
   auto plain = param.value_type->plain;
   if (plain->integral() || plain->real() || plain->k == K::Null ||
       (plain->k == K::Enum && !plain->unit_local))

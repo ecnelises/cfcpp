@@ -1863,6 +1863,35 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_auto_nttp(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_auto_nttp.cppm",
+                         "semantic-auto-nttp.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_auto_nttp.cppm", "--module-semantic-only",
+                        "-o", "semantic_auto_nttp.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_auto_nttp.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"value_type": "auto"', dumped)
+            (self.path / "semantic_auto_nttp.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_auto_nttp.cfmi",
+                        "semantic-auto-nttp.cpp")
+            self.fixture("semantic_auto_nttp.cppm")
+            self.invoke("", "-std=c++20", "-c", "semantic_auto_nttp.cppm",
+                        "-o", "san.o", "--module-semantic-only",
+                        "--module-output=san.cfmi")
+            (self.path / "semantic_auto_nttp.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=san.cfmi",
+                        "semantic-auto-nttp.cpp", "san.o", "-o", "san-app")
+            self.assertEqual(
+                subprocess.run([self.path / "san-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_pack_index(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_pack_index.cppm",

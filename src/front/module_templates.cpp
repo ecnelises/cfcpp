@@ -318,30 +318,37 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       item.name = param.name;
       item.is_pack = param.pack;
       if (!param.type) {
-        auto vplain = param.value_type->plain;
-        if (vplain->k == K::Ptr || vplain->k == K::Ref) {
-          if (param.default_value &&
-              (vplain->k != K::Ptr || param.default_value->left ||
-               param.default_value->parameter ||
-               param.default_value->literal_kind != K::Null))
-            unsupported(def->loc, "a pointer or reference parameter default");
-          item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
-        } else if (vplain->object()) {
-          if (param.default_value)
-            unsupported(def->loc, "a structural class parameter default");
-          item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
-        } else if (vplain->k == K::Enum) {
-          auto rel = ModuleVisibility::relative(vplain->name);
-          auto it = ctx.names.find(scope.prefix + "::" + string(rel));
-          if (it == ctx.names.end() || it->second != vplain)
-            unsupported(def->loc, "an unbound enumeration parameter type");
-          item.value_type = string(rel);
-          item.enum_value_type = true;
+        if (!param.value_type || param.value_type->plain->k == K::Auto) {
+          if (param.declared.size() != 1 || !param.declared[0].is("auto") ||
+              !param.template_constraint.empty())
+            unsupported(def->loc, "a constrained or complex auto parameter");
+          item.value_type = "auto";
         } else {
-          auto sname = DependentValue::scalar_name(vplain->k);
-          if (sname.empty())
-            unsupported(def->loc, "a type template parameter or default");
-          item.value_type = string(sname);
+          auto vplain = param.value_type->plain;
+          if (vplain->k == K::Ptr || vplain->k == K::Ref) {
+            if (param.default_value &&
+                (vplain->k != K::Ptr || param.default_value->left ||
+                 param.default_value->parameter ||
+                 param.default_value->literal_kind != K::Null))
+              unsupported(def->loc, "a pointer or reference parameter default");
+            item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
+          } else if (vplain->object()) {
+            if (param.default_value)
+              unsupported(def->loc, "a structural class parameter default");
+            item.value_type_desc = Type::capture(ctx, scope, vplain, def->loc);
+          } else if (vplain->k == K::Enum) {
+            auto rel = ModuleVisibility::relative(vplain->name);
+            auto it = ctx.names.find(scope.prefix + "::" + string(rel));
+            if (it == ctx.names.end() || it->second != vplain)
+              unsupported(def->loc, "an unbound enumeration parameter type");
+            item.value_type = string(rel);
+            item.enum_value_type = true;
+          } else {
+            auto sname = DependentValue::scalar_name(vplain->k);
+            if (sname.empty())
+              unsupported(def->loc, "a type template parameter or default");
+            item.value_type = string(sname);
+          }
         }
       }
       item.default_value = param.default_value;
@@ -496,6 +503,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           if (found == ctx.names.end() || found->second->k != K::Enum)
             invalid(entry.location, "enumeration parameter type");
           param.value_type = found->second->plain;
+        } else if (item.value_type == "auto") {
+          param.value_type = nullptr;
+          param.declared = {Token{Kind::Id, "auto", entry.location}};
         } else {
           auto found = ctx.types.builtins.find(item.value_type);
           if (found == ctx.types.builtins.end() ||
