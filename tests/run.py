@@ -826,6 +826,95 @@ int main() { Item obj; return int(obj.get({42.0f}).n); }
             result = tool("vm", level, input=json.dumps(module))
             self.assertEqual(json.loads(result)["result"], 42)
 
+    def test_microsoft_templates(self):
+        # These are the 22 functions in the x64 cl /DPROVIDER object.
+        # Check both directions even on hosts without the SDK linker.
+        source = ROOT / "tests/abi/msvc_templates.cpp"
+        names = {
+            "?adjust@?$Box@H$01@family@@QEBAHH@Z",
+            "?shift@?$Box@H$01@family@@SAHH@Z",
+            "??$echo@H@family@@YAHH@Z",
+            "??$echo@UPair@family@@@family@@YA?AUPair@0@U10@@Z",
+            "??$echo@U?$Box@H$01@family@@@family@@YA?AU?$Box@H$01@0@U10@@Z",
+            "??$pick@H@family@@YAHH@Z",
+            "??$pick@H@family@@YAHPEAH@Z",
+            "??$combine@UPair@family@@U12@@family@@YAHAEBUPair@0@0@Z",
+            "??$add@$0A@@family@@YAHH@Z",
+            "??$add@$0?CK@@family@@YAHH@Z",
+            "??$add@$0CK@@family@@YAHH@Z",
+            "??$number@$MH0CK@@family@@YAHXZ",
+            "??$number@$MI0CK@@family@@YAHXZ",
+            "??$bias@$0CK@@family@@YAHXZ",
+            "??$arity@$$V@family@@YAHXZ",
+            "??$arity@HUPair@family@@U?$Box@H$01@2@@family@@YAHXZ",
+            "??$count@$S@family@@YAHXZ",
+            "??$count@$00$01@family@@YAHXZ",
+            "??$bytes@$$CBH@family@@YAHXZ",
+            "??$bytes@$$BY02H@family@@YAHXZ",
+            "?wrap@family@@YA?AU?$Box@U?$Box@H$01@family@@$0BA@@1@U?$Box@H$01@1@@Z",
+            "?twice@family@@YAHU?$Box@H$01@1@0@Z",
+        }
+        for year in (20, 23, 26):
+            with self.subTest(year=year):
+                flags = ("--target=x86_64-windows-msvc", f"-std=c++{year}")
+                definitions = json.loads(tool("fe", *flags, "-DPROVIDER", source))
+                exports = {f["name"] for f in definitions["functions"]
+                           if f["name"].startswith(("?", "_Z"))}
+                self.assertEqual(exports, names)
+                counter = "?calls@?$Box@H$01@family@@2HA"
+                self.assertIn(counter, {d["name"] for d in definitions["data"]})
+                client = json.loads(tool("fe", *flags, source))
+                self.assertNotIn(counter, {d["name"] for d in client["data"]})
+                self.assertIn(counter, {i.get("symbol") for f in client["functions"]
+                                        for i in f["code"] if i["op"] == "addr"})
+                calls = {i["symbol"] for f in client["functions"] if f["name"] == "main"
+                         for i in f["code"] if i["op"] == "call"
+                         and i.get("symbol", "").startswith(("?", "_Z"))}
+                self.assertEqual(calls, names)
+
+    def test_microsoft_deduced_results(self):
+        source = """
+int n;
+auto inc(int x) { return x + 1; }
+const auto &ref() { return n; }
+auto typed(int x) -> int { return x; }
+template<class T> auto by(T value) { return value; }
+template<class T> decltype(auto) id(T &value) { return value; }
+template<class T> struct Holder {
+  T x;
+  auto get() const { return x; }
+  template<class U> auto call(U n) const { return n + x; }
+};
+int main() {
+  Holder<int> h{10};
+  return inc(h.get()) + by(10) + id(n) + h.call(11);
+}
+"""
+        module = tool("fe", "--target=x86_64-windows-msvc", "-", input=source)
+        names = {f["name"] for f in json.loads(module)["functions"]
+                 if f["name"].startswith(("?", "_Z"))}
+        self.assertEqual(names, {
+            "?inc@@YA@H@Z", "?ref@@YA@XZ", "?typed@@YAHH@Z",
+            "?get@?$Holder@H@@QEBA@XZ", "??$by@H@@YA?A_PH@Z",
+            "??$id@H@@YA?A_TAEAH@Z", "??$call@H@?$Holder@H@@QEBA?A_PH@Z",
+        })
+        for level in ("-O0", "-O2"):
+            self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+
+    def test_microsoft_template_order(self):
+        # Both patterns substitute to int *(int *) with T = int *. They
+        # have one decorated name but remain distinct overload candidates.
+        root = ROOT / "tests/conformance/cases"
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            flags = ("--target=" + target, "-fsyntax-only")
+            tool("", *flags, root / "templates/address-function-split.cpp")
+            error = tool("", *flags, root / "diagnostics/address-function-split.cpp", ok=False)
+            self.assertIn("E.overload.address", error)
+            for name in ("order-empty", "partial-context-explicit", "partial-context-symmetry"):
+                with self.subTest(target=target, name=name):
+                    module = tool("fe", flags[0], root / "templates" / (name + ".cpp"))
+                    self.assertEqual(json.loads(tool("vm", input=module))["result"], 42)
+
     def test_microsoft_empty_result(self):
         source = ROOT / "tests/conformance/cases/language/no-unique-result.cpp"
         module = tool("fe", "--target=x86_64-windows-msvc", source)

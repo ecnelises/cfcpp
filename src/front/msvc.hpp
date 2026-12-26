@@ -2,6 +2,8 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
-std::optional<string> msvc_symbol(const Function &f);
-std::optional<string> msvc_symbol(const Variable &v);
+std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
+                                  const Template *pattern,
+                                  const Scope *binding);
+std::optional<string> msvc_symbol(const Context &ctx, const Variable &v);
 } // namespace cf::front

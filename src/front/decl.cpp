@@ -1003,10 +1003,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         v->is_static = true;
       } else if (v->inline_storage)
         v->is_static = false;
-      v->symbol =
-          global || block_extern
-              ? (c_link ? unqualified(name) : v->object_symbol(ctx.opt.target))
-              : ".Lcf.local." + to_string(ctx.unique++);
+      v->symbol = global || block_extern
+                      ? (c_link ? unqualified(name) : v->object_symbol(ctx))
+                      : ".Lcf.local." + to_string(ctx.unique++);
       if (v->block_static && v->inline_storage)
         v->symbol = "__cf_static_" + hex_bytes(fn->symbol) + "_" +
                     to_string(local_static_index++);
@@ -1664,11 +1663,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "a function of consteval-only type must be immediate",
                  "E.reflect.function");
   }
-  current.symbol = ctx.mangle(current);
+  bool specialized =
+      current.instantiated && (!friend_class || current.function_template);
+  current.symbol = ctx.mangle(
+      current, specialized ? string_view(specialization) : string_view{},
+      instantiating_function,
+      current.function_template ? &scopes.back() : nullptr);
   if (module_scope && current.local && !current.owner)
     current.symbol += module_scope->local_suffix;
-  if (current.instantiated && (!friend_class || current.function_template))
-    current.symbol += "$I" + hex_bytes(specialization);
   if (pending)
     current.symbol += "$Q" + hex_bytes(render(pending->clause.tokens, true));
   Function *target = nullptr;
@@ -1710,8 +1712,18 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.weak &= !current.local;
   }
   auto &set = ctx.overloads[current.name];
+  // Distinct function templates can substitute to the same parameter
+  // and return types with the same template arguments. A Microsoft
+  // decorated name then cannot distinguish the overload candidates.
+  auto instance = target;
+  if (!instance && current.function_template)
+    if (auto it = ctx.instantiated.find(specialization);
+        it != ctx.instantiated.end())
+      instance = it->second;
   Function *f = nullptr;
   for (auto prev : set) {
+    if (current.function_template && prev != instance)
+      continue;
     if (prev == target && !prev->explicit_specialization) {
       // [temp.expl.spec] This declaration supplies its own body,
       // attributes and constexpr/inline status. The primary's parameter
@@ -1735,7 +1747,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     }
     if (current.owner && prev->owner != current.owner)
       continue;
-    if ((current.instantiated || prev->instantiated ||
+    // The owner already identifies a class specialization. A definition
+    // outside the class can omit the static, access and virtual specifiers
+    // encoded in its declaration's decorated name. Compare the signature
+    // below before adopting that name.
+    bool ordinary_member =
+        external_member && current.owner && !current.function_template &&
+        !prev->function_template && !current.constrained && !prev->constrained;
+    if (!ordinary_member &&
+        (current.instantiated || prev->instantiated ||
          current.explicit_specialization || prev->explicit_specialization) &&
         prev->symbol != current.symbol)
       continue;

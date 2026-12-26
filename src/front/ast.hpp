@@ -267,7 +267,7 @@ struct Variable {
   int bit_width = -1, bit_shift = 0;
   bool is_bit_field() const { return bit_width >= 0; }
   int value_bits() const;
-  string object_symbol(Target target) const;
+  string object_symbol(const Context &ctx) const;
   Expr init = nullptr;
   Expr folded = nullptr;
   Expr binding = nullptr;
@@ -859,7 +859,9 @@ struct Context {
   Record &new_record(const string &name, const Loc &loc);
   Function *introduce_function(Function &&declaration);
   Expr string_node(const Token &t, const Quoted &spelling);
-  string mangle(const Function &f) const;
+  string mangle(const Function &f, string_view specialization = {},
+                const Template *pattern = nullptr,
+                const Scope *binding = nullptr) const;
   Json json() const;
 };
 string type_code(Ty type);

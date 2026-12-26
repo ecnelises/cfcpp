@@ -2927,7 +2927,7 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         v->constant = true;
         v->inline_storage = vp.is_inline && !unit_local;
         v->is_static = !v->inline_storage;
-        v->symbol = v->object_symbol(ctx.opt.target);
+        v->symbol = v->object_symbol(ctx);
         p.initialize_constant(*v, init,
                               vp.value->direct_init && !vp.type.deduced());
         ctx.globals.emplace(key, v);
@@ -3065,7 +3065,7 @@ bool Parser::fixed_explicit(const Template &def) const {
 // An out-of-class definition supplied after first use must follow the
 // same declaration path as a specialization formed from the definition.
 void Parser::instantiate_function(const Template &def) {
-  instantiating_function = true;
+  instantiating_function = &def;
   if (!def.conversion_type.empty() || def.constructor) {
     DeclarationAttributes prefix;
     attributes(&prefix);
@@ -3168,7 +3168,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
     f.result = ty[K::Void];
   f.set_linkage(local_specialization || ns.contains("__anonymous"));
   f.weak = !f.local;
-  f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);
+  f.symbol = ctx.mangle(f, specialization, &def, &sscope);
   auto *entry = ctx.introduce_function(std::move(f));
   ctx.instantiated[specialization] = entry;
   // [temp.inst] A body is outside the immediate substitution context.

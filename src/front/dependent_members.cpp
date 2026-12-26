@@ -167,7 +167,7 @@ void Parser::instantiate_fields(const Template &def,
     v->constant = true;
     v->inline_storage = !record.type->unit_local;
     v->is_static = record.type->unit_local;
-    v->symbol = v->object_symbol(ctx.opt.target);
+    v->symbol = v->object_symbol(ctx);
     ctx.globals.emplace(id, v);
     if (expr) {
       initialize_constant(*v, expr, false);
@@ -267,9 +267,8 @@ void Parser::instantiate_methods(const Template &def,
     // A member of a class specialization need not itself be a function
     // template. Its enclosing pattern lives with the delayed definition.
     f.constrained = bool(constraint);
-    f.symbol = ctx.mangle(f);
-    if (f.instantiated && f.owner)
-      f.symbol += "$I" + hex_bytes(specialization);
+    f.symbol =
+        ctx.mangle(f, f.owner ? string_view(specialization) : string_view{});
     Tokens clause;
     if (constraint) {
       clause = constraint->canonical_tokens(def);

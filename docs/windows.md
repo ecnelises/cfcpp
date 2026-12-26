@@ -73,6 +73,19 @@ integer and floating-point arguments. CTest runs the object and static
 library variants at both optimization levels. The [variadic test](../tests/abi/varargs.cpp)
 also passes partially consumed argument lists across that boundary.
 
+The [template test](../tests/abi/msvc_templates.cpp) puts explicit
+instantiations and their callers in separate objects. Each compiler
+supplies the definitions in turn, including a shared static data member.
+The [name encoder](../src/front/msvc.cpp) uses the primary template's
+arguments after substitution and defaulting. Each template-id has its
+own back references. A class specialization itself can be referenced
+again by index in the enclosing signature. Function template arguments
+include types, integral and enum constants, deduced integral constants
+and single packs. Empty type and value packs have distinct encodings.
+Overload resolution keeps separate template identities even when two
+[candidates](../tests/conformance/cases/diagnostics/address-function-split.cpp)
+would produce the same decorated name.
+
 The [calling convention](../src/front/calling.cpp) classifies parameter
 and result types separately. Eligible records of 1, 2, 4 or 8 bytes travel
 as integers, even when the only member is a float. An empty class still
@@ -91,7 +104,8 @@ python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets 
 ```
 
 The Microsoft name encoder falls back to cfcpp's internal names for
-unsupported signatures, including function templates. Keep template
-instantiations, member pointers, virtual dispatch, RTTI, exceptions and
-standard library objects on one side of the compiler boundary. Neither
-profile promises general binary compatibility with another C++ library.
+unsupported signatures, including constrained function templates and
+class-valued template arguments. Keep these specializations, member
+pointers, virtual dispatch, RTTI, exceptions and standard library objects
+on one side of the compiler boundary. Neither profile promises general
+binary compatibility with another C++ library.

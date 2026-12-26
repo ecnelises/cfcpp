@@ -1,4 +1,5 @@
 #include "front/msvc.hpp"
+#include "front/match.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -7,18 +8,13 @@ namespace {
 // A decorated name has two independent tables of ten back references.
 // A nested function type shares both tables with the enclosing signature.
 struct Decoration {
+  const Context &ctx;
   string out = "?";
   vector<string> names;
   Types parameters;
   bool valid = true;
 
-  void identifier(const string &id) {
-    if (id.empty() || std::ranges::any_of(id, [](unsigned char c) {
-          return c < 128 && c != '_' && !std::isalnum(c);
-        })) {
-      valid = false;
-      return;
-    }
+  void component(const string &id) {
     auto pos = std::ranges::find(names, id);
     if (pos != names.end()) {
       out += char('0' + (pos - names.begin()));
@@ -29,17 +25,49 @@ struct Decoration {
       names.push_back(id);
   }
 
+  void identifier(const string &id) {
+    if (id.empty() || std::ranges::any_of(id, [](unsigned char c) {
+          return c < 128 && c != '_' && !std::isalnum(c);
+        })) {
+      valid = false;
+      return;
+    }
+    component(id);
+  }
+
   void scope(string name) {
     while (valid && !name.empty()) {
-      identifier(unqualified(name));
+      auto id = unqualified(name);
+      if (id.contains('<')) {
+        // Use the folded arguments of the primary, including defaults.
+        // The spelling alone cannot distinguish a type from a value.
+        auto found = ctx.type_instances.find(name);
+        if (found == ctx.type_instances.end() || !found->second->object()) {
+          valid = false;
+          return;
+        }
+        auto t = found->second->plain;
+        auto instance = ctx.instances.find(t);
+        auto primary = t->record->primary_template;
+        if (!primary || instance == ctx.instances.end()) {
+          valid = false;
+          return;
+        }
+        Decoration inner{ctx, "?$"};
+        inner.identifier(unqualified(instance->second.name));
+        inner.template_arguments(*primary, instance->second);
+        valid = inner.valid;
+        component(inner.out);
+      } else
+        identifier(id);
       name = scope_of(name);
     }
     out += '@';
   }
 
-  void number(int n) {
-    if (n <= 0) {
-      valid = false;
+  void number(uint64_t n) {
+    if (!n) {
+      out += "A@";
       return;
     }
     if (n <= 10) {
@@ -71,6 +99,9 @@ struct Decoration {
       return;
     }
     switch (t->k) {
+    case K::Auto:
+      out += t->plain == ctx.types.decltype_auto ? "_T" : "_P";
+      return;
     case K::Null:
       out += "$$T";
       return;
@@ -108,8 +139,13 @@ struct Decoration {
       }
       out += 'Y';
       number(rank);
-      for (; t->array(); t = t->elem)
+      for (; t->array(); t = t->elem) {
+        if (t->count <= 0) {
+          valid = false;
+          return;
+        }
         number(t->count);
+      }
       if (cv(elem)) {
         out += "$$C";
         out += char('A' + cv(elem));
@@ -123,7 +159,8 @@ struct Decoration {
   }
 
   void result(Ty t) {
-    if (t && (t->object() || t->k == K::Enum || (cv(t) && !t->ptr()))) {
+    if (t && (t->object() || t->k == K::Enum || t->k == K::Auto ||
+              (cv(t) && !t->ptr()))) {
       out += '?';
       out += char('A' + cv(t));
     }
@@ -152,7 +189,97 @@ struct Decoration {
     out += no_throw ? "_E" : "Z";
   }
 
-  void function_name(const Function &f) {
+  void template_type(Ty t) {
+    if (t->k == K::Fn) {
+      if (t->function_const || t->function_volatile ||
+          t->function_ref != K::Void) {
+        valid = false;
+        return;
+      }
+      out += "$$A6A";
+      result(t->elem);
+      arguments(t->params, t->variadic, t->no_throw);
+      return;
+    }
+    if (t->k == K::Deduced && t->deduction && t->deduction->record) {
+      auto &body = t->deduction->body;
+      if (body.empty() || (!body[0].is("struct") && !body[0].is("class") &&
+                           !body[0].is("union"))) {
+        valid = false;
+        return;
+      }
+      out += body[0].is("union") ? 'T' : body[0].is("class") ? 'V' : 'U';
+      scope(t->deduction->name);
+      return;
+    }
+    if (t->array())
+      out += "$$B";
+    else if (cv(t) && !t->ptr()) {
+      out += "$$C";
+      out += char('A' + cv(t));
+    }
+    type(t);
+  }
+
+  void template_value(const TemplateArgument &arg, bool deduced) {
+    if (!arg.value || arg.value->kind != N::Literal ||
+        (!arg.type->integral() && arg.type->k != K::Enum)) {
+      valid = false;
+      return;
+    }
+    out += '$';
+    if (deduced) {
+      out += 'M';
+      template_type(arg.type);
+    }
+    out += '0';
+    auto bits = ir::normalize(arg.value->bits, arg.type->ir_type());
+    if (int64_t(bits) < 0) {
+      out += '?';
+      bits = 0 - bits;
+    }
+    number(bits);
+  }
+
+  // The template-id has its own name and parameter tables. In the
+  // enclosing table a class specialization occupies one slot, while
+  // a function template-id occupies none.
+  void template_arguments(const Template &def,
+                          const TemplateInstance &instance) {
+    auto args = std::span(instance.args);
+    auto packs = std::ranges::count(def.params, true, &TemplateParam::pack);
+    if (!valid || packs > 1 || args.size() + packs < def.params.size()) {
+      valid = false;
+      return;
+    }
+    for (auto &param : def.params) {
+      bool deduced = !param.type &&
+                     std::ranges::any_of(param.declared, [](const Token &t) {
+                       return t.is("auto");
+                     });
+      auto count =
+          param.pack ? instance.args.size() + 1 - def.params.size() : 1;
+      if (!count)
+        out += param.type ? "$$V" : deduced ? "$M$$VS" : "$S";
+      for (auto &arg : args.first(count)) {
+        if (!arg.type || arg.type->unit_local ||
+            param.type == bool(arg.value)) {
+          valid = false;
+          return;
+        }
+        if (param.type)
+          template_type(arg.type);
+        else
+          template_value(arg, deduced);
+        if (!valid)
+          return;
+      }
+      args = args.subspan(count);
+    }
+    valid = args.empty();
+  }
+
+  void function_id(const Function &f) {
     static const Map<string> operators = {
         {"operator new", "2"},        {"operator delete", "3"},
         {"operator=", "4"},           {"operator>>", "5"},
@@ -185,19 +312,30 @@ struct Decoration {
       out += "?B";
     else
       identifier(id);
-    scope(f.owner ? f.owner->name : scope_of(f.name));
   }
 };
 } // namespace
 
-// Keep the internal encoding for signatures with no supported MSVC
-// representation. In particular, a template needs its own name table.
-std::optional<string> msvc_symbol(const Function &f) {
-  if (f.instantiated || f.function_template || f.explicit_object() ||
-      (f.owner && f.owner->lambda))
+// Keep internal names for signatures without a supported representation.
+std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
+                                  const Template *pattern,
+                                  const Scope *binding) {
+  if (f.explicit_object() || f.constrained || (f.owner && f.owner->lambda))
     return std::nullopt;
-  Decoration d;
-  d.function_name(f);
+  Decoration d{ctx};
+  if (f.function_template) {
+    if (!pattern || !binding || !pattern->constraint.empty() ||
+        !pattern->trailing.empty() || binding->local_arguments)
+      return std::nullopt;
+    Decoration inner{ctx, "?$"};
+    inner.function_id(f);
+    inner.template_arguments(*pattern, template_instance(*pattern, *binding));
+    if (!inner.valid)
+      return std::nullopt;
+    d.out += inner.out + '@';
+  } else
+    d.function_id(f);
+  d.scope(f.owner ? f.owner->name : scope_of(f.name));
   if (!f.owner)
     d.out += 'Y';
   else {
@@ -213,10 +351,14 @@ std::optional<string> msvc_symbol(const Function &f) {
     }
   }
   d.out += 'A';
-  if (f.ctor || f.dtor)
+  // Only a function template spells a deduced return pattern in the
+  // name. An ordinary member of a class template omits it too.
+  auto result = f.return_pattern ? f.return_pattern : f.result;
+  if (f.ctor || f.dtor ||
+      (!f.function_template && result && result->placeholder()))
     d.out += '@';
   else
-    d.result(f.result);
+    d.result(result);
   Types params;
   for (auto v : f.params)
     params.push_back(v->type);
@@ -226,8 +368,8 @@ std::optional<string> msvc_symbol(const Function &f) {
   return std::move(d.out);
 }
 
-std::optional<string> msvc_symbol(const Variable &v) {
-  Decoration d;
+std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
+  Decoration d{ctx};
   d.scope(v.name);
   d.out += !v.owner                        ? '3'
            : v.access == Access::Public    ? '2'

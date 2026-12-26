@@ -8,6 +8,27 @@ import tempfile
 from windows import run
 
 
+def check_templates(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "msvc_templates.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp templates ") as tmp, chdir(tmp):
+        exe = Path("templates.exe").resolve()
+        target = "--target=x86_64-windows-msvc"
+        for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+            for provider in (False, True):
+                cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                      "/MD", "/GS-", level, "/Ob0", "/c", source, "/Fopeer.obj"]
+                cf = [compiler, target, "-std=c++20", opt, "-c", source, "-o", "test.obj"]
+                if provider:
+                    cf.append("-DPROVIDER")
+                else:
+                    cl.append("/DPROVIDER")
+                run(*cl)
+                run(*cf)
+                for order in (("peer.obj", "test.obj"), ("test.obj", "peer.obj")):
+                    run(compiler, target, *order, "-o", exe)
+                    run(exe, expected=42)
+
+
 def check_unwind(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "unwind.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp unwind ") as tmp, chdir(tmp):
@@ -52,5 +73,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
+    check_templates(args.compiler.resolve(), args.reference)
+    print("8 mixed x64 template executions passed")
     check_unwind(args.compiler.resolve(), args.reference)
     print("8 Windows x64 stack walks passed")

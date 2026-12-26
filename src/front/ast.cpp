@@ -310,11 +310,15 @@ string type_code(Ty t) {
   }
   return path(t->name);
 }
-string Context::mangle(const Function &f) const {
+string Context::mangle(const Function &f, string_view specialization,
+                       const Template *pattern, const Scope *binding) const {
   if (opt.target.abi == Target::MSVC && !f.c_link && f.name != "main")
-    if (auto symbol = msvc_symbol(f))
+    if (auto symbol = msvc_symbol(*this, f, pattern, binding))
       return *symbol;
-  return f.overload_name();
+  auto symbol = f.overload_name();
+  if (!specialization.empty())
+    symbol += "$I" + hex_bytes(specialization);
+  return symbol;
 }
 string Function::overload_name() const {
   if (c_link || name == "main") {
@@ -367,9 +371,9 @@ Variable *Node::bit_field() const {
 }
 // Namespace objects in a named module carry the module domain in name.
 // Recompute this symbol for imported declarations as well.
-string Variable::object_symbol(Target target) const {
-  if (target.abi == Target::MSVC)
-    if (auto decorated = msvc_symbol(*this))
+string Variable::object_symbol(const Context &ctx) const {
+  if (ctx.opt.target.abi == Target::MSVC)
+    if (auto decorated = msvc_symbol(ctx, *this))
       return *decorated;
   if (name.contains("::") || name.contains("<"))
     return "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";

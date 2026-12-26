@@ -128,7 +128,7 @@ class Parser {
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
   string specialization;
   bool local_specialization = false;
-  bool instantiating_function = false;
+  const Template *instantiating_function = nullptr;
   int template_order = 0;
   int local_static_index = 0;
   int handler_depth = 0, static_init_depth = 0;
