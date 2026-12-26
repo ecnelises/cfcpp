@@ -1,3 +1,4 @@
+#include "front/calling.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 
@@ -105,13 +106,17 @@ int Lower::variable_arguments(Expr e) {
   if (e->text == "__copy")
     return b.emit(ir::VaCopy, ir::Void, {list, source});
   auto t = e->type;
-  int argument = b.emit(ir::VaArg, t->ir_type(), {list}, e->text == "__string",
-                        0, t->name);
+  auto pt = CallingConvention{module.target}.parameter(t);
+  int argument =
+      b.emit(ir::VaArg, pt, {list}, e->text == "__string", 0, t->name);
   if (!t->indirect_value())
     return argument;
   // A prvalue result cannot alias an argument later read through va_copy.
   int result = allocate(t);
-  b.emit(ir::Copy, ir::Void, {result, argument}, t->size());
+  if (pt == ir::Ptr)
+    b.emit(ir::Copy, ir::Void, {result, argument}, t->size());
+  else
+    b.emit(ir::Store, ir::Void, {result, argument});
   temps.push_back({result, t, e});
   return result;
 }

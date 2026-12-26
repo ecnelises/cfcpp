@@ -1,3 +1,4 @@
+#include "front/calling.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
@@ -588,6 +589,8 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
   bool observe = plan && reason.empty();
   size_t start = out.code.size(), initial_temps = temps.size();
   vector<ir::ArgumentRegion> regions;
+  CallingConvention abi{module.target};
+  vector<size_t> pending;
   for (size_t i = first; i < e->children.size(); ++i) {
     auto arg = e->arg(i);
     if (observe)
@@ -598,7 +601,8 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
     if (!formal && arg->type->indirect_value())
       formal = arg->type;
     if (formal && formal->indirect_value()) {
-      int copy = allocate(formal);
+      auto pt = abi.parameter(formal);
+      int copy = allocate(formal, abi.microsoft() && pt == ir::Ptr ? 16 : 0);
       if (checked && indirect && ctx.opt.dialect.year >= 26)
         external("__cf_indeterminate", ir::Void,
                  {copy, args.front(), b.literal(args.size() - 1)});
@@ -606,11 +610,17 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
                e->fn->params[i - first]->indeterminate)
         external("__cf_indeterminate", ir::Void, {copy});
       init(copy, formal, arg);
-      args.push_back(copy);
+      args.push_back(pt == ir::Ptr ? copy : b.emit(ir::Load, pt, {copy}));
+      if (abi.microsoft() && formal->object() && needs_destruction(formal))
+        pending.push_back(temps.size());
       temps.push_back({copy, formal});
     } else
       args.push_back(formal && formal->ref() ? place(arg) : value(arg));
   }
+  // The caller owns each completed parameter until the final argument
+  // has been evaluated. On MS x64 the callee then destroys the objects.
+  for (auto it = pending.rbegin(); it != pending.rend(); ++it)
+    temps.erase(temps.begin() + *it);
   if (!plan)
     return 0;
   if (observe && initial_temps != temps.size())
@@ -630,6 +640,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
                             : e->fn->type(ctx.types);
   Ty ret = signature->elem;
   bool constructor = e->kind == N::Construct;
+  auto result = CallingConvention{module.target}.result(
+      ret, member || (!indirect && e->fn->implicit_object()), constructor);
   bool materialize = ret->indirect_value() && !destination;
   vector<int> args;
   size_t first = 0;
@@ -646,7 +658,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   if (ret->indirect_value()) {
     if (!destination)
       destination = allocate(ret);
-    args.push_back(destination);
+    if (result.hidden && !result.after_this)
+      args.push_back(destination);
   }
   if (member)
     args.push_back(receiver);
@@ -666,6 +679,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     args.push_back(self);
     ++first;
   }
+  if (result.after_this)
+    args.push_back(destination);
   size_t fixed = signature->params.size() + args.size() - indirect;
   unsigned excluded = 0;
   if (inherited_call && inherited_call->expression == e)
@@ -682,8 +697,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   if (constructor && as_base && !e->fn->owner->virtual_bases.empty())
     symbol += ".base";
   auto id =
-      b.emit(indirect ? ir::Indirect : ir::Call,
-             ret->indirect_value() ? ir::Void : ret->ir_type(), std::move(args),
+      b.emit(indirect ? ir::Indirect : ir::Call, result.type, std::move(args),
              0, signature->variadic ? int(fixed + 1) : 0, symbol);
   out.code.back().excluded_call = excluded;
   if (signature->variadic)
@@ -693,6 +707,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   if (ctx.exceptions && (!e->fn || (!e->fn->no_throw && (e->fn->can_propagate ||
                                                          e->fn->is_virtual))))
     check_exception();
+  if (ret->indirect_value() && !result.hidden)
+    b.emit(ir::Store, ir::Void, {destination, id});
   if (materialize)
     temps.push_back({destination, ret, e});
   return ret->indirect_value() || constructor ? destination : id;

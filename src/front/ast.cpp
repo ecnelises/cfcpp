@@ -311,24 +311,27 @@ string type_code(Ty t) {
   return path(t->name);
 }
 string Context::mangle(const Function &f) const {
-  if (f.c_link || f.name == "main") {
-    auto name = unqualified(f.name);
-    // An operator-function-id has no spelling as a C identifier.
-    // Keep the operator code, omitting the overloaded parameter list.
-    if (name.starts_with("operator "))
-      return "_Z" + path(name, false, false, false, K::Void, false, false);
-    return name;
-  }
-  if (opt.target.abi == Target::MSVC)
+  if (opt.target.abi == Target::MSVC && !f.c_link && f.name != "main")
     if (auto symbol = msvc_symbol(f))
       return *symbol;
-  string s = "_Z" + path(f.name, f.is_const, f.ctor, f.dtor, f.ref_qualifier,
-                         f.explicit_object(), f.is_volatile);
-  if (f.params.empty() && !f.variadic)
+  return f.overload_name();
+}
+string Function::overload_name() const {
+  if (c_link || name == "main") {
+    auto id = unqualified(name);
+    // An operator-function-id has no spelling as a C identifier.
+    // Keep the operator code, omitting the overloaded parameter list.
+    if (id.starts_with("operator "))
+      return "_Z" + path(id, false, false, false, K::Void, false, false);
+    return id;
+  }
+  string s = "_Z" + path(name, is_const, ctor, dtor, ref_qualifier,
+                         explicit_object(), is_volatile);
+  if (params.empty() && !variadic)
     s += "v";
-  for (auto v : f.params)
+  for (auto v : params)
     s += type_code(v->type->plain);
-  if (f.variadic)
+  if (variadic)
     s += "z";
   return s;
 }

@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/calling.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/union.hpp"
@@ -441,10 +442,15 @@ void Lower::release_storage(Function *function, int storage, Ty type, int bytes,
   vector<int> args{storage};
   if (form.destroying) {
     auto tag = function->params[1]->type;
-    int value = allocate(tag);
-    if (checked)
-      b.emit(ir::Store, ir::Void, {value, b.literal(0, ir::U8)});
-    args.push_back(value);
+    auto pt = CallingConvention{module.target}.parameter(tag);
+    if (pt != ir::Ptr)
+      args.push_back(b.literal(0, pt));
+    else {
+      int value = allocate(tag);
+      if (checked)
+        b.emit(ir::Store, ir::Void, {value, b.literal(0, ir::U8)});
+      args.push_back(value);
+    }
   }
   if (form.sized)
     args.push_back(bytes);

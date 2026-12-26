@@ -369,7 +369,11 @@ void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
     definition.type = f.result->name;
   occurrences(definition.sites, tokens);
   collect(ctx, f.body, f.result, definition);
-  compare(ctx, f.name, "function:" + f.symbol, std::move(definition));
+  // [basic.scope.scope] A non-template function's return type does not
+  // distinguish overloads. Some ABIs include it in the linker symbol.
+  auto key = f.constrained || f.explicit_specialization ? f.symbol
+                                                       : f.overload_name();
+  compare(ctx, f.name, "function:" + key, std::move(definition));
 }
 
 void DefinitionIndex::add(const Context &ctx, const Variable &v,
@@ -388,7 +392,10 @@ void DefinitionIndex::add(const Context &ctx, const Variable &v,
   occurrences(definition.sites, specifiers);
   occurrences(definition.sites, declarator, specifiers.size());
   collect(ctx, v.init, v.type, definition);
-  compare(ctx, v.name, "object:" + v.symbol, std::move(definition));
+  // Similarly, check the declared type after matching the object. C
+  // linkage can give a namespace member an unqualified external name.
+  auto &key = v.symbol == unqualified(v.name) ? v.symbol : v.name;
+  compare(ctx, v.name, "object:" + key, std::move(definition));
 }
 
 void DefinitionIndex::add(const Context &ctx, const Template &pattern,

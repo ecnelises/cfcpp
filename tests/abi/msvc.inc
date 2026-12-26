@@ -4,6 +4,11 @@ int add(const int &, const int &);
 long long add(long long, int);
 State call(Callback, int &, const int &, State);
 double mix(int, double, float, long long, int, double, short, unsigned char);
+Byte bump(Byte);
+Half bump(Half);
+Single bump(Single);
+Pair flip(Pair);
+Triple collect(Byte, Half, Single, Pair, Triple, Small);
 struct Number {
   int n;
   static int count;
@@ -13,6 +18,25 @@ struct Number {
   int get() const &;
   int operator+(int) const;
   Number &set(int);
+  Pair split(int) const;
+  Single scale(Single);
+  Triple range(int, int) const;
+  static Pair fill(int);
 };
+Number make(int);
+struct Lifetime {
+  static int destroyed;
+  int n;
+  ~Lifetime();
+};
+int take(Lifetime);
+struct Copy {
+  static int count;
+  int n;
+  explicit Copy(int);
+  Copy(const Copy &);
+  ~Copy();
+};
+int inspect(Copy);
 Number *choose(Number *, Number *);
 int run();

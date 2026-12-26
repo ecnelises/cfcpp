@@ -205,37 +205,13 @@ void Lower::outline_coroutine(Function &f) {
   b.jump(dispatch);
   b.mark(begin);
 
-  auto arg = [&](ir::Type type) {
-    int number = entry.params.size();
-    entry.params.push_back(type);
-    return start.emit(ir::Arg, type, {}, number);
-  };
-  int result_slot = 0;
-  if (f.result->indirect_value())
-    result_slot = arg(ir::Ptr);
-  else if (entry.result != ir::Void) {
+  wrapper.bind_parameters(f);
+  int result_slot = wrapper.result_address;
+  if (!result_slot && entry.result != ir::Void) {
     auto size = ir::size(entry.result);
     result_slot = start.alloc(size, size);
     start.emit(ir::Store, ir::Void,
                {result_slot, start.literal(0, entry.result)});
-  }
-  wrapper.result_address = f.result->indirect_value() ? result_slot : 0;
-  if (f.implicit_object()) {
-    wrapper.object = arg(ir::Ptr);
-    auto self = wrapper.locals[f.self] = start.alloc(8, 8);
-    start.emit(ir::Store, ir::Void, {self, wrapper.object});
-  }
-  for (auto param : f.params) {
-    auto type = param->type;
-    if (checked && type->indirect_value() && param->indeterminate)
-      entry.indeterminate_params.push_back(int(entry.params.size()));
-    int incoming = arg(type->ir_type());
-    if (type->ref() || type->indirect_value())
-      wrapper.locals[param] = incoming;
-    else {
-      int slot = wrapper.locals[param] = wrapper.allocate(type);
-      wrapper.store(slot, incoming, type);
-    }
   }
   // Check the original parameters before allocating the coroutine
   // frame. Resumptions and cancellation do not re-enter this wrapper.
@@ -412,16 +388,13 @@ void Lower::outline_coroutine(Function &f) {
   start.mark(done);
   if (ctx.exceptions && f.has_postconditions())
     wrapper.check_exception();
-  int result = entry.result == ir::Void
+  int result = entry.result == ir::Void || wrapper.result_address
                    ? 0
                    : start.emit(ir::Load, entry.result, {result_slot});
   if (wrapper.result_address)
     wrapper.completed_part(wrapper.result_address, f.result);
   wrapper.postconditions(result);
-  if (!result)
-    start.emit(ir::Ret);
-  else
-    start.emit(ir::Ret, ir::Void, {result});
+  wrapper.normal_return(result, f.loc);
   for (auto &data : separate.data)
     module.data.push_back(std::move(data));
   // Appending may invalidate the current output reference.

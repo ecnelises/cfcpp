@@ -800,6 +800,32 @@ static_assert(_M_X64 == 100 && _M_AMD64 == 100 && _MSVC_LANG == __cplusplus);
                     self.assertEqual(module["functions"][0]["name"],
                                      "?f@@YAHH@Z" if canonical.endswith("msvc") else "_Z1fi")
 
+    def test_microsoft_records(self):
+        source = """
+struct Word { float n; };
+struct Wide { int x, y, z; };
+struct Base { virtual Word get(Word) const = 0; };
+struct Item : Base { Word get(Word w) const override { return w; } };
+Word flip(Word value) { return value; }
+Wide pass(Wide value) { return value; }
+struct Box { int n; Box(int); }; Box::Box(int k) : n(k) {}
+Box box(Box value) { return value; }
+int main() { Item obj; return int(obj.get({42.0f}).n); }
+"""
+        module = json.loads(tool("fe", "--target=x86_64-windows-msvc", "-", input=source))
+        signatures = {f["name"]: (f["return"], f["params"]) for f in module["functions"]
+                      if f["name"].startswith("?")}
+        self.assertEqual(signatures, {
+            "?get@Item@@UEBA?AUWord@@U2@@Z": ("ptr", ["ptr", "ptr", "u32"]),
+            "?flip@@YA?AUWord@@U1@@Z": ("u32", ["u32"]),
+            "?pass@@YA?AUWide@@U1@@Z": ("ptr", ["ptr", "ptr"]),
+            "??0Box@@QEAA@H@Z": ("ptr", ["ptr", "i32"]),
+            "?box@@YA?AUBox@@U1@@Z": ("ptr", ["ptr", "u32"]),
+        })
+        for level in ("-O0", "-O2"):
+            result = tool("vm", level, input=json.dumps(module))
+            self.assertEqual(json.loads(result)["result"], 42)
+
     def test_target_list(self):
         listing = json.loads(tool("", "--list-targets", "--json"))
         self.assertEqual(len(listing), 9)

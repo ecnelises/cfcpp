@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/calling.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
 
@@ -108,7 +109,8 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       vector<int> args;
       args.push_back(thunk.b.emit(ir::Arg, ir::Ptr));
       for (size_t k = 0; k < f->params.size(); ++k) {
-        auto pt = f->params[k]->type->ir_type();
+        auto pt =
+            CallingConvention{module.target}.parameter(f->params[k]->type);
         thunk.out.params.push_back(pt);
         args.push_back(thunk.b.emit(ir::Arg, pt, {}, int(k + 1)));
       }

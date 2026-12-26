@@ -274,6 +274,12 @@ void Parser::complete_layout(Record &record) {
   // Abstractness determines which virtual bases are potentially
   // constructed subobjects of this class ([class.base.init]).
   record.layout_dispatch();
+  // An override can be virtual without spelling the specifier. On
+  // Microsoft targets that distinction is part of its decorated name.
+  if (ctx.opt.target.abi == Target::MSVC)
+    for (auto f : record.methods)
+      if (f->is_virtual && f->symbol.starts_with('?'))
+        f->symbol = ctx.mangle(*f);
   place_empty_bases(record);
   record.size = int(align_up(std::max(1, record.size), record.align));
   record.complete = true;

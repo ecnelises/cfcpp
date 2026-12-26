@@ -34,6 +34,7 @@ struct Lower {
   void preconditions();
   void postconditions(int result);
   void normal_return(int result, const Loc &loc);
+  void bind_parameters(Function &f);
   void destructor_post(Function &f);
   void contract(Expr e);
   void violation(Expr e, bool exception);

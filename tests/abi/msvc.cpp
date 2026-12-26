@@ -12,6 +12,24 @@
 namespace exchange {
 enum class State : unsigned short { ready = 65530, done = 1 };
 using Callback = int (*)(const int &, const int &);
+struct Byte {
+  unsigned char x;
+};
+struct Half {
+  short x;
+};
+struct Single {
+  float x;
+};
+struct Pair {
+  int x, y;
+};
+struct Small {
+  char x, y, z;
+};
+struct Triple {
+  int x, y, z;
+};
 namespace PEER {
 #include "msvc.inc"
 }
@@ -32,6 +50,25 @@ double mix(int a, double b, float c, long long d, int e, double f, short g,
 }
 
 int Number::count;
+Byte bump(Byte b) {
+  ++b.x;
+  return b;
+}
+Half bump(Half b) {
+  ++b.x;
+  return b;
+}
+Single bump(Single b) {
+  b.x += 0.25f;
+  return b;
+}
+Pair flip(Pair p) { return {p.y, p.x}; }
+Triple collect(Byte a, Half b, Single c, Pair d, Triple e, Small f) {
+  e.x += a.x + b.x;
+  e.y += int(c.x) + d.x;
+  e.z += d.y + f.x + f.y + f.z;
+  return e;
+}
 Number::Number(int v) : n(v) { ++count; }
 Number::~Number() { --count; }
 int Number::scale(int v) { return v * 2; }
@@ -42,6 +79,19 @@ Number &Number::set(int v) {
   return *this;
 }
 Number *choose(Number *a, Number *b) { return a->n < b->n ? a : b; }
+Pair Number::split(int extra) const { return {n, extra}; }
+Single Number::scale(Single f) { return {f.x * n}; }
+Triple Number::range(int a, int b) const { return {n, n + a, n + b}; }
+Pair Number::fill(int x) { return {x, x}; }
+Number make(int x) { return Number(x); }
+int Lifetime::destroyed;
+Lifetime::~Lifetime() { ++destroyed; }
+int take(Lifetime v) { return v.n; }
+int Copy::count;
+Copy::Copy(int x) : n(x) { ++count; }
+Copy::Copy(const Copy &other) : n(other.n) { ++count; }
+Copy::~Copy() { --count; }
+int inspect(Copy v) { return v.n + Copy::count; }
 
 int run() {
   if (PEER::counter++ || PEER::add(PEER::data[0], PEER::data[1]) != 42 ||
@@ -61,7 +111,35 @@ int run() {
         &b.set(out) != &b || b.n != 42)
       return 4;
   }
-  return PEER::Number::count == 0 ? 0 : 5;
+  if (PEER::Number::count != 0 || PEER::bump(Byte{249}).x != 250 ||
+      PEER::bump(Half{-500}).x != -499 || PEER::bump(Single{1.5f}).x != 1.75f)
+    return 5;
+  Pair (*flip_pair)(Pair) = PEER::flip;
+  Pair p = flip_pair(Pair{4, 9});
+  Triple a = {1, 2, 3};
+  Triple b = PEER::collect(Byte{250}, Half{-209}, Single{31.5f}, p, a,
+                           Small{5, 10, 20});
+  if (b.x != 42 || b.y != 42 || b.z != 42 || a.x != 1 || a.z != 3)
+    return 6;
+  {
+    PEER::Number x = PEER::make(21);
+    Pair s = x.split(14);
+    Triple r = x.range(3, 7);
+    // Passing an lvalue fixes the number of live objects independently
+    // of temporary materialization and copy elision by the caller.
+    PEER::Lifetime arg{42};
+    if (s.x != 21 || s.y != 14 || r.x != 21 || r.y != 24 || r.z != 28 ||
+        x.scale(Single{2.5f}).x != 52.5f || PEER::Number::fill(42).y != 42 ||
+        PEER::take(arg) != 42)
+      return 7;
+    PEER::Copy c(40);
+    if (PEER::inspect(c) != 42)
+      return 8;
+  }
+  if (PEER::Copy::count || PEER::Number::count ||
+      PEER::Lifetime::destroyed != 2)
+    return 9;
+  return 0;
 }
 } // namespace OWN
 } // namespace exchange

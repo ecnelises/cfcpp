@@ -1,3 +1,4 @@
+#include "front/calling.hpp"
 #include "front/diagnostic.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
@@ -817,13 +818,21 @@ void Lower::normal_return(int result, const Loc &loc) {
   // and postconditions can still leave the function by throwing.
   if (source->no_return && (!eval || ctx.opt.dialect.year < 26))
     guard(8, loc);
+  if (!result && out.result != ir::Void) {
+    if (source->ctor)
+      result = object;
+    else if (result_address)
+      result = out.result == ir::Ptr
+                   ? result_address
+                   : b.emit(ir::Load, out.result, {result_address});
+  }
   b.emit(ir::Ret, ir::Void, result ? vector<int>{result} : vector<int>{});
 }
 void Lower::function(Function &f, bool as_base) {
   source = &f;
   base_constructor = as_base;
   out.name = f.symbol + (as_base ? ".base" : "");
-  out.result = f.result->indirect_value() ? ir::Void : f.result->ir_type();
+  out.result = CallingConvention{module.target}.result(f).type;
   out.variadic = f.variadic;
   out.local = f.local;
   out.weak = f.weak;
@@ -846,37 +855,7 @@ void Lower::function(Function &f, bool as_base) {
   }
   if (f.coroutine)
     return outline_coroutine(f);
-  auto argument = [&](ir::Type t) {
-    int number = out.params.size();
-    out.params.push_back(t);
-    return b.emit(ir::Arg, t, {}, number);
-  };
-  if (f.result->indirect_value())
-    result_address = argument(ir::Ptr);
-  if (f.implicit_object()) {
-    object = argument(ir::Ptr);
-    if (f.is_virtual)
-      object = dynamic_target(object, f.owner->type);
-    if (f.self) {
-      locals[f.self] = b.alloc(8, 8);
-      b.emit(ir::Store, ir::Void, {locals.at(f.self), object});
-    }
-  }
-  for (auto v : f.params) {
-    auto t = v->type;
-    if (checked && t->indirect_value() && v->indeterminate)
-      out.indeterminate_params.push_back(int(out.params.size()));
-    int param = argument(t->ir_type());
-    if (t->ref() || t->indirect_value())
-      locals[v] = param;
-    else {
-      auto dst = locals[v] = allocate(t);
-      store(dst, param, t);
-      live.push_back({dst, t});
-    }
-    bind_reflection(v);
-  }
-  parameters_end = live.size();
+  bind_parameters(f);
   preconditions();
   if (f.ctor && !as_base)
     link_bases(object, f.owner);
@@ -907,5 +886,54 @@ void Lower::function(Function &f, bool as_base) {
   for (auto &[label, id] : labels)
     if (!defined.contains(label))
       fail(f.loc, "undefined label '" + label + "'", "E.jump");
+}
+void Lower::bind_parameters(Function &f) {
+  CallingConvention abi{module.target};
+  auto result = abi.result(f);
+  auto argument = [&](ir::Type t) {
+    int number = out.params.size();
+    out.params.push_back(t);
+    return b.emit(ir::Arg, t, {}, number);
+  };
+  if (f.result->indirect_value() && !result.after_this)
+    result_address = result.hidden ? argument(ir::Ptr) : allocate(f.result);
+  if (f.implicit_object()) {
+    object = argument(ir::Ptr);
+    if (result.after_this)
+      result_address = argument(ir::Ptr);
+    if (f.is_virtual && !f.coroutine)
+      object = dynamic_target(object, f.owner->type);
+    if (f.self) {
+      locals[f.self] = b.alloc(8, 8);
+      b.emit(ir::Store, ir::Void, {locals.at(f.self), object});
+    }
+  }
+  for (auto v : f.params) {
+    auto t = v->type;
+    if (checked && t->indirect_value() && v->indeterminate)
+      out.indeterminate_params.push_back(int(out.params.size()));
+    auto pt = abi.parameter(t);
+    int param = argument(pt);
+    if (t->ref())
+      locals[v] = param;
+    else if (t->indirect_value()) {
+      int slot = param;
+      if (pt != ir::Ptr) {
+        slot = allocate(t);
+        b.emit(ir::Store, ir::Void, {slot, param});
+      }
+      locals[v] = slot;
+      if (abi.microsoft() && t->object() && needs_destruction(t))
+        live.push_back({slot, t});
+    } else {
+      auto dst = locals[v] = allocate(t);
+      store(dst, param, t);
+      if (!f.coroutine)
+        live.push_back({dst, t});
+    }
+    if (!f.coroutine)
+      bind_reflection(v);
+  }
+  parameters_end = live.size();
 }
 } // namespace cf::front

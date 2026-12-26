@@ -70,18 +70,20 @@ def compare(args):
             program = Path(tmp) / ("program.exe" if "-windows" in target else "program")
             source = ROOT / "abi" / "varargs.cpp"
             flags = ["-std=c++23", "-ffreestanding"]
+            defines = ["-DTEST_MSVC_RECORDS"] if target.endswith("-msvc") else []
             ref_levels = ["/Od", "/O2"] if cl else ["-O0", "-O2"]
             for ref_level, level in itertools.product(ref_levels, ("-O0", "-O2")):
                 if level == "-O0":
                     if cl:
                         run(args.reference, "/nologo", "/std:c++20", "/Zl", "/GS-", "/c",
-                            ref_level, source, "/Fo" + str(ref))
+                            *defines, ref_level, source, "/Fo" + str(ref))
                     else:
-                        run(args.reference, "--target=" + TRIPLES[target], *flags, ref_level,
+                        run(args.reference, "--target=" + TRIPLES[target], *flags, *defines, ref_level,
                             "-fno-exceptions", "-fno-stack-protector", "-c", source, "-o", ref)
                 for ld in args.ld or [None]:
                     linker = ["--ld=" + ld] if ld else []
-                    run(args.compiler, "--target=" + target, *flags, *linker, level, source, ref, "-o", program)
+                    run(args.compiler, "--target=" + target, *flags, *defines, *linker,
+                        level, source, ref, "-o", program)
                     engine = execute(program, target)
                     records.append({"target": target, "reference": ref_level, "level": level,
                                     "linker": ld or "default", "engine": engine, "result": 42})

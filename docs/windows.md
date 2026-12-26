@@ -54,6 +54,16 @@ integer and floating-point arguments. CTest runs the object and static
 library variants at both optimization levels. The [variadic test](../tests/abi/varargs.cpp)
 also passes partially consumed argument lists across that boundary.
 
+The [calling convention](../src/front/calling.cpp) classifies parameter
+and result types separately. Eligible records of 1, 2, 4 or 8 bytes travel
+as integers, even when the only member is a float. Other records use an
+aligned copy. A non-static member returning a class receives its result
+address immediately after `this`. Free and static functions that need
+result storage receive its address first. The mixed tests check both
+orders, constructor return values, copy construction and parameter
+destruction. Layout-sensitive types, including multiple and virtual
+inheritance, require separate verification.
+
 ```powershell
 ctest --test-dir build-win -R 'windows|msvc' --output-on-failure
 python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets x86_64-windows x86_64-windows-msvc

@@ -364,6 +364,7 @@ struct Function {
     return !params.empty() && params.front()->object_parameter;
   }
   bool implicit_object() const { return method() && !explicit_object(); }
+  string overload_name() const;
   bool accepts_implicit_object(Expr object) const;
   // A closure may require an object-file-local symbol even when its
   // declaration is reachable through a module interface ([basic.link]).

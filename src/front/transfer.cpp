@@ -1,3 +1,4 @@
+#include "front/calling.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/partial.hpp"
@@ -376,7 +377,8 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
     auto name = method->symbol;
     if (!assignment && as_base && !type->record->virtual_bases.empty())
       name += ".base";
-    external(name, method->result->ir_type(), {dest, src});
+    auto result = CallingConvention{module.target}.result(*method);
+    external(name, result.type, {dest, src});
     if (ctx.exceptions && !plan.no_throw && method->can_propagate)
       check_exception();
     return;
