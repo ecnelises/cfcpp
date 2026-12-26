@@ -439,7 +439,10 @@ size_t Parser::following_scope(size_t first) const {
 void Parser::resolve_qualifier(string &name, const Loc &loc) const {
   if (auto type = lookup_type(name)) {
     complete_class(type, loc);
-    name = type->plain->name;
+    name = (type->object() || type->k == K::Enum) &&
+                   !type->plain->name.starts_with("::")
+               ? "::" + type->plain->name
+               : type->plain->name;
   } else if (fn || !ctx.namespace_alias.empty() ||
              !ctx.namespace_uses.empty() || !ctx.inline_namespaces.empty()) {
     if (auto target = namespace_target(name, loc); target && *target != name)
@@ -497,7 +500,7 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
                    "E.type.decltype");
       need("::");
       take("template");
-      name = type->plain->name + "::";
+      name = anchor(type->plain->name) + "::";
     }
   }
   for (;;) {
@@ -520,9 +523,13 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
       name += part.text;
     if (is("...") && is("[", 1) && pack(name))
       name = pack_index(name, part.loc);
+    bool resolved_type = false;
     if (is("<") && followed_by_scope()) {
       auto type = template_type(name, part.loc);
-      name = type->plain->name;
+      complete_class(type, part.loc);
+      name = (type->object() || type->k == K::Enum) ? anchor(type->plain->name)
+                                                    : type->plain->name;
+      resolved_type = true;
     }
     if (pos == stop || (is("::") && is("*", 1)) || !take("::"))
       break;
@@ -530,7 +537,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
     // template. Keep the terminal identifier before canonicalization.
     if (qualifier)
       *qualifier = part.text;
-    resolve_qualifier(name, part.loc);
+    if (!resolved_type)
+      resolve_qualifier(name, part.loc);
     name += "::";
     take("template");
   }

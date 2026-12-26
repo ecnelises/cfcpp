@@ -1,19 +1,26 @@
 // Included in namespace std by <variant>.
 namespace __cf {
-template <class V>
-concept VariantLike = !is_volatile_v<remove_reference_t<V>> && requires {
-  typename remove_cvref_t<V>::__cf_variant_base;
-};
-
-template <class V> constexpr decltype(auto) as_variant(V &&v) {
-  using Base = typename remove_cvref_t<V>::__cf_variant_base;
-  using View =
-      conditional_t<is_const_v<remove_reference_t<V>>, const Base, Base>;
-  if constexpr (is_lvalue_reference_v<V>)
-    return static_cast<View &>(v);
-  else
-    return static_cast<View &&>(v);
+template <class... Ts>
+constexpr variant<Ts...> &as_variant(variant<Ts...> &v) noexcept {
+  return v;
 }
+template <class... Ts>
+constexpr const variant<Ts...> &as_variant(const variant<Ts...> &v) noexcept {
+  return v;
+}
+template <class... Ts>
+constexpr variant<Ts...> &&as_variant(variant<Ts...> &&v) noexcept {
+  return static_cast<variant<Ts...> &&>(v);
+}
+template <class... Ts>
+constexpr const variant<Ts...> &&
+as_variant(const variant<Ts...> &&v) noexcept {
+  return static_cast<const variant<Ts...> &&>(v);
+}
+
+template <class V>
+concept VariantLike =
+    requires(V &&v) { __cf::as_variant(static_cast<V &&>(v)); };
 
 // [variant.visit] Dispatch a single variant in constant time. Every entry
 // instantiates the invocation, including alternatives not selected at runtime.
