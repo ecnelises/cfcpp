@@ -129,6 +129,7 @@ struct ModuleDeclarations {
     bool is_inline = false;
     ValuePattern return_expr;
     vector<string> hidden_in;
+    string ordering;
   };
   struct Field {
     string name;
@@ -185,6 +186,7 @@ struct ModuleDeclarations {
     vector<MemberInit> initializers;
     ValuePattern return_expr;
     Access access = Access::Public;
+    string ordering;
   };
   struct Aggregate {
     struct NestedAlias {

@@ -484,19 +484,47 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         unqualified(f.name) == "operator==" &&
                         f.result->k == K::Bool && f.params.size() == 2 &&
                         f.params[0]->type == f.params[1]->type;
+    bool synth_eq =
+        defaulted_eq &&
+        std::ranges::any_of(ctx.functions, [&](const Function &o) {
+          return &o != &f && o.defaulted && !o.owner &&
+                 unqualified(o.name) == "operator<=>" &&
+                 o.loc.file == f.loc.file && o.loc.line == f.loc.line &&
+                 o.loc.column == f.loc.column && o.hidden_in == f.hidden_in &&
+                 o.params.size() == 2 && o.params[0]->type == f.params[0]->type;
+        });
+    if (synth_eq)
+      continue;
+    string ord;
+    bool defaulted_spaceship = f.defaulted && !f.defaulted_late &&
+                               unqualified(f.name) == "operator<=>" &&
+                               f.params.size() == 2 &&
+                               f.params[0]->type == f.params[1]->type &&
+                               f.result && f.result->object();
+    if (defaulted_spaceship) {
+      if (f.result->plain->name == "std::strong_ordering")
+        ord = "strong_ordering";
+      else if (f.result->plain->name == "std::weak_ordering")
+        ord = "weak_ordering";
+      else if (f.result->plain->name == "std::partial_ordering")
+        ord = "partial_ordering";
+      else
+        defaulted_spaceship = false;
+    }
+    bool defaulted_cmp = defaulted_eq || defaulted_spaceship;
     bool is_inline_or_constexpr =
-        !defaulted_eq && !f.defaulted && !f.is_deleted && !f.variadic &&
+        !defaulted_cmp && !f.defaulted && !f.is_deleted && !f.variadic &&
         !f.c_link && (f.constant || f.immediate || f.inline_decl || f.weak);
     ValuePattern return_expr;
     if (is_inline_or_constexpr)
       return_expr = capture_return_expr(ctx, scope, f);
     bool simple_inline = is_inline_or_constexpr && bool(return_expr);
-    if ((f.defaulted && !defaulted_eq) ||
-        (!f.hidden_in.empty() && !defaulted_eq) ||
-        (f.weak && !f.is_deleted && !defaulted_eq && !simple_inline) ||
+    if ((f.defaulted && !defaulted_cmp) ||
+        (!f.hidden_in.empty() && !defaulted_cmp) ||
+        (f.weak && !f.is_deleted && !defaulted_cmp && !simple_inline) ||
         f.local || f.block_only ||
-        (f.inline_decl && !defaulted_eq && !simple_inline) ||
-        (f.constant && !defaulted_eq && !simple_inline) ||
+        (f.inline_decl && !defaulted_cmp && !simple_inline) ||
+        (f.constant && !defaulted_cmp && !simple_inline) ||
         (f.immediate && !simple_inline) || f.instantiated || f.contracts ||
         f.coroutine || f.return_pattern || f.literal_max || f.constrained ||
         !f.return_constraint.empty() || f.name.contains("::operator ") ||
@@ -514,7 +542,9 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     hidden_in.erase(dup.begin(), dup.end());
     Signature signature{f.name.substr(prefix.size()),
                         f.loc,
-                        Type::capture(ctx, scope, f.result, f.loc),
+                        defaulted_spaceship
+                            ? Type{"void"}
+                            : Type::capture(ctx, scope, f.result, f.loc),
                         {},
                         f.exported,
                         f.defined,
@@ -525,12 +555,13 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.c_link,
                         f.is_deleted,
                         f.deletion_message,
-                        defaulted_eq,
+                        defaulted_cmp,
                         simple_inline && f.constant,
                         simple_inline && f.immediate,
                         simple_inline && (f.inline_decl || f.weak),
                         std::move(return_expr),
-                        std::move(hidden_in)};
+                        std::move(hidden_in),
+                        std::move(ord)};
     for (auto param : f.params) {
       if (param->indeterminate)
         unsupported(param->loc, "attributed parameters");
@@ -1383,16 +1414,30 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     }
     Record *comparison_owner = nullptr;
     if (signature.is_defaulted) {
-      if (unqualified(signature.name) != "operator==" ||
-          f.result->k != K::Bool || f.params.size() != 2 ||
+      auto uq = unqualified(signature.name);
+      bool is_eq = uq == "operator==" && f.result->k == K::Bool;
+      bool is_cmp = uq == "operator<=>" && !signature.ordering.empty();
+      if ((!is_eq && !is_cmp) || f.params.size() != 2 ||
           f.params[0]->type != f.params[1]->type || f.variadic || f.c_link)
-        fail(loc, "invalid defaulted equality friend in module interface",
+        fail(loc, "invalid defaulted comparison friend in module interface",
              "E.module.image");
+      if (is_cmp) {
+        if (signature.ordering != "strong_ordering" &&
+            signature.ordering != "weak_ordering" &&
+            signature.ordering != "partial_ordering")
+          fail(loc, "invalid defaulted three-way comparison friend",
+               "E.module.image");
+        auto ord_it = ctx.names.find("std::" + signature.ordering);
+        if (ord_it == ctx.names.end())
+          fail(loc, "defaulted three-way comparison needs <compare>",
+               "E.compare.header");
+        f.result = ord_it->second;
+      }
       auto param = f.params[0]->type;
       auto ptype = param->ref() ? param->elem : param;
       if (!ptype->object() || !ptype->record->complete ||
           (param->ref() && (param->k != K::Ref || !ptype->is_const)))
-        fail(loc, "invalid defaulted equality friend in module interface",
+        fail(loc, "invalid defaulted comparison friend in module interface",
              "E.module.image");
       f.constant = true;
       f.weak = true;

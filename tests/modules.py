@@ -1764,6 +1764,49 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_record_spaceship(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_record_spaceship.cppm",
+                         "semantic-record-spaceship.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_record_spaceship.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_record_spaceship.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_record_spaceship.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"ordering": "strong_ordering"', dumped)
+            self.assertIn('"ordering": "weak_ordering"', dumped)
+            self.assertIn('"ordering": "partial_ordering"', dumped)
+            (self.path / "semantic_record_spaceship.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_record_spaceship.cfmi",
+                        "semantic-record-spaceship.cpp")
+            self.fixture("semantic_record_spaceship.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_record_spaceship.cppm", "-o", "srs.o",
+                        "--module-semantic-only", "--module-output=srs.cfmi")
+            (self.path / "semantic_record_spaceship.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=srs.cfmi",
+                        "semantic-record-spaceship.cpp", "srs.o", "-o",
+                        "srs-app")
+            self.assertEqual(
+                subprocess.run([self.path / "srs-app"],
+                               timeout=15).returncode, 0)
+            # Tamper: invalid ordering category
+            self.write("use.cpp", "import semantic_record_spaceship;")
+            image = copy.deepcopy(saved)
+            rec = next(r for r in image["units"][0]["declarations"]["records"]
+                       if r["name"] == "Point")
+            m = next(x for x in rec["methods"] if x["name"] == "operator<=>")
+            m["ordering"] = "bogus_ordering"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

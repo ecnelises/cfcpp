@@ -8,6 +8,28 @@
 
 namespace cf::front {
 namespace {
+string ordering_name(Ty t) {
+  if (!t || !t->object())
+    return {};
+  if (t->plain->name == "std::strong_ordering")
+    return "strong_ordering";
+  if (t->plain->name == "std::weak_ordering")
+    return "weak_ordering";
+  if (t->plain->name == "std::partial_ordering")
+    return "partial_ordering";
+  return {};
+}
+
+bool is_synthesized_eq(const Function *m, const vector<Function *> &methods) {
+  if (!m || !m->defaulted || !m->name.ends_with("::operator=="))
+    return false;
+  return std::ranges::any_of(methods, [&](const Function *o) {
+    return o && o != m && o->defaulted && o->name.ends_with("::operator<=>") &&
+           o->declared_at == m->declared_at &&
+           o->params.size() == m->params.size();
+  });
+}
+
 bool uses_self(Expr e, const Variable *self) {
   if (!e)
     return false;
@@ -912,10 +934,14 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                     v->inline_storage, v->thread_storage,
                                     std::move(value), std::move(addresses)});
   }
-  if (r.declaration_count != data_count + r.padding.size() + r.methods.size() +
-                                 result.static_fields.size() +
-                                 result.nested_aliases.size() +
-                                 nested_type_count)
+  size_t synth_eq_count = 0;
+  for (auto *m : r.methods)
+    if (is_synthesized_eq(m, r.methods))
+      ++synth_eq_count;
+  if (r.declaration_count !=
+      data_count + r.padding.size() + (r.methods.size() - synth_eq_count) +
+          result.static_fields.size() + result.nested_aliases.size() +
+          nested_type_count)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   FileSet all_fields;
   if (!r.is_union)
@@ -923,6 +949,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       if (!v->is_base && !v->anonymous_union && !v->name.empty())
         all_fields.insert(v->name);
   for (auto *m : r.methods) {
+    if (is_synthesized_eq(m, r.methods))
+      continue;
     if (m->function_template || m->contracts || m->coroutine || m->conversion ||
         m->name.ends_with("::operator"))
       unsupported(m->loc, "an unsupported member");
@@ -933,6 +961,15 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       unsupported(m->loc, "a user-provided destructor");
     if (m->defaulted_late)
       unsupported(m->loc, "an out-of-line defaulted special member");
+    bool defaulted_spaceship_member = !m->ctor && !m->dtor && m->defaulted &&
+                                      !m->is_deleted &&
+                                      m->name.ends_with("::operator<=>");
+    string ord;
+    if (defaulted_spaceship_member) {
+      ord = ordering_name(m->result);
+      if (ord.empty())
+        unsupported(m->loc, "an unsupported defaulted operator<=>");
+    }
     Method entry;
     auto unqual = unqualified(m->name);
     if (m->ctor) {
@@ -950,7 +987,12 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     }
     entry.location = m->loc;
     entry.access = m->access;
-    entry.result = Type::capture(ctx, scope, m->result, m->loc);
+    if (defaulted_spaceship_member) {
+      entry.result = Type{"void"};
+      entry.ordering = std::move(ord);
+    } else {
+      entry.result = Type::capture(ctx, scope, m->result, m->loc);
+    }
     entry.is_ctor = m->ctor;
     entry.is_dtor = m->dtor;
     entry.is_static = m->is_static;
@@ -1037,9 +1079,12 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                !m->pure && !m->is_deleted) {
       bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
                           m->result->k == K::Bool;
+      bool defaulted_spaceship = m->defaulted &&
+                                 m->name.ends_with("::operator<=>") &&
+                                 !ordering_name(m->result).empty();
       bool defaulted_assign = m->defaulted && transfer_member(*m) &&
                               m->name.ends_with("::operator=");
-      if (!defaulted_eq && !defaulted_assign) {
+      if (!defaulted_eq && !defaulted_spaceship && !defaulted_assign) {
         if (!m->defaulted && !m->is_virtual && !m->variadic &&
             (m->is_static || m->implicit_object()) &&
             (!r.is_union || m->is_static))
@@ -1069,9 +1114,15 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                         unqualified(ff->name) == "operator==" &&
                         ff->result->k == K::Bool && ff->params.size() == 2 &&
                         ff->params[0]->type == ff->params[1]->type;
-    bool hidden_ok = !ff || ff->hidden_in.empty() ||
-                     (defaulted_eq && std::ranges::find(ff->hidden_in, &r) !=
-                                          ff->hidden_in.end());
+    bool defaulted_spaceship = ff && ff->defaulted && !ff->defaulted_late &&
+                               unqualified(ff->name) == "operator<=>" &&
+                               !ordering_name(ff->result).empty() &&
+                               ff->params.size() == 2 &&
+                               ff->params[0]->type == ff->params[1]->type;
+    bool hidden_ok =
+        !ff || ff->hidden_in.empty() ||
+        ((defaulted_eq || defaulted_spaceship) &&
+         std::ranges::find(ff->hidden_in, &r) != ff->hidden_in.end());
     if (!ff || ff->owner || ff->local || (ff->is_deleted && !ff->defaulted) ||
         !hidden_ok || !ff->name.starts_with(prefix))
       unsupported(r.loc, "an unsupported friend function");
@@ -1501,6 +1552,20 @@ void ModuleDeclarations::define_records(
       if (defaulted_eq && (!m.is_constexpr || m.is_static || m.is_virtual ||
                            m.is_pure || m.variadic || f.result->k != K::Bool))
         invalid(m.location, "invalid defaulted equality operator");
+      bool defaulted_spaceship = !m.is_ctor && !m.is_dtor && m.is_defaulted &&
+                                 !m.is_deleted && m.name == "operator<=>";
+      if (defaulted_spaceship) {
+        if (!m.is_constexpr || m.is_static || m.is_virtual || m.is_pure ||
+            m.variadic || m.ordering.empty() ||
+            (m.ordering != "strong_ordering" && m.ordering != "weak_ordering" &&
+             m.ordering != "partial_ordering"))
+          invalid(m.location, "invalid defaulted three-way comparison");
+        auto ord_it = ctx.names.find("std::" + m.ordering);
+        if (ord_it == ctx.names.end())
+          fail(m.location, "defaulted three-way comparison needs <compare>",
+               "E.compare.header");
+        f.result = ord_it->second;
+      }
       bool defaulted_assign =
           !m.is_ctor && !m.is_dtor && m.is_defaulted && m.name == "operator=";
       if (defaulted_assign && (m.is_static || m.is_virtual || m.is_pure ||
@@ -1514,7 +1579,7 @@ void ModuleDeclarations::define_records(
         f.weak = true;
         f.inline_decl = false;
         f.defined = true;
-      } else if (defaulted_eq) {
+      } else if (defaulted_eq || defaulted_spaceship) {
         f.imported = false;
         f.weak = true;
         f.inline_decl = true;
@@ -1747,7 +1812,8 @@ void ModuleDeclarations::define_records(
         entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
       } else if (!entry_fn->ctor && !entry_fn->dtor && entry_fn->defaulted &&
                  !entry_fn->is_deleted &&
-                 entry_fn->name == r.name + "::operator==") {
+                 (entry_fn->name == r.name + "::operator==" ||
+                  entry_fn->name == r.name + "::operator<=>")) {
         auto expected_params = entry_fn->implicit_object() ? 1u : 2u;
         if (entry_fn->params.size() != expected_params ||
             (entry_fn->implicit_object() &&

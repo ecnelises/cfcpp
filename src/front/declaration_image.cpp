@@ -1128,6 +1128,8 @@ Json ModuleDeclarations::json() const {
         mrow["consteval"] = true;
       if (m.is_inline)
         mrow["inline"] = true;
+      if (!m.ordering.empty())
+        mrow["ordering"] = m.ordering;
       if (!inits.empty())
         mrow["initializers"] = std::move(inits);
       if (m.return_expr)
@@ -1352,6 +1354,8 @@ Json ModuleDeclarations::json() const {
       frow["consteval"] = true;
     if (f.is_inline)
       frow["inline"] = true;
+    if (!f.ordering.empty())
+      frow["ordering"] = f.ordering;
     if (f.return_expr)
       frow["return_expr"] = f.return_expr->json();
     if (!f.hidden_in.empty()) {
@@ -1983,6 +1987,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           m.is_pure = mrow.at("pure").boolean();
         if (!mrow.get("deleted").null())
           m.is_deleted = mrow.at("deleted").boolean();
+        if (!mrow.get("ordering").null()) {
+          m.ordering = mrow.at("ordering").str();
+          require(m.is_defaulted && !m.is_deleted && m.name == "operator<=>" &&
+                  (m.ordering == "strong_ordering" ||
+                   m.ordering == "weak_ordering" ||
+                   m.ordering == "partial_ordering"));
+        }
         if (!mrow.get("deletion_message").null()) {
           m.deletion_message = mrow.at("deletion_message").str();
           require(m.is_deleted && dialect.year >= 26);
@@ -1991,14 +2002,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(!m.is_deleted || !m.is_pure);
         if (m.is_deleted && m.is_defaulted)
           require((m.is_ctor || m.is_dtor || m.name == "operator==" ||
-                   m.name == "operator=") &&
+                   m.name == "operator<=>" || m.name == "operator=") &&
                   m.deletion_message.empty());
         require(!m.is_static ||
                 (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
         require(!m.is_ctor ||
                 (!m.is_virtual && !m.is_override && !m.is_final && !m.is_pure));
         if (!m.is_ctor && !m.is_dtor && m.is_defaulted)
-          require((m.name == "operator==" || m.name == "operator=") &&
+          require((m.name == "operator==" || m.name == "operator<=>" ||
+                   m.name == "operator=") &&
                   (m.is_constexpr || m.is_deleted) && !m.is_virtual &&
                   !m.is_static && !m.variadic && !m.is_conversion);
         m.variadic = mrow.at("variadic").boolean();
@@ -2858,6 +2870,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         hidden_in.push_back(hname);
       }
     }
+    string ordering;
+    if (!row.get("ordering").null()) {
+      ordering = row.at("ordering").str();
+      require(is_defaulted &&
+              (ordering == "strong_ordering" || ordering == "weak_ordering" ||
+               ordering == "partial_ordering"));
+    }
     Signature f{qualified(row, !c_link),
                 site(row),
                 type(row.at("result")),
@@ -2876,9 +2895,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 is_consteval,
                 is_inline,
                 {},
-                std::move(hidden_in)};
+                std::move(hidden_in),
+                std::move(ordering)};
     if (f.is_defaulted)
-      require(unqualified(f.name) == "operator==" && !f.variadic && !f.c_link &&
+      require((unqualified(f.name) == "operator==" ||
+               (unqualified(f.name) == "operator<=>" && !f.ordering.empty())) &&
+              !f.variadic && !f.c_link &&
               row.at("parameters").array().size() == 2 &&
               f.deletion_message.empty());
     require(!f.is_deleted || f.defined);
