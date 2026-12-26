@@ -428,6 +428,17 @@ Json describe(const Pattern &p) {
            {"layers", std::move(layers)}};
   if (p.self_type) {
     row["kind"] = "self";
+  } else if (p.ttp_param) {
+    row["kind"] = "template-param";
+    row["index"] = int(*p.ttp_param);
+    Json::Array arguments;
+    for (auto &arg : p.arguments)
+      if (arg.value)
+        arguments.emplace_back(
+            Json{{"kind", "value"}, {"expression", arg.value->json()}});
+      else
+        arguments.push_back(describe(arg));
+    row["arguments"] = std::move(arguments);
   } else if (p.decltype_expr) {
     row["kind"] = "decltype";
     row["expression"] = p.decltype_expr->json();
@@ -1163,6 +1174,20 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
   if (kind == "self") {
     require(allow_self);
     result.self_type = true;
+  } else if (kind == "template-param") {
+    auto index = row.at("index").integer();
+    require(index >= 0 && size_t(index) < visible.size() &&
+            visible[size_t(index)].is_template);
+    result.ttp_param = size_t(index);
+    auto &args = row.at("arguments").array();
+    require(!args.empty() &&
+            args.size() <= visible[size_t(index)].template_params.size());
+    for (auto &arg : args)
+      if (arg.at("kind").str() == "value")
+        result.arguments.emplace_back().value =
+            read_value(arg.at("expression"), visible);
+      else
+        result.arguments.push_back(read_pattern(arg, visible, depth + 1));
   } else if (kind == "decltype") {
     result.decltype_expr = read_value(row.at("expression"), visible);
   } else if (kind == "pack-index") {
@@ -1638,7 +1663,17 @@ Json ModuleDeclarations::json() const {
       Json item{{"name", param.name}};
       if (param.is_pack)
         item["pack"] = true;
-      if (!param.is_type()) {
+      if (param.is_template) {
+        item["kind"] = "template";
+        Json::Array tps;
+        for (const auto &sub : param.template_params) {
+          Json srow{{"name", sub.name}};
+          if (!sub.is_type())
+            srow["value_type"] = sub.value_type;
+          tps.push_back(std::move(srow));
+        }
+        item["parameters"] = std::move(tps);
+      } else if (!param.is_type()) {
         if (param.value_type_desc)
           item["type_desc"] = describe(*param.value_type_desc);
         else {
@@ -2693,7 +2728,21 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       TemplateParameter item{id};
       if (!p.get("pack").null())
         item.is_pack = p.at("pack").boolean();
-      if (!p.get("type_desc").null()) {
+      if (!p.get("kind").null() && p.at("kind").str() == "template") {
+        require(!item.is_pack && p.get("type_desc").null() &&
+                p.get("value_type").null());
+        item.is_template = true;
+        auto &tps = p.at("parameters").array();
+        require(!tps.empty());
+        for (const auto &sub : tps) {
+          auto &sn = sub.at("name").str();
+          identifier(sn, dialect);
+          TemplateParameter tp{sn};
+          if (!sub.get("value_type").null())
+            tp.value_type = sub.at("value_type").str();
+          item.template_params.push_back(std::move(tp));
+        }
+      } else if (!p.get("type_desc").null()) {
         require(p.get("value_type").null());
         item.value_type_desc = type(p.at("type_desc"));
       } else if (!p.get("value_type").null()) {

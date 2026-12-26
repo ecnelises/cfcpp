@@ -72,6 +72,17 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
               {"volatile", type.cv.vol}};
   if (type.self_type) {
     result["kind"] = "self";
+  } else if (type.ttp_param) {
+    result["kind"] = "template-param";
+    result["index"] = int(*type.ttp_param);
+    Json::Array arguments;
+    for (const auto &arg : type.ttp_args) {
+      if (auto t = std::get_if<DependentType>(&arg))
+        arguments.push_back(type_pattern(*t, domains));
+      else
+        arguments.push_back(std::get<ValuePattern>(arg)->json());
+    }
+    result["arguments"] = std::move(arguments);
   } else if (type.decltype_expr) {
     result["kind"] = "decltype";
     result["expression"] = type.decltype_expr->json();

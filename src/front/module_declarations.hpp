@@ -250,6 +250,7 @@ struct ModuleDeclarations {
     std::optional<size_t> parameter;
     ValuePattern pack_index;
     ValuePattern decltype_expr;
+    std::optional<size_t> ttp_param;
     std::optional<Type> fixed;
     string application;
     bool class_application = false;
@@ -270,8 +271,12 @@ struct ModuleDeclarations {
     string value_type;
     bool enum_value_type = false;
     bool is_pack = false;
+    bool is_template = false;
+    vector<TemplateParameter> template_params;
     std::optional<Type> value_type_desc;
-    bool is_type() const { return value_type.empty() && !value_type_desc; }
+    bool is_type() const {
+      return !is_template && value_type.empty() && !value_type_desc;
+    }
     std::optional<Pattern> fallback;
     ValuePattern default_value;
   };

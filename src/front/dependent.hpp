@@ -23,6 +23,8 @@ struct DependentType {
   std::optional<size_t> parameter;
   ValuePattern pack_index;
   ValuePattern decltype_expr;
+  std::optional<size_t> ttp_param;
+  vector<std::variant<DependentType, ValuePattern>> ttp_args;
   std::shared_ptr<const DependentApplication> nested;
   bool self_type = false;
   vector<string> member_path;

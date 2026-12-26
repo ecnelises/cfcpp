@@ -78,6 +78,8 @@ project_type(const DependentType &type, const vector<Tokens> &args,
     return {};
   budget -= unsigned(type.layers.size()) + 1;
   auto pattern = &type;
+  if (pattern->decltype_expr || pattern->ttp_param || pattern->pack_index)
+    return {};
   Tokens result;
   if (pattern->parameter) {
     auto &part = args.at(*pattern->parameter);

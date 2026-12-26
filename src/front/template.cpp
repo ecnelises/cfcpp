@@ -2068,7 +2068,15 @@ void Parser::template_decl(bool external) {
   if (def.alias && !def.owner && def.body.size() >= 5 &&
       def.body[0].is("using") && def.body[2].is("=") &&
       std::ranges::all_of(def.params, [](const auto &param) {
-        return !param.template_params &&
+        bool ttp_ok = param.template_params && !param.pack &&
+                      !param.template_params->empty() &&
+                      param.template_constraint.empty() &&
+                      std::ranges::all_of(
+                          *param.template_params, [](const TemplateParam &tp) {
+                            return !tp.pack && !tp.template_params &&
+                                   (tp.type || DependentValue::supported(tp));
+                          });
+        return (!param.template_params || ttp_ok) &&
                (param.type || DependentValue::supported(param));
       })) {
     auto rhs = std::span(def.body).subspan(3, def.body.size() - 4);

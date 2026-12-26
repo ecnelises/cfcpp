@@ -79,11 +79,21 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
   if (depth >= 96 || type.layers.size() > max_layers)
     unsupported(type.loc, "a deeply nested template pattern");
   Pattern p{type.loc,       type.cv,         type.layers,
-            type.parameter, type.pack_index, type.decltype_expr};
+            type.parameter, type.pack_index, type.decltype_expr,
+            type.ttp_param};
   p.self_type = type.self_type;
   p.member_path = type.member_path;
   if (type.self_type || type.decltype_expr)
     return p;
+  if (type.ttp_param) {
+    for (auto &arg : type.ttp_args) {
+      if (auto item = std::get_if<DependentType>(&arg))
+        p.arguments.push_back(capture(ctx, scope, *item, depth + 1));
+      else
+        p.arguments.emplace_back().value = std::get<ValuePattern>(arg);
+    }
+    return p;
+  }
   if (type.fixed)
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);
   else if (type.nested) {
@@ -333,14 +343,39 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       auto &param = def->params[pi];
       bool pack_ok =
           param.pack && pi + 1 == def->params.size() && !param.has_default();
-      if ((param.pack && !pack_ok) || param.template_params ||
+      bool ttp_ok = param.template_params && !param.pack &&
+                    !param.template_params->empty() &&
+                    param.template_constraint.empty() && !param.has_default() &&
+                    std::ranges::all_of(
+                        *param.template_params, [](const TemplateParam &tp) {
+                          return !tp.pack && !tp.template_params &&
+                                 (tp.type || DependentValue::supported(tp));
+                        });
+      if ((param.pack && !pack_ok) || (param.template_params && !ttp_ok) ||
           (!param.type && !DependentValue::supported(param)) ||
           (param.has_default() && !param.default_type && !param.default_value))
         unsupported(def->loc, "a type template parameter or default");
       TemplateParameter item;
       item.name = param.name;
       item.is_pack = param.pack;
-      if (!param.type) {
+      if (param.template_params) {
+        item.is_template = true;
+        for (const auto &tp : *param.template_params) {
+          TemplateParameter sub;
+          sub.name = tp.name;
+          if (!tp.type) {
+            if (!tp.value_type || tp.value_type->plain->k == K::Auto)
+              sub.value_type = "auto";
+            else {
+              auto sname = DependentValue::scalar_name(tp.value_type->plain->k);
+              if (sname.empty())
+                unsupported(def->loc, "a template template value parameter");
+              sub.value_type = string(sname);
+            }
+          }
+          item.template_params.push_back(std::move(sub));
+        }
+      } else if (!param.type) {
         if (!param.value_type || param.value_type->plain->k == K::Auto) {
           if (param.declared.size() != 1 || !param.declared[0].is("auto") ||
               !param.template_constraint.empty())
@@ -395,10 +430,20 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   result.parameter = parameter;
   result.pack_index = rebind_enums(pack_index, ctx, scope);
   result.decltype_expr = rebind_enums(decltype_expr, ctx, scope);
+  result.ttp_param = ttp_param;
   result.self_type = self_type;
   result.member_path = member_path;
   if (self_type || result.decltype_expr)
     return result;
+  if (ttp_param) {
+    for (auto &arg : arguments) {
+      if (arg.value)
+        result.ttp_args.emplace_back(rebind_enums(arg.value, ctx, scope));
+      else
+        result.ttp_args.emplace_back(arg.intern(ctx, scope));
+    }
+    return result;
+  }
   if (fixed) {
     auto t = fixed->intern(ctx, scope, location);
     if (t->plain != t || t->ptr() || t->ref() || t->array())
@@ -499,9 +544,34 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         invalid(entry.location, "invalid template parameter pack");
       auto &param = def.params.emplace_back();
       param.name = item.name;
-      param.type = item.is_type();
+      param.type = item.is_type() || item.is_template;
       param.pack = item.is_pack;
-      if (!item.is_type()) {
+      if (item.is_template) {
+        if (item.is_pack || item.template_params.empty() || item.fallback ||
+            item.default_value)
+          invalid(entry.location, "invalid template template parameter");
+        vector<TemplateParam> tps;
+        for (const auto &sub : item.template_params) {
+          TemplateParam tp;
+          tp.name = sub.name;
+          tp.type = sub.is_type();
+          if (!tp.type) {
+            if (sub.value_type == "auto") {
+              tp.value_type = nullptr;
+              tp.declared = {Token{Kind::Id, "auto", entry.location}};
+            } else {
+              auto found = ctx.types.builtins.find(sub.value_type);
+              if (found == ctx.types.builtins.end() ||
+                  (!found->second->integral() && !found->second->real() &&
+                   found->second->k != K::Null))
+                invalid(entry.location, "template template value parameter");
+              tp.value_type = found->second->plain;
+            }
+          }
+          tps.push_back(std::move(tp));
+        }
+        param.template_params = std::move(tps);
+      } else if (!item.is_type()) {
         if (item.value_type_desc) {
           auto t = item.value_type_desc->intern(ctx, scope, entry.location);
           bool is_ptr_ref =

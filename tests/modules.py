@@ -1863,6 +1863,31 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_ttp(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_ttp.cppm", "semantic-ttp.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_ttp.cppm",
+                        "--module-semantic-only", "-o", "semantic_ttp.cfmi")
+            saved = json.loads((self.path / "semantic_ttp.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "template-param"', dumped)
+            (self.path / "semantic_ttp.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_ttp.cfmi", "semantic-ttp.cpp")
+            self.fixture("semantic_ttp.cppm")
+            self.invoke("", "-std=c++20", "-c", "semantic_ttp.cppm", "-o",
+                        "sttp.o", "--module-semantic-only",
+                        "--module-output=sttp.cfmi")
+            (self.path / "semantic_ttp.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=sttp.cfmi",
+                        "semantic-ttp.cpp", "sttp.o", "-o", "sttp-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sttp-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_fn_pack(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_fn_pack.cppm", "semantic-fn-pack.cpp"):

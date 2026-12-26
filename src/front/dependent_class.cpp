@@ -168,7 +168,15 @@ DependentClass::parse(Context &ctx, const Template &def) {
     const auto &param = def.params[pi];
     bool pack_ok =
         param.pack && pi + 1 == def.params.size() && !param.has_default();
-    if ((param.pack && !pack_ok) || param.template_params ||
+    bool ttp_ok =
+        param.template_params && !param.pack &&
+        !param.template_params->empty() && param.template_constraint.empty() &&
+        std::ranges::all_of(*param.template_params,
+                            [](const TemplateParam &tp) {
+                              return !tp.pack && !tp.template_params &&
+                                     (tp.type || DependentValue::supported(tp));
+                            });
+    if ((param.pack && !pack_ok) || (param.template_params && !ttp_ok) ||
         (!param.type && !DependentValue::supported(param)))
       return {};
   }
@@ -3090,7 +3098,15 @@ DependentVariable::parse(Context &ctx, const Template &def) {
     const auto &param = def.params[pi];
     bool pack_ok =
         param.pack && pi + 1 == def.params.size() && !param.has_default();
-    if ((param.pack && !pack_ok) || param.template_params ||
+    bool ttp_ok =
+        param.template_params && !param.pack &&
+        !param.template_params->empty() && param.template_constraint.empty() &&
+        std::ranges::all_of(*param.template_params,
+                            [](const TemplateParam &tp) {
+                              return !tp.pack && !tp.template_params &&
+                                     (tp.type || DependentValue::supported(tp));
+                            });
+    if ((param.pack && !pack_ok) || (param.template_params && !ttp_ok) ||
         (!param.type && !DependentValue::supported(param)))
       return {};
   }
@@ -3169,7 +3185,15 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     const auto &param = def.params[pi];
     bool pack_ok =
         param.pack && pi + 1 == def.params.size() && !param.has_default();
-    if ((param.pack && !pack_ok) || param.template_params ||
+    bool ttp_ok =
+        param.template_params && !param.pack &&
+        !param.template_params->empty() && param.template_constraint.empty() &&
+        std::ranges::all_of(*param.template_params,
+                            [](const TemplateParam &tp) {
+                              return !tp.pack && !tp.template_params &&
+                                     (tp.type || DependentValue::supported(tp));
+                            });
+    if ((param.pack && !pack_ok) || (param.template_params && !ttp_ok) ||
         (!param.type && !DependentValue::supported(param)))
       return {};
   }
@@ -3738,6 +3762,18 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
     emit_canonical_id(out, "typename", dt.loc);
   if (dt.self_type) {
     emit_canonical_id(out, string(unqualified(def.name)), dt.loc);
+  } else if (dt.ttp_param) {
+    emit_canonical_id(out, def.params[*dt.ttp_param].name, dt.loc, true);
+    out.push_back({Kind::Punct, "<", dt.loc});
+    for (size_t i = 0; i < dt.ttp_args.size(); ++i) {
+      if (i)
+        out.push_back({Kind::Punct, ",", dt.loc});
+      if (auto *t = std::get_if<DependentType>(&dt.ttp_args[i]))
+        emit_canonical_type_named(out, def, *t, {}, t->loc);
+      else
+        emit_canonical_value(out, def, *std::get<ValuePattern>(dt.ttp_args[i]));
+    }
+    out.push_back({Kind::Punct, ">", dt.loc});
   } else if (dt.decltype_expr) {
     emit_canonical_id(out, "decltype", dt.loc);
     out.push_back({Kind::Punct, "(", dt.loc});
