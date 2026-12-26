@@ -46,11 +46,15 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
       ctx.globals.contains(q) || ctx.overloads.contains(q) ||
       ctx.generic.contains(q))
     return r;
-  // A using-declaration can select one of several inherited fields.
+  // A using-declaration can select one of several inherited members.
   if (auto it = r->imports.find(name);
-      it != r->imports.end() && it->second.size() == 1 &&
-      it->second.front().declaring->field(name))
-    return it->second.front().declaring;
+      it != r->imports.end() && it->second.size() == 1) {
+    auto *decl = it->second.front().declaring;
+    auto iq = decl->name + "::" + name;
+    if (decl->field(name) || ctx.globals.contains(iq) ||
+        ctx.names.contains(iq) || (as_template && ctx.generic.contains(iq)))
+      return decl;
+  }
   Record *result = nullptr;
   for (auto base : r->bases) {
     if (fixed_bases && base->dependent_base)
