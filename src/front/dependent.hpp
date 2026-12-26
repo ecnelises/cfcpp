@@ -60,6 +60,7 @@ struct DependentClass {
     DependentType type;
     ValuePattern value;
     Access access = Access::Public;
+    bool deduced_type = false;
   };
   struct StaticAssert {
     Loc loc;
@@ -201,6 +202,7 @@ struct DependentVariable {
   DependentType type;
   ValuePattern value;
   bool is_inline = false;
+  bool deduced_type = false;
 
   static std::shared_ptr<const DependentVariable> parse(Context &ctx,
                                                         const Template &def);

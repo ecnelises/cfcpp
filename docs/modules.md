@@ -200,8 +200,10 @@ simple return-expression `constexpr`, `consteval`, and `inline` free or
 member functions, namespace variables, simple aggregates, aliases,
 unconstrained or simple-constrained alias, class, and variable templates
 (including multiple constrained and custom-body destructors, class-scope
-`using`-declarations, array-reference/pointer declarators, and parameter
-pack fold expressions),
+`using`-declarations, array-reference/pointer declarators, parameter
+pack fold expressions, C++26 pack indexing (`Ts...[I]`, `Ns...[I]`),
+placeholder `auto` non-type parameters, and `constexpr auto` variable
+templates and static data members),
 or simple concepts, use
 `--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path

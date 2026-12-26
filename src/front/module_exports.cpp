@@ -236,10 +236,14 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
           pattern["target"] = type_pattern(*t->alias_type, domains);
         if (t->var_pattern && (semantic || t->body.empty())) {
           auto &vp = *t->var_pattern;
-          pattern["variable"] = Json{{"location", location(vp.loc)},
-                                     {"inline", vp.is_inline},
-                                     {"type", type_pattern(vp.type, domains)},
-                                     {"value", vp.value->json()}};
+          Json vrow{{"location", location(vp.loc)},
+                    {"inline", vp.is_inline},
+                    {"value", vp.value->json()}};
+          if (vp.deduced_type)
+            vrow["deduced"] = true;
+          else
+            vrow["type"] = type_pattern(vp.type, domains);
+          pattern["variable"] = std::move(vrow);
         }
         if (t->func_pattern && (semantic || t->body.empty())) {
           auto &fp = *t->func_pattern;
@@ -331,8 +335,11 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             for (auto &s : r.statics) {
               Json srow{{"name", s.name},
                         {"location", location(s.loc)},
-                        {"type", type_pattern(s.type, domains)},
                         {"value", s.value->json()}};
+              if (s.deduced_type)
+                srow["deduced"] = true;
+              else
+                srow["type"] = type_pattern(s.type, domains);
               if (s.access != Access::Public)
                 srow["access"] =
                     s.access == Access::Private ? "private" : "protected";

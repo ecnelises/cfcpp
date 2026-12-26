@@ -2586,10 +2586,21 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     if (selected.var_pattern) {
       try {
         auto &vp = *selected.var_pattern;
-        auto type =
-            require_input(vp.type.substitute(ctx, selected, p.scopes.back()));
-        if (!type->ref())
-          type = ctx.types.qualify(type, true, type->is_volatile);
+        Ty type = nullptr;
+        Expr pre_expr = nullptr;
+        if (vp.deduced_type) {
+          pre_expr = require_input(
+              vp.value->substitute(ctx, selected, p.scopes.back()));
+          if (!pre_expr || !pre_expr->type)
+            p.diagnostic(vp.loc, "cannot deduce variable template type");
+          type = ctx.types.qualify(pre_expr->type->plain, true,
+                                   pre_expr->type->is_volatile);
+        } else {
+          type =
+              require_input(vp.type.substitute(ctx, selected, p.scopes.back()));
+          if (!type->ref())
+            type = ctx.types.qualify(type, true, type->is_volatile);
+        }
         if (type->k == K::Void || type->k == K::RRef)
           p.diagnostic(vp.loc, "invalid variable template type");
         p.complete_class(type, vp.loc);
@@ -2634,7 +2645,8 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
               require_input(node.substitute(ctx, selected, p.scopes.back()));
           return p.initialize(target, sub);
         };
-        auto expr = eval_init(eval_init, type, *vp.value);
+        auto expr = pre_expr ? p.initialize(type, pre_expr)
+                             : eval_init(eval_init, type, *vp.value);
         auto v = ctx.variable(key, type, vp.loc, Storage::Global);
         bool unit_local =
             selected.scope.contains("__anonymous") || p.local_specialization;

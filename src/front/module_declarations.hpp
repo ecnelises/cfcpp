@@ -293,6 +293,7 @@ struct ModuleDeclarations {
       Pattern type;
       ValuePattern value;
       Access access = Access::Public;
+      bool deduced_type = false;
     };
     struct TemplateStaticAssert {
       Loc location;
@@ -423,6 +424,7 @@ struct ModuleDeclarations {
     Pattern type;
     ValuePattern value;
     bool is_inline = false;
+    bool deduced_type = false;
   };
   struct FunctionTemplate {
     Pattern result;

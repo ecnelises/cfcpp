@@ -600,17 +600,25 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 !(ti > 0 && type_toks[ti - 1].is("::")))
               return {};
           }
-          auto pattern =
-              DependentType::parse(ctx, def, type_toks, 0, body[1].text);
-          if (!pattern || !pattern->layers.empty())
-            return {};
+          bool deduced_auto =
+              (type_toks.size() == 1 && type_toks[0].is("auto")) ||
+              (type_toks.size() == 2 && type_toks[0].is("const") &&
+               type_toks[1].is("auto"));
+          DependentType parsed_type;
+          if (!deduced_auto) {
+            auto pattern =
+                DependentType::parse(ctx, def, type_toks, 0, body[1].text);
+            if (!pattern || !pattern->layers.empty())
+              return {};
+            parsed_type = std::move(*pattern);
+          }
           auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
           auto val = DependentValue::parse(ctx, def, init_toks);
           if (!val)
             return {};
           result->statics.push_back({name_tok.text, name_tok.loc,
-                                     std::move(*pattern), std::move(val),
-                                     current_access});
+                                     std::move(parsed_type), std::move(val),
+                                     current_access, deduced_auto});
           local.insert(name_tok.text);
           members = members.subspan(size_t(end - members.begin()) + 1);
           continue;
@@ -1868,16 +1876,32 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       reflections(ctx).locations.try_emplace(id, a.loc);
   }
   for (auto &s : pattern.statics) {
-    auto type = require_input(s.type.substitute(ctx, def, scopes.back()));
-    if (!type->ref())
-      type = ctx.types.qualify(type, true, type->is_volatile);
-    if (type->k == K::Void || type->k == K::RRef)
-      diagnostic(s.loc, "invalid static data member type");
-    complete_class(type, s.loc);
-    if (type->incomplete())
-      diagnostic(s.loc, "incomplete object type '" + type->name + "'");
-    auto expr = require_input(s.value->substitute(ctx, def, scopes.back()));
-    expr = convert(expr, type);
+    Ty type = nullptr;
+    Expr expr = nullptr;
+    if (s.deduced_type) {
+      expr = require_input(s.value->substitute(ctx, def, scopes.back()));
+      if (!expr || !expr->type)
+        diagnostic(s.loc, "cannot deduce static data member type");
+      type =
+          ctx.types.qualify(expr->type->plain, true, expr->type->is_volatile);
+      if (type->k == K::Void || type->k == K::RRef)
+        diagnostic(s.loc, "invalid static data member type");
+      complete_class(type, s.loc);
+      if (type->incomplete())
+        diagnostic(s.loc, "incomplete object type '" + type->name + "'");
+      expr = convert(expr, type);
+    } else {
+      type = require_input(s.type.substitute(ctx, def, scopes.back()));
+      if (!type->ref())
+        type = ctx.types.qualify(type, true, type->is_volatile);
+      if (type->k == K::Void || type->k == K::RRef)
+        diagnostic(s.loc, "invalid static data member type");
+      complete_class(type, s.loc);
+      if (type->incomplete())
+        diagnostic(s.loc, "incomplete object type '" + type->name + "'");
+      expr = require_input(s.value->substitute(ctx, def, scopes.back()));
+      expr = convert(expr, type);
+    }
     auto id = record.name + "::" + s.name;
     if (ctx.globals.contains(id))
       diagnostic(s.loc, "redefinition of '" + id + "'", "E.decl.redefinition");
@@ -3006,17 +3030,25 @@ DependentVariable::parse(Context &ctx, const Template &def) {
   Tokens type_toks;
   type_toks.assign(spec_end, bracket - 1);
   type_toks.insert(type_toks.end(), bracket, eq);
-  auto pattern = DependentType::parse(ctx, def, type_toks);
-  if (!pattern || std::ranges::any_of(pattern->layers, [](const auto &l) {
-        return l.kind == K::Ref || l.kind == K::RRef;
-      }))
-    return {};
+  bool deduced_auto = (type_toks.size() == 1 && type_toks[0].is("auto")) ||
+                      (type_toks.size() == 2 && type_toks[0].is("const") &&
+                       type_toks[1].is("auto"));
+  DependentType parsed_type;
+  if (!deduced_auto) {
+    auto pattern = DependentType::parse(ctx, def, type_toks);
+    if (!pattern || std::ranges::any_of(pattern->layers, [](const auto &l) {
+          return l.kind == K::Ref || l.kind == K::RRef;
+        }))
+      return {};
+    parsed_type = std::move(*pattern);
+  }
   auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
   auto val = DependentValue::parse(ctx, def, init_toks, {}, true);
   if (!val)
     return {};
-  return std::make_shared<DependentVariable>(DependentVariable{
-      name_tok.loc, std::move(*pattern), std::move(val), saw_inline});
+  return std::make_shared<DependentVariable>(
+      DependentVariable{name_tok.loc, std::move(parsed_type), std::move(val),
+                        saw_inline, deduced_auto});
 }
 
 std::shared_ptr<const DependentFunction>

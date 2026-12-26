@@ -1594,8 +1594,11 @@ Json ModuleDeclarations::json() const {
         for (auto &s : r.statics) {
           Json srow{{"name", s.name},
                     {"location", site(s.location)},
-                    {"type", describe(s.type)},
                     {"value", s.value->json()}};
+          if (s.deduced_type)
+            srow["deduced"] = true;
+          else
+            srow["type"] = describe(s.type);
           if (s.access != Access::Public)
             srow["access"] = access_name(s.access);
           statics.push_back(std::move(srow));
@@ -1790,9 +1793,12 @@ Json ModuleDeclarations::json() const {
       row["record"] = std::move(rec);
     } else if (def.variable) {
       auto &vp = *def.variable;
-      row["variable"] = Json{{"inline", vp.is_inline},
-                             {"type", describe(vp.type)},
-                             {"value", vp.value->json()}};
+      Json vrow{{"inline", vp.is_inline}, {"value", vp.value->json()}};
+      if (vp.deduced_type)
+        vrow["deduced"] = true;
+      else
+        vrow["type"] = describe(vp.type);
+      row["variable"] = std::move(vrow);
     } else if (def.is_concept) {
       row["concept"] = true;
     } else if (def.function) {
@@ -2618,11 +2624,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           auto &id = s.at("name").str();
           identifier(id, dialect);
           require(!seen.contains(id) && fields.insert(id).second);
-          auto st = read_pattern(s.at("type"), entry.parameters);
-          require(st.layers.empty());
+          bool deduced_type =
+              !s.get("deduced").null() && s.at("deduced").boolean();
+          Pattern st;
+          if (deduced_type) {
+            require(s.get("type").null());
+          } else {
+            st = read_pattern(s.at("type"), entry.parameters);
+            require(st.layers.empty());
+          }
           body.statics.push_back({id, site(s), std::move(st),
                                   read_value(s.at("value"), entry.parameters),
-                                  read_access(s)});
+                                  read_access(s), deduced_type});
         }
       }
       if (!record.get("static_asserts").null()) {
@@ -2991,12 +3004,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     } else if (!row.get("variable").null()) {
       require(row.get("target").null() && row.get("concept").null());
       auto &vrow = row.at("variable");
-      auto vt = read_pattern(vrow.at("type"), entry.parameters);
-      for (auto &layer : vt.layers)
-        require(layer.kind != K::Ref && layer.kind != K::RRef);
+      bool deduced_type =
+          !vrow.get("deduced").null() && vrow.at("deduced").boolean();
+      Pattern vt;
+      if (deduced_type) {
+        require(vrow.get("type").null());
+      } else {
+        vt = read_pattern(vrow.at("type"), entry.parameters);
+        for (auto &layer : vt.layers)
+          require(layer.kind != K::Ref && layer.kind != K::RRef);
+      }
       entry.variable = VariableTemplate{
           std::move(vt), read_value(vrow.at("value"), entry.parameters),
-          vrow.at("inline").boolean()};
+          vrow.at("inline").boolean(), deduced_type};
     } else if (!row.get("concept").null() && row.at("concept").boolean()) {
       require(row.get("target").null() && row.get("record").null() &&
               row.get("variable").null() && row.get("function").null() &&

@@ -5,6 +5,12 @@ export enum class Tag { Lo = 10, Hi = 32 };
 export template <auto N>
 inline constexpr int as_int_v = static_cast<int>(N);
 
+export template <auto N> inline constexpr auto identity_v = N;
+
+export template <auto N> struct AutoHolder {
+  static constexpr auto value = N;
+};
+
 export template <auto N = 42> struct AutoBox {
   static constexpr int value = static_cast<int>(N);
   constexpr int get() const { return static_cast<int>(N); }

@@ -77,9 +77,11 @@ library requirement with a reproducible example.
    class-scope `using enum`), alias and class templates
    with type, multi-token fundamental, scalar (integral, `bool`, floating-point with exact
    IEEE-754 bits, enumerations and `nullptr_t`, plus arithmetic,
-   comparison and logical defaults), pointer (including `nullptr`
+   comparison and logical defaults), placeholder `auto`, pointer (including `nullptr`
    defaults), lvalue-reference and structural aggregate class
-   parameters, trailing parameter packs and `sizeof...(P)`, constrained
+   parameters, trailing parameter packs, `sizeof...(P)`, C++26 pack indexing
+   (`Ts...[I]`, `Ns...[I]`), and deduced `constexpr auto` variable templates
+   and static data members, constrained
    template parameters (`template <Concept T>`), dependent qualified
    member types (`typename T::member`, nested chains,
    `typename Template<T>::member`, and `typename Self::member`), simple

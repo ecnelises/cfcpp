@@ -174,8 +174,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     else if (def->var_pattern) {
       auto &vp = *def->var_pattern;
       entry.declaration = vp.loc;
-      entry.variable = VariableTemplate{Pattern::capture(ctx, scope, vp.type),
-                                        vp.value, vp.is_inline};
+      entry.variable = VariableTemplate{
+          vp.deduced_type ? Pattern{} : Pattern::capture(ctx, scope, vp.type),
+          vp.value, vp.is_inline, vp.deduced_type};
     } else if (def->is_concept) {
       entry.declaration = def->loc;
       entry.is_concept = true;
@@ -213,9 +214,10 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &s : pattern.statics) {
         if (!seen.insert(s.name).second)
           unsupported(s.loc, "duplicate template static member");
-        body.statics.push_back({s.name, s.loc,
-                                Pattern::capture(ctx, scope, s.type), s.value,
-                                s.access});
+        body.statics.push_back(
+            {s.name, s.loc,
+             s.deduced_type ? Pattern{} : Pattern::capture(ctx, scope, s.type),
+             s.value, s.access, s.deduced_type});
       }
       for (auto &sa : pattern.static_asserts)
         body.static_asserts.push_back({sa.loc, sa.condition, sa.message});
@@ -541,12 +543,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->aliases.push_back(
             {a.name, a.location, a.type.intern(ctx, scope), a.access});
       for (auto &s : body.statics) {
-        auto st = s.type.intern(ctx, scope);
-        if (!st.layers.empty())
-          invalid(s.location, "static member type");
+        DependentType st;
+        if (!s.deduced_type) {
+          st = s.type.intern(ctx, scope);
+          if (!st.layers.empty())
+            invalid(s.location, "static member type");
+        }
         pattern->statics.push_back({s.name, s.location, std::move(st),
-                                    rebind_enums(s.value, ctx, scope),
-                                    s.access});
+                                    rebind_enums(s.value, ctx, scope), s.access,
+                                    s.deduced_type});
       }
       for (auto &sa : body.static_asserts) {
         if (!sa.condition)
@@ -719,15 +724,18 @@ void ModuleDeclarations::restore_templates(Context &ctx,
              rebind_enums(field.alignment_expr, ctx, scope)});
       def.class_pattern = std::move(pattern);
     } else if (entry.variable) {
-      auto vt = entry.variable->type.intern(ctx, scope);
-      if (std::ranges::any_of(vt.layers, [](const auto &l) {
-            return l.kind == K::Ref || l.kind == K::RRef;
-          }))
-        invalid(entry.declaration, "variable template type");
-      def.var_pattern = std::make_shared<DependentVariable>(
-          DependentVariable{entry.declaration, std::move(vt),
-                            rebind_enums(entry.variable->value, ctx, scope),
-                            entry.variable->is_inline});
+      DependentType vt;
+      if (!entry.variable->deduced_type) {
+        vt = entry.variable->type.intern(ctx, scope);
+        if (std::ranges::any_of(vt.layers, [](const auto &l) {
+              return l.kind == K::Ref || l.kind == K::RRef;
+            }))
+          invalid(entry.declaration, "variable template type");
+      }
+      def.var_pattern = std::make_shared<DependentVariable>(DependentVariable{
+          entry.declaration, std::move(vt),
+          rebind_enums(entry.variable->value, ctx, scope),
+          entry.variable->is_inline, entry.variable->deduced_type});
     } else if (entry.is_concept) {
       if (!def.constraint_expr)
         invalid(entry.location, "concept constraint");
