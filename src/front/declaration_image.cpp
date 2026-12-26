@@ -1421,6 +1421,10 @@ Json ModuleDeclarations::json() const {
                      {"friend", eq.is_friend},
                      {"by_value", eq.by_value},
                      {"noexcept", eq.is_noexcept}};
+          if (eq.is_spaceship)
+            eqrow["spaceship"] = true;
+          if (!eq.ordering.empty())
+            eqrow["ordering"] = eq.ordering;
           if (eq.access != Access::Public)
             eqrow["access"] = access_name(eq.access);
           eqs.push_back(std::move(eqrow));
@@ -2379,9 +2383,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           bool is_friend = eq.at("friend").boolean();
           bool by_value = eq.at("by_value").boolean();
           bool is_noexcept = eq.at("noexcept").boolean();
+          bool is_spaceship =
+              !eq.get("spaceship").null() && eq.at("spaceship").boolean();
+          string ordering;
+          if (!eq.get("ordering").null())
+            ordering = eq.at("ordering").str();
           require(!by_value || is_friend);
-          body.defaulted_eqs.push_back(
-              {site(eq), read_access(eq), is_friend, by_value, is_noexcept});
+          require(ordering.empty() ||
+                  (is_spaceship && (ordering == "strong_ordering" ||
+                                    ordering == "weak_ordering" ||
+                                    ordering == "partial_ordering")));
+          body.defaulted_eqs.push_back({site(eq), read_access(eq), is_friend,
+                                        by_value, is_noexcept, is_spaceship,
+                                        std::move(ordering)});
         }
       }
       vector<string> earlier_fields;

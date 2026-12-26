@@ -365,6 +365,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                          {"friend", eq.is_friend},
                          {"by_value", eq.by_value},
                          {"noexcept", eq.is_noexcept}};
+              if (eq.is_spaceship)
+                eqrow["spaceship"] = true;
+              if (!eq.ordering.empty())
+                eqrow["ordering"] = eq.ordering;
               if (eq.access != Access::Public)
                 eqrow["access"] =
                     eq.access == Access::Private ? "private" : "protected";

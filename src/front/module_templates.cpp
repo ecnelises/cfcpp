@@ -227,8 +227,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             {ue.type->name.substr(prefix.size()), ue.loc, ue.access});
       }
       for (auto &eq : pattern.defaulted_eqs)
-        body.defaulted_eqs.push_back(
-            {eq.loc, eq.access, eq.is_friend, eq.by_value, eq.is_noexcept});
+        body.defaulted_eqs.push_back({eq.loc, eq.access, eq.is_friend,
+                                      eq.by_value, eq.is_noexcept,
+                                      eq.is_spaceship, eq.ordering});
       for (auto &a : pattern.assigns)
         body.assigns.push_back({a.loc, a.access, a.is_move, a.is_constexpr,
                                 a.is_noexcept, a.is_defaulted, a.is_deleted});
@@ -540,10 +541,17 @@ void ModuleDeclarations::restore_templates(Context &ctx,
             {it->second->plain, ue.location, ue.access});
       }
       for (auto &eq : body.defaulted_eqs) {
-        if (body.is_union || (eq.by_value && !eq.is_friend))
-          invalid(eq.location, "invalid defaulted operator== in template");
+        if (body.is_union || (eq.by_value && !eq.is_friend) ||
+            (!eq.ordering.empty() &&
+             (!eq.is_spaceship || (eq.ordering != "strong_ordering" &&
+                                   eq.ordering != "weak_ordering" &&
+                                   eq.ordering != "partial_ordering"))))
+          invalid(eq.location,
+                  eq.is_spaceship ? "invalid defaulted operator<=> in template"
+                                  : "invalid defaulted operator== in template");
         pattern->defaulted_eqs.push_back({eq.location, eq.access, eq.is_friend,
-                                          eq.by_value, eq.is_noexcept});
+                                          eq.by_value, eq.is_noexcept,
+                                          eq.is_spaceship, eq.ordering});
       }
       for (auto &a : body.assigns) {
         if (body.is_union || a.is_defaulted == a.is_deleted)

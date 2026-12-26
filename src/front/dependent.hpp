@@ -76,6 +76,8 @@ struct DependentClass {
     bool is_friend = false;
     bool by_value = false;
     bool is_noexcept = false;
+    bool is_spaceship = false;
+    string ordering;
   };
   struct SpecialAssign {
     Loc loc;

@@ -414,12 +414,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
     }
     if (members.size() >= 6 && !result->is_union &&
         (members[0].is("friend") || members[0].is("constexpr") ||
-         members[0].is("bool"))) {
+         members[0].is("bool") || members[0].is("auto") ||
+         members[0].is("std") || members[0].is("::"))) {
       auto end = std::ranges::find(members, ";", &Token::text);
       if (end != members.end()) {
+        size_t limit = size_t(end - members.begin());
         size_t s = 0;
         bool is_friend = false, saw_constexpr = false, dup_spec = false;
-        while (s < size_t(end - members.begin()) &&
+        while (s < limit &&
                (members[s].is("friend") || members[s].is("constexpr"))) {
           bool &flag = members[s].is("friend") ? is_friend : saw_constexpr;
           if (flag) {
@@ -429,20 +431,47 @@ DependentClass::parse(Context &ctx, const Template &def) {
           flag = true;
           ++s;
         }
-        bool looks_eq = s + 3 < size_t(end - members.begin()) &&
-                        members[s].is("bool") &&
-                        members[s + 1].is("operator") &&
-                        members[s + 2].is("==") && members[s + 3].is("(");
+        bool is_spaceship = false;
+        string ordering;
+        size_t op_open = 0;
+        bool looks_eq = false;
+        if (s + 3 < limit && members[s].is("bool") &&
+            members[s + 1].is("operator") && members[s + 2].is("==") &&
+            members[s + 3].is("(")) {
+          looks_eq = true;
+          op_open = s + 3;
+        } else if (s + 3 < limit && members[s].is("auto") &&
+                   members[s + 1].is("operator") && members[s + 2].is("<=>") &&
+                   members[s + 3].is("(")) {
+          looks_eq = true;
+          is_spaceship = true;
+          op_open = s + 3;
+        } else {
+          size_t r = s;
+          if (r < limit && members[r].is("::"))
+            ++r;
+          if (r + 5 < limit && members[r].is("std") &&
+              members[r + 1].is("::") &&
+              (members[r + 2].is("strong_ordering") ||
+               members[r + 2].is("weak_ordering") ||
+               members[r + 2].is("partial_ordering")) &&
+              members[r + 3].is("operator") && members[r + 4].is("<=>") &&
+              members[r + 5].is("(")) {
+            looks_eq = true;
+            is_spaceship = true;
+            ordering = members[r + 2].text;
+            op_open = r + 5;
+          }
+        }
         if (looks_eq) {
           if (dup_spec)
             return {};
           const auto &cname = body[1].text;
-          size_t p = s + 4;
+          size_t p = op_open + 1;
           size_t close = p;
-          while (close < size_t(end - members.begin()) &&
-                 !members[close].is(")"))
+          while (close < limit && !members[close].is(")"))
             ++close;
-          if (close >= size_t(end - members.begin()))
+          if (close >= limit)
             return {};
           auto parse_eq_param = [&](std::span<const Token> pt,
                                     bool &by_val) -> bool {
@@ -477,7 +506,6 @@ DependentClass::parse(Context &ctx, const Template &def) {
             by_value = bv1;
           }
           size_t tail = close + 1;
-          size_t limit = size_t(end - members.begin());
           if (!is_friend) {
             if (tail >= limit || !members[tail].is("const"))
               return {};
@@ -492,7 +520,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
               !members[tail + 1].is("default"))
             return {};
           result->defaulted_eqs.push_back({members[0].loc, current_access,
-                                           is_friend, by_value, is_noexcept});
+                                           is_friend, by_value, is_noexcept,
+                                           is_spaceship, std::move(ordering)});
           members = members.subspan(limit + 1);
           continue;
         }
@@ -1540,7 +1569,19 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   for (auto &eq : pattern.defaulted_eqs) {
     Function f;
     f.loc = eq.loc;
-    f.result = ty[K::Bool];
+    if (eq.is_spaceship) {
+      if (eq.ordering.empty()) {
+        f.result = ty[K::Auto];
+      } else {
+        auto it = ctx.names.find("std::" + eq.ordering);
+        if (it == ctx.names.end())
+          diagnostic(eq.loc, "defaulted three-way comparison needs <compare>",
+                     "E.compare.header");
+        f.result = it->second;
+      }
+    } else {
+      f.result = ty[K::Bool];
+    }
     f.constant = true;
     f.defaulted = true;
     f.inline_decl = true;
@@ -1548,9 +1589,10 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.defined = true;
     f.no_throw = eq.is_noexcept;
     f.explicit_noexcept = eq.is_noexcept;
+    string opname = eq.is_spaceship ? "operator<=>" : "operator==";
     if (!eq.is_friend) {
       f.owner = &record;
-      f.name = record.name + "::operator==";
+      f.name = record.name + "::" + opname;
       f.access = eq.access;
       f.declared_at = ++record.declaration_count;
       f.is_const = true;
@@ -1560,7 +1602,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       f.self = ctx.variable("this", ty.ptr(ty.qualify(record.type, true)),
                             eq.loc, Storage::Parameter);
     } else {
-      f.name = (def.scope.empty() ? "" : def.scope + "::") + "operator==";
+      f.name = (def.scope.empty() ? "" : def.scope + "::") + opname;
       Ty param_ty =
           eq.by_value ? record.type : ty.ref(ty.qualify(record.type, true));
       f.params.push_back(
