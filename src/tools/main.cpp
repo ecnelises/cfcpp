@@ -10,7 +10,11 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
-#ifdef __APPLE__
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
 
@@ -52,7 +56,14 @@ string usage() {
 } // namespace
 Result<void> Options::parse(int argc, char **argv) {
   vector<string> requested, resolutions;
-  tool = fs::path(argv[0]).filename();
+  tool = fs::path(argv[0]).filename().string();
+#ifdef _WIN32
+  for (char &c : tool)
+    if (c >= 'A' && c <= 'Z')
+      c += 'a' - 'A';
+  if (tool.ends_with(".exe"))
+    tool.resize(tool.size() - 4);
+#endif
   string_view first = argc >= 2 ? argv[1] : "";
   if (tool == "cfcpp" && (first == "--request" || first == "--replay")) {
     if (argc > 3)
@@ -350,7 +361,13 @@ Result<void> Options::parse(int argc, char **argv) {
   if (resources.empty()) {
     std::error_code ec;
     fs::path exe;
-#ifdef __APPLE__
+#ifdef _WIN32
+    vector<wchar_t> buffer(32768);
+    auto length =
+        GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
+    if (length && length < buffer.size())
+      exe = buffer.data();
+#elif defined(__APPLE__)
     uint32_t size = 0;
     _NSGetExecutablePath(nullptr, &size);
     vector<char> buffer(size);
@@ -501,6 +518,12 @@ Result<int> run(const Options &opt) {
 }
 } // namespace cf
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  // Object files, embedded resources and VM input pass through these streams.
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+  _setmode(_fileno(stderr), _O_BINARY);
+#endif
   cf::DiskProject project;
   cf::Options opt(project);
   auto diagnose = [&](const cf::Error &e) {

@@ -11,7 +11,7 @@ set(_default_modules OFF)
 if(CMAKE_GENERATOR MATCHES "Ninja" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
   set(_default_modules ON)
 endif()
-option(CFCPP_BUILD_MODULES "Build C++23 named module wrappers (requires Ninja and Clang/GCC with scan-deps)" ${_default_modules})
+option(CFCPP_BUILD_MODULES "Build C++23 named module wrappers (requires module dependency scanning)" ${_default_modules})
 
 find_package(Threads REQUIRED)
 find_package(Python3 3.11 COMPONENTS Interpreter)
@@ -47,7 +47,21 @@ file(GLOB CFCPP_ENGINE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/engine
 file(GLOB CFCPP_BACKEND_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/backend/*.cpp")
 file(GLOB CFCPP_TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/tools/*.cpp")
 
-set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+if(MSVC)
+  set(CFCPP_WARNINGS /W3 /utf-8 /bigobj /permissive- /Zc:preprocessor /Zc:__cplusplus)
+  set(CFCPP_ROUNDING /fp:strict)
+  set(CFCPP_REVISION_OPTION "/FI${CFCPP_REVISION_HEADER}")
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+  # The recursive parser and VM need more than the default 1 MiB reserve.
+  add_link_options(/STACK:33554432)
+  # Retain the selected toolchain even outside a Developer Command Prompt.
+  set_source_files_properties(src/tools/link.cpp PROPERTIES
+    COMPILE_DEFINITIONS "CFCPP_WINDOWS_LINKER=\"${CMAKE_LINKER}\"")
+else()
+  set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+  set(CFCPP_ROUNDING -frounding-math)
+  set(CFCPP_REVISION_OPTION "-include;${CFCPP_REVISION_HEADER}")
+endif()
 
 function(cfcpp_layer target)
   set_target_properties(${target} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
@@ -61,7 +75,7 @@ cfcpp_layer(cfcpp_base)
 add_library(cfcpp_ir OBJECT ${CFCPP_IR_SOURCES})
 cfcpp_layer(cfcpp_ir)
 set_source_files_properties("${CMAKE_SOURCE_DIR}/src/ir/eval.cpp"
-  PROPERTIES COMPILE_OPTIONS "-frounding-math"
+  PROPERTIES COMPILE_OPTIONS "${CFCPP_ROUNDING}"
 )
 
 add_library(cfcpp_front OBJECT ${CFCPP_FRONT_SOURCES})
@@ -70,7 +84,7 @@ cfcpp_layer(cfcpp_front)
 add_library(cfcpp_engine OBJECT ${CFCPP_ENGINE_SOURCES})
 cfcpp_layer(cfcpp_engine)
 set_source_files_properties("${CMAKE_SOURCE_DIR}/src/engine/protocol.cpp"
-  PROPERTIES COMPILE_OPTIONS "-include;${CFCPP_REVISION_HEADER}"
+  PROPERTIES COMPILE_OPTIONS "${CFCPP_REVISION_OPTION}"
 )
 
 add_library(cfcpp_core STATIC
@@ -97,18 +111,40 @@ set_target_properties(cfcpp PROPERTIES
 )
 target_compile_options(cfcpp PRIVATE ${CFCPP_WARNINGS})
 target_link_libraries(cfcpp PRIVATE cfcpp_backend cfcpp_core)
+if(WIN32)
+  target_link_libraries(cfcpp PRIVATE bcrypt)
+  if(MSVC)
+    target_sources(cfcpp PRIVATE src/tools/cfcpp.manifest)
+  endif()
+endif()
 
 set(CFCPP_TOOL_SYMLINKS cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check)
 foreach(_tool ${CFCPP_TOOL_SYMLINKS})
-  add_custom_command(TARGET cfcpp POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E create_symlink cfcpp "$<TARGET_FILE_DIR:cfcpp>/${_tool}"
-  )
+  if(WIN32)
+    add_custom_command(TARGET cfcpp POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:cfcpp>" "$<TARGET_FILE_DIR:cfcpp>/${_tool}.exe"
+      VERBATIM
+    )
+  else()
+    add_custom_command(TARGET cfcpp POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E create_symlink cfcpp "$<TARGET_FILE_DIR:cfcpp>/${_tool}"
+    )
+  endif()
 endforeach()
-add_custom_command(TARGET cfcpp POST_BUILD
-  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/scripts/sysroot.py" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-sysroot"
-  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/scripts/verify.py" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-verify"
-  COMMAND chmod 755 "$<TARGET_FILE_DIR:cfcpp>/cfcpp-sysroot" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-verify"
-)
+foreach(_script sysroot verify)
+  set_property(TARGET cfcpp APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/scripts/${_script}.py")
+  if(WIN32)
+    add_custom_command(TARGET cfcpp POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/scripts/${_script}.py" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-${_script}.py"
+      VERBATIM
+    )
+  else()
+    add_custom_command(TARGET cfcpp POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_SOURCE_DIR}/scripts/${_script}.py" "$<TARGET_FILE_DIR:cfcpp>/cfcpp-${_script}"
+      COMMAND chmod 755 "$<TARGET_FILE_DIR:cfcpp>/cfcpp-${_script}"
+    )
+  endif()
+endforeach()
 
 add_executable(embedding tests/embedding.cpp)
 set_target_properties(embedding PROPERTIES CXX_SCAN_FOR_MODULES OFF)
@@ -186,6 +222,9 @@ if(CFCPP_BUILD_MODULES)
   )
   target_compile_options(cfcpp_tools_modules PRIVATE ${CFCPP_WARNINGS})
   target_link_libraries(cfcpp_tools_modules PUBLIC cfcpp_backend_modules)
+  if(WIN32)
+    target_link_libraries(cfcpp_tools_modules PRIVATE bcrypt)
+  endif()
 
   add_library(cfcpp_backend_modules STATIC)
   target_sources(cfcpp_backend_modules
@@ -273,6 +312,19 @@ if(CFCPP_BUILD_MODULES)
   add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
+  if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_test(
+      NAME windows
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/windows.py"
+        --bin "$<TARGET_FILE_DIR:cfcpp>"
+    )
+  endif()
+  add_test(
+    NAME providers
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/providers.py"
+      --bin "$<TARGET_FILE_DIR:cfcpp>" --consumer "$<TARGET_FILE:providers>"
+      --wire "$<TARGET_FILE:wire>"
+  )
   add_test(
     NAME protocol
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/protocol.py"
@@ -289,4 +341,5 @@ if(Python3_Interpreter_FOUND)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/run.py"
       "$<TARGET_FILE_DIR:cfcpp>" Incremental
   )
+  set_tests_properties(providers protocol modules incremental PROPERTIES ENVIRONMENT "PYTHONUTF8=1")
 endif()

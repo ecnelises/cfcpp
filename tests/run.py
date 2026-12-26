@@ -18,12 +18,23 @@ if TOOL_TIMEOUT <= 0:
     raise ValueError("CFCPP_TEST_TIMEOUT must be a positive number of seconds")
 
 
+def command(name):
+    path = BIN / ("cfcpp" + ("-" + name if name else ""))
+    if os.name == "nt" and name in ("sysroot", "verify"):
+        return [sys.executable, str(path) + ".py"]
+    return [str(path)]
+
+
 def tool(name, *args, input=None, ok=True, cwd=None):
-    cmd = [str(BIN / ("cfcpp" + ("-" + name if name else ""))), *map(str, args)]
-    p = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=TOOL_TIMEOUT, cwd=cwd)
+    cmd = [*command(name), *map(str, args)]
+    # Preserve line endings, embedded NULs and exact JSON Lines size limits.
+    data = input.encode() if input is not None else None
+    p = subprocess.run(cmd, input=data, capture_output=True, timeout=TOOL_TIMEOUT, cwd=cwd)
     if p.returncode != (0 if ok else 1):
-        raise AssertionError(f"{cmd} returned {p.returncode}\n{p.stdout[:1000]}\n{p.stderr[:2000]}")
-    return p.stdout if ok else p.stderr
+        stdout = p.stdout[-2000:].decode(errors="replace")
+        stderr = p.stderr[:2000].decode(errors="replace")
+        raise AssertionError(f"{cmd} returned {p.returncode}\n{stdout}\n{stderr}")
+    return (p.stdout if ok else p.stderr).decode()
 
 
 class Driver(unittest.TestCase):
@@ -203,7 +214,7 @@ class IR(unittest.TestCase):
                     (data, ("--against", root / "absent.cfir"), "absent.cfir"),
                     (tool("fe", "--target=vm", source), (), "native CFIR"),
                     ("{}", (), "cfcpp-opt")):
-                proc = subprocess.run([BIN / "cfcpp-verify", "-", *options, *flags],
+                proc = subprocess.run([*command("verify"), "-", *options, *flags],
                                       input=payload, capture_output=True, text=True, timeout=TOOL_TIMEOUT)
                 self.assertEqual(proc.returncode, 2)
                 report = json.loads(proc.stdout)

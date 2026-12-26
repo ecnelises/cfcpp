@@ -18,7 +18,7 @@ def host_target(tool):
 
 def linker_for(target, host):
     if target == host:
-        return "ld"
+        return "link.exe" if target.endswith("windows") else "ld"
     if target.endswith("linux"):
         return "ld.lld"
     return "lld-link" if target.endswith("windows") else "ld64.lld"
@@ -197,7 +197,8 @@ extern "C" int worker() { return ++status.counter; }
                         for module in [exercise(), json.loads(loop.read_text())]:
                             module["target"] = name
                             text = json.dumps(module)
-                            expected = json.loads(tool("vm", input=text))["result"] & 255
+                            mask = 0xffffffff if name.endswith("windows") else 255
+                            expected = json.loads(tool("vm", input=text))["result"] & mask
                             for opt in ["-O0", "-O2"]:
                                 exe = Path(tmp) / "out"
                                 tool("codegen", "--link", "-ffreestanding", opt, "-o", exe, input=text)

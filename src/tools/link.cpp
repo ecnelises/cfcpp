@@ -8,10 +8,23 @@
 #include <cstdlib>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <random>
+#else
 #include <unistd.h>
+#endif
 
 namespace cf {
 namespace {
+string windows_linker() {
+#ifdef CFCPP_WINDOWS_LINKER
+  std::error_code ec;
+  if (fs::is_regular_file(CFCPP_WINDOWS_LINKER, ec))
+    return CFCPP_WINDOWS_LINKER;
+#endif
+  return Target::host().os == Target::Windows ? "link.exe" : "lld-link";
+}
+
 struct Temporary {
   fs::path path;
   Temporary() = default;
@@ -23,11 +36,25 @@ struct Temporary {
     const auto root = fs::temp_directory_path(ec);
     if (ec)
       return failure("cannot locate temporary directory: " + ec.message());
+#ifdef _WIN32
+    std::random_device random;
+    for (int i = 0; i < 32; ++i) {
+      auto candidate = root / ("cfcpp-" + to_string(random()));
+      if (fs::create_directory(candidate, ec)) {
+        path = std::move(candidate);
+        return {};
+      }
+      if (ec && ec != std::errc::file_exists)
+        return failure("cannot create temporary directory: " + ec.message());
+    }
+    return failure("cannot create temporary directory");
+#else
     auto pattern = (root / "cfcpp-XXXXXX").string();
     if (!mkdtemp(pattern.data()))
       return failure("cannot create temporary directory");
     path = pattern;
     return {};
+#endif
   }
   ~Temporary() {
     std::error_code ec;
@@ -70,6 +97,7 @@ string ucrt_entry(Target t, bool arguments) {
 // Keep SDK discovery on the linker side. The frontend searches cfcpp's
 // own target headers unless the caller explicitly selects a sysroot.
 fs::path macos_sdk() {
+#ifdef __APPLE__
   if (auto root = std::getenv("SDKROOT")) {
     std::error_code ec;
     fs::path path = root;
@@ -89,6 +117,9 @@ fs::path macos_sdk() {
   if (path.back() == '\n')
     path.pop_back();
   return path;
+#else
+  return {};
+#endif
 }
 // Mach-O's __mod_term_func is ignored by modern dyld. Register the
 // translation unit's cleanup with libSystem before running initializers.
@@ -159,7 +190,8 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   bool hosted = !opt.freestanding && !opt.nostdlib;
   for (auto &module : modules) {
     // Cross-target emulation enters main directly, bypassing dyld.
-    bool wrap = !hosted || (opt.sysroot.empty() && t != Target::host());
+    bool wrap = !hosted || (opt.sysroot.empty() &&
+                            (t.os == Target::Windows || t != Target::host()));
     if (opt.action == Action::Link && opt.entry.empty() && wrap &&
         (t.os == Target::Darwin || t.os == Target::Windows))
       ir::wrap_main(module);
@@ -315,11 +347,13 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   } else {
     // Folding byte-identical COMDATs also merges the observable addresses
     // of distinct template specializations. Keep their C++ identities.
-    args = {linker("lld-link"),
+    auto pe_linker = linker(windows_linker());
+    args = {pe_linker,
+            "/nologo",
             "/opt:noicf",
             "/nodefaultlib",
             "/subsystem:console",
-            "/timestamp:0",
+            fs::path(pe_linker).stem() == "link" ? "/Brepro" : "/timestamp:0",
             t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
             "/out:" + path};
     if (hosted && !opt.sysroot.empty()) {
@@ -350,7 +384,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
         auto def = opt.resources / "runtime/windows" / (library + ".def");
         string archive = (tmp.path / (library + ".lib")).string();
         auto rc =
-            spawn({linker("lld-link"), "/lib", "/def:" + def.string(),
+            spawn({pe_linker, "/lib", "/nologo", "/def:" + def.string(),
                    t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
                    "/out:" + archive},
                   opt.verbose);

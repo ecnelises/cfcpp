@@ -740,7 +740,7 @@ export template<int N> using Batch = Buffer<char, N>;"""
             self.assertEqual(source.read_text(), "int main(){return 42;}\n")
             self.assertFalse(self.compiled(self.build("main.cpp", result=42)))
 
-        @unittest.skipUnless(os.name == "posix", "requires advisory file locking")
+        @unittest.skipUnless(os.name in ("posix", "nt"), "requires file locking")
         def test_concurrent_publishers(self):
             self.write("m.cppm", "export module m;\nexport int answer(){return 42;}")
             self.write("main.cpp", "import m;\nint main(){return answer();}")

@@ -63,8 +63,16 @@ def check_packer(work):
     files = {item["path"]: item for item in job["project"]["files"]}
     assert set(files) == {"data", "unicode.cpp"} and files["data"]["hex"] == "2a00ff"
     assert files["unicode.cpp"]["utf8"].encode() == (work / "unicode.cpp").read_bytes()
-    (work / "outside.cpp").symlink_to(ROOT / "examples/sum.cpp")
-    for bad in (["../escape"], ["outside.cpp"], ["missing.cpp", "--file", "./missing.cpp"]):
+    invalid = [["../escape"], ["missing.cpp", "--file", "./missing.cpp"]]
+    try:
+        (work / "outside.cpp").symlink_to(ROOT / "examples/sum.cpp")
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:  # ERROR_PRIVILEGE_NOT_HELD
+            raise
+        print("Skipping symbolic link check: no Windows symlink privilege")
+    else:
+        invalid.append(["outside.cpp"])
+    for bad in invalid:
         result = subprocess.run(command + bad, cwd=work, capture_output=True)
         assert result.returncode == 2 and not result.stdout and b"error:" in result.stderr
 

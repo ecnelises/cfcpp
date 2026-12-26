@@ -630,7 +630,8 @@ def verify(options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="CFIR path, or - for standard input")
-    parser.add_argument("--opt", type=Path, default=Path(__file__).resolve().with_name("cfcpp-opt"),
+    optimizer = "cfcpp-opt.exe" if sys.platform == "win32" else "cfcpp-opt"
+    parser.add_argument("--opt", type=Path, default=Path(__file__).resolve().with_name(optimizer),
                         help="path to cfcpp-opt")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--against", type=Path, help="compare with another CFIR file")

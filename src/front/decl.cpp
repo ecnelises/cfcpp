@@ -1853,9 +1853,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                                       : "new";
       auto fallback = [&](const Function &op) {
         return !ctx.opt.resources.empty() &&
-               op.loc.file == (ctx.opt.resources / "c++/include" / header)
-                                  .lexically_normal()
-                                  .string();
+               fs::path(op.loc.file) ==
+                   (ctx.opt.resources / "c++/include" / header)
+                       .lexically_normal();
       };
       bool placement = current.params.size() == 2 &&
                        current.params.back()->type == ty.ptr(ty[K::Void]);

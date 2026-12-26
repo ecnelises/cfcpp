@@ -102,7 +102,8 @@ def editions(data):
 
 def parse_case(path, root, lookup):
     raw = path.read_bytes()
-    text = raw.decode("utf-8")
+    # Parse metadata in text mode while retaining exact snapshot bytes.
+    text = raw.decode("utf-8").replace("\r\n", "\n")
     match = TAG.match(text)
     require(match is not None, "missing cf-test TOML header")
     data = tomllib.loads(match.group(1))

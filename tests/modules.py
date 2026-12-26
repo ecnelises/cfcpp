@@ -1,6 +1,7 @@
 """Check module artifacts and the driver protocol separately from [module] cases."""
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -92,10 +93,16 @@ def module_suite(tool):
             self.assertEqual(target.read_text(), "preserve\n")
             try:
                 (self.path / "alias.o").hardlink_to(target)
-                (self.path / "a.o").symlink_to(target)
             except OSError:
                 self.skipTest("file links unavailable")
             self.diagnostic("E.driver", *options, "-o", "alias.o")
+            default = self.path / ("a.obj" if os.name == "nt" else "a.o")
+            try:
+                default.symlink_to(target)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 1314:
+                    raise
+                default.hardlink_to(target)
             self.diagnostic("E.driver", *options)
             self.assertEqual(target.read_text(), "preserve\n")
 

@@ -2,11 +2,16 @@
 from dataclasses import replace
 from pathlib import Path
 import hashlib
+import os
 import shutil
 
 from .plan import BASE, require
 
 TOOLS = ("cfcpp", "cfcpp-fe", "cfcpp-opt", "cfcpp-codegen", "cfcpp-vm", "cfcpp-check")
+
+
+def tool_name(name):
+    return name + ".exe" if os.name == "nt" else name
 
 
 def digest(path):
@@ -33,7 +38,7 @@ def copy_inputs(source, destination):
 def verify_snapshot(root, artifacts):
     """Reject results if the private copy changed after the jobs started."""
     for name, expected in artifacts["tools"].items():
-        require(digest(root / "bin" / name) == expected, f"snapshot tool changed: {name}")
+        require(digest(root / "bin" / tool_name(name)) == expected, f"snapshot tool changed: {name}")
     for key, directory in (("library", "lib/cfcpp"), ("cases", "cases"),
                            ("emulator_models", "models")):
         if key in artifacts:
@@ -45,7 +50,7 @@ def snapshot_tools(source, destination, base=BASE, driver=None):
     """Make every invocation in a batch use the same compiler and target library."""
     binary = destination / "bin"
     binary.mkdir()
-    original = (driver or source / "cfcpp").resolve(strict=True)
+    original = (driver or source / tool_name("cfcpp")).resolve(strict=True)
     prefix = original.parent.parent
     resources = next((path for path in (prefix / "lib/cfcpp", prefix.parent / "lib",
                                         base.parents[1] / "lib")
@@ -54,12 +59,12 @@ def snapshot_tools(source, destination, base=BASE, driver=None):
     library = destination / "lib/cfcpp"
     copy_inputs(resources, library)
     for name in TOOLS:
-        path = original if name == "cfcpp" else source / name
+        path = original if name == "cfcpp" else source / tool_name(name)
         if name != "cfcpp" and path.resolve(strict=True) == original:
-            (binary / name).symlink_to("cfcpp")
+            (binary / tool_name(name)).symlink_to(tool_name("cfcpp"))
         else:
-            shutil.copy(path, binary / name)
-    artifacts = {"tools": {name: digest(binary / name) for name in TOOLS},
+            shutil.copy(path, binary / tool_name(name))
+    artifacts = {"tools": {name: digest(binary / tool_name(name)) for name in TOOLS},
                  "library": tree_digest(library)}
     return binary, artifacts
 

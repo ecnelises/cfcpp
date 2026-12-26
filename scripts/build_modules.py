@@ -92,9 +92,9 @@ def changed(previous, inputs, artifacts):
 class Build:
     def __init__(self, options):
         self.options = options
-        self.compiler = (options.bin / "cfcpp").resolve(strict=True)
+        self.compiler = (options.bin / ("cfcpp.exe" if os.name == "nt" else "cfcpp")).resolve(strict=True)
         self.directory = options.build_dir.resolve()
-        self.sources = [str(p) for p in options.sources]
+        self.sources = [p.as_posix() for p in options.sources]
         if len({p.resolve() for p in options.sources}) != len(self.sources):
             raise BuildError("a source file was given more than once")
         self.flags = ["-std=" + options.std, "-O" + options.O, *options.cppflags]
@@ -227,7 +227,8 @@ class Build:
 
     def execute(self):
         self.directory.mkdir(exist_ok=True, parents=True)
-        # Serialize publishers that share this directory on POSIX hosts.
+        # Serialize publishers that share this directory. Both locks are
+        # released on close, including when a compiler command fails.
         lockfile = self.directory / ".lock"
         output = self.options.output
         if output is not None:
@@ -239,6 +240,10 @@ class Build:
             if os.name == "posix":
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX)
+            elif os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
             if output is None:
                 return self.build(Path(tmp))
             output.parent.mkdir(exist_ok=True, parents=True)

@@ -1,7 +1,15 @@
 #include "engine/cfcpp.h"
+#undef NDEBUG
 #include <assert.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <windows.h>
+#else
 #include <pthread.h>
 #include <sched.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,13 +26,37 @@ static void *submit_loop(void *engine) {
   return result;
 }
 
+#ifdef _WIN32
+struct submission {
+  cf_engine *engine;
+  cf_result *owned;
+};
+
+static unsigned __stdcall submit_thread(void *arg) {
+  struct submission *job = arg;
+  job->owned = submit_loop(job->engine);
+  return 0;
+}
+#endif
+
 static void test_cancel(cf_engine *engine) {
+#ifdef _WIN32
+  struct submission job = {engine, NULL};
+  HANDLE worker = (HANDLE)_beginthreadex(NULL, 0, submit_thread, &job, 0, NULL);
+  assert(worker);
+  while (cf_cancel(engine) == CF_IDLE)
+    SwitchToThread();
+  assert(WaitForSingleObject(worker, INFINITE) == WAIT_OBJECT_0);
+  CloseHandle(worker);
+  cf_result *owned = job.owned;
+#else
   pthread_t worker;
   assert(pthread_create(&worker, NULL, submit_loop, engine) == 0);
   while (cf_cancel(engine) == CF_IDLE)
     sched_yield();
   void *owned;
   assert(pthread_join(worker, &owned) == 0);
+#endif
   size_t n;
   const uint8_t *bytes = cf_result_bytes(owned, &n);
   char *copy = malloc(n + 1);
@@ -37,6 +69,10 @@ static void test_cancel(cf_engine *engine) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+#endif
   cf_engine *engine = NULL;
   cf_result *result = NULL;
   size_t size = 1;

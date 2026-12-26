@@ -5,6 +5,7 @@
 #include "ir/byte_state.hpp"
 #include "ir/choices.hpp"
 #include "ir/ir.hpp"
+#include <compare>
 #include <deque>
 #include <functional>
 #include <map>
@@ -44,7 +45,7 @@ class VM {
     string_view type;
     int extent, index;
     bool subobject;
-    auto operator<=>(const MemberPath &) const = default;
+    std::strong_ordering operator<=>(const MemberPath &) const;
   };
   std::map<MemberPath, size_t> path_ids;
   vector<MemberPath> paths{MemberPath{}};

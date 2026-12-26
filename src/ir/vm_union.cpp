@@ -3,6 +3,9 @@
 #include <ranges>
 
 namespace cf::ir {
+std::strong_ordering
+VM::MemberPath::operator<=>(const MemberPath &) const = default;
+
 size_t VM::intern(MemberPath path) {
   auto [it, fresh] = path_ids.try_emplace(path, paths.size());
   if (fresh) {

@@ -3,7 +3,7 @@
 #include "front/predefined.hpp"
 #include <algorithm>
 #include <charconv>
-#include <ctime>
+#include <cstdio>
 
 namespace cf::front {
 namespace {
@@ -105,9 +105,11 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   char buf[64];
   constexpr string_view months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  std::strftime(buf, sizeof(buf), " %e %Y", &tm);
+  std::snprintf(buf, sizeof(buf), " %2d %04lld", tm.tm_mday,
+                1900LL + tm.tm_year);
   date = string(months[tm.tm_mon]) + buf;
-  std::strftime(buf, sizeof(buf), "%T", &tm);
+  std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min,
+                tm.tm_sec);
   time = buf;
   auto add = [&](string id, string value = "1") {
     macros[std::move(id)] = {false, false, {}, line_tokens(value, opt.dialect)};
@@ -241,12 +243,12 @@ fs::path Preprocessor::find(const Header &h) {
   if (!h.system && !files.empty()) {
     auto path = files.back().parent_path() / h.name;
     if (opt.project.contains(path))
-      return path.lexically_normal();
+      return path.lexically_normal().generic_string();
   }
   for (auto &dir : search) {
     auto path = dir / h.name;
     if (opt.project.contains(path))
-      return path.lexically_normal();
+      return path.lexically_normal().generic_string();
   }
   return {};
 }
@@ -278,8 +280,9 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   // containing a macro definition, controls deferred library parsing.
   bool library_body =
       files.size() > 1 && !opt.eager_library && !opt.resources.empty() &&
-      path.lexically_normal().string().starts_with(
-          (opt.resources / "c++/include").lexically_normal().string() + "/");
+      path.lexically_normal().generic_string().starts_with(
+          (opt.resources / "c++/include").lexically_normal().generic_string() +
+          "/");
   struct Group {
     bool parent, taken, active, otherwise;
     Loc loc;

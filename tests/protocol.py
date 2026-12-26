@@ -6,6 +6,7 @@ from itertools import permutations
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from object_sets import object_set_tests
@@ -484,7 +485,7 @@ int main() { return 40i8 + 2u8; }
 
 def resolution_tests():
     issue = "CWG3189-20260519"
-    data = subprocess.check_output(["python3", "scripts/request.py", "--std", "future",
+    data = subprocess.check_output([sys.executable, "scripts/request.py", "--std", "future",
                                     "--resolution", issue.lower(), "--resolution", issue,
                                     "examples/union-destructor.cpp"], cwd=ROOT)
     request = json.loads(data)
@@ -530,9 +531,9 @@ def validate_semantics(report):
 
 def semantic_tests():
     example = "examples/instantiations.cpp"
-    source = (ROOT / example).read_text()
     request = json.loads(subprocess.check_output(
-        ["python3", "scripts/request.py", "--trace-semantics", example], cwd=ROOT))
+        [sys.executable, "scripts/request.py", "--trace-semantics", example], cwd=ROOT))
+    source = request["project"]["files"][0]["utf8"]
     assert request["observe"] == ["semantics"]
     run = submit(request)
     replay(run)
@@ -949,7 +950,7 @@ def declarator_events():
 
 def layout_events():
     request = json.loads(subprocess.check_output(
-        ["python3", "scripts/request.py", "--trace-semantics", "examples/layout.cpp"], cwd=ROOT))
+        [sys.executable, "scripts/request.py", "--trace-semantics", "examples/layout.cpp"], cwd=ROOT))
     report = submit(request)
     events = validate_semantics(report)
     assert report["execution"] == submit(dict(request, observe=[]))["execution"]
@@ -1018,7 +1019,7 @@ struct Big { """ + "".join(f"int n{i};" for i in range(41)) + " };"
 def evaluation_events():
     example = "examples/evaluation.cpp"
     request = json.loads(subprocess.check_output(
-        ["python3", "scripts/request.py", "--trace-semantics", example], cwd=ROOT))
+        [sys.executable, "scripts/request.py", "--trace-semantics", example], cwd=ROOT))
     report = submit(request)
     assert not report["diagnostics"] and report["execution"]["return"]["decimal"] == "42"
     assert report["execution"] == submit(dict(request, observe=[]))["execution"]
@@ -1259,10 +1260,10 @@ static_assert(std::meta::can_substitute(^^Alias, ^^answer));
 
 
 def specialization_tests():
-    source = (ROOT / "examples/specializations.cpp").read_text()
-    packed = subprocess.check_output(["python3", "scripts/request.py", "--std", "future",
+    packed = subprocess.check_output([sys.executable, "scripts/request.py", "--std", "future",
                                       "--trace-specializations", "examples/specializations.cpp"], cwd=ROOT)
     request = json.loads(packed)
+    source = request["project"]["files"][0]["utf8"]
     assert request["observe"] == ["specializations"]
     run = submit(request)
     replay(run)

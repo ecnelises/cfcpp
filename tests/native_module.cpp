@@ -2,8 +2,12 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
-#include <unistd.h>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 import cfcpp.front;
 import cfcpp.ir;
 import cfcpp.backend;
@@ -22,8 +26,12 @@ int main() {
       {{"main.cpp",
         "template <int... Ns> constexpr int pick() { return Ns...[1]; }\n"
         "int main() { return pick<1, 42, 3>(); }\n"}});
-  auto exe_path = std::filesystem::temp_directory_path() /
-                  ("cfcpp-native-module-" + std::to_string(::getpid()));
+#ifdef _WIN32
+  auto name = "cfcpp-native-module-" + std::to_string(::_getpid()) + ".exe";
+#else
+  auto name = "cfcpp-native-module-" + std::to_string(::getpid());
+#endif
+  auto exe_path = std::filesystem::temp_directory_path() / name;
   struct Cleanup {
     std::filesystem::path path;
     ~Cleanup() {

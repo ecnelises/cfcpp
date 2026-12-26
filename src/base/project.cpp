@@ -21,7 +21,7 @@ MemoryProject::MemoryProject(Files sources) {
 }
 string MemoryProject::identity(const fs::path &path) const {
   auto name = path.lexically_normal();
-  if (name.is_absolute() || !name.has_filename() || name == "." ||
+  if (name.has_root_path() || !name.has_filename() || name == "." ||
       *name.begin() == ".." || name.string().contains('\0'))
     return {};
   return name.generic_string();

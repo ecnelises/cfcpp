@@ -8,7 +8,9 @@ The [C++ semantics roadmap](docs/ROADMAP.md) links the requirement inventory, fr
 
 ## Quick start
 
-The quick start runs on x86-64 Linux and Apple Silicon macOS. Building requires a host compiler and standard library with C++23 and `std::expected` support, GNU Make, and POSIX tools. Development uses GCC 14 or Apple Clang 21. Native linking on Linux requires GNU ld and the glibc development files. The test suite and sysroot tools require Python 3.11 or later. cfcpp translates target programs independently of GCC, Clang, and the LLVM frontend, optimizer, code generator, and assembler.
+Building requires a host compiler and standard library with C++23 and `std::expected` support. The test suite and sysroot tools require Python 3.11 or later. cfcpp translates target programs independently of GCC, Clang, and the LLVM frontend, optimizer, code generator, and assembler.
+
+On x86-64 Linux and Apple Silicon macOS, use GNU Make and POSIX tools. Development uses GCC 14 or Apple Clang 21. Native linking on Linux requires GNU ld and the glibc development files.
 
 ~~~sh
 make -j4
@@ -19,7 +21,22 @@ cfcpp -std=c++23 -O2 examples/records.cpp -o build/records
 cfcpp --run --json examples/records.cpp
 ~~~
 
-An optional [CMakeLists.txt](CMakeLists.txt) build using CMake 3.28+ and Ninja is also available. It splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with upstream Clang or GCC (providing P1689 dependency scanning), builds layered C++23 named module libraries (`cfcpp_base_modules`, `cfcpp_ir_modules`, `cfcpp_front_modules`, `cfcpp_backend_modules`, `cfcpp_engine_modules`, `cfcpp_tools_modules`, and the `cfcpp_modules` umbrella) exporting `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:pp`, `:ast`, `:reflection`, `:odr`, `:parser`, `:modules`, `:lower`), `cfcpp.backend` (`:object`, `:codegen`), `cfcpp` (`:engine`, `:protocol`), and `cfcpp.tools` (`:fs`, `:link`):
+On x64 Windows, open an x64 Developer PowerShell with MSVC, the Windows SDK, CMake 3.28+ and Ninja. The following builds the tools and named modules and runs the host tests.
+
+~~~powershell
+cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release
+cmake --build build-win --parallel 4
+ctest --test-dir build-win -j 2 --output-on-failure
+.\build-win\bin\cfcpp.exe -std=c++23 -O2 examples/records.cpp -o build-win/records.exe
+.\build-win\records.exe
+.\build-win\bin\cfcpp.exe --run --json examples/records.cpp
+~~~
+
+The Windows driver uses the configured MSVC linker by default. Use `--ld=path` to select another linker. Run the Python tools as `python build-win/bin/cfcpp-verify.py` and `python build-win/bin/cfcpp-sysroot.py`.
+
+The [CMake build](CMakeLists.txt) splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with MSVC, upstream Clang or GCC providing dependency scanning, builds layered C++23 named module libraries (`cfcpp_base_modules`, `cfcpp_ir_modules`, `cfcpp_front_modules`, `cfcpp_backend_modules`, `cfcpp_engine_modules`, `cfcpp_tools_modules`, and the `cfcpp_modules` umbrella) exporting `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:pp`, `:ast`, `:reflection`, `:odr`, `:parser`, `:modules`, `:lower`), `cfcpp.backend` (`:object`, `:codegen`), `cfcpp` (`:engine`, `:protocol`), and `cfcpp.tools` (`:fs`, `:link`).
+
+For example, with Clang and Ninja, use the following commands.
 
 ~~~sh
 cmake -S . -B build-cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++

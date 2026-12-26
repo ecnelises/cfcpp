@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,7 +45,7 @@ def unwind_tests(job, submit, replay):
         return report
 
     request = json.loads(subprocess.check_output(
-        ["python3", "scripts/request.py", "--trace-lifetime", "examples/unwind.cpp"], cwd=ROOT))
+        [sys.executable, "scripts/request.py", "--trace-lifetime", "examples/unwind.cpp"], cwd=ROOT))
     result = observed(request)
     events = check_events(result["lifetime"])
     assert actions(events) == ["throw", "unwind", "dispatch", "catch", "rethrow", "leave",

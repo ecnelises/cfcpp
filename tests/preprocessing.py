@@ -77,8 +77,8 @@ PLUS()
                 self.assertEqual(tool("", "-E", *args, cwd=d).splitlines(),
                                  ["0 , 255 , 41", "empty", "1 , 2"])
                 rule = json.loads(tool("scan-deps", "--format=full", *args, cwd=d))["rules"][0]
-                self.assertEqual(rule["files"], ["test.cpp", str(root / "DATA"),
-                                                 str(root / "other"), "sparse"])
+                self.assertEqual(list(map(Path, rule["files"])),
+                                 [Path("test.cpp"), root / "DATA", root / "other", Path("sparse")])
                 self.assertEqual([e["system"] for e in rule["includes"]], [True, True, False])
                 self.assertTrue(all(e["embedded"] for e in rule["includes"]))
 
@@ -95,7 +95,7 @@ PLUS()
                 self.assertEqual(output.strip(), "201706L")
                 # Logical locations must not give user macros the privileges
                 # of the target C implementation.
-                fake = f'#line 1 "{header}"\n#define {name} 0\n'
+                fake = f'#line 1 "{header.as_posix()}"\n#define {name} 0\n'
                 for program in (fake, "#define template(x) x\n"):
                     error = tool("", *opts, "--json", "-E", "-", input=program, ok=False)
                     self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
