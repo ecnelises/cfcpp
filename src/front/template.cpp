@@ -230,7 +230,42 @@ bool concept_parameter(const Template &def, const string &name) {
   auto p = std::ranges::find(def.params, name, &TemplateParam::name);
   return p != def.params.end() && p->template_kind == TemplateKind::Concept;
 }
+
+void check_parameters(const Template &def, std::span<const Token> list) {
+  for (auto decl : split_argument_views(list))
+    if (auto id = parameter_id(decl); id < decl.size())
+      check_template_binding(def, decl[id]);
+}
+
+// Look inside the predicate even if it has no dependent expression
+// representation. The leading 'requires' of a clause is not part of it.
+void check_requirements(const Template &def, std::span<const Token> predicate) {
+  for (size_t i = 0; i + 1 < predicate.size(); ++i) {
+    if (!predicate[i].is("requires") || !predicate[i + 1].is("("))
+      continue;
+    size_t rp = i + 2;
+    int level = 1;
+    for (; rp < predicate.size(); ++rp) {
+      if (predicate[rp].is("("))
+        ++level;
+      if (predicate[rp].is(")") && !--level)
+        break;
+    }
+    if (rp + 1 < predicate.size() && predicate[rp + 1].is("{"))
+      check_parameters(def, predicate.subspan(i + 2, rp - i - 2));
+  }
+}
 } // namespace
+
+// [temp.local] This check is on bindings, including those in nested
+// scopes. In particular a friend declaration need not bind its name.
+void check_template_binding(const Template &def, const Token &name) {
+  if (std::ranges::find(def.params, name.text, &TemplateParam::name) !=
+      def.params.end())
+    fail(name.loc,
+         "declaration of '" + name.text + "' hides a template parameter",
+         "E.template.shadow");
+}
 
 void Parser::template_parameters(Template &def) {
   auto loc = def.loc;
@@ -244,6 +279,7 @@ void Parser::template_parameters(Template &def) {
       nested.ns = ns;
       nested.owner = owner;
       nested.scopes = scopes;
+      nested.scopes.emplace_back().parameter_head = &def;
       nested.pop();
       Template signature;
       signature.loc = loc;
@@ -290,27 +326,18 @@ void Parser::template_parameters(Template &def) {
         param.template_params ||
         ((part[0].is("class") || part[0].is("typename")) && after_key == end);
     size_t name_index = end;
-    if (end > 1 && part[end - 1].id() && !keyword(part[end - 1].text) &&
-        !part[end - 2].is("::"))
-      name_index = end - 1;
-    if (!param.type) {
-      // The identifier in a pointer or reference to a function appears
-      // inside the parenthesized declarator, before its parameter list.
-      for (size_t i = 2; i + 1 < end; ++i) {
-        if (!part[i].id() || !part[i + 1].is(")"))
-          continue;
-        auto prev = i - 1;
-        if (part[prev].is("...") && prev)
-          --prev;
-        if (part[prev].is("*") || part[prev].is("&")) {
-          name_index = i;
-          break;
-        }
-      }
-    }
-    if (name_index != end)
+    if (param.type) {
+      if (end > 1 && part[end - 1].id() && !keyword(part[end - 1].text))
+        name_index = end - 1;
+    } else
+      name_index = parameter_id(std::span(part).first(end));
+    if (name_index != end) {
+      check_template_binding(def, part[name_index]);
+      for (const auto &scope : scopes)
+        if (scope.parameter_head)
+          check_template_binding(*scope.parameter_head, part[name_index]);
       param.name = part[name_index].text;
-    else
+    } else
       param.name = "__cf_unnamed_" + to_string(def.params.size());
     param.pack = name_index && part[name_index - 1].is("...");
     if (!param.type && (name_index == end || name_index == end - 1)) {
@@ -586,10 +613,14 @@ void Parser::template_parameters(Template &def) {
 // bodies, simple local declarations, qualified namespace names (no ADL), and
 // calls whose arguments are strictly non-dependent.
 void Parser::check_definition_names(const Template &def,
-                                    const vector<Tokens> &forms,
-                                    size_t body) const {
-  if (def.owner || def.friend_class || fn || owner || def.guide ||
-      body >= def.body.size() || !def.body[body].is("{"))
+                                    const vector<Tokens> &forms, size_t body,
+                                    bool bindings_only) const {
+  if (def.guide || body >= def.body.size() || !def.body[body].is("{"))
+    return;
+  // A class body may depend on inherited members, and a member function
+  // can refer to later declarations. Check bindings without doing lookup.
+  bindings_only |= def.record || def.owner || def.friend_class || fn || owner;
+  if (bindings_only && def.params.empty())
     return;
   size_t close = body + 1;
   for (int depth = 1; close < def.body.size() && depth; ++close) {
@@ -617,7 +648,7 @@ void Parser::check_definition_names(const Template &def,
     return word == "const" || word == "volatile" || word == "constexpr" ||
            word == "consteval" || word == "constinit" || word == "static" ||
            word == "inline" || word == "mutable" || word == "register" ||
-           word == "extern" || word == "thread_local";
+           word == "extern" || word == "thread_local" || word == "virtual";
   };
 
   FileSet all_params, nondep_params;
@@ -836,18 +867,37 @@ void Parser::check_definition_names(const Template &def,
     return j;
   };
 
-  vector<FileSet> local_scopes(1);
-  vector<bool> opaque_scopes(1, false);
-  auto is_local = [&](string_view name) {
-    if (all_params.contains(string(name)))
+  struct LocalScope {
+    FileSet names, types;
+    bool opaque = false, lambda = false;
+  };
+  vector<LocalScope> local_scopes(1);
+  auto bind_local = [&](const Token &name, bool type = false) {
+    check_template_binding(def, name);
+    local_scopes.back().names.insert(name.text);
+    if (type)
+      local_scopes.back().types.insert(name.text);
+  };
+  auto is_local = [&](const string &name) {
+    if (all_params.contains(name))
       return true;
     for (auto &scope : local_scopes)
-      if (scope.contains(string(name)))
+      if (scope.names.contains(name))
         return true;
     return false;
   };
-  auto is_opaque = [&]() {
-    return std::ranges::any_of(opaque_scopes, [](bool b) { return b; });
+  auto known_type = [&](const string &name) {
+    for (auto it = local_scopes.rbegin(); it != local_scopes.rend(); ++it)
+      if (it->names.contains(name))
+        return it->types.contains(name);
+    auto p = std::ranges::find(def.params, name, &TemplateParam::name);
+    if (p != def.params.end())
+      return p->type;
+    return lookup_type(name, false) || is_type_template(name);
+  };
+  auto defer_lookup = [&]() {
+    return bindings_only ||
+           std::ranges::any_of(local_scopes, &LocalScope::lambda);
   };
   auto skip_member_prev = [&](size_t i) {
     if (i <= body)
@@ -859,11 +909,16 @@ void Parser::check_definition_names(const Template &def,
            prev.is("class") || prev.is("union") || prev.is("enum") ||
            prev.is("typename") || prev.is("namespace");
   };
+  auto class_name = def.record ? unqualified(def.name) : string{};
+  size_t after_head = 0;
   auto is_stmt_boundary = [&](size_t i) {
-    if (i <= body + 1)
+    if (i <= body + 1 || i == after_head)
       return true;
     auto &prev = def.body[i - 1];
     return prev.is("{") || prev.is("}") || prev.is(";") ||
+           (prev.is(":") &&
+            (def.body[i - 2].is("public") || def.body[i - 2].is("private") ||
+             def.body[i - 2].is("protected"))) ||
            (prev.is("(") && i >= body + 2 &&
             (def.body[i - 2].is("for") || def.body[i - 2].is("if") ||
              def.body[i - 2].is("while") || def.body[i - 2].is("switch")));
@@ -902,14 +957,11 @@ void Parser::check_definition_names(const Template &def,
     }
     if (tok.is("{")) {
       local_scopes.emplace_back();
-      opaque_scopes.push_back(false);
       continue;
     }
     if (tok.is("}")) {
-      if (local_scopes.size() > 1) {
+      if (local_scopes.size() > 1)
         local_scopes.pop_back();
-        opaque_scopes.pop_back();
-      }
       continue;
     }
     if (tok.is("[") && i + 1 < body_end && def.body[i + 1].is("[")) {
@@ -918,24 +970,66 @@ void Parser::check_definition_names(const Template &def,
         i = end - 1;
       continue;
     }
+    if (def.record && is_stmt_boundary(i) && tok.is("template") &&
+        i + 1 < body_end && def.body[i + 1].is("<")) {
+      auto end = skip_angles(i + 1);
+      if (end != i + 1) {
+        Template head;
+        size_t used = 0;
+        parse_template_head(ctx, def, std::span(def.body).subspan(i, end - i),
+                            head, used);
+        after_head = end;
+        i = end - 1;
+        continue;
+      }
+    }
+    if (def.record && local_scopes.size() == 1 && is_stmt_boundary(i) &&
+        tok.is(class_name) && i + 1 < body_end && def.body[i + 1].is("(")) {
+      auto rp = match_delim(i + 1, "(", ")");
+      if (rp < body_end)
+        check_parameters(def, std::span(def.body).subspan(i + 2, rp - i - 2));
+    }
     if (tok.is("requires")) {
+      // A trailing requires-clause may also end in (...) followed by
+      // a function body. Its constraint is not a parameter list.
+      auto &prev = def.body[i - 1];
+      if (prev.is(")") || prev.is("const") || prev.is("noexcept") ||
+          prev.is("&") || prev.is("&&") || prev.is("volatile") ||
+          prev.is(">") || prev.is(">>") || (prev.id() && !keyword(prev.text)))
+        continue;
       size_t k = i + 1;
-      if (k < body_end && def.body[k].is("("))
-        k = match_delim(k, "(", ")") + 1;
+      if (k < body_end && def.body[k].is("(")) {
+        auto rp = match_delim(k, "(", ")");
+        if (rp + 1 < body_end && def.body[rp + 1].is("{"))
+          check_parameters(def, std::span(def.body).subspan(k + 1, rp - k - 1));
+        k = rp + 1;
+      }
       if (k < body_end && def.body[k].is("{"))
         i = match_delim(k, "{", "}");
       continue;
     }
     if (tok.is("using") || tok.is("typedef")) {
-      opaque_scopes.back() = true;
+      local_scopes.back().opaque = true;
+      auto first = i + 1;
       while (i < body_end && !def.body[i].is(";"))
         ++i;
+      if (tok.is("using") && first + 1 < i && def.body[first + 1].is("="))
+        bind_local(def.body[first], true);
+      if (tok.is("typedef") && first < i) {
+        auto decl = std::span(def.body).subspan(first, i - first);
+        if (auto id = parameter_id(decl); id < decl.size())
+          bind_local(decl[id], true);
+      }
       continue;
     }
     if (tok.is("struct") || tok.is("class") || tok.is("union") ||
         tok.is("enum")) {
-      if (is_stmt_boundary(i))
-        opaque_scopes.back() = true;
+      if (is_stmt_boundary(i)) {
+        local_scopes.back().opaque = true;
+        if (i + 2 < body_end &&
+            (def.body[i + 2].is("{") || def.body[i + 2].is(";")))
+          bind_local(def.body[i + 1], true);
+      }
       continue;
     }
     if (tok.is("catch") && i + 1 < body_end && def.body[i + 1].is("(")) {
@@ -945,8 +1039,9 @@ void Parser::check_definition_names(const Template &def,
         if (rp + 1 < body_end && def.body[rp + 1].is("{")) {
           // Record the exception parameter inside the handler's own scope.
           local_scopes.emplace_back();
-          opaque_scopes.push_back(false);
-          local_scopes.back().insert(def.body[rp - 1].text);
+          auto decl = std::span(def.body).subspan(i + 2, rp - i - 2);
+          if (auto id = parameter_id(decl); id < decl.size())
+            bind_local(decl[id]);
           i = rp + 1;
           continue;
         }
@@ -954,17 +1049,48 @@ void Parser::check_definition_names(const Template &def,
       i = rp;
       continue;
     }
-    if (tok.is("[") && !skip_member_prev(i)) {
+    if (tok.is("[") && !skip_member_prev(i) &&
+        !(def.body[i - 1].id() && !keyword(def.body[i - 1].text)) &&
+        !def.body[i - 1].is(")") && !def.body[i - 1].is("]")) {
       auto rb = match_delim(i, "[", "]");
       if (rb < body_end && looks_like_lambda(rb)) {
+        for (auto capture : split_argument_views(
+                 std::span(def.body).subspan(i + 1, rb - i - 1))) {
+          if (!capture.empty() && capture.front().is("&"))
+            capture = capture.subspan(1);
+          if (!capture.empty() && capture.front().is("..."))
+            capture = capture.subspan(1);
+          if (capture.size() >= 2 && capture[0].id() &&
+              (capture[1].is("=") || capture[1].is("(") || capture[1].is("{")))
+            check_template_binding(def, capture[0]);
+        }
         size_t k = rb + 1;
+        if (def.body[k].is("<")) {
+          auto after = skip_angles(k);
+          if (after != k && after < body_end && def.body[after].is("(")) {
+            Template head;
+            size_t used = 0;
+            parse_template_head(ctx, def,
+                                std::span(def.body).subspan(k, after - k), head,
+                                used);
+            k = after;
+          }
+        }
+        if (def.body[k].is("(")) {
+          auto rp = match_delim(k, "(", ")");
+          if (rp < body_end)
+            check_parameters(def,
+                             std::span(def.body).subspan(k + 1, rp - k - 1));
+        }
         while (k < body_end && !def.body[k].is("{") && !def.body[k].is(";")) {
           if (def.body[k].is("("))
             k = match_delim(k, "(", ")");
           ++k;
         }
-        if (k < body_end && def.body[k].is("{"))
-          i = match_delim(k, "{", "}");
+        if (k < body_end && def.body[k].is("{")) {
+          local_scopes.emplace_back().lambda = true;
+          i = k;
+        }
         continue;
       }
     }
@@ -984,8 +1110,7 @@ void Parser::check_definition_names(const Template &def,
         return true;
       if (!tok.id() || keyword(tok.text))
         return false;
-      if (is_tparam(tok.text) || lookup_type(tok.text, false) ||
-          is_type_template(tok.text))
+      if (known_type(tok.text))
         return true;
       return i + 1 < body_end && def.body[i + 1].is("::") &&
              !is_local(tok.text);
@@ -1078,7 +1203,7 @@ void Parser::check_definition_names(const Template &def,
                 k += 2;
                 continue;
               }
-              if (!exists_qualified(full, seg.loc)) {
+              if (!defer_lookup() && !exists_qualified(full, seg.loc)) {
                 diagnostic(seg.loc,
                            "use of undeclared identifier '" + full + "'",
                            "E.lookup.name");
@@ -1094,7 +1219,7 @@ void Parser::check_definition_names(const Template &def,
               saw_type = !invalid_ns;
               break;
             }
-            if (!exists_qualified(full, seg.loc)) {
+            if (!defer_lookup() && !exists_qualified(full, seg.loc)) {
               // Defer non-type lookups only if not a namespace-qualified error.
               diagnostic(seg.loc, "use of undeclared identifier '" + full + "'",
                          "E.lookup.name");
@@ -1121,21 +1246,21 @@ void Parser::check_definition_names(const Template &def,
           ++k;
           k = skip_nested_type_tail(k);
           saw_type = k > qstart + 1;
+          // Without 'typename', T::value && N may be an expression.
+          if (saw_type && k < body_end &&
+              (def.body[k].is("*") || def.body[k].is("&") ||
+               def.body[k].is("&&")))
+            saw_type = false;
         }
       } else {
         while (k < body_end &&
                (is_qualifier(def.body[k].text) ||
                 is_builtin_type(def.body[k].text) || def.body[k].is("auto") ||
-                (!saw_type && def.body[k].id() && !keyword(def.body[k].text) &&
-                 (is_tparam(def.body[k].text) ||
-                  lookup_type(def.body[k].text, false) ||
-                  is_type_template(def.body[k].text))))) {
+                (!saw_type && !saw_auto && def.body[k].id() &&
+                 !keyword(def.body[k].text) && known_type(def.body[k].text)))) {
           saw_auto |= def.body[k].is("auto");
           saw_type |= is_builtin_type(def.body[k].text) ||
-                      (def.body[k].id() && !keyword(def.body[k].text) &&
-                       (is_tparam(def.body[k].text) ||
-                        lookup_type(def.body[k].text, false) != nullptr ||
-                        is_type_template(def.body[k].text)));
+                      (def.body[k].id() && !keyword(def.body[k].text));
           ++k;
         }
         if (saw_type)
@@ -1210,9 +1335,12 @@ void Parser::check_definition_names(const Template &def,
         }
         if (saw_auto && k < body_end && def.body[k].is("[")) {
           auto rb = match_delim(k, "[", "]");
-          for (size_t b = k + 1; b < rb; ++b)
-            if (def.body[b].id() && !keyword(def.body[b].text))
-              local_scopes.back().insert(def.body[b].text);
+          for (size_t b = k + 1; b < rb; ++b) {
+            if (def.body[b].is("["))
+              b = match_delim(b, "[", "]");
+            else if (def.body[b].id() && !keyword(def.body[b].text))
+              bind_local(def.body[b]);
+          }
           i = rb;
           continue;
         }
@@ -1223,7 +1351,7 @@ void Parser::check_definition_names(const Template &def,
              def.body[k + 1].is("&&")) &&
             def.body[k + 2].id() && !keyword(def.body[k + 2].text) &&
             def.body[k + 3].is(")")) {
-          local_scopes.back().insert(def.body[k + 2].text);
+          bind_local(def.body[k + 2]);
           i = k + 3;
           continue;
         }
@@ -1234,6 +1362,16 @@ void Parser::check_definition_names(const Template &def,
              def.body[k + 1].is(":") || def.body[k + 1].is(")") ||
              def.body[k + 1].is("["))) {
           size_t first_name = k;
+          if (def.record && local_scopes.size() == 1 && k + 1 < body_end &&
+              def.body[k + 1].is("(")) {
+            bind_local(def.body[k]);
+            auto rp = match_delim(k + 1, "(", ")");
+            if (rp < body_end)
+              check_parameters(def,
+                               std::span(def.body).subspan(k + 2, rp - k - 2));
+            i = k;
+            continue;
+          }
           // Record every declarator in comma-separated declarations such as
           // `bool dot = false, any = false, sticky = false;`.
           while (k < body_end) {
@@ -1251,13 +1389,20 @@ void Parser::check_definition_names(const Template &def,
               break;
             }
             if (k < body_end && def.body[k].id() && !keyword(def.body[k].text))
-              local_scopes.back().insert(def.body[k].text);
+              bind_local(def.body[k]);
             else
               break;
             ++k;
             int parens = 0, brackets = 0, braces = 0;
             while (k < body_end) {
               auto &cur = def.body[k];
+              if (cur.is("<") && !parens && !brackets && !braces) {
+                auto after = skip_angles(k);
+                if (after != k) {
+                  k = after;
+                  continue;
+                }
+              }
               if (cur.is("("))
                 ++parens;
               else if (cur.is(")") && parens)
@@ -1287,7 +1432,7 @@ void Parser::check_definition_names(const Template &def,
         }
       }
     }
-    if (skip_member_prev(i))
+    if (defer_lookup() || skip_member_prev(i))
       continue;
     // Label: `id:` (single colon, not `::`).
     if (is_stmt_boundary(i) && tok.id() && !keyword(tok.text) &&
@@ -1359,7 +1504,8 @@ void Parser::check_definition_names(const Template &def,
     if (!tok.id() || keyword(tok.text) || tok.template_parameter ||
         tok.text.starts_with("__") || tok.is("true") || tok.is("false") ||
         tok.is("nullptr") || tok.is("this") || tok.is(unqualified(def.name)) ||
-        is_tparam(tok.text) || is_local(tok.text) || is_opaque())
+        is_tparam(tok.text) || is_local(tok.text) ||
+        std::ranges::any_of(local_scopes, &LocalScope::opaque))
       continue;
     // Skip C++20 unqualified template-id calls (P0846R0 ADL template calls).
     if (i + 1 < body_end && def.body[i + 1].is("<")) {
@@ -1391,7 +1537,7 @@ void Parser::check_definition_names(const Template &def,
   }
 }
 
-void Parser::invent_parameters(Template &def) {
+void Parser::invent_parameters(Template &def, size_t body) {
   if (def.record || def.variable || def.alias)
     return;
   auto &tokens = def.body;
@@ -1429,10 +1575,14 @@ void Parser::invent_parameters(Template &def) {
         diagnostic(tokens[i].loc, "unclosed function parameter list");
       auto forms = split_arguments(
           Tokens(tokens.begin() + i + 2, tokens.begin() + end - 1));
-      for (auto &form : forms)
+      for (auto &form : forms) {
         if (auto attr = strip_parameter_attributes(form))
           since(26, attr, "[[indeterminate]]");
-      check_definition_names(def, forms, end);
+        if (auto id = parameter_id(form); id < form.size())
+          check_template_binding(def, form[id]);
+      }
+      check_definition_names(def, forms, body ? body : end,
+                             body && body != end);
       if (name == "operator new" || name == "operator new[]" ||
           name == "operator delete" || name == "operator delete[]") {
         auto dependent = [&](const Token &t) {
@@ -1627,6 +1777,7 @@ void Parser::template_decl(bool external) {
   if (is("requires"))
     add_constraint(def, requires_clause());
   size_t start = pos, omit = 0, omitted = 0;
+  size_t body_start = 0;
   size_t qualifier = 0, qualifier_size = 0;
   bool qualified_member = false;
   // A namespace-qualified specialization can be written in an enclosing
@@ -1705,6 +1856,7 @@ void Parser::template_decl(bool external) {
     }
     auto first = pos;
     auto name = qualified_id();
+    check_template_binding(def, tokens[pos - 1]);
     def.name = qualify(name);
     if (def.record && is("<")) {
       def.partial = true;
@@ -1716,9 +1868,10 @@ void Parser::template_decl(bool external) {
     }
     def.forward = def.record && is(";");
     while (!is(";")) {
-      if (is("{"))
+      if (is("{")) {
+        body_start = pos - start - omitted - qualifier_size;
         group("{", "}");
-      else
+      } else
         pop();
     }
     need(";");
@@ -1907,6 +2060,8 @@ void Parser::template_decl(bool external) {
         tokens[match].text = class_name;
       }
     }
+    if (!def.friend_class && !def.constructor)
+      check_template_binding(def, tokens[match]);
     def.name = def.friend_class
                    ? (ns.empty() ? "" : ns + "::") + tokens[match].text
                    : qualify(tokens[match].text);
@@ -1926,6 +2081,8 @@ void Parser::template_decl(bool external) {
       qualified_specialization(first, match, name);
     }
     bool deleted_constructor = false;
+    if (qualified_member && !def.variable && is("("))
+      check_parameters(def, group("(", ")"));
     while (!is(";") && (def.variable || (!is("{") && !is("try")))) {
       if (def.constructor && is("=") && peek(1).is("delete"))
         deleted_constructor = true;
@@ -1946,6 +2103,8 @@ void Parser::template_decl(bool external) {
     }
     if (def.constructor && !deleted_constructor)
       def.owner->has_provided_constructor_template = true;
+    if (is("{"))
+      body_start = pos - start - omitted - qualifier_size;
     if (is("{") || is("try"))
       skip_statement();
     else
@@ -1993,6 +2152,10 @@ void Parser::template_decl(bool external) {
                  "E.template.specialization");
     return;
   }
+  check_requirements(def, def.constraint);
+  check_requirements(def, def.trailing);
+  if ((qualified_member || def.record) && body_start)
+    check_definition_names(def, {}, body_start, true);
   if (qualified_member && member_definition(def, prefix))
     return;
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
@@ -2002,6 +2165,7 @@ void Parser::template_decl(bool external) {
       diagnostic(loc, "missing concept definition", "E.constraint.definition");
     def.body.erase(def.body.begin(), equal + 1);
     def.body.pop_back();
+    check_requirements(def, def.body);
   }
   if (!def.constructor && !def.variable && !def.record && !def.alias &&
       def.body.size() >= 4) {
@@ -2013,7 +2177,7 @@ void Parser::template_decl(bool external) {
       def.guide = signature.is("->");
     }
   }
-  invent_parameters(def);
+  invent_parameters(def, body_start);
   if (!def.owner && !def.partial && !def.friend_class) {
     // Each default has its own context. A later redeclaration may
     // rename these parameters, so retain positions and declaration sites.
@@ -2926,16 +3090,20 @@ bool Parser::parse_template_head(Context &ctx, const Template &def,
   tp_parser.ns = def.scope;
   if (!def.environment.empty())
     tp_parser.scopes = def.environment;
+  tp_parser.scopes.emplace_back().parameter_head = &def;
   inner_def.scope = def.scope;
   inner_def.loc = tokens.front().loc;
   try {
-    tp_parser.need("template");
+    // A generic lambda starts directly with the template-parameter-list.
+    tp_parser.take("template");
     tp_parser.template_parameters(inner_def);
     if (tp_parser.is("requires"))
       tp_parser.add_constraint(inner_def, tp_parser.requires_clause());
     consumed = tp_parser.pos;
     return !inner_def.params.empty();
-  } catch (const Error &) {
+  } catch (const Error &error) {
+    if (error.code == "E.template.shadow")
+      throw;
     return false;
   }
 }

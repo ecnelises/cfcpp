@@ -51,6 +51,33 @@ the whole feature. Review the comparison with the same selection using
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^((language|diagnostics)/(no-unique-(result|return-subobject)|binding-.*)|modules/semantic-structured-bindings|library/(optional-bool|expected-(bool|unexpected)|termination-return))$' --json build-win/bindings.json
 ~~~
 
+## Template parameter scope on Windows
+
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.local) prohibits
+redeclaring a template parameter within its scope, including nested
+scopes. [N4950](https://timsong-cpp.github.io/cppwp/n4950/temp.local) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.local) express the
+rule in terms of name binding. Compare a
+[member function](../tests/conformance/cases/diagnostics/template-shadow-method.cpp)
+with a [friend declaration](../tests/conformance/cases/templates/template-shadow-friend.cpp)
+using the same spelling. The friend does not bind its name in the class.
+A template template parameter has its
+[own parameter scope](https://timsong-cpp.github.io/cppwp/n4950/basic.scope.temp).
+Its inner names are available for reuse in the next parameter.
+
+The 46 sources matching `template-shadow-*` exercise these rules before
+instantiation, including unused templates. The VM passed 136 checks.
+MSVC 19.52.37032 matched 61. In each of the three modes it accepted 24
+negative cases and diagnosed the
+[out-of-class definition](../tests/conformance/cases/diagnostics/template-shadow-out-of-class.cpp)
+on a different line. The C++26 comparison uses the draft mode described
+above. The checked cases cover declarators recognized by the front end.
+They do not establish complete checking of dependent bodies.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(templates|diagnostics)/template-shadow-' --json build-win/template-scope.json
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

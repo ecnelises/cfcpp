@@ -5,7 +5,8 @@
 namespace cf::front {
 std::optional<vector<Tokens>> parameter_forms(const Template &def,
                                               Tokens *result = nullptr);
-size_t parameter_id(const Tokens &form);
+size_t parameter_id(std::span<const Token> form);
+void check_template_binding(const Template &def, const Token &name);
 void adjust_array_parameter(Tokens &form);
 Tokens::iterator parameter_default(Tokens &form);
 Loc strip_parameter_attributes(Tokens &form);

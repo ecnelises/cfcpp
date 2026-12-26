@@ -69,17 +69,21 @@ Loc strip_parameter_attributes(Tokens &form) {
 
 // An identifier following a complete type names a parameter. Do not strip
 // the last component of a qualified type, or the sole name in "const T".
-size_t parameter_id(const Tokens &form) {
+size_t parameter_id(std::span<const Token> form) {
   bool type = false;
   int depth = 0;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &t = form[i];
+    if (!depth && t.is("="))
+      break;
     if (!depth && t.id() && !keyword(t.text) && (!i || !form[i - 1].is("::")) &&
-        (i + 1 == form.size() || form[i + 1].is("[")) && type)
+        (i + 1 == form.size() || form[i + 1].is("[") || form[i + 1].is("(") ||
+         form[i + 1].is("=")) &&
+        type)
       return i;
     if (!depth && t.id() && !t.is("const") && !t.is("volatile") &&
-        !t.is("typename") && !t.is("class") && !t.is("struct") &&
-        !t.is("enum") && !t.is("union"))
+        !t.is("this") && !t.is("typename") && !t.is("class") &&
+        !t.is("struct") && !t.is("enum") && !t.is("union"))
       type = true;
     if (t.is("(") || t.is("<") || t.is("["))
       ++depth;
@@ -87,9 +91,22 @@ size_t parameter_id(const Tokens &form) {
       --depth;
     if (t.is(">>"))
       depth = std::max(0, depth - 2);
-    if (i && i + 1 < form.size() && form[i + 1].is(")") &&
-        (form[i - 1].is("*") || form[i - 1].is("&")) && t.id())
-      return i;
+    // A pointer or reference to a function or array has a parenthesized
+    // declarator. Do not interpret the operand of decltype(*p) as one.
+    if (depth == 1 && i >= 2 && i + 1 < form.size() && form[i + 1].is(")") &&
+        t.id() && !keyword(t.text)) {
+      auto p = i;
+      if (form[p - 1].is("..."))
+        --p;
+      while (p && (form[p - 1].is("const") || form[p - 1].is("volatile")))
+        --p;
+      if (p >= 2 &&
+          (form[p - 1].is("*") || form[p - 1].is("&") ||
+           form[p - 1].is("&&")) &&
+          (form[p - 2].is("(") || form[p - 2].is("::")) &&
+          !(p >= 3 && form[p - 3].is("decltype")))
+        return i;
+    }
   }
   return form.size();
 }

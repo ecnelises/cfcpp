@@ -476,9 +476,9 @@ class Parser {
   std::unique_ptr<Parser> parameter_arguments(const string &name,
                                               vector<Tokens> &args,
                                               const Loc &loc) const;
-  void invent_parameters(Template &def);
+  void invent_parameters(Template &def, size_t body = 0);
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
-                              size_t body) const;
+                              size_t body, bool bindings_only = false) const;
   const vector<string> *pack(const string &name) const;
   void expand_packs(unsigned depth = 0);
   string pack_index(const string &name, Loc loc);

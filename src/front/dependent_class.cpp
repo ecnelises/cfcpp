@@ -17,6 +17,13 @@ struct DataDeclarator {
 
 enum class DataKind { Field, Constant };
 
+void check_method_binding(const Template &def, std::span<const Token> head) {
+  if (std::ranges::find(head, "operator", &Token::text) == head.end() &&
+      std::ranges::find(head, "friend", &Token::text) == head.end() &&
+      parameter_id(head) == head.size() - 1)
+    check_template_binding(def, head.back());
+}
+
 // A lambda or a requires-expression may contain its own semicolons.
 auto data_end(std::span<const Token> members) {
   int depth = 0;
@@ -59,8 +66,6 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
     return {};
   const auto &name = decl[end - 1];
   if (!name.id() || keyword(name.text) ||
-      std::ranges::find(def.params, name.text, &TemplateParam::name) !=
-          def.params.end() ||
       (kind == DataKind::Constant && locals && locals->contains(name.text)))
     return {};
   DataDeclarator data{name};
@@ -88,6 +93,7 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
                                             kind == DataKind::Constant);
   if (!pattern)
     return {};
+  check_template_binding(def, name);
   if (kind == DataKind::Constant) {
     // A placeholder can occur inside a pointer or reference declarator.
     // decltype(auto) must be the entire declared type.
@@ -213,6 +219,8 @@ std::span<const Token> split_param_declarator(const Template &def,
                                               Tokens &ptype_buf) {
   pname.clear();
   ploc = decl_part.front().loc;
+  if (auto id = parameter_id(decl_part); id < decl_part.size())
+    check_template_binding(def, decl_part[id]);
   for (size_t lp = 0; lp < decl_part.size(); ++lp) {
     if (!decl_part[lp].is("("))
       continue;
@@ -539,9 +547,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         members[1].id() && !keyword(members[1].text) &&
         (members[2].is("final") || members[2].is(":") || members[2].is("{"))) {
       auto &nname = members[1].text;
-      if (std::ranges::find(def.params, nname, &TemplateParam::name) !=
-              def.params.end() ||
-          local.contains(nname))
+      check_template_binding(def, members[1]);
+      if (local.contains(nname))
         return {};
       size_t k = members[2].is("final") ? 3u : 2u;
       while (k < members.size() && !members[k].is("{") && !members[k].is(";"))
@@ -586,9 +593,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (k < members.size() && members[k].id() && !keyword(members[k].text)) {
         ename = members[k].text;
         eloc = members[k].loc;
-        if (std::ranges::find(def.params, ename, &TemplateParam::name) !=
-                def.params.end() ||
-            local.contains(ename))
+        check_template_binding(def, members[k]);
+        if (local.contains(ename))
           return {};
         ++k;
       } else if (!scoped) {
@@ -674,6 +680,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (!part[0].id() || keyword(part[0].text) ||
             !eseen.insert(part[0].text).second)
           return {};
+        check_template_binding(def, part[0]);
         ValuePattern eval;
         if (part.size() > 1) {
           if (!part[1].is("=") || part.size() == 2)
@@ -701,10 +708,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (end == members.end())
         return {};
       auto &aname = members[1].text;
-      if (keyword(aname) ||
-          std::ranges::find(def.params, aname, &TemplateParam::name) !=
-              def.params.end() ||
-          local.contains(aname))
+      check_template_binding(def, members[1]);
+      if (keyword(aname) || local.contains(aname))
         return {};
       auto rhs = std::span(&*(members.begin() + 3),
                            size_t(end - (members.begin() + 3)));
@@ -1133,6 +1138,7 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (scan >= members.size() || !members[scan].is("(") || scan < s + 2)
         return {};
       auto &mname_tok = members[scan - 1];
+      check_method_binding(combined_def, members.first(scan));
       if (!mname_tok.id() || keyword(mname_tok.text) ||
           mname_tok.text == body[1].text || mname_tok.text == "operator" ||
           std::ranges::find(combined_def.params, mname_tok.text,
@@ -1916,6 +1922,7 @@ DependentClass::parse(Context &ctx, const Template &def,
             valid_name = !saw_static;
           } else {
             auto &mname_tok = members[scan - 1];
+            check_method_binding(def, members.first(scan));
             valid_name =
                 mname_tok.id() && !keyword(mname_tok.text) &&
                 mname_tok.text != body[1].text &&

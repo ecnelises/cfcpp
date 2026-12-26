@@ -177,6 +177,11 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
       if (!match_class_head(*record, head, args))
         continue;
       in_scope(record->scope);
+      if (body.front().is("template")) {
+        Template inner;
+        size_t consumed = 0;
+        parse_template_head(ctx, head, body, inner, consumed);
+      }
       // A non-dependent member name must be declared in the class.
       // Even before substituting arguments we can rule out an absent
       // identifier. Full signature matching follows class instantiation.

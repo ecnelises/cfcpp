@@ -2778,7 +2778,7 @@ clause = "temp.res"
 claim = "Non-dependent identifiers, qualified namespace lookups, and calls with strictly non-dependent arguments are diagnosed at template definition time while preserving ADL, locals, and block using-directives."
 support = "partial"
 positive = ["templates/lookup-unused-adl-preserved"]
-negative = ["diagnostics/lookup-unused-qualified", "diagnostics/lookup-unused-expr", "diagnostics/lookup-unused-call-nondep"]
+negative = ["diagnostics/lookup-unused-qualified", "diagnostics/lookup-unused-expr", "diagnostics/lookup-unused-call-nondep", "diagnostics/lookup-alias-qualified", "diagnostics/lookup-class-qualified"]
 
 [reflection-staged-isolation]
 clause = "expr.const.reflect"
@@ -3303,7 +3303,7 @@ claim = "A structured binding pack requires a templated entity. Its name belongs
 support = "partial"
 years = [26]
 positive = ["language/binding-pack-template", "language/binding-pack-lambda", "language/binding-pack-expansion"]
-negative = ["diagnostics/binding-pack-context", "diagnostics/binding-pack-zero", "diagnostics/binding-pack-reuse", "diagnostics/binding-pack-conflict", "diagnostics/binding-pack-prior", "diagnostics/binding-pack-initializer"]
+negative = ["diagnostics/binding-pack-context", "diagnostics/binding-pack-zero", "diagnostics/binding-pack-reuse", "diagnostics/binding-pack-conflict", "diagnostics/binding-pack-prior", "diagnostics/binding-pack-initializer", "diagnostics/template-shadow-binding-pack"]
 boundary = ["language/binding-pack-scope"]
 
 [structured-binding-condition]
@@ -3313,3 +3313,43 @@ support = "partial"
 years = [26]
 positive = ["language/condition-binding"]
 negative = ["diagnostics/binding-condition-array", "diagnostics/binding-condition-union"]
+
+[template-parameter-scope]
+clause = "temp.local"
+claim = "Reject rebinding a template parameter in the template declaration, a nested parameter list or an out-of-class member template head."
+support = "partial"
+positive = ["templates/template-shadow-separate", "templates/template-shadow-nested"]
+negative = ["diagnostics/template-shadow-head", "diagnostics/template-shadow-template", "diagnostics/template-shadow-nested-head", "diagnostics/template-shadow-member-head", "diagnostics/template-shadow-out-of-class", "diagnostics/template-shadow-variable", "diagnostics/template-shadow-function"]
+boundary = ["templates/template-shadow-unnamed"]
+
+[template-member-bindings]
+clause = "temp.local"
+claim = "Check members and nested type declarations against class template parameters while permitting a friend declaration that does not bind its name."
+support = "partial"
+positive = ["templates/template-shadow-friend", "templates/template-shadow-conversion"]
+negative = ["diagnostics/template-shadow-field", "diagnostics/template-shadow-method", "diagnostics/template-shadow-static", "diagnostics/template-shadow-alias", "diagnostics/template-shadow-nested-type", "diagnostics/template-shadow-enumerator", "diagnostics/template-shadow-member-local", "diagnostics/lookup-alias-parameter"]
+boundary = ["templates/lookup-inherited-type"]
+
+[template-local-bindings]
+clause = "temp.local"
+claim = "Function parameters, local declarators, exception declarations and structured bindings cannot hide enclosing template parameters."
+support = "partial"
+positive = ["templates/template-shadow-default", "templates/template-shadow-expression"]
+negative = ["diagnostics/template-shadow-parameter", "diagnostics/template-shadow-callback", "diagnostics/template-shadow-local", "diagnostics/template-shadow-binding", "diagnostics/template-shadow-catch"]
+boundary = ["templates/template-shadow-comma", "templates/template-shadow-decltype"]
+
+[template-expression-bindings]
+clause = "temp.local"
+claim = "Check declarations in lambda expressions and requires-expressions against the surrounding template parameters."
+support = "partial"
+positive = ["templates/template-shadow-constraint"]
+negative = ["diagnostics/template-shadow-lambda-parameter", "diagnostics/template-shadow-lambda-head", "diagnostics/template-shadow-lambda-local", "diagnostics/template-shadow-lambda-capture", "diagnostics/template-shadow-requirement", "diagnostics/template-shadow-constraint", "diagnostics/template-shadow-trailing"]
+boundary = ["templates/template-shadow-default"]
+
+[template-function-declarations]
+clause = "temp.local"
+claim = "Parameter scope includes prototypes, qualified definitions and bodies following trailing function declarators. Match the parameter names written in the current declaration."
+support = "partial"
+positive = ["templates/template-shadow-rebind"]
+negative = ["diagnostics/template-shadow-cv-callback", "diagnostics/template-shadow-member-pointer", "diagnostics/template-shadow-prototype", "diagnostics/template-shadow-constructor", "diagnostics/template-shadow-qualified", "diagnostics/template-shadow-qualified-local", "diagnostics/template-shadow-suffix"]
+boundary = ["templates/template-shadow-suffix"]
