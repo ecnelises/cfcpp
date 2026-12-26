@@ -286,6 +286,20 @@ ordinary reference binding and conversion functions, it checks whether
 a category change or an inverse base adjustment is available. The
 subobject path retains the existing virtual-base check.
 
+During constant evaluation a conversion to a base narrows the pointer
+to that subobject. The [lifetime evaluator](../src/ir/vm_lifetime.cpp)
+checks the actual type and offset before a downcast can recover the
+original array bounds. The [layout walk](../src/front/constant.cpp)
+keeps the inner row of a multidimensional array distinct from its
+enclosing matrix, including inside an active union member.
+
+[Virtual dispatch](../src/front/dispatch.cpp) uses the table's displacement
+and type information to recover the dynamic object. The final overrider
+can belong to another base. Its `this` pointer, a cross-cast and a covariant
+return each need the range of the resulting subobject. The payload of a
+[caught exception](../tests/conformance/cases/language/constexpr-virtual-exception.cpp)
+has its own range within the propagation frame.
+
 The scalar converter checks pointer conversions after decay and base
 adjustment. It can convert a qualified `void*` back to a suitably
 qualified object pointer. The [qualification cases](../tests/conformance/cases/language/static-conversion-nested.cpp)
@@ -359,8 +373,8 @@ function during this step [terminates execution](https://timsong-cpp.github.io/c
 
 ## Complete an aggregate template
 
-A [dependent class](../src/front/dependent_class.cpp) records the types
-of simple public fields in declaration order. Each field has its own
+A [dependent class](../src/front/dependent_class.cpp) records base classes,
+fields, nested types and member declarations. Each field has its own
 site and can refer to an earlier template, a fixed class or a template
 parameter. The first use of a specialization may need only its name.
 When a [complete type is required](https://timsong-cpp.github.io/cppwp/n4950/temp.inst),
@@ -370,18 +384,33 @@ can avoid an invalid array in the primary. The binding survives
 [parameter renaming](../tests/conformance/cases/templates/field-pattern-array.cpp)
 across a forward declaration.
 
-Substitution completes by-value member types, then uses the same
-mutable checks, union restrictions, field placement and implicit
-special members as a source declaration. Value-initializers (`{}` or
-`= {}`) and supported integral member initializers (`= expr` or `{expr}`)
-are stored lazily in `Context::dependent_defaults` and instantiated only
-when demanded by default or aggregate initialization or an exception
-specification query. A failure here is inside the
-selected definition and retains its instantiation context. The
-[completion trace](protocol.md) distinguishes field substitution from
-replay. Definitions with bases, member functions, unsupported member
-initializers or declarators outside the supported type grammar still use
-replay.
+[Member substitution](../src/front/dependent_members.cpp) completes
+by-value subobjects and applies the ordinary layout and special member
+rules. A [nested class](../tests/conformance/cases/language/member-class-throw-indirect.cpp)
+can remain incomplete. Selecting an overload can require its constraint
+without requiring its body or the defaults of unused parameters.
+[Default arguments and member initializers](../src/front/member_init.cpp)
+share `Context::default_initializers`. Each entry retains the definition
+scope, the owner and either tokens or a bound expression. An explicit
+initializer can bypass the default entirely.
+
+The [module reader](../src/front/declaration_image.cpp) decodes a template
+head in declaration order. An inner head starts with the visible outer
+parameters, so a default and a function body use the same parameter indices.
+The [module binder](../src/front/module_templates.cpp) restores each type and
+default in the provider's scope. The reader checks that a function parameter
+pack expands a type parameter pack before making it available to a fold.
+
+The [body instantiator](../src/front/dependent_body.cpp) binds function
+parameters and packs when a definition is needed. Free functions and
+members share the statement walk and the ordinary return rules.
+Constructors initialize bases and fields in declaration order.
+[List substitution](../src/front/dependent_value.cpp) preserves nesting,
+designator locations and the distinction between `.x{v}` and `.x = {v}`.
+The [initialization rules](../src/front/init.cpp) then select constructors,
+distribute elided braces and check narrowing against the destination.
+The [completion trace](protocol.md) distinguishes substitution from
+replay for syntax outside the supported grammar.
 
 ## Substitute a dependent type
 
@@ -526,6 +555,16 @@ element positions. The surrounding parameter index cannot split a
 [repeated pack](../tests/conformance/cases/templates/partial-nested-wrapped.cpp)
 into unrelated sequences. Deduction tracks the length separately,
 including an [empty sequence](../tests/conformance/cases/templates/partial-nested-empty.cpp).
+
+For a [non-final function parameter pack](../tests/conformance/cases/templates/nondeduced-function-pack.cpp)
+the matcher skips only the elements supplied explicitly or bound by
+another parameter. It then matches the following fixed parameters and
+the trailing expansion, if present. The [body binder](../src/front/dependent_body.cpp)
+keeps one slot per written parameter. Each pack refers to its own
+sequence of arguments, including an empty one. A fold, an index and
+`sizeof...` use that slot after import. The image reader rejects a
+fold that reads a different pack as its element.
+
 By-value array parameters lose only the first bound. Deduction and
 ordering both use the resulting [pointer to an array](../tests/conformance/cases/templates/adjust-array-matrix.cpp).
 An array reference retains every bound. When an
@@ -602,6 +641,12 @@ declarations from locally declared aliases and namespace extensions.
 resolves the owning declaration before interning a handle. The canonical
 type alone cannot identify the alias.
 
+[Dependent lambdas](../src/front/dependent_lambda.cpp) save the capture
+initializers, template parameters, signature and body in the declaration
+table. Substitution uses the ordinary closure builder in the enclosing
+instantiation. This recreates the capture bindings before resolving a
+nested lambda and keeps different specializations independent.
+
 The [object importer](../src/front/module_objects.cpp) interns the
 type and computes a symbol from the qualified name in the owning
 module. The declaration index points to the same object through
@@ -623,6 +668,10 @@ its local bindings, checks the slot and range against the two types and
 reconstructs the symbolic relocation. The end of the range can represent
 a one-past pointer. A reference requires a position inside the range.
 The export index separately checks the resolved symbol and bounds.
+For a [base address](../tests/conformance/cases/modules/base-addresses.cpp)
+the range describes the base within the named object. A conversion to
+`void*` can also retain the designated type. The reader checks that
+designation against the target layout before restoring the relocation.
 Changing only a target name can therefore invalidate a consumer even
 if both referents have the same type and value.
 
@@ -650,7 +699,7 @@ template. Each field retains its location and mutability. The
 parameter positions and references to earlier templates. With no
 token body, [aggregate deduction](../src/front/guide.cpp) derives the
 fictional parameter types from these same patterns. Completing the
-specialization [substitutes each field](../src/front/dependent_class.cpp)
+specialization [substitutes each field](../src/front/dependent_members.cpp)
 and uses the ordinary checks and layout rules.
 
 An [alias template](../src/front/module_templates.cpp) owns its

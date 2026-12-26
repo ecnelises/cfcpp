@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_allocator_traits_is_always_equal 201411L

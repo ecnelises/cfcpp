@@ -1,4 +1,6 @@
 #include "front/modules.hpp"
+#include "front/reference.hpp"
+#include "front/union.hpp"
 #include <algorithm>
 #include <climits>
 
@@ -30,11 +32,17 @@ Ty pointer_slot(Ty type, int slot) {
 // The interval must coincide with a complete object, an array or an
 // addressable subobject. Check it against the receiving target's layout.
 // A pointer can designate the position just past the last element.
-bool designates(Ty slot, Ty type, int first, int offset, int last) {
+bool designates(Ty slot, Ty type, int first, int offset, int last,
+                string_view erased_type) {
   if (first < 0 || first >= last || last > type->size() || offset < first ||
       offset > last || (slot->ref() && offset == last))
     return false;
   auto matches = [&](Ty part) {
+    if (!erased_type.empty())
+      return erased_type == similar_type_id(part) &&
+             (slot->void_pointer() ||
+              (slot->ptr() && loses_array_bound(part, slot->elem) &&
+               similar_types(part, slot->elem)));
     return slot->elem->k == K::Void || slot->elem->plain == part->plain;
   };
   if (!first && last == type->size()) {
@@ -46,7 +54,8 @@ bool designates(Ty slot, Ty type, int first, int offset, int last) {
   }
   auto within = [&](Ty part, int start) {
     return start <= first && last - start <= part->size() &&
-           designates(slot, part, first - start, offset - start, last - start);
+           designates(slot, part, first - start, offset - start, last - start,
+                      erased_type);
   };
   if (type->array())
     return within(type->elem, first - first % type->elem->size());
@@ -58,10 +67,21 @@ bool designates(Ty slot, Ty type, int first, int offset, int last) {
   return false;
 }
 
-bool valid_string_slot(Ty slot, int align) {
+bool valid_string_slot(const Context &ctx, Ty slot, int align,
+                       string_view erased_type) {
   if (!slot || !slot->ptr() || !slot->elem->is_const)
     return false;
   K k = slot->elem->k;
+  if (!erased_type.empty()) {
+    if (k != K::Void)
+      return false;
+    for (auto kind : {K::Char, K::Char8, K::Char16, K::Char32, K::WChar}) {
+      auto t = ctx.types[kind];
+      if (t->align() == align && similar_type_id(t) == erased_type)
+        return true;
+    }
+    return false;
+  }
   if (k == K::Void)
     return align == 1 || align == 2 || align == 4;
   if (k == K::Char || k == K::Char8 || k == K::Char16 || k == K::Char32 ||
@@ -89,7 +109,8 @@ bool valid(Ty type, const Variable &target, const Address &p) {
       target.type->incomplete() || target.binding || target.owner)
     return false;
   auto slot = pointer_slot(type, p.slot);
-  return slot && designates(slot, target.type, p.first, p.offset, p.last);
+  return slot && designates(slot, target.type, p.first, p.offset, p.last,
+                            p.erased_type);
 }
 } // namespace
 
@@ -128,7 +149,8 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
             fix.lo > fix.addend || fix.addend > hi || hi > len ||
             !(str->align == 1 || str->align == 2 || str->align == 4) ||
             len % str->align != 0 ||
-            !valid_string_slot(pointer_slot(type, fix.offset), str->align))
+            !valid_string_slot(ctx, pointer_slot(type, fix.offset), str->align,
+                               fix.erased_type))
           unsupported(loc, "an unsupported string literal address");
         addresses.push_back({fix.offset,
                              {},
@@ -137,7 +159,9 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
                              hi,
                              true,
                              str->bytes,
-                             str->align});
+                             str->align,
+                             false,
+                             fix.erased_type});
         continue;
       }
       auto fit = functions.find(fix.symbol);
@@ -166,6 +190,7 @@ vector<Address> ModuleDeclarations::Object::capture_fixups(
       unsupported(loc, "an out-of-range address");
     Address p{fix.offset, target->second.substr(prefix.size()), int(fix.addend),
               int(fix.lo), fix.hi < 0 ? dest->type->size() : int(fix.hi)};
+    p.erased_type = fix.erased_type;
     if (!valid(type, *dest, p))
       unsupported(loc, "an address without a matching subobject");
     addresses.push_back(std::move(p));
@@ -217,7 +242,8 @@ void ModuleDeclarations::Object::restore_fixups(
             p.string_align == 4) ||
           p.string_bytes.empty() || p.string_bytes.size() > Object::max_bytes ||
           p.string_bytes.size() % size_t(p.string_align) != 0 ||
-          !valid_string_slot(pointer_slot(type, p.slot), p.string_align) ||
+          !valid_string_slot(ctx, pointer_slot(type, p.slot), p.string_align,
+                             p.erased_type) ||
           p.first < 0 || p.first > p.offset || p.offset > p.last ||
           p.last > len || !nul_ok)
         fail(loc, "invalid string address in module interface",
@@ -234,6 +260,7 @@ void ModuleDeclarations::Object::restore_fixups(
         fix.lo = p.first;
         fix.hi = p.last;
       }
+      fix.erased_type = p.erased_type;
       image.fixups.push_back(std::move(fix));
       continue;
     }
@@ -246,6 +273,7 @@ void ModuleDeclarations::Object::restore_fixups(
       fix.lo = p.first;
       fix.hi = p.last;
     }
+    fix.erased_type = p.erased_type;
     image.fixups.push_back(std::move(fix));
   }
 }

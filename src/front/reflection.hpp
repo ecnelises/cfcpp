@@ -60,6 +60,9 @@ struct EvaluationContext {
       : mode(required ? Mode::Constant : Mode::Probe) {}
   EvaluationContext(Record *owner, Function *function)
       : mode(Mode::Block), owner(owner), function(function) {}
+  EvaluationContext(const EvaluationContext &) = delete;
+  EvaluationContext &operator=(const EvaluationContext &) = delete;
+  ~EvaluationContext();
 
   struct Injection {
     Record body;
@@ -71,17 +74,24 @@ struct EvaluationContext {
   bool staged(Ty type) const {
     if (!type || !type->plain)
       return false;
-    for (const auto &item : pending)
-      if (item.body.type == type->plain)
-        return true;
+    for (auto scope = this; scope; scope = scope->outer)
+      for (const auto &item : scope->pending)
+        if (item.body.type == type->plain)
+          return true;
     return false;
   }
   void install(Context &ctx, ir::VM &vm);
+
+private:
+  ReflectionStore *store = nullptr;
+  const EvaluationContext *outer = nullptr;
+  void install_reflection(Context &ctx, ir::VM &vm);
 };
 struct ReflectionStore {
   Context &ctx;
   explicit ReflectionStore(Context &ctx) : ctx(ctx) {}
   bool active = false;
+  const EvaluationContext *evaluating = nullptr;
   std::deque<Reflection> entries{Reflection{}};
   Map<uint64_t> indices;
   Map<Loc> locations;

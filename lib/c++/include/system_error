@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/errc>
+#include <__cf/version_errc>
 #include <compare>
 #include <cstring>
 #include <iosfwd>

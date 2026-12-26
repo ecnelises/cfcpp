@@ -4,6 +4,19 @@
 #include <algorithm>
 
 namespace cf::front {
+bool loses_array_bound(Ty source, Ty target) {
+  while (source->k == target->k && source->plain != target->plain) {
+    if (source->array()) {
+      if (source->count && !target->count)
+        return true;
+    } else if (!source->ptr() && !source->member())
+      break;
+    source = source->elem;
+    target = target->elem;
+  }
+  return false;
+}
+
 string similar_type_id(Ty type) {
   if (type->ptr())
     return "p" + similar_type_id(type->elem);

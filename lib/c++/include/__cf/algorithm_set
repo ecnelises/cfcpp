@@ -17,22 +17,36 @@ constexpr bool contains_sorted(I &a, S last, J &b, T stop, F &comp, P &p,
   return true;
 }
 
+struct UnboundedOutput {};
+template <class O, class End> constexpr bool output_full(O &out, End &end) {
+  if constexpr (is_same_v<End, UnboundedOutput>)
+    return false;
+  else
+    return out == end;
+}
+
 // Consume one occurrence at a time. A merge always takes the left
 // occurrence on a tie. Multiset operations instead consume both inputs.
 template <Operation Kind, bool ReturnInputs, class I, class S, class J, class T,
-          class O, class F, class P, class Q>
+          class O, class F, class P, class Q, class End = UnboundedOutput>
 constexpr void combine_sorted(I &a, S last, J &b, T stop, O &out, F &comp, P &p,
-                              Q &q) {
+                              Q &q, End end = {}) {
+  // When truncated, consume skipped elements up to the next output
+  // candidate. Both returned input positions can then be used to resume.
   while (a != last && b != stop) {
     if (related(b, a, comp, q, p)) {
       if constexpr (Kind != Operation::Difference &&
                     Kind != Operation::Intersection) {
+        if (output_full(out, end))
+          return;
         *out = *b;
         ++out;
       }
       ++b;
     } else if (Kind == Operation::Merge || related(a, b, comp, p, q)) {
       if constexpr (Kind != Operation::Intersection) {
+        if (output_full(out, end))
+          return;
         *out = *a;
         ++out;
       }
@@ -40,6 +54,8 @@ constexpr void combine_sorted(I &a, S last, J &b, T stop, O &out, F &comp, P &p,
     } else {
       if constexpr (Kind == Operation::Union ||
                     Kind == Operation::Intersection) {
+        if (output_full(out, end))
+          return;
         *out = *a;
         ++out;
       }
@@ -48,11 +64,17 @@ constexpr void combine_sorted(I &a, S last, J &b, T stop, O &out, F &comp, P &p,
     }
   }
   if constexpr (Kind != Operation::Intersection) {
-    for (; a != last; ++a, ++out)
+    for (; a != last; ++a, ++out) {
+      if (output_full(out, end))
+        return;
       *out = *a;
+    }
     if constexpr (Kind != Operation::Difference)
-      for (; b != stop; ++b, ++out)
+      for (; b != stop; ++b, ++out) {
+        if (output_full(out, end))
+          return;
         *out = *b;
+      }
   } else if constexpr (ReturnInputs) {
     // [set.intersection] Both returned iterators denote their own end.
     ranges::advance(a, last);
@@ -209,13 +231,59 @@ struct Includes {
                    ranges::end(u), std::move(comp), std::move(p), std::move(q));
   }
 };
+#if __cplusplus >= 202603L
+template <class Algorithm, Operation Kind> struct PolicySet : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S, class J, class T,
+            class O, class End, class F = ranges::less, class P = identity,
+            class Q = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<J> && sized_sentinel_for<T, J> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             mergeable<I, J, O, F, P, Q>
+  in_in_out_result<I, J, O> operator()(Policy &&, I first, S last, J second,
+                                       T stop, O out, End end, F comp = {},
+                                       P p = {}, Q q = {}) const noexcept {
+    combine_sorted<Kind, true>(first, last, second, stop, out, comp, p, q, end);
+    return {first, second, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class U, class V,
+            class F = ranges::less, class P = identity, class Q = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<U> &&
+             SizedRandomRange<V> &&
+             mergeable<iterator_t<R>, iterator_t<U>, iterator_t<V>, F, P, Q>
+  in_in_out_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>,
+                   borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, U &&other, V &&output, F comp = {},
+             P p = {}, Q q = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(other), policy_end(other),
+                   ranges::begin(output), policy_end(output), std::move(comp),
+                   std::move(p), std::move(q));
+  }
+};
+#else
+template <class Algorithm, Operation Kind> using PolicySet = Algorithm;
+#endif
 } // namespace __cf_algo
-inline constexpr __cf_algo::Merge merge{};
-inline constexpr __cf_algo::SetUnion set_union{};
-inline constexpr __cf_algo::SetIntersection set_intersection{};
-inline constexpr __cf_algo::SetDifference set_difference{};
-inline constexpr __cf_algo::SetSymmetricDifference set_symmetric_difference{};
-inline constexpr __cf_algo::Includes includes{};
+inline constexpr __cf_algo::PolicySet<__cf_algo::Merge,
+                                      __cf_algo::Operation::Merge>
+    merge{};
+inline constexpr __cf_algo::PolicySet<__cf_algo::SetUnion,
+                                      __cf_algo::Operation::Union>
+    set_union{};
+inline constexpr __cf_algo::PolicySet<__cf_algo::SetIntersection,
+                                      __cf_algo::Operation::Intersection>
+    set_intersection{};
+inline constexpr __cf_algo::PolicySet<__cf_algo::SetDifference,
+                                      __cf_algo::Operation::Difference>
+    set_difference{};
+inline constexpr __cf_algo::PolicySet<__cf_algo::SetSymmetricDifference,
+                                      __cf_algo::Operation::Symmetric>
+    set_symmetric_difference{};
+inline constexpr __cf_algo::PolicyTwoRanges<__cf_algo::Includes, ranges::less>
+    includes{};
 } // namespace std::ranges
 namespace std {
 template <class I, class J, class O, class F>

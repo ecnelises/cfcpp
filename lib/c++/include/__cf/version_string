@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_algorithm_value>
 #include <__cf/version_string_view>
 #define __cpp_lib_erase_if 202002L
 #define __cpp_lib_constexpr_string 201907L
@@ -7,5 +8,9 @@
 #define __cpp_lib_string_resize_and_overwrite 202110L
 #endif
 #if __cplusplus >= 202603L
+#define __cpp_lib_hardened_basic_string 202502L
 #define __cpp_lib_to_string 202306L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_char_traits 202306L
 #endif

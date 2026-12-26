@@ -165,45 +165,168 @@ bool DependentValue::signed_kind(K kind) {
          kind == K::Long || kind == K::LLong;
 }
 
-Json DependentValue::json() const {
+// Keep the field envelope used by existing declaration images. Empty
+// lists have no expression. A single unbraced clause in T x{v} can be
+// represented by v alone. Nested and designated clauses retain their list.
+Json DependentValue::member_initializer() const {
+  Json init{{"brace", direct_init}};
+  if (is_init && elements.empty())
+    init["value_init"] = true;
+  else if (direct_init && elements.size() == 1 && !designated() &&
+           !elements.front().value->is_init)
+    init["expression"] = elements.front().value->json();
+  else
+    init["expression"] = json(true);
+  return init;
+}
+
+std::optional<DependentValue::LocalType>
+DependentValue::LocalType::parse(const Template &def,
+                                 std::span<const Token> ts) {
+  DependentValue::LocalType rt;
+  if (ts.empty())
+    return {};
+  if (ts.front().is("const")) {
+    rt.is_const = true;
+    ts = ts.subspan(1);
+  }
+  if (ts.empty())
+    return {};
+  if (ts.front().is("typename"))
+    ts = ts.subspan(1);
+  if (ts.empty())
+    return {};
+  if (ts.back().is("*")) {
+    rt.ref_or_ptr = K::Ptr;
+    ts = ts.first(ts.size() - 1);
+  } else if (ts.back().is("&&")) {
+    rt.ref_or_ptr = K::RRef;
+    ts = ts.first(ts.size() - 1);
+  } else if (ts.back().is("&")) {
+    rt.ref_or_ptr = K::Ref;
+    ts = ts.first(ts.size() - 1);
+  }
+  if (!ts.empty() && ts.back().is("const")) {
+    if (rt.is_const)
+      return {};
+    rt.is_const = true;
+    ts = ts.first(ts.size() - 1);
+  }
+  if (ts.empty())
+    return {};
+  if (ts[0].id()) {
+    auto tp = std::ranges::find(def.params, ts[0].text, &TemplateParam::name);
+    if (tp != def.params.end() && tp->type && !tp->pack &&
+        !tp->template_params) {
+      rt.type_param = size_t(tp - def.params.begin());
+      size_t k = 1;
+      while (k < ts.size()) {
+        if (k + 1 >= ts.size() || !ts[k].is("::") || !ts[k + 1].id() ||
+            keyword(ts[k + 1].text))
+          return {};
+        rt.member_path.push_back(ts[k + 1].text);
+        k += 2;
+      }
+      return rt;
+    }
+  }
+  if (auto sk = DependentValue::parse_scalar_type(ts); sk && *sk != K::Null) {
+    rt.scalar_type = *sk;
+    return rt;
+  }
+  return {};
+}
+
+Json DependentValue::LocalType::json() const {
+  Json tr;
+  if (type_param) {
+    tr["kind"] = "type-parameter";
+    tr["index"] = int(*type_param);
+  } else {
+    tr["kind"] = "scalar";
+    tr["type"] = scalar_name(*scalar_type);
+  }
+  if (!member_path.empty()) {
+    Json::Array ms;
+    for (const auto &m : member_path)
+      ms.emplace_back(m);
+    tr["members"] = std::move(ms);
+  }
+  if (is_const)
+    tr["const"] = true;
+  if (ref_or_ptr != K::Void)
+    tr["ref"] = ref_or_ptr == K::Ptr   ? "pointer"
+                : ref_or_ptr == K::Ref ? "lvalue"
+                                       : "rvalue";
+  return tr;
+}
+
+Json DependentValue::json(bool field_initializer) const {
   auto site = loc;
   site.site = 0;
   Json result{{"location", site.json()}};
-  if (op == "::" && type_query_param && !field_name.empty()) {
+  if (lambda) {
+    result["kind"] = "lambda";
+    Json::Array head;
+    for (auto &name : lambda->template_parameters)
+      head.emplace_back(name);
+    result["template_parameters"] = std::move(head);
+    result["capture_default"] = lambda->capture_default;
+    if (lambda->captures_this)
+      result["host"] = lambda->copy_this ? "copy" : "pointer";
+    Json::Array captures;
+    for (size_t i = 0; i < lambda->captures.size(); ++i) {
+      auto &cap = lambda->captures[i];
+      auto loc = cap.loc;
+      loc.site = 0;
+      captures.emplace_back(Json{{"name", cap.name},
+                                 {"location", loc.json()},
+                                 {"ref", cap.by_ref},
+                                 {"initialized", cap.initialized},
+                                 {"value", call_args[i]->json()}});
+    }
+    result["captures"] = std::move(captures);
+    Json::Array parameters;
+    for (auto &param : lambda->parameters) {
+      auto loc = param.loc;
+      loc.site = 0;
+      parameters.emplace_back(Json{{"name", param.name},
+                                   {"location", loc.json()},
+                                   {"type", param.type.json()}});
+    }
+    result["parameters"] = std::move(parameters);
+    if (lambda->result)
+      result["result"] = lambda->result->json();
+    else
+      result["deduced_result"] =
+          lambda->deduced_result == DeducedType::DecltypeAuto ? "decltype(auto)"
+                                                              : "auto";
+    result["static"] = lambda->is_static;
+    result["mutable"] = lambda->is_mutable;
+    result["consteval"] = lambda->is_consteval;
+    result["noexcept"] = lambda->is_noexcept;
+    if (right)
+      result["condition"] = right->json();
+    result["body"] = left->json();
+  } else if (op == "invoke") {
+    result["kind"] = "invoke";
+    result["target"] = left->json();
+    Json::Array args;
+    for (auto &arg : call_args)
+      args.push_back(arg->json());
+    result["arguments"] = std::move(args);
+  } else if (op == "::" && type_query_param && !field_name.empty()) {
     result["kind"] = "type-member";
     result["index"] = int(*type_query_param);
     result["name"] = field_name;
   } else if (op == "requires") {
-    auto json_req_type = [&](const ReqType &rt) -> Json {
-      Json tr;
-      if (rt.type_param) {
-        tr["kind"] = "type-parameter";
-        tr["index"] = int(*rt.type_param);
-      } else {
-        tr["kind"] = "scalar";
-        tr["type"] = scalar_name(*rt.scalar_type);
-      }
-      if (!rt.member_path.empty()) {
-        Json::Array ms;
-        for (const auto &m : rt.member_path)
-          ms.emplace_back(m);
-        tr["members"] = std::move(ms);
-      }
-      if (rt.is_const)
-        tr["const"] = true;
-      if (rt.ref_or_ptr != K::Void)
-        tr["ref"] = rt.ref_or_ptr == K::Ptr   ? "pointer"
-                    : rt.ref_or_ptr == K::Ref ? "lvalue"
-                                              : "rvalue";
-      return tr;
-    };
     Json::Array ps;
     for (const auto &rp : req_params) {
       auto rloc = rp.loc;
       rloc.site = 0;
       ps.push_back({{"name", rp.name},
                     {"location", rloc.json()},
-                    {"type", json_req_type(rp.type)}});
+                    {"type", rp.type.json()}});
     }
     Json::Array rs;
     for (const auto &req : requirements) {
@@ -215,7 +338,7 @@ Json DependentValue::json() const {
         rr["expression"] = req.expr->json();
       } else if (req.kind == Requirement::Kind::Type) {
         rr["kind"] = "type";
-        rr["type"] = json_req_type(req.type);
+        rr["type"] = req.type.json();
       } else if (req.kind == Requirement::Kind::Nested) {
         rr["kind"] = "nested";
         rr["expression"] = req.expr->json();
@@ -281,16 +404,28 @@ Json DependentValue::json() const {
     result["kind"] = op == "." ? "member" : "arrow";
     result["object"] = left->json();
     result["name"] = field_name;
-  } else if (op == "fold" && fold_pack && left) {
-    result["kind"] = "fold";
-    result["operator"] = fold_op;
-    result["pack"] = int(*fold_pack);
-    if (fold_is_method_pack)
-      result["method_pack"] = true;
-    result["right_fold"] = fold_right;
+  } else if (expansion && left) {
+    result["kind"] = op;
+    auto describe = [](Json &out, PackExpansion::Slot slot) {
+      out["pack"] = int(slot.index);
+      if (slot.method)
+        out["method_pack"] = true;
+    };
+    if (expansion->slots.size() == 1) {
+      describe(result, expansion->slots.front());
+    } else {
+      Json::Array packs;
+      for (auto slot : expansion->slots)
+        describe(packs.emplace_back(), slot);
+      result["packs"] = std::move(packs);
+    }
     result["pattern"] = left->json();
-    if (right)
-      result["init"] = right->json();
+    if (op == "fold") {
+      result["operator"] = fold_op;
+      result["right_fold"] = fold_right;
+      if (right)
+        result["init"] = right->json();
+    }
   } else if (op == "[]" && left && right) {
     result["kind"] = "subscript";
     result["object"] = left->json();
@@ -385,9 +520,20 @@ Json DependentValue::json() const {
     result["name"] = object_name;
   } else if (is_init) {
     Json::Array elems;
-    for (auto &e : elements)
-      elems.push_back(e->json());
-    result["kind"] = "init";
+    for (auto &e : elements) {
+      if (e.designator.empty()) {
+        elems.push_back(e.value->json());
+        continue;
+      }
+      auto name_loc = e.loc;
+      name_loc.site = 0;
+      elems.push_back(Json{{"name", e.designator},
+                           {"location", name_loc.json()},
+                           {"value", e.value->json()}});
+    }
+    result["kind"] = designated() ? "designated-init" : "init";
+    if (direct_init && !field_initializer)
+      result["direct"] = true;
     result["elements"] = std::move(elems);
   } else if (!callee_name.empty()) {
     Json::Array args;
@@ -540,7 +686,7 @@ Json DependentValue::json() const {
   return result;
 }
 
-bool is_fold_op(string_view op) {
+bool DependentValue::fold_operator(string_view op) {
   return op == "+" || op == "-" || op == "*" || op == "/" || op == "%" ||
          op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" ||
          op == "&&" || op == "||" || op == "==" || op == "!=" || op == "<" ||
@@ -818,47 +964,65 @@ Expr DependentValue::parse_float(Context &ctx, const Token &token) {
 }
 
 namespace {
-struct ValueReader {
+struct ValueReader : ValueScope {
   Context &ctx;
   const Template &def;
   std::span<const Token> input;
-  std::span<const string> fields;
-  std::span<const string> method_params;
-  bool allow_this_fields = false;
   bool allow_assign = false;
-  std::span<const string> methods;
-  bool allow_this = false;
   size_t count = 0;
   size_t nodes = 0;
-  bool allow_pack_ref = false;
-  std::optional<size_t> *used_pack = nullptr;
-  bool *pack_conflict = nullptr;
-  std::optional<size_t> method_pack = std::nullopt;
-  bool *used_method_pack = nullptr;
 
   bool record_pack(size_t index, bool is_method = false) {
-    if (!allow_pack_ref || !used_pack || !pack_conflict)
+    if (!expansion)
       return false;
-    bool cur_is_method = used_method_pack && *used_method_pack;
-    if (*used_pack && (**used_pack != index || cur_is_method != is_method)) {
-      *pack_conflict = true;
-      return false;
-    }
-    *used_pack = index;
-    if (used_method_pack)
-      *used_method_pack = is_method;
+    expansion->add(index, is_method);
     return true;
   }
 
-  ValuePattern parse_sub(std::span<const Token> sub, unsigned depth) {
-    ValueReader r{ctx,           def,
-                  sub,           fields,
-                  method_params, allow_this_fields,
-                  allow_assign,  methods,
-                  allow_this,    count,
-                  nodes,         allow_pack_ref,
-                  used_pack,     pack_conflict,
-                  method_pack,   used_method_pack};
+  // An ellipsis after a call argument binds the packs in that argument.
+  // Otherwise pass its unexpanded uses up to the enclosing pattern.
+  bool call_arguments(vector<ValuePattern> &args, unsigned depth) {
+    if (!input.empty() && !input.front().is(")")) {
+      for (;;) {
+        if (args.size() >= 16)
+          return false;
+        PackExpansion use;
+        auto outer = std::exchange(expansion, &use);
+        auto arg = conditional(depth + 1);
+        expansion = outer;
+        if (!arg)
+          return false;
+        if (!input.empty() && input.front().is("...")) {
+          if (use.empty() || ++nodes > 512)
+            return false;
+          auto spread = std::make_shared<DependentValue>();
+          spread->op = "pack-expansion";
+          spread->loc = next().loc;
+          spread->expansion = std::make_shared<PackExpansion>(std::move(use));
+          spread->left = std::move(arg);
+          arg = std::move(spread);
+        } else {
+          for (auto slot : use.slots)
+            if (!record_pack(slot.index, slot.method))
+              return false;
+        }
+        args.push_back(std::move(arg));
+        if (input.empty() || !input.front().is(","))
+          break;
+        next();
+      }
+    }
+    return !input.empty() && next().is(")");
+  }
+
+  ValuePattern parse_sub(std::span<const Token> sub, unsigned depth,
+                         PackExpansion *fold = nullptr) {
+    auto r = *this;
+    r.input = sub;
+    if (fold) {
+      r.expansion = fold;
+      r.allow_assign = false;
+    }
     auto v = r.conditional(depth + 1);
     count = r.count;
     nodes = r.nodes;
@@ -917,100 +1081,42 @@ struct ValueReader {
         auto fold_node = std::make_shared<DependentValue>();
         fold_node->loc = token.loc;
         fold_node->op = "fold";
-        if (di == 0 && inner.size() >= 3 && is_fold_op(inner[1].text)) {
-          // Unary left fold: (... op E)
-          std::optional<size_t> p_idx;
-          bool p_bad = false;
-          bool p_method = false;
-          ValueReader sub{ctx,      def,           inner.subspan(2),
-                          fields,   method_params, allow_this_fields,
-                          false,    methods,       allow_this,
-                          count,    nodes,         true,
-                          &p_idx,   &p_bad,        method_pack,
-                          &p_method};
-          auto pat = sub.conditional(depth + 1);
-          if (!pat || !sub.input.empty() || !p_idx || p_bad)
+        // Keep the expansion pattern on the left of the semantic node
+        // regardless of the written direction. A binary fold has exactly
+        // one operand containing an unexpanded pack.
+        if (inner.size() >= 3 && (di == 0 || di + 1 == inner.size())) {
+          bool right = di != 0;
+          const auto &op = inner[right ? di - 1 : 1];
+          if (!DependentValue::fold_operator(op.text))
             return {};
-          count = sub.count;
-          nodes = sub.nodes;
-          fold_node->fold_pack = *p_idx;
-          fold_node->fold_is_method_pack = p_method;
-          fold_node->fold_op = inner[1].text;
-          fold_node->fold_right = false;
-          fold_node->left = std::move(pat);
-          input = after;
-          return fold_node;
-        }
-        if (di + 1 == inner.size() && di >= 2 &&
-            is_fold_op(inner[di - 1].text)) {
-          // Unary right fold: (E op ...)
-          std::optional<size_t> p_idx;
-          bool p_bad = false;
-          bool p_method = false;
-          ValueReader sub{ctx,      def,           inner.subspan(0, di - 1),
-                          fields,   method_params, allow_this_fields,
-                          false,    methods,       allow_this,
-                          count,    nodes,         true,
-                          &p_idx,   &p_bad,        method_pack,
-                          &p_method};
-          auto pat = sub.conditional(depth + 1);
-          if (!pat || !sub.input.empty() || !p_idx || p_bad)
+          auto operand = right ? inner.first(di - 1) : inner.subspan(2);
+          PackExpansion use;
+          fold_node->left = parse_sub(operand, depth, &use);
+          if (!fold_node->left || use.empty())
             return {};
-          count = sub.count;
-          nodes = sub.nodes;
-          fold_node->fold_pack = *p_idx;
-          fold_node->fold_is_method_pack = p_method;
-          fold_node->fold_op = inner[di - 1].text;
-          fold_node->fold_right = true;
-          fold_node->left = std::move(pat);
+          fold_node->expansion = std::make_shared<PackExpansion>(std::move(use));
+          fold_node->fold_op = op.text;
+          fold_node->fold_right = right;
           input = after;
           return fold_node;
         }
         if (di >= 2 && di + 2 < inner.size() &&
             inner[di - 1].text == inner[di + 1].text &&
-            is_fold_op(inner[di - 1].text)) {
-          // Binary fold: (L op ... op R)
-          std::optional<size_t> lp_idx, rp_idx;
-          bool lp_bad = false, rp_bad = false;
-          bool lp_method = false, rp_method = false;
-          ValueReader lsub{ctx,       def,           inner.subspan(0, di - 1),
-                           fields,    method_params, allow_this_fields,
-                           false,     methods,       allow_this,
-                           count,     nodes,         true,
-                           &lp_idx,   &lp_bad,       method_pack,
-                           &lp_method};
-          auto lpat = lsub.conditional(depth + 1);
-          if (!lpat || !lsub.input.empty() || lp_bad)
-            return {};
-          count = lsub.count;
-          nodes = lsub.nodes;
-          ValueReader rsub{ctx,       def,           inner.subspan(di + 2),
-                           fields,    method_params, allow_this_fields,
-                           false,     methods,       allow_this,
-                           count,     nodes,         true,
-                           &rp_idx,   &rp_bad,       method_pack,
-                           &rp_method};
-          auto rpat = rsub.conditional(depth + 1);
-          if (!rpat || !rsub.input.empty() || rp_bad)
-            return {};
-          count = rsub.count;
-          nodes = rsub.nodes;
-          if (lp_idx.has_value() == rp_idx.has_value())
+            DependentValue::fold_operator(inner[di - 1].text)) {
+          PackExpansion left, right;
+          auto lhs = parse_sub(inner.first(di - 1), depth, &left);
+          auto rhs = parse_sub(inner.subspan(di + 2), depth, &right);
+          if (!lhs || !rhs || left.empty() == right.empty())
             return {};
           fold_node->fold_op = inner[di - 1].text;
-          if (lp_idx) {
-            fold_node->fold_pack = *lp_idx;
-            fold_node->fold_is_method_pack = lp_method;
-            fold_node->fold_right = true;
-            fold_node->left = std::move(lpat);
-            fold_node->right = std::move(rpat);
-          } else {
-            fold_node->fold_pack = *rp_idx;
-            fold_node->fold_is_method_pack = rp_method;
-            fold_node->fold_right = false;
-            fold_node->left = std::move(rpat);
-            fold_node->right = std::move(lpat);
+          fold_node->fold_right = !left.empty();
+          if (left.empty()) {
+            std::swap(lhs, rhs);
+            std::swap(left, right);
           }
+          fold_node->expansion = std::make_shared<PackExpansion>(std::move(left));
+          fold_node->left = std::move(lhs);
+          fold_node->right = std::move(rhs);
           input = after;
           return fold_node;
         }
@@ -1032,68 +1138,15 @@ struct ValueReader {
       node = std::make_shared<DependentValue>();
       node->loc = token.loc;
     }
-    if (!token.is("(") && (token.is("true") || token.is("false"))) {
+    if (token.is("[") && allow_lambda) {
+      result = DependentValue::parse_lambda(ctx, def, input, *this, token.loc);
+      if (!result)
+        return {};
+    } else if (!token.is("(") && (token.is("true") || token.is("false"))) {
       node->literal_kind = K::Bool;
       node->literal = token.is("true") ? 1 : 0;
     } else if (token.is("requires") && !input.empty() &&
                (input.front().is("(") || input.front().is("{"))) {
-      auto parse_req_type = [&](std::span<const Token> ts)
-          -> std::optional<DependentValue::ReqType> {
-        DependentValue::ReqType rt;
-        if (ts.empty())
-          return {};
-        if (ts.front().is("const")) {
-          rt.is_const = true;
-          ts = ts.subspan(1);
-        }
-        if (ts.empty())
-          return {};
-        if (ts.front().is("typename"))
-          ts = ts.subspan(1);
-        if (ts.empty())
-          return {};
-        if (ts.back().is("*")) {
-          rt.ref_or_ptr = K::Ptr;
-          ts = ts.first(ts.size() - 1);
-        } else if (ts.back().is("&&")) {
-          rt.ref_or_ptr = K::RRef;
-          ts = ts.first(ts.size() - 1);
-        } else if (ts.back().is("&")) {
-          rt.ref_or_ptr = K::Ref;
-          ts = ts.first(ts.size() - 1);
-        }
-        if (!ts.empty() && ts.back().is("const")) {
-          if (rt.is_const)
-            return {};
-          rt.is_const = true;
-          ts = ts.first(ts.size() - 1);
-        }
-        if (ts.empty())
-          return {};
-        if (ts[0].id()) {
-          auto tp =
-              std::ranges::find(def.params, ts[0].text, &TemplateParam::name);
-          if (tp != def.params.end() && tp->type && !tp->pack &&
-              !tp->template_params) {
-            rt.type_param = size_t(tp - def.params.begin());
-            size_t k = 1;
-            while (k < ts.size()) {
-              if (k + 1 >= ts.size() || !ts[k].is("::") || !ts[k + 1].id() ||
-                  keyword(ts[k + 1].text))
-                return {};
-              rt.member_path.push_back(ts[k + 1].text);
-              k += 2;
-            }
-            return rt;
-          }
-        }
-        if (auto sk = DependentValue::parse_scalar_type(ts);
-            sk && *sk != K::Null) {
-          rt.scalar_type = *sk;
-          return rt;
-        }
-        return {};
-      };
       vector<string> extended_params(method_params.begin(),
                                      method_params.end());
       FileSet rpseen(extended_params.begin(), extended_params.end());
@@ -1140,7 +1193,8 @@ struct ValueReader {
           if (!name_tok.id() || keyword(name_tok.text) ||
               !rpseen.insert(name_tok.text).second)
             return {};
-          auto rt = parse_req_type(part.first(part.size() - 1));
+          auto rt = DependentValue::LocalType::parse(
+              def, part.first(part.size() - 1));
           if (!rt)
             return {};
           node->req_params.push_back(
@@ -1169,9 +1223,15 @@ struct ValueReader {
       auto body = input.subspan(1, close_br - 1);
       auto after_req = input.subspan(close_br + 1);
       auto parse_with_params = [&](std::span<const Token> sub) -> ValuePattern {
-        ValueReader r{ctx,   def,   sub,     fields, extended_params,
-                      false, false, methods, false,  count,
-                      nodes, false, nullptr, nullptr};
+        ValueReader r{{.fields = fields,
+                       .method_params = extended_params,
+                       .methods = methods},
+                      ctx,
+                      def,
+                      sub,
+                      false,
+                      count,
+                      nodes};
         auto v = r.conditional(depth + 1);
         count = r.count;
         nodes = r.nodes;
@@ -1212,7 +1272,7 @@ struct ValueReader {
         DependentValue::Requirement req;
         req.loc = rspan.front().loc;
         if (rspan.front().is("typename")) {
-          auto rt = parse_req_type(rspan.subspan(1));
+          auto rt = DependentValue::LocalType::parse(def, rspan.subspan(1));
           if (!rt || (!rt->type_param && !rt->scalar_type))
             return {};
           req.kind = DependentValue::Requirement::Kind::Type;
@@ -1384,8 +1444,10 @@ struct ValueReader {
       node->literal = 0;
     } else if (token.is("sizeof") && input.size() >= 4 && input[0].is("...") &&
                input[1].is("(") && input[2].id() && input[3].is(")")) {
-      if (method_pack && *method_pack < method_params.size() &&
-          input[2].text == method_params[*method_pack]) {
+      auto method_pack = std::ranges::find_if(method_packs, [&](size_t i) {
+        return i < method_params.size() && input[2].text == method_params[i];
+      });
+      if (method_pack != method_packs.end()) {
         next();
         next();
         next();
@@ -1477,20 +1539,7 @@ struct ValueReader {
       if (!input.empty() && input.front().is("(")) {
         next();
         vector<ValuePattern> parsed_args;
-        if (!input.empty() && !input.front().is(")")) {
-          for (;;) {
-            if (parsed_args.size() >= 16)
-              return {};
-            auto arg = conditional(depth + 1);
-            if (!arg)
-              return {};
-            parsed_args.push_back(std::move(arg));
-            if (input.empty() || !input.front().is(","))
-              break;
-            next();
-          }
-        }
-        if (input.empty() || !next().is(")"))
+        if (!call_arguments(parsed_args, depth))
           return {};
         node->is_member_call = true;
         node->callee_name = member.text;
@@ -1574,7 +1623,7 @@ struct ValueReader {
                       : method_params.end();
         if (mp != method_params.end()) {
           size_t mp_idx = size_t(mp - method_params.begin());
-          if (method_pack && mp_idx == *method_pack) {
+          if (std::ranges::find(method_packs, mp_idx) != method_packs.end()) {
             if (input.size() >= 3 && input[0].is("...") && input[1].is("[")) {
               next();
               next();
@@ -1862,24 +1911,7 @@ struct ValueReader {
                     if (ok) {
                       input = input.subspan(close_a + 2);
                       vector<ValuePattern> parsed_args;
-                      if (!input.empty() && !input.front().is(")")) {
-                        for (;;) {
-                          if (parsed_args.size() >= 16) {
-                            ok = false;
-                            break;
-                          }
-                          auto arg = conditional(depth + 1);
-                          if (!arg) {
-                            ok = false;
-                            break;
-                          }
-                          parsed_args.push_back(std::move(arg));
-                          if (input.empty() || !input.front().is(","))
-                            break;
-                          next();
-                        }
-                      }
-                      if (ok && !input.empty() && next().is(")")) {
+                      if (call_arguments(parsed_args, depth)) {
                         node->callee_name = std::move(rel_fn);
                         node->callee_template_args = std::move(parsed_targs);
                         node->call_args = std::move(parsed_args);
@@ -1901,20 +1933,7 @@ struct ValueReader {
                        (!methods.empty() || !mod_prefix.empty())) {
               next();
               vector<ValuePattern> parsed_args;
-              if (!input.empty() && !input.front().is(")")) {
-                for (;;) {
-                  if (parsed_args.size() >= 16)
-                    return {};
-                  auto arg = conditional(depth + 1);
-                  if (!arg)
-                    return {};
-                  parsed_args.push_back(std::move(arg));
-                  if (input.empty() || !input.front().is(","))
-                    break;
-                  next();
-                }
-              }
-              if (input.empty() || !next().is(")"))
+              if (!call_arguments(parsed_args, depth))
                 return {};
               if (!spelling.contains("::") &&
                   std::ranges::find(methods, spelling) != methods.end()) {
@@ -1988,6 +2007,19 @@ struct ValueReader {
       }
     } else if (!token.is("("))
       return {};
+    // Make an enclosing-object access explicit. Captured variables
+    // themselves remain ordinary fields of the closure.
+    if (!result && lambda_this && node->op.empty() &&
+        (node->is_member_call ||
+         (!node->field_name.empty() &&
+          (token.is("this") ||
+           std::ranges::find(captures, node->field_name) == captures.end())))) {
+      auto host = std::make_shared<DependentValue>();
+      host->loc = token.loc;
+      host->op = "this";
+      node->op = "->";
+      node->left = std::move(host);
+    }
     if (!result)
       result = std::move(node);
     while (result && !input.empty()) {
@@ -2004,20 +2036,7 @@ struct ValueReader {
         if (!input.empty() && input.front().is("(")) {
           next();
           vector<ValuePattern> parsed_args;
-          if (!input.empty() && !input.front().is(")")) {
-            for (;;) {
-              if (parsed_args.size() >= 16)
-                return {};
-              auto arg = conditional(depth + 1);
-              if (!arg)
-                return {};
-              parsed_args.push_back(std::move(arg));
-              if (input.empty() || !input.front().is(","))
-                break;
-              next();
-            }
-          }
-          if (input.empty() || !next().is(")"))
+          if (!call_arguments(parsed_args, depth))
             return {};
           next_node->is_member_call = true;
           next_node->callee_name = mem_tok.text;
@@ -2026,6 +2045,16 @@ struct ValueReader {
           next_node->field_name = mem_tok.text;
         }
         result = std::move(next_node);
+      } else if (input.front().is("(") && allow_lambda) {
+        if (++nodes > 512)
+          return {};
+        auto call = std::make_shared<DependentValue>();
+        call->loc = next().loc;
+        call->op = "invoke";
+        call->left = std::move(result);
+        if (!call_arguments(call->call_args, depth))
+          return {};
+        result = std::move(call);
       } else if (input.front().is("[")) {
         if (++nodes > 512)
           return {};
@@ -2116,7 +2145,7 @@ struct ValueReader {
     return node;
   }
 
-  ValuePattern initializer(unsigned depth) {
+  ValuePattern initializer(unsigned depth, bool direct = false) {
     if (input.empty() || depth >= 64 || nodes >= 512)
       return {};
     if (!input.front().is("{")) {
@@ -2130,14 +2159,30 @@ struct ValueReader {
     auto node = std::make_shared<DependentValue>();
     node->loc = open.loc;
     node->is_init = true;
+    node->direct_init = direct;
     ++nodes;
+    bool designated = !input.empty() && input.front().is(".");
     while (!input.empty() && !input.front().is("}")) {
-      if (node->elements.size() >= 256)
+      if (node->elements.size() >= 256 || input.front().is(".") != designated)
         return {};
-      auto elem = initializer(depth + 1);
-      if (!elem)
+      DependentValue::InitClause clause;
+      bool direct_member = false;
+      if (designated) {
+        next();
+        if (input.size() < 2 || !input.front().id() ||
+            keyword(input.front().text))
+          return {};
+        auto &name = next();
+        clause.designator = name.text;
+        clause.loc = name.loc;
+        direct_member = input.front().is("{");
+        if (!direct_member && !next().is("="))
+          return {};
+      }
+      clause.value = initializer(depth + 1, direct_member);
+      if (!clause.value)
         return {};
-      node->elements.push_back(std::move(elem));
+      node->elements.push_back(std::move(clause));
       if (!input.empty() && input.front().is(","))
         next();
       else
@@ -2150,41 +2195,63 @@ struct ValueReader {
 };
 } // namespace
 
-ValuePattern DependentValue::parse(
-    Context &ctx, const Template &def, std::span<const Token> tokens,
-    std::span<const string> fields, bool allow_init,
-    std::span<const string> method_params, bool allow_this_fields,
-    bool allow_assign, std::span<const string> methods, bool allow_this,
-    std::optional<size_t> method_pack) {
-  ValueReader reader{ctx,
-                     def,
-                     tokens,
-                     fields,
-                     method_params,
-                     allow_this_fields,
-                     allow_assign,
-                     methods,
-                     allow_this,
-                     0,
-                     0,
-                     false,
-                     nullptr,
-                     nullptr,
-                     method_pack,
-                     nullptr};
-  auto value =
-      allow_init && !tokens.empty() && tokens.front().is("{")
-          ? reader.initializer(0)
-          : (allow_assign ? reader.assign_expr(0) : reader.conditional(0));
+DelayedBody ValueSubstitution::defer(ValuePattern value, int depth) const {
+  return {{},    {scope}, definition.scope, owner,
+          depth, false,   &definition,      std::move(value)};
+}
+
+Expr ValueSubstitution::expression(const DependentValue &node) const {
+  return require_input(node.substitute(*this));
+}
+
+Expr ValueSubstitution::initializer(const DependentValue &node) const {
+  if (!node.is_init)
+    return expression(node);
+  Args clauses;
+  clauses.reserve(node.elements.size());
+  for (const auto &clause : node.elements) {
+    auto value = initializer(*clause.value);
+    if (!clause.designator.empty()) {
+      value =
+          ctx.make(N::Init, clause.loc, nullptr, {value}, clause.designator);
+      value->bits = clause.value->direct_init;
+    }
+    clauses.push_back(value);
+  }
+  return ctx.make(N::Init, node.loc, nullptr, std::move(clauses),
+                  node.designated() ? "designated" : "");
+}
+
+ValuePattern DependentValue::parse(Context &ctx, const Template &def,
+                                   std::span<const Token> tokens,
+                                   ValueForm form, ValueScope names) {
+  ValueReader reader{names, ctx, def, tokens,
+                     form == ValueForm::Assignment || names.in_function};
+  ValuePattern value;
+  if ((form == ValueForm::CopyInit || form == ValueForm::DirectInit) &&
+      !tokens.empty() && tokens.front().is("{"))
+    value = reader.initializer(0, form == ValueForm::DirectInit);
+  else
+    value = reader.allow_assign ? reader.assign_expr(0) : reader.conditional(0);
   return reader.input.empty() ? value : nullptr;
 }
 
-ValuePattern DependentValue::parse_return_body(
-    Context &ctx, const Template &def, std::span<const Token> body_tokens,
-    std::span<const string> fields, std::span<const string> method_params,
-    string_view self_name, bool allow_this_fields, bool allow_void,
-    std::span<const string> methods, bool allow_this, string_view class_name,
-    bool allow_deduced, std::optional<size_t> method_pack) {
+ValuePattern
+DependentValue::parse_return_body(Context &ctx, const Template &def,
+                                  std::span<const Token> body_tokens,
+                                  const BodyContext &body) {
+  auto parse_value = [&](std::span<const Token> tokens,
+                         std::span<const string> params,
+                         ValueForm form = ValueForm::Expression) {
+    auto names = body.names;
+    names.method_params = params;
+    names.allow_lambda = true;
+    names.in_function = true;
+    return DependentValue::parse(ctx, def, tokens, form, names);
+  };
+  auto class_name = body.class_name;
+  auto self_name = body.returns_self ? class_name : string_view{};
+  bool allow_deduced = body.allow_deduced;
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -2219,7 +2286,7 @@ ValuePattern DependentValue::parse_return_body(
     }
     return toks.size();
   };
-  const bool func_is_void = allow_void;
+  const bool func_is_void = body.allow_void;
   auto make_if_node = [](const Loc &loc, string_view if_op, ValuePattern cond,
                          ValuePattern then_branch,
                          ValuePattern else_branch = nullptr) -> ValuePattern {
@@ -2301,9 +2368,7 @@ ValuePattern DependentValue::parse_return_body(
     if (names.empty())
       return {};
     auto init_toks = decl_toks.subspan(close_br + 2);
-    auto init =
-        DependentValue::parse(ctx, def, init_toks, fields, true, cur_params,
-                              allow_this_fields, false, methods, allow_this);
+    auto init = parse_value(init_toks, cur_params, ValueForm::CopyInit);
     if (!init)
       return {};
     auto node = std::make_shared<DependentValue>();
@@ -2328,27 +2393,10 @@ ValuePattern DependentValue::parse_return_body(
       flag = true;
       ++pos;
     }
-    size_t eq = decl_toks.size();
-    int pd = 0, bd = 0, brd = 0;
-    for (size_t i = pos; i < decl_toks.size(); ++i) {
-      auto &t = decl_toks[i];
-      if (t.is("("))
-        ++pd;
-      else if (t.is(")") && pd > 0)
-        --pd;
-      else if (t.is("["))
-        ++bd;
-      else if (t.is("]") && bd > 0)
-        --bd;
-      else if (t.is("{"))
-        ++brd;
-      else if (t.is("}") && brd > 0)
-        --brd;
-      else if (!pd && !bd && !brd && t.is("=")) {
-        eq = i;
-        break;
-      }
-    }
+    size_t eq = pos;
+    while (eq < decl_toks.size() && !decl_toks[eq].is("=") &&
+           !decl_toks[eq].is("{"))
+      ++eq;
     if (eq >= decl_toks.size() || eq < pos + 2 || eq + 1 >= decl_toks.size() ||
         !decl_toks[eq - 1].id() || keyword(decl_toks[eq - 1].text))
       return {};
@@ -2394,10 +2442,13 @@ ValuePattern DependentValue::parse_return_body(
     } else {
       return {};
     }
-    auto init_toks = decl_toks.subspan(eq + 1);
-    node->left = DependentValue::parse(ctx, def, init_toks, fields, false,
-                                       cur_params, allow_this_fields, false,
-                                       methods, allow_this, method_pack);
+    bool direct = decl_toks[eq].is("{");
+    auto init_toks = decl_toks.subspan(eq + !direct);
+    bool typed = node->let_self || node->cast_kind || node->cast_param;
+    node->left = parse_value(init_toks, cur_params,
+                             !typed   ? ValueForm::Expression
+                             : direct ? ValueForm::DirectInit
+                                      : ValueForm::CopyInit);
     return node->left ? node : nullptr;
   };
   auto parse_stmt = [&](auto &&self_fn, std::span<const Token> toks,
@@ -2457,13 +2508,13 @@ ValuePattern DependentValue::parse_return_body(
       }
       if (bdepth != 0 || expr_toks.empty())
         return {};
-      if (!self_name.empty() && expr_toks.size() >= 3 &&
-          expr_toks.front().is(self_name) && expr_toks[1].is("{") &&
-          expr_toks.back().is("}"))
+      bool direct = !self_name.empty() && expr_toks.size() >= 3 &&
+                    expr_toks.front().is(self_name) && expr_toks[1].is("{") &&
+                    expr_toks.back().is("}");
+      if (direct)
         expr_toks = expr_toks.subspan(1);
-      return DependentValue::parse(ctx, def, expr_toks, fields, true,
-                                   cur_params, allow_this_fields, false,
-                                   methods, allow_this, method_pack);
+      return parse_value(expr_toks, cur_params,
+                         direct ? ValueForm::DirectInit : ValueForm::CopyInit);
     }
     auto parse_if =
         [&](auto &&self_if, std::span<const Token> if_toks, unsigned if_depth,
@@ -2506,9 +2557,7 @@ ValuePattern DependentValue::parse_return_body(
         if (close_p >= if_toks.size() || close_p <= pos + 1)
           return {{}, 0};
         auto cond_toks = if_toks.subspan(pos + 1, close_p - (pos + 1));
-        cond = DependentValue::parse(ctx, def, cond_toks, fields, false, params,
-                                     allow_this_fields, false, methods,
-                                     allow_this);
+        cond = parse_value(cond_toks, params);
         if (!cond)
           return {{}, 0};
         arm_start = close_p + 1;
@@ -2690,10 +2739,8 @@ ValuePattern DependentValue::parse_return_body(
       if (close_p >= toks.size() || close_p <= after_body + 2 ||
           close_p + 1 >= toks.size() || !toks[close_p + 1].is(";"))
         return {};
-      auto cond = DependentValue::parse(
-          ctx, def, toks.subspan(after_body + 2, close_p - (after_body + 2)),
-          fields, false, cur_params, allow_this_fields, false, methods,
-          allow_this);
+      auto cond = parse_value(
+          toks.subspan(after_body + 2, close_p - (after_body + 2)), cur_params);
       if (!cond)
         return {};
       auto node = std::make_shared<DependentValue>();
@@ -2718,9 +2765,7 @@ ValuePattern DependentValue::parse_return_body(
       if (close_p >= toks.size() || close_p <= 2 ||
           close_p + 1 >= toks.size() || !toks[close_p + 1].is("{"))
         return {};
-      auto cond = DependentValue::parse(
-          ctx, def, toks.subspan(2, close_p - 2), fields, false, cur_params,
-          allow_this_fields, false, methods, allow_this);
+      auto cond = parse_value(toks.subspan(2, close_p - 2), cur_params);
       if (!cond)
         return {};
       size_t close_b = find_match(toks, close_p + 1, "{", "}");
@@ -2765,9 +2810,8 @@ ValuePattern DependentValue::parse_return_body(
           }
           if (colon >= sw_toks.size() || colon == idx + 1)
             return {};
-          case_val = DependentValue::parse(
-              ctx, def, sw_toks.subspan(idx + 1, colon - (idx + 1)), fields,
-              false, cur_params, allow_this_fields, false, methods, allow_this);
+          case_val = parse_value(sw_toks.subspan(idx + 1, colon - (idx + 1)),
+                                 cur_params);
           if (!case_val)
             return {};
           idx = colon + 1;
@@ -2840,9 +2884,7 @@ ValuePattern DependentValue::parse_return_body(
       size_t close_p = find_match(toks, 1, "(", ")");
       if (close_p >= toks.size() || close_p <= 2)
         return {};
-      auto cond = DependentValue::parse(
-          ctx, def, toks.subspan(2, close_p - 2), fields, false, cur_params,
-          allow_this_fields, false, methods, allow_this);
+      auto cond = parse_value(toks.subspan(2, close_p - 2), cur_params);
       if (!cond)
         return {};
       auto [loop_body, after_loop] = parse_loop_body(close_p + 1);
@@ -2973,9 +3015,7 @@ ValuePattern DependentValue::parse_return_body(
             rf_node->op = "range_for";
             rf_node->let_const = bconst;
             rf_node->let_decl = bdecl;
-            rf_node->left = DependentValue::parse(
-                ctx, def, range_toks, fields, false, cur_params,
-                allow_this_fields, false, methods, allow_this);
+            rf_node->left = parse_value(range_toks, cur_params);
             if (!rf_node->left)
               return {};
             for (auto &bn : bnames)
@@ -3038,9 +3078,7 @@ ValuePattern DependentValue::parse_return_body(
         } else {
           return {};
         }
-        rf_node->left = DependentValue::parse(
-            ctx, def, range_toks, fields, false, cur_params, allow_this_fields,
-            false, methods, allow_this);
+        rf_node->left = parse_value(range_toks, cur_params);
         if (!rf_node->left)
           return {};
         cur_params.push_back(vname_tok.text);
@@ -3071,18 +3109,14 @@ ValuePattern DependentValue::parse_return_body(
           cur_params.push_back(init_decl->field_name);
           pushed_local = true;
         } else {
-          init_expr = DependentValue::parse(ctx, def, init_toks, fields, false,
-                                            cur_params, allow_this_fields, true,
-                                            methods, allow_this);
+          init_expr = parse_value(init_toks, cur_params, ValueForm::Assignment);
           if (!init_expr)
             return {};
         }
       }
       ValuePattern cond, step;
       if (!cond_toks.empty()) {
-        cond = DependentValue::parse(ctx, def, cond_toks, fields, false,
-                                     cur_params, allow_this_fields, false,
-                                     methods, allow_this);
+        cond = parse_value(cond_toks, cur_params);
         if (!cond) {
           if (pushed_local)
             cur_params.pop_back();
@@ -3090,9 +3124,7 @@ ValuePattern DependentValue::parse_return_body(
         }
       }
       if (!step_toks.empty()) {
-        step = DependentValue::parse(ctx, def, step_toks, fields, false,
-                                     cur_params, allow_this_fields, true,
-                                     methods, allow_this);
+        step = parse_value(step_toks, cur_params, ValueForm::Assignment);
         if (!step) {
           if (pushed_local)
             cur_params.pop_back();
@@ -3156,9 +3188,7 @@ ValuePattern DependentValue::parse_return_body(
     if (esemi == 0 || esemi >= toks.size())
       return {};
     auto stmt_toks = toks.subspan(0, esemi);
-    auto stmt_expr = DependentValue::parse(ctx, def, stmt_toks, fields, false,
-                                           cur_params, allow_this_fields, true,
-                                           methods, allow_this, method_pack);
+    auto stmt_expr = parse_value(stmt_toks, cur_params, ValueForm::Assignment);
     if (!stmt_expr)
       return {};
     if (esemi + 1 == toks.size()) {
@@ -3177,19 +3207,38 @@ ValuePattern DependentValue::parse_return_body(
     return make_seq_node(stmt_toks.front().loc, std::move(stmt_expr),
                          std::move(tail));
   };
-  vector<string> init_params(method_params.begin(), method_params.end());
+  auto params = body.names.method_params;
+  vector<string> init_params(params.begin(), params.end());
   return parse_stmt(parse_stmt, body_tokens, 0, init_params,
                     !func_is_void && !allow_deduced, false, false);
 }
 
-Result<Expr> DependentValue::substitute(
-    Context &ctx, const Template &def, const Scope &scope,
-    const vector<TemplateArgument> *bindings, Variable *self, Record *owner,
-    const vector<TemplateArgument> *method_bindings,
-    const vector<Expr> *method_pack_bindings) const {
+Result<Expr>
+DependentValue::substitute(Context &ctx, const Template &def,
+                           const Scope &scope,
+                           const vector<TemplateArgument> *bindings) const {
+  ValueSubstitution env{ctx, def, scope};
+  env.bindings = bindings;
+  return substitute(env);
+}
+
+Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
+  const auto &[ctx, def, scope, self, owner, method_bindings, arguments,
+               bindings, unevaluated, enclosing_function, specialization] = env;
+  auto function_pack = [&](size_t index) {
+    return arguments ? arguments->expansion(index) : nullptr;
+  };
   Parser p(ctx, {});
-  p.owner = owner;
+  p.unevaluated = unevaluated;
+  p.owner = owner ? owner : scope.parameter_owner;
   p.self = self;
+  auto bound_type = [&](size_t index, const Loc &loc) -> Ty {
+    if (bindings && index < bindings->size())
+      return (*bindings)[index].type;
+    if (index >= def.params.size())
+      return nullptr;
+    return TemplateMatch::bound_type(ctx, scope, def.params[index].name, loc);
+  };
   auto module_prefix_of = [](string_view path) -> string_view {
     if (!path.starts_with("__cf_module_"))
       return {};
@@ -3204,8 +3253,38 @@ Result<Expr> DependentValue::substitute(
     if (node.is_init)
       return failure("aggregate initializer requires a target type",
                      "E.init.member", node.loc);
+    auto call_arguments = [&](Args &out) -> Result<void> {
+      out.reserve(node.call_args.size());
+      for (auto &arg : node.call_args) {
+        if (arg->op == "pack-expansion") {
+          if (auto result = env.expand(*arg, out); !result)
+            return result;
+        } else {
+          auto value = self_fn(self_fn, *arg);
+          if (!value)
+            return std::unexpected(value.error());
+          out.push_back(*value);
+        }
+      }
+      return {};
+    };
+    if (node.lambda || node.op == "invoke") {
+      try {
+        if (node.lambda)
+          return node.instantiate_lambda(env);
+        auto target = self_fn(self_fn, *node.left);
+        if (!target)
+          return target;
+        Args args;
+        if (auto result = call_arguments(args); !result)
+          return std::unexpected(result.error());
+        return p.call(*target, std::move(args), node.loc);
+      } catch (const Error &e) {
+        return std::unexpected(e);
+      }
+    }
     if (node.op == "requires") {
-      auto resolve_req_type = [&](const DependentValue::ReqType &rt,
+      auto resolve_req_type = [&](const DependentValue::LocalType &rt,
                                   const Loc &rloc) -> Result<Ty> {
         Ty t = nullptr;
         if (rt.type_param) {
@@ -3213,11 +3292,7 @@ Result<Expr> DependentValue::substitute(
           if (index >= def.params.size())
             return failure("unbound type template parameter", "E.template",
                            rloc);
-          if (bindings && index < bindings->size())
-            t = (*bindings)[index].type;
-          else if (auto sit = scope.names.find(def.params[index].name);
-                   sit != scope.names.end())
-            t = sit->second;
+          t = bound_type(index, node.loc);
         } else if (rt.scalar_type) {
           t = ctx.types[*rt.scalar_type];
         }
@@ -3260,8 +3335,11 @@ Result<Expr> DependentValue::substitute(
             return ctx.literal(node.loc, ctx.types[K::Bool], 0);
           continue;
         }
-        auto sub = req.expr->substitute(ctx, def, scope, bindings, self, owner,
-                                        &local_bindings);
+        auto requirement = env;
+        requirement.parameters = &local_bindings;
+        requirement.unevaluated =
+            req.kind != DependentValue::Requirement::Kind::Nested;
+        auto sub = req.expr->substitute(requirement);
         if (!sub || !*sub)
           return ctx.literal(node.loc, ctx.types[K::Bool], 0);
         if (req.kind == DependentValue::Requirement::Kind::Nested) {
@@ -3308,19 +3386,16 @@ Result<Expr> DependentValue::substitute(
               if (a.type_param) {
                 auto index = *a.type_param;
                 Ty t = nullptr;
-                if (bindings && index < bindings->size())
-                  t = (*bindings)[index].type;
-                else if (auto sit = scope.names.find(def.params[index].name);
-                         sit != scope.names.end())
-                  t = sit->second;
+                t = bound_type(index, node.loc);
                 if (!t)
                   return ctx.literal(node.loc, ctx.types[K::Bool], 0);
                 cargs.push_back({t});
               } else if (a.scalar_type) {
                 cargs.push_back({ctx.types[*a.scalar_type]});
               } else {
-                auto val = a.value->substitute(ctx, def, scope, bindings, self,
-                                               owner, &local_bindings);
+                auto argument = env;
+                argument.parameters = &local_bindings;
+                auto val = a.value->substitute(argument);
                 if (!val)
                   return ctx.literal(node.loc, ctx.types[K::Bool], 0);
                 cargs.push_back({(*val)->type, *val});
@@ -3367,11 +3442,7 @@ Result<Expr> DependentValue::substitute(
             return failure("unbound type template parameter", "E.template",
                            node.loc);
           Ty t = nullptr;
-          if (bindings && index < bindings->size())
-            t = (*bindings)[index].type;
-          else if (auto sit = scope.names.find(def.params[index].name);
-                   sit != scope.names.end())
-            t = sit->second;
+          t = bound_type(index, node.loc);
           if (!t)
             return failure("unbound type template parameter", "E.template",
                            node.loc);
@@ -3379,7 +3450,9 @@ Result<Expr> DependentValue::substitute(
         } else if (a.scalar_type) {
           args.push_back({ctx.types[*a.scalar_type]});
         } else if (a.decltype_expr) {
-          auto val = self_fn(self_fn, *a.decltype_expr);
+          auto operand = env;
+          operand.unevaluated = true;
+          auto val = a.decltype_expr->substitute(operand);
           if (!val)
             return val;
           Expr e = *val;
@@ -3411,58 +3484,30 @@ Result<Expr> DependentValue::substitute(
                        node.loc);
       }
     }
-    if (node.op == "::" && node.type_query_param && !node.field_name.empty()) {
-      auto index = *node.type_query_param;
-      if (index >= def.params.size())
-        return failure("unbound type template parameter", "E.template",
-                       node.loc);
-      Ty t = nullptr;
-      if (bindings && index < bindings->size())
-        t = (*bindings)[index].type;
-      else if (auto it = scope.names.find(def.params[index].name);
-               it != scope.names.end())
-        t = it->second;
+    // [expr.unary.op] Only the unparenthesized qualified-id can form a
+    // pointer to member. Resolve it before ordinary value lookup, which
+    // would require an object for a non-static field.
+    bool address = node.op == "&" && !node.right && node.left &&
+                   !node.left->parenthesized && node.left->op == "::";
+    auto &id = address ? *node.left : node;
+    if (id.op == "::" && id.type_query_param && !id.field_name.empty()) {
+      auto t = bound_type(*id.type_query_param, id.loc);
       if (!t)
-        return failure("unbound type template parameter", "E.template",
-                       node.loc);
+        return failure("unbound type template parameter", "E.template", id.loc);
       try {
-        p.complete_class(t, node.loc);
+        p.complete_class(t, id.loc);
+        if (!t->object() || t->incomplete())
+          return failure("qualified member requires a complete class type",
+                         "E.lookup.name", id.loc);
+        if (address)
+          if (auto member = p.member_address(t, id.field_name, node.loc))
+            return member;
+        auto value =
+            p.named("::" + t->record->name + "::" + id.field_name, id.loc);
+        return address ? p.unary("&", value, node.loc) : value;
       } catch (const Error &e) {
-        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
-                       node.loc);
+        return std::unexpected(e);
       }
-      if (!t->object() || t->incomplete())
-        return failure("qualified member requires a complete class type",
-                       "E.template", node.loc);
-      Variable *found = nullptr;
-      std::unordered_set<const Record *> visited;
-      vector<Record *> queue{t->record};
-      visited.insert(t->record);
-      for (size_t qi = 0; qi < queue.size(); ++qi) {
-        Record *rec = queue[qi];
-        auto it = ctx.globals.find(rec->name + "::" + node.field_name);
-        if (it != ctx.globals.end()) {
-          Variable *v = it->second;
-          if (!v->owner || v->storage == Storage::Global ||
-              v->storage == Storage::Enumerator) {
-            if (found && found != v)
-              return failure("ambiguous qualified member '" + node.field_name +
-                                 "'",
-                             "E.lookup.ambiguous", node.loc);
-            found = v;
-            continue;
-          }
-        }
-        for (auto *base : rec->bases) {
-          if (base && base->type && base->type->record &&
-              visited.insert(base->type->record).second)
-            queue.push_back(base->type->record);
-        }
-      }
-      if (!found)
-        return failure("unresolved qualified member '" + node.field_name + "'",
-                       "E.lookup.name", node.loc);
-      return ctx.use(found, node.loc);
     }
     if ((node.op == "." || node.op == "->") && node.left &&
         node.is_member_call && !node.callee_name.empty()) {
@@ -3470,13 +3515,8 @@ Result<Expr> DependentValue::substitute(
       if (!base)
         return base;
       Args eval_args;
-      eval_args.reserve(node.call_args.size());
-      for (auto &a : node.call_args) {
-        auto formed_arg = self_fn(self_fn, *a);
-        if (!formed_arg)
-          return formed_arg;
-        eval_args.push_back(*formed_arg);
-      }
+      if (auto result = call_arguments(eval_args); !result)
+        return std::unexpected(result.error());
       try {
         Expr target = *base;
         if (node.op == "->")
@@ -3531,9 +3571,18 @@ Result<Expr> DependentValue::substitute(
         return failure(
             "invalid use of 'this' outside a non-static member function",
             "E.sema", node.loc);
+      if (owner && owner->lambda)
+        return p.lambda_host(node.loc, false);
       return ctx.use(self, node.loc);
     }
     if (!node.field_name.empty()) {
+      // A static member may be used before there is an object. Resolve it
+      // in this specialization and instantiate its initializer only on use.
+      if (owner) {
+        auto it = ctx.globals.find(owner->name + "::" + node.field_name);
+        if (it != ctx.globals.end() && it->second->owner == owner)
+          return ctx.use(p.require_static(it->second, node.loc), node.loc);
+      }
       if (!self || !owner)
         return failure("unresolved member '" + node.field_name +
                            "' in default member initializer",
@@ -3565,13 +3614,8 @@ Result<Expr> DependentValue::substitute(
                        "E.init.member", node.loc);
       if (self) {
         Args eval_args;
-        eval_args.reserve(node.call_args.size());
-        for (auto &a : node.call_args) {
-          auto formed_arg = self_fn(self_fn, *a);
-          if (!formed_arg)
-            return formed_arg;
-          eval_args.push_back(*formed_arg);
-        }
+        if (auto result = call_arguments(eval_args); !result)
+          return std::unexpected(result.error());
         try {
           Expr obj = p.unary("*", ctx.use(self, node.loc), node.loc);
           return p.call(p.member(obj, node.callee_name, node.loc, false, true),
@@ -3582,13 +3626,8 @@ Result<Expr> DependentValue::substitute(
         }
       }
       Args eval_args;
-      eval_args.reserve(node.call_args.size());
-      for (auto &a : node.call_args) {
-        auto formed_arg = self_fn(self_fn, *a);
-        if (!formed_arg)
-          return formed_arg;
-        eval_args.push_back(*formed_arg);
-      }
+      if (auto result = call_arguments(eval_args); !result)
+        return std::unexpected(result.error());
       Overloads cands;
       std::unordered_set<const Record *> visited;
       vector<Record *> queue{owner};
@@ -3628,13 +3667,8 @@ Result<Expr> DependentValue::substitute(
                        "E.init.member", node.loc);
       auto full = string(mod_prefix) + "::" + node.callee_name;
       Args eval_args;
-      eval_args.reserve(node.call_args.size());
-      for (auto &a : node.call_args) {
-        auto formed_arg = self_fn(self_fn, *a);
-        if (!formed_arg)
-          return formed_arg;
-        eval_args.push_back(*formed_arg);
-      }
+      if (auto result = call_arguments(eval_args); !result)
+        return std::unexpected(result.error());
       if (node.callee_template_args.empty() && !ctx.generic.contains(full)) {
         auto it = ctx.overloads.find(full);
         if (it != ctx.overloads.end() && it->second.size() == 1) {
@@ -3661,11 +3695,7 @@ Result<Expr> DependentValue::substitute(
                 return failure("unbound type template parameter", "E.template",
                                node.loc);
               Ty t = nullptr;
-              if (bindings && idx < bindings->size())
-                t = (*bindings)[idx].type;
-              else if (auto sit = scope.names.find(def.params[idx].name);
-                       sit != scope.names.end())
-                t = sit->second;
+              t = bound_type(idx, node.loc);
               if (!t)
                 return failure("unbound type template parameter", "E.template",
                                node.loc);
@@ -3692,154 +3722,57 @@ Result<Expr> DependentValue::substitute(
                        node.loc);
       }
     }
-    if (node.op == "fold" && node.fold_pack && node.fold_is_method_pack &&
-        node.left) {
-      if (!method_pack_bindings)
-        return failure("unbound method parameter pack", "E.template.pack",
-                       node.loc);
-      Expr init_expr = nullptr;
+    if (node.op == "fold" && node.expansion && node.left) {
+      Expr init = nullptr;
       if (node.right) {
-        auto r = self_fn(self_fn, *node.right);
-        if (!r)
-          return r;
-        init_expr = *r;
+        auto result = self_fn(self_fn, *node.right);
+        if (!result)
+          return result;
+        init = *result;
       }
-      if (method_pack_bindings->empty()) {
-        if (init_expr)
-          return init_expr;
-        if (node.fold_op == "&&")
-          return ctx.literal(node.loc, ctx.types[K::Bool], 1);
-        if (node.fold_op == "||")
-          return ctx.literal(node.loc, ctx.types[K::Bool], 0);
-        return failure("empty unary fold expression", "E.template.fold",
-                       node.loc);
-      }
-      vector<Expr> elems;
-      elems.reserve(method_pack_bindings->size());
-      auto mp_idx = *node.fold_pack;
-      for (const auto &pe : *method_pack_bindings) {
-        vector<TemplateArgument> local_mb;
-        if (method_bindings)
-          local_mb = *method_bindings;
-        if (mp_idx >= local_mb.size())
-          local_mb.resize(mp_idx + 1);
-        local_mb[mp_idx] = {nullptr, pe};
-        auto ev = node.left->substitute(ctx, def, scope, bindings, self, owner,
-                                        &local_mb, method_pack_bindings);
-        if (!ev)
-          return ev;
-        elems.push_back(*ev);
-      }
+      Args elems;
+      if (auto result = env.expand(node, elems); !result)
+        return std::unexpected(result.error());
       try {
+        if (elems.empty()) {
+          if (init)
+            return init;
+          if (node.fold_op == "&&" || node.fold_op == "||")
+            return ctx.literal(node.loc, ctx.types[K::Bool], node.fold_op == "&&");
+          if (node.fold_op == ",")
+            return p.convert(ctx.literal(node.loc, ctx.types[K::Int], 0),
+                             ctx.types[K::Void], Parser::Conversion::Explicit);
+          return failure("empty unary fold expression", "E.template.fold",
+                         node.loc);
+        }
         if (!node.fold_right) {
-          Expr acc = init_expr ? init_expr : elems.front();
-          size_t start = init_expr ? 0 : 1;
-          for (size_t i = start; i < elems.size(); ++i)
+          Expr acc = init ? init : elems.front();
+          for (size_t i = init ? 0 : 1; i < elems.size(); ++i)
             acc = p.binary(node.fold_op, acc, elems[i], node.loc);
           return acc;
-        } else {
-          Expr acc = init_expr ? init_expr : elems.back();
-          size_t count_e = init_expr ? elems.size() : elems.size() - 1;
-          for (size_t i = count_e; i > 0; --i)
-            acc = p.binary(node.fold_op, elems[i - 1], acc, node.loc);
-          return acc;
         }
-      } catch (const Error &e) {
-        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
-                       node.loc);
-      }
-    }
-    if (node.op == "fold" && node.fold_pack && node.left) {
-      auto p_idx = *node.fold_pack;
-      if (p_idx >= def.params.size())
-        return failure("unbound parameter pack", "E.template.pack", node.loc);
-      const auto &param = def.params[p_idx];
-      auto pit = scope.packs.find(param.name);
-      if (pit == scope.packs.end())
-        return failure("unbound parameter pack", "E.template.pack", node.loc);
-      Expr init_expr = nullptr;
-      if (node.right) {
-        auto r = self_fn(self_fn, *node.right);
-        if (!r)
-          return r;
-        init_expr = *r;
-      }
-      const auto &enames = pit->second.names;
-      if (enames.empty()) {
-        if (init_expr)
-          return init_expr;
-        if (node.fold_op == "&&")
-          return ctx.literal(node.loc, ctx.types[K::Bool], 1);
-        if (node.fold_op == "||")
-          return ctx.literal(node.loc, ctx.types[K::Bool], 0);
-        return failure("empty unary fold expression", "E.template.fold",
-                       node.loc);
-      }
-      vector<Expr> elems;
-      elems.reserve(enames.size());
-      for (const auto &ename : enames) {
-        Scope elem_scope = scope;
-        vector<TemplateArgument> elem_bindings;
-        if (bindings)
-          elem_bindings = *bindings;
-        if (param.type) {
-          auto nit = scope.names.find(ename);
-          if (nit == scope.names.end() || !nit->second)
-            return failure("unbound type pack element", "E.template.pack",
-                           node.loc);
-          elem_scope.names[param.name] = nit->second;
-          if (bindings && p_idx < elem_bindings.size())
-            elem_bindings[p_idx].type = nit->second;
-        } else {
-          auto vit = scope.vars.find(ename);
-          if (vit == scope.vars.end() || !vit->second || !vit->second->folded)
-            return failure("unbound value pack element", "E.template.pack",
-                           node.loc);
-          elem_scope.vars[param.name] = vit->second;
-          if (bindings && p_idx < elem_bindings.size())
-            elem_bindings[p_idx].value = vit->second->folded;
-        }
-        auto ev = node.left->substitute(ctx, def, elem_scope,
-                                        bindings ? &elem_bindings : nullptr,
-                                        self, owner, method_bindings);
-        if (!ev)
-          return ev;
-        elems.push_back(*ev);
-      }
-      try {
-        if (!node.fold_right) {
-          Expr acc = init_expr ? init_expr : elems.front();
-          size_t start = init_expr ? 0 : 1;
-          for (size_t i = start; i < elems.size(); ++i)
-            acc = p.binary(node.fold_op, acc, elems[i], node.loc);
-          return acc;
-        } else {
-          Expr acc = init_expr ? init_expr : elems.back();
-          size_t count_e = init_expr ? elems.size() : elems.size() - 1;
-          for (size_t i = count_e; i > 0; --i)
-            acc = p.binary(node.fold_op, elems[i - 1], acc, node.loc);
-          return acc;
-        }
+        Expr acc = init ? init : elems.back();
+        for (size_t i = elems.size() - size_t(!init); i > 0; --i)
+          acc = p.binary(node.fold_op, elems[i - 1], acc, node.loc);
+        return acc;
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.template" : e.code,
                        node.loc);
       }
     }
     if (node.pack_index_param && node.pack_index_is_method && node.left) {
+      auto method_pack_bindings = function_pack(*node.pack_index_param);
       if (!method_pack_bindings)
         return failure("unbound method parameter pack", "E.template.pack",
                        node.loc);
       auto idx_res = self_fn(self_fn, *node.left);
       if (!idx_res)
         return idx_res;
-      auto c = try_constant(ctx, *idx_res);
-      if (!c || !(*idx_res)->type || !(*idx_res)->type->plain->integral())
-        return failure("pack index must be an integral constant expression",
-                       "E.template.pack", node.loc);
-      if ((ir::sign((*idx_res)->type->ir_type()) && int64_t(c->bits) < 0) ||
-          c->bits >= method_pack_bindings->size())
-        return failure("pack index out of range", "E.template.pack", node.loc);
-      return (*method_pack_bindings)[c->bits];
+      auto pos = checked_pack_index(ctx, *idx_res, method_pack_bindings->size(),
+                                    node.loc);
+      if (!pos)
+        return std::unexpected(pos.error());
+      return (*method_pack_bindings)[*pos];
     }
     if (node.pack_index_param && node.left) {
       auto p_idx = *node.pack_index_param;
@@ -3851,20 +3784,18 @@ Result<Expr> DependentValue::substitute(
       auto idx_res = self_fn(self_fn, *node.left);
       if (!idx_res)
         return idx_res;
-      auto c = try_constant(ctx, *idx_res);
-      if (!c || !(*idx_res)->type || !(*idx_res)->type->plain->integral())
-        return failure("pack index must be an integral constant expression",
-                       "E.template.pack", node.loc);
-      if ((ir::sign((*idx_res)->type->ir_type()) && int64_t(c->bits) < 0) ||
-          c->bits >= pit->second.names.size())
-        return failure("pack index out of range", "E.template.pack", node.loc);
-      auto vit = scope.vars.find(pit->second.names[c->bits]);
+      auto pos =
+          checked_pack_index(ctx, *idx_res, pit->second.names.size(), node.loc);
+      if (!pos)
+        return std::unexpected(pos.error());
+      auto vit = scope.vars.find(pit->second.names[*pos]);
       if (vit == scope.vars.end() || !vit->second || !vit->second->folded)
         return failure("unbound value pack element", "E.template.pack",
                        node.loc);
       return vit->second->folded;
     }
     if (node.pack_size_method_param) {
+      auto method_pack_bindings = function_pack(*node.pack_size_method_param);
       if (!method_pack_bindings)
         return failure("unbound method parameter pack", "E.template.pack",
                        node.loc);
@@ -3893,7 +3824,9 @@ Result<Expr> DependentValue::substitute(
       return e;
     }
     if (node.op == "sizeof-expr" && node.left) {
-      auto sub = self_fn(self_fn, *node.left);
+      auto operand = env;
+      operand.unevaluated = true;
+      auto sub = node.left->substitute(operand);
       if (!sub)
         return sub;
       Ty t = (*sub)->type;
@@ -3917,11 +3850,10 @@ Result<Expr> DependentValue::substitute(
       if (index >= def.params.size())
         return failure("unbound type template parameter", "E.template",
                        node.loc);
-      auto it = scope.names.find(def.params[index].name);
-      if (it == scope.names.end() || !it->second)
+      Ty t = bound_type(index, node.loc);
+      if (!t)
         return failure("unbound type template parameter", "E.template",
                        node.loc);
-      Ty t = it->second;
       if (t->ref())
         t = t->elem;
       if (node.op == "alignof")
@@ -3955,7 +3887,16 @@ Result<Expr> DependentValue::substitute(
         if (index < bindings->size())
           value = (*bindings)[index].value;
       } else {
-        auto it = scope.vars.find(def.params[index].name);
+        if (index >= def.params.size())
+          return failure("unbound constant template parameter", "E.template",
+                         node.loc);
+        const auto &name = def.params[index].name;
+        if (scope.parameter_owner &&
+            p.parameter_member(scope, name, &node.loc)) {
+          p.scopes.back() = scope;
+          return p.named(name, node.loc);
+        }
+        auto it = scope.vars.find(name);
         if (it != scope.vars.end())
           value = it->second->folded;
       }
@@ -4002,11 +3943,10 @@ Result<Expr> DependentValue::substitute(
         if (index >= def.params.size())
           return failure("unbound type template parameter", "E.template",
                          node.loc);
-        auto it = scope.names.find(def.params[index].name);
-        if (it == scope.names.end() || !it->second)
+        target = bound_type(index, node.loc);
+        if (!target)
           return failure("unbound type template parameter", "E.template",
                          node.loc);
-        target = it->second;
         try {
           p.complete_class(target, node.loc);
         } catch (const Error &e) {

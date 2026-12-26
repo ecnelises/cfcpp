@@ -3,6 +3,7 @@ purpose = "Reject dereference when no elements remain"
 clauses = ["counted.iter.elem"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <iterator>
 int main() {

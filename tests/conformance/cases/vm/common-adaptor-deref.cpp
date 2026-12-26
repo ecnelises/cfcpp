@@ -3,6 +3,7 @@ purpose = "Reject dereference of the sentinel alternative"
 clauses = ["common.iter.access"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <iterator>
 struct End {

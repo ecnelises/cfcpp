@@ -25,3 +25,6 @@
 #define __cpp_lib_function_ref 202604L
 #define __cpp_lib_reference_wrapper 202403L
 #endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_functional 202306L
+#endif

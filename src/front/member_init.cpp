@@ -6,6 +6,90 @@
 #include <algorithm>
 
 namespace cf::front {
+// [class.base.init] The parser and the semantic template instantiator
+// supply explicit initializers. Visit subobjects in declaration order in
+// both cases, checking potential cleanup in the constructor's context.
+Args Parser::member_prelude(Function *f, const Map<Expr> &init, Expr delegate,
+                            const Loc &delegate_loc) {
+  Args prelude;
+  auto require_part = [&](Variable *field) {
+    if (f->owner->is_union || field->anonymous_union)
+      return;
+    auto saved_base = initializing_base;
+    initializing_base = field->is_base ? field->type->record : nullptr;
+    require_destructor(field->type, f->loc);
+    initializing_base = saved_base;
+  };
+  if (f->dtor) {
+    // [class.dtor] Calls to base and member destructors belong to this
+    // definition, including when nobody constructs a complete object.
+    for (auto field : f->owner->fields)
+      if (!f->owner->abstract || !field->is_virtual_base)
+        require_part(field);
+  }
+  if (f->ctor) {
+    if (delegate) {
+      auto target = delegate->fn;
+      while (target) {
+        if (target == f)
+          diagnostic(delegate_loc, "cyclic constructor delegation",
+                     "E.class.delegate_cycle");
+        auto body = target->body;
+        if (!body || body->children.empty() || body->arg()->kind != N::Delegate)
+          break;
+        target = body->arg()->arg()->fn;
+      }
+      prelude.push_back(
+          ctx.make(N::Delegate, delegate_loc, nullptr, {delegate}));
+      require_destructor(f->owner->type, f->loc);
+    } else {
+      bool set_dynamic = f->owner->polymorphic();
+      for (auto field : f->owner->fields) {
+        if (f->owner->abstract && field->is_virtual_base)
+          continue;
+        // [class.base.init] Check potential cleanup in the constructor's
+        // access context, omitting the synthetic anonymous union holder.
+        require_part(field);
+        if (set_dynamic && !field->is_base) {
+          prelude.push_back(ctx.make(N::SetDynamic, f->loc));
+          set_dynamic = false;
+        }
+        if (f->owner->is_union && !init.empty() && !init.contains(field->name))
+          continue;
+        auto value = init.contains(field->name) ? init.at(field->name)
+                                                : member_default(field, f->loc);
+        if (f->owner->is_union && !value)
+          continue;
+        // [class.base.init] If no variant is explicitly initialized and
+        // none has a default member initializer, the anonymous union has
+        // no active member. Its synthetic holder has no ctor to invoke.
+        if (!value && field->anonymous_union &&
+            std::ranges::none_of(field->type->record->fields, [](auto part) {
+              return part->has_initializer();
+            }))
+          continue;
+        if (!value && field->type->aggregate()) {
+          auto saved_base = initializing_base;
+          if (field->is_base)
+            initializing_base = field->type->record;
+          value = default_initialize(field->type, field->loc);
+          initializing_base = saved_base;
+        }
+        if (!value && field->type->ref())
+          diagnostic(f->loc, "uninitialized reference member");
+        if (value) {
+          auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
+          n->var = field;
+          prelude.push_back(n);
+        }
+      }
+      if (set_dynamic)
+        prelude.push_back(ctx.make(N::SetDynamic, f->loc));
+    }
+  }
+  return prelude;
+}
+
 // [class.mem.general], [temp.inst] Save a default member initializer
 // or default argument without instantiating names in its operands.
 // Balanced subexpressions such as lambda bodies can contain commas.
@@ -70,16 +154,20 @@ Tokens Parser::capture_initializer(const Loc &loc, bool parameter, bool equal) {
   }
   return Tokens(tokens.begin() + start, tokens.begin() + pos);
 }
+void Parser::save_default(Variable *v, DelayedBody saved) {
+  v->pending_default = true;
+  ctx.default_initializers.emplace(v, std::move(saved));
+}
+
 void Parser::save_default(Variable *field, bool equal) {
   bool parameter = field->storage == Storage::Parameter;
   auto code = capture_initializer(field->loc, parameter, equal);
-  field->pending_default = true;
   auto record = owner ? owner : friend_class;
   if (record && !record->complete)
     class_defaults.push_back(field);
-  ctx.default_initializers.emplace(
-      field, DelayedBody{std::move(code), parameter ? scopes : vector<Scope>{},
-                         ns, record, template_depth});
+  save_default(field, DelayedBody{std::move(code),
+                                  parameter ? scopes : vector<Scope>{}, ns,
+                                  record, template_depth});
 }
 
 namespace {
@@ -283,166 +371,116 @@ void check_default(DefaultWalk &walk, Expr e, Use use, bool allocation) {
 }
 } // namespace
 
-Expr Parser::parameter_default(Variable *v, const Loc &use) {
-  if (v->init)
-    return v->init;
-  auto parse = [&](Parser &parser) {
-    auto start = parser.pos;
-    auto value = parser.initialize(
-        v->type, parser.is("{") ? parser.braced() : parser.expression(2));
-    // [dcl.fct.default] sizeof and decltype have already discarded
-    // their operands. A remaining use of a parameter is evaluated.
+// [dcl.fct.default], [class.mem.general] Both forms of a delayed
+// initializer use the same destination type and definition context. Only
+// the source of the expression differs between replay and substitution.
+Expr Parser::default_initializer(Variable *v, const DelayedBody *saved) {
+  bool parameter = v->storage == Storage::Parameter;
+  bool direct = false;
+  size_t start = pos;
+  Expr init;
+  if (saved && saved->semantic_body) {
+    ValueSubstitution subst{ctx, *saved->semantic_def, scopes.back(), self,
+                            owner};
+    init = subst.initializer(*saved->semantic_body);
+    direct = saved->semantic_body->direct_init;
+  } else {
+    if (saved) {
+      if (parameter)
+        need("=");
+      else
+        direct = !take("=");
+      start = pos;
+    }
+    init = is("{") ? braced() : expression(2);
+    if (saved && !done())
+      error(parameter ? "trailing tokens after default argument"
+                      : "trailing tokens after member initializer");
+  }
+  auto value =
+      direct ? direct_list(v->type, init) : copy_initialize(v->type, init);
+  if (parameter) {
+    // sizeof and decltype have already discarded their operands. A
+    // remaining use of a parameter is potentially evaluated.
     DefaultWalk walk{ctx};
     check_default(walk, value, parameter_use(v->type));
-    if (ctx.opt.track_definitions())
-      DefinitionIndex::remember_default(
-          ctx, value,
-          std::span(parser.tokens).subspan(start, parser.pos - start));
-    return value;
-  };
-  if (!v->pending_default)
-    return v->init = parse(*this);
+    if (ctx.opt.track_definitions()) {
+      if (saved && saved->semantic_body)
+        DefinitionIndex::remember_default(
+            ctx, value,
+            saved->semantic_body->canonical_tokens(*saved->semantic_def));
+      else
+        DefinitionIndex::remember_default(
+            ctx, value, std::span(tokens).subspan(start, pos - start));
+    }
+  }
+  return value;
+}
+
+Expr Parser::instantiate_default(Variable *v, const Loc &use) {
   auto &saved = ctx.default_initializers.at(v);
-  if (saved.evaluating)
-    diagnostic(use, "recursive instantiation of a default argument",
-               "E.param.default");
+  bool parameter = v->storage == Storage::Parameter;
+  if (parameter) {
+    if (saved.evaluating)
+      diagnostic(use, "recursive instantiation of a default argument",
+                 "E.param.default");
+  } else {
+    if (saved.evaluating || !saved.owner->complete)
+      diagnostic(
+          v->loc,
+          "default member initializer requires its enclosing class to be "
+          "complete",
+          "E.init.member");
+    if (template_depth > 96)
+      diagnostic(v->loc, "template instantiation depth exceeded", "E.template");
+  }
   Parser p(ctx, saved.tokens);
   p.ns = saved.ns;
   p.owner = saved.owner;
   p.scopes = saved.scopes;
   p.template_depth = std::max(saved.depth, template_depth);
+  if (!parameter)
+    p.self =
+        ctx.variable("this", ty.ptr(p.owner->type), v->loc, Storage::Parameter);
   saved.evaluating = true;
   try {
-    p.need("=");
-    v->init = parse(p);
-    if (!p.done())
-      p.error("trailing tokens after default argument");
+    v->init = p.default_initializer(v, &saved);
   } catch (Error &e) {
     saved.evaluating = false;
-    v->init = nullptr;
-    note_instantiation(e, ctx.opt, use, "default argument for " + v->name);
+    if (parameter)
+      note_instantiation(e, ctx.opt, use, "default argument for " + v->name);
     throw;
   }
   v->pending_default = false;
   ctx.default_initializers.erase(v);
-  return v->init;
-}
-
-Expr Parser::member_default(Variable *field, const Loc &use) {
-  if (use)
-    return default_at(member_default(field), use,
-                      fn ? string_view(fn->name) : string_view{});
-  if (!field->pending_default)
-    return field->init;
-  if (auto dep = ctx.dependent_defaults.find(field);
-      dep != ctx.dependent_defaults.end()) {
-    auto &saved = dep->second;
-    if (saved.evaluating || !saved.owner->complete)
-      diagnostic(field->loc,
-                 "default member initializer requires its enclosing class to "
-                 "be complete",
-                 "E.init.member");
-    if (template_depth > 96)
-      diagnostic(field->loc, "template instantiation depth exceeded",
-                 "E.template");
-    Parser p(ctx, {});
-    p.ns = scope_of(saved.owner->name);
-    p.owner = saved.owner;
-    p.template_depth = std::max(saved.depth, template_depth);
-    p.self = ctx.variable("this", ty.ptr(p.owner->type), field->loc,
-                          Storage::Parameter);
-    saved.evaluating = true;
-    try {
-      if (saved.value_init) {
-        auto empty = ctx.make(N::Init, saved.loc);
-        field->init = saved.brace_init ? p.direct_list(field->type, empty)
-                                       : p.convert(empty, field->type);
-      } else if (saved.value->is_init) {
-        auto substitute_init = [&](auto &&self_fn,
-                                   const DependentValue &node) -> Expr {
-          if (node.is_init) {
-            auto list = ctx.make(N::Init, node.loc);
-            for (auto &el : node.elements)
-              list->children.push_back(self_fn(self_fn, *el));
-            return list;
-          }
-          return require_input(node.substitute(
-              ctx, *saved.pattern, saved.binding, nullptr, p.self, p.owner));
-        };
-        auto list = substitute_init(substitute_init, *saved.value);
-        field->init = saved.brace_init ? p.direct_list(field->type, list)
-                                       : p.initialize(field->type, list, true);
-      } else {
-        auto expr = require_input(saved.value->substitute(
-            ctx, *saved.pattern, saved.binding, nullptr, p.self, p.owner));
-        if (saved.brace_init) {
-          auto list = ctx.make(N::Init, saved.loc, nullptr, {expr});
-          field->init = p.direct_list(field->type, list);
-        } else
-          field->init = p.initialize(field->type, expr);
-      }
-      field->initializer_self = p.self;
-      field->pending_default = false;
-      auto &ctor = p.owner->default_ctor;
-      if ((!ctor.method || (ctor.method->defaulted_first() &&
-                            !ctor.method->explicit_noexcept)) &&
-          can_throw(field->init)) {
-        ctor.no_throw = false;
-        if (ctor.method)
-          ctor.method->no_throw = false;
-      }
-    } catch (const Error &) {
-      saved.evaluating = false;
-      throw;
-    }
-    ctx.dependent_defaults.erase(field);
-    return field->init;
-  }
-  auto &saved = ctx.default_initializers.at(field);
-  if (saved.evaluating || !saved.owner->complete)
-    diagnostic(field->loc,
-               "default member initializer requires its enclosing class to be "
-               "complete",
-               "E.init.member");
-  if (template_depth > 96)
-    diagnostic(field->loc, "template instantiation depth exceeded",
-               "E.template");
-  Parser p(ctx, saved.tokens);
-  p.ns = saved.ns;
-  p.owner = saved.owner;
-  p.scopes = saved.scopes;
-  p.template_depth = std::max(saved.depth, template_depth);
-  p.self = ctx.variable("this", ty.ptr(p.owner->type), field->loc,
-                        Storage::Parameter);
-  saved.evaluating = true;
-  try {
-    auto equal = p.take("=");
-    auto value = p.is("{") ? p.braced() : p.expression(2);
-    if (!p.done())
-      p.error("trailing tokens after member initializer");
-    auto list = value->kind == N::Init && value->text != "direct";
-    if (list && !equal)
-      field->init = p.direct_list(field->type, value);
-    else if (list)
-      field->init = p.convert(value, field->type);
-    else
-      field->init = p.initialize(field->type, value);
-    field->initializer_self = p.self;
-    field->pending_default = false;
+  if (!parameter) {
+    v->initializer_self = p.self;
     auto &ctor = p.owner->default_ctor;
     if ((!ctor.method ||
          (ctor.method->defaulted_first() && !ctor.method->explicit_noexcept)) &&
-        can_throw(field->init)) {
+        can_throw(v->init)) {
       ctor.no_throw = false;
       if (ctor.method)
         ctor.method->no_throw = false;
     }
-  } catch (const Error &) {
-    saved.evaluating = false;
-    throw;
   }
-  ctx.default_initializers.erase(field);
-  return field->init;
+  return v->init;
+}
+
+Expr Parser::parameter_default(Variable *v, const Loc &use) {
+  if (v->init)
+    return v->init;
+  if (v->pending_default)
+    return instantiate_default(v, use);
+  return v->init = default_initializer(v);
+}
+
+Expr Parser::member_default(Variable *field, const Loc &use) {
+  auto value =
+      field->pending_default ? instantiate_default(field, use) : field->init;
+  return use ? default_at(value, use,
+                          fn ? string_view(fn->name) : string_view{})
+             : value;
 }
 
 // [except.spec] A query for the implicit exception specification can

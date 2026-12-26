@@ -10,6 +10,8 @@ struct DeclarationAttributes {
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };
+Result<size_t> checked_pack_index(Context &ctx, Expr index, size_t count,
+                                  const Loc &loc);
 struct Spec {
   bool constant = false, immediate = false, inline_decl = false,
        is_static = false, external = false;
@@ -133,6 +135,7 @@ class Parser {
   size_t try_scope = 0;
   Expr move_operand(Expr operand, bool throwing = false) const;
   Expr initialize_result(Ty type, Expr operand, bool throwing = false);
+  Expr return_statement(Expr operand, const Loc &loc);
   Coroutine &start_coroutine(Loc loc);
   Expr coroutine_call(string name, Args args, Loc loc);
   Expr await_expression(Expr operand, Loc loc, string origin);
@@ -209,8 +212,13 @@ class Parser {
                       Record *through = nullptr,
                       Record *lookup = nullptr) const;
   void require_type_access(const string &name, const Loc &loc) const;
-  bool inherit_constructors(const string &name, string_view qualifier,
+  struct Qualifier {
+    string spelling;
+    Ty type = nullptr;
+  };
+  bool inherit_constructors(const string &name, const Qualifier &qualifier,
                             const Loc &loc);
+  void inherit_constructors(Record &derived, Ty base, const Loc &loc);
   void inherited_candidates(Overloads &result, Record &record, const Args &args,
                             const Loc &loc, bool implicit);
   Overloads converting_constructors(const string &name, const Args &args,
@@ -218,7 +226,10 @@ class Parser {
   Expr invoke_constructor(Record &target, Function *ctor, Args args, Loc loc);
   bool inherited_viable(Record &target, Function *ctor, const Args &args,
                         const Loc &loc, bool nonthrowing);
-  bool import_member(const string &name, const Loc &loc);
+  bool import_member(Ty base, const string &name, const Loc &loc,
+                     bool type_only);
+  void merge_members(Record &record);
+  void complete_layout(Record &record);
   int member_offset(Record *derived, Record *base, const string &name,
                     Record *lookup = nullptr) const;
   int base_offset(Record *derived, Record *base) const;
@@ -236,7 +247,7 @@ class Parser {
   vector<string> ordinary_paths(const string &name, const Loc *use,
                                 bool as_template = false) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
-                      Ty *conversion = nullptr, string *qualifier = nullptr,
+                      Ty *conversion = nullptr, Qualifier *qualifier = nullptr,
                       size_t stop = 0, string prefix = {});
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
@@ -298,6 +309,7 @@ class Parser {
   Ty pointer_ops(Ty type);
   Ty member_address_type(const Function &function) const;
   Expr member_address(Loc loc);
+  Expr member_address(Ty type, const string &id, Loc loc);
   Expr parse_offsetof(Loc loc);
   Expr member_relationship(Loc loc, bool pair);
   enum class FunctionOrder { Call, Reversed, Address };
@@ -312,6 +324,9 @@ class Parser {
   std::optional<int> member_delta(Ty from, Ty to,
                                   bool explicit_cast = false) const;
   Ty deduce(Ty pattern, Expr init, const Loc &loc);
+  Ty deduce_variable(Ty pattern, Expr &init, bool direct, Ty &replacement,
+                     const Loc &loc);
+  void check_placeholder(Ty &replacement, Ty pattern, Ty type, const Loc &loc);
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false);
   Vars parameters(bool &variadic);
   Ty record(bool define);
@@ -327,28 +342,50 @@ class Parser {
   void complete_special_members(Record &record);
   void add_field(Record &record, Variable &field);
   void check_mutable(Ty type, const Loc &loc, bool function = false) const;
-  void instantiate_fields(const Template &def, Record &record);
-  void instantiate_semantic_method(Function *f, const Template &def,
-                                   const DependentValue &body);
+  void instantiate_members(const Template &def, const DependentClass &pattern,
+                           Record &record);
+  void instantiate_nested_types(const Template &def,
+                                const DependentClass &pattern, Record &record);
+  void instantiate_methods(const Template &def, const DependentClass &pattern,
+                           Record &record);
+  void instantiate_fields(const Template &def, const DependentClass &pattern,
+                          Record &record);
+  void instantiate_parameters(Function &f, const Template &def,
+                              std::span<const DependentParameter> parameters);
+  void instantiate_semantic_body(Function &f, const DelayedBody &saved);
+  Args member_prelude(Function *f, const Map<Expr> &init, Expr delegate,
+                      const Loc &delegate_loc);
+  void initialize_constant(Variable &var, Expr init, bool direct);
+  Ty constant_type(const Template &def, const DependentType &pattern,
+                   Expr &auto_init, bool direct, Ty &replacement,
+                   const Loc &loc);
+  bool satisfies_pattern(const Template &def, const DependentValue &constraint);
+  void save_default(Variable *v, DelayedBody saved);
   Tokens capture_initializer(const Loc &loc, bool parameter, bool equal);
   void save_default(Variable *field, bool equal);
   Expr source_location(Ty type, const Loc &loc, string function);
   Expr default_at(Expr init, const Loc &loc, string_view function);
+  Expr default_initializer(Variable *v, const DelayedBody *saved = nullptr);
+  Expr instantiate_default(Variable *v, const Loc &use);
   Expr member_default(Variable *field, const Loc &use = {});
   Expr parameter_default(Variable *parameter, const Loc &use);
   void default_exceptions(Record &record);
   void request_destruction(Record &record, const Loc &loc, bool include_self);
   void require_destructor(Ty type, const Loc &loc);
   void base_clause(Record *r);
+  Variable *add_base(Record *r, Ty type, const Loc &loc, Access access,
+                     bool is_virtual);
+  void finish_bases(Record *r);
   Expr base_cast(Expr e, Ty target, int offset);
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);
   Expr type_id_expression(Loc loc);
   void item();
   std::optional<string> namespace_target(const string &name,
                                          const Loc &use = {}) const;
-  void resolve_qualifier(string &name, const Loc &loc) const;
+  Ty resolve_qualifier(string &name, const Loc &loc) const;
   void namespace_decl(bool inlined);
   void using_decl();
+  void import_enumerator(Variable *member, const Loc &loc);
   void parse_static_assert();
   Expr declaration(bool global, bool field = false, bool decision = false,
                    DeclarationAttributes prefix = {});
@@ -357,6 +394,8 @@ class Parser {
                  bool global, Vars *expanded = nullptr);
   Function *function(const Declarator &d, const Spec &spec, bool ctor = false,
                      bool dtor = false, bool block = false);
+  void complete_signature(Function *f);
+  void finish_function_body(Function *f, const Template *pattern);
   void function_body(Function *f);
   void require_body(Function *f, const Loc &use);
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
@@ -377,6 +416,8 @@ class Parser {
   Expr initializer(Ty type, bool direct = false);
   Ty array_bound(Ty type, Expr init, const Loc &loc);
   Expr direct_list(Ty type, Expr value);
+  Expr direct_paren(Ty type, Args args, const Loc &loc);
+  Expr copy_initialize(Ty type, Expr value);
   Expr initialize(Ty type, Expr value, bool list = false);
   Expr braced();
   Expr aggregate_clause(Ty type, const Args &clauses, size_t &consumed);
@@ -419,6 +460,11 @@ class Parser {
   void attach_annotations(const Args &values, Variable *v = nullptr,
                           Function *f = nullptr, Ty t = nullptr,
                           const Template *pattern = nullptr);
+  Record &begin_closure(const Loc &loc, string_view identity = {});
+  void add_capture(Record &closure, Args &values, const Token &name, Ty type,
+                   Expr init);
+  Expr lambda_host(const Loc &loc, bool copy);
+  void finish_closure(Record &closure);
   Expr lambda();
   Expr lambda_pointer(Expr e, Ty dest);
   void template_parameters(Template &def);
@@ -432,7 +478,7 @@ class Parser {
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
                               size_t body) const;
   const vector<string> *pack(const string &name) const;
-  void expand_packs();
+  void expand_packs(unsigned depth = 0);
   string pack_index(const string &name, Loc loc);
   Expr postfix(Expr value);
   Expr named(string name, Loc loc);
@@ -535,6 +581,7 @@ class Parser {
   // A static data initializer is not a complete-class context. Retain
   // its declaration point even when we parse it after completing the class.
   const Variable *static_initializer = nullptr;
+  const Variable *namespace_initializer = nullptr;
   // [temp.dep.candidate] Only ordinary namespace lookup is limited to
   // the definition context. ADL also searches at instantiation.
   unsigned definition_epoch() const {

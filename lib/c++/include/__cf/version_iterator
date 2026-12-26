@@ -5,3 +5,11 @@
 #if __cplusplus >= 202302L
 #define __cpp_lib_move_iterator_concept 202207L
 #endif
+#define __cpp_lib_array_constexpr 201811L
+#define __cpp_lib_constexpr_iterator 201811L
+#define __cpp_lib_null_iterators 201304L
+#if __cplusplus >= 202603L
+#define __cpp_lib_hardened_counted_iterator 202506L
+#define __cpp_lib_hardened_common_iterator 202506L
+#define __cpp_lib_freestanding_iterator 202306L
+#endif

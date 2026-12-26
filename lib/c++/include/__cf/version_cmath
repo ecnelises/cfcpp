@@ -2,3 +2,6 @@
 #define __cpp_lib_hypot 201603L
 #define __cpp_lib_interpolate 201902L
 #define __cpp_lib_math_special_functions 201603L
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_cstdlib 202306L
+#endif

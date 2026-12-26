@@ -11,9 +11,17 @@ import semantic_template_using;
 using Elem = Derived<int>::value_type;
 static_assert(sizeof(Elem) == sizeof(int));
 
+enum class Color { red = 42 };
+struct Paint {
+  enum { red = 42 };
+};
+static_assert(NamedValue<Color>::red == Color::red);
+static_assert(NamedValue<Paint>::red == 42);
+
 constexpr Derived<int> d1(10);
 static_assert(d1.x == 13);
 static_assert(d1.read() == 13);
+static_assert(d1.read(29) == 42);
 static_assert(d1.calc(5) == 18);
 static_assert(d1.calc(5, 7) == 25);
 

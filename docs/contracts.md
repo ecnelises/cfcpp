@@ -34,6 +34,24 @@ predicate in a required constant expression results in a diagnostic.
 Runtime termination calls `abort` for a hosted native target, traps for a
 freestanding target and reports `E.vm.contract` in the checked VM.
 
+### Hardened library preconditions
+
+In C++26 the library selects `quick-enforce` for the
+[hardened preconditions](https://timsong-cpp.github.io/cppwp/n5050/structure.specifications)
+covered by its 19 `__cpp_lib_hardened_*` feature macros. An invalid
+access terminates without invoking a user violation handler, including
+under `-fcontracts=ignore` and `-fcontracts=observe`. A required
+constant expression that takes this path fails compilation.
+
+The [shared check](../lib/c++/include/__cf/hardened) runs before
+operations that rely on the precondition, such as calling a user
+accessor for an out-of-bounds `mdspan` index. Earlier editions keep
+their existing VM precondition diagnostics. The
+[feature table](../tests/library_features.tsv) records the defining
+header and minimum macro value for each edition.
+
+### Function assertions
+
 [Function assertions](https://timsong-cpp.github.io/cppwp/n5050/dcl.contract.func)
 are evaluated by the callee. The translation unit providing the definition
 selects the policy, including for indirect calls. Use consistent settings

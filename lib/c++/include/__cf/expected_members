@@ -201,19 +201,19 @@ swap(expected &a, expected &b) noexcept(__cf::nothrow_swap_expected<Value, E>)
 constexpr bool has_value() const noexcept { return __has; }
 constexpr explicit operator bool() const noexcept { return __has; }
 constexpr E &error() & noexcept {
-  __builtin_cfcpp_precondition(!__has);
+  __CF_HARDENED(!__has);
   return __storage.error;
 }
 constexpr const E &error() const & noexcept {
-  __builtin_cfcpp_precondition(!__has);
+  __CF_HARDENED(!__has);
   return __storage.error;
 }
 constexpr E &&error() && noexcept {
-  __builtin_cfcpp_precondition(!__has);
+  __CF_HARDENED(!__has);
   return static_cast<E &&>(__storage.error);
 }
 constexpr const E &&error() const && noexcept {
-  __builtin_cfcpp_precondition(!__has);
+  __CF_HARDENED(!__has);
   return static_cast<const E &&>(__storage.error);
 }
 

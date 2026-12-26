@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_constant_exceptions>
 #define __cpp_lib_uncaught_exceptions 201411L
 #if __cplusplus >= 202603L
 #define __cpp_lib_exception_ptr_cast 202603L

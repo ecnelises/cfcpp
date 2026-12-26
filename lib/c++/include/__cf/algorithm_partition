@@ -101,6 +101,25 @@ constexpr I stable_split(I first, I last, F &pred, P &proj) {
   return result;
 }
 
+template <class I, class S, class O, class T, class U, class V, class F,
+          class P>
+constexpr void partition_into(I &first, S last, O &yes, T yes_end, U &no,
+                              V no_end, F &pred, P &proj) {
+  for (; first != last; ++first) {
+    if (std::invoke(pred, std::invoke(proj, *first))) {
+      if (yes == yes_end)
+        return;
+      *yes = *first;
+      ++yes;
+    } else {
+      if (no == no_end)
+        return;
+      *no = *first;
+      ++no;
+    }
+  }
+}
+
 struct PartitionCopy {
   template <class I, class S, class O, class U, class F, class P = identity>
     requires input_iterator<I> && sentinel_for<S, I> &&
@@ -109,15 +128,8 @@ struct PartitionCopy {
              indirectly_copyable<I, O> && indirectly_copyable<I, U>
   constexpr partition_copy_result<I, O, U>
   operator()(I first, S last, O yes, U no, F pred, P proj = {}) const {
-    for (; first != last; ++first) {
-      if (std::invoke(pred, std::invoke(proj, *first))) {
-        *yes = *first;
-        ++yes;
-      } else {
-        *no = *first;
-        ++no;
-      }
-    }
+    partition_into(first, last, yes, unreachable_sentinel, no,
+                   unreachable_sentinel, pred, proj);
     return {std::move(first), std::move(yes), std::move(no)};
   }
   template <class R, class O, class U, class F, class P = identity>
@@ -133,6 +145,37 @@ struct PartitionCopy {
     return {std::move(result.in), std::move(result.out1),
             std::move(result.out2)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class T,
+            class U, class V, class F, class P = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<T, O> &&
+             random_access_iterator<U> && sized_sentinel_for<V, U> &&
+             indirect_unary_predicate<F, projected<I, P>> &&
+             indirectly_copyable<I, O> && indirectly_copyable<I, U>
+  partition_copy_result<I, O, U> operator()(Policy &&, I first, S last, O yes,
+                                            T yes_end, U no, V no_end, F pred,
+                                            P proj = {}) const noexcept {
+    partition_into(first, last, yes, yes_end, no, no_end, pred, proj);
+    return {first, yes, no};
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class U, class V, class F,
+            class P = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<U> &&
+             SizedRandomRange<V> &&
+             indirect_unary_predicate<F, projected<iterator_t<R>, P>> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<U>> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>>
+  partition_copy_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>,
+                        borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, U &&yes, V &&no, F pred,
+             P proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(yes), policy_end(yes),
+                   ranges::begin(no), policy_end(no), std::move(pred),
+                   std::move(proj));
+  }
+#endif
 };
 struct IsPartitioned {
   template <class I, class S, class F, class P = identity>
@@ -200,10 +243,12 @@ struct StablePartition {
 };
 } // namespace __cf_algo
 inline constexpr __cf_algo::PartitionCopy partition_copy{};
-inline constexpr __cf_algo::IsPartitioned is_partitioned{};
-inline constexpr __cf_algo::Partition partition{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::IsPartitioned>
+    is_partitioned{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::Partition> partition{};
 inline constexpr __cf_algo::PartitionPoint partition_point{};
-inline constexpr __cf_algo::StablePartition stable_partition{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::StablePartition>
+    stable_partition{};
 } // namespace std::ranges
 namespace std {
 template <class I, class F>

@@ -1,0 +1,290 @@
+#pragma once
+#include <__cf/range_policy>
+#include <__cf/subrange>
+#include <functional>
+
+namespace std::ranges::__cf_algo {
+#if __cplusplus >= 202603L
+// [algorithms.parallel.overloads] A policy adds random access and
+// constant-time bounds. Keep the underlying algorithm's constraints,
+// projections and borrowed result by dispatching to its ordinary overload.
+// Defaulted function parameters also accept an empty braced initializer.
+// An argument pack cannot deduce the comparator or projection in that case.
+template <class Algorithm> struct PolicyRange : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class R, class F = ranges::less,
+            class Proj = identity>
+    requires SizedRandomRange<R> &&
+             requires(const Algorithm &op, R &&r, F f, Proj proj) {
+               op(static_cast<R &&>(r), std::move(f), std::move(proj));
+             }
+  auto operator()(Policy &&, R &&r, F f = {}, Proj proj = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), std::move(f),
+                                 std::move(proj));
+  }
+};
+// With Default = void, the function object must be deduced from an
+// argument. Only comparison algorithms have a default predicate.
+template <class Algorithm, class Default = void, bool InputOnly = false>
+struct PolicySingleRange : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S, class F = Default,
+            class Proj = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             requires(const Algorithm &op, I first, S last, F f, Proj proj) {
+               op(first, last, std::move(f), std::move(proj));
+             }
+  auto operator()(Policy &&, I first, S last, F f = {},
+                  Proj proj = {}) const noexcept {
+    if constexpr (InputOnly)
+      return Algorithm::operator()(first, last, std::move(f), std::move(proj))
+          .in;
+    else
+      return Algorithm::operator()(first, last, std::move(f), std::move(proj));
+  }
+  // Probe the iterator signature. An array, an end pointer and a predicate
+  // could otherwise also satisfy the range overload's forwarding check.
+  template <__cf::ExecutionPolicy Policy, class R, class F = Default,
+            class Proj = identity>
+    requires SizedRandomRange<R> && requires(const Algorithm &op, R &&r, F f,
+                                             Proj proj) {
+      op(ranges::begin(r), ranges::end(r), std::move(f), std::move(proj));
+    }
+  auto operator()(Policy &&, R &&r, F f = {}, Proj proj = {}) const noexcept {
+    if constexpr (InputOnly)
+      return Algorithm::operator()(static_cast<R &&>(r), std::move(f),
+                                   std::move(proj))
+          .in;
+    else
+      return Algorithm::operator()(static_cast<R &&>(r), std::move(f),
+                                   std::move(proj));
+  }
+};
+template <class Algorithm> struct PolicyShift : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             permutable<I>
+  subrange<I> operator()(Policy &&, I first, S last,
+                         iter_difference_t<I> n) const noexcept {
+    return Algorithm::operator()(first, last, n);
+  }
+  template <__cf::ExecutionPolicy Policy, class R>
+    requires SizedRandomRange<R> && permutable<iterator_t<R>>
+  borrowed_subrange_t<R> operator()(Policy &&, R &&r,
+                                    range_difference_t<R> n) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), n);
+  }
+};
+template <class Algorithm> struct PolicyMiddle : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S,
+            class F = ranges::less, class Proj = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             sortable<I, F, Proj>
+  I operator()(Policy &&, I first, I middle, S last, F comp = {},
+               Proj proj = {}) const noexcept {
+    return Algorithm::operator()(first, middle, last, std::move(comp),
+                                 std::move(proj));
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class F = ranges::less,
+            class Proj = identity>
+    requires SizedRandomRange<R> && sortable<iterator_t<R>, F, Proj>
+  borrowed_iterator_t<R> operator()(Policy &&, R &&r, iterator_t<R> middle,
+                                    F comp = {},
+                                    Proj proj = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), middle, std::move(comp),
+                                 std::move(proj));
+  }
+};
+template <class Algorithm, class Default = ranges::equal_to>
+struct PolicyTwoRanges : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S, class J, class T,
+            class F = Default, class P = identity, class Q = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<J> && sized_sentinel_for<T, J> &&
+             requires(const Algorithm &op, I first, S last, J second, T stop,
+                      F f, P p, Q q) {
+               op(first, last, second, stop, std::move(f), std::move(p),
+                  std::move(q));
+             }
+  auto operator()(Policy &&, I first, S last, J second, T stop, F f = {},
+                  P p = {}, Q q = {}) const noexcept {
+    return Algorithm::operator()(first, last, second, stop, std::move(f),
+                                 std::move(p), std::move(q));
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class U, class F = Default,
+            class P = identity, class Q = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<U> &&
+             requires(const Algorithm &op, R &&r, U &&u, F f, P p, Q q) {
+               op(ranges::begin(r), ranges::end(r), ranges::begin(u),
+                  ranges::end(u), std::move(f), std::move(p), std::move(q));
+             }
+  auto operator()(Policy &&, R &&r, U &&u, F f = {}, P p = {},
+                  Q q = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), static_cast<U &&>(u),
+                                 std::move(f), std::move(p), std::move(q));
+  }
+};
+// Use named value parameters for list-initialization. An undeduced
+// argument pack cannot supply the type of a braced initializer.
+template <class Algorithm> struct PolicyValue : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S,
+            class Proj = identity, class T = projected_value_t<I, Proj>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             requires(const Algorithm &op, I first, S last, const T &value,
+                      Proj proj) { op(first, last, value, std::move(proj)); }
+  auto operator()(Policy &&, I first, S last, const T &value,
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(first, last, value, std::move(proj));
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class Proj = identity,
+            class T = projected_value_t<iterator_t<R>, Proj>>
+    requires SizedRandomRange<R> &&
+             requires(const Algorithm &op, R &&r, const T &value, Proj proj) {
+               op(ranges::begin(r), ranges::end(r), value, std::move(proj));
+             }
+  auto operator()(Policy &&, R &&r, const T &value,
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), value, std::move(proj));
+  }
+};
+template <class Algorithm> struct PolicyFill : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S,
+            class T = iter_value_t<I>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             requires(const Algorithm &op, I first, S last, const T &value) {
+               op(first, last, value);
+             }
+  auto operator()(Policy &&, I first, S last, const T &value) const noexcept {
+    return Algorithm::operator()(first, last, value);
+  }
+  template <__cf::ExecutionPolicy Policy, class R,
+            class T = iter_value_t<iterator_t<R>>>
+    requires SizedRandomRange<R> &&
+             requires(const Algorithm &op, R &&r, const T &value) {
+               op(static_cast<R &&>(r), value);
+             }
+  auto operator()(Policy &&, R &&r, const T &value) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), value);
+  }
+};
+template <class Algorithm> struct PolicyFillN : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class T = iter_value_t<I>>
+    requires random_access_iterator<I> &&
+             requires(const Algorithm &op, I first, iter_difference_t<I> n,
+                      const T &value) { op(first, n, value); }
+  auto operator()(Policy &&, I first, iter_difference_t<I> n,
+                  const T &value) const noexcept {
+    return Algorithm::operator()(first, n, value);
+  }
+};
+template <class Algorithm> struct PolicyReplace : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S,
+            class Proj = identity, class T = projected_value_t<I, Proj>,
+            class U = iter_value_t<I>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             requires(const Algorithm &op, I first, S last, const T &value,
+                      const U &replacement, Proj proj) {
+               op(first, last, value, replacement, std::move(proj));
+             }
+  auto operator()(Policy &&, I first, S last, const T &value,
+                  const U &replacement, Proj proj = {}) const noexcept {
+    return Algorithm::operator()(first, last, value, replacement,
+                                 std::move(proj));
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class Proj = identity,
+            class T = projected_value_t<iterator_t<R>, Proj>,
+            class U = iter_value_t<iterator_t<R>>>
+    requires SizedRandomRange<R> &&
+             requires(const Algorithm &op, R &&r, const T &value,
+                      const U &replacement, Proj proj) {
+               op(static_cast<R &&>(r), value, replacement, std::move(proj));
+             }
+  auto operator()(Policy &&, R &&r, const T &value, const U &replacement,
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), value, replacement,
+                                 std::move(proj));
+  }
+};
+template <class Algorithm> struct PolicyReplaceIf : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S, class Pred,
+            class Proj = identity, class U = iter_value_t<I>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             requires(const Algorithm &op, I first, S last, Pred pred,
+                      const U &replacement, Proj proj) {
+               op(first, last, std::move(pred), replacement, std::move(proj));
+             }
+  auto operator()(Policy &&, I first, S last, Pred pred, const U &replacement,
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(first, last, std::move(pred), replacement,
+                                 std::move(proj));
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class Pred,
+            class Proj = identity, class U = iter_value_t<iterator_t<R>>>
+    requires SizedRandomRange<R> && requires(const Algorithm &op, R &&r,
+                                             Pred pred, const U &replacement,
+                                             Proj proj) {
+      op(static_cast<R &&>(r), std::move(pred), replacement, std::move(proj));
+    }
+  auto operator()(Policy &&, R &&r, Pred pred, const U &replacement,
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), std::move(pred),
+                                 replacement, std::move(proj));
+  }
+};
+template <class Algorithm> struct PolicySearchN : Algorithm {
+  using Algorithm::operator();
+  template <__cf::ExecutionPolicy Policy, class I, class S,
+            class Pred = ranges::equal_to, class Proj = identity,
+            class T = projected_value_t<I, Proj>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             requires(const Algorithm &op, I first, S last,
+                      iter_difference_t<I> n, const T &value, Pred pred,
+                      Proj proj) {
+               op(first, last, n, value, std::move(pred), std::move(proj));
+             }
+  auto operator()(Policy &&, I first, S last, iter_difference_t<I> n,
+                  const T &value, Pred pred = {},
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(first, last, n, value, std::move(pred),
+                                 std::move(proj));
+  }
+  template <__cf::ExecutionPolicy Policy, class R,
+            class Pred = ranges::equal_to, class Proj = identity,
+            class T = projected_value_t<iterator_t<R>, Proj>>
+    requires SizedRandomRange<R> && requires(const Algorithm &op, R &&r,
+                                             iter_difference_t<iterator_t<R>> n,
+                                             const T &value, Pred pred,
+                                             Proj proj) {
+      op(static_cast<R &&>(r), n, value, std::move(pred), std::move(proj));
+    }
+  auto operator()(Policy &&, R &&r, iter_difference_t<iterator_t<R>> n,
+                  const T &value, Pred pred = {},
+                  Proj proj = {}) const noexcept {
+    return Algorithm::operator()(static_cast<R &&>(r), n, value,
+                                 std::move(pred), std::move(proj));
+  }
+};
+#else
+template <class Algorithm> using PolicyRange = Algorithm;
+template <class Algorithm, class Default = void, bool InputOnly = false>
+using PolicySingleRange = Algorithm;
+template <class Algorithm> using PolicyShift = Algorithm;
+template <class Algorithm> using PolicyMiddle = Algorithm;
+template <class Algorithm, class Default = ranges::equal_to>
+using PolicyTwoRanges = Algorithm;
+template <class Algorithm> using PolicyValue = Algorithm;
+template <class Algorithm> using PolicyFill = Algorithm;
+template <class Algorithm> using PolicyFillN = Algorithm;
+template <class Algorithm> using PolicyReplace = Algorithm;
+template <class Algorithm> using PolicyReplaceIf = Algorithm;
+template <class Algorithm> using PolicySearchN = Algorithm;
+#endif
+} // namespace std::ranges::__cf_algo

@@ -178,6 +178,144 @@ void VM::check_incarnation(Region &r, Value p, size_t n) const {
   }
 }
 
+namespace {
+// [conv.qual] Compare the qualification decompositions encoded by
+// similar_type_id. A missing array bound can match a known bound at that
+// level. Two different known bounds can never match each other.
+bool similar_designations(string_view a, string_view b) {
+  while (a != b) {
+    if (a.empty() || b.empty() || a.front() != b.front())
+      return false;
+    if (a.front() == 'p') {
+      a.remove_prefix(1);
+      b.remove_prefix(1);
+      continue;
+    }
+    if (a.front() != 'a' && a.front() != 'm')
+      return false;
+    auto i = a.find('.'), j = b.find('.');
+    if (i == string_view::npos || j == string_view::npos)
+      return false;
+    auto x = a.substr(0, i), y = b.substr(0, j);
+    if (x != y && x != "a0" && y != "a0")
+      return false;
+    a.remove_prefix(i + 1);
+    b.remove_prefix(j + 1);
+  }
+  return true;
+}
+} // namespace
+
+// [expr.const] The type belongs to the object designated before conversion
+// to void*. An equal address or a matching representation is insufficient.
+bool VM::matches_erased_type(Value p, string_view type) const {
+  return p.bits && p.origin.owner && p.bits >= p.origin.lo &&
+         p.bits < p.origin.hi && memory.contains(p.origin.owner) &&
+         p.origin.erased_type &&
+         similar_designations(*p.origin.erased_type, type);
+}
+
+// [expr.static.cast] The source is bounded by the base subobject. Only
+// re-expand its bounds after identifying the derived object in the active
+// region. A base does not inherit the surrounding array's arithmetic.
+std::optional<VM::Value> VM::downcast(Value p, string_view type,
+                                      uint64_t delta) {
+  auto it = memory.find(p.origin.owner);
+  if (it == memory.end() || p.bits < p.origin.lo || p.bits >= p.origin.hi ||
+      p.bits < p.origin.owner || p.bits - p.origin.owner < delta)
+    return {};
+  auto &r = it->second;
+  size_t start = p.bits - p.origin.owner - delta;
+  using Range = std::optional<ObjectRange>;
+  auto match = [&](string_view actual, size_t at, size_t size,
+                   size_t stride) -> Range {
+    if (start < at || start - at >= size || !stride)
+      return {};
+    auto offset = (start - at) % stride;
+    if (!offset && actual == type)
+      return ObjectRange{at, size};
+    if (!constant_subobject)
+      return {};
+    auto part = constant_subobject({}, actual, offset, type);
+    if (part)
+      part->first += start - offset;
+    return part;
+  };
+  auto enclosing = [&]() -> Range {
+    if (p.origin.path) {
+      auto &path = paths[p.origin.path];
+      auto &field = mod.unions.at(string(path.type)).fields.at(path.index);
+      // The innermost stride used by lifetime tracking would flatten
+      // the rows of a multidimensional array. Use its full declared type.
+      return match(field.type, path.at, field.size, field.size);
+    }
+    if (r.stride)
+      if (auto part = match(r.array_element, 0, r.bytes.size(), r.stride))
+        return part;
+    auto object = r.complete_at(start);
+    while (object) {
+      auto size = object->end - object->start;
+      if (object->live)
+        if (auto part = match(object->type, object->start, size, size))
+          return part;
+      object = r.complete_at(start, object->incarnation);
+    }
+    if (r.storage == Static && constant_subobject)
+      return constant_subobject(symbol_at(p.bits).first, {}, start, type);
+    return {};
+  };
+  auto bounds = enclosing();
+  if (!bounds || bounds->first > start ||
+      start - bounds->first >= bounds->size || bounds->size > r.bytes.size() ||
+      bounds->first > r.bytes.size() - bounds->size)
+    return {};
+  p.bits -= delta;
+  p.origin.lo = p.origin.owner + bounds->first;
+  p.origin.hi = p.origin.lo + bounds->size;
+  p.origin.subobject = p.origin.path || bounds->size != r.bytes.size();
+  return p;
+}
+
+bool VM::within_lifetime(Value p, uint64_t n) {
+  if (!p.bits || !p.origin.owner)
+    return false;
+  auto it = memory.find(p.origin.owner);
+  if (it == memory.end())
+    return false;
+  auto &r = it->second;
+  if (strict && (r.unknown_binding || r.enclosing_local ||
+                 (r.storage == Static && r.writable)))
+    error("lifetime query depends on an object outside constant evaluation");
+  if (p.bits < p.origin.owner || p.bits < p.origin.lo || p.bits >= p.origin.hi)
+    return false;
+  size_t off = p.bits - p.origin.owner;
+  if (off >= r.bytes.size() || n > r.bytes.size() - off ||
+      n > p.origin.hi - p.bits)
+    return false;
+  for (size_t id = p.origin.path; id; id = paths[id].parent) {
+    auto &path = paths[id];
+    auto uit = r.unions.find({path.at, path.type});
+    if (uit == r.unions.end() || uit->second.index != path.index)
+      return false;
+  }
+  auto object = r.complete_at(off);
+  if (p.origin.incarnation) {
+    while (object && object->incarnation != p.origin.incarnation)
+      object = r.complete_at(off, object->incarnation);
+    if (!object)
+      return false;
+  }
+  if (object && !object->live)
+    return false;
+  // Ending the lifetime of a member does not end its enclosing object.
+  if (object && !p.origin.subobject && !p.origin.path && off == object->start &&
+      off + n == object->end)
+    return true;
+  return !n || string_view(r.initialized)
+                       .substr(off, n)
+                       .find_first_not_of(inactive_bytes) != string_view::npos;
+}
+
 bool VM::can_designate(string_view actual, string_view requested) const {
   auto it = mod.occupants.find(actual);
   // Earlier CFIR did not describe the types of subobjects at offset zero.

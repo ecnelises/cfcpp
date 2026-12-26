@@ -3,6 +3,7 @@ purpose = "Indexing a vector at its size violates a precondition even when the r
 clauses = ["sequence.reqmts","vector.capacity"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <vector>
 int main() {

@@ -9,9 +9,16 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 
 namespace cf::ir {
+// A constant pointer can designate an element of an enclosing array.
+// Offsets are relative to the object whose layout the frontend inspects.
+struct ObjectRange {
+  size_t first, size;
+};
+
 // A constant evaluation owns one VM and one root frame. A frontend
 // observer can request a bounded prefix of calls below that frame.
 struct EvaluationCalls {
@@ -42,6 +49,9 @@ class VM {
   std::map<MemberPath, size_t> path_ids;
   vector<MemberPath> paths{MemberPath{}};
   size_t intern(MemberPath path);
+  // Reflection can publish a temporary data image. Keep its pointer types
+  // alive for the entire evaluation, including subsequent loads.
+  std::set<string, std::less<>> erased_types;
   struct Provenance {
     uint64_t owner = 0, lo = 0, hi = 0;
     size_t path = 0;
@@ -52,6 +62,7 @@ class VM {
     bool subobject = false;
     // Zero is a storage pointer without a tracked complete object.
     uint32_t incarnation = 0;
+    const string *erased_type = nullptr;
     bool operator==(const Provenance &) const = default;
   };
   enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
@@ -264,6 +275,9 @@ class VM {
                       bool immutable, LifetimeTrace::Action action);
   void check_incarnation(Region &region, Value p, size_t n) const;
   Value launder(Value p, size_t n, size_t alignment, string_view type);
+  bool matches_erased_type(Value p, string_view type) const;
+  bool within_lifetime(Value p, uint64_t n);
+  std::optional<Value> downcast(Value p, string_view type, uint64_t delta);
   bool can_designate(string_view actual, string_view requested) const;
   bool array_element(const Region &region, Value p, size_t n,
                      string_view type) const;
@@ -423,8 +437,15 @@ public:
   string materialize(const string &initializer, Data &dest);
   // Only the compiler's constant evaluator installs this service. No
   // frontend declaration or host address is represented in CFIR.
-  std::function<uint64_t(string_view, std::span<const uint64_t>, const Loc &)>
+  std::function<uint64_t(string_view, std::span<const uint64_t>, const Loc &,
+                         string &)>
       constant_call;
+  // Resolve the class at an offset in a named static object or a typed
+  // region during constant evaluation. The VM owns the storage and checks
+  // active union paths before consulting the frontend for class layout.
+  std::function<std::optional<ObjectRange>(string_view, string_view, size_t,
+                                           string_view)>
+      constant_subobject;
   uint64_t publish(const Data &data);
   void publish(Function function);
   std::pair<string, int64_t> symbol_at(uint64_t address) const;

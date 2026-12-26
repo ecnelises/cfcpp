@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_errc>
 // Error numbers for the libc ABI of the selected target.
 #define E2BIG 7
 #define EACCES 13

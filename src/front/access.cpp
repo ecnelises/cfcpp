@@ -131,15 +131,30 @@ int Parser::member_offset(Record *derived, Record *base, const string &name,
   return base_offset(derived, base);
 }
 
-bool Parser::import_member(const string &name, const Loc &loc) {
-  auto path = scope_of(name);
-  auto base = path.empty() ? nullptr : lookup_type(path);
-  if (!base || !base->object() || base->record == owner)
-    return false;
-  if (base_offset(owner, base->record) < 0)
-    diagnostic(loc, "using-declaration needs an accessible base class",
-               "E.class.conversion");
+bool Parser::import_member(Ty base, const string &name, const Loc &loc,
+                           bool type_only) {
+  auto type = lookup_type(name);
+  if (type_only && !type)
+    diagnostic(loc, "using-declaration does not name a type '" + name + "'",
+               "E.lookup.type");
+  // [namespace.udecl] Only an enumerator may come from outside the
+  // class hierarchy, including a scoped enumeration.
+  if (!base || !base->object() || base->record == owner ||
+      base_offset(owner, base->record) < 0) {
+    auto item = type ? nullptr : lookup(name);
+    if (!item || item->storage != Storage::Enumerator)
+      diagnostic(loc, "using-declaration needs a base class or an enumerator",
+                 "E.class.conversion");
+    require_access(*item, loc);
+    import_enumerator(item, loc);
+    return true;
+  }
   auto id = unqualified(name);
+  if (type) {
+    require_type_access(name, loc);
+    alias(id, type, loc);
+    return true;
+  }
   auto source = member_owner(base->record, id, loc);
   if (!source)
     return false;

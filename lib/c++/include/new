@@ -3,6 +3,9 @@
 #include <__cf/exception_base>
 #include <__cf/version_new>
 #include <cstdlib>
+#if !__STDC_HOSTED__ && !defined(__CFCPP_VM__)
+#include <__cf/freestanding_heap>
+#endif
 
 namespace std {
 struct nothrow_t {
@@ -58,6 +61,8 @@ inline void *try_new(size_t n, size_t alignment) noexcept {
     return nullptr;
 #ifdef __CFCPP_VM__
   return __cf_operator_allocate(n, alignment);
+#elif !__STDC_HOSTED__
+  return freestanding_heap().acquire(n, alignment);
 #else
   if (!n)
     n = 1;
@@ -93,6 +98,8 @@ inline void free_bytes(void *p, size_t alignment) noexcept {
 #ifdef __CFCPP_VM__
   __cf_operator_check(p, 0, alignment, false);
   __cf_operator_release(p);
+#elif !__STDC_HOSTED__
+  freestanding_heap().release(p);
 #else
   if (p && alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
     p = *reinterpret_cast<unsigned char **>(static_cast<unsigned char *>(p) -

@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/version_expected>
 #if __cplusplus >= 202302L
 #include <__cf/allocator>
@@ -256,27 +257,27 @@ template <class T, class E> class expected {
     return *result;
   }
   constexpr T *operator->() noexcept {
-    __builtin_cfcpp_precondition(__has);
+    __CF_HARDENED(__has);
     return std::addressof(__storage.item);
   }
   constexpr const T *operator->() const noexcept {
-    __builtin_cfcpp_precondition(__has);
+    __CF_HARDENED(__has);
     return std::addressof(__storage.item);
   }
   constexpr T &operator*() & noexcept {
-    __builtin_cfcpp_precondition(__has);
+    __CF_HARDENED(__has);
     return __storage.item;
   }
   constexpr const T &operator*() const & noexcept {
-    __builtin_cfcpp_precondition(__has);
+    __CF_HARDENED(__has);
     return __storage.item;
   }
   constexpr T &&operator*() && noexcept {
-    __builtin_cfcpp_precondition(__has);
+    __CF_HARDENED(__has);
     return static_cast<T &&>(__storage.item);
   }
   constexpr const T &&operator*() const && noexcept {
-    __builtin_cfcpp_precondition(__has);
+    __CF_HARDENED(__has);
     return static_cast<const T &&>(__storage.item);
   }
 
@@ -361,9 +362,7 @@ class expected<T, E> {
       __has = true;
     }
   }
-  constexpr void operator*() const noexcept {
-    __builtin_cfcpp_precondition(__has);
-  }
+  constexpr void operator*() const noexcept { __CF_HARDENED(__has); }
   constexpr void value() const & {
     static_assert(is_copy_constructible_v<E>);
     if (!__has)

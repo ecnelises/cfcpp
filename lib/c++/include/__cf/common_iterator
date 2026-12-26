@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/iter_swap>
 #include <variant>
 
@@ -40,7 +41,7 @@ class common_iterator {
   friend struct __cf::CommonAccess;
   variant<I, S> storage;
   template <class T> static constexpr variant<I, S> convert(const T &src) {
-    __builtin_cfcpp_precondition(!src.valueless_by_exception());
+    __CF_HARDENED(!src.valueless_by_exception());
     if (src.index() == 0)
       return variant<I, S>(in_place_index<0>, std::get<0>(src));
     return variant<I, S>(in_place_index<1>, std::get<1>(src));
@@ -61,7 +62,7 @@ public:
              assignable_from<I &, const J &> && assignable_from<S &, const T &>)
   constexpr common_iterator &operator=(const common_iterator<J, T> &other) {
     const auto &src = other.storage;
-    __builtin_cfcpp_precondition(!src.valueless_by_exception());
+    __CF_HARDENED(!src.valueless_by_exception());
     if (src.index() == 0) {
       if (storage.index() == 0)
         std::get<0>(storage) = std::get<0>(src);
@@ -76,19 +77,19 @@ public:
     return *this;
   }
   constexpr decltype(auto) operator*() {
-    __builtin_cfcpp_precondition(storage.index() == 0);
+    __CF_HARDENED(storage.index() == 0);
     return *std::get<0>(storage);
   }
   constexpr decltype(auto) operator*() const
     requires __cf::Dereferenceable<const I>
   {
-    __builtin_cfcpp_precondition(storage.index() == 0);
+    __CF_HARDENED(storage.index() == 0);
     return *std::get<0>(storage);
   }
   constexpr auto operator->() const
     requires __cf::CommonArrow<I>
   {
-    __builtin_cfcpp_precondition(storage.index() == 0);
+    __CF_HARDENED(storage.index() == 0);
     const auto &it = std::get<0>(storage);
     if constexpr (is_pointer_v<I> || __cf::HasArrow<I>)
       return it;
@@ -99,12 +100,12 @@ public:
       return __cf::CommonProxy<I>(*it);
   }
   constexpr common_iterator &operator++() {
-    __builtin_cfcpp_precondition(storage.index() == 0);
+    __CF_HARDENED(storage.index() == 0);
     ++std::get<0>(storage);
     return *this;
   }
   constexpr decltype(auto) operator++(int) {
-    __builtin_cfcpp_precondition(storage.index() == 0);
+    __CF_HARDENED(storage.index() == 0);
     if constexpr (forward_iterator<I>) {
       auto old = *this;
       ++*this;
@@ -125,8 +126,7 @@ public:
                                    const common_iterator<J, T> &b) {
     const auto &x = a.storage;
     const auto &y = __cf::CommonAccess::read(b);
-    __builtin_cfcpp_precondition(!x.valueless_by_exception() &&
-                                 !y.valueless_by_exception());
+    __CF_HARDENED(!x.valueless_by_exception() && !y.valueless_by_exception());
     if (x.index() == 1) {
       if (y.index() == 1)
         return true;
@@ -146,8 +146,7 @@ public:
   operator-(const common_iterator &a, const common_iterator<J, T> &b) {
     const auto &x = a.storage;
     const auto &y = __cf::CommonAccess::read(b);
-    __builtin_cfcpp_precondition(!x.valueless_by_exception() &&
-                                 !y.valueless_by_exception());
+    __CF_HARDENED(!x.valueless_by_exception() && !y.valueless_by_exception());
     if (x.index() == 1) {
       if (y.index() == 1)
         return 0;
@@ -161,7 +160,7 @@ public:
       noexcept(ranges::iter_move(std::declval<const I &>())))
     requires input_iterator<I>
   {
-    __builtin_cfcpp_precondition(i.storage.index() == 0);
+    __CF_HARDENED(i.storage.index() == 0);
     return ranges::iter_move(std::get<0>(i.storage));
   }
   template <class J, class T>
@@ -171,7 +170,7 @@ public:
       noexcept(ranges::iter_swap(std::declval<const I &>(),
                                  std::declval<const J &>()))) {
     const auto &y = __cf::CommonAccess::read(b);
-    __builtin_cfcpp_precondition(a.storage.index() == 0 && y.index() == 0);
+    __CF_HARDENED(a.storage.index() == 0 && y.index() == 0);
     ranges::iter_swap(std::get<0>(a.storage), std::get<0>(y));
   }
 };

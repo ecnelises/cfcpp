@@ -4,3 +4,6 @@
 #elif __cplusplus >= 202302L
 #define __cpp_lib_constexpr_cmath 202202L
 #endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_cstdlib 202306L
+#endif

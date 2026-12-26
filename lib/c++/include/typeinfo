@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_typeinfo>
 #include <cstddef>
 #include <exception>
 namespace std {

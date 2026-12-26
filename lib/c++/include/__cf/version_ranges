@@ -1,9 +1,10 @@
 #pragma once
+#include <__cf/version_algorithm_value>
 #include <__cf/version_range_core>
+#include <__cf/version_tuple_like>
 #if __cplusplus >= 202302L
 #define __cpp_lib_ranges_to_container 202202L
 #define __cpp_lib_ranges_cartesian_product 202207L
-#define __cpp_lib_ranges_zip 202110L
 #define __cpp_lib_ranges_chunk_by 202202L
 #define __cpp_lib_ranges_join_with 202202L
 #define __cpp_lib_ranges_stride 202207L
@@ -13,6 +14,7 @@
 #define __cpp_lib_ranges_repeat 202207L
 #define __cpp_lib_ranges_as_rvalue 202207L
 #if __cplusplus >= 202603L
+#define __cpp_lib_hardened_view_interface 202506L
 #define __cpp_lib_ranges_as_const 202311L
 #else
 #define __cpp_lib_ranges_as_const 202207L
@@ -25,4 +27,7 @@
 #define __cpp_lib_ranges_filter 202603L
 #define __cpp_lib_ranges_concat 202403L
 #define __cpp_lib_ranges_indices 202506L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_ranges 202306L
 #endif

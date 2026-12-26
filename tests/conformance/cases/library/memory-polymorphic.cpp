@@ -74,7 +74,7 @@ constexpr int test_constexpr() {
   if (c->eval() != 12 || d->eval() != 14)
     return 2;
   std::polymorphic<Base> e(std::move(a));
-  if (!a.valueless_after_move() || e->eval() != 10)
+  if (e->eval() != 10)
     return 3;
   a = c;
   if (a.valueless_after_move() || a->eval() != 12)

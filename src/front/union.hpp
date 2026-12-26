@@ -12,6 +12,7 @@ inline constexpr int64_t displacement_mask =
 // Similarity ignores cv-qualifiers throughout a pointer chain.
 // Record possible same-address subobjects for checked lifetime queries.
 string similar_type_id(Ty type);
+bool loses_array_bound(Ty source, Ty target);
 string describe_type(ir::Module &module, Ty type);
 
 // Record the layout once for both fixed member accesses and dynamically

@@ -6,11 +6,10 @@ import shutil
 import subprocess
 from tempfile import mkdtemp
 
-from .audit import check, invoke, object_verdict, verdict
+from .audit import DARWIN, LINUX, check, invoke, native_header, object_verdict, verdict
 from .plan import DRAFTS, require
-from .snapshot import TOOLS, digest
+from .snapshot import TOOLS, copy_inputs, digest
 
-LINUX = "x86_64-linux"
 SMOKE = """template<class T> constexpr T plus_two(T n) { return n + 2; }
 static_assert(plus_two(1) == 3);
 int main() { return plus_two(40); }
@@ -18,21 +17,26 @@ int main() { return plus_two(40); }
 
 
 def native_host(options):
+    if options.bootstrap_target == DARWIN:
+        return platform.system() == "Darwin" and platform.machine() == "arm64"
     return (platform.system() == "Linux" and platform.machine() == "x86_64"
             and options.sysroot == Path("/"))
 
 
 def stage_directory(options, number=1):
     if options.sysroot is None:
-        require(options.stages == 1, "additional stages need --bootstrap-sysroot /")
+        require(options.stages == 1, "additional stages need --bootstrap-sysroot")
+        require(options.bootstrap_target == LINUX, "a Darwin bootstrap needs --bootstrap-sysroot")
         return None
     require(options.suite == "bootstrap", "a bootstrap sysroot requires --suite bootstrap")
     root = options.sysroot.resolve(strict=True)
-    require((root / "usr/include").is_dir(), "expected a Linux root with usr/include")
+    require((root / "usr/include").is_dir(), "expected a sysroot with usr/include")
+    if options.bootstrap_target == DARWIN:
+        require((root / "usr/lib/libSystem.tbd").is_file(), "expected a macOS SDK with libSystem")
     options.sysroot = root
     if options.stages > 1:
         require(native_host(options) and not options.filter,
-                "additional stages need an unfiltered x86-64 Linux build with --bootstrap-sysroot /")
+                "additional stages need an unfiltered native build with a host-compatible sysroot")
     parent = options.json.resolve().parent
     parent.mkdir(parents=True, exist_ok=True)
     return Path(mkdtemp(prefix=f"stage{number}-", dir=parent))
@@ -40,16 +44,20 @@ def stage_directory(options, number=1):
 
 def sources(binary, work, project, stage, options):
     src = work / "src"
-    shutil.copytree(project / "src", src)
+    copy_inputs(project / "src", src)
     flags = []
     target = "vm"
     if stage:
         # Preserve the exact inputs needed to reproduce a single failed
         # translation unit even if the working tree subsequently changes.
         shutil.copytree(src, stage / "src")
-        target = LINUX
-        flags = ["--sysroot=" + str(options.sysroot), "-D_POSIX_C_SOURCE=200809L",
-                 "-D_DEFAULT_SOURCE=1"]
+        target = options.bootstrap_target
+        flags = ["--sysroot=" + str(options.sysroot), "-D_POSIX_C_SOURCE=200809L"]
+        if target == DARWIN:
+            # Only the compiler build uses the narrow Darwin ABI declarations.
+            flags.append("-Ilib/cfcpp/runtime/darwin/bootstrap")
+        else:
+            flags.append("-D_DEFAULT_SOURCE=1")
     for path in sorted(src.rglob("*.cpp")):
         name = path.relative_to(work).as_posix()
         if not options.pattern.search(name):
@@ -64,15 +72,6 @@ def sources(binary, work, project, stage, options):
                "flags": flags, "source_sha256": digest(path), **result}
 
 
-def executable(path):
-    if not path.is_file():
-        return False
-    with path.open("rb") as stream:
-        header = stream.read(20)
-    return (len(header) == 20 and header.startswith(b"\x7fELF\x02\x01")
-            and header[16:18] in (b"\x02\0", b"\x03\0") and header[18:20] == b"\x3e\0")
-
-
 def link_stage(binary, work, stage, rows, options):
     if options.filter:
         return {"status": "SKIP", "phase": "link", "reason": "filtered translation units"}
@@ -83,14 +82,15 @@ def link_stage(binary, work, stage, rows, options):
         require(digest(obj) == row["object_sha256"], f"object changed before link: {obj}")
     output = stage / "bin/cfcpp"
     output.parent.mkdir()
-    commands = [("link", [binary / "cfcpp", "--target=" + LINUX, "--sysroot=" + str(options.sysroot),
-                          *objects, "-o", output])]
+    target = options.bootstrap_target
+    flags = ["--target=" + target, "--sysroot=" + str(options.sysroot)]
+    commands = [("link", [binary / "cfcpp", *flags, *objects, "-o", output])]
     native = native_host(options)
     if native:
         (stage / "smoke.cpp").write_text(SMOKE)
         commands.extend([
             ("smoke", [output, "--target=vm", "--run", "--json", "smoke.cpp"]),
-            ("native-build", [output, "--target=" + LINUX, "--sysroot=/", "-std=c++23",
+            ("native-build", [output, *flags, "-std=c++23",
                               "smoke.cpp", "-o", stage / "smoke"]),
             ("native-run", [stage / "smoke"]),
         ])
@@ -114,15 +114,15 @@ def link_stage(binary, work, stage, rows, options):
             return dict(result, status="DIFF" if status == 1 else "ERROR", exit=status,
                         detail=err[:4000].decode(errors="replace"))
         if phase == "link":
-            if not executable(output):
-                return dict(result, status="ERROR", detail="expected an x86-64 Linux executable")
+            if not native_header(output, target, executable=True):
+                return dict(result, status="ERROR", detail=f"expected a {target} executable")
             result["binary_sha256"] = digest(output)
             for tool in TOOLS:
                 if tool != "cfcpp":
                     (output.parent / tool).symlink_to("cfcpp")
             shutil.copytree(work / "lib/cfcpp", stage / "lib/cfcpp")
         elif phase == "native-build":
-            if not executable(stage / "smoke"):
+            if not native_header(stage / "smoke", target, executable=True):
                 return dict(result, status="ERROR", detail="invalid native smoke executable")
             result["native_sha256"] = digest(stage / "smoke")
         elif phase == "smoke":
@@ -140,12 +140,13 @@ def link_stage(binary, work, stage, rows, options):
 def rebuild(binary, work, stage, rows, options, number):
     """Use the previous stage's driver on the original immutable inputs."""
     shutil.copytree(work / "src", stage / "src")
+    target = options.bootstrap_target
     for previous in rows:
         source = work / previous["id"]
         obj = stage / previous["object"]
         require(digest(source) == previous["source_sha256"], f"source changed: {source}")
         obj.parent.mkdir(exist_ok=True, parents=True)
-        command = [binary / "cfcpp", "--json", "--target=" + LINUX, "-std=c++23",
+        command = [binary / "cfcpp", "--json", "--target=" + target, "-std=c++23",
                    *previous["flags"], "--resource-dir=lib/cfcpp",
                    "-Isrc", "-c", source.relative_to(work), "-o", obj]
         try:
@@ -155,11 +156,11 @@ def rebuild(binary, work, stage, rows, options, number):
         except OSError as exc:
             result = {"status": "ERROR", "phase": "object", "detail": str(exc)}
         if result["status"] == "PASS":
-            result = object_verdict(obj)
+            result = object_verdict(obj, target)
         if result["status"] == "PASS":
             fingerprint = digest(obj)
             result.update(object=previous["object"], object_sha256=fingerprint,
                           identical=fingerprint == previous["object_sha256"])
         yield {"suite": "bootstrap", "profile": f"stage{number}", "id": previous["id"],
-               "standard": "c++23", "draft": DRAFTS[23], "target": LINUX,
+               "standard": "c++23", "draft": DRAFTS[23], "target": target,
                "flags": previous["flags"], "source_sha256": previous["source_sha256"], **result}

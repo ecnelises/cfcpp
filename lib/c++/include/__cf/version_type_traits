@@ -3,6 +3,7 @@
 #define __cpp_lib_apply 202506L
 #define __cpp_lib_is_virtual_base_of 202406L
 #define __cpp_lib_is_structural 202603L
+#define __cpp_lib_is_within_lifetime 202603L
 #define __cpp_lib_within_lifetime 202306L
 #endif
 #define __cpp_lib_bool_constant 201505L
@@ -27,3 +28,8 @@
 #define __cpp_lib_is_scoped_enum 202011L
 #define __cpp_lib_reference_from_temporary 202202L
 #endif
+#define __cpp_lib_bounded_array_traits 201902L
+#define __cpp_lib_is_aggregate 201703L
+#define __cpp_lib_transformation_trait_aliases 201304L
+#define __cpp_lib_type_trait_variable_templates 201510L
+#define __cpp_lib_result_of_sfinae 201210L

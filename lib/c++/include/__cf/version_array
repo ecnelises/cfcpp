@@ -1,0 +1,6 @@
+#pragma once
+#define __cpp_lib_to_array 201907L
+#if __cplusplus >= 202603L
+#define __cpp_lib_hardened_array 202502L
+#define __cpp_lib_freestanding_array 202311L
+#endif

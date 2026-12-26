@@ -22,6 +22,7 @@ struct ModuleDeclarations {
     string string_bytes;
     int string_align = 1;
     bool is_function = false;
+    string erased_type;
   };
   struct Type {
     struct Layer {
@@ -257,6 +258,12 @@ struct ModuleDeclarations {
     bool self_type = false;
     vector<string> member_path;
     vector<Pattern> arguments;
+    DeducedType placeholder = DeducedType::None;
+    bool deduced() const { return placeholder != DeducedType::None; }
+    bool plain_auto() const {
+      return placeholder == DeducedType::Auto && cv == DependentType::Cv{} &&
+             layers.empty();
+    }
     // Only a template-id argument may be an integer expression.
     ValuePattern value;
     static Pattern capture(const Context &ctx, const ModuleScope &scope,
@@ -279,6 +286,15 @@ struct ModuleDeclarations {
     }
     std::optional<Pattern> fallback;
     ValuePattern default_value;
+
+    static vector<TemplateParameter>
+    capture_all(const Context &ctx, const ModuleScope &scope,
+                std::span<const TemplateParam> params, const Loc &loc,
+                bool function);
+    static vector<TemplateParam>
+    intern_all(Context &ctx, const ModuleScope &scope,
+               std::span<const TemplateParameter> params, const Loc &loc,
+               bool function);
   };
   struct ClassTemplate {
     struct TemplateBase {
@@ -320,7 +336,7 @@ struct ModuleDeclarations {
       Pattern type;
       ValuePattern value;
       Access access = Access::Public;
-      bool deduced_type = false;
+      bool shared_auto = false;
     };
     struct TemplateStaticAssert {
       Loc location;
@@ -332,6 +348,7 @@ struct ModuleDeclarations {
       string name;
       Loc location;
       Access access = Access::Public;
+      MemberUsingKind kind = MemberUsingKind::Name;
     };
     struct TemplateDefaultedEq {
       Loc location;
@@ -374,7 +391,7 @@ struct ModuleDeclarations {
       Pattern type;
       ValuePattern default_value;
       bool is_object_param = false;
-      bool is_pack = false;
+      PackExpansion expansion;
     };
     struct TemplateCtorInit {
       string target;
@@ -420,7 +437,7 @@ struct ModuleDeclarations {
       bool is_deleted = false;
       string deletion_message;
       K ref_qualifier = K::Void;
-      DeducedReturn deduced_result = DeducedReturn::None;
+      DeducedType deduced_result = DeducedType::None;
       ValuePattern explicit_expr;
       ValuePattern noexcept_expr;
       ValuePattern constraint_expr;
@@ -430,7 +447,7 @@ struct ModuleDeclarations {
       Loc location;
       vector<TemplateParameter> template_params;
       Pattern result;
-      DeducedReturn deduced_result = DeducedReturn::None;
+      DeducedType deduced_result = DeducedType::None;
       vector<TemplateMethodParam> params;
       ValuePattern return_expr;
       ValuePattern constraint_expr;
@@ -448,15 +465,12 @@ struct ModuleDeclarations {
       Loc location;
       bool mutable_field;
       Pattern type;
-      bool value_init = false;
-      bool brace_init = false;
       Loc init_location;
       ValuePattern default_value;
       Access access = Access::Public;
       bool no_unique_address = false;
       ValuePattern bit_width;
       ValuePattern alignment_expr;
-      bool has_initializer() const { return value_init || default_value; }
     };
     bool is_class, is_union, is_final;
     vector<TemplateBase> bases;
@@ -479,11 +493,10 @@ struct ModuleDeclarations {
     Pattern type;
     ValuePattern value;
     bool is_inline = false;
-    bool deduced_type = false;
   };
   struct FunctionTemplate {
     Pattern result;
-    DeducedReturn deduced_result = DeducedReturn::None;
+    DeducedType deduced_result = DeducedType::None;
     vector<ClassTemplate::TemplateMethodParam> params;
     ValuePattern return_expr;
     ValuePattern trailing_constraint;

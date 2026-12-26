@@ -3,6 +3,7 @@ purpose = "Reject increment of the sentinel alternative"
 clauses = ["common.iter.nav"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <iterator>
 struct End {

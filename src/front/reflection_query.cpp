@@ -79,7 +79,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
     if (name.starts_with("trait_"))
       return trait(evaluation, name.substr(6), values, loc);
     if (name == "member_spec" && prefix == 7)
-      return member_spec(vm, values, loc);
+      return member_spec(vm, values, query_site(vm, loc));
     bool probe = evaluation.mode == EvaluationContext::Mode::Probe;
     if (name == "define_aggregate" && prefix == 1) {
       Loc site = query_site(vm, loc);
@@ -93,8 +93,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
       try {
         auto result = define(evaluation, values.front(),
                              Operands(values).subspan(1), loc);
-        if (event)
-          evaluation.pending.back().observed_at = std::move(site);
+        evaluation.pending.back().observed_at = std::move(site);
         event.finish("staged");
         return result;
       } catch (const Error &error) {

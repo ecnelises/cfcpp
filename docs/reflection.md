@@ -130,6 +130,16 @@ evaluating module name into its parser context. An ordinary
 [constant expression](../tests/conformance/cases/diagnostics/reflect-injection-expression.cpp)
 cannot perform that injection. See [constant reflection evaluation](https://timsong-cpp.github.io/cppwp/n5050/expr.const.reflect).
 
+Nested [substitution probes](../tests/conformance/cases/library/reflect-staged-substitution.cpp)
+consult the enclosing evaluation context. An alias that forms a pointer
+can succeed while a constraint or an array bound that needs the staged
+class size fails. The probe cannot instantiate the primary in place of
+the pending specialization. On commit the generated class enters the
+same specialization table as a written explicit specialization.
+An [importer](../tests/conformance/cases/modules/reflect-injected-specialization.cpp)
+can recover its primary, arguments and generated fields through a
+re-export and still instantiate the primary for another argument.
+
 The [generated module](../tests/conformance/cases/modules/units/generated.cppm)
 exposes an injected record and a function template that reads it. The
 [module tests](../tests/modules.py) repeat this through a re-export,

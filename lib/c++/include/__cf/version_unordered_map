@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_tuple_like>
 #define __cpp_lib_generic_unordered_lookup 201811L
 #define __cpp_lib_node_extract 201606L
 #define __cpp_lib_erase_if 202002L

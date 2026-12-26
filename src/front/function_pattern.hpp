@@ -2,7 +2,11 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
-bool expands_parameter_list(const vector<Tokens> &parameters);
+bool pack_query(const Tokens &pattern, size_t index);
+bool expands_parameter(const Tokens &parameter);
+inline bool expands_parameter_list(const vector<Tokens> &parameters) {
+  return !parameters.empty() && expands_parameter(parameters.back());
+}
 
 struct FunctionQualifiers {
   unsigned cv = 0;

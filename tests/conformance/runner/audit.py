@@ -2,40 +2,26 @@
 import json
 import os
 from pathlib import Path
-import resource
 import signal
+import struct
 import subprocess
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 
+from . import limits
 from .plan import require
 
-
-def limit_resources(memory_mib, file_mib=64):
-    # Only the child and its descendants inherit these limits.
-    for kind, maximum in ((resource.RLIMIT_AS, memory_mib * 1024**2),
-                          (resource.RLIMIT_FSIZE, file_mib * 1024**2),
-                          (resource.RLIMIT_CORE, 0)):
-        soft, hard = resource.getrlimit(kind)
-        if soft != resource.RLIM_INFINITY:
-            maximum = min(soft, maximum)
-        resource.setrlimit(kind, (maximum, hard))
+LINUX = "x86_64-linux"
+DARWIN = "aarch64-darwin"
 
 
 def invoke(command, work, options, *, file_mib=64):
-    with TemporaryFile() as out, TemporaryFile() as err:
-        with subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                              start_new_session=True,
-                              env=dict(os.environ, SOURCE_DATE_EPOCH="0", LC_ALL="C"),
-                              preexec_fn=lambda: limit_resources(options.memory_mib, file_mib)) as process:
-            try:
-                status = process.wait(timeout=options.timeout)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                raise
-        out.seek(0)
-        err.seek(0)
-        return status, out.read(65536), err.read(65536)
+    try:
+        result = limits.capture(command, work, options.timeout, memory_mib=options.memory_mib,
+                                file_mib=file_mib, output_bytes=65536,
+                                env=dict(os.environ, SOURCE_DATE_EPOCH="0", LC_ALL="C"))
+    except limits.MemoryLimit as exc:
+        return -signal.SIGKILL, b"", str(exc).encode()
+    return result.returncode, result.stdout, result.stderr
 
 
 def verdict(stage, outcome, source, expect, work, *, resolution=None):
@@ -113,29 +99,47 @@ def check(binary, work, source, year, includes, expect, options, *, bootstrap=Fa
             steps.extend([("lower", [binary / "cfcpp-fe", *flags, source, "-o", ir]),
                           ("verify", [binary / "cfcpp-opt", "--json", "--verify", ir])])
         if object_file:
-            require(bootstrap and target == "x86_64-linux", "unexpected native output")
+            require(bootstrap and target in (LINUX, DARWIN), "unexpected native output")
             object_file.parent.mkdir(exist_ok=True, parents=True)
             steps.append(("object", [binary / "cfcpp-codegen", "--json", "-c", ir,
                                      "-o", object_file]))
         for phase, command in steps:
             try:
-                outcome = invoke(command, work if bootstrap else scratch, options)
+                # The compiler's own large translation units can produce over
+                # 90 MiB of textual CFIR. Keep the smaller limit for probes.
+                if phase == "lower":
+                    outcome = invoke(command, work, options, file_mib=128)
+                else:
+                    outcome = invoke(command, work if bootstrap else scratch, options)
             except subprocess.TimeoutExpired:
                 return {"status": "ERROR", "phase": phase, "detail": "timeout"}
             value = verdict(phase, outcome, source, expect, work, resolution=resolution)
             if value["status"] != "PASS" or outcome[0]:
                 return value
-    return object_verdict(object_file) if object_file else value
+    return object_verdict(object_file, target) if object_file else value
 
 
-def object_verdict(path):
-    # ELF64, little endian, relocatable x86-64. Each stage uses a fresh
-    # output directory. A successful process must produce a new object.
-    if path.is_file():
-        with path.open("rb") as stream:
-            header = stream.read(20)
-        if header.startswith(b"\x7fELF\x02\x01") and header[16:] == b"\x01\x00>\x00":
-            return {"status": "PASS", "phase": "object"}
+def native_header(path, target, *, executable):
+    """Check the file format, architecture and file kind of each new output."""
+    if not path.is_file():
+        return False
+    with path.open("rb") as stream:
+        header = stream.read(32)
+    if target == DARWIN:
+        if len(header) != 32:
+            return False
+        magic, cpu, subtype, kind = struct.unpack_from("<4I", header)
+        return (magic == 0xFEEDFACF and cpu == 0x0100000C and subtype == 0
+                and kind == (2 if executable else 1))
+    if target != LINUX or len(header) < 20 or not header.startswith(b"\x7fELF\x02\x01"):
+        return False
+    kind, machine = struct.unpack_from("<HH", header, 16)
+    return machine == 62 and kind in ((2, 3) if executable else (1,))
+
+
+def object_verdict(path, target):
+    if native_header(path, target, executable=False):
+        return {"status": "PASS", "phase": "object"}
     return {"status": "ERROR", "phase": "object", "detail": "invalid object header"}
 
 

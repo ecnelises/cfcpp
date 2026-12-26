@@ -114,7 +114,27 @@ int Lower::offset(int p, int64_t n) {
 int Lower::allocate(Ty type, int alignment) {
   if (type->incomplete() || type->size() <= 0)
     fail(b.loc, "cannot allocate '" + type->name + "'", "E.lower");
-  return b.alloc(type->size(), std::max(type->align(), alignment));
+  int p = b.alloc(type->size(), std::max(type->align(), alignment));
+  if (eval && type->object())
+    out.code.back().symbol = describe_type(module, type);
+  return p;
+}
+int Lower::base_conversion(Expr e, int address) {
+  bool pointer = e->type->ptr();
+  Ty src = pointer ? e->arg()->type->elem : e->arg()->type;
+  Ty dst = pointer ? e->type->elem : e->type;
+  int delta = int(e->bits);
+  if (eval && (delta < 0 ||
+               (!delta && dst->record->offset_to(src->record, false) >= 0 &&
+                src->record != dst->record))) {
+    b.loc = e->loc;
+    return external(
+        "__cf_downcast$" + similar_type_id(dst), ir::Ptr,
+        {address, b.literal(-delta, ir::U64), b.literal(pointer, ir::Bool)});
+  }
+  auto result = pointer ? adjust_pointer(address, delta, src->record)
+                        : subobject_address(address, src->record, delta);
+  return src->record == dst->record ? result : base_bounds(result, dst);
 }
 int Lower::variable(Variable *v) {
   if (v->binding)
@@ -310,8 +330,7 @@ int Lower::place(Expr e) {
     if (e->text == "dynamic")
       return dynamic_conversion(e);
     if (e->text == "base")
-      return subobject_address(place(e->arg()), e->arg()->type->record,
-                               int(e->bits));
+      return base_conversion(e, place(e->arg()));
     return place(e->arg());
   case N::Assign: {
     int dest = 0, rhs = 0;
@@ -640,7 +659,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
       int entry = offset(table, 24 + e->fn->vslot * 16);
       int code = b.emit(ir::Load, ir::Ptr, {entry});
       int delta = b.emit(ir::Load, ir::I64, {offset(entry, 8)});
-      self = b.emit(ir::Add, ir::Ptr, {self, delta});
+      self = virtual_address(self, table, delta);
       args.insert(args.begin(), code);
       indirect = true;
     }
@@ -810,12 +829,23 @@ int Lower::value(Expr e) {
       return dynamic_conversion(e);
     auto v = value(e->arg());
     b.loc = e->loc;
+    if (eval && e->type->ptr() && e->arg()->type->ptr()) {
+      auto src = e->arg()->type->elem;
+      auto dst = e->type->elem;
+      if (src->k == K::Void && dst->k != K::Void)
+        return external("__cf_from_void$" + similar_type_id(dst), ir::Ptr, {v});
+      if (ctx.opt.dialect.year >= 26 &&
+          ((dst->k == K::Void && src->k != K::Void) ||
+           loses_array_bound(src, dst)))
+        return external("__cf_erase_type$" + similar_type_id(src), ir::Ptr,
+                        {v});
+    }
     if (e->text == "member-adjust")
       return member_adjust(v, e->type, int64_t(e->bits));
     if (e->text == "member-bool" && e->arg()->type->member_function())
       return member_present(v);
     if (e->text == "base")
-      return adjust_pointer(v, int64_t(e->bits), e->arg()->type->elem->record);
+      return base_conversion(e, v);
     if (checked && t == ir::U8 && !transfer_byte(e->type) &&
         transfer_byte(e->arg()->type))
       return b.emit(ir::Cast, t, {v});
@@ -853,10 +883,26 @@ int Lower::value(Expr e) {
   case N::StartLifetime: {
     if (e->text == "within") {
       auto p = e->arg();
-      auto target = p->type->elem->plain;
-      uint64_t sz = target->incomplete() ? 0 : uint64_t(target->size());
-      return external("__cf_within_lifetime$" + hex_bytes(target->name),
-                      ir::Bool, {value(p), b.literal(sz, ir::U64)});
+      auto source = p->type->elem->plain;
+      auto target = e->children.size() == 2 ? e->arg(1)->type->elem->plain
+                                            : ctx.types[K::Void];
+      auto object = source->k == K::Void ? target : source;
+      uint64_t sz = object->incomplete() || object->k == K::Void
+                        ? 1
+                        : uint64_t(object->size());
+      vector<int> args{value(p), b.literal(sz, ir::U64)};
+      string operation = "__cf_within_lifetime$";
+      if (source->k == K::Void && target->k != K::Void) {
+        operation = "__cf_within_void$";
+      } else if (source->object() && target->object() && source != target) {
+        int down = target->record->offset_to(source->record, false);
+        if (down >= 0) {
+          operation = "__cf_within_derived$";
+          args.push_back(b.literal(down, ir::U64));
+        }
+      }
+      return external(operation + similar_type_id(target), ir::Bool,
+                      std::move(args));
     }
     if (e->text == "as") {
       auto element = e->type->elem;

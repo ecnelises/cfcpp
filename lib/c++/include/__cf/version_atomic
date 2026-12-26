@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_char8_t>
 #define __cpp_lib_atomic_flag_test 201907L
 #define __cpp_lib_atomic_float 201711L
 #define __cpp_lib_atomic_is_always_lock_free 201603L

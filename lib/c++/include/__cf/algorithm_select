@@ -129,8 +129,10 @@ struct PartialSortCopy {
   }
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::NthElement nth_element{};
-inline constexpr __cf_algo::PartialSortCopy partial_sort_copy{};
+inline constexpr __cf_algo::PolicyMiddle<__cf_algo::NthElement> nth_element{};
+inline constexpr __cf_algo::PolicyTwoRanges<__cf_algo::PartialSortCopy,
+                                            ranges::less>
+    partial_sort_copy{};
 } // namespace std::ranges
 namespace std {
 template <class I, class F>

@@ -22,6 +22,41 @@ build/bin/cfcpp-fe --target=vm "$src" | build/bin/cfcpp-opt -O2 - | build/bin/cf
 - Virtual destruction obtains the complete object address and size from the [dynamic dispatch table](../src/front/dispatch.cpp). The destroying delete of the dynamic type takes over destruction. Explicit global deallocation still dispatches destruction dynamically and bypasses class-specific deallocation.
 - `std::allocator` requests global scalar allocation at runtime. Constant evaluation and the VM distinguish between acquired storage, active elements, and ended lifetimes. The default polymorphic allocation path is described in [memory resources](memory-resources.md).
 
+## C++26 value wrappers
+
+[`indirect`](../lib/c++/include/__cf/indirect) constructs the allocator
+before allocating its object. With unequal non-propagating allocators
+assignment constructs a replacement before releasing the old allocation.
+Comparisons support types with only `operator<`. A valueless wrapper
+hashes to zero in this implementation.
+
+[`polymorphic`](../lib/c++/include/__cf/polymorphic) rebinds the allocator
+for node storage. The original allocator constructs and destroys the
+actual derived object. [The allocator test](../tests/conformance/cases/library/polymorphic-allocate.cpp)
+checks dynamic dispatch, unequal-allocator moves and cleanup on failure.
+
+## Native freestanding allocation
+
+With `-ffreestanding` the native default allocation functions use a
+[shared 64 KiB arena](../lib/c++/include/__cf/freestanding_heap).
+The allocator locks the arena while finding or returning a contiguous
+run, rounds sizes to the default allocation alignment, and respects
+over-aligned requests. A zero-sized request occupies one unit.
+Bookkeeping lives outside the arena. Freeing adjacent runs makes the
+combined space available to a larger request.
+
+Fragmentation or alignment can exhaust the arena before 64 KiB of
+requested storage is in use. The lock is released before calling the
+new-handler, so it can free storage and allow a retry. The
+[freestanding tests](../tests/programs/freestanding_heap.cpp) cover
+exhaustion and reuse. Hosted native builds keep the C allocator and
+the VM keeps its tracked allocations.
+
+During constant evaluation an allocator block records the element
+type and array extent separately from the lifetime of each element.
+Constructing a single element permits a [downcast](../tests/conformance/cases/language/constexpr-downcast-array.cpp)
+back into its array while leaving the other elements uninitialized.
+
 ## Explicitly construct an object
 
 C++23's [`std::start_lifetime_as` and `std::start_lifetime_as_array`](https://timsong-cpp.github.io/cppwp/n4950/obj.lifetime) provide four cv overloads. The new object uses the representation in the original storage. The frontend checks the implicit lifetime requirements for a single object as well as the complete type requirements for both forms. The native target preserves the address and does not invoke constructors. The VM also checks the byte count, alignment, and reachable range. The scope of the returned pointer is limited to the created object or array. Zero-length calls do not create elements, preserving the original address and object state.

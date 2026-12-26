@@ -1261,6 +1261,28 @@ support = "implemented"
 positive = ["templates/pack-following-type", "templates/pack-following-default", "templates/pack-following-value"]
 boundary = ["templates/pack-following-sfinae", "templates/pack-following-constructor"]
 
+[nonfinal-function-pack]
+clause = "temp.deduct.type"
+claim = "An explicit prefix determines the positions of a non-final function parameter pack. The call deduces later parameters without consuming arguments for that pack."
+support = "partial"
+positive = ["templates/nondeduced-function-pack", "modules/semantic-template-packs"]
+negative = ["diagnostics/nondeduced-function-pack"]
+
+[semantic-nonfinal-pack]
+clause = "temp.param"
+claim = "Imported free and member function templates retain a template parameter pack followed by a defaulted or deducible parameter. A primary alias or variable template still requires a final pack."
+support = "partial"
+positive = ["modules/semantic-template-packs"]
+negative = ["diagnostics/deduce-packs-alias", "diagnostics/deduce-packs-variable"]
+
+[nested-pack-expansion]
+clause = "temp.variadic"
+claim = "A call or fold expands only the packs owned by its ellipsis. The packs in one pattern must have equal lengths, including after import."
+support = "partial"
+positive = ["templates/nested-pack-patterns", "modules/semantic-template-expansions"]
+boundary = ["modules/semantic-template-packs", "templates/nondeduced-function-pack"]
+negative = ["diagnostics/delayed-pack-unequal"]
+
 [ordinary-member-specialization]
 clause = "temp.expl.spec"
 claim = "Match ordinary member function specializations against a class instance and retain their access, static or virtual dispatch, and inherited defaults."
@@ -2735,6 +2757,7 @@ claim = "Staged define_aggregate classes remain incomplete to size, layout, memb
 support = "partial"
 years = [26]
 positive = ["library/reflect-staged-queries", "modules/reflect-staged-import"]
+boundary = ["library/reflect-staged-substitution"]
 negative = ["library/reflect-staged-rollback"]
 
 [module-exposure]
@@ -3059,6 +3082,7 @@ years = [26]
 claim = "C++26 std::indirect provides value-semantic indirect storage with allocator propagation, valueless-after-move tracking, comparisons, hashing, deduction guides, and std::pmr::indirect."
 support = "partial"
 positive = ["library/memory-indirect"]
+boundary = ["library/indirect-order", "library/indirect-allocate"]
 
 [memory-polymorphic]
 clause = "polymorphic"
@@ -3066,6 +3090,7 @@ years = [26]
 claim = "C++26 std::polymorphic provides value-semantic polymorphic storage preserving dynamic type on copy, with constexpr evaluation, stateful allocator propagation, and std::pmr::polymorphic."
 support = "partial"
 positive = ["library/memory-polymorphic"]
+boundary = ["library/polymorphic-allocate"]
 
 [semantic-explicit-object]
 clause = "dcl.fct"
@@ -3121,3 +3146,92 @@ clause = "temp.variadic"
 claim = "Trailing type and value parameter packs and sizeof... expressions in alias templates round-trip through semantic module interfaces."
 support = "partial"
 positive = ["modules/semantic-pack-alias"]
+
+[semantic-template-initializers]
+clause = "module.interface"
+claim = "Imported templates preserve nested initializer lists, grouped placeholder declarators and lambdas in initializers and function bodies."
+support = "partial"
+positive = ["modules/semantic-template-lists", "modules/semantic-template-placeholders", "modules/semantic-template-lambdas"]
+
+[module-closure-exposure]
+clause = "basic.link"
+claim = "Module exposure checks distinguish an inline closure from the translation-unit-local entities used in its type and body."
+support = "partial"
+positive = ["modules/inline-closure"]
+negative = ["diagnostics/module-exposure-lambda-type", "diagnostics/module-exposure-lambda-body"]
+
+[reflection-generated-specialization]
+clause = "meta.reflection.define.aggregate"
+claim = "A generated class template specialization keeps its own fields after re-export and leaves other arguments bound to the primary."
+support = "partial"
+years = [26]
+positive = ["library/reflect-aggregate-specialization", "modules/reflect-injected-specialization"]
+boundary = ["library/reflect-aggregate-forward", "library/reflect-staged-substitution"]
+
+[constant-pointer-downcast]
+clause = "expr.static.cast"
+claim = "Constant downcasts of pointers and references must identify a base subobject of the requested derived type. A null pointer stays null."
+support = "partial"
+positive = ["language/constexpr-downcast", "language/constexpr-downcast-array", "modules/base-addresses"]
+negative = ["diagnostics/constexpr-downcast", "diagnostics/constexpr-downcast-member", "diagnostics/constexpr-downcast-row"]
+
+[constant-base-bounds]
+clause = "expr.add"
+claim = "A base pointer has a single-element range, including after a cross-cast, an inherited virtual call or a covariant return. Downcasting restores the range of the original array or subarray."
+support = "partial"
+positive = ["language/constexpr-downcast-array", "language/constexpr-virtual-address", "modules/base-addresses"]
+negative = ["diagnostics/constexpr-base-array", "diagnostics/constexpr-downcast-row", "diagnostics/constexpr-crosscast-array", "diagnostics/constexpr-virtual-this-array", "diagnostics/constexpr-covariant-array"]
+
+[constant-exception-base]
+clause = "except.handle"
+years = [26]
+claim = "Rethrow preserves the exception object's dynamic type, state and address through a secondary base reference during constant evaluation."
+support = "partial"
+positive = ["language/constexpr-virtual-exception", "library/exception-constexpr-base"]
+
+[constant-void-before-26]
+clause = "expr.const"
+claim = "A conversion from void pointer to an object pointer cannot be evaluated in a core constant expression in C++20 and C++23."
+support = "implemented"
+years = [20, 23]
+negative = ["diagnostics/constexpr-void-before-26", "diagnostics/constexpr-void-null-before-26"]
+
+[constant-void-pointer]
+clause = "expr.const.core"
+claim = "A constant conversion from a void pointer permits null and pointers to objects of similar type. Preserve the original object and known array bound."
+support = "partial"
+years = [26]
+positive = ["language/constexpr-void-pointer"]
+negative = ["diagnostics/constexpr-void-mismatch", "diagnostics/constexpr-void-past", "diagnostics/constexpr-void-bound"]
+
+[lifetime-conversion]
+clause = "meta.const.eval"
+claim = "is_within_lifetime checks the lifetime of the designated object and the validity of the optional target conversion in constant evaluation."
+support = "partial"
+years = [26]
+positive = ["library/type-traits-lifetime-target"]
+boundary = ["library/lifetime-subobjects"]
+negative = ["diagnostics/lifetime-query-nonconstant"]
+
+[classic-execution-policy]
+clause = "algorithms.parallel.overloads"
+claim = "Standard execution policies select the classic and numeric overloads with their policy-specific results."
+support = "partial"
+positive = ["library/policy-classic", "library/policy-numeric"]
+boundary = ["library/policy-constraints"]
+
+[range-execution-policy]
+clause = "algorithms.parallel.overloads"
+claim = "Range policy overloads require sized random access, support projections and return borrowed positions reflecting the available output space."
+support = "partial"
+years = [26]
+positive = ["library/policy-ranges", "library/policy-values", "library/policy-projections", "library/policy-transform"]
+boundary = ["library/policy-constraints", "library/policy-output", "library/policy-partition", "library/policy-set"]
+
+[hardened-library-preconditions]
+clause = "structure.specifications"
+claim = "Hardened C++26 array, sequence, span, view, smart pointer and vocabulary type access checks use quick-enforce at the user call."
+support = "partial"
+years = [26]
+boundary = ["vm/hardened-span-order", "vm/hardened-mdspan-shape", "vm/hardened-shared-fixed", "vm/hardened-vector-bool"]
+negative = ["vm/hardened-array", "vm/hardened-array-empty", "vm/hardened-optional-ref", "vm/hardened-shared-negative", "vm/hardened-valarray", "vm/hardened-string-view", "vm/hardened-string-view-prefix", "vm/hardened-mdspan-index", "vm/hardened-vector-bool-pop"]

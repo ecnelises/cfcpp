@@ -2,6 +2,7 @@
 #if __cplusplus >= 202603L
 #include <__cf/allocator>
 #include <__cf/from_range>
+#include <__cf/hardened>
 #include <__cf/move_iterator>
 #include <__cf/range_access>
 #include <__cf/ranges_size>
@@ -136,11 +137,11 @@ public:
   constexpr const_iterator cbegin() const noexcept { return begin(); }
   constexpr const_iterator cend() const noexcept { return end(); }
   constexpr reference operator[](size_type i) {
-    __builtin_cfcpp_precondition(i < size());
+    __CF_HARDENED(i < size());
     return data()[i];
   }
   constexpr const_reference operator[](size_type i) const {
-    __builtin_cfcpp_precondition(i < size());
+    __CF_HARDENED(i < size());
     return data()[i];
   }
   constexpr reference at(size_type i) {
@@ -158,7 +159,7 @@ public:
   constexpr reference back() { return (*this)[size() - 1]; }
   constexpr const_reference back() const { return (*this)[size() - 1]; }
   constexpr void pop_back() {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     __trim(size() - 1);
   }
   constexpr void clear() noexcept { __trim(0); }

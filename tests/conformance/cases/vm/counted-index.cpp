@@ -3,6 +3,7 @@ purpose = "Reject indexing past the counted range within a larger array"
 clauses = ["counted.iter.elem"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <iterator>
 int main() {

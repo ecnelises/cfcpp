@@ -66,6 +66,8 @@ struct TemplateMatch {
   bool any(const Tokens &form) const;
   static Result<Ty> form_array(Context &ctx, Ty element, Expr bound,
                                const Loc &loc);
+  static Ty bound_type(Context &ctx, const Scope &scope, const string &name,
+                       const Loc &loc, bool as_template = false);
   static Result<Ty> member_type(Context &ctx, Ty owner, const string &name,
                                 const Loc &loc);
   static Expr convert_value(Context &ctx, Ty type, Expr value);
@@ -75,13 +77,14 @@ struct TemplateMatch {
   static Result<string> bind_resolved(Parser &binding, const Template &def,
                                       const vector<TemplateArgument> &arguments,
                                       const Loc &loc);
-  static Result<Ty> name_record(Context &ctx, const Template &def,
-                                const vector<TemplateArgument> &arguments,
-                                const Loc &loc);
+  static Result<Ty> apply_type(Context &ctx, const Template &def,
+                               const vector<TemplateArgument> &arguments,
+                               const Loc &loc);
   static const Template *primary(Parser &scope, std::span<const Token> name);
   static std::shared_ptr<const DependentApplication>
   nested_application(Context &ctx, const Template &def,
-                     std::span<const Token> &tokens, unsigned depth);
+                     std::span<const Token> &tokens, unsigned depth,
+                     PackExpansion *expansion);
   const Template *expand_alias(Tokens &form,
                                PendingArgument *written = nullptr) const;
   std::optional<bool> function_pattern(const Tokens &form, Ty actual,
@@ -101,6 +104,10 @@ struct TemplateMatch {
                        std::optional<Error> *reason = nullptr) const;
   bool fixed(Tokens form, TemplateArgument arg);
 };
+vector<std::span<const Token>>
+split_argument_views(std::span<const Token> tokens);
 vector<Tokens> split_arguments(const Tokens &tokens);
 TemplateInstance template_instance(const Template &def, const Scope &binding);
+Template &declare_specialization(Context &ctx, Ty type, const Loc &loc,
+                                 bool forward);
 } // namespace cf::front

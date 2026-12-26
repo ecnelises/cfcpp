@@ -50,6 +50,21 @@ struct Generate {
   constexpr borrowed_iterator_t<R> operator()(R &&r, F gen) const {
     return (*this)(ranges::begin(r), ranges::end(r), std::move(gen));
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class O, class S, class F>
+    requires random_access_iterator<O> && sized_sentinel_for<S, O> &&
+             copy_constructible<F> && invocable<F &> &&
+             indirectly_writable<O, invoke_result_t<F &>>
+  O operator()(Policy &&, O first, S last, F gen) const noexcept {
+    return (*this)(first, last, std::move(gen));
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class F>
+    requires SizedRandomRange<R> && copy_constructible<F> && invocable<F &> &&
+             output_range<R, invoke_result_t<F &>>
+  borrowed_iterator_t<R> operator()(Policy &&, R &&r, F gen) const noexcept {
+    return (*this)(static_cast<R &&>(r), std::move(gen));
+  }
+#endif
 };
 struct GenerateN {
   template <class O, class F>
@@ -60,6 +75,15 @@ struct GenerateN {
       *first = std::invoke(gen);
     return first;
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class O, class F>
+    requires random_access_iterator<O> && copy_constructible<F> &&
+             invocable<F &> && indirectly_writable<O, invoke_result_t<F &>>
+  O operator()(Policy &&, O first, iter_difference_t<O> n,
+               F gen) const noexcept {
+    return (*this)(first, n, std::move(gen));
+  }
+#endif
 };
 struct Transform {
   template <class I, class S, class O, class F, class P = identity>
@@ -112,6 +136,75 @@ struct Transform {
     return {std::move(result.in1), std::move(result.in2),
             std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class F, class Proj = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             copy_constructible<F> &&
+             indirectly_writable<O, indirect_result_t<F &, projected<I, Proj>>>
+  unary_transform_result<I, O> operator()(Policy &&, I first, S last, O out,
+                                          End end, F f,
+                                          Proj proj = {}) const noexcept {
+    for (; first != last && out != end; ++first, ++out) {
+      *out = std::invoke(f, std::invoke(proj, *first));
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V, class F,
+            class Proj = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             copy_constructible<F> &&
+             indirectly_writable<
+                 iterator_t<V>,
+                 indirect_result_t<F &, projected<iterator_t<R>, Proj>>>
+  unary_transform_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, F f,
+             Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   std::move(f), std::move(proj));
+  }
+
+  template <__cf::ExecutionPolicy Policy, class I, class S, class J, class T,
+            class O, class End, class F, class P = identity, class Q = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<J> && sized_sentinel_for<T, J> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             copy_constructible<F> &&
+             indirectly_writable<
+                 O, indirect_result_t<F &, projected<I, P>, projected<J, Q>>>
+  binary_transform_result<I, J, O>
+  operator()(Policy &&, I first, S last, J second, T stop, O out, End end, F f,
+             P p = {}, Q q = {}) const noexcept {
+    while (first != last && second != stop && out != end) {
+      *out = std::invoke(f, std::invoke(p, *first), std::invoke(q, *second));
+      ++first;
+      ++second;
+      ++out;
+    }
+    return {first, second, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class U, class V, class F,
+            class P = identity, class Q = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<U> &&
+             SizedRandomRange<V> && copy_constructible<F> &&
+             indirectly_writable<
+                 iterator_t<V>,
+                 indirect_result_t<F &, projected<iterator_t<R>, P>,
+                                   projected<iterator_t<U>, Q>>>
+  binary_transform_result<borrowed_iterator_t<R>, borrowed_iterator_t<U>,
+                          borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, U &&other, V &&output, F f, P p = {},
+             Q q = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(other), policy_end(other),
+                   ranges::begin(output), policy_end(output), std::move(f),
+                   std::move(p), std::move(q));
+  }
+#endif
 };
 struct Replace {
   template <class I, class S, class P = identity,
@@ -199,6 +292,44 @@ struct ReplaceCopy {
                           value, replacement, std::move(proj));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class Proj = identity, class T = projected_value_t<I, Proj>,
+            class U = iter_value_t<O>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O> && indirectly_writable<O, const U &> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, Proj>,
+                                       const T *>
+  replace_copy_result<I, O>
+  operator()(Policy &&, I first, S last, O out, End end, const T &value,
+             const U &replacement, Proj proj = {}) const noexcept {
+    for (; first != last && out != end; ++first, ++out) {
+      if (std::invoke(proj, *first) == value)
+        *out = replacement;
+      else
+        *out = *first;
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V,
+            class Proj = identity,
+            class T = projected_value_t<iterator_t<R>, Proj>,
+            class U = iter_value_t<iterator_t<V>>>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>> &&
+             indirectly_writable<iterator_t<V>, const U &> &&
+             indirect_binary_predicate<
+                 ranges::equal_to, projected<iterator_t<R>, Proj>, const T *>
+  replace_copy_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, const T &value,
+             const U &replacement, Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   value, replacement, std::move(proj));
+  }
+#endif
 };
 struct ReplaceCopyIf {
   template <class I, class S, class O, class Pred, class P = identity,
@@ -229,6 +360,39 @@ struct ReplaceCopyIf {
                           std::move(pred), replacement, std::move(proj));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class Pred, class Proj = identity, class U = iter_value_t<O>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O> && indirectly_writable<O, const U &> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  replace_copy_if_result<I, O>
+  operator()(Policy &&, I first, S last, O out, End end, Pred pred,
+             const U &replacement, Proj proj = {}) const noexcept {
+    for (; first != last && out != end; ++first, ++out) {
+      if (std::invoke(pred, std::invoke(proj, *first)))
+        *out = replacement;
+      else
+        *out = *first;
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V, class Pred,
+            class Proj = identity, class U = iter_value_t<iterator_t<V>>>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>> &&
+             indirectly_writable<iterator_t<V>, const U &> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  replace_copy_if_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, Pred pred,
+             const U &replacement, Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   std::move(pred), replacement, std::move(proj));
+  }
+#endif
 };
 struct Remove {
   template <class I, class S, class P = identity,
@@ -312,6 +476,44 @@ struct RemoveCopy {
                           value, std::move(proj));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class Proj = identity, class T = projected_value_t<I, Proj>>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O> &&
+             indirect_binary_predicate<ranges::equal_to, projected<I, Proj>,
+                                       const T *>
+  remove_copy_result<I, O> operator()(Policy &&, I first, S last, O out,
+                                      End end, const T &value,
+                                      Proj proj = {}) const noexcept {
+    // Stop on the first element that would require another output slot.
+    for (; first != last; ++first) {
+      if (!(std::invoke(proj, *first) == value)) {
+        if (out == end)
+          break;
+        *out = *first;
+        ++out;
+      }
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V,
+            class Proj = identity,
+            class T = projected_value_t<iterator_t<R>, Proj>>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>> &&
+             indirect_binary_predicate<
+                 ranges::equal_to, projected<iterator_t<R>, Proj>, const T *>
+  remove_copy_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, const T &value,
+             Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   value, std::move(proj));
+  }
+#endif
 };
 struct RemoveCopyIf {
   template <class I, class S, class O, class Pred, class P = identity>
@@ -338,6 +540,41 @@ struct RemoveCopyIf {
                           std::move(pred), std::move(proj));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class Pred, class Proj = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  remove_copy_if_result<I, O> operator()(Policy &&, I first, S last, O out,
+                                         End end, Pred pred,
+                                         Proj proj = {}) const noexcept {
+    // Stop on the first element that would require another output slot.
+    for (; first != last; ++first) {
+      if (!std::invoke(pred, std::invoke(proj, *first))) {
+        if (out == end)
+          break;
+        *out = *first;
+        ++out;
+      }
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V, class Pred,
+            class Proj = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  remove_copy_if_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, Pred pred,
+             Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   std::move(pred), std::move(proj));
+  }
+#endif
 };
 struct Unique {
   template <class I, class S, class F = ranges::equal_to, class P = identity>
@@ -428,22 +665,66 @@ struct UniqueCopy {
                           std::move(comp), std::move(proj));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class F = ranges::equal_to, class Proj = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O> &&
+             indirect_equivalence_relation<F, projected<I, Proj>>
+  unique_copy_result<I, O> operator()(Policy &&, I first, S last, O out,
+                                      End end, F comp = {},
+                                      Proj proj = {}) const noexcept {
+    if (first == last || out == end)
+      return {first, out};
+    auto previous = first;
+    *out = *first;
+    ++out;
+    ++first;
+    for (; first != last; ++first) {
+      if (!std::invoke(comp, std::invoke(proj, *previous),
+                       std::invoke(proj, *first))) {
+        if (out == end)
+          break;
+        *out = *first;
+        ++out;
+        previous = first;
+      }
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V,
+            class F = ranges::equal_to, class Proj = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>> &&
+             indirect_equivalence_relation<F, projected<iterator_t<R>, Proj>>
+  unique_copy_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, F comp = {},
+             Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   std::move(comp), std::move(proj));
+  }
+#endif
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::Fill fill{};
-inline constexpr __cf_algo::FillN fill_n{};
+inline constexpr __cf_algo::PolicyFill<__cf_algo::Fill> fill{};
+inline constexpr __cf_algo::PolicyFillN<__cf_algo::FillN> fill_n{};
 inline constexpr __cf_algo::Generate generate{};
 inline constexpr __cf_algo::GenerateN generate_n{};
 inline constexpr __cf_algo::Transform transform{};
-inline constexpr __cf_algo::Replace replace{};
-inline constexpr __cf_algo::ReplaceIf replace_if{};
+inline constexpr __cf_algo::PolicyReplace<__cf_algo::Replace> replace{};
+inline constexpr __cf_algo::PolicyReplaceIf<__cf_algo::ReplaceIf> replace_if{};
 inline constexpr __cf_algo::ReplaceCopy replace_copy{};
 inline constexpr __cf_algo::ReplaceCopyIf replace_copy_if{};
-inline constexpr __cf_algo::Remove remove{};
-inline constexpr __cf_algo::RemoveIf remove_if{};
+inline constexpr __cf_algo::PolicyValue<__cf_algo::Remove> remove{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::RemoveIf> remove_if{};
 inline constexpr __cf_algo::RemoveCopy remove_copy{};
 inline constexpr __cf_algo::RemoveCopyIf remove_copy_if{};
-inline constexpr __cf_algo::Unique unique{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::Unique,
+                                              ranges::equal_to>
+    unique{};
 inline constexpr __cf_algo::UniqueCopy unique_copy{};
 } // namespace std::ranges
 #undef __CF_ALG_DEFAULT

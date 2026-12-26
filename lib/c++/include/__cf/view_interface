@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <iterator>
 
 namespace std {
@@ -78,13 +79,13 @@ public:
   constexpr decltype(auto) front()
     requires forward_range<D>
   {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *ranges::begin(derived());
   }
   constexpr decltype(auto) back()
     requires(bidirectional_range<D> && common_range<D>)
   {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *ranges::prev(ranges::end(derived()));
   }
   template <class R = D>
@@ -127,13 +128,13 @@ public:
   constexpr decltype(auto) front() const
     requires forward_range<const D>
   {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *ranges::begin(derived());
   }
   constexpr decltype(auto) back() const
     requires(bidirectional_range<const D> && common_range<const D>)
   {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *ranges::prev(ranges::end(derived()));
   }
   template <class R = const D>

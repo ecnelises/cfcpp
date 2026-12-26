@@ -1,3 +1,4 @@
+#include "front/function_pattern.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -14,19 +15,28 @@ string Parser::pack_index(const string &name, Loc loc) {
   need("[");
   Expr index = expression(2);
   need("]");
-  bool unscoped_enum =
-      index->type && index->type->k == K::Enum && !index->type->scoped;
-  if (!index->type || (!index->type->integral() && !unscoped_enum))
-    diagnostic(loc, "pack index must be integral or unscoped enumeration",
-               "E.template.pack.index");
-  if (unscoped_enum)
-    index = convert(index, ty.size_type(), Conversion::Implicit);
-  auto n = constant(ctx, index);
   auto &elements = *pack(name);
-  if (n >= elements.size())
-    diagnostic(loc, "index outside parameter pack '" + name + "'",
-               "E.template.pack.index");
-  return elements[n];
+  return elements[require_input(
+      checked_pack_index(ctx, index, elements.size(), loc))];
+}
+
+// [expr.prim.pack.index] Apply the same bounds and type checks to a
+// type pack, a non-type pack and a function parameter pack. Preserve
+// substitution failure in a deduction context.
+Result<size_t> checked_pack_index(Context &ctx, Expr index, size_t count,
+                                  const Loc &loc) {
+  auto type = index->type;
+  if (!type || (!type->integral() && !(type->k == K::Enum && !type->scoped)))
+    return failure("pack index must be integral or unscoped enumeration",
+                   "E.template.pack.index", loc);
+  auto value = try_constant(ctx, index);
+  if (!value || !value->address.empty())
+    return failure("pack index must be a constant expression",
+                   "E.template.pack.index", loc);
+  if (value->bits >= count)
+    return failure("index outside parameter pack", "E.template.pack.index",
+                   loc);
+  return size_t(value->bits);
 }
 namespace {
 bool fold_operator(const Token &t) {
@@ -44,30 +54,39 @@ bool closing(const Token &t) {
 }
 } // namespace
 
+// sizeof... and pack indexing consume the named pack. References in the
+// subscript can still participate in a surrounding expansion.
+bool pack_query(const Tokens &pattern, size_t i) {
+  return (i >= 3 && pattern[i - 3].is("sizeof") && pattern[i - 2].is("...") &&
+          pattern[i - 1].is("(")) ||
+         (i + 2 < pattern.size() && pattern[i + 1].is("...") &&
+          pattern[i + 2].is("["));
+}
+
 // Specializations have a distinct type/variable binding for each element.
 // Expand each pattern in a private token stream before parsing the body so
 // ordinary overload resolution still applies to each expanded argument.
-void Parser::expand_packs() {
+void Parser::expand_packs(unsigned depth) {
+  auto unexpanded = [&](const Tokens &pattern, size_t i) {
+    return pattern[i].id() && !pack_query(pattern, i) ? pack(pattern[i].text)
+                                                       : nullptr;
+  };
   auto arity = [&](const Tokens &pattern) -> int {
     int n = -1;
-    for (auto &t : pattern)
-      if (t.id()) {
-        auto p = pack(t.text);
-        if (!p)
-          continue;
+    for (size_t i = 0; i < pattern.size(); ++i)
+      if (auto p = unexpanded(pattern, i)) {
         if (n >= 0 && int(p->size()) != n)
-          diagnostic(t.loc, "parameter packs have unequal lengths",
+          diagnostic(pattern[i].loc, "parameter packs have unequal lengths",
                      "E.template.pack");
         n = int(p->size());
       }
     return n;
   };
   auto instantiate = [&](Tokens &result, const Tokens &pattern, int index) {
-    for (auto t : pattern) {
-      if (t.id())
-        if (auto p = pack(t.text))
-          t.text = p->at(index);
-      result.push_back(std::move(t));
+    for (size_t i = 0; i < pattern.size(); ++i) {
+      auto &token = result.emplace_back(pattern[i]);
+      if (auto p = unexpanded(pattern, i))
+        token.text = p->at(index);
     }
   };
   auto replace = [&](size_t from, size_t to, const Tokens &result) {
@@ -146,6 +165,22 @@ void Parser::expand_packs() {
         lhs.assign(tokens.begin() + first + 1, tokens.begin() + i - 1);
       if (!unary_right)
         rhs.assign(tokens.begin() + i + 2, tokens.begin() + last);
+      // The left-to-right scan has already expanded the left operand.
+      // Expand nested lists and folds on the right before attributing
+      // unexpanded names to the outer ellipsis ([temp.variadic]).
+      if (std::ranges::any_of(rhs, [](auto &t) { return t.is("..."); })) {
+        if (depth >= 64)
+          diagnostic(dots.loc, "pack expansion nesting limit exceeded",
+                     "E.template.pack");
+        Parser inner(ctx, std::move(rhs));
+        inner.scopes = scopes;
+        inner.ns = ns;
+        inner.owner = owner;
+        inner.fn = fn;
+        inner.self = self;
+        inner.expand_packs(depth + 1);
+        rhs = std::move(inner.tokens);
+      }
       int a = arity(lhs), b = arity(rhs);
       if (a < 0 && b < 0)
         continue;

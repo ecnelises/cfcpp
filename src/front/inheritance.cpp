@@ -31,39 +31,48 @@ void Parser::base_clause(Record *r) {
     auto first = pos;
     Spec spec;
     Ty t = specifiers(spec);
-    if (!t->object() || t->incomplete() || t->record->is_union)
-      diagnostic(loc, "base must be a complete non-union class",
-                 "E.class.base");
-    if (t->record->is_final)
-      diagnostic(loc, "cannot derive from final class '" + t->name + "'",
-                 "E.class.final");
-    for (auto b : r->bases)
-      if (b->type->plain == t->plain)
-        diagnostic(loc, "duplicate direct base '" + t->name + "'",
-                   "E.class.base");
-    check_exposure(loc, t, false, r);
-    auto base = ctx.variable(unqualified(t->name), t, loc, Storage::Field);
-    base->is_base = true;
+    auto base = add_base(r, t, loc, access, is_virtual);
     base->dependent_base =
         std::ranges::any_of(std::span(tokens).subspan(first, pos - first),
                             &Token::template_parameter);
-    base->owner = r;
-    base->access = access;
-    base->is_virtual_base = is_virtual;
     attach_annotations(values, base);
-    r->align = std::max(r->align, t->align());
-    r->bases.push_back(base);
-    if (!is_virtual) {
-      base->offset = int(align_up(r->size, t->align()));
-      auto bytes = t->record->base_size();
-      if (int64_t(base->offset) + bytes > INT_MAX / 2)
-        diagnostic(loc, "class size exceeds implementation limit");
-      r->size = base->offset + bytes;
-      r->fields.push_back(base);
-    }
   } while (take(","));
   if (!is("{"))
     error("expected a class definition after base clause");
+  finish_bases(r);
+}
+
+Variable *Parser::add_base(Record *r, Ty t, const Loc &loc, Access access,
+                           bool is_virtual) {
+  if (!t->object() || t->incomplete() || t->record->is_union)
+    diagnostic(loc, "base must be a complete non-union class", "E.class.base");
+  if (t->record->is_final)
+    diagnostic(loc, "cannot derive from final class '" + t->name + "'",
+               "E.class.final");
+  for (auto b : r->bases)
+    if (b->type->plain == t->plain)
+      diagnostic(loc, "duplicate direct base '" + t->name + "'",
+                 "E.class.base");
+  check_exposure(loc, t, false, r);
+  auto base = ctx.variable(unqualified(t->name), t, loc, Storage::Field);
+  base->is_base = true;
+  base->owner = r;
+  base->access = access;
+  base->is_virtual_base = is_virtual;
+  r->align = std::max(r->align, t->align());
+  r->bases.push_back(base);
+  if (!is_virtual) {
+    base->offset = int(align_up(r->size, t->align()));
+    auto bytes = t->record->base_size();
+    if (int64_t(base->offset) + bytes > INT_MAX / 2)
+      diagnostic(loc, "class size exceeds implementation limit");
+    r->size = base->offset + bytes;
+    r->fields.push_back(base);
+  }
+  return base;
+}
+
+void Parser::finish_bases(Record *r) {
   // [class.base.init] The inherited lists are already in depth-first,
   // left-to-right order. The first encounter owns the one initializer.
   auto include_base = [&](Variable *edge) {

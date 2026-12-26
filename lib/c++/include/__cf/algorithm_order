@@ -139,6 +139,20 @@ struct Rotate {
                                               iterator_t<R> middle) const {
     return (*this)(ranges::begin(r), middle, ranges::end(r));
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             permutable<I>
+  subrange<I> operator()(Policy &&, I first, I middle, S last) const noexcept {
+    return (*this)(first, middle, last);
+  }
+  template <__cf::ExecutionPolicy Policy, class R>
+    requires SizedRandomRange<R> && permutable<iterator_t<R>>
+  borrowed_subrange_t<R> operator()(Policy &&, R &&r,
+                                    iterator_t<R> middle) const noexcept {
+    return (*this)(static_cast<R &&>(r), middle);
+  }
+#endif
 };
 struct RotateCopy {
   template <class I, class S, class O>
@@ -162,6 +176,33 @@ struct RotateCopy {
         (*this)(ranges::begin(r), middle, ranges::end(r), std::move(out));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O>
+  rotate_copy_truncated_result<I, O> operator()(Policy &&, I first, I middle,
+                                                S last, O out,
+                                                End end) const noexcept {
+    auto right = middle;
+    auto left = first;
+    for (; right != last && out != end; ++right, ++out)
+      *out = *right;
+    for (; left != middle && out != end; ++left, ++out)
+      *out = *left;
+    return {right, left == last ? first : left, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>>
+  rotate_copy_truncated_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, iterator_t<R> middle,
+             V &&output) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r), middle,
+                   policy_end(r), ranges::begin(output), policy_end(output));
+  }
+#endif
 };
 struct NextPermutation {
   template <class I, class S, class F = ranges::less, class P = identity>
@@ -241,8 +282,8 @@ struct ShiftRight {
   }
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::ShiftLeft shift_left{};
-inline constexpr __cf_algo::ShiftRight shift_right{};
+inline constexpr __cf_algo::PolicyShift<__cf_algo::ShiftLeft> shift_left{};
+inline constexpr __cf_algo::PolicyShift<__cf_algo::ShiftRight> shift_right{};
 } // namespace std::ranges
 #endif
 namespace std {

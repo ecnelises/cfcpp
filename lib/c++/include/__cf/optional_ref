@@ -69,11 +69,11 @@ public:
   constexpr iterator begin() const noexcept { return __ptr; }
   constexpr iterator end() const noexcept { return __ptr ? __ptr + 1 : __ptr; }
   constexpr T *operator->() const noexcept {
-    __builtin_cfcpp_precondition(__ptr != nullptr);
+    __CF_HARDENED(__ptr != nullptr);
     return __ptr;
   }
   constexpr T &operator*() const noexcept {
-    __builtin_cfcpp_precondition(__ptr != nullptr);
+    __CF_HARDENED(__ptr != nullptr);
     return *__ptr;
   }
   constexpr explicit operator bool() const noexcept { return __ptr != nullptr; }

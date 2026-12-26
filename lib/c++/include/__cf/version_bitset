@@ -3,5 +3,6 @@
 #define __cpp_lib_constexpr_bitset 202207L
 #endif
 #if __cplusplus >= 202603L
+#define __cpp_lib_hardened_bitset 202502L
 #define __cpp_lib_bitset 202306L
 #endif

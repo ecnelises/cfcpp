@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_compare>
 #if __cplusplus >= 202302L
 #include <__cf/version_concepts>
 #endif

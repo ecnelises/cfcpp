@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_char8_t>
 #include <bit>
 #include <cfloat>
 #include <type_traits>

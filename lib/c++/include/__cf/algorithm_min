@@ -228,12 +228,18 @@ struct Clamp {
   }
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::Min min{};
-inline constexpr __cf_algo::MinElement min_element{};
-inline constexpr __cf_algo::Max max{};
-inline constexpr __cf_algo::MaxElement max_element{};
-inline constexpr __cf_algo::Minmax minmax{};
-inline constexpr __cf_algo::MinmaxElement minmax_element{};
+inline constexpr __cf_algo::PolicyRange<__cf_algo::Min> min{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::MinElement,
+                                              ranges::less>
+    min_element{};
+inline constexpr __cf_algo::PolicyRange<__cf_algo::Max> max{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::MaxElement,
+                                              ranges::less>
+    max_element{};
+inline constexpr __cf_algo::PolicyRange<__cf_algo::Minmax> minmax{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::MinmaxElement,
+                                              ranges::less>
+    minmax_element{};
 inline constexpr __cf_algo::Clamp clamp{};
 } // namespace std::ranges
 namespace std {

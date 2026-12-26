@@ -22,6 +22,28 @@ struct Copy {
     auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O>
+  copy_result<I, O> operator()(Policy &&, I first, S last, O out,
+                               End end) const noexcept {
+    for (; first != last && out != end; ++first, ++out) {
+      *out = *first;
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>>
+  copy_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output));
+  }
+#endif
 };
 struct Move {
   template <class I, class S, class O>
@@ -42,6 +64,28 @@ struct Move {
     auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_movable<I, O>
+  move_result<I, O> operator()(Policy &&, I first, S last, O out,
+                               End end) const noexcept {
+    for (; first != last && out != end; ++first, ++out) {
+      *out = ranges::iter_move(first);
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_movable<iterator_t<R>, iterator_t<V>>
+  move_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output));
+  }
+#endif
 };
 struct CopyBackward {
   template <class I, class S, class O>
@@ -116,6 +160,40 @@ struct CopyIf {
                           std::move(pred), std::move(proj));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End,
+            class Pred, class Proj = identity>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O> &&
+             indirect_unary_predicate<Pred, projected<I, Proj>>
+  copy_if_result<I, O> operator()(Policy &&, I first, S last, O out, End end,
+                                  Pred pred, Proj proj = {}) const noexcept {
+    // Stop on the first element that would require another output slot.
+    for (; first != last; ++first) {
+      if (std::invoke(pred, std::invoke(proj, *first))) {
+        if (out == end)
+          break;
+        *out = *first;
+        ++out;
+      }
+    }
+    return {first, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V, class Pred,
+            class Proj = identity>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>> &&
+             indirect_unary_predicate<Pred, projected<iterator_t<R>, Proj>>
+  copy_if_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output, Pred pred,
+             Proj proj = {}) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output),
+                   std::move(pred), std::move(proj));
+  }
+#endif
 };
 struct ReverseCopy {
   template <class I, class S, class O>
@@ -139,6 +217,32 @@ struct ReverseCopy {
     auto result = (*this)(ranges::begin(r), ranges::end(r), std::move(out));
     return {std::move(result.in), std::move(result.out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class O, class End>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<O> && sized_sentinel_for<End, O> &&
+             indirectly_copyable<I, O>
+  reverse_copy_truncated_result<I, O>
+  operator()(Policy &&, I first, S last, O out, End end) const noexcept {
+    auto finish = ranges::next(first, last);
+    auto remaining = finish;
+    while (remaining != first && out != end) {
+      --remaining;
+      *out = *remaining;
+      ++out;
+    }
+    return {finish, remaining, out};
+  }
+
+  template <__cf::ExecutionPolicy Policy, class R, class V>
+    requires SizedRandomRange<R> && SizedRandomRange<V> &&
+             indirectly_copyable<iterator_t<R>, iterator_t<V>>
+  reverse_copy_truncated_result<borrowed_iterator_t<R>, borrowed_iterator_t<V>>
+  operator()(Policy &&policy, R &&r, V &&output) const noexcept {
+    return (*this)(static_cast<Policy &&>(policy), ranges::begin(r),
+                   policy_end(r), ranges::begin(output), policy_end(output));
+  }
+#endif
 };
 struct CopyN {
   template <class I, class O>
@@ -153,6 +257,17 @@ struct CopyN {
     }
     return {std::move(first), std::move(out)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class O, class End>
+    requires random_access_iterator<I> && random_access_iterator<O> &&
+             sized_sentinel_for<End, O> && indirectly_copyable<I, O>
+  copy_n_result<I, O> operator()(Policy &&, I first, iter_difference_t<I> n,
+                                 O out, End end) const noexcept {
+    for (; n > 0 && out != end; --n, ++first, ++out)
+      *out = *first;
+    return {first, out};
+  }
+#endif
 };
 struct SwapRanges {
   template <class I, class S, class J, class T>
@@ -175,6 +290,23 @@ struct SwapRanges {
                           ranges::end(q));
     return {std::move(result.in1), std::move(result.in2)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S, class J, class T>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             random_access_iterator<J> && sized_sentinel_for<T, J> &&
+             indirectly_swappable<I, J>
+  swap_ranges_result<I, J> operator()(Policy &&, I first, S last, J second,
+                                      T stop) const noexcept {
+    return (*this)(first, last, second, stop);
+  }
+  template <__cf::ExecutionPolicy Policy, class R, class Q>
+    requires SizedRandomRange<R> && SizedRandomRange<Q> &&
+             indirectly_swappable<iterator_t<R>, iterator_t<Q>>
+  swap_ranges_result<borrowed_iterator_t<R>, borrowed_iterator_t<Q>>
+  operator()(Policy &&, R &&r, Q &&q) const noexcept {
+    return (*this)(static_cast<R &&>(r), static_cast<Q &&>(q));
+  }
+#endif
 };
 struct Reverse {
   template <class I, class S>
@@ -193,6 +325,19 @@ struct Reverse {
   constexpr borrowed_iterator_t<R> operator()(R &&r) const {
     return (*this)(ranges::begin(r), ranges::end(r));
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class S>
+    requires random_access_iterator<I> && sized_sentinel_for<S, I> &&
+             permutable<I>
+  I operator()(Policy &&, I first, S last) const noexcept {
+    return (*this)(first, last);
+  }
+  template <__cf::ExecutionPolicy Policy, class R>
+    requires SizedRandomRange<R> && permutable<iterator_t<R>>
+  borrowed_iterator_t<R> operator()(Policy &&, R &&r) const noexcept {
+    return (*this)(static_cast<R &&>(r));
+  }
+#endif
 };
 } // namespace __cf_algo
 inline constexpr __cf_algo::Copy copy{};

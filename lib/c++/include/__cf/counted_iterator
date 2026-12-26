@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/iter_swap>
 #include <compare>
 
@@ -51,6 +52,11 @@ class counted_iterator
   I current = I();
   Distance length = 0;
 
+  static constexpr I &&__checked_iterator(I &it, Distance n) {
+    __CF_HARDENED(n >= 0);
+    return std::move(it);
+  }
+
 public:
   using iterator_type = I;
 #if __cplusplus >= 202302L
@@ -62,9 +68,7 @@ public:
   constexpr counted_iterator() = default;
 #endif
   constexpr counted_iterator(I it, Distance n)
-      : current(std::move(it)), length(n) {
-    __builtin_cfcpp_precondition(n >= 0);
-  }
+      : current(__checked_iterator(it, n)), length(n) {}
   template <class J>
     requires convertible_to<const J &, I>
   constexpr counted_iterator(const counted_iterator<J> &other)
@@ -89,13 +93,13 @@ public:
   constexpr Distance count() const noexcept { return length; }
 
   constexpr decltype(auto) operator*() {
-    __builtin_cfcpp_precondition(length > 0);
+    __CF_HARDENED(length > 0);
     return *current;
   }
   constexpr decltype(auto) operator*() const
     requires __cf::Dereferenceable<const I>
   {
-    __builtin_cfcpp_precondition(length > 0);
+    __CF_HARDENED(length > 0);
     return *current;
   }
 #if __cplusplus >= 202302L
@@ -108,12 +112,12 @@ public:
   constexpr decltype(auto) operator[](Distance n) const
     requires random_access_iterator<I>
   {
-    __builtin_cfcpp_precondition(n < length);
+    __CF_HARDENED(n < length);
     return current[n];
   }
 
   constexpr counted_iterator &operator++() {
-    __builtin_cfcpp_precondition(length > 0);
+    __CF_HARDENED(length > 0);
     ++current;
     --length;
     return *this;
@@ -121,7 +125,7 @@ public:
   constexpr decltype(auto) operator++(int)
     requires(!forward_iterator<I>)
   {
-    __builtin_cfcpp_precondition(length > 0);
+    __CF_HARDENED(length > 0);
     --length;
     try {
       return current++;
@@ -165,7 +169,7 @@ public:
   constexpr counted_iterator &operator+=(Distance n)
     requires random_access_iterator<I>
   {
-    __builtin_cfcpp_precondition(n <= length);
+    __CF_HARDENED(n <= length);
     current += n;
     length -= n;
     return *this;
@@ -178,7 +182,7 @@ public:
   constexpr counted_iterator &operator-=(Distance n)
     requires random_access_iterator<I>
   {
-    __builtin_cfcpp_precondition(n >= -length);
+    __CF_HARDENED(n >= -length);
     current -= n;
     length += n;
     return *this;
@@ -219,7 +223,7 @@ public:
       noexcept(ranges::iter_move(it.current)))
     requires input_iterator<I>
   {
-    __builtin_cfcpp_precondition(it.length > 0);
+    __CF_HARDENED(it.length > 0);
     return ranges::iter_move(it.current);
   }
   template <class J>
@@ -227,7 +231,7 @@ public:
   friend constexpr void
   iter_swap(const counted_iterator &a, const counted_iterator<J> &b) noexcept(
       noexcept(ranges::iter_swap(a.current, b.current))) {
-    __builtin_cfcpp_precondition(a.length > 0 && b.count() > 0);
+    __CF_HARDENED(a.length > 0 && b.count() > 0);
     ranges::iter_swap(a.current, b.current);
   }
 };

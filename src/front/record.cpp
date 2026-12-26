@@ -63,7 +63,7 @@ Ty Parser::record(bool define) {
       full = qualify(".__local." + to_string(ctx.unique++) + "::" + name);
     auto &r = ctx.new_record(full, key.loc);
     t = r.type;
-    t->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
+    t->unit_local = ns.contains("__anonymous") || (fn && fn->unit_local()) ||
                     (owner && owner->type->unit_local);
     r.is_union = key.is("union");
     r.is_class = key.is("class");
@@ -230,11 +230,10 @@ Spec Parser::member_specifiers() {
   }
   return spec;
 }
-namespace {
 // [namespace.udecl] Merge functions from each using-declaration. A
 // corresponding declaration in the derived class hides the base method.
 // Functions from distinct bases are still distinct overload candidates.
-void merge_members(Context &ctx, Record &r) {
+void Parser::merge_members(Record &r) {
   for (auto &[id, imports] : r.imports) {
     auto dest = r.name + "::" + id;
     for (auto &entry : imports) {
@@ -270,7 +269,15 @@ void merge_members(Context &ctx, Record &r) {
     }
   }
 }
-} // namespace
+
+void Parser::complete_layout(Record &record) {
+  // Abstractness determines which virtual bases are potentially
+  // constructed subobjects of this class ([class.base.init]).
+  record.layout_dispatch();
+  place_empty_bases(record);
+  record.size = int(align_up(std::max(1, record.size), record.align));
+  record.complete = true;
+}
 
 void Parser::check_mutable(Ty type, const Loc &loc, bool function) const {
   while (type->array())
@@ -394,13 +401,8 @@ void Parser::record_body(Record *r) {
       declaration(true, true, false, std::move(prefix));
     }
   }
-  merge_members(ctx, *r);
-  // Abstractness determines which virtual bases are potentially
-  // constructed subobjects of this class ([class.base.init]).
-  r->layout_dispatch();
-  place_empty_bases(*r);
-  r->size = int(align_up(std::max(1, r->size), r->align));
-  r->complete = true;
+  merge_members(*r);
+  complete_layout(*r);
   observe_layout(ctx, *r, "definition");
   // Complete the class layer of each saved lookup environment. Keep the
   // parameter scope and any intervening nested classes above this layer.
@@ -538,7 +540,7 @@ Ty Parser::enumeration(bool define) {
     else {
       t = ty.add({K::Enum, full, base->size(), base->align()});
       t->elem = base;
-      t->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
+      t->unit_local = ns.contains("__anonymous") || (fn && fn->unit_local()) ||
                       (owner && owner->type->unit_local);
       t->scoped = scoped;
       t->fixed_base = fixed;

@@ -1,2 +1,8 @@
 #pragma once
+#include <__cf/version_algorithm_value>
 #define __cpp_lib_constexpr_vector 201907L
+#define __cpp_lib_erase_if 202002L
+#define __cpp_lib_incomplete_container_elements 201505L
+#if __cplusplus >= 202603L
+#define __cpp_lib_hardened_vector 202502L
+#endif

@@ -1,4 +1,5 @@
 #include "front/lower.hpp"
+#include "front/union.hpp"
 #include <algorithm>
 #include <map>
 
@@ -418,9 +419,16 @@ void Lower::check_exception() {
 }
 void Lower::throw_object(Ty type, Expr operand, Loc loc) {
   b.loc = loc;
-  int frame = checked ? external("__cf_eh_allocate", ir::Ptr,
-                                 {b.literal(payload + type->size(), ir::U64)})
-                      : external(reserve_name, ir::Ptr, {});
+  int frame;
+  if (!checked)
+    frame = external(reserve_name, ir::Ptr, {});
+  else {
+    int bytes = b.literal(payload + type->size(), ir::U64);
+    frame = eval && type->object()
+                ? external("__cf_eh_allocate$" + describe_type(module, type),
+                           ir::Ptr, {bytes, b.literal(payload, ir::U64)})
+                : external("__cf_eh_allocate", ir::Ptr, {bytes});
+  }
   auto descriptor = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, info_symbol(type));
   b.emit(ir::Store, ir::Void, {frame, descriptor});
   int callback = type->object() ? b.emit(ir::Addr, ir::Ptr, {}, 0, 0,
@@ -567,6 +575,9 @@ void Lower::try_block(Expr e) {
                          {descriptor, value, place(handler->arg(1))});
       b.branch(cast(matched, ir::Ptr, ir::Bool), hit, next);
       b.mark(hit);
+      auto caught = var->type->ref() ? var->type->elem : var->type;
+      if (caught->object())
+        matched = dynamic_target(matched, caught);
     } else
       catch_all = true;
     int dest = 0;

@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_cwchar>
 #include <__cf/wide_conversion>
 #include <__cf/wide_print>
 #include <__cf/wide_scan>

@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from evidence import difference_counts, roles
 from inventory import reviewed_cases, selected_cases
 from run import arguments, counts, execute, reference_mode, write
+from runner import limits
 from runner.plan import BASE, DRAFTS, VM_MODES, load_cases, load_gaps, require
 from runner.snapshot import digest, snapshot
 
@@ -39,18 +40,17 @@ def environment(compiler, kind, flags):
                 "system_headers": {key: os.environ[key] for key in EDG_ENV if key in os.environ}}
 
     def query(*args):
-        p = subprocess.run([compiler, *flags, *args], input="", text=True,
-                           env=dict(os.environ, LC_ALL="C"), capture_output=True, timeout=20)
+        p = limits.capture([compiler, *flags, *args], data=b"", env=dict(os.environ, LC_ALL="C"))
         return p if not p.returncode else None
 
     def value(flag):
         p = query(flag)
-        return (p.stdout.strip() or None) if p else None
+        return (os.fsdecode(p.stdout).strip() or None) if p else None
 
     probe = query("-std=c++20", "-v", "-E", "-x", "c++", "-")
     paths = []
     if probe:
-        section = probe.stderr.partition("#include <...> search starts here:")[2]
+        section = os.fsdecode(probe.stderr).partition("#include <...> search starts here:")[2]
         paths = [str(Path(line.strip()).resolve()) for line in
                  section.partition("End of search list.")[0].splitlines() if line.strip()]
     return {"target": value("-dumpmachine"), "sysroot": value("-print-sysroot"),
@@ -106,7 +106,8 @@ def main():
     parser.add_argument("--edg-gnu", action="store_true", help="also use EDG with system GCC headers")
     parser.add_argument("--reference-draft", action="store_true", help="compare provisional C++26")
     parser.add_argument("--strict", action="store_true", help="fail on reference differences or skips")
-    parser.add_argument("-j", "--jobs", type=int, default=1)
+    parser.add_argument("-j", "--jobs", type=int, default=1,
+                        help="cfcpp workers (external reference checks are serial)")
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--progress", type=int, default=0,
                         help="emit a progress record every N observations per profile")

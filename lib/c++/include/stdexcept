@@ -1,6 +1,7 @@
 #pragma once
 #include <__cf/exception_base>
 #include <__cf/string_fwd>
+#include <__cf/version_constant_exceptions>
 
 namespace std {
 namespace __cf {

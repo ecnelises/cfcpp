@@ -63,6 +63,12 @@ rejects duplicate or missing rows. Repeating `--upstream` combines
 disjoint runs, including library-only runs. Keep bootstrap stages in
 their [separate report](#rebuild-the-compiler).
 
+Each run uses a [private copy](../tests/conformance/runner/snapshot.py)
+of its tools and inputs. The copy preserves file contents and permissions
+with fresh modification times so temporary-file cleanup sees their
+actual age. Before writing results the runner checks the copied trees
+and executables against the digests recorded at setup.
+
 * `requirements.<name>.editions.<standard>.upstream` lists each
   pinned test, its own expectation and an observation per profile.
   A header failure keeps the header location. With no report the plan
@@ -101,6 +107,14 @@ binary, target, available macro and include information, and edition
 mode. Missing compilers and inapplicable checks are explicit. Only
 `--reference-draft` permits a provisional C++26 reference to participate.
 Its actual `__cplusplus` value remains visible.
+
+Reference checks run one at a time. Each compiler command gets a private
+process group and a 512 MiB budget. The runner stops the group on timeout,
+on a detected memory overrun and when the driver exits. The
+[recursive default stress case](../tests/conformance/cases/templates/dependent-value-recursive-default.cpp)
+remains active for cfcpp. External profiles report a skip for it because
+expanding the repeated defaults can exhaust memory. The reports record
+the limits under `reference_limits`.
 
 For longer runs, `--progress 100` emits JSON progress records per
 profile. `--raw-directory build/runs` creates a fresh subdirectory
@@ -372,19 +386,29 @@ outcome separate from the C++26 total.
 make bootstrap-audit BOOTSTRAP_FLAGS='--progress 5 --timeout 120'
 make bootstrap-native BOOTSTRAP_SYSROOT=/ \
   BOOTSTRAP_FLAGS='--timeout 150 --memory-mib 1400 --progress 1 --strict'
+make bootstrap-native BOOTSTRAP_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  BOOTSTRAP_FLAGS='--bootstrap-target aarch64-darwin --timeout 180 --memory-mib 2048 --progress 5 --strict'
 ~~~
 
 The portable census translates each `src/**/*.cpp` independently in
 C++23 for the VM. Each successful row has passed preprocessing, checking,
 lowering and CFIR verification. POSIX host services need a native sysroot.
-The native audit also generates x86-64 Linux objects and checks their
-headers and digests. A filtered run, for example
+The native audit checks the target, file type and digest of each ELF
+or Mach-O object. It defaults to x86-64 Linux. A filtered run, for example
 `--filter src/backend/elf.cpp`, skips linking.
 
-A full native run links the first stage. On an x86-64 Linux host with
-`--bootstrap-sysroot /`, that executable runs a local template example
-in the VM, then builds and runs the same example natively. Both checks
-expect 42 with empty output. Other sysroots only get a link check.
+On arm64 macOS use the installed macOS SDK. Only the bootstrap build
+adds [three narrow Darwin headers](../lib/runtime/darwin/bootstrap)
+for executable discovery, temporary directories and waiting for child
+processes. The SDK supplies the remaining system declarations and
+linker inputs. This exercises the compiler's own host dependencies.
+Other SDK headers can still require unsupported types or attributes.
+
+A full native run links the first stage. On x86-64 Linux with
+`--bootstrap-sysroot /` or arm64 macOS with the Darwin target, the
+new compiler runs a local template example in the VM, then builds and
+runs the same example natively. Both checks expect 42 with empty output.
+Cross builds stop after the link check.
 Each stage uses a new directory beside `build/bootstrap-native.json`.
 The source snapshot, objects, tools and target library remain there
 for reducing a failure.
@@ -397,3 +421,11 @@ compares object and executable digests between adjacent stages.
 `--strict` also requires identical outputs. A fixed point is useful
 evidence of reproducibility for this host and input, with independent
 semantic tests still needed.
+
+The audit allows 128 MiB for a compiler translation unit's textual
+CFIR and normally 64 MiB for individual probe files. The native link
+has a 512 MiB file limit. On macOS `sampled-group-memory` means that
+the parent [samples the process group](../tests/conformance/runner/darwin_memory.py)
+roughly every 20 ms. It sums the greater of resident size and physical
+footprint for each member. Brief peaks can escape sampling. Other supported
+hosts use the per-process address-space limit `rlimit-as`.

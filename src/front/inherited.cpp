@@ -4,31 +4,35 @@
 namespace cf::front {
 // [class.qual], [namespace.udecl] A typedef or a template parameter in
 // using T::T may already have been resolved by qualified_id.
-bool Parser::inherit_constructors(const string &name, string_view qualifier,
-                                  const Loc &loc) {
+bool Parser::inherit_constructors(const string &name,
+                                  const Qualifier &qualifier, const Loc &loc) {
   auto path = scope_of(name);
   if (path.empty())
     return false;
   auto id = unqualified(name);
   auto spelling = unqualified(path);
-  if (qualifier != id && spelling.substr(0, spelling.find('<')) != id)
+  if (qualifier.spelling != id && spelling.substr(0, spelling.find('<')) != id)
     return false;
-  auto type = lookup_type(path);
+  auto type = qualifier.type;
   if (!type || !type->object())
     return false;
-  auto edge = std::ranges::find_if(owner->bases, [&](auto base) {
+  inherit_constructors(*owner, type, loc);
+  return true;
+}
+
+void Parser::inherit_constructors(Record &derived, Ty type, const Loc &loc) {
+  auto edge = std::ranges::find_if(derived.bases, [&](auto base) {
     return base->type->plain == type->plain;
   });
-  if (edge == owner->bases.end())
+  if (edge == derived.bases.end())
     diagnostic(loc, "inherited constructor must name a direct base",
                "E.ctor.base");
-  auto &bases = owner->inherited_bases;
+  auto &bases = derived.inherited_bases;
   if (std::ranges::find(bases, *edge) != bases.end())
     diagnostic(loc, "duplicate constructor using-declaration",
                "E.ctor.duplicate");
   bases.push_back(*edge);
-  ctx.inheriting[owner->name + "::" + unqualified(owner->name)] = owner;
-  return true;
+  ctx.inheriting[derived.name + "::" + unqualified(derived.name)] = &derived;
 }
 
 void Parser::inherited_candidates(Overloads &result, Record &record,

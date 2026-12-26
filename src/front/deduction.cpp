@@ -2,6 +2,7 @@
 #include "front/guide.hpp"
 #include "front/match.hpp"
 #include "front/partial.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -149,6 +150,12 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   if (!type || !type->object() || type->record->complete)
     return;
   type = type->plain;
+  // [expr.const.reflect] An injected definition follows the evaluating
+  // block. A template probe, including one reached by nested evaluation,
+  // must neither see it nor consume a pending primary definition.
+  if (ctx.reflections && ctx.reflections->evaluating &&
+      ctx.reflections->evaluating->staged(type))
+    return;
   if (auto pending = ctx.pending_member_classes.extract(type)) {
     SemanticEvent event(ctx, "template.member.complete", "temp.inst", loc);
     event.entity(type);
@@ -166,7 +173,11 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     p.specialization = std::move(member.specialization);
     p.member_access = member.access;
     try {
-      p.finish_record(type, type->record->loc, false, true, member.alignment);
+      if (member.semantic_class)
+        p.instantiate_members(*body.semantic_def, *member.semantic_class,
+                              *type->record);
+      else
+        p.finish_record(type, type->record->loc, false, true, member.alignment);
       for (auto &definition : member.members)
         p.define_member(*definition.definition, definition.outer,
                         std::move(definition.binding));
@@ -317,7 +328,7 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     specialization = key;
   try {
     if (def.class_pattern)
-      instantiate_fields(def, *ctx.names.at(key)->record);
+      instantiate_members(def, *def.class_pattern, *ctx.names.at(key)->record);
     else
       translation_unit();
   } catch (Error &error) {

@@ -1,0 +1,2 @@
+#pragma once
+#define __cpp_lib_char8_t 201907L

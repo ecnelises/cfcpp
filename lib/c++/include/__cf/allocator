@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/pointer_traits>
+#include <__cf/version_allocator>
 #include <new>
 namespace std {
 namespace __cf {

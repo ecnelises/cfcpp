@@ -38,10 +38,13 @@ public:
   constexpr streamoff operator-(const fpos &other) const {
     return __offset - other.__offset;
   }
-  constexpr bool operator==(const fpos &other) const {
-    return __offset == other.__offset;
-  }
 };
+// Deduce State from both positions. For a mixed position and integer
+// comparison the built-in operator uses the conversion to streamoff.
+template <class State>
+constexpr bool operator==(const fpos<State> &a, const fpos<State> &b) {
+  return static_cast<streamoff>(a) == static_cast<streamoff>(b);
+}
 using streampos = fpos<mbstate_t>;
 using wstreampos = fpos<mbstate_t>;
 using u8streampos = fpos<mbstate_t>;
@@ -117,3 +120,6 @@ using wspanstream = basic_spanstream<wchar_t>;
 template <class C, class Traits = char_traits<C>> class istreambuf_iterator;
 template <class C, class Traits = char_traits<C>> class ostreambuf_iterator;
 } // namespace std
+#if __cplusplus >= 202603L
+#include <__cf/version_char8_t>
+#endif

@@ -1,4 +1,7 @@
 #pragma once
+#include <__cf/version_algorithm_value>
+#include <__cf/version_algorithms>
+#include <__cf/version_parallel>
 #include <__cf/version_range_core>
 #define __cpp_lib_clamp 201603L
 #if __cplusplus >= 202302L
@@ -12,4 +15,9 @@
 #endif
 #if __cplusplus >= 202603L
 #define __cpp_lib_ranges_generate_random 202403L
+#endif
+#define __cpp_lib_sample 201603L
+#define __cpp_lib_robust_nonmodifying_seq_ops 201304L
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_algorithm 202502L
 #endif

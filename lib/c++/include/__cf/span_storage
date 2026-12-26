@@ -12,9 +12,7 @@ namespace __cf {
 template <class T, size_t Extent> struct SpanStorage {
   T *ptr = nullptr;
   constexpr SpanStorage() noexcept = default;
-  constexpr SpanStorage(T *p, size_t n) noexcept : ptr(p) {
-    __builtin_cfcpp_precondition(n == Extent);
-  }
+  constexpr SpanStorage(T *p, size_t) noexcept : ptr(p) {}
   static constexpr size_t size() noexcept { return Extent; }
 };
 template <class T> struct SpanStorage<T, dynamic_extent> {

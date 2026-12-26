@@ -183,6 +183,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     if (r.kind != Variable || r.var->storage != Storage::Global ||
         r.var->thread_storage)
       return error("expected a variable with static storage");
+    Parser(ctx, {}).require_static(r.var, loc);
     if (!r.type->ref()) {
       ensure_data_published(ensure_data_published, ensure_symbol_published,
                             r.var);
@@ -284,6 +285,9 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     if (f->is_virtual)
       encode(d, 12, f->vslot + 1, 4);
     else {
+      // Taking the address needs the definition, even when substitute()
+      // produced only a declaration during this very evaluation.
+      Parser(ctx, {}).require_body(f, loc);
       if (f->body && f->constant)
         publish_function(vm, *f);
       d.fixups.push_back({0, f->symbol});

@@ -222,6 +222,8 @@ string image_key(const ir::Data &d) {
   for (auto &fix : d.fixups) {
     key += "_p" + to_string(fix.offset) + "_" + hex_bytes(fix.symbol) + "_" +
            to_string(fix.addend);
+    if (!fix.erased_type.empty())
+      key += "_v" + hex_bytes(fix.erased_type);
     for (auto &step : fix.path)
       key += "_u" + to_string(step.offset) + "_" + to_string(step.index);
   }

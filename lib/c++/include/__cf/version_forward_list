@@ -1,6 +1,9 @@
 #pragma once
+#include <__cf/version_algorithm_value>
 #define __cpp_lib_erase_if 202002L
 #define __cpp_lib_list_remove_return_type 201806L
 #if __cplusplus >= 202603L
+#define __cpp_lib_hardened_forward_list 202502L
 #define __cpp_lib_constexpr_forward_list 202502L
 #endif
+#define __cpp_lib_incomplete_container_elements 201505L

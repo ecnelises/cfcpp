@@ -1,3 +1,4 @@
 #pragma once
 #include <__cf/valarray_index>
 #include <__cf/valarray_operations>
+#include <__cf/version_valarray>

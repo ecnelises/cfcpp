@@ -1,0 +1,351 @@
+# [version.syn] Minimum __cpp_lib_ revisions by edition for cfcpp.
+# A row supersedes the earlier minimum and header list for that name.
+# The version header is implicit.
+# edition	name	minimum	additional headers
+20	addressof_constexpr	201603	memory
+20	allocator_traits_is_always_equal	201411	deque forward_list list map memory scoped_allocator set string unordered_map unordered_set vector
+20	any	201606	any
+20	apply	201603	tuple
+20	array_constexpr	201811	array iterator
+20	as_const	201510	utility
+20	assume_aligned	201811	memory
+20	atomic_flag_test	201907	atomic
+20	atomic_float	201711	atomic
+20	atomic_is_always_lock_free	201603	atomic
+20	atomic_lock_free_type_aliases	201907	atomic
+20	atomic_ref	201806	atomic
+20	atomic_shared_ptr	201711	memory
+20	atomic_value_initialization	201911	atomic memory
+20	atomic_wait	201907	atomic
+20	barrier	201907	barrier
+20	bind_front	201907	functional
+20	bit_cast	201806	bit
+20	bitops	201907	bit
+20	bool_constant	201505	type_traits
+20	bounded_array_traits	201902	type_traits
+20	boyer_moore_searcher	201603	functional
+20	byte	201603	cstddef
+20	char8_t	201907	atomic filesystem istream limits locale ostream string string_view
+20	chrono	201907	chrono
+20	chrono_udls	201304	chrono
+20	clamp	201603	algorithm
+20	complex_udls	201309	complex
+20	concepts	202002	concepts
+20	constexpr_algorithms	201806	algorithm
+20	constexpr_complex	201711	complex
+20	constexpr_dynamic_alloc	201907	memory
+20	constexpr_functional	201907	functional
+20	constexpr_iterator	201811	iterator
+20	constexpr_memory	201811	memory
+20	constexpr_numeric	201911	numeric
+20	constexpr_string	201907	string
+20	constexpr_string_view	201811	string_view
+20	constexpr_tuple	201811	tuple
+20	constexpr_utility	201811	utility
+20	constexpr_vector	201907	vector
+20	coroutine	201902	coroutine
+20	destroying_delete	201806	new
+20	enable_shared_from_this	201603	memory
+20	endian	201907	bit
+20	erase_if	202002	deque forward_list list map set string unordered_map unordered_set vector
+20	exchange_function	201304	utility
+20	execution	201902	execution
+20	filesystem	201703	filesystem
+20	format	201907	format
+20	gcd_lcm	201606	numeric
+20	generic_associative_lookup	201304	map set
+20	generic_unordered_lookup	201811	unordered_map unordered_set
+20	hardware_interference_size	201703	new
+20	has_unique_object_representations	201606	type_traits
+20	hypot	201603	cmath
+20	incomplete_container_elements	201505	forward_list list vector
+20	int_pow2	202002	bit
+20	integer_comparison_functions	202002	utility
+20	integer_sequence	201304	utility
+20	integral_constant_callable	201304	type_traits
+20	interpolate	201902	cmath numeric
+20	invoke	201411	functional
+20	is_aggregate	201703	type_traits
+20	is_constant_evaluated	201811	type_traits
+20	is_final	201402	type_traits
+20	is_invocable	201703	type_traits
+20	is_layout_compatible	201907	type_traits
+20	is_nothrow_convertible	201806	type_traits
+20	is_null_pointer	201309	type_traits
+20	is_pointer_interconvertible	201907	type_traits
+20	is_swappable	201603	type_traits
+20	jthread	201911	stop_token thread
+20	latch	201907	latch
+20	launder	201606	new
+20	list_remove_return_type	201806	forward_list list
+20	logical_traits	201510	type_traits
+20	make_from_tuple	201606	tuple
+20	make_reverse_iterator	201402	iterator
+20	make_unique	201304	memory
+20	map_try_emplace	201411	map
+20	math_constants	201907	numbers
+20	math_special_functions	201603	cmath
+20	memory_resource	201603	memory_resource
+20	node_extract	201606	map set unordered_map unordered_set
+20	nonmember_container_access	201411	array deque forward_list iterator list map regex set string unordered_map unordered_set vector
+20	not_fn	201603	functional
+20	null_iterators	201304	iterator
+20	optional	201606	optional
+20	parallel_algorithm	201603	algorithm numeric
+20	polymorphic_allocator	201902	memory
+20	quoted_string_io	201304	iomanip
+20	ranges	201911	algorithm functional iterator memory ranges
+20	raw_memory_algorithms	201606	memory
+20	remove_cvref	201711	type_traits
+20	result_of_sfinae	201210	functional type_traits
+20	robust_nonmodifying_seq_ops	201304	algorithm
+20	sample	201603	algorithm
+20	scoped_lock	201703	mutex
+20	semaphore	201907	semaphore
+20	shared_mutex	201505	shared_mutex
+20	shared_ptr_arrays	201707	memory
+20	shared_ptr_weak_type	201606	memory
+20	shared_timed_mutex	201402	shared_mutex
+20	shift	201806	algorithm
+20	smart_ptr_for_overwrite	202002	memory
+20	source_location	201907	source_location
+20	span	202002	span
+20	ssize	201902	iterator
+20	starts_ends_with	201711	string string_view
+20	string_udls	201304	string
+20	string_view	201803	string string_view
+20	syncbuf	201803	syncstream
+20	three_way_comparison	201907	compare
+20	to_address	201711	memory
+20	to_array	201907	array
+20	to_chars	201611	charconv
+20	transformation_trait_aliases	201304	type_traits
+20	transparent_operators	201510	functional memory
+20	tuple_element_t	201402	tuple
+20	tuples_by_type	201304	tuple utility
+20	type_identity	201806	type_traits
+20	type_trait_variable_templates	201510	type_traits
+20	uncaught_exceptions	201411	exception
+20	unordered_map_try_emplace	201411	unordered_map
+20	unwrap_ref	201811	type_traits
+20	variant	201606	variant
+20	void_t	201411	type_traits
+23	adaptor_iterator_pair_constructor	202106	queue stack
+23	algorithm_iterator_requirements	202207	algorithm memory numeric
+23	allocate_at_least	202302	memory
+23	associative_heterogeneous_erasure	202110	map set unordered_map unordered_set
+23	barrier	202302	barrier
+23	bind_back	202202	functional
+23	byteswap	202110	bit
+23	common_reference	202302	type_traits
+23	common_reference_wrapper	202302	functional
+23	concepts	202207	compare concepts
+23	constexpr_algorithms	201806	algorithm utility
+23	constexpr_bitset	202207	bitset
+23	constexpr_charconv	202207	charconv
+23	constexpr_cmath	202202	cmath cstdlib
+23	constexpr_memory	202202	memory
+23	constexpr_typeinfo	202106	typeinfo
+23	containers_ranges	202202	deque forward_list list map queue set stack string unordered_map unordered_set vector
+23	expected	202211	expected
+23	flat_map	202207	flat_map
+23	flat_set	202207	flat_set
+23	format	202207	format
+23	format_ranges	202207	format
+23	formatters	202302	stacktrace thread
+23	forward_like	202207	utility
+23	generator	202207	generator
+23	invoke_r	202106	functional
+23	ios_noreplace	202207	ios
+23	is_implicit_lifetime	202302	type_traits
+23	is_scoped_enum	202011	type_traits
+23	mdspan	202207	mdspan
+23	modules	202207	-
+23	move_iterator_concept	202207	iterator
+23	move_only_function	202110	functional
+23	optional	202110	optional
+23	out_ptr	202106	memory
+23	polymorphic_allocator	201902	memory_resource
+23	print	202207	ostream print
+23	ranges	202302	algorithm functional iterator memory ranges
+23	ranges_as_const	202207	ranges
+23	ranges_as_rvalue	202207	ranges
+23	ranges_cartesian_product	202207	ranges
+23	ranges_chunk	202202	ranges
+23	ranges_chunk_by	202202	ranges
+23	ranges_contains	202207	algorithm
+23	ranges_enumerate	202302	ranges
+23	ranges_find_last	202207	algorithm
+23	ranges_fold	202207	algorithm
+23	ranges_iota	202202	numeric
+23	ranges_join_with	202202	ranges
+23	ranges_repeat	202207	ranges
+23	ranges_slide	202202	ranges
+23	ranges_starts_ends_with	202106	algorithm
+23	ranges_stride	202207	ranges
+23	ranges_to_container	202202	ranges
+23	ranges_zip	202110	ranges tuple utility
+23	reference_from_temporary	202202	type_traits
+23	shift	202202	algorithm
+23	spanstream	202106	spanstream
+23	stacktrace	202011	stacktrace
+23	start_lifetime_as	202207	memory
+23	stdatomic_h	202011	stdatomic.h
+23	string_contains	202011	string string_view
+23	string_resize_and_overwrite	202110	string
+23	to_underlying	202102	utility
+23	tuple_like	202207	map tuple unordered_map utility
+23	unreachable	202202	utility
+23	variant	202106	variant
+26	algorithm_default_value_type	202603	algorithm deque forward_list list memory ranges string vector
+26	aligned_accessor	202411	mdspan
+26	apply	202506	tuple type_traits
+26	associative_heterogeneous_insertion	202306	map set unordered_map unordered_set
+26	atomic_min_max	202506	atomic
+26	atomic_reductions	202506	atomic
+26	atomic_ref	202603	atomic
+26	bind_back	202306	functional
+26	bind_front	202306	functional
+26	bitset	202306	bitset
+26	char8_t	201907	atomic filesystem iosfwd istream limits locale ostream string string_view
+26	chrono	202306	chrono
+26	constant_wrapper	202603	utility
+26	constexpr_algorithms	202306	algorithm utility
+26	constexpr_atomic	202411	atomic
+26	constexpr_cmath	202306	cmath cstdlib
+26	constexpr_complex	202306	complex
+26	constexpr_deque	202502	deque
+26	constexpr_exceptions	202502	exception expected format optional stdexcept variant
+26	constexpr_flat_map	202502	flat_map
+26	constexpr_flat_set	202502	flat_set
+26	constexpr_format	202511	format
+26	constexpr_forward_list	202502	forward_list
+26	constexpr_inplace_vector	202502	inplace_vector
+26	constexpr_list	202502	list
+26	constexpr_map	202502	map
+26	constexpr_memory	202506	memory
+26	constexpr_new	202406	new
+26	constexpr_queue	202502	queue
+26	constexpr_set	202502	set
+26	constexpr_stack	202502	stack
+26	constexpr_unordered_map	202502	unordered_map
+26	constexpr_unordered_set	202502	unordered_set
+26	constrained_equality	202411	expected optional tuple utility variant
+26	contracts	202502	contracts
+26	copyable_function	202306	functional
+26	counting_scope	202506	execution
+26	debugging	202403	debugging
+26	define_static	202506	meta
+26	exception_ptr_cast	202603	exception
+26	flat_map	202511	flat_map
+26	flat_set	202511	flat_set
+26	format	202603	format
+26	format_path	202506	filesystem
+26	format_uchar	202311	format
+26	freestanding_algorithm	202502	algorithm
+26	freestanding_array	202311	array
+26	freestanding_char_traits	202306	string
+26	freestanding_charconv	202306	charconv
+26	freestanding_cstdlib	202306	cmath cstdlib
+26	freestanding_cstring	202311	cstring
+26	freestanding_cwchar	202306	cwchar
+26	freestanding_errc	202306	cerrno system_error
+26	freestanding_execution	202502	execution
+26	freestanding_expected	202311	expected
+26	freestanding_feature_test_macros	202306	-
+26	freestanding_functional	202306	functional
+26	freestanding_iterator	202306	iterator
+26	freestanding_mdspan	202311	mdspan
+26	freestanding_memory	202502	memory
+26	freestanding_numeric	202502	numeric
+26	freestanding_operator_new	202306	new
+26	freestanding_optional	202506	optional
+26	freestanding_random	202502	random
+26	freestanding_ranges	202306	ranges
+26	freestanding_ratio	202306	ratio
+26	freestanding_string_view	202311	string_view
+26	freestanding_tuple	202306	tuple
+26	freestanding_utility	202306	utility
+26	freestanding_variant	202311	variant
+26	fstream_native_handle	202306	fstream
+26	function_ref	202604	functional
+26	hardened_array	202502	array
+26	hardened_basic_stacktrace	202506	stacktrace
+26	hardened_basic_string	202502	string
+26	hardened_basic_string_view	202502	string_view
+26	hardened_bitset	202502	bitset
+26	hardened_common_iterator	202506	iterator
+26	hardened_counted_iterator	202506	iterator
+26	hardened_deque	202502	deque
+26	hardened_expected	202502	expected
+26	hardened_forward_list	202502	forward_list
+26	hardened_inplace_vector	202502	inplace_vector
+26	hardened_list	202502	list
+26	hardened_mdspan	202502	mdspan
+26	hardened_optional	202502	optional
+26	hardened_shared_ptr_array	202506	memory
+26	hardened_span	202502	span
+26	hardened_valarray	202502	valarray
+26	hardened_vector	202502	vector
+26	hardened_view_interface	202506	ranges
+26	hazard_pointer	202306	hazard_pointer
+26	hive	202502	hive
+26	indirect	202502	memory
+26	initializer_list	202511	initializer_list
+26	inplace_vector	202603	inplace_vector
+26	integer_sequence	202511	utility
+26	is_structural	202603	meta type_traits
+26	is_sufficiently_aligned	202411	memory
+26	is_virtual_base_of	202406	type_traits
+26	is_within_lifetime	202603	type_traits
+26	linalg	202511	linalg
+26	mdspan	202406	mdspan
+26	not_fn	202306	functional
+26	observable_checkpoint	202506	utility
+26	optional	202506	optional
+26	optional_range_support	202406	optional
+26	out_ptr	202311	memory
+26	parallel_algorithm	202506	algorithm memory numeric
+26	parallel_scheduler	202506	execution
+26	philox_engine	202406	random
+26	polymorphic	202502	memory
+26	print	202406	ostream print
+26	ranges	202406	algorithm functional iterator memory ranges
+26	ranges_as_const	202311	ranges
+26	ranges_as_input	202502	ranges
+26	ranges_cache_latest	202411	ranges
+26	ranges_concat	202403	ranges
+26	ranges_filter	202603	ranges
+26	ranges_generate_random	202403	random
+26	ranges_indices	202506	ranges
+26	ranges_reserve_hint	202502	ranges
+26	ratio	202306	ratio
+26	raw_memory_algorithms	202411	memory
+26	rcu	202306	rcu
+26	reference_wrapper	202403	functional
+26	reflection	202603	meta
+26	replaceable_contract_violation_handler	202603	contracts
+26	saturation_arithmetic	202603	numeric
+26	senders	202506	execution
+26	simd	202603	simd
+26	simd_complex	202502	simd
+26	simd_permutations	202506	simd
+26	smart_ptr_owner_equality	202306	memory
+26	span	202311	span
+26	spanstream	202106	iosfwd spanstream
+26	sstream_from_string_view	202306	sstream
+26	start_lifetime	202603	memory
+26	stdbit_h	202603	stdbit.h
+26	stdckdint_h	202603	stdckdint.h
+26	string_subview	202506	string string_view
+26	string_view	202403	string string_view
+26	submdspan	202603	mdspan
+26	syncbuf	201803	iosfwd syncstream
+26	task	202506	execution
+26	text_encoding	202306	text_encoding
+26	to_chars	202306	charconv
+26	to_string	202306	string
+26	tuple_like	202311	map tuple unordered_map utility
+26	type_order	202506	compare
+26	valarray	202511	valarray
+26	variant	202306	variant

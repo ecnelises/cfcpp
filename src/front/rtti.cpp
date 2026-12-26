@@ -180,13 +180,13 @@ int Lower::dynamic_conversion(Expr e) {
   b.branch(cast(pointer, ir::Ptr, ir::Bool), check, done);
   b.mark(check);
   int table = b.emit(ir::Load, ir::Ptr, {pointer});
-  int delta = b.emit(ir::Load, ir::I64, {table});
-  int top = b.emit(ir::Add, ir::Ptr, {pointer, delta});
+  int top = virtual_address(pointer, table);
   int adjusted = top;
   if (e->children.size() > 1) {
     int info = b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
     adjusted =
         external(".Lcf.rtti.find", ir::Ptr, {info, top, place(e->arg(1))});
+    adjusted = dynamic_target(adjusted, ref ? e->type : e->type->elem);
   }
   b.emit(ir::Store, ir::Void, {result, adjusted});
   b.jump(done);

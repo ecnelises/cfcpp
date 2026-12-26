@@ -5,6 +5,31 @@
 #include <climits>
 
 namespace cf::front {
+// A single positional representation is used for free and member
+// templates. Each pack occupies one slot, independent of its expansion.
+// [temp.param] A function may deduce or default later parameters.
+bool supported_template_parameters(std::span<const TemplateParam> params,
+                                   bool function) {
+  for (size_t i = 0; i < params.size(); ++i) {
+    auto &param = params[i];
+    if (param.pack &&
+        (param.has_default() || (!function && i + 1 != params.size())))
+      return false;
+    if (!param.type && !DependentValue::supported(param))
+      return false;
+    if (!param.template_params)
+      continue;
+    if (param.pack || param.template_params->empty() ||
+        !param.template_constraint.empty())
+      return false;
+    for (auto &inner : *param.template_params)
+      if (inner.pack || inner.template_params ||
+          (!inner.type && !DependentValue::supported(inner)))
+        return false;
+  }
+  return true;
+}
+
 const Loc &TemplateParam::default_site() const {
   if (!fallback.empty())
     return fallback.front().loc;
@@ -52,29 +77,50 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
   return t;
 }
 
+namespace {
+bool qualifiers(std::span<const Token> &tokens, DependentType::Cv &cv) {
+  while (!tokens.empty() &&
+         (tokens.front().is("const") || tokens.front().is("volatile"))) {
+    auto &flag = tokens.front().is("const") ? cv.constant : cv.vol;
+    if (flag)
+      return false;
+    flag = true;
+    tokens = tokens.subspan(1);
+  }
+  return true;
+}
+} // namespace
+
 std::optional<DependentType>
 DependentType::parse(Context &ctx, const Template &def,
                      std::span<const Token> tokens, unsigned depth,
-                     string_view self_name, bool allow_pack) {
-  DependentType result;
-  auto qualifiers = [&](Cv &cv) {
-    while (!tokens.empty() &&
-           (tokens.front().is("const") || tokens.front().is("volatile"))) {
-      auto &flag = tokens.front().is("const") ? cv.constant : cv.vol;
-      if (flag)
-        return false;
-      flag = true;
-      tokens = tokens.subspan(1);
-    }
-    return true;
-  };
-  bool has_typename = false;
-  if (!qualifiers(result.cv) || tokens.empty())
+                     string_view self_name, PackExpansion *expansion,
+                     bool allow_placeholder) {
+  if (depth >= 96)
     return {};
+  DependentType result;
+  bool has_typename = false;
+  if (!qualifiers(tokens, result.cv) || tokens.empty())
+    return {};
+  if (allow_placeholder && tokens.front().is("auto")) {
+    result.loc = tokens.front().loc;
+    result.placeholder = DeducedType::Auto;
+    tokens = tokens.subspan(1);
+    if (!qualifiers(tokens, result.cv))
+      return {};
+    return declarator(ctx, def, std::move(result), tokens);
+  }
+  if (allow_placeholder && tokens.size() == 4 && result.cv == Cv{} &&
+      tokens[0].is("decltype") && tokens[1].is("(") && tokens[2].is("auto") &&
+      tokens[3].is(")")) {
+    result.loc = tokens.front().loc;
+    result.placeholder = DeducedType::DecltypeAuto;
+    return result;
+  }
   if (tokens.front().is("typename")) {
     has_typename = true;
     tokens = tokens.subspan(1);
-    if (!qualifiers(result.cv) || tokens.empty())
+    if (!qualifiers(tokens, result.cv) || tokens.empty())
       return {};
   }
   if (!(tokens.front().id() || tokens.front().is("::")))
@@ -139,12 +185,14 @@ DependentType::parse(Context &ctx, const Template &def,
           return {};
         if (tp.type) {
           auto at = DependentType::parse(ctx, def, arg_spans[ai], depth + 1,
-                                         self_name);
+                                         self_name, expansion);
           if (!at)
             return {};
           result.ttp_args.emplace_back(std::move(*at));
         } else {
-          auto av = DependentValue::parse(ctx, def, arg_spans[ai]);
+          auto av = DependentValue::parse(ctx, def, arg_spans[ai],
+                                          ValueForm::Expression,
+                                          {.expansion = expansion});
           if (!av)
             return {};
           result.ttp_args.emplace_back(std::move(av));
@@ -154,9 +202,10 @@ DependentType::parse(Context &ctx, const Template &def,
     } else if (!param->type) {
       return {};
     } else if (param->pack) {
-      if (allow_pack &&
+      if (expansion &&
           !(tokens.size() >= 3 && tokens[1].is("...") && tokens[2].is("["))) {
         result.parameter = param - def.params.begin();
+        expansion->add(*result.parameter);
         tokens = tokens.subspan(1);
       } else {
         if (tokens.size() < 4 || !tokens[1].is("...") || !tokens[2].is("["))
@@ -328,7 +377,8 @@ DependentType::parse(Context &ctx, const Template &def,
     result.fixed = it->second;
     tokens = tokens.subspan(1);
   } else {
-    result.nested = TemplateMatch::nested_application(ctx, def, tokens, depth);
+    result.nested =
+        TemplateMatch::nested_application(ctx, def, tokens, depth, expansion);
     if (!result.nested) {
       result.fixed = TemplateMatch::fixed_class(ctx, def, tokens);
       if (!result.fixed)
@@ -346,95 +396,89 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   if (!result.member_path.empty() && !tokens.empty() && tokens.front().is("<"))
     return {};
-  if (!qualifiers(result.cv))
+  if (!qualifiers(tokens, result.cv))
     return {};
-  while (!tokens.empty()) {
+  return declarator(ctx, def, std::move(result), tokens);
+}
+
+// [dcl.decl.general] A comma-separated declaration shares only its
+// specifiers. Each declarator contributes its own pointer and array layers.
+std::optional<DependentType>
+DependentType::declarator(Context &ctx, const Template &def,
+                          DependentType result, std::span<const Token> tokens) {
+  result.layers.clear();
+  auto pointer = [&](vector<Layer> &layers) {
     auto &op = tokens.front();
     tokens = tokens.subspan(1);
     if (op.is("*")) {
-      auto &layer = result.layers.emplace_back(Layer{K::Ptr, op.loc});
-      if (!qualifiers(layer.cv))
-        return {};
-    } else if (op.is("[")) {
-      // Bounds are written outermost first. Form the element type first
-      // when substituting a multidimensional declarator.
-      vector<Layer> bounds;
-      auto loc = op.loc;
-      for (;;) {
-        auto close = std::ranges::find(tokens, "]", &Token::text);
-        if (close == tokens.end())
-          return {};
-        Layer layer{K::Array, loc};
-        if (close != tokens.begin()) {
-          layer.bound = DependentValue::parse(
-              ctx, def, tokens.first(close - tokens.begin()));
-          if (!layer.bound)
-            return {};
-        } else if (!bounds.empty())
-          return {};
-        bounds.push_back(std::move(layer));
-        tokens = tokens.subspan(size_t(close - tokens.begin()) + 1);
-        if (tokens.empty())
-          break;
-        if (!tokens.front().is("["))
-          return {};
-        loc = tokens.front().loc;
-        tokens = tokens.subspan(1);
-      }
-      result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
-    } else if (op.is("(")) {
-      vector<Layer> inner;
-      bool saw_ref = false;
-      for (;;) {
-        if (tokens.empty())
-          return {};
-        auto &it = tokens.front();
-        tokens = tokens.subspan(1);
-        if (it.is(")"))
-          break;
-        if (saw_ref)
-          return {};
-        if (it.is("*")) {
-          auto &layer = inner.emplace_back(Layer{K::Ptr, it.loc});
-          if (!qualifiers(layer.cv))
-            return {};
-        } else if (it.is("&") || it.is("&&")) {
-          inner.push_back({it.is("&") ? K::Ref : K::RRef, it.loc});
-          saw_ref = true;
-        } else {
-          return {};
-        }
-      }
-      if (inner.empty() || tokens.empty() || !tokens.front().is("["))
-        return {};
-      vector<Layer> bounds;
-      while (!tokens.empty() && tokens.front().is("[")) {
-        auto loc = tokens.front().loc;
-        tokens = tokens.subspan(1);
-        auto close = std::ranges::find(tokens, "]", &Token::text);
-        if (close == tokens.end())
-          return {};
-        Layer layer{K::Array, loc};
-        if (close != tokens.begin()) {
-          layer.bound = DependentValue::parse(
-              ctx, def, tokens.first(close - tokens.begin()));
-          if (!layer.bound)
-            return {};
-        } else if (!bounds.empty())
-          return {};
-        bounds.push_back(std::move(layer));
-        tokens = tokens.subspan(size_t(close - tokens.begin()) + 1);
-      }
-      if (!tokens.empty())
-        return {};
-      result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
-      result.layers.insert(result.layers.end(), inner.begin(), inner.end());
-    } else if ((op.is("&") || op.is("&&")) && tokens.empty())
-      result.layers.push_back({op.is("&") ? K::Ref : K::RRef, op.loc});
-    else
+      auto &layer = layers.emplace_back(Layer{K::Ptr, op.loc});
+      return qualifiers(tokens, layer.cv);
+    }
+    if (!op.is("&") && !op.is("&&"))
+      return false;
+    layers.push_back({op.is("&") ? K::Ref : K::RRef, op.loc});
+    return true;
+  };
+  while (!tokens.empty() && !tokens.front().is("(") &&
+         !tokens.front().is("[")) {
+    if (!pointer(result.layers))
+      return {};
+    if (result.layers.back().kind != K::Ptr && !tokens.empty())
       return {};
   }
+  vector<Layer> inner;
+  if (!tokens.empty() && tokens.front().is("(")) {
+    tokens = tokens.subspan(1);
+    while (!tokens.empty() && !tokens.front().is(")")) {
+      if ((!inner.empty() && inner.back().kind != K::Ptr) || !pointer(inner))
+        return {};
+    }
+    if (inner.empty() || tokens.size() < 2 || !tokens[1].is("["))
+      return {};
+    tokens = tokens.subspan(1);
+  }
+  // Bounds are written outermost first. Form the element type first
+  // and apply a parenthesized pointer or reference to the whole array.
+  vector<Layer> bounds;
+  while (!tokens.empty()) {
+    if (!tokens.front().is("["))
+      return {};
+    auto loc = tokens.front().loc;
+    tokens = tokens.subspan(1);
+    auto close = std::ranges::find(tokens, "]", &Token::text);
+    if (close == tokens.end())
+      return {};
+    Layer layer{K::Array, loc};
+    if (close != tokens.begin()) {
+      layer.bound =
+          DependentValue::parse(ctx, def, tokens.first(close - tokens.begin()));
+      if (!layer.bound)
+        return {};
+    } else if (!bounds.empty())
+      return {};
+    bounds.push_back(std::move(layer));
+    tokens = tokens.subspan(size_t(close - tokens.begin()) + 1);
+  }
+  result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
+  result.layers.insert(result.layers.end(), inner.begin(), inner.end());
   return result;
+}
+
+// [temp.local] After the base-clause a non-dependent base can hide a
+// template parameter. Use ordinary class lookup only when such a base
+// participates. An explicit positional argument is already resolved.
+Ty TemplateMatch::bound_type(Context &ctx, const Scope &scope,
+                             const string &name, const Loc &loc,
+                             bool as_template) {
+  auto it = scope.names.find(name);
+  if (it == scope.names.end())
+    return nullptr;
+  if (!scope.parameter_owner)
+    return it->second;
+  Parser lookup(ctx, {});
+  lookup.owner = scope.parameter_owner;
+  lookup.scopes.back() = scope;
+  return lookup.lookup_type(name, as_template, &loc);
 }
 
 Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
@@ -442,7 +486,7 @@ Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
   if (!owner || !owner->object())
     return failure("cannot resolve member type '" + name +
                        "' on non-class type",
-                   "E.type.name", loc);
+                   "E.lookup.type", loc);
   Parser(ctx, {}).complete_class(owner, loc);
   auto direct = ctx.names.find(owner->record->name + "::" + name);
   if (direct != ctx.names.end() && direct->second)
@@ -474,7 +518,7 @@ Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
   if (!found)
     return failure("no member type named '" + name + "' in '" + owner->name +
                        "'",
-                   "E.type.name", loc);
+                   "E.lookup.type", loc);
   return found;
 }
 
@@ -786,7 +830,11 @@ struct Substitution {
   Result<Ty> type(const DependentType &node,
                   const vector<TemplateArgument> *arguments, unsigned depth) {
     Ty input = nullptr;
-    if (node.self_type) {
+    if (node.deduced()) {
+      input = node.placeholder == DeducedType::DecltypeAuto
+                  ? ctx.types.decltype_auto
+                  : ctx.types[K::Auto];
+    } else if (node.self_type) {
       if (!self)
         return failure("unbound self type", "E.template", node.loc);
       input = self;
@@ -799,9 +847,8 @@ struct Substitution {
       auto index = *node.ttp_param;
       Ty bound = nullptr;
       if (!arguments) {
-        auto it = scope.names.find(def.params[index].name);
-        if (it != scope.names.end())
-          bound = it->second;
+        bound = TemplateMatch::bound_type(ctx, scope, def.params[index].name,
+                                          node.loc, true);
       } else if (index < arguments->size()) {
         bound = (*arguments)[index].type;
       }
@@ -809,9 +856,6 @@ struct Substitution {
         return failure("unbound template template parameter", "E.template",
                        node.loc);
       const Template &target = *bound->deduction;
-      if (target.params.size() < node.ttp_args.size())
-        return failure("too many template arguments for template parameter",
-                       "E.template", node.loc);
       vector<TemplateArgument> eval_args;
       eval_args.reserve(target.params.size());
       for (size_t i = 0; i < node.ttp_args.size(); ++i) {
@@ -833,23 +877,18 @@ struct Substitution {
           }
         }
       }
-      if (target.record) {
-        auto res = TemplateMatch::name_record(ctx, target, eval_args, node.loc);
-        if (!res)
-          return res;
-        input = *res;
-      } else if (target.alias_type) {
-        auto res = type(*target.alias_type, &eval_args, depth + 1);
-        if (!res)
-          return res;
-        input = *res;
-      } else {
-        return failure("unsupported template template argument", "E.template",
+      if (!target.record && !target.alias)
+        return failure("expected a class or alias template", "E.template",
                        node.loc);
-      }
+      auto res = TemplateMatch::apply_type(ctx, target, eval_args, node.loc);
+      if (!res)
+        return res;
+      input = *res;
     } else if (node.decltype_expr) {
-      auto expr_res =
-          node.decltype_expr->substitute(ctx, def, scope, arguments);
+      ValueSubstitution operand{ctx, def, scope};
+      operand.bindings = arguments;
+      operand.unevaluated = true;
+      auto expr_res = node.decltype_expr->substitute(operand);
       if (!expr_res)
         return std::unexpected(expr_res.error());
       Expr e = *expr_res;
@@ -873,14 +912,11 @@ struct Substitution {
       auto idx_res = node.pack_index->substitute(ctx, def, scope, arguments);
       if (!idx_res)
         return std::unexpected(idx_res.error());
-      auto c = try_constant(ctx, *idx_res);
-      if (!c || !(*idx_res)->type || !(*idx_res)->type->plain->integral())
-        return failure("pack index must be an integral constant expression",
-                       "E.template.pack", node.loc);
-      if ((ir::sign((*idx_res)->type->ir_type()) && int64_t(c->bits) < 0) ||
-          c->bits >= pit->second.names.size())
-        return failure("pack index out of range", "E.template.pack", node.loc);
-      auto nit = scope.names.find(pit->second.names[c->bits]);
+      auto pos =
+          checked_pack_index(ctx, *idx_res, pit->second.names.size(), node.loc);
+      if (!pos)
+        return std::unexpected(pos.error());
+      auto nit = scope.names.find(pit->second.names[*pos]);
       if (nit == scope.names.end() || !nit->second)
         return failure("unbound type pack element", "E.template.pack",
                        node.loc);
@@ -888,9 +924,8 @@ struct Substitution {
     } else if (node.parameter) {
       auto index = *node.parameter;
       if (!arguments) {
-        auto it = scope.names.find(def.params[index].name);
-        if (it != scope.names.end())
-          input = it->second;
+        input = TemplateMatch::bound_type(ctx, scope, def.params[index].name,
+                                          node.loc);
       } else if (index < arguments->size())
         input = (*arguments)[index].type;
     }
@@ -1035,10 +1070,10 @@ struct Substitution {
     }
     auto value =
         use.pattern->record
-            ? TemplateMatch::name_record(ctx, *use.pattern, values, use.loc)
+            ? TemplateMatch::apply_type(ctx, *use.pattern, values, use.loc)
             : type(*use.pattern->alias_type, &values, depth + 1);
     if (value && use.template_site && use.arguments.size() < values.size()) {
-      // The typed path passes a full argument list to name_record. Keep
+      // The typed path passes a full argument list to apply_type. Keep
       // the omitted suffix here, including defaults erased by an alias.
       vector<TemplateDefault> omitted;
       for (size_t i = use.arguments.size(); i < values.size(); ++i) {
@@ -1142,7 +1177,8 @@ ValuePattern DependentApplication::value_argument(size_t index) const {
 std::optional<DependentApplication>
 DependentApplication::bind(Context &ctx, const Template &def,
                            const Template &alias, Loc loc,
-                           const vector<Tokens> &args, unsigned depth) {
+                           const vector<Tokens> &args, unsigned depth,
+                           PackExpansion *expansion) {
   if ((!alias.record && !alias.alias_type) ||
       !TemplateMatch::resolved_arguments(alias, args.size()))
     return {};
@@ -1150,12 +1186,13 @@ DependentApplication::bind(Context &ctx, const Template &def,
   for (auto &arg : args) {
     auto index = std::min(result.arguments.size(), alias.params.size() - 1);
     if (alias.params[index].type) {
-      auto type = DependentType::parse(ctx, def, arg, depth);
+      auto type = DependentType::parse(ctx, def, arg, depth, {}, expansion);
       if (!type)
         return {};
       result.arguments.emplace_back(std::move(*type));
     } else {
-      auto value = DependentValue::parse(ctx, def, arg);
+      auto value = DependentValue::parse(ctx, def, arg, ValueForm::Expression,
+                                         {.expansion = expansion});
       if (!value)
         return {};
       result.arguments.emplace_back(std::move(value));

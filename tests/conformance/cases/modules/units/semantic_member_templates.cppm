@@ -32,6 +32,11 @@ struct Box {
     return (value + ... + xs);
   }
 
+  template <class... Us>
+  constexpr T offset(T k = 42, Us... xs) const {
+    return (k + ... + xs);
+  }
+
   template <class U>
   static constexpr U passthrough(U x) {
     return x;

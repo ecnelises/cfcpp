@@ -271,12 +271,19 @@ inline constexpr __cf_algo::MakeHeap make_heap{};
 inline constexpr __cf_algo::PushHeap push_heap{};
 inline constexpr __cf_algo::PopHeap pop_heap{};
 inline constexpr __cf_algo::SortHeap sort_heap{};
-inline constexpr __cf_algo::Sort sort{};
-inline constexpr __cf_algo::PartialSort partial_sort{};
-inline constexpr __cf_algo::IsHeap is_heap{};
-inline constexpr __cf_algo::IsHeapUntil is_heap_until{};
-inline constexpr __cf_algo::IsSorted is_sorted{};
-inline constexpr __cf_algo::IsSortedUntil is_sorted_until{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::Sort, ranges::less>
+    sort{};
+inline constexpr __cf_algo::PolicyMiddle<__cf_algo::PartialSort> partial_sort{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::IsHeap, ranges::less>
+    is_heap{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::IsHeapUntil,
+                                              ranges::less>
+    is_heap_until{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::IsSorted, ranges::less>
+    is_sorted{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::IsSortedUntil,
+                                              ranges::less>
+    is_sorted_until{};
 } // namespace std::ranges
 
 namespace std {

@@ -1,5 +1,6 @@
 #include "front/diagnostic.hpp"
 #include "front/reflection.hpp"
+#include "front/union.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
 
@@ -58,15 +59,13 @@ const Loc &ReflectionStore::query_site(ir::VM &vm, const Loc &loc) const {
   return *QueryOrigin(ctx, vm, loc).site;
 }
 
-void EvaluationContext::install(Context &ctx, ir::VM &vm) {
-  if (!ctx.reflections || !ctx.reflections->active)
-    return;
+void EvaluationContext::install_reflection(Context &ctx, ir::VM &vm) {
   auto &store = *ctx.reflections;
   if (ctx.modules)
     module = ctx.modules->current;
   vm.constant_call = [this, &store, &vm, failure = QueryFailure{}](
-                         string_view name, Operands args,
-                         const Loc &loc) mutable -> uint64_t {
+                         string_view name, Operands args, const Loc &loc,
+                         string &erased_type) mutable -> uint64_t {
     name.remove_prefix(string_view("__cf_meta_").size());
     auto text = [&](string value) {
       value.push_back(0);
@@ -90,7 +89,15 @@ void EvaluationContext::install(Context &ctx, ir::VM &vm) {
     if (name == "ptr_failure_function")
       return text(failure.caller);
     try {
-      return store.query(*this, vm, name, args, loc);
+      auto result = store.query(*this, vm, name, args, loc);
+      // extract<T> returns the address of a checked object through the
+      // void* service boundary. Preserve the designated type just as for
+      // a conversion performed by the guest.
+      if (result && name == "ptr_extract" && args.size() == 2) {
+        auto type = store.get(args[1], loc).type;
+        erased_type = similar_type_id(type->ref() ? type->elem : type);
+      }
+      return result;
     } catch (const Error &e) {
       if (e.code != "E.reflect.exception" &&
           !(name.contains("trait_") && invalid_signature(e)))

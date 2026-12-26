@@ -436,21 +436,23 @@ size_t Parser::following_scope(size_t first) const {
 // [basic.lookup.qual] Resolve each nested-name-specifier before looking
 // up its next component. A using-directive may have introduced the first
 // namespace under a shorter spelling than its canonical path.
-void Parser::resolve_qualifier(string &name, const Loc &loc) const {
+Ty Parser::resolve_qualifier(string &name, const Loc &loc) const {
   if (auto type = lookup_type(name)) {
     complete_class(type, loc);
     name = (type->object() || type->k == K::Enum) &&
                    !type->plain->name.starts_with("::")
                ? "::" + type->plain->name
                : type->plain->name;
+    return type;
   } else if (fn || !ctx.namespace_alias.empty() ||
              !ctx.namespace_uses.empty() || !ctx.inline_namespaces.empty()) {
     if (auto target = namespace_target(name, loc); target && *target != name)
       name = "::" + *target;
   }
+  return nullptr;
 }
 string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
-                            string *qualifier, size_t stop, string prefix) {
+                            Qualifier *qualifier, size_t stop, string prefix) {
   auto anchor = [](const string &s) -> string {
     return s.empty() ? "::" : (s.starts_with("::") ? s : "::" + s);
   };
@@ -476,6 +478,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
         complete_class(type, where);
       if ((is("::") && is("*", 1)) || !take("::"))
         return anchor(type->plain->name);
+      if (qualifier)
+        qualifier->type = type;
       name = anchor(type->plain->name) + "::";
       take("template");
     } else if (is("[:")) {
@@ -490,6 +494,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
         return anchor(r.name);
       name = r.name.empty() ? "::" : anchor(r.name) + "::";
       need("::");
+      if (qualifier && r.represents_type())
+        qualifier->type = r.type;
       take("template");
     } else if (is("decltype")) {
       auto where = peek().loc;
@@ -501,6 +507,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
       need("::");
       take("template");
       name = anchor(type->plain->name) + "::";
+      if (qualifier)
+        qualifier->type = type;
     }
   }
   for (;;) {
@@ -523,22 +531,22 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
       name += part.text;
     if (is("...") && is("[", 1) && pack(name))
       name = pack_index(name, part.loc);
-    bool resolved_type = false;
+    Ty type = nullptr;
     if (is("<") && followed_by_scope()) {
-      auto type = template_type(name, part.loc);
+      type = template_type(name, part.loc);
       complete_class(type, part.loc);
       name = (type->object() || type->k == K::Enum) ? anchor(type->plain->name)
                                                     : type->plain->name;
-      resolved_type = true;
     }
     if (pos == stop || (is("::") && is("*", 1)) || !take("::"))
       break;
-    // A using-declarator can inherit a constructor through an alias
-    // template. Keep the terminal identifier before canonicalization.
+    // Preserve both the written name (for inherited constructors) and
+    // the resolved class. Repeating namespace lookup for a substituted
+    // type would hide classes declared after the template definition.
+    if (!type)
+      type = resolve_qualifier(name, part.loc);
     if (qualifier)
-      *qualifier = part.text;
-    if (!resolved_type)
-      resolve_qualifier(name, part.loc);
+      *qualifier = {part.text, type};
     name += "::";
     take("template");
   }

@@ -7,12 +7,15 @@
 #endif
 #include <__cf/version_algorithm>
 #include <__cf/version_any>
+#include <__cf/version_array>
 #include <__cf/version_atomic>
 #include <__cf/version_barrier>
 #include <__cf/version_bit>
 #include <__cf/version_bitset>
+#include <__cf/version_charconv>
 #include <__cf/version_chrono>
 #include <__cf/version_cmath>
+#include <__cf/version_compare>
 #include <__cf/version_complex>
 #include <__cf/version_concepts>
 #include <__cf/version_containers_ranges>
@@ -23,22 +26,28 @@
 #include <__cf/version_cstdint>
 #endif
 #include <__cf/version_cstdlib>
+#include <__cf/version_cstring>
+#include <__cf/version_cwchar>
 #include <__cf/version_debugging>
 #include <__cf/version_deque>
 #include <__cf/version_encoding>
+#include <__cf/version_errc>
 #include <__cf/version_exception>
 #include <__cf/version_execution>
 #include <__cf/version_expected>
 #include <__cf/version_filesystem>
 #include <__cf/version_flat_map>
 #include <__cf/version_flat_set>
+#include <__cf/version_format>
 #include <__cf/version_forward_list>
+#include <__cf/version_freestanding>
 #include <__cf/version_fstream>
 #include <__cf/version_functional>
 #include <__cf/version_generator>
 #include <__cf/version_hazard_pointer>
 #include <__cf/version_hive>
 #include <__cf/version_inplace_vector>
+#include <__cf/version_iomanip>
 #include <__cf/version_ios>
 #include <__cf/version_iterator>
 #include <__cf/version_latch>
@@ -54,6 +63,7 @@
 #include <__cf/version_numbers>
 #include <__cf/version_numeric>
 #include <__cf/version_optional>
+#include <__cf/version_print>
 #include <__cf/version_queue>
 #include <__cf/version_random>
 #include <__cf/version_ranges>
@@ -77,8 +87,10 @@
 #include <__cf/version_thread>
 #include <__cf/version_tuple>
 #include <__cf/version_type_traits>
+#include <__cf/version_typeinfo>
 #include <__cf/version_unordered_map>
 #include <__cf/version_unordered_set>
 #include <__cf/version_utility>
+#include <__cf/version_valarray>
 #include <__cf/version_variant>
 #include <__cf/version_vector>

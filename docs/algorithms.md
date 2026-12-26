@@ -14,6 +14,38 @@
 | [Random operations](../lib/c++/include/__cf/algorithm_random) | Fisher–Yates shuffling, stable forward sampling, single-pass reservoir sampling and C++26 bulk generation |
 | [C++23 Folding](../lib/c++/include/__cf/algorithm_fold) | Overloads for left folding, right folding, taking the first or last element as the initial value, and those with input iterators for the result. Empty ranges, changes in initial value type, and C++26 list initialization each have independent tests. |
 
+## Execution policies
+
+In all three editions the [classic algorithms](../lib/c++/include/__cf/algorithm_policy)
+and [numeric algorithms](../lib/c++/include/__cf/numeric_policy) accept
+standard execution policies. The implementation runs them sequentially
+on the calling thread, including `par`, `unseq` and `par_unseq`.
+An exception escaping an element operation terminates execution.
+The [policy overload of adjacent_difference](../tests/conformance/cases/library/policy-numeric.cpp)
+reads adjacent input elements directly and requires disjoint output.
+
+The [C++26 range overloads](../lib/c++/include/__cf/algorithm_execution)
+use sized random-access ranges or iterators with sized sentinels.
+Overloads with a bounded output stop at the destination limit.
+An empty comparator argument can select the default comparison
+while a pointer to a member selects the projection.
+
+```cpp
+#include <algorithm>
+#include <execution>
+
+struct Row { int key; };
+int main() {
+  Row rows[]{{42}, {21}};
+  std::ranges::sort(std::execution::par, rows, {}, &Row::key);
+  return rows[1].key;
+}
+```
+
+Run `make conformance TEST_FLAGS='--strict --filter "/policy-"'`
+to check policy overload selection, projections, result positions,
+exception handling and edition boundaries.
+
 ## Uninitialized storage
 
 The [iterator algorithms](../lib/c++/include/__cf/raw_algorithms) and
@@ -55,7 +87,9 @@ make conformance TEST_FLAGS='--strict --filter "library/(ranges-(alg|match|fold|
 
 When comparing, retain the combination of compiler and standard library. GCC 14 with libstdc++ did not invoke the iterator's `iter_move` in [custom move](../tests/conformance/cases/library/ranges-alg-move-adl.cpp), allowing the result of the right-hand container to retain the iterator type in [the borrowed state of the two inputs](../tests/conformance/cases/library/ranges-match-mismatch-borrow.cpp). Clang 19 with libc++ passed both test cases. The criteria are found in [N4950's move algorithms](https://timsong-cpp.github.io/cppwp/n4950/alg.move) and [mismatch](https://timsong-cpp.github.io/cppwp/n4950/mismatch). The custom move test returns the same value as dereferencing and additionally records the number of invocations.
 
-These results cover only the listed combinations; the execution strategy, additional atypical agents and constraint diagnostics, the full set of complexity bounds, and all exception paths still require implementation or verification.
+These results cover the listed combinations. Additional iterator and
+constraint cases, complexity bounds and exception paths still need
+independent checks. The policy tests make no timing or concurrency claim.
 
 ## Sampling and generation
 

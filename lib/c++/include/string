@@ -1,6 +1,7 @@
 #pragma once
 #include <__cf/allocator>
 #include <__cf/from_range>
+#include <__cf/hardened>
 #include <__cf/polymorphic_allocator>
 #include <__cf/range_access>
 #include <__cf/ranges_begin>
@@ -355,11 +356,11 @@ public:
   constexpr const_iterator cend() const noexcept { return end(); }
 #include <__cf/reverse_members>
   constexpr reference operator[](size_type i) {
-    __builtin_cfcpp_precondition(i <= __len);
+    __CF_HARDENED(i <= __len);
     return data()[i];
   }
   constexpr const_reference operator[](size_type i) const {
-    __builtin_cfcpp_precondition(i <= __len);
+    __CF_HARDENED(i <= __len);
     return data()[i];
   }
   constexpr reference at(size_type i) {
@@ -373,19 +374,19 @@ public:
     return data()[i];
   }
   constexpr reference front() {
-    __builtin_cfcpp_precondition(__len != 0);
+    __CF_HARDENED(__len != 0);
     return data()[0];
   }
   constexpr const_reference front() const {
-    __builtin_cfcpp_precondition(__len != 0);
+    __CF_HARDENED(__len != 0);
     return data()[0];
   }
   constexpr reference back() {
-    __builtin_cfcpp_precondition(__len != 0);
+    __CF_HARDENED(__len != 0);
     return data()[__len - 1];
   }
   constexpr const_reference back() const {
-    __builtin_cfcpp_precondition(__len != 0);
+    __CF_HARDENED(__len != 0);
     return data()[__len - 1];
   }
   constexpr void clear() noexcept { __set(0); }
@@ -433,7 +434,7 @@ public:
     __set(__len + 1);
   }
   constexpr void pop_back() {
-    __builtin_cfcpp_precondition(__len != 0);
+    __CF_HARDENED(__len != 0);
     __set(__len - 1);
   }
   constexpr void

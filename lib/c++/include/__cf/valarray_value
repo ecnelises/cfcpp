@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/valarray_subset>
 
 namespace std {
@@ -75,11 +76,11 @@ public:
     return *this;
   }
   const T &operator[](size_t i) const {
-    __builtin_cfcpp_precondition(i < size());
+    __CF_HARDENED(i < size());
     return __storage.data[i];
   }
   T &operator[](size_t i) {
-    __builtin_cfcpp_precondition(i < size());
+    __CF_HARDENED(i < size());
     return __storage.data[i];
   }
 

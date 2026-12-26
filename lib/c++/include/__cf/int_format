@@ -1,8 +1,13 @@
 #pragma once
 #if __SIZEOF_LONG__ == 8
-#define __CF_I64 "l"
+#define __CF_IPTR "l"
 #else
+#define __CF_IPTR "ll"
+#endif
+#if defined(__APPLE__)
 #define __CF_I64 "ll"
+#else
+#define __CF_I64 __CF_IPTR
 #endif
 
 // The format modifiers follow the target types in <cstdint>. Explicit
@@ -164,17 +169,17 @@
 #define SCNuMAX "ju"
 #define SCNxMAX "jx"
 
-#define PRIdPTR PRId64
-#define PRIiPTR PRIi64
-#define PRIoPTR PRIo64
-#define PRIuPTR PRIu64
-#define PRIxPTR PRIx64
-#define PRIXPTR PRIX64
-#define SCNdPTR SCNd64
-#define SCNiPTR SCNi64
-#define SCNoPTR SCNo64
-#define SCNuPTR SCNu64
-#define SCNxPTR SCNx64
+#define PRIdPTR __CF_IPTR "d"
+#define PRIiPTR __CF_IPTR "i"
+#define PRIoPTR __CF_IPTR "o"
+#define PRIuPTR __CF_IPTR "u"
+#define PRIxPTR __CF_IPTR "x"
+#define PRIXPTR __CF_IPTR "X"
+#define SCNdPTR __CF_IPTR "d"
+#define SCNiPTR __CF_IPTR "i"
+#define SCNoPTR __CF_IPTR "o"
+#define SCNuPTR __CF_IPTR "u"
+#define SCNxPTR __CF_IPTR "x"
 
 #if __cplusplus >= 202603L
 #define __STDC_VERSION_INTTYPES_H__ 202311L
@@ -231,7 +236,7 @@
 #define PRIBMAX "jB"
 #define SCNbMAX "jb"
 
-#define PRIbPTR PRIb64
-#define PRIBPTR PRIB64
-#define SCNbPTR SCNb64
+#define PRIbPTR __CF_IPTR "b"
+#define PRIBPTR __CF_IPTR "B"
+#define SCNbPTR __CF_IPTR "b"
 #endif

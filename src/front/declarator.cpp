@@ -631,6 +631,24 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   }
   return d;
 }
+Ty Parser::deduce_variable(Ty pattern, Expr &init, bool direct, Ty &replacement,
+                           const Loc &loc) {
+  if (!pattern->placeholder())
+    return pattern;
+  // Direct-list deduction uses the single initializer-clause. Copy-list
+  // deduction keeps the list so deduce() can match initializer_list<U>.
+  if (init && init->kind == N::Init && !init->type &&
+      (direct || pattern == ty.decltype_auto)) {
+    if (pattern == ty.decltype_auto || init->children.size() != 1 ||
+        !init->arg()->type)
+      diagnostic(loc, "cannot deduce auto from this braced list");
+    init = init->arg();
+  }
+  auto type = deduce(pattern, init, loc);
+  check_placeholder(replacement, pattern, type, loc);
+  return type;
+}
+
 Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
   if (pattern->k == K::Deduced)
     return deduce_class(pattern, init, loc);

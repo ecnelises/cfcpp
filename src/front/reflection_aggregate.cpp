@@ -1,5 +1,5 @@
 #include "front/layout.hpp"
-#include "front/parser.hpp"
+#include "front/match.hpp"
 #include "front/reflection.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
@@ -40,7 +40,8 @@ uint64_t ReflectionStore::member_spec(ir::VM &vm, Operands args, Loc loc) {
   if (args[4] != absent) {
     Parser p(ctx, {});
     p.complete_class(t, loc);
-    if (args[4] > 4096 || !std::has_single_bit(args[4]) ||
+    if ((t->incomplete() && !t->ref()) || args[4] > 4096 ||
+        !std::has_single_bit(args[4]) ||
         int(args[4]) < (t->ref() ? 8 : t->align()))
       invalid("invalid member alignment");
     options.alignment = int(args[4]);
@@ -90,8 +91,7 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
          "class and consteval block have different enclosing class or "
          "function scopes",
          "E.constexpr");
-  if (std::ranges::any_of(evaluation.pending,
-                          [&](auto &item) { return item.body.type == t; }))
+  if (evaluation.staged(t))
     fail(loc, "duplicate injected definition of '" + t->name + "'",
          "E.constexpr");
 
@@ -107,7 +107,7 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
     if (spec.kind != Entity::MemberSpec)
       fail(loc, "expected a data member description", "E.constexpr");
     auto u = spec.type;
-    if (u->plain != t && !evaluation.staged(u))
+    if (u->plain != t)
       p.complete_class(u, loc);
     if (u->incomplete() || (record.is_union && u->ref()) ||
         (u->object() && u->record->abstract))
@@ -173,8 +173,9 @@ void ReflectionStore::commit(EvaluationContext &evaluation) {
     auto &record = *t->record;
     record = std::move(body);
     ctx.pending_classes.erase(t);
-    if (auto it = ctx.instances.find(t); it != ctx.instances.end())
-      it->second.from_primary = false;
+    ctx.pending_member_classes.erase(t);
+    if (record.primary_template && ctx.instances.contains(t))
+      declare_specialization(ctx, t, item.observed_at, false);
     observe_layout(ctx, record, "reflection");
     p.complete_special_members(record);
     event.finish("published");

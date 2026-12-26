@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/mdspan_accessor>
 #include <__cf/mdspan_stride>
 #include <type_traits>
@@ -39,6 +40,17 @@ private:
   [[no_unique_address]] Accessor __accessor;
   [[no_unique_address]] mapping_type __mapping;
   data_handle_type __handle;
+  // Check the source shape before invoking user-supplied accessor or
+  // mapping conversions. An incompatible static extent is a violation.
+  template <class M>
+  static constexpr const auto &__source_accessor(const M &other) {
+#if __cplusplus >= 202603L
+    for (size_t i = 0; i < E::rank(); ++i)
+      __CF_HARDENED(E::static_extent(i) == dynamic_extent ||
+                    std::cmp_equal(E::static_extent(i), other.extent(i)));
+#endif
+    return other.accessor();
+  }
   template <bool Checked, class I>
   constexpr index_type __index(I &&value, size_t r) const {
     if constexpr (is_integral_v<remove_cvref_t<I>>) {
@@ -46,7 +58,7 @@ private:
         if constexpr (Checked)
           __cf::throw_range("mdspan::at");
         else
-          __builtin_cfcpp_precondition(false);
+          __CF_HARDENED(false);
       }
       return static_cast<index_type>(value);
     } else {
@@ -118,7 +130,7 @@ public:
                                        mapping_type> ||
                      !is_convertible_v<const A &, Accessor>)
       mdspan(const mdspan<U, F, L, A> &other)
-      : __accessor(other.accessor()), __mapping(other.mapping()),
+      : __accessor(__source_accessor(other)), __mapping(other.mapping()),
         __handle(other.data_handle()) {
     static_assert(is_constructible_v<data_handle_type,
                                      const typename A::data_handle_type &> &&

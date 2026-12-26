@@ -549,6 +549,8 @@ void VM::relocate(const Data &d, uint64_t base) {
       p.origin.path = intern({p.origin.path, size_t(state.offset), state.type,
                               state.extent, state.index, state.subobject});
     }
+    if (!fix.erased_type.empty())
+      p.origin.erased_type = &*erased_types.emplace(fix.erased_type).first;
     r.pointers[fix.offset] = p.origin;
   }
 }
@@ -692,6 +694,8 @@ string VM::export_object(Value out, Data &dest) {
                           node.index, node.subobject});
     }
     std::ranges::reverse(fix.path);
+    if (provenance.erased_type)
+      fix.erased_type = *provenance.erased_type;
     dest.fixups.push_back(std::move(fix));
     dest.bytes.replace(off, 8, 8, '\0');
   }
@@ -713,8 +717,15 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     vector<uint64_t> bits;
     for (auto &arg : args)
       bits.push_back(arg.bits);
-    auto result = constant_call(name, bits, loc);
-    return name.starts_with("__cf_meta_ptr_") ? pointer(result) : Value(result);
+    string erased_type;
+    auto result = constant_call(name, bits, loc, erased_type);
+    if (!name.starts_with("__cf_meta_ptr_"))
+      return result;
+    auto p = pointer(result);
+    if (!erased_type.empty())
+      p.origin.erased_type =
+          &*erased_types.emplace(std::move(erased_type)).first;
+    return p;
   }
   if (name == "__cf_string_data" && args.size() == 3) {
     auto p = args[0];
@@ -884,11 +895,6 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       exception_state = alloc(32, Automatic, true);
     return exception_state;
   }
-  if (name == "__cf_eh_allocate" && args.size() == 1) {
-    if (strict && mod.dialect.year < 26)
-      error("throw-expression in constant evaluation before C++26");
-    return alloc(args.front().bits, ScalarNew, true);
-  }
   if (name == "__cf_terminate")
     error("std::terminate called", "E.vm.terminate");
   if (name == "__cf_contract_terminate")
@@ -907,6 +913,76 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   auto object_type = separator == string::npos
                          ? string_view{}
                          : string_view(name).substr(separator + 1);
+  if (operation == "__cf_eh_allocate" &&
+      (args.size() == 1 || (strict && args.size() == 2))) {
+    if (strict && mod.dialect.year < 26)
+      error("throw-expression in constant evaluation before C++26");
+    auto frame = alloc(args.front().bits, ScalarNew, true);
+    if (args.size() == 2) {
+      // The exception object follows the header in the same allocation.
+      // Only the payload belongs to the object reached by a catch clause.
+      auto offset = args[1].bits;
+      if (offset >= args.front().bits || object_type.empty())
+        error("invalid exception object layout");
+      auto object = frame;
+      object.bits += offset;
+      begin_complete(memory.at(frame.bits), object, args.front().bits - offset,
+                     object_type, false, LifetimeTrace::Action::Construct);
+    }
+    return frame;
+  }
+  if (strict && operation == "__cf_upcast" && args.size() == 2) {
+    auto p = args[0];
+    if (p.bits) {
+      // [expr.add] A base is a single subobject even when the derived
+      // object is an array element. Keep its union and lifetime identity.
+      resolve(p, args[1].bits, false, 1, true);
+      p.origin.lo = p.bits;
+      p.origin.hi = p.bits + args[1].bits;
+      p.origin.subobject = true;
+    }
+    return p;
+  }
+  if (strict && operation == "__cf_dynamic_top" && args.size() == 3) {
+    if (auto result = downcast(args[0], hex_bytes(cstring(args[2])),
+                               uint64_t(0) - args[1].bits))
+      return *result;
+    error("virtual table does not designate the enclosing dynamic object");
+  }
+  if (strict && operation == "__cf_dynamic_target" && args.size() == 1) {
+    if (!args[0].bits)
+      return args[0];
+    if (auto result = downcast(args[0], object_type, 0))
+      return *result;
+    error("dynamic adjustment does not designate the requested subobject");
+  }
+  if (strict && operation == "__cf_downcast" && args.size() == 3) {
+    auto p = args[0];
+    if (!p.bits && args[2].bits)
+      return p;
+    if (auto result = downcast(p, object_type, args[1].bits))
+      return *result;
+    error("static downcast does not designate a base subobject of the "
+          "requested type");
+  }
+  if (strict && operation == "__cf_erase_type" && args.size() == 1) {
+    auto p = args.front();
+    // Do not lose the actual bound when a pointer to an array of unknown
+    // bound is subsequently converted to void*.
+    if (p.bits && !matches_erased_type(p, object_type))
+      p.origin.erased_type = &*erased_types.emplace(object_type).first;
+    return p;
+  }
+  if (strict && operation == "__cf_from_void" && args.size() == 1) {
+    auto p = args.front();
+    if (mod.dialect.year < 26)
+      error("conversion from void pointer in constant evaluation before C++26");
+    if (p.bits && !matches_erased_type(p, object_type))
+      error("void pointer does not point to an object of similar type");
+    if (p.origin.erased_type && *p.origin.erased_type == object_type)
+      p.origin.erased_type = nullptr;
+    return p;
+  }
   if (operation == "__cf_launder" && args.size() == 3) {
     auto p = launder(args[0], args[1].bits, args[2].bits, object_type);
     if (lifetime)
@@ -970,47 +1046,17 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.hi = p.bits + bytes;
     return p;
   }
-  if (operation == "__cf_within_lifetime" && args.size() == 2) {
+  if (((operation == "__cf_within_lifetime" ||
+        operation == "__cf_within_void") &&
+       args.size() == 2) ||
+      (operation == "__cf_within_derived" && args.size() == 3)) {
     auto p = args[0];
-    uint64_t n = args[1].bits;
-    if (!p.bits || !p.origin.owner)
+    if (!within_lifetime(p, args[1].bits))
       return 0;
-    auto it = memory.find(p.origin.owner);
-    if (it == memory.end())
-      return 0;
-    auto &r = it->second;
-    if (strict && (r.unknown_binding || r.enclosing_local))
-      error("lifetime query depends on an object outside constant evaluation");
-    if (p.bits < p.origin.owner || p.bits < p.origin.lo ||
-        p.bits >= p.origin.hi)
-      return 0;
-    size_t off = p.bits - p.origin.owner;
-    if (n > r.bytes.size() - off || n > p.origin.hi - p.bits)
-      return 0;
-    for (size_t id = p.origin.path; id; id = paths[id].parent) {
-      auto &path = paths[id];
-      auto uit = r.unions.find({path.at, path.type});
-      if (uit == r.unions.end() || uit->second.index != path.index)
-        return 0;
-    }
-    if (n && string_view(r.initialized)
-                     .substr(off, n)
-                     .find_first_of(inactive_bytes) != string_view::npos)
-      return 0;
-    if (p.origin.incarnation) {
-      auto object = r.complete_at(off);
-      while (object && object->incarnation != p.origin.incarnation) {
-        auto child = r.complete_at(off, object->incarnation);
-        if (!child)
-          break;
-        object = child;
-      }
-      if (!object || p.origin.incarnation != object->incarnation ||
-          !object->live)
-        return 0;
-    } else if (auto object = r.complete_at(off); object && !object->live) {
-      return 0;
-    }
+    if (operation == "__cf_within_void")
+      return matches_erased_type(p, object_type);
+    if (operation == "__cf_within_derived")
+      return downcast(p, object_type, args[2].bits).has_value();
     return 1;
   }
   if (operation == "__cf_start_lifetime" && args.size() == 4) {

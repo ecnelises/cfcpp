@@ -1,6 +1,7 @@
 #pragma once
 #include <__cf/allocator>
 #include <__cf/container_range>
+#include <__cf/hardened>
 #include <__cf/pmr_fwd>
 #include <__cf/range_access>
 #include <__cf/synth_compare>
@@ -387,11 +388,11 @@ public:
   }
   constexpr bool empty() const noexcept { return __size == 0; }
   constexpr T &operator[](size_t i) {
-    __builtin_cfcpp_precondition(i < __size);
+    __CF_HARDENED(i < __size);
     return __storage[i];
   }
   constexpr const T &operator[](size_t i) const {
-    __builtin_cfcpp_precondition(i < __size);
+    __CF_HARDENED(i < __size);
     return __storage[i];
   }
   constexpr T &at(size_t i) {
@@ -445,7 +446,7 @@ public:
     emplace_back(static_cast<T &&>(value));
   }
   constexpr void pop_back() {
-    __builtin_cfcpp_precondition(__size > 0);
+    __CF_HARDENED(__size > 0);
     Traits::destroy(__alloc, __storage + --__size);
   }
   template <class... Args> constexpr T *emplace(const T *pos, Args &&...args) {

@@ -1,0 +1,5 @@
+#pragma once
+#define __cpp_lib_three_way_comparison 201907L
+#if __cplusplus >= 202603L
+#define __cpp_lib_type_order 202506L
+#endif

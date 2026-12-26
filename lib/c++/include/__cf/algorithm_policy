@@ -1,0 +1,505 @@
+#pragma once
+#include <__cf/execution_policy>
+
+// [algorithms.parallel.exec] Each standard policy permits sequential
+// execution. Keep the specified result and terminate if an element
+// operation escapes through the policy boundary.
+#if __cplusplus >= 202603L
+#define __CF_POLICY_VALUE(I) = typename iterator_traits<I>::value_type
+#else
+#define __CF_POLICY_VALUE(I)
+#endif
+namespace std {
+template <__cf::ExecutionPolicy Policy, class I, class F>
+bool all_of(Policy &&, I first, I last, F pred) noexcept {
+  return std::all_of(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+bool any_of(Policy &&, I first, I last, F pred) noexcept {
+  return std::any_of(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+bool none_of(Policy &&, I first, I last, F pred) noexcept {
+  return std::none_of(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+void for_each(Policy &&, I first, I last, F op) noexcept {
+  std::for_each(first, last, op);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Size, class F>
+I for_each_n(Policy &&, I first, Size n, F f) noexcept {
+  return std::for_each_n(first, n, f);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class T __CF_POLICY_VALUE(I)>
+I find(Policy &&, I first, I last, const T &v) noexcept {
+  return std::find(first, last, v);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I find_if(Policy &&, I first, I last, F pred) noexcept {
+  return std::find_if(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I find_if_not(Policy &&, I first, I last, F pred) noexcept {
+  return std::find_if_not(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+I find_end(Policy &&, I a, I last, J b, J stop, F pred) noexcept {
+  return std::find_end(a, last, b, stop, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+I find_end(Policy &&, I a, I last, J b, J stop) noexcept {
+  return std::find_end(a, last, b, stop);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+I find_first_of(Policy &&, I a, I last, J b, J stop, F pred) noexcept {
+  return std::find_first_of(a, last, b, stop, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+I find_first_of(Policy &&, I a, I last, J b, J stop) noexcept {
+  return std::find_first_of(a, last, b, stop);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I adjacent_find(Policy &&, I a, I last, F pred) noexcept {
+  return std::adjacent_find(a, last, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+I adjacent_find(Policy &&, I a, I last) noexcept {
+  return std::adjacent_find(a, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class T __CF_POLICY_VALUE(I)>
+typename iterator_traits<I>::difference_type count(Policy &&, I first, I last,
+                                                   const T &v) noexcept {
+  return std::count(first, last, v);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+typename iterator_traits<I>::difference_type count_if(Policy &&, I first,
+                                                      I last, F pred) noexcept {
+  return std::count_if(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+pair<I, J> mismatch(Policy &&, I a, I last, J b, J stop, F pred) noexcept {
+  return std::mismatch(a, last, b, stop, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+pair<I, J> mismatch(Policy &&, I a, I last, J b, J stop) noexcept {
+  return std::mismatch(a, last, b, stop);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+pair<I, J> mismatch(Policy &&, I a, I last, J b, F pred) noexcept {
+  return std::mismatch(a, last, b, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+pair<I, J> mismatch(Policy &&, I a, I last, J b) noexcept {
+  return std::mismatch(a, last, b);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J>
+bool equal(Policy &&, I a, I end, J b) noexcept {
+  return std::equal(a, end, b);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+bool equal(Policy &&, I a, I end, J b, J stop) noexcept {
+  return std::equal(a, end, b, stop);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+bool equal(Policy &&, I a, I last, J b, F pred) noexcept {
+  return std::equal(a, last, b, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+bool equal(Policy &&, I a, I last, J b, J stop, F pred) noexcept {
+  return std::equal(a, last, b, stop, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class P, class Predicate>
+I search(Policy &&, I first, I last, P pattern, P end,
+         Predicate pred) noexcept {
+  return std::search(first, last, pattern, end, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class P>
+I search(Policy &&, I first, I last, P pattern, P end) noexcept {
+  return std::search(first, last, pattern, end);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Size,
+          class T __CF_POLICY_VALUE(I), class Predicate>
+I search_n(Policy &&, I first, I last, Size count, const T &value,
+           Predicate pred) noexcept {
+  return std::search_n(first, last, count, value, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class Size,
+          class T __CF_POLICY_VALUE(I)>
+I search_n(Policy &&, I first, I last, Size count, const T &value) noexcept {
+  return std::search_n(first, last, count, value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O copy(Policy &&, I first, I last, O out) noexcept {
+  return std::copy(first, last, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class D, class O>
+O copy_n(Policy &&, I first, D n, O out) noexcept {
+  return std::copy_n(first, n, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class P>
+O copy_if(Policy &&, I first, I last, O out, P pred) noexcept {
+  return std::copy_if(first, last, out, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O move(Policy &&, I first, I last, O out) noexcept {
+  return std::move(first, last, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J>
+J swap_ranges(Policy &&, I first, I last, J out) noexcept {
+  return std::swap_ranges(first, last, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class F>
+O transform(Policy &&, I first, I last, O dst, F op) noexcept {
+  return std::transform(first, last, dst, op);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class O, class F>
+O transform(Policy &&, I first, I last, J other, O dst, F op) noexcept {
+  return std::transform(first, last, other, dst, op);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class T __CF_POLICY_VALUE(I)>
+void replace(Policy &&, I first, I last, const T &oldValue,
+             const T &newValue) noexcept {
+  return std::replace(first, last, oldValue, newValue);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F,
+          class T __CF_POLICY_VALUE(I)>
+void replace_if(Policy &&, I first, I last, F pred, const T &value) noexcept {
+  return std::replace_if(first, last, pred, value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O,
+          class T __CF_POLICY_VALUE(O)>
+O replace_copy(Policy &&, I first, I last, O out, const T &old_value,
+               const T &new_value) noexcept {
+  return std::replace_copy(first, last, out, old_value, new_value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class F,
+          class T __CF_POLICY_VALUE(O)>
+O replace_copy_if(Policy &&, I first, I last, O out, F pred,
+                  const T &value) noexcept {
+  return std::replace_copy_if(first, last, out, pred, value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class T __CF_POLICY_VALUE(I)>
+void fill(Policy &&, I first, I last, const T &value) noexcept {
+  return std::fill(first, last, value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class D,
+          class T __CF_POLICY_VALUE(I)>
+I fill_n(Policy &&, I first, D n, const T &value) noexcept {
+  return std::fill_n(first, n, value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+void generate(Policy &&, I first, I last, F op) noexcept {
+  return std::generate(first, last, op);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class N, class F>
+I generate_n(Policy &&, I first, N count, F f) noexcept {
+  return std::generate_n(first, count, f);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class T __CF_POLICY_VALUE(I)>
+I remove(Policy &&, I first, I last, const T &v) noexcept {
+  return std::remove(first, last, v);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I remove_if(Policy &&, I first, I last, F pred) noexcept {
+  return std::remove_if(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O,
+          class T __CF_POLICY_VALUE(I)>
+O remove_copy(Policy &&, I first, I last, O out, const T &value) noexcept {
+  return std::remove_copy(first, last, out, value);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class F>
+O remove_copy_if(Policy &&, I first, I last, O out, F pred) noexcept {
+  return std::remove_copy_if(first, last, out, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I>
+I unique(Policy &&, I first, I last) noexcept {
+  return std::unique(first, last);
+}
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I unique(Policy &&, I first, I last, F pred) noexcept {
+  return std::unique(first, last, pred);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class F>
+O unique_copy(Policy &&, I first, I last, O out, F pred) noexcept {
+  return std::unique_copy(first, last, out, pred);
+}
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O unique_copy(Policy &&, I first, I last, O out) noexcept {
+  return std::unique_copy(first, last, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I>
+void reverse(Policy &&, I first, I last) noexcept {
+  return std::reverse(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O reverse_copy(Policy &&, I first, I last, O out) noexcept {
+  return std::reverse_copy(first, last, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I>
+I rotate(Policy &&, I first, I middle, I last) noexcept {
+  return std::rotate(first, middle, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O rotate_copy(Policy &&, I first, I middle, I last, O out) noexcept {
+  return std::rotate_copy(first, middle, last, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I>
+I shift_left(Policy &&, I first, I last,
+             typename iterator_traits<I>::difference_type n) noexcept {
+  return std::shift_left(first, last, n);
+}
+
+template <__cf::ExecutionPolicy Policy, class I>
+I shift_right(Policy &&, I first, I last,
+              typename iterator_traits<I>::difference_type n) noexcept {
+  return std::shift_right(first, last, n);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+bool is_partitioned(Policy &&, I first, I last, F f) noexcept {
+  return std::is_partitioned(first, last, f);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I partition(Policy &&, I first, I last, F f) noexcept {
+  return std::partition(first, last, f);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I stable_partition(Policy &&, I first, I last, F f) noexcept {
+  return std::stable_partition(first, last, f);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class U, class F>
+pair<O, U> partition_copy(Policy &&, I first, I last, O yes, U no,
+                          F f) noexcept {
+  return std::partition_copy(first, last, yes, no, f);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Comp>
+void sort(Policy &&, I first, I last, Comp comp) noexcept {
+  return std::sort(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+void sort(Policy &&, I first, I last) noexcept {
+  return std::sort(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+void stable_sort(Policy &&, I first, I last, F comp) noexcept {
+  return std::stable_sort(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+void stable_sort(Policy &&, I first, I last) noexcept {
+  return std::stable_sort(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Comp>
+void partial_sort(Policy &&, I first, I middle, I last, Comp comp) noexcept {
+  return std::partial_sort(first, middle, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+void partial_sort(Policy &&, I first, I middle, I last) noexcept {
+  return std::partial_sort(first, middle, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+J partial_sort_copy(Policy &&, I first, I last, J out, J stop, F f) noexcept {
+  return std::partial_sort_copy(first, last, out, stop, f);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+J partial_sort_copy(Policy &&, I first, I last, J out, J stop) noexcept {
+  return std::partial_sort_copy(first, last, out, stop);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Comp>
+bool is_sorted(Policy &&, I first, I last, Comp comp) noexcept {
+  return std::is_sorted(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+bool is_sorted(Policy &&, I first, I last) noexcept {
+  return std::is_sorted(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Comp>
+I is_sorted_until(Policy &&, I first, I last, Comp comp) noexcept {
+  return std::is_sorted_until(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+I is_sorted_until(Policy &&, I first, I last) noexcept {
+  return std::is_sorted_until(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+void nth_element(Policy &&, I first, I nth, I last, F f) noexcept {
+  return std::nth_element(first, nth, last, f);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+void nth_element(Policy &&, I first, I nth, I last) noexcept {
+  return std::nth_element(first, nth, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class O, class F>
+O merge(Policy &&, I a, I last, J b, J stop, O out, F comp) noexcept {
+  return std::merge(a, last, b, stop, out, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class O>
+O merge(Policy &&, I a, I last, J b, J stop, O out) noexcept {
+  return std::merge(a, last, b, stop, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+void inplace_merge(Policy &&, I first, I mid, I last, F comp) noexcept {
+  return std::inplace_merge(first, mid, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+void inplace_merge(Policy &&, I first, I mid, I last) noexcept {
+  return std::inplace_merge(first, mid, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+bool includes(Policy &&, I a, I last, J b, J stop, F comp) noexcept {
+  return std::includes(a, last, b, stop, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J>
+bool includes(Policy &&, I a, I last, J b, J stop) noexcept {
+  return std::includes(a, last, b, stop);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class O, class F>
+O set_union(Policy &&, I a, I last, J b, J stop, O out, F comp) noexcept {
+  return std::set_union(a, last, b, stop, out, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class O>
+O set_union(Policy &&, I a, I last, J b, J stop, O out) noexcept {
+  return std::set_union(a, last, b, stop, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class O, class F>
+O set_intersection(Policy &&, I a, I last, J b, J stop, O out,
+                   F comp) noexcept {
+  return std::set_intersection(a, last, b, stop, out, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class O>
+O set_intersection(Policy &&, I a, I last, J b, J stop, O out) noexcept {
+  return std::set_intersection(a, last, b, stop, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class O, class F>
+O set_difference(Policy &&, I a, I last, J b, J stop, O out, F comp) noexcept {
+  return std::set_difference(a, last, b, stop, out, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class O>
+O set_difference(Policy &&, I a, I last, J b, J stop, O out) noexcept {
+  return std::set_difference(a, last, b, stop, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J, class O, class F>
+O set_symmetric_difference(Policy &&, I a, I last, J b, J stop, O out,
+                           F comp) noexcept {
+  return std::set_symmetric_difference(a, last, b, stop, out, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class O>
+O set_symmetric_difference(Policy &&, I a, I last, J b, J stop,
+                           O out) noexcept {
+  return std::set_symmetric_difference(a, last, b, stop, out);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Comp>
+bool is_heap(Policy &&, I first, I last, Comp comp) noexcept {
+  return std::is_heap(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+bool is_heap(Policy &&, I first, I last) noexcept {
+  return std::is_heap(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class Comp>
+I is_heap_until(Policy &&, I first, I last, Comp comp) noexcept {
+  return std::is_heap_until(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+I is_heap_until(Policy &&, I first, I last) noexcept {
+  return std::is_heap_until(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I min_element(Policy &&, I first, I last, F comp) noexcept {
+  return std::min_element(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+I min_element(Policy &&, I first, I last) noexcept {
+  return std::min_element(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+I max_element(Policy &&, I first, I last, F comp) noexcept {
+  return std::max_element(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+I max_element(Policy &&, I first, I last) noexcept {
+  return std::max_element(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class F>
+pair<I, I> minmax_element(Policy &&, I first, I last, F comp) noexcept {
+  return std::minmax_element(first, last, comp);
+}
+template <__cf::ExecutionPolicy Policy, class I>
+pair<I, I> minmax_element(Policy &&, I first, I last) noexcept {
+  return std::minmax_element(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class J>
+bool lexicographical_compare(Policy &&, I a, I end, J b, J stop) noexcept {
+  return std::lexicographical_compare(a, end, b, stop);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class F>
+bool lexicographical_compare(Policy &&, I a, I last, J b, J stop,
+                             F comp) noexcept {
+  return std::lexicographical_compare(a, last, b, stop, comp);
+}
+} // namespace std
+#undef __CF_POLICY_VALUE

@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_print>
 #if __cplusplus >= 202302L
 #include <cstdio>
 #include <format>

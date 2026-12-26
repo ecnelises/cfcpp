@@ -157,6 +157,17 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
   if (!values.empty())
     store.annotate(id, values);
 }
+void Parser::import_enumerator(Variable *member, const Loc &loc) {
+  bool local = block_scope();
+  auto &table = local ? scopes.back().vars : ctx.globals;
+  auto id = local ? member->name : qualify(member->name);
+  auto [it, inserted] = table.emplace(id, member);
+  if (!inserted && it->second != member)
+    diagnostic(loc, "conflicting using enum declaration", "E.enum.conflict");
+  if (!local)
+    publish(id, nullptr, member);
+}
+
 void Parser::using_decl() {
   auto loc = need("using").loc;
   if (take("enum")) {
@@ -197,15 +208,8 @@ void Parser::using_decl() {
     if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
       diagnostic(loc, "using enum requires a defined enumeration",
                  "E.enum.using");
-    for (auto member : ctx.enumerators.at(type->plain)) {
-      auto &table = fn ? scopes.back().vars : ctx.globals;
-      auto [it, inserted] =
-          table.emplace(fn ? member->name : qualify(member->name), member);
-      publish(qualify(member->name), nullptr, member);
-      if (!inserted && it->second != member)
-        diagnostic(loc, "conflicting using enum declaration",
-                   "E.enum.conflict");
-    }
+    for (auto member : ctx.enumerators.at(type->plain))
+      import_enumerator(member, loc);
     if (owner && !fn &&
         std::ranges::none_of(owner->using_enums, [&](const auto &e) {
           return e.type == type->plain;
@@ -252,8 +256,8 @@ void Parser::using_decl() {
     bool member = owner && !block_scope();
     bool first = true;
     do {
-      take("typename");
-      string qualifier;
+      bool type_only = take("typename");
+      Qualifier qualifier;
       auto name = qualified_id(true, nullptr, nullptr, &qualifier);
       attributes();
       if (first && take("=")) {
@@ -264,9 +268,11 @@ void Parser::using_decl() {
       }
       first = false;
       bool record_using = module_scope && !fn && !owner && !member;
-      if (member && inherit_constructors(name, qualifier, loc))
+      if (member &&
+          ((!type_only && inherit_constructors(name, qualifier, loc)) ||
+           import_member(qualifier.type, name, loc, type_only)))
         continue;
-      if (auto t = lookup_type(name)) {
+      if (auto t = member ? nullptr : lookup_type(name)) {
         require_type_access(name, loc);
         string resolved_target;
         if (record_using) {
@@ -287,8 +293,6 @@ void Parser::using_decl() {
           else
             module_scope->unsupported_using = loc;
         }
-      } else if (member && import_member(name, loc)) {
-        continue;
       } else if (auto v = lookup(name)) {
         require_access(*v, loc);
         // A namespace binding must survive delayed parsing and template
@@ -1135,6 +1139,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     auto previous_owner = owner;
     if (global && !field && v->owner)
       owner = v->owner;
+    auto previous_initializer = namespace_initializer;
+    if (global && !field && !v->owner)
+      namespace_initializer = v;
     Expr init = nullptr;
     Ty type = d.type;
     if (v->block_static)
@@ -1154,24 +1161,12 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       init = braced();
     else if (equal)
       init = expression(2);
+    namespace_initializer = previous_initializer;
     if (v->block_static)
       --static_init_depth;
-    if (type->placeholder() && init && init->kind == N::Init && !init->type &&
-        (!equal || type == ty.decltype_auto)) {
-      if (type == ty.decltype_auto || init->children.size() != 1 ||
-          !init->arg()->type)
-        diagnostic(d.loc, "cannot deduce auto from this braced list");
-      init = init->arg();
-    }
-    type = type->k == K::Deduced ? deduce_class(type, init, d.loc, equal)
-                                 : deduce(type, init, d.loc);
-    if (d.type->placeholder()) {
-      auto argument = placeholder_argument(d.type, type);
-      if (replacement && replacement != argument)
-        diagnostic(d.loc, "inconsistent placeholder deduction in declaration",
-                   "E.deduction.declaration");
-      replacement = argument;
-    }
+    type = type->k == K::Deduced
+               ? deduce_class(type, init, d.loc, equal)
+               : deduce_variable(type, init, !equal, replacement, d.loc);
     constrain_deduction(spec.type_constraint, d.type, type, d.loc);
     if (spec.constant && !type->ref())
       type = ty.qualify(type, true);
@@ -1401,22 +1396,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       if (param->ref())
         param = param->elem;
       check_exposure(v->loc, param);
-      if (param->object() && param->record->lambda)
-        diagnostic(v->loc,
-                   "declaration in module interface exposes "
-                   "translation-unit-local entity",
-                   "E.module.exposure");
     }
   }
-  if (owner && owner->lambda)
-    current.local = true;
-  for (auto v : current.params) {
-    auto param = v->type;
-    if (param->ref())
-      param = param->elem;
-    if (param->unit_local || (param->object() && param->record->lambda))
-      current.local = true;
-  }
+  current.set_linkage(current.local);
   // Class-specific allocation and deallocation functions are static
   // even if their declarations omit the static specifier.
   auto id = unqualified(d.name);
@@ -1705,6 +1687,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.template_order = target->template_order;
     current.constrained = target->constrained;
     current.local = target->local;
+    current.local_closure_symbol = target->local_closure_symbol;
     current.weak &= !current.local;
   }
   auto &set = ctx.overloads[current.name];
@@ -2189,38 +2172,21 @@ void Parser::require_body(Function *f, const Loc &use) {
       request();
     return;
   }
+  const auto &pending = ctx.delayed.at(f);
   SemanticEvent demand(ctx, f->instantiated ? "template.body" : "", "temp.inst",
-                       use, f->pattern);
+                       use, f->pattern ? f->pattern : pending.semantic_def);
   if (demand) {
     demand.entity(f);
     demand.row()["function"] = f->name;
     demand.row()["declaration"] = f->loc.json();
   }
-  if (ctx.delayed.at(f).tokens.empty() && !ctx.delayed.at(f).semantic_body) {
+  if (pending.tokens.empty() && !pending.semantic_def) {
     demand.finish("deferred");
     request();
     return;
   }
   auto saved = std::move(ctx.delayed.at(f));
   ctx.delayed.erase(f); // recursive calls see the existing declaration
-  if (saved.semantic_body && saved.semantic_def) {
-    Parser p(ctx, {});
-    p.ns = std::move(saved.ns);
-    p.owner = saved.owner;
-    p.scopes = std::move(saved.scopes);
-    p.template_depth = std::max(saved.depth, template_depth);
-    try {
-      p.instantiate_semantic_method(f, *saved.semantic_def,
-                                    *saved.semantic_body);
-      demand.finish("instantiated");
-    } catch (Error &ex) {
-      demand.reject(ex);
-      if (f->instantiated)
-        note_instantiation(ex, ctx.opt, use, f->name);
-      throw;
-    }
-    return;
-  }
   Parser p(ctx, std::move(saved.tokens));
   p.ns = std::move(saved.ns);
   p.owner = saved.owner;
@@ -2231,6 +2197,11 @@ void Parser::require_body(Function *f, const Loc &use) {
       f->name.starts_with(module_scope->prefix + "::"))
     p.module_scope = module_scope;
   try {
+    if (saved.semantic_def) {
+      p.instantiate_semantic_body(*f, saved);
+      demand.finish("instantiated");
+      return;
+    }
     if ((f->pattern &&
          std::ranges::any_of(f->pattern->params, &TemplateParam::pack)) ||
         std::ranges::any_of(p.scopes,
@@ -2247,10 +2218,14 @@ void Parser::require_body(Function *f, const Loc &use) {
     throw;
   }
 }
-void Parser::function_body(Function *f) {
+void Parser::complete_signature(Function *f) {
   complete_class(f->result, f->loc);
   for (auto v : f->params)
     complete_class(v->type, v->loc);
+}
+
+void Parser::function_body(Function *f) {
+  complete_signature(f);
   auto old_fn = fn;
   auto old_self = self;
   fn = f;
@@ -2271,25 +2246,10 @@ void Parser::function_body(Function *f) {
   }
   for (auto v : f->params)
     declare(v);
-  Args prelude;
-  auto require_part = [&](Variable *field) {
-    if (f->owner->is_union || field->anonymous_union)
-      return;
-    auto saved_base = initializing_base;
-    initializing_base = field->is_base ? field->type->record : nullptr;
-    require_destructor(field->type, f->loc);
-    initializing_base = saved_base;
-  };
-  if (f->dtor) {
-    // [class.dtor] Calls to base and member destructors belong to this
-    // definition, including when nobody constructs a complete object.
-    for (auto field : f->owner->fields)
-      if (!f->owner->abstract || !field->is_virtual_base)
-        require_part(field);
-  }
+  Map<Expr> init;
+  Expr delegate = nullptr;
+  Loc delegate_loc;
   if (f->ctor) {
-    Map<Expr> init;
-    Expr delegate = nullptr;
     if (take(":")) {
       do {
         auto id = peek();
@@ -2361,19 +2321,7 @@ void Parser::function_body(Function *f) {
                   id.loc,
                   "a delegating initializer must be the only initializer",
                   "E.class.delegate");
-            auto target = delegate->fn;
-            while (target) {
-              if (target == f)
-                diagnostic(id.loc, "cyclic constructor delegation",
-                           "E.class.delegate_cycle");
-              auto body = target->body;
-              if (!body || body->children.empty() ||
-                  body->arg()->kind != N::Delegate)
-                break;
-              target = body->arg()->arg()->fn;
-            }
-            prelude.push_back(
-                ctx.make(N::Delegate, id.loc, nullptr, {delegate}));
+            delegate_loc = id.loc;
             break;
           }
           // A direct or virtual base can be named by a typedef, a qualified
@@ -2413,53 +2361,8 @@ void Parser::function_body(Function *f) {
         initializing_base = saved_base;
       } while (take(","));
     }
-    if (delegate)
-      require_destructor(f->owner->type, f->loc);
-    else {
-      bool set_dynamic = f->owner->polymorphic();
-      for (auto field : f->owner->fields) {
-        if (f->owner->abstract && field->is_virtual_base)
-          continue;
-        // [class.base.init] Check potential cleanup in the constructor's
-        // access context, omitting the synthetic anonymous union holder.
-        require_part(field);
-        if (set_dynamic && !field->is_base) {
-          prelude.push_back(ctx.make(N::SetDynamic, f->loc));
-          set_dynamic = false;
-        }
-        if (f->owner->is_union && !init.empty() && !init.contains(field->name))
-          continue;
-        auto value = init.contains(field->name) ? init.at(field->name)
-                                                : member_default(field, f->loc);
-        if (f->owner->is_union && !value)
-          continue;
-        // [class.base.init] If no variant is explicitly initialized and
-        // none has a default member initializer, the anonymous union has
-        // no active member. Its synthetic holder has no ctor to invoke.
-        if (!value && field->anonymous_union &&
-            std::ranges::none_of(field->type->record->fields, [](auto part) {
-              return part->has_initializer();
-            }))
-          continue;
-        if (!value && field->type->aggregate()) {
-          auto saved_base = initializing_base;
-          if (field->is_base)
-            initializing_base = field->type->record;
-          value = default_initialize(field->type, field->loc);
-          initializing_base = saved_base;
-        }
-        if (!value && field->type->ref())
-          diagnostic(f->loc, "uninitialized reference member");
-        if (value) {
-          auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
-          n->var = field;
-          prelude.push_back(n);
-        }
-      }
-      if (set_dynamic)
-        prelude.push_back(ctx.make(N::SetDynamic, f->loc));
-    }
   }
+  auto prelude = member_prelude(f, init, delegate, delegate_loc);
   if (is("try") && !f->ctor && !f->dtor)
     f->body = ctx.make(N::Block, f->loc, nullptr, {try_block(true)});
   else
@@ -2468,6 +2371,14 @@ void Parser::function_body(Function *f) {
     complete_coroutine(f);
   f->body->children.insert(f->body->children.begin(), prelude.begin(),
                            prelude.end());
+  finish_function_body(f, f->pattern);
+  leave();
+  ns = std::move(enclosing_ns);
+  fn = old_fn;
+  self = old_self;
+}
+
+void Parser::finish_function_body(Function *f, const Template *pattern) {
   if (f->result->placeholder()) {
     if (f->result->k != K::Auto)
       diagnostic(f->loc, "cannot deduce return type from an empty return",
@@ -2478,24 +2389,20 @@ void Parser::function_body(Function *f) {
   }
   check_contracts(*f);
   resolve_immediate(ctx, f->body, f);
-  if (f->instantiated && f->pattern && f->pattern->interface_template &&
-      f->pattern->name.starts_with("__cf_module_")) {
-    auto sep = f->pattern->name.find("::");
+  if (f->instantiated && pattern && pattern->interface_template &&
+      pattern->name.starts_with("__cf_module_")) {
+    auto sep = pattern->name.find("::");
     if (sep != string::npos)
       check_body_exposure(f->loc, f->body, false, f,
-                          string_view(f->pattern->name).substr(0, sep));
+                          string_view(pattern->name).substr(0, sep));
   } else if (module_scope && module_scope->interface &&
-             !module_scope->private_fragment && !f->local && !f->instantiated &&
-             !f->name.contains("__anonymous") &&
+             !module_scope->private_fragment && !f->unit_local() &&
+             !f->instantiated && !f->name.contains("__anonymous") &&
              f->name.starts_with(module_scope->prefix + "::")) {
     bool is_inline =
         f->inline_decl || f->constant || f->immediate || (f->owner && f->weak);
     if (is_inline && !(f->owner && f->owner->type->unit_local))
       check_body_exposure(f->loc, f->body, false, f);
   }
-  leave();
-  ns = std::move(enclosing_ns);
-  fn = old_fn;
-  self = old_self;
 }
 } // namespace cf::front

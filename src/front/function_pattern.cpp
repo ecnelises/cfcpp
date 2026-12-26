@@ -60,15 +60,12 @@ void adjust_array_parameter(Tokens &form) {
 
 // An expansion within the signature of a function pointer or within a
 // template-id cannot supply additional parameters to an enclosing call.
-bool expands_parameter_list(const vector<Tokens> &parameters) {
-  if (parameters.empty())
-    return false;
-  const auto &last = parameters.back();
+bool expands_parameter(const Tokens &form) {
   int depth = 0;
-  for (size_t i = 0; i < last.size(); ++i) {
-    const auto &token = last[i];
+  for (size_t i = 0; i < form.size(); ++i) {
+    const auto &token = form[i];
     if (!depth && token.is("...") &&
-        !(i + 1 < last.size() && last[i + 1].is("[")))
+        !(i + 1 < form.size() && form[i + 1].is("[")))
       return true;
     if (!depth && token.is("="))
       return false;

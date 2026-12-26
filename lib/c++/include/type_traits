@@ -257,8 +257,9 @@ constexpr bool is_constant_evaluated() noexcept {
   return __builtin_is_constant_evaluated();
 }
 #if __cplusplus >= 202603L
-template <class T> consteval bool is_within_lifetime(const T *p) noexcept {
-  return __builtin_cfcpp_within_lifetime(p);
+template <class U = void, class T>
+consteval bool is_within_lifetime(const T *p) noexcept {
+  return __builtin_cfcpp_within_lifetime(p, U);
 }
 #endif
 } // namespace std

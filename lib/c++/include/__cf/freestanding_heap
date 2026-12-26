@@ -1,0 +1,61 @@
+#pragma once
+#include <__cf/align>
+#include <__cf/atomic_lock>
+
+namespace std::__cf {
+// Native freestanding links have no C allocator. Use one shared arena
+// with metadata outside the storage whose lifetime belongs to the caller.
+// A contiguous run is reusable as soon as its component blocks are freed.
+class FreestandingHeap {
+  static constexpr size_t unit = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
+  static constexpr size_t slots = 65536 / unit;
+  enum : unsigned char { vacant, first, continuation };
+  alignas(unit) unsigned char storage[slots * unit];
+  unsigned char state[slots];
+
+public:
+  void *acquire(size_t bytes, size_t alignment) noexcept {
+    if (bytes > sizeof(storage))
+      return nullptr;
+    const size_t needed = bytes ? (bytes + unit - 1) / unit : 1;
+    // Release the lock before the caller invokes the new-handler.
+    AtomicLock lock(this);
+    size_t count = 0;
+    for (size_t i = 0; i != slots; ++i) {
+      if (state[i] != vacant) {
+        count = 0;
+        continue;
+      }
+      if (!count && alignment > unit && !aligned(storage + i * unit, alignment))
+        continue;
+      if (++count == needed) {
+        const size_t start = i + 1 - count;
+        state[start] = first;
+        for (size_t j = start + 1; j <= i; ++j)
+          state[j] = continuation;
+        return storage + start * unit;
+      }
+    }
+    return nullptr;
+  }
+  void release(void *p) noexcept {
+    if (!p)
+      return;
+    const size_t offset =
+        reinterpret_cast<size_t>(p) - reinterpret_cast<size_t>(storage);
+    __builtin_cfcpp_precondition(offset < sizeof(storage) &&
+                                 offset % unit == 0);
+    AtomicLock lock(this);
+    size_t i = offset / unit;
+    __builtin_cfcpp_precondition(state[i] == first);
+    do {
+      state[i++] = vacant;
+    } while (i != slots && state[i] == continuation);
+  }
+};
+
+inline FreestandingHeap &freestanding_heap() noexcept {
+  static FreestandingHeap heap{};
+  return heap;
+}
+} // namespace std::__cf

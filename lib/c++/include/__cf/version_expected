@@ -1,4 +1,10 @@
 #pragma once
+#include <__cf/version_constant_exceptions>
+#include <__cf/version_equality>
 #if __cplusplus >= 202302L
 #define __cpp_lib_expected 202211L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_hardened_expected 202502L
+#define __cpp_lib_freestanding_expected 202311L
 #endif

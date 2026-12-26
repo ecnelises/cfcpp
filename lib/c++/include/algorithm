@@ -276,3 +276,6 @@ template <class I, class O> constexpr O reverse_copy(I first, I last, O out) {
 #include <__cf/algorithm_set>
 #include <__cf/algorithm_stable>
 #include <__cf/algorithm_write>
+
+// Policy overloads must see the complete set of sequential overloads.
+#include <__cf/algorithm_policy>

@@ -158,6 +158,20 @@ Variable *Context::variable(string name, Ty type, Loc loc, Storage storage) {
   return &variables.emplace_back(std::move(name), type, std::move(loc),
                                  storage);
 }
+// The owner and parameter types can give otherwise identical function
+// specializations different meanings in separate translation units.
+void Function::set_linkage(bool internal) {
+  internal |= owner && owner->type->unit_local;
+  bool closure = owner && owner->lambda;
+  for (auto v : params) {
+    auto type = v->type->ref() ? v->type->elem : v->type;
+    internal |= type->unit_local;
+    closure |= type->object() && type->record->lambda;
+  }
+  local = internal || closure;
+  local_closure_symbol = closure && !internal;
+}
+
 // The caller resolves redeclarations before introducing a new entity.
 // Source declarations and imported signatures share the same order,
 // ownership and overload registration.

@@ -1,8 +1,13 @@
 #pragma once
+#include <__cf/version_constant_exceptions>
+#include <__cf/version_equality>
 #if __cplusplus >= 202603L
 #define __cpp_lib_variant 202306L
 #elif __cplusplus >= 202302L
 #define __cpp_lib_variant 202106L
 #else
 #define __cpp_lib_variant 201606L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_variant 202311L
 #endif

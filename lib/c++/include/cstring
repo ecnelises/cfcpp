@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_cstring>
 #include <cstddef>
 #if __cplusplus >= 202603L
 #include <cstdlib>
@@ -8,8 +9,16 @@
 namespace std {
 extern "C" {
 #if __STDC_HOSTED__ || defined(__CFCPP_VM__)
-void *memcpy(void *, const void *, size_t) noexcept;
 void *memmove(void *, const void *, size_t) noexcept;
+#if defined(__APPLE__) && !defined(__CFCPP_VM__)
+// Darwin can export memcpy and memmove at the same address. Keep one
+// program-wide memcpy address distinct from memmove and let libSystem copy.
+inline void *memcpy(void *dst, const void *src, size_t count) noexcept {
+  return std::memmove(dst, src, count);
+}
+#else
+void *memcpy(void *, const void *, size_t) noexcept;
+#endif
 void *memset(void *, int, size_t) noexcept;
 int memcmp(const void *, const void *, size_t) noexcept;
 int strcmp(const char *, const char *) noexcept;

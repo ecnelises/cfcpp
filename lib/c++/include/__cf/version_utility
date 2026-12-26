@@ -1,4 +1,7 @@
 #pragma once
+#include <__cf/version_algorithms>
+#include <__cf/version_equality>
+#include <__cf/version_tuple_like>
 #define __cpp_lib_as_const 201510L
 #define __cpp_lib_exchange_function 201304L
 #define __cpp_lib_integer_comparison_functions 202002L
@@ -12,4 +15,12 @@
 #define __cpp_lib_forward_like 202207L
 #define __cpp_lib_to_underlying 202102L
 #define __cpp_lib_unreachable 202202L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_observable_checkpoint 202506L
+#endif
+#define __cpp_lib_constexpr_utility 201811L
+#define __cpp_lib_tuples_by_type 201304L
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_utility 202306L
 #endif

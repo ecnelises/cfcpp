@@ -4,6 +4,7 @@ clauses = ["stacktrace.basic.cons"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
 years = [23, 26]
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <stacktrace>
 int main() {

@@ -196,94 +196,98 @@ Expr Parser::parse_offsetof(Loc loc) {
 
 Expr Parser::member_address(Loc loc) {
   auto start = pos;
-  auto name = qualified_id(true);
-  auto id = unqualified(name);
-  auto scope = scope_of(name);
-  auto type = scope.empty() ? nullptr : lookup_type(scope);
-  if (type && type->object()) {
-    auto parent = member_owner(type->record, id, loc);
-    if (parent) {
-      auto key = parent->name + "::" + id;
-      if (member_offset(type->record, parent, id) < 0)
-        diagnostic(loc, "ambiguous or inaccessible base member",
-                   "E.class.conversion");
-      if (auto field = lookup_field(parent, id, loc)) {
-        require_access(*field, loc, type->record);
-        if (field->is_bit_field())
-          diagnostic(loc, "cannot form a pointer to a bit-field",
-                     "E.bitfield.address");
-        if (field->type->ref())
-          diagnostic(loc, "cannot form a pointer to a reference member",
-                     "E.member.reference");
-        auto e = ctx.make(N::MemberAddress, loc, ty.member(parent, field->type),
-                          {}, key);
-        e->var = field;
-        // All union fields have offset zero. Preserve the ordinal so
-        // applying a pointer to member can still check its lifetime.
-        auto holder = parent->anonymous_holder(id);
-        if (holder)
-          require_access(*holder, loc, type->record);
-        auto direct = holder ? holder : field;
-        auto displacement = parent->is_union
-                                ? std::ranges::find(parent->fields, direct) -
-                                      parent->fields.begin()
-                                : direct->offset;
-        e->bits = member_bias + displacement;
-        if (holder) {
-          auto &fields = holder->type->record->fields;
-          auto index = std::ranges::find(fields, field) - fields.begin();
-          e->bits |= uint64_t(index + 1) << anonymous_shift;
-        }
-        return e;
-      }
-      // Cached specializations in the overload table never stand in for
-      // the primary templates. The target supplies any missing arguments.
-      if (visible_template(key, definition_epoch()) &&
-          std::ranges::any_of(ctx.generic.at(key), [](auto def) {
-            return def->kind() == TemplateKind::Function;
-          })) {
-        auto e = ctx.make(N::MemberAddress, loc, nullptr, {}, key);
-        e->access_through = type->record;
-        if (is("<")) {
-          explicit_template_args[e] = template_args();
-          if (explicit_address(e))
-            if (auto selected = select_address(e))
-              return resolved_address(e, selected);
-        }
-        return e;
-      }
-      auto set = candidates(key);
-      if (!set.empty()) {
-        std::erase_if(set, [&](Function *m) { return !eligible(m); });
-        if (set.empty())
-          diagnostic(loc, "no member satisfies the associated constraints",
-                     "E.overload.none");
-      }
-      if (set.size() == 1 && set.front()->implicit_object()) {
-        auto method = set.front();
-        require_access(*method, loc, type->record);
-        if (method->is_deleted)
-          diagnostic(loc, method->deleted_diagnostic(key), "E.member.address");
-        if (method->ctor || method->dtor)
-          diagnostic(loc, "invalid address of a member function",
-                     "E.member.address");
-        is_noexcept(method);
-        if (!unevaluated || method->result->placeholder())
-          require_body(method, loc);
-        auto e = ctx.make(N::MemberAddress, loc, member_address_type(*method),
-                          {}, key);
-        e->fn = method;
-        return e;
-      }
-      if (set.size() > 1) {
-        auto e = ctx.make(N::MemberAddress, loc, nullptr, {}, key);
-        e->access_through = type->record;
-        return e;
-      }
-    }
-  }
+  Qualifier qualifier;
+  auto name = qualified_id(true, nullptr, nullptr, &qualifier);
+  if (auto e = member_address(qualifier.type, unqualified(name), loc))
+    return e;
   // Namespace members and static class members use ordinary address-of.
   pos = start;
+  return nullptr;
+}
+
+Expr Parser::member_address(Ty type, const string &id, Loc loc) {
+  if (!type || !type->object())
+    return nullptr;
+  auto parent = member_owner(type->record, id, loc);
+  if (!parent)
+    return nullptr;
+  auto key = parent->name + "::" + id;
+  if (member_offset(type->record, parent, id) < 0)
+    diagnostic(loc, "ambiguous or inaccessible base member",
+               "E.class.conversion");
+  if (auto field = lookup_field(parent, id, loc)) {
+    require_access(*field, loc, type->record);
+    if (field->is_bit_field())
+      diagnostic(loc, "cannot form a pointer to a bit-field",
+                 "E.bitfield.address");
+    if (field->type->ref())
+      diagnostic(loc, "cannot form a pointer to a reference member",
+                 "E.member.reference");
+    auto e = ctx.make(N::MemberAddress, loc, ty.member(parent, field->type), {},
+                      key);
+    e->var = field;
+    // All union fields have offset zero. Preserve the ordinal so
+    // applying a pointer to member can still check its lifetime.
+    auto holder = parent->anonymous_holder(id);
+    if (holder)
+      require_access(*holder, loc, type->record);
+    auto direct = holder ? holder : field;
+    auto displacement =
+        parent->is_union
+            ? std::ranges::find(parent->fields, direct) - parent->fields.begin()
+            : direct->offset;
+    e->bits = member_bias + displacement;
+    if (holder) {
+      auto &fields = holder->type->record->fields;
+      auto index = std::ranges::find(fields, field) - fields.begin();
+      e->bits |= uint64_t(index + 1) << anonymous_shift;
+    }
+    return e;
+  }
+  // Cached specializations in the overload table never stand in for
+  // the primary templates. The target supplies any missing arguments.
+  if (visible_template(key, definition_epoch()) &&
+      std::ranges::any_of(ctx.generic.at(key), [](auto def) {
+        return def->kind() == TemplateKind::Function;
+      })) {
+    auto e = ctx.make(N::MemberAddress, loc, nullptr, {}, key);
+    e->access_through = type->record;
+    if (is("<")) {
+      explicit_template_args[e] = template_args();
+      if (explicit_address(e))
+        if (auto selected = select_address(e))
+          return resolved_address(e, selected);
+    }
+    return e;
+  }
+  auto set = candidates(key);
+  if (!set.empty()) {
+    std::erase_if(set, [&](Function *m) { return !eligible(m); });
+    if (set.empty())
+      diagnostic(loc, "no member satisfies the associated constraints",
+                 "E.overload.none");
+  }
+  if (set.size() == 1 && set.front()->implicit_object()) {
+    auto method = set.front();
+    require_access(*method, loc, type->record);
+    if (method->is_deleted)
+      diagnostic(loc, method->deleted_diagnostic(key), "E.member.address");
+    if (method->ctor || method->dtor)
+      diagnostic(loc, "invalid address of a member function",
+                 "E.member.address");
+    is_noexcept(method);
+    if (!unevaluated || method->result->placeholder())
+      require_body(method, loc);
+    auto e =
+        ctx.make(N::MemberAddress, loc, member_address_type(*method), {}, key);
+    e->fn = method;
+    return e;
+  }
+  if (set.size() > 1) {
+    auto e = ctx.make(N::MemberAddress, loc, nullptr, {}, key);
+    e->access_through = type->record;
+    return e;
+  }
   return nullptr;
 }
 

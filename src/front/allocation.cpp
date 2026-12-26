@@ -302,7 +302,12 @@ int Lower::new_expression(Expr e) {
       b.emit(ir::Store, ir::Void, {storage, count});
       p = offset(storage, cookie_bytes);
     }
-    if (checked && raw && !eval) {
+    if (eval && raw) {
+      // allocator<T>::allocate creates the array before any of its
+      // elements start their lifetimes. Preserve it across construct_at.
+      external("__cf_array_object$" + similar_type_id(type), ir::Void,
+               {p, n, b.literal(type->size(), ir::U64)});
+    } else if (checked && raw) {
       b.loc = e->loc;
       p = external("__cf_allocator_start$" + describe_type(module, type),
                    ir::Ptr,
@@ -480,8 +485,7 @@ int Lower::delete_expression(Expr e) {
   int table = 0;
   if (dynamic) {
     table = b.emit(ir::Load, ir::Ptr, {p});
-    int delta = b.emit(ir::Load, ir::I64, {table});
-    storage = b.emit(ir::Add, ir::Ptr, {p, delta});
+    storage = virtual_address(p, table);
   }
   if (checked && !explicit_call) {
     b.loc = e->loc;

@@ -125,8 +125,11 @@ struct StableSort {
   }
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::InplaceMerge inplace_merge{};
-inline constexpr __cf_algo::StableSort stable_sort{};
+inline constexpr __cf_algo::PolicyMiddle<__cf_algo::InplaceMerge>
+    inplace_merge{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::StableSort,
+                                              ranges::less>
+    stable_sort{};
 } // namespace std::ranges
 namespace std {
 template <class I, class F>

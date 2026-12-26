@@ -1,6 +1,7 @@
 #pragma once
 #if __cplusplus >= 202302L
 #include <__cf/format_label>
+#include <__cf/hardened>
 #include <__cf/hash>
 #include <__cf/version_stacktrace>
 #include <compare>
@@ -89,7 +90,7 @@ public:
   static basic_stacktrace
   current(size_type skip, size_type max_depth,
           const allocator_type &alloc = allocator_type()) noexcept {
-    __builtin_cfcpp_precondition(skip <= size_type(-1) - max_depth);
+    __CF_HARDENED(skip <= size_type(-1) - max_depth);
     basic_stacktrace result(alloc);
     auto frame = __cf_trace_top;
     while (frame && skip) {

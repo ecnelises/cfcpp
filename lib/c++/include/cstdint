@@ -5,7 +5,7 @@ using int32_t = int;
 using uint8_t = unsigned char;
 using uint16_t = unsigned short;
 using uint32_t = unsigned int;
-#if __SIZEOF_LONG__ == 8
+#if __SIZEOF_LONG__ == 8 && !defined(__APPLE__)
 using int64_t = long;
 using uint64_t = unsigned long;
 #define INT64_C(n) n##L
@@ -16,10 +16,21 @@ using uint64_t = unsigned long long;
 #define INT64_C(n) n##LL
 #define UINT64_C(n) n##ULL
 #endif
-using intptr_t = int64_t;
-using uintptr_t = uint64_t;
-using intmax_t = int64_t;
-using uintmax_t = uint64_t;
+// The Darwin LP64 ABI uses long long for exact-width 64-bit integers,
+// but long for both pointer-sized and greatest-width integers.
+#if __SIZEOF_LONG__ == 8
+using intptr_t = long;
+using uintptr_t = unsigned long;
+#define INTMAX_C(n) n##L
+#define UINTMAX_C(n) n##UL
+#else
+using intptr_t = long long;
+using uintptr_t = unsigned long long;
+#define INTMAX_C(n) n##LL
+#define UINTMAX_C(n) n##ULL
+#endif
+using intmax_t = intptr_t;
+using uintmax_t = uintptr_t;
 using int_least8_t = int8_t;
 using int_least16_t = int16_t;
 using int_least32_t = int32_t;
@@ -79,23 +90,21 @@ using ::uintptr_t;
 #define UINT16_MAX 65535
 #define UINT32_MAX 4294967295U
 #define UINT64_MAX UINT64_C(18446744073709551615)
-#define INTPTR_MIN INT64_MIN
-#define INTPTR_MAX INT64_MAX
-#define UINTPTR_MAX UINT64_MAX
-#define INTMAX_MIN INT64_MIN
-#define INTMAX_MAX INT64_MAX
-#define UINTMAX_MAX UINT64_MAX
-#define PTRDIFF_MIN INT64_MIN
-#define PTRDIFF_MAX INT64_MAX
-#define SIZE_MAX UINT64_MAX
+#define INTMAX_MIN (-INTMAX_C(9223372036854775807) - 1)
+#define INTMAX_MAX INTMAX_C(9223372036854775807)
+#define UINTMAX_MAX UINTMAX_C(18446744073709551615)
+#define INTPTR_MIN INTMAX_MIN
+#define INTPTR_MAX INTMAX_MAX
+#define UINTPTR_MAX UINTMAX_MAX
+#define PTRDIFF_MIN INTPTR_MIN
+#define PTRDIFF_MAX INTPTR_MAX
+#define SIZE_MAX UINTPTR_MAX
 #define INT8_C(n) n
 #define INT16_C(n) n
 #define INT32_C(n) n
 #define UINT8_C(n) n
 #define UINT16_C(n) n
 #define UINT32_C(n) n##U
-#define INTMAX_C(n) INT64_C(n)
-#define UINTMAX_C(n) UINT64_C(n)
 #define INT_LEAST8_MIN INT8_MIN
 #define INT_LEAST8_MAX INT8_MAX
 #define UINT_LEAST8_MAX UINT8_MAX

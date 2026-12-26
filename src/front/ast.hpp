@@ -23,6 +23,7 @@ struct DependentType;
 struct DependentClass;
 struct DependentVariable;
 struct DependentFunction;
+struct DependentParameter;
 struct DependentPartial;
 struct DependentValue;
 using ValuePattern = std::shared_ptr<const DependentValue>;
@@ -100,6 +101,7 @@ struct Type {
     return integral() || real() || (k == K::Enum && !scoped);
   }
   bool ptr() const { return k == K::Ptr; }
+  bool void_pointer() const { return ptr() && elem->k == K::Void; }
   bool member() const { return k == K::Member; }
   bool member_function() const { return member() && elem->k == K::Fn; }
   bool indirect_value() const { return object() || member_function(); }
@@ -363,6 +365,11 @@ struct Function {
   }
   bool implicit_object() const { return method() && !explicit_object(); }
   bool accepts_implicit_object(Expr object) const;
+  // A closure may require an object-file-local symbol even when its
+  // declaration is reachable through a module interface ([basic.link]).
+  bool local_closure_symbol = false;
+  bool unit_local() const { return local && !local_closure_symbol; }
+  void set_linkage(bool internal);
   // Overload resolution supplies the object separately. Function types
   // and lowering keep the declared parameter list, including this T.
   std::span<Variable *const> non_object_parameters() const {
@@ -546,6 +553,16 @@ struct Scope {
   };
   Map<Pack> packs;
 };
+// A delayed definition borrows initializers from its class pattern.
+// The element type must be complete where the span is instantiated.
+struct DependentCtorInit {
+  string target;
+  std::optional<size_t> base_index;
+  Loc loc;
+  vector<ValuePattern> args;
+  bool value_init = false;
+  bool delegating = false;
+};
 struct DelayedBody {
   Tokens tokens;
   vector<Scope> scopes;
@@ -555,6 +572,7 @@ struct DelayedBody {
   bool evaluating = false;
   const Template *semantic_def = nullptr;
   ValuePattern semantic_body;
+  std::span<const DependentCtorInit> semantic_initializers;
 };
 enum class ContractKind { Pre = 1, Post, Assert };
 struct Contract {
@@ -704,6 +722,7 @@ struct PendingMemberClass {
     Scope binding;
   };
   vector<Member> members;
+  const DependentClass *semantic_class = nullptr;
 };
 // Reverse dependencies on incomplete primaries. Only pending uses need
 // rebinding when a definition arrives. Completed specializations and
@@ -804,17 +823,6 @@ struct Context {
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
-  struct DependentDefault {
-    const Template *pattern = nullptr;
-    Scope binding;
-    Record *owner = nullptr;
-    Loc loc;
-    bool value_init = false, brace_init = false;
-    ValuePattern value;
-    int depth = 0;
-    bool evaluating = false;
-  };
-  std::unordered_map<Variable *, DependentDefault> dependent_defaults;
   // Only populated when comparing definitions across translation units.
   std::unordered_map<Expr, DefaultSyntax> default_syntax;
   std::unordered_map<Expr, Args> used_defaults;

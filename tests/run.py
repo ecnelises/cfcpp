@@ -254,6 +254,27 @@ class IR(unittest.TestCase):
             error = tool("vm", "--json", "--entry=" + name, "--arg=0", "-", input=checked, ok=False)
             self.assertEqual(json.loads(error)["code"], "E.vm.ub.division")
 
+    def test_observable_checkpoint(self):
+        source = """#include <utility>
+extern "C" int putchar(int);
+int main() {
+    putchar('x');
+    std::observable_checkpoint();
+    __builtin_unreachable();
+}
+"""
+        raw = tool("fe", "--target=vm", "-std=c++26", "-", input=source)
+        for level in ("-O0", "-O1", "-O2"):
+            ir = tool("opt", level, "-", input=raw)
+            functions = {f["name"]: f["code"] for f in json.loads(ir)["functions"]}
+            main = functions["main"]
+            calls = [inst["symbol"] for inst in main if inst["op"] == "call"]
+            self.assertEqual(calls[0], "putchar")
+            self.assertIn("observable_checkpoint", calls[1])
+            self.assertEqual(main[-1]["op"], "trap")
+            fences = [i for i in functions[calls[1]] if i["op"] == "atomic_fence"]
+            self.assertEqual([i.get("imm") for i in fences], [1])
+
     def test_launder_ir(self):
         source = """#include <new>
 union U { int a; int b; float f; };

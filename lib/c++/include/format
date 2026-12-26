@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/format_render>
+#include <__cf/version_format>
 
 namespace std {
 template <class Out> struct format_to_n_result {

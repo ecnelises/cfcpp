@@ -2,6 +2,7 @@
 #include <__cf/allocator>
 #include <__cf/deque_iterator>
 #include <__cf/from_range>
+#include <__cf/hardened>
 #include <__cf/pmr_fwd>
 #include <__cf/range_access>
 #include <__cf/synth_compare>
@@ -133,7 +134,7 @@ private:
     return *result;
   }
   template <bool Front> constexpr void __pop_edge() noexcept {
-    __builtin_cfcpp_precondition(__size != 0);
+    __CF_HARDENED(__size != 0);
     size_t pos = Front ? __first : __first + __size - 1;
     Traits::destroy(__alloc, __address(pos));
     --__size;
@@ -375,11 +376,11 @@ public:
     }
   }
   __CF_DEQUE_CX T &operator[](size_t n) {
-    __builtin_cfcpp_precondition(n < __size);
+    __CF_HARDENED(n < __size);
     return *__address(__first + n);
   }
   __CF_DEQUE_CX const T &operator[](size_t n) const {
-    __builtin_cfcpp_precondition(n < __size);
+    __CF_HARDENED(n < __size);
     return *__address(__first + n);
   }
   __CF_DEQUE_CX T &at(size_t n) {

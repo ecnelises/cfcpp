@@ -5,14 +5,19 @@ from io import BytesIO, StringIO
 import json
 import os
 import re
+import signal
+import struct
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tarfile
+import time
 import tomllib
 from types import SimpleNamespace
 import hashlib
-from runner import audit, bootstrap, edg
-from runner.snapshot import snapshot, TOOLS
+from runner import audit, bootstrap, edg, limits
+from runner.snapshot import snapshot, verify_snapshot, TOOLS
 from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
@@ -105,10 +110,18 @@ class TestHarness(unittest.TestCase):
                 (base / file).write_bytes(b"data")
             file = base / "cases/valid.cpp"
             file.write_bytes(b"first case")
+            old = 946684800
+            for path in (source / "cfcpp", headers / "string", file, base.parent / "emulate.py"):
+                os.utime(path, (old, old))
+            (source / "cfcpp").chmod(0o755)
             case = replace(self.case, path=file, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
             root = prefix / "snapshot"
             root.mkdir()
             binary, frozen, hashes = snapshot(source, [case], root, base)
+            for path in (binary / "cfcpp", root / "lib/cfcpp/c++/include/string",
+                         frozen[0].path, root / "models/emulate.py"):
+                self.assertGreater(path.stat().st_mtime, old)
+            self.assertTrue(os.access(binary / "cfcpp", os.X_OK))
             (base.parent / "emulate.py").write_bytes(b"changed test model")
             self.assertEqual((root / "models/emulate.py").read_bytes(), b"test model")
             (source / "cfcpp").write_bytes(b"second compiler")
@@ -118,6 +131,10 @@ class TestHarness(unittest.TestCase):
             self.assertEqual((root / "lib/cfcpp/c++/include/string").read_bytes(), b"first header")
             self.assertEqual(frozen[0].path.read_bytes(), b"first case")
             self.assertEqual(hashes["tools"]["cfcpp-vm"], hashes["tools"]["cfcpp"])
+            verify_snapshot(root, hashes)
+            frozen[0].path.unlink()
+            with self.assertRaisesRegex(ValueError, "snapshot inputs changed: cases"):
+                verify_snapshot(root, hashes)
             second = prefix / "new"
             second.mkdir()
             with self.assertRaises(ValueError):
@@ -683,12 +700,68 @@ class TestHarness(unittest.TestCase):
                     unpack(data.getvalue(), output, spec)
                     self.assertTrue((output / "include/ok.hpp").exists())
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin samples private process groups")
+    def test_darwin_probe_limits(self):
+        options = SimpleNamespace(timeout=5, memory_mib=32)
+        python = [sys.executable, "-S", "-c"]
+        with TemporaryDirectory() as work:
+            self.assertEqual(audit.invoke([*python, "print(42)"], work, options),
+                             (0, b"42\n", b""))
+            # Check a compiler driver's child, not just the driver itself.
+            child = [*python, "import time; data = b'x' * (24 * 1024**2); time.sleep(2)"]
+            driver = f"import subprocess; subprocess.run({child!r}, check=True)"
+            status, _, err = audit.invoke([*python, driver], work, options)
+            self.assertEqual(status, -signal.SIGKILL)
+            self.assertIn(b"resident memory limit", err)
+
+            options.timeout = 0.1
+            with self.assertRaises(subprocess.TimeoutExpired):
+                audit.invoke([*python, "import time; time.sleep(2)"], work, options)
+
+    def test_reference_stress_exclusion(self):
+        for year in (20, 23, 26):
+            case = replace(self.case, id="templates/dependent-value-recursive-default",
+                           mode="run", year=year, code="", result=42)
+            job = Invocation(case, "host", 0, reference="mock-compiler")
+            with patch("runner.limits.capture") as launch:
+                result = run_one(job, Path("bin"), "host", 1)
+                self.assertEqual((result.status, result.phase), ("SKIP", "reference"))
+                self.assertIn("stress", result.detail)
+                launch.assert_not_called()
+            self.assertTrue(any(not item.reference for item in
+                                schedule([case], "host", ["vm"], [0], "mock-compiler")))
+
+    def test_reference_memory_error(self):
+        job = Invocation(self.case, "host", None, reference="mock-compiler")
+        with patch("runner.limits.capture", side_effect=limits.MemoryLimit("memory limit")):
+            result = run_one(job, Path("bin"), "host", 1)
+        self.assertEqual((result.status, result.phase), ("ERROR", "reference"))
+        self.assertIn("memory limit", result.detail)
+
+    @unittest.skipUnless(os.name == "posix", "private process groups require POSIX")
+    def test_compiler_group_cleanup(self):
+        # A child surviving its driver would write the marker later.
+        python = [sys.executable, "-S", "-c"]
+        with TemporaryDirectory() as work:
+            for mode in ("timeout", "exit"):
+                child = [*python, f"import time; time.sleep(.5); open('{mode}', 'w').close()"]
+                start = f"import subprocess, time; subprocess.Popen({child!r}); "
+                if mode == "timeout":
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        limits.capture([*python, start + "time.sleep(3)"], work, .25)
+                else:
+                    self.assertEqual(limits.capture([*python, start + "print(42)"], work).stdout,
+                                     b"42\n")
+            time.sleep(.6)
+            self.assertEqual(list(Path(work).iterdir()), [])
+
     def test_bootstrap_stages(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             work = root / "work"
             work.mkdir()
             options = SimpleNamespace(sysroot=None, suite="bootstrap", stages=1, filter="",
+                                      bootstrap_target=bootstrap.LINUX,
                                       pattern=re.compile(""), json=root / "out/report.json")
             self.assertIsNone(bootstrap.stage_directory(options))
             options.stages = 2
@@ -715,6 +788,37 @@ class TestHarness(unittest.TestCase):
             options.filter = "entry"
             self.assertIn("filtered", bootstrap.link_stage(root, work, stage, rows, options)["reason"])
 
+    def test_bootstrap_darwin(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk = root / "sdk"
+            (sdk / "usr/include").mkdir(parents=True)
+            options = SimpleNamespace(bootstrap_target=bootstrap.DARWIN, suite="bootstrap",
+                                      sysroot=sdk, stages=1, filter="", pattern=re.compile(""),
+                                      json=root / "out/report.json")
+            with self.assertRaisesRegex(ValueError, "macOS SDK"):
+                bootstrap.stage_directory(options)
+            (sdk / "usr/lib").mkdir()
+            (sdk / "usr/lib/libSystem.tbd").touch()
+            stage = bootstrap.stage_directory(options)
+            (root / "src").mkdir()
+            (root / "src/entry.cpp").write_text("int main() {}")
+            with patch.object(bootstrap, "check", return_value={"status": "DIFF"}):
+                row, = bootstrap.sources(root, root / "work", root, stage, options)
+            self.assertEqual(row["target"], bootstrap.DARWIN)
+            self.assertIn("-Ilib/cfcpp/runtime/darwin/bootstrap", row["flags"])
+            self.assertNotIn("-D_DEFAULT_SOURCE=1", row["flags"])
+            path = stage / "sample"
+            for cpu, kind, size, obj, exe in ((0x0100000C, 1, 32, True, False),
+                                               (0x0100000C, 2, 32, False, True),
+                                               (0x01000007, 2, 32, False, False),
+                                               (0x0100000C, 1, 20, False, False)):
+                header = struct.pack("<4I", 0xFEEDFACF, cpu, 0, kind)
+                path.write_bytes(header.ljust(size, b"\0"))
+                self.assertEqual(audit.native_header(path, bootstrap.DARWIN, executable=False), obj)
+                self.assertEqual(audit.native_header(path, bootstrap.DARWIN, executable=True), exe)
+                self.assertFalse(audit.native_header(path, bootstrap.LINUX, executable=exe))
+
     def test_bootstrap_relative_paths(self):
         with TemporaryDirectory() as directory:
             work = Path(directory)
@@ -724,9 +828,10 @@ class TestHarness(unittest.TestCase):
             source.write_text("int main() {}")
             stages = []
 
-            def action(args, cwd, options):
+            def action(args, cwd, options, *, file_mib=64):
                 self.assertEqual(cwd, work)
                 stages.append(args[0].name)
+                self.assertEqual(file_mib, 128 if args[0].name == "cfcpp-fe" else 64)
                 if args[0].name == "cfcpp-opt":
                     return 0, b'{"valid":true}', b""
                 self.assertIn("--resource-dir=lib/cfcpp", args)
@@ -748,7 +853,7 @@ class TestHarness(unittest.TestCase):
             source.parent.mkdir(parents=True)
             source.write_text("int f() { return 42; }")
             binary = root / "stage1/bin"
-            options = SimpleNamespace(sysroot=Path("/"))
+            options = SimpleNamespace(bootstrap_target=bootstrap.LINUX, sysroot=Path("/"))
             obj = b"\x7fELF\x02\x01" + bytes(10) + b"\x01\x00>\x00"
             row = dict(id="src/a.cpp", source_sha256=bootstrap.digest(source), flags=["--sysroot=/"],
                        object="obj/src/a.o", object_sha256=hashlib.sha256(obj).hexdigest())
@@ -780,7 +885,7 @@ class TestHarness(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "lib/cfcpp").mkdir(parents=True)
-            options = SimpleNamespace(sysroot=Path("/"), filter="")
+            options = SimpleNamespace(bootstrap_target=bootstrap.LINUX, sysroot=Path("/"), filter="")
             rows = [{"status": "PASS", "object": "main.o",
                      "object_sha256": hashlib.sha256(b"obj").hexdigest()}]
             outputs = (b"no", b"\x7fELF\x02\x01" + bytes(10) + b"\x03\0\x3e\0")
@@ -931,7 +1036,7 @@ class TestHarness(unittest.TestCase):
     def test_profile_reference_is_translation_only(self):
         case = replace(self.case, mode="run", code="", profile="wide-utf8")
         job = Invocation(case, "host", None, "g++")
-        with patch("runner.execute.invoke", return_value=CompletedProcess([], 0, b"", b"")) as compiler:
+        with patch("runner.limits.capture", return_value=CompletedProcess([], 0, b"", b"")) as compiler:
             outcome = run_one(job, Path("."), "host", 60)
             self.assertEqual(outcome.status, "PASS")
             compiler.assert_called_once()
@@ -968,7 +1073,7 @@ class TestHarness(unittest.TestCase):
         self.assertFalse(case.uses_modules)
         job = Invocation(case, host, 0, reference="g++")
         replies = [CompletedProcess([], rc, b"", b"") for rc in (0, 0, 42)]
-        with patch("runner.execute.invoke", side_effect=replies) as calls:
+        with patch("runner.limits.capture", side_effect=replies) as calls:
             self.assertEqual(run_one(job, Path("bin"), host, 1).status, "PASS")
             compile_unit, link, run = (call.args[0] for call in calls.call_args_list)
             self.assertIn(Path("helper.cc"), compile_unit)
@@ -1106,7 +1211,7 @@ class TestHarness(unittest.TestCase):
                                 (b"fixture.cpp:7:8: note: here\nfixture.cpp:3: error: bad", "FAIL"),
                                 (b"fixture.cpp:7: warning: bad", "FAIL"),
                                 (b"otherfixture.cpp:7: error: bad", "FAIL")):
-            with patch("runner.execute.invoke", return_value=CompletedProcess([], 1, b"", message)):
+            with patch("runner.limits.capture", return_value=CompletedProcess([], 1, b"", message)):
                 self.assertEqual(run_one(job, Path("bin"), "host", 1).status, status)
 
     def test_differential_rows(self):
@@ -1176,7 +1281,7 @@ class TestHarness(unittest.TestCase):
         ]:
             with self.subTest(diagnostic=diagnostic, status=status):
                 proc = CompletedProcess([], status, b"", diagnostic)
-                with patch("runner.execute.invoke", return_value=proc) as invoke:
+                with patch("runner.limits.capture", return_value=proc) as invoke:
                     verdict = run_one(job, Path("."), "host", 1)
                     self.assertEqual(verdict.status, expected)
                     if expected == "PASS":
@@ -1199,7 +1304,7 @@ class TestHarness(unittest.TestCase):
                              reference_kind="edg", reference_only=True))
         self.assertEqual(len(jobs), 1)
         translated = CompletedProcess([], 0, b"", b"")
-        with patch("runner.execute.invoke", return_value=translated) as invoke:
+        with patch("runner.limits.capture", return_value=translated) as invoke:
             verdict = run_one(jobs[0], Path("."), "host", 1)
             row = report_row(jobs[0], verdict, {20: {"dcl.pre": "9"}})
             self.assertEqual(row["expect"], {"translation": "accepted"})
@@ -1211,7 +1316,7 @@ class TestHarness(unittest.TestCase):
                       reference_args=("--g++",))
         for out, expected in ((b"ok\n", "PASS"), (b"ok", "FAIL")):
             proc = CompletedProcess([], 42, out, b"")
-            with patch("runner.execute.invoke", side_effect=[translated, proc]) as invoke:
+            with patch("runner.limits.capture", side_effect=[translated, proc]) as invoke:
                 verdict = run_one(job, Path("."), "host", 1)
                 self.assertEqual((verdict.status, verdict.engine), (expected, "edg-native"))
                 self.assertEqual(invoke.call_count, 2)
@@ -1224,7 +1329,7 @@ class TestHarness(unittest.TestCase):
             self.assertFalse(list(schedule([replace(case, mode=mode)], "host", ["vm"], [0],
                                            "eccp", reference_kind="edg-run", reference_only=True)))
         modular = replace(case, clauses=("module.unit",))
-        with patch("runner.execute.invoke") as invoke:
+        with patch("runner.limits.capture") as invoke:
             result = run_one(replace(job, case=modular), Path("."), "host", 1)
             self.assertEqual(result.status, "SKIP")
             invoke.assert_not_called()
@@ -1234,7 +1339,7 @@ class TestHarness(unittest.TestCase):
         job = Invocation(case, "host", 0, "eccp", reference_kind="edg-run")
         events = [CompletedProcess([], 0, b"", b""),
                   CompletedProcess([], -6, b"", b"terminate called")]
-        with patch("runner.execute.invoke", side_effect=events):
+        with patch("runner.limits.capture", side_effect=events):
             result = run_one(job, Path("."), "host", 1)
         self.assertEqual((result.status, result.phase, result.code, result.engine),
                          ("FAIL", "reference-execute", "signal.6", "edg-native"))
@@ -1244,10 +1349,10 @@ class TestHarness(unittest.TestCase):
 
     def test_edg_probe(self):
         output = b'CFCPP_PROBE "__EDG_VERSION__" 700\nCFCPP_PROBE "__cplusplus" 202400L\n'
-        with patch("runner.edg.subprocess.run", return_value=CompletedProcess([], 0, output, b"")):
+        with patch("runner.limits.capture", return_value=CompletedProcess([], 0, output, b"")):
             values = edg.probe("cpfe", (), "", [26])
             self.assertIn("edition", reference_skip(replace(self.case, year=26), values[26]))
-        with patch("runner.edg.subprocess.run", return_value=CompletedProcess([], 4, b"", b"")):
+        with patch("runner.limits.capture", return_value=CompletedProcess([], 4, b"", b"")):
             with self.assertRaisesRegex(ValueError, "EDG_BASE"):
                 edg.probe("cpfe", (), "", [23])
 

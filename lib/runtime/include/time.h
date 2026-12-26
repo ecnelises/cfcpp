@@ -15,10 +15,16 @@ using std::time_t;
 using std::timespec;
 using std::timespec_get;
 using std::tm;
-#if defined(__linux__) && (defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || \
-                           (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L))
+#if (defined(__linux__) || defined(__APPLE__)) &&                              \
+    (defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) ||                       \
+     defined(_DARWIN_C_SOURCE) ||                                              \
+     (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L))
 #define CLOCK_REALTIME 0
+#ifdef __APPLE__
+#define CLOCK_MONOTONIC 6
+#else
 #define CLOCK_MONOTONIC 1
+#endif
 using clockid_t = int;
 using std::__cf::clock_getres;
 using std::__cf::clock_gettime;

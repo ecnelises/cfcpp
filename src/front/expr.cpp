@@ -34,11 +34,13 @@ Expr Parser::braced() {
                  "cannot mix designated and positional initializers",
                  "E.init.designator");
     auto field = identifier();
-    if (!is("{"))
+    bool direct = is("{");
+    if (!direct)
       need("=");
     auto value = is("{") ? braced() : expression(2);
-    members.push_back(
-        ctx.make(N::Init, field.loc, nullptr, {value}, field.text));
+    auto item = ctx.make(N::Init, field.loc, nullptr, {value}, field.text);
+    item->bits = direct;
+    members.push_back(item);
     if (take("}"))
       break;
     need(",");
@@ -510,11 +512,23 @@ Expr Parser::primary() {
     since(26, t.loc, "lifetime query");
     need("(");
     auto p = decay(expression(2));
-    need(")");
     if (!p->type || !p->type->ptr())
       diagnostic(t.loc, "within_lifetime requires a pointer operand",
                  "E.lifetime.type");
-    return ctx.make(N::StartLifetime, t.loc, ty[K::Bool], {p}, "within");
+    Args args{p};
+    if (take(",")) {
+      auto type = type_id();
+      if (type->ref())
+        diagnostic(t.loc, "lifetime query cannot form a pointer to a reference",
+                   "E.lifetime.type");
+      // [meta.const.eval] Require a well-formed static_cast. Lower only
+      // its type, since a failing constant conversion yields false.
+      auto target = ty.ptr(ty.qualify(type, true, true));
+      args.push_back(convert(p, target, Conversion::StaticCast));
+    }
+    need(")");
+    return ctx.make(N::StartLifetime, t.loc, ty[K::Bool], std::move(args),
+                    "within");
   }
   if (take("__builtin_cfcpp_construct_at"))
     return allocation(t.loc, true);

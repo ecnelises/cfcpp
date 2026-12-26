@@ -1,5 +1,6 @@
 #include "front/allocation.hpp"
 #include "front/lower.hpp"
+#include "front/union.hpp"
 
 namespace cf::front {
 namespace {
@@ -91,7 +92,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       return f->symbol;
     int delta = d_cls->offset_to(b_cls, true);
     bool is_virtual = d_cls->virtual_at(delta) != nullptr;
-    if (delta == 0 && !is_virtual)
+    if (!eval && delta == 0 && !is_virtual)
       return f->symbol;
     string name =
         ".Lcf.covthunk." + hex_bytes(f->symbol) + "." + hex_bytes(b_cls->name);
@@ -119,6 +120,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
         ret = thunk.adjust_pointer(ret, delta, d_cls);
       else
         ret = thunk.subobject_address(ret, d_cls, delta);
+      ret = thunk.base_bounds(ret, expected->elem);
       thunk.b.emit(ir::Ret, ir::Void, {ret});
     }
     return name;
@@ -218,6 +220,39 @@ int Lower::subobject_address(int p, const Record *source, int delta) {
       return offset(address, delta - base->offset);
     }
   return offset(p, delta);
+}
+
+int Lower::base_bounds(int p, Ty type) {
+  if (!eval)
+    return p;
+  return external("__cf_upcast", ir::Ptr,
+                  {p, b.literal(type->size(), ir::U64)});
+}
+
+// A vtable displacement describes a change of subobject, not pointer
+// arithmetic within the base. Recover the dynamic object's range before
+// adjusting to the final overrider. Native code needs just one addition.
+int Lower::virtual_address(int p, int table, int adjustment) {
+  if (!eval && adjustment)
+    return b.emit(ir::Add, ir::Ptr, {p, adjustment});
+  int delta = b.emit(ir::Load, ir::I64, {table});
+  if (!eval)
+    return b.emit(ir::Add, ir::Ptr, {p, delta});
+  int info = b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
+  int name = b.emit(ir::Load, ir::Ptr, {offset(info, 8)});
+  int top = external("__cf_dynamic_top", ir::Ptr, {p, delta, name});
+  if (!adjustment)
+    return top;
+  int position = b.emit(ir::Sub, ir::I64, {adjustment, delta});
+  return b.emit(ir::Add, ir::Ptr, {top, position});
+}
+
+// A cross-cast or an inherited final overrider can designate another
+// base instead of the complete object. Constrain its address again.
+int Lower::dynamic_target(int p, Ty type) {
+  if (!eval)
+    return p;
+  return external("__cf_dynamic_target$" + similar_type_id(type), ir::Ptr, {p});
 }
 
 void Lower::set_dynamic_type(int p, Record *r) {

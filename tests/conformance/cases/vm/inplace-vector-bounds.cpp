@@ -1,8 +1,8 @@
 /* cf-test
 purpose = "Trap an index equal to size even when there is spare capacity."
 clauses = ["inplace.vector.modifiers","inplace.vector.overview"]
-mode = "vm-ub"
-code = "E.vm.ub.precondition"
+mode = "vm-policy"
+code = "E.vm.contract"
 years = [26]
 */
 #include <inplace_vector>

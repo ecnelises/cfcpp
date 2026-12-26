@@ -10,6 +10,63 @@
 
 namespace cf::front {
 namespace {
+// [expr.static.cast] Recover the range for the actual derived object.
+// A successful cast to an array element also recovers the array bounds.
+// The evaluator resolves active union alternatives before this walk.
+using ObjectRange = std::optional<ir::ObjectRange>;
+ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0) {
+  if (!t || t->incomplete() || t->size() <= 0 || offset >= size_t(t->size()))
+    return {};
+  if (t->array()) {
+    size_t index = offset - offset % t->elem->size();
+    if (index == offset && t->elem->object() && t->elem->plain->name == name)
+      return ir::ObjectRange{start, size_t(t->size())};
+    return class_at(t->elem, offset - index, name, start + index);
+  }
+  if (!t->object())
+    return {};
+  if (!offset && t->plain->name == name)
+    return ir::ObjectRange{start, size_t(t->size())};
+  if (t->record->is_union)
+    return {};
+  auto find = [&](const auto &fields) -> ObjectRange {
+    for (auto field : fields)
+      if (!field->is_bit_field() && !field->type->ref() &&
+          size_t(field->offset) <= offset)
+        if (auto result = class_at(field->type, offset - field->offset, name,
+                                   start + field->offset))
+          return result;
+    return {};
+  };
+  if (auto result = find(t->record->fields))
+    return result;
+  return find(t->record->virtual_bases);
+}
+
+// Region identifiers for class objects are hex-encoded type names. The
+// element of a multidimensional array can itself carry a bound.
+Ty region_type(const Context &ctx, string_view id) {
+  if (id.empty())
+    return nullptr;
+  if (id.starts_with("a") && id.contains('.')) {
+    for (auto &type : ctx.types.pool)
+      if (type.array() && similar_type_id(type.plain) == id)
+        return type.plain;
+    return nullptr;
+  }
+  if (id.size() % 2 ||
+      id.find_first_not_of("0123456789abcdef") != string_view::npos)
+    return nullptr;
+  auto name = unhex(id);
+  for (auto &record : ctx.records)
+    if (record.complete && record.type && record.type->plain->name == name)
+      return record.type;
+  for (auto &type : ctx.types.pool)
+    if (type.array() && type.plain->name == name)
+      return type.plain;
+  return nullptr;
+}
+
 using Maybe = std::optional<Constant>;
 Maybe quick(Expr e) {
   if (!e)
@@ -45,7 +102,9 @@ Maybe quick(Expr e) {
   }
   case N::Cast:
   case N::Unary: {
-    if (e->text == "member-adjust" || e->text == "reinterpret")
+    if (e->text == "member-adjust" || e->text == "reinterpret" ||
+        (e->kind == N::Cast && e->type->ptr() && !e->type->void_pointer() &&
+         e->arg()->type->void_pointer()))
       return {};
     auto a = quick(e->arg());
     if (!a)
@@ -161,6 +220,34 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
 }
 } // namespace
 
+EvaluationContext::~EvaluationContext() {
+  if (store)
+    store->evaluating = outer;
+}
+
+void EvaluationContext::install(Context &ctx, ir::VM &vm) {
+  vm.constant_subobject =
+      [&ctx, cache = Map<Ty>{}](string_view symbol, string_view type,
+                                size_t offset,
+                                string_view target) mutable -> ObjectRange {
+    if (!symbol.empty()) {
+      auto it = std::ranges::find(ctx.variables, symbol, &Variable::symbol);
+      if (it == ctx.variables.end())
+        return {};
+      return class_at(it->type, offset, unhex(target));
+    }
+    auto &root = cache[string(type)];
+    if (!root)
+      root = region_type(ctx, type);
+    return class_at(root, offset, unhex(target));
+  };
+  if (ctx.reflections && ctx.reflections->active) {
+    store = ctx.reflections.get();
+    outer = std::exchange(store->evaluating, this);
+    install_reflection(ctx, vm);
+  }
+}
+
 ir::Data static_storage(const Variable &v) {
   auto t = v.type;
   ir::Data data{v.symbol, string(t->ref() ? 8 : t->size(), '\0'),
@@ -232,6 +319,9 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
       continue;
     if (v.image) {
       auto &d = module.data.emplace_back(*v.image);
+      if (complete)
+        for (auto &fixup : d.fixups)
+          fixup.erased_type.clear();
       // A relocation can carry the only remaining selection of a union
       // member. Its layout is needed even if no projection instruction
       // survives constant evaluation in this translation unit.
@@ -277,6 +367,10 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
     for (auto &v : ctx.variables) {
       if (v.storage != Storage::Global || !v.external || v.binding ||
           v.symbol.empty() || emitted.contains(v.symbol))
+        continue;
+      // Reflection can request a pending constexpr definition during
+      // evaluation. Leave its symbol free for the resulting constant image.
+      if (v.constant && ctx.static_definitions.contains(&v))
         continue;
       emitted.insert(v.symbol);
       if (v.type && v.type->ref()) {

@@ -23,6 +23,24 @@ def tree_digest(root):
     return tree.hexdigest()
 
 
+def copy_inputs(source, destination):
+    # copytree's default copy2 preserves old mtimes. A temporary-file
+    # cleaner can then remove fresh inputs in the middle of a long run.
+    # Keep the contents and permissions, giving each file a new timestamp.
+    shutil.copytree(source, destination, copy_function=shutil.copy)
+
+
+def verify_snapshot(root, artifacts):
+    """Reject results if the private copy changed after the jobs started."""
+    for name, expected in artifacts["tools"].items():
+        require(digest(root / "bin" / name) == expected, f"snapshot tool changed: {name}")
+    for key, directory in (("library", "lib/cfcpp"), ("cases", "cases"),
+                           ("emulator_models", "models")):
+        if key in artifacts:
+            require(tree_digest(root / directory) == artifacts[key],
+                    f"snapshot inputs changed: {directory}")
+
+
 def snapshot_tools(source, destination, base=BASE, driver=None):
     """Make every invocation in a batch use the same compiler and target library."""
     binary = destination / "bin"
@@ -34,13 +52,13 @@ def snapshot_tools(source, destination, base=BASE, driver=None):
                       if (path / "c++/include").is_dir()), None)
     require(resources is not None, "compiler resources unavailable")
     library = destination / "lib/cfcpp"
-    shutil.copytree(resources, library)
+    copy_inputs(resources, library)
     for name in TOOLS:
         path = original if name == "cfcpp" else source / name
         if name != "cfcpp" and path.resolve(strict=True) == original:
             (binary / name).symlink_to("cfcpp")
         else:
-            shutil.copy2(path, binary / name)
+            shutil.copy(path, binary / name)
     artifacts = {"tools": {name: digest(binary / name) for name in TOOLS},
                  "library": tree_digest(library)}
     return binary, artifacts
@@ -52,9 +70,9 @@ def snapshot(source, cases, destination, base=BASE):
     models.mkdir()
     for name in ("emulate.py", "runtime_model.py", "stdio_model.py",
                  "filesystem_model.py", "thread_model.py"):
-        shutil.copy2(base.parent / name, models / name)
+        shutil.copy(base.parent / name, models / name)
     frozen = destination / "cases"
-    shutil.copytree(base / "cases", frozen)
+    copy_inputs(base / "cases", frozen)
     files = {case.path: frozen / case.path.relative_to(base / "cases") for case in cases}
     helpers = {files[c.path].parent / name for c in cases for name, _ in c.units}
     hashes = {file: digest(file) for file in set(files.values()) | helpers}

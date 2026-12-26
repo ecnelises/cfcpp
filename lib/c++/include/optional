@@ -3,6 +3,7 @@
 #include <__cf/range_access>
 #endif
 #include <__cf/allocator>
+#include <__cf/hardened>
 #include <__cf/hash>
 #include <__cf/invoke>
 #include <__cf/range_enable>
@@ -294,27 +295,27 @@ public:
   constexpr explicit operator bool() const noexcept { return __engaged; }
   constexpr bool has_value() const noexcept { return __engaged; }
   constexpr T *operator->() noexcept {
-    __builtin_cfcpp_precondition(__engaged);
+    __CF_HARDENED(__engaged);
     return std::addressof(__storage.item);
   }
   constexpr const T *operator->() const noexcept {
-    __builtin_cfcpp_precondition(__engaged);
+    __CF_HARDENED(__engaged);
     return std::addressof(__storage.item);
   }
   constexpr T &operator*() & noexcept {
-    __builtin_cfcpp_precondition(__engaged);
+    __CF_HARDENED(__engaged);
     return __storage.item;
   }
   constexpr const T &operator*() const & noexcept {
-    __builtin_cfcpp_precondition(__engaged);
+    __CF_HARDENED(__engaged);
     return __storage.item;
   }
   constexpr T &&operator*() && noexcept {
-    __builtin_cfcpp_precondition(__engaged);
+    __CF_HARDENED(__engaged);
     return static_cast<T &&>(__storage.item);
   }
   constexpr const T &&operator*() const && noexcept {
-    __builtin_cfcpp_precondition(__engaged);
+    __CF_HARDENED(__engaged);
     return static_cast<const T &&>(__storage.item);
   }
   constexpr T &value() & {

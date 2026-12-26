@@ -101,6 +101,15 @@ Ty Parser::placeholder_argument(Ty pattern, Ty type) {
                     type->is_volatile && !pattern->is_volatile);
 }
 
+void Parser::check_placeholder(Ty &replacement, Ty pattern, Ty type,
+                               const Loc &loc) {
+  auto argument = placeholder_argument(pattern, type);
+  if (replacement && replacement != argument)
+    diagnostic(loc, "inconsistent placeholder deduction in declaration",
+               "E.deduction.declaration");
+  replacement = argument;
+}
+
 void Parser::constrain_deduction(const Tokens &prefix, Ty pattern, Ty type,
                                  Loc loc) {
   if (prefix.empty())
@@ -142,7 +151,10 @@ bool Parser::eligible(Function *method) {
   p.template_depth = std::max(saved.depth, template_depth);
   saved.evaluating = true;
   try {
-    entry.satisfied = p.constraint_expression(p.tokens);
+    entry.satisfied =
+        saved.semantic_body
+            ? p.satisfies_pattern(*saved.semantic_def, *saved.semantic_body)
+            : p.constraint_expression(p.tokens);
   } catch (const Error &) {
     saved.evaluating = false;
     throw;
@@ -169,7 +181,13 @@ bool Parser::is_noexcept(Function *method) {
   condition.template_depth = std::max(saved.depth, template_depth);
   saved.evaluating = true;
   try {
-    method->no_throw = constant(ctx, condition.boolean(condition.expression()));
+    auto expr = saved.semantic_body
+                    ? ValueSubstitution{ctx, *saved.semantic_def,
+                                        condition.scopes.back(), entry.self,
+                                        saved.owner}
+                          .expression(*saved.semantic_body)
+                    : condition.expression();
+    method->no_throw = constant(ctx, condition.boolean(expr));
     if (!condition.done())
       condition.error("trailing tokens in exception specification");
   } catch (const Error &) {
@@ -261,6 +279,45 @@ bool Parser::check_constraint(const Template *pattern, string_view key) {
     throw;
   }
 }
+bool Parser::satisfies_pattern(const Template &def,
+                               const DependentValue &constraint) {
+  auto eval = [&](auto &&visit, const DependentValue &v) -> bool {
+    bool is_all = v.op == "&&" && v.left && v.right;
+    bool is_any = v.op == "||" && v.left && v.right;
+    bool atom = !is_all && !is_any;
+    SemanticEvent part(ctx,
+                       atom     ? "constraint.atom"
+                       : is_all ? "constraint.all"
+                                : "constraint.any",
+                       atom ? "temp.constr.atomic" : "temp.constr.op", v.loc);
+    if (!atom) {
+      if (part)
+        part.row()["operands"] = 2u;
+      if (visit(visit, *v.left) != is_all) {
+        if (part)
+          part.row()["skipped"] = 1u;
+        return part.satisfied(!is_all);
+      }
+      return part.satisfied(visit(visit, *v.right));
+    }
+    try {
+      auto value = require_input(v.substitute(ctx, def, scopes.back()));
+      if (!value->type || value->type->k != K::Bool)
+        diagnostic(value->loc, "constraint expression must be of type bool",
+                   "E.constraint.type");
+      return part.satisfied(constant(ctx, value) != 0);
+    } catch (const Error &e) {
+      if (template_depth && substitution_failure(e)) {
+        part.reject(e, "substitution-failed");
+        return false;
+      }
+      part.reject(e);
+      throw;
+    }
+  };
+  return eval(eval, constraint);
+}
+
 bool Parser::satisfies(const Template &def, string_view key) {
   if (def.constraint.empty() && def.constraint_expr) {
     SemanticEvent decision(ctx, "constraint.check", "temp.constr.decl",
@@ -288,51 +345,8 @@ bool Parser::satisfies(const Template &def, string_view key) {
       Context &ctx;
       ~Leave() { ctx.active_constraints.pop_back(); }
     } leave{ctx};
-    auto eval = [&](auto &&visit, const DependentValue &v) -> bool {
-      bool is_all = v.op == "&&" && v.left && v.right;
-      bool is_any = v.op == "||" && v.left && v.right;
-      bool atom = !is_all && !is_any;
-      SemanticEvent part(ctx,
-                         atom     ? "constraint.atom"
-                         : is_all ? "constraint.all"
-                                  : "constraint.any",
-                         atom ? "temp.constr.atomic" : "temp.constr.op", v.loc);
-      if (!atom) {
-        if (part)
-          part.row()["operands"] = 2u;
-        if (visit(visit, *v.left) != is_all) {
-          if (part)
-            part.row()["skipped"] = 1u;
-          return part.satisfied(!is_all);
-        }
-        return part.satisfied(visit(visit, *v.right));
-      }
-      try {
-        auto res = v.substitute(ctx, def, scopes.back());
-        if (!res) {
-          if (template_depth && substitution_failure(res.error())) {
-            part.reject(res.error(), "substitution-failed");
-            return false;
-          }
-          part.reject(res.error());
-          throw res.error();
-        }
-        auto value = *res;
-        if (!value->type || value->type->k != K::Bool)
-          diagnostic(value->loc, "constraint expression must be of type bool",
-                     "E.constraint.type");
-        return part.satisfied(constant(ctx, value) != 0);
-      } catch (const Error &e) {
-        if (template_depth && substitution_failure(e)) {
-          part.reject(e, "substitution-failed");
-          return false;
-        }
-        part.reject(e);
-        throw;
-      }
-    };
     try {
-      return decision.satisfied(eval(eval, *def.constraint_expr));
+      return decision.satisfied(satisfies_pattern(def, *def.constraint_expr));
     } catch (const Error &error) {
       decision.reject(error);
       throw;

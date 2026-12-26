@@ -11,7 +11,7 @@ import signal
 import subprocess
 from tempfile import TemporaryDirectory
 
-from . import edg
+from . import edg, limits
 from .plan import VM_MODES
 
 
@@ -73,10 +73,9 @@ def error(phase, text):
     return Verdict("ERROR", phase, text)
 
 
-def invoke(command, cwd, timeout, data=None, *, compiler=False):
+def invoke(command, cwd, timeout, data=None):
     return subprocess.run(command, cwd=cwd, capture_output=True, input=data, timeout=timeout,
-                          stdin=subprocess.DEVNULL if data is None else None,
-                          **({"env": dict(os.environ, LC_ALL="C")} if compiler else {}))
+                          stdin=subprocess.DEVNULL if data is None else None)
 
 
 def excerpt(data):
@@ -260,7 +259,7 @@ def edg_reference(job, tmp, timeout):
             obj = tmp / f"unit{i}.o"
             objects.append(obj)
             args = ["-c", path, "-o", obj]
-        p = invoke([*flags, *args], tmp, timeout)
+        p = limits.capture([*flags, *args], tmp, timeout)
         if p.returncode < 0 or any(fault in p.stderr for fault in edg.FAULTS):
             return Verdict("ERROR", phase, f"EDG terminated ({p.returncode}) / " +
                            excerpt(p.stderr), engine=engine)
@@ -279,7 +278,7 @@ def edg_reference(job, tmp, timeout):
             return Verdict(status, phase, excerpt(p.stderr), engine=engine)
     if not run:
         return Verdict("PASS", phase, engine=engine)
-    proc = invoke([exe], runtime_dir(tmp), timeout, case.input_bytes)
+    proc = limits.capture([exe], runtime_dir(tmp), timeout, case.input_bytes)
     return replace(compare(case, proc.returncode, proc.stdout, proc.stderr, "reference-execute"),
                    engine="edg-native")
 
@@ -288,6 +287,10 @@ def reference(job, tmp, timeout):
     case = job.case
     if case.mode in VM_MODES:
         raise ValueError("checked-only behavior cannot be sent to a reference compiler")
+    # Repeated defaults can expand exponentially in external frontends.
+    # Keep the full stress input in cfcpp's suite, including in strict runs.
+    if case.id == "templates/dependent-value-recursive-default":
+        return Verdict("SKIP", "reference", "cfcpp-only recursive default stress test")
     if job.reference_kind in ("edg", "edg-run"):
         return edg_reference(job, tmp, timeout)
     exe = tmp / "oracle"
@@ -296,7 +299,7 @@ def reference(job, tmp, timeout):
     clang = False
     if case.uses_modules:
         # Keep all reference BMIs and objects in the per-case directory.
-        info = invoke([*flags, "-dM", "-E", "-x", "c++", "-"], tmp, timeout, b"")
+        info = limits.capture([*flags, "-dM", "-E", "-x", "c++", "-"], tmp, timeout, b"")
         if info.returncode:
             return error("reference", excerpt(info.stderr))
         clang = b"#define __clang__ " in info.stdout
@@ -307,24 +310,24 @@ def reference(job, tmp, timeout):
         objects.append(obj)
         if clang and path.suffix == ".cppm":
             bmi = obj.with_suffix(".pcm")
-            p = invoke([*flags, "-x", "c++-module", "--precompile", path, "-o", bmi],
+            p = limits.capture([*flags, "-x", "c++-module", "--precompile", path, "-o", bmi],
                        tmp, timeout)
             if p.returncode:
                 return error("reference-module", excerpt(p.stderr))
-            p = invoke([*flags, "-c", bmi, "-o", obj], tmp, timeout)
+            p = limits.capture([*flags, "-c", bmi, "-o", obj], tmp, timeout)
             module = re.search(r"^(?:export +)?module +([A-Za-z0-9_.:]+)\s*;",
                                path.read_text(encoding="utf-8"), re.MULTILINE)
             if not module:
                 return error("reference-module", f"cannot identify module in {path}")
             flags.append(f"-fmodule-file={module[1]}={bmi}")
         else:
-            p = invoke([*flags, "-x", "c++", "-c", path, "-o", obj], tmp, timeout)
+            p = limits.capture([*flags, "-x", "c++", "-c", path, "-o", obj], tmp, timeout)
         if p.returncode:
             return error("reference-unit", excerpt(p.stderr))
     args = [*flags, case.path]
     execute = case.mode == "run" and not job.translation_only
     args += [*objects, "-O0", "-o", exe] if execute else ["-fsyntax-only"]
-    p = invoke(args, tmp, timeout, compiler=True)
+    p = limits.capture(args, tmp, timeout, env=dict(os.environ, LC_ALL="C"))
     if p.returncode < 0 or b"internal compiler error" in p.stderr:
         return error("reference", "reference compiler fault / " + excerpt(p.stderr))
     if case.mode == "diagnose":
@@ -333,7 +336,7 @@ def reference(job, tmp, timeout):
         return failure("reference", excerpt(p.stderr))
     if not execute:
         return Verdict("PASS", "reference-translate")
-    run = invoke([exe], runtime_dir(tmp), timeout, case.input_bytes)
+    run = limits.capture([exe], runtime_dir(tmp), timeout, case.input_bytes)
     return compare(case, run.returncode, run.stdout, run.stderr, "reference-execute")
 
 

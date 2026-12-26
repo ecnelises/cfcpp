@@ -147,6 +147,7 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
         "declaration in module interface exposes translation-unit-local entity",
         "E.module.exposure");
   };
+  std::unordered_set<const Function *> visited;
   auto walk = [&](auto &&self_fn, Expr e, bool addr_of) -> void {
     if (!e)
       return;
@@ -163,6 +164,14 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
       return;
     }
     check_type(e->type);
+    // The call operator body is stored on the closure, separately from
+    // the captured initializers. A returned closure still exposes names
+    // referenced in its body even if there is no call at this site.
+    if (e->kind == N::Init && e->text == "lambda" && e->type &&
+        e->type->object())
+      for (auto method : e->type->record->methods)
+        if (method->body && visited.insert(method).second)
+          self_fn(self_fn, method->body, false);
     if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
         !e->var->owner && !e->var->block_static &&
         (e->var->is_static || e->var->name.contains("__anonymous")) &&
@@ -177,8 +186,8 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
                    "translation-unit-local entity",
                    "E.module.exposure");
     }
-    if ((e->kind == N::Name || e->kind == N::Call) && e->fn && e->fn->local &&
-        in_owner(e->fn->name))
+    if ((e->kind == N::Name || e->kind == N::Call) && e->fn &&
+        e->fn->unit_local() && in_owner(e->fn->name))
       diagnostic(loc,
                  "declaration in module interface exposes "
                  "translation-unit-local entity",
@@ -288,7 +297,7 @@ void Parser::check_template_body_exposure(Template &def) const {
       for (auto f : it->second) {
         if (!f->name.starts_with(prefix))
           continue;
-        if (f->local)
+        if (f->unit_local())
           any_local = true;
         else
           any_nonlocal = true;

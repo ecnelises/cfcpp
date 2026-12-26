@@ -1,6 +1,8 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/range_access>
 #include <__cf/tuple_meta>
+#include <__cf/version_array>
 #include <stdexcept>
 namespace std {
 template <class T, size_t N> struct array {
@@ -27,8 +29,18 @@ template <class T, size_t N> struct array {
   constexpr bool empty() const noexcept { return N == 0; }
   constexpr T *data() noexcept { return __elems; }
   constexpr const T *data() const noexcept { return __elems; }
-  constexpr T &operator[](size_t i) { return __elems[i]; }
-  constexpr const T &operator[](size_t i) const { return __elems[i]; }
+  constexpr T &operator[](size_t i) {
+#if __cplusplus >= 202603L
+    __CF_HARDENED(i < N);
+#endif
+    return __elems[i];
+  }
+  constexpr const T &operator[](size_t i) const {
+#if __cplusplus >= 202603L
+    __CF_HARDENED(i < N);
+#endif
+    return __elems[i];
+  }
   constexpr T &front() { return __elems[0]; }
   constexpr const T &front() const { return __elems[0]; }
   constexpr T &back() { return __elems[N - 1]; }
@@ -82,11 +94,11 @@ template <class T> struct array<T, 0> {
   constexpr size_t max_size() const noexcept { return 0; }
   constexpr bool empty() const noexcept { return true; }
   constexpr T &operator[](size_t) {
-    __builtin_cfcpp_precondition(false);
+    __CF_HARDENED(false);
     return *data();
   }
   constexpr const T &operator[](size_t) const {
-    __builtin_cfcpp_precondition(false);
+    __CF_HARDENED(false);
     return *data();
   }
   constexpr T &front() { return (*this)[0]; }

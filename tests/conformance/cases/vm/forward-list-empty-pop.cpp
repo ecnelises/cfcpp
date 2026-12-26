@@ -3,6 +3,7 @@ purpose = "Reject removal from an empty chain."
 clauses = ["forward.list.modifiers"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 [cxx20]
 clauses = ["forwardlist.modifiers"]
 */

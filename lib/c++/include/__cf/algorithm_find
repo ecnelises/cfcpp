@@ -216,17 +216,29 @@ struct ForEachN {
     }
     return {std::move(first), std::move(f)};
   }
+#if __cplusplus >= 202603L
+  template <__cf::ExecutionPolicy Policy, class I, class F,
+            class Proj = identity>
+    requires random_access_iterator<I> &&
+             indirectly_unary_invocable<F, projected<I, Proj>>
+  I operator()(Policy &&, I first, iter_difference_t<I> n, F f,
+               Proj proj = {}) const noexcept {
+    return (*this)(first, n, std::move(f), std::move(proj)).in;
+  }
+#endif
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::Find find{};
-inline constexpr __cf_algo::FindIf find_if{};
-inline constexpr __cf_algo::FindIfNot find_if_not{};
-inline constexpr __cf_algo::Count count{};
-inline constexpr __cf_algo::CountIf count_if{};
-inline constexpr __cf_algo::AllOf all_of{};
-inline constexpr __cf_algo::AnyOf any_of{};
-inline constexpr __cf_algo::NoneOf none_of{};
-inline constexpr __cf_algo::ForEach for_each{};
+inline constexpr __cf_algo::PolicyValue<__cf_algo::Find> find{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::FindIf> find_if{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::FindIfNot>
+    find_if_not{};
+inline constexpr __cf_algo::PolicyValue<__cf_algo::Count> count{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::CountIf> count_if{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::AllOf> all_of{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::AnyOf> any_of{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::NoneOf> none_of{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::ForEach, void, true>
+    for_each{};
 inline constexpr __cf_algo::ForEachN for_each_n{};
 } // namespace std::ranges
 #if __cplusplus >= 202302L
@@ -336,10 +348,12 @@ struct Contains {
   }
 };
 } // namespace __cf_algo
-inline constexpr __cf_algo::FindLast find_last{};
-inline constexpr __cf_algo::FindLastIf find_last_if{};
-inline constexpr __cf_algo::FindLastIfNot find_last_if_not{};
-inline constexpr __cf_algo::Contains contains{};
+inline constexpr __cf_algo::PolicyValue<__cf_algo::FindLast> find_last{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::FindLastIf>
+    find_last_if{};
+inline constexpr __cf_algo::PolicySingleRange<__cf_algo::FindLastIfNot>
+    find_last_if_not{};
+inline constexpr __cf_algo::PolicyValue<__cf_algo::Contains> contains{};
 } // namespace std::ranges
 #endif
 #undef __CF_ALG_DEFAULT

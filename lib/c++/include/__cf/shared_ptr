@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/allocated_control>
+#include <__cf/hardened>
 #include <__cf/unique_ptr>
 
 namespace std {
@@ -204,6 +205,11 @@ public:
   operator[](ptrdiff_t i) const
     requires(is_array_v<T>)
   {
+#if __cplusplus >= 202603L
+    __CF_HARDENED(i >= 0);
+    if constexpr (is_bounded_array_v<T>)
+      __CF_HARDENED(static_cast<size_t>(i) < extent_v<T>);
+#endif
     return __ptr[i];
   }
   __CF_SHARED_CX long use_count() const noexcept {

@@ -3,4 +3,11 @@
 #include <__cf/utility_base>
 #if __cplusplus >= 202603L
 #include <__cf/monostate>
+namespace std {
+// [intro.abstract] Preserve the prefix of observable effects. A local
+// compiler barrier does not introduce synchronization with other threads.
+inline void observable_checkpoint() noexcept {
+  __builtin_cfcpp_atomic(signal_fence, 5);
+}
+} // namespace std
 #endif

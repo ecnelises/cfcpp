@@ -20,6 +20,8 @@ static_assert(Box<int>{40}.add_wide(2) == 42);
 static_assert(!can_add_wide<short>);
 static_assert(Box<int>{10}.add_all(12, 20) == 42);
 static_assert(Box<int>{42}.add_all() == 42);
+static_assert(Box<int>{}.offset() == 42);
+static_assert(Box<int>{}.offset(10, 12, 20) == 42);
 static_assert(Box<int>::passthrough(42) == 42);
 
 int main() {

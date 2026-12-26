@@ -23,6 +23,30 @@ string_view kind_name(K kind) {
 
 Json describe(const Description &type);
 
+Json describe_addresses(const vector<ModuleDeclarations::Address> &addrs) {
+  Json::Array bindings;
+  for (auto &p : addrs) {
+    if (p.is_function) {
+      bindings.emplace_back(Json{{"slot", p.slot}, {"function", p.target}});
+      continue;
+    }
+    Json arow{{"slot", p.slot},
+              {"offset", p.offset},
+              {"first", p.first},
+              {"last", p.last}};
+    if (p.is_string) {
+      arow["string"] = hex_bytes(p.string_bytes);
+      arow["align"] = p.string_align;
+    } else {
+      arow["name"] = p.target;
+    }
+    if (!p.erased_type.empty())
+      arow["erased_type"] = p.erased_type;
+    bindings.push_back(std::move(arow));
+  }
+  return bindings;
+}
+
 Json describe_arguments(const vector<Description::Argument> &arguments) {
   Json::Array args;
   for (auto &arg : arguments) {
@@ -44,21 +68,8 @@ Json describe_arguments(const vector<Description::Argument> &arguments) {
                              {"offset", arg.target_offset}});
     } else if (arg.object_arg) {
       Json item{{"kind", "object"}, {"bytes", hex_bytes(arg.object_bytes)}};
-      if (!arg.object_addresses.empty()) {
-        Json::Array bindings;
-        for (auto &a : arg.object_addresses) {
-          if (a.is_function)
-            bindings.emplace_back(
-                Json{{"slot", a.slot}, {"function", a.target}});
-          else
-            bindings.emplace_back(Json{{"slot", a.slot},
-                                       {"name", a.target},
-                                       {"offset", a.offset},
-                                       {"first", a.first},
-                                       {"last", a.last}});
-        }
-        item["addresses"] = std::move(bindings);
-      }
+      if (!arg.object_addresses.empty())
+        item["addresses"] = describe_addresses(arg.object_addresses);
       if (!arg.object_active.empty()) {
         Json::Array active;
         for (auto &a : arg.object_active)
@@ -148,6 +159,57 @@ Json describe(const Description &type) {
 void require(bool valid) {
   if (!valid)
     throw std::runtime_error("invalid module declaration");
+}
+
+vector<ModuleDeclarations::Address>
+read_bindings(const Json &bindings_json, size_t value_size, bool allow_string) {
+  vector<ModuleDeclarations::Address> out;
+  auto &bindings = bindings_json.array();
+  require(!bindings.empty() && bindings.size() <= value_size / 8);
+  int next = 0;
+  for (auto &item : bindings) {
+    auto slot = item.at("slot").integer();
+    require(slot >= next && size_t(slot) + 8 <= value_size &&
+            item.get("symbol").null());
+    next = slot + 8;
+    if (!item.get("function").null()) {
+      require(item.get("name").null() && item.get("string").null());
+      auto &fname = item.at("function").str();
+      require(!fname.empty() && item.get("offset").null() &&
+              item.get("first").null() && item.get("last").null() &&
+              item.get("erased_type").null());
+      out.push_back({slot, fname, 0, 0, 0, false, {}, 1, true});
+    } else if (!item.get("string").null()) {
+      require(allow_string && item.get("name").null());
+      auto &shex = item.at("string").str();
+      require(!shex.empty() &&
+              shex.size() <= 2 * ModuleDeclarations::Object::max_bytes &&
+              shex.size() % 2 == 0 &&
+              shex.find_first_not_of("0123456789abcdef") == string::npos);
+      int salign = item.get("align").null() ? 1 : item.at("align").integer();
+      require(salign == 1 || salign == 2 || salign == 4);
+      out.push_back({slot,
+                     {},
+                     item.at("offset").integer(),
+                     item.at("first").integer(),
+                     item.at("last").integer(),
+                     true,
+                     unhex(shex),
+                     salign});
+    } else {
+      auto &name = item.at("name").str();
+      require(!name.empty());
+      out.push_back({slot, name, item.at("offset").integer(),
+                     item.at("first").integer(), item.at("last").integer()});
+    }
+    if (!item.get("erased_type").null()) {
+      auto &tag = item.at("erased_type").str();
+      require(!tag.empty() &&
+              tag.size() <= ModuleDeclarations::Object::max_bytes);
+      out.back().erased_type = tag;
+    }
+  }
+  return out;
 }
 
 Loc site(const Json &row, string_view key = "location") {
@@ -268,35 +330,9 @@ vector<Description::Argument> read_arguments(const Json::Array &args,
               text.size() % 2 == 0 &&
               text.find_first_not_of("0123456789abcdef") == string::npos);
       item.object_bytes = unhex(text);
-      if (!arg.get("addresses").null()) {
-        auto &bindings = arg.at("addresses").array();
-        require(!bindings.empty() &&
-                bindings.size() <= item.object_bytes.size() / 8);
-        int next = 0;
-        for (auto &b : bindings) {
-          auto slot = b.at("slot").integer();
-          require(slot >= next &&
-                  size_t(slot) + 8 <= item.object_bytes.size() &&
-                  b.get("symbol").null());
-          next = slot + 8;
-          if (!b.get("function").null()) {
-            require(b.get("name").null() && b.get("string").null() &&
-                    b.get("offset").null() && b.get("first").null() &&
-                    b.get("last").null());
-            auto &target_name = b.at("function").str();
-            require(!target_name.empty());
-            item.object_addresses.push_back(ModuleDeclarations::Address{
-                slot, target_name, 0, 0, 0, false, {}, 1, true});
-          } else {
-            require(b.get("string").null());
-            auto &target_name = b.at("name").str();
-            require(!target_name.empty());
-            item.object_addresses.push_back(ModuleDeclarations::Address{
-                slot, target_name, b.at("offset").integer(),
-                b.at("first").integer(), b.at("last").integer()});
-          }
-        }
-      }
+      if (!arg.get("addresses").null())
+        item.object_addresses =
+            read_bindings(arg.at("addresses"), item.object_bytes.size(), false);
       if (!arg.get("active").null()) {
         auto &active = arg.at("active").array();
         require(!active.empty());
@@ -426,7 +462,10 @@ Json describe(const Pattern &p) {
            {"const", p.cv.constant},
            {"volatile", p.cv.vol},
            {"layers", std::move(layers)}};
-  if (p.self_type) {
+  if (p.deduced()) {
+    row["kind"] =
+        p.placeholder == DeducedType::Auto ? "auto" : "decltype(auto)";
+  } else if (p.self_type) {
     row["kind"] = "self";
   } else if (p.ttp_param) {
     row["kind"] = "template-param";
@@ -473,40 +512,275 @@ Json describe(const Pattern &p) {
   return row;
 }
 
+Json function_parameters(
+    std::span<const ModuleDeclarations::ClassTemplate::TemplateMethodParam>
+        params) {
+  Json::Array rows;
+  for (auto &p : params) {
+    Json row{{"name", p.name},
+             {"location", site(p.location)},
+             {"type", describe(p.type)}};
+    if (p.is_object_param)
+      row["object"] = true;
+    if (!p.expansion.empty())
+      row["pack"] = true;
+    if (p.default_value)
+      row["default"] = p.default_value->json();
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
 using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 
-// A value expression can refer only to earlier integral parameters. Read
-// just the operators admitted by the source binder. The source grammar
-// limits an expression to 64 primaries and at most 63 binary operators.
-ValuePattern read_value(const Json &row, const Parameters &visible,
-                        std::span<const string> fields = {},
-                        bool allow_member_calls = false,
-                        size_t method_param_count = 0, bool allow_if = false,
-                        bool ordinary_params = false,
-                        bool allow_inherited_fields = false,
-                        bool allow_this = false, bool allow_self = false,
-                        std::optional<size_t> cur_method_pack = std::nullopt) {
+Json template_parameters(const Parameters &head) {
+  Json::Array params;
+  for (auto &param : head) {
+    Json item{{"name", param.name}};
+    if (param.is_pack)
+      item["pack"] = true;
+    if (param.is_template) {
+      item["kind"] = "template";
+      Json::Array tps;
+      for (const auto &sub : param.template_params) {
+        Json srow{{"name", sub.name}};
+        if (!sub.is_type())
+          srow["value_type"] = sub.value_type;
+        tps.push_back(std::move(srow));
+      }
+      item["parameters"] = std::move(tps);
+    } else if (!param.is_type()) {
+      if (param.value_type_desc)
+        item["type_desc"] = describe(*param.value_type_desc);
+      else {
+        item["value_type"] = param.value_type;
+        if (param.enum_value_type)
+          item["enum_value_type"] = true;
+      }
+    }
+    if (param.default_value)
+      item["default_value"] = param.default_value->json();
+    if (param.fallback)
+      item["default_type"] = describe(*param.fallback);
+    params.push_back(std::move(item));
+  }
+  return params;
+}
+
+void identifier(const string &id, const Dialect &dialect,
+                bool function = false);
+
+struct PatternReader {
+  const Dialect &dialect;
+  unsigned lambda_depth = 0;
+  PackExpansion *expansion = nullptr;
+
+  bool record_pack(size_t index) const {
+    if (!expansion)
+      return false;
+    expansion->add(index);
+    return true;
+  }
+  std::shared_ptr<DependentValue>
+  value(const Json &row, const Parameters &visible,
+        std::span<const string> fields = {}, bool allow_member_calls = false,
+        size_t method_param_count = 0, bool allow_if = false,
+        bool ordinary_params = false, bool allow_inherited_fields = false,
+        bool allow_this = false, bool allow_self = false,
+        std::span<const size_t> method_packs = {}) const;
+  Pattern pattern(const Json &row, const Parameters &visible,
+                  unsigned depth = 0, bool allow_self = false,
+                  bool allow_placeholder = false) const;
+  Pattern constant_type(const Json &row, const Parameters &visible,
+                        const Loc &loc) const;
+  using TemplateParameter = ModuleDeclarations::TemplateParameter;
+  Parameters template_head(const Json &rows, FileSet &seen, bool function,
+                           Parameters visible = {}) const;
+  using Param = ModuleDeclarations::ClassTemplate::TemplateMethodParam;
+  vector<size_t> parameters(const Json &row, const Parameters &visible,
+                            vector<Param> &params, ParameterForm form) const;
+};
+
+Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
+                                        bool function,
+                                        Parameters visible) const {
+  auto &params = rows.array();
+  require(!params.empty());
+  // Defaults can refer to outer parameters and those already read.
+  // A function may deduce a later parameter from its arguments.
+  visible.reserve(visible.size() + params.size());
+  bool defaults = false;
+  for (size_t pi = 0; pi < params.size(); ++pi) {
+    auto &p = params[pi];
+    auto &id = p.at("name").str();
+    identifier(id, dialect);
+    require(seen.insert(id).second);
+    TemplateParameter item{id};
+    if (!p.get("pack").null())
+      item.is_pack = p.at("pack").boolean();
+    if (!p.get("kind").null() && p.at("kind").str() == "template") {
+      require(!item.is_pack && p.get("type_desc").null() &&
+              p.get("value_type").null());
+      item.is_template = true;
+      auto &tps = p.at("parameters").array();
+      require(!tps.empty());
+      for (const auto &sub : tps) {
+        auto &sn = sub.at("name").str();
+        identifier(sn, dialect);
+        TemplateParameter tp{sn};
+        if (!sub.get("value_type").null())
+          tp.value_type = sub.at("value_type").str();
+        item.template_params.push_back(std::move(tp));
+      }
+    } else if (!p.get("type_desc").null()) {
+      require(p.get("value_type").null());
+      item.value_type_desc = type(p.at("type_desc"));
+    } else if (!p.get("value_type").null()) {
+      auto &vname = p.at("value_type").str();
+      bool is_enum_val =
+          !p.get("enum_value_type").null() && p.at("enum_value_type").boolean();
+      if (is_enum_val) {
+        require(!vname.empty());
+        item.enum_value_type = true;
+      } else
+        require(vname == "auto" ||
+                DependentValue::scalar_kind(vname).has_value());
+      item.value_type = vname;
+    }
+    if (!p.get("default_type").null()) {
+      require(item.is_type());
+      item.fallback = pattern(p.at("default_type"), visible);
+    }
+    if (!p.get("default_value").null()) {
+      require(!item.is_type() && !item.is_template);
+      item.default_value = value(p.at("default_value"), visible);
+    }
+    require(!item.is_pack || ((function || pi + 1 == params.size()) &&
+                              !item.fallback && !item.default_value));
+    if (item.fallback || item.default_value)
+      defaults = true;
+    else
+      require(function || item.is_pack || !defaults);
+    visible.push_back(std::move(item));
+  }
+  return visible;
+}
+
+vector<size_t> PatternReader::parameters(const Json &row,
+                                         const Parameters &visible,
+                                         vector<Param> &params,
+                                         ParameterForm form) const {
+  const auto &rows = row.at("parameters").array();
+  FileSet seen;
+  vector<size_t> packs;
+  bool defaults = false;
+  for (auto &p : rows) {
+    auto &name = p.at("name").str();
+    if (!name.empty()) {
+      identifier(name, dialect);
+      require(seen.insert(name).second);
+    }
+    bool object = !p.get("object").null() && p.at("object").boolean();
+    if (object)
+      require(form == ParameterForm::ExplicitObject && params.empty() &&
+              dialect.year >= 23);
+    bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
+    require(!is_pack || allows_parameter_pack(form));
+    PackExpansion expanded;
+    PatternReader reader{dialect, lambda_depth, is_pack ? &expanded : nullptr};
+    auto type = reader.pattern(p.at("type"), visible, 0,
+                               form != ParameterForm::FreeTemplate);
+    if (is_pack) {
+      require(!expanded.empty());
+      packs.push_back(params.size());
+    }
+    ValuePattern init;
+    if (!p.get("default").null()) {
+      require(!object && !is_pack);
+      init = value(p.at("default"), visible);
+      defaults = true;
+    } else {
+      require(is_pack || !defaults);
+    }
+    params.push_back(
+        {name, site(p), std::move(type), std::move(init), object,
+         std::move(expanded)});
+  }
+  return packs;
+}
+
+std::shared_ptr<DependentValue> PatternReader::value(
+    const Json &row, const Parameters &visible, std::span<const string> fields,
+    bool allow_member_calls, size_t method_param_count, bool allow_if,
+    bool ordinary_params, bool allow_inherited_fields, bool allow_this,
+    bool allow_self, std::span<const size_t> method_packs) const {
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
-  std::optional<size_t> active_fold_pack;
+  auto *active = expansion;
+  auto is_method_pack = [&](size_t index) {
+    return std::ranges::find(method_packs, index) != method_packs.end();
+  };
+  auto pack_ok = [&](size_t i, bool method = false) {
+    if (!active)
+      return false;
+    active->add(i, method);
+    return true;
+  };
   auto param_ok = [&](size_t i, bool want_type) {
     return i < cur_visible.size() && cur_visible[i].is_type() == want_type &&
-           (!cur_visible[i].is_pack || active_fold_pack == i);
+           (!cur_visible[i].is_pack || pack_ok(i));
   };
   auto vis_param_ok = [&](size_t i, bool want_type) {
     return i < visible.size() && visible[i].is_type() == want_type &&
-           (!visible[i].is_pack || active_fold_pack == i);
+           (!visible[i].is_pack || pack_ok(i));
+  };
+  auto read_local_type = [&](const Parameters &params,
+                             const Json &trow) -> DependentValue::LocalType {
+    DependentValue::LocalType rt;
+    auto &tk = trow.at("kind").str();
+    if (tk == "type-parameter") {
+      auto i = trow.at("index").integer();
+      require(i >= 0 && size_t(i) < params.size() &&
+              params[size_t(i)].is_type() && !params[size_t(i)].is_pack);
+      rt.type_param = size_t(i);
+    } else {
+      require(tk == "scalar");
+      auto sk = DependentValue::scalar_kind(trow.at("type").str());
+      require(sk.has_value() && *sk != K::Null);
+      rt.scalar_type = *sk;
+    }
+    if (!trow.get("members").null()) {
+      require(rt.type_param.has_value());
+      for (const auto &m : trow.at("members").array()) {
+        auto &ms = m.str();
+        require(!ms.empty() && !ms.contains("::") && !keyword(ms));
+        rt.member_path.push_back(ms);
+      }
+    }
+    if (!trow.get("const").null())
+      rt.is_const = trow.at("const").boolean();
+    if (!trow.get("ref").null()) {
+      auto &rk = trow.at("ref").str();
+      require(rk == "pointer" || rk == "lvalue" || rk == "rvalue");
+      rt.ref_or_ptr = rk == "pointer"  ? K::Ptr
+                      : rk == "lvalue" ? K::Ref
+                                       : K::RRef;
+    }
+    return rt;
   };
   auto read = [&](auto &&self, const Json &part, unsigned depth,
                   bool in_if = false, bool can_break = false,
                   bool can_continue = false,
-                  bool in_switch = false) -> ValuePattern {
+                  bool in_switch = false,
+                  bool argument = false) -> std::shared_ptr<DependentValue> {
     require(depth < 64 && remaining != 0);
     --remaining;
     auto node = std::make_shared<DependentValue>();
     node->loc = site(part);
     auto &kind = part.at("kind").str();
+    require(part.get("direct").null() || kind == "init" ||
+            kind == "designated-init");
     if (kind == "bool") {
       node->literal_kind = K::Bool;
       node->literal = part.at("value").boolean() ? 1 : 0;
@@ -563,12 +837,115 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto &oname = part.at("name").str();
       require(!oname.empty());
       node->object_name = oname;
-    } else if (kind == "init") {
+    } else if (kind == "init" || kind == "designated-init") {
       auto &elems = part.at("elements").array();
+      bool designated = kind == "designated-init";
       require(elems.size() <= 256);
+      // Ordinary record expressions already describe initialized subobjects.
+      // A designator is resolved only when a template gets its target type.
+      if (designated)
+        require(!elems.empty() && !visible.empty() && !ordinary_params);
       node->is_init = true;
-      for (auto &el : elems)
-        node->elements.push_back(self(self, el, depth + 1));
+      if (!part.get("direct").null()) {
+        require(!visible.empty() && !ordinary_params);
+        node->direct_init = part.at("direct").boolean();
+      }
+      for (auto &el : elems) {
+        DependentValue::InitClause clause;
+        if (designated) {
+          clause.designator = el.at("name").str();
+          identifier(clause.designator, dialect);
+          clause.loc = site(el);
+        }
+        clause.value = self(self, designated ? el.at("value") : el, depth + 1);
+        require(designated || !clause.value->direct_init);
+        node->elements.push_back(std::move(clause));
+      }
+    } else if (kind == "lambda") {
+      require(lambda_depth < 16 && !visible.empty() && !ordinary_params);
+      auto spec = std::make_shared<DependentValue::Lambda>();
+      auto inner = visible;
+      FileSet seen;
+      for (auto &p : visible)
+        seen.insert(p.name);
+      auto &head = part.at("template_parameters").array();
+      require(head.size() <= 32);
+      for (auto &id : head) {
+        auto &name = id.str();
+        identifier(name, dialect);
+        require(seen.insert(name).second);
+        spec->template_parameters.push_back(name);
+        inner.push_back({name});
+      }
+      spec->capture_default = part.at("capture_default").boolean();
+      if (!part.get("host").null()) {
+        auto &host = part.at("host").str();
+        require(allow_this && (host == "pointer" || host == "copy"));
+        spec->captures_this = true;
+        spec->copy_this = host == "copy";
+      }
+      auto &captures = part.at("captures").array();
+      require(captures.size() <= 32);
+      vector<string> captured_names;
+      for (auto &capture : captures) {
+        auto &name = capture.at("name").str();
+        identifier(name, dialect);
+        require(seen.insert(name).second);
+        bool initialized = capture.at("initialized").boolean();
+        auto init = self(self, capture.at("value"), depth + 1);
+        require(initialized || init->method_param);
+        captured_names.push_back(name);
+        spec->captures.push_back(
+            {name, site(capture), capture.at("ref").boolean(), initialized});
+        node->call_args.push_back(std::move(init));
+      }
+      auto &parameters = part.at("parameters").array();
+      require(parameters.size() <= 32);
+      for (auto &param : parameters) {
+        auto &name = param.at("name").str();
+        if (!name.empty()) {
+          identifier(name, dialect);
+          require(seen.insert(name).second);
+        }
+        spec->parameters.push_back(
+            {name, site(param), read_local_type(inner, param.at("type"))});
+      }
+      if (part.get("result").null()) {
+        auto &result = part.at("deduced_result").str();
+        require(result == "auto" || result == "decltype(auto)");
+        spec->deduced_result =
+            result == "auto" ? DeducedType::Auto : DeducedType::DecltypeAuto;
+      } else {
+        require(part.get("deduced_result").null());
+        spec->deduced_result = DeducedType::None;
+        spec->result = read_local_type(inner, part.at("result"));
+      }
+      spec->is_mutable = part.at("mutable").boolean();
+      spec->is_static = part.at("static").boolean();
+      require(!spec->is_static || (dialect.year >= 23 && !spec->is_mutable &&
+                                   !spec->capture_default &&
+                                   !spec->captures_this && captures.empty()));
+      spec->is_consteval = part.at("consteval").boolean();
+      spec->is_noexcept = part.at("noexcept").boolean();
+      PatternReader nested{dialect, lambda_depth + 1};
+      if (!part.get("condition").null()) {
+        require(spec->is_noexcept);
+        node->right = nested.value(part.at("condition"), inner, {}, false,
+                                   parameters.size());
+      }
+      node->left = nested.value(part.at("body"), inner, captured_names, false,
+                                parameters.size(), true, false, false,
+                                spec->captures_this);
+      node->lambda = std::move(spec);
+    } else if (kind == "invoke") {
+      require(!visible.empty() && !ordinary_params);
+      node->op = "invoke";
+      node->left = self(self, part.at("target"), depth + 1);
+      auto &args = part.at("arguments").array();
+      require(args.size() <= 16);
+      for (auto &a : args)
+        node->call_args.push_back(
+            self(self, a, depth + 1, false, false, false, false, true));
     } else if (kind == "member-call") {
       require(allow_member_calls);
       auto &cname = part.at("callee").str();
@@ -578,7 +955,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
       for (auto &a : args)
-        node->call_args.push_back(self(self, a, depth + 1));
+        node->call_args.push_back(
+            self(self, a, depth + 1, false, false, false, false, true));
     } else if (kind == "call") {
       auto &cname = part.at("callee").str();
       require(!cname.empty());
@@ -608,48 +986,18 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
       for (auto &a : args)
-        node->call_args.push_back(self(self, a, depth + 1));
+        node->call_args.push_back(
+            self(self, a, depth + 1, false, false, false, false, true));
     } else if (kind == "value-parameter") {
       auto i = part.at("index").integer();
       require(i >= 0 && param_ok(size_t(i), false));
       node->parameter = size_t(i);
     } else if (kind == "method-parameter") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < cur_mp);
+      require(i >= 0 && size_t(i) < cur_mp &&
+              (!is_method_pack(size_t(i)) || pack_ok(size_t(i), true)));
       node->method_param = size_t(i);
     } else if (kind == "requires") {
-      auto read_req_type = [&](const Json &trow) -> DependentValue::ReqType {
-        DependentValue::ReqType rt;
-        auto &tk = trow.at("kind").str();
-        if (tk == "type-parameter") {
-          auto i = trow.at("index").integer();
-          require(i >= 0 && vis_param_ok(size_t(i), true));
-          rt.type_param = size_t(i);
-        } else {
-          require(tk == "scalar");
-          auto sk = DependentValue::scalar_kind(trow.at("type").str());
-          require(sk.has_value() && *sk != K::Null);
-          rt.scalar_type = *sk;
-        }
-        if (!trow.get("members").null()) {
-          require(rt.type_param.has_value());
-          for (const auto &m : trow.at("members").array()) {
-            auto &ms = m.str();
-            require(!ms.empty() && !ms.contains("::") && !keyword(ms));
-            rt.member_path.push_back(ms);
-          }
-        }
-        if (!trow.get("const").null())
-          rt.is_const = trow.at("const").boolean();
-        if (!trow.get("ref").null()) {
-          auto &rk = trow.at("ref").str();
-          require(rk == "pointer" || rk == "lvalue" || rk == "rvalue");
-          rt.ref_or_ptr = rk == "pointer"  ? K::Ptr
-                          : rk == "lvalue" ? K::Ref
-                                           : K::RRef;
-        }
-        return rt;
-      };
       node->op = "requires";
       size_t saved_mp = cur_mp;
       FileSet rpseen;
@@ -658,7 +1006,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         require(!pn.empty() && !pn.contains("::") && !keyword(pn));
         require(rpseen.insert(pn).second);
         node->req_params.push_back(
-            {pn, site(prow), read_req_type(prow.at("type"))});
+            {pn, site(prow), read_local_type(visible, prow.at("type"))});
         ++cur_mp;
       }
       auto &rrows = part.at("requirements").array();
@@ -672,7 +1020,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
           req.expr = self(self, rrow.at("expression"), depth + 1);
         } else if (rk == "type") {
           req.kind = DependentValue::Requirement::Kind::Type;
-          req.type = read_req_type(rrow.at("type"));
+          req.type = read_local_type(visible, rrow.at("type"));
         } else if (rk == "nested") {
           req.kind = DependentValue::Requirement::Kind::Nested;
           req.expr = self(self, rrow.at("expression"), depth + 1);
@@ -768,7 +1116,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
     } else if (kind == "sizeof...") {
       auto i = part.at("index").integer();
       if (!part.get("method_pack").null() && part.at("method_pack").boolean()) {
-        require(cur_method_pack && size_t(i) == *cur_method_pack);
+        require(i >= 0 && is_method_pack(size_t(i)));
         node->op = kind;
         node->pack_size_method_param = size_t(i);
       } else {
@@ -779,7 +1127,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
     } else if (kind == "pack-index") {
       auto p_idx = part.at("pack").integer();
       if (!part.get("method_pack").null() && part.at("method_pack").boolean()) {
-        require(cur_method_pack && size_t(p_idx) == *cur_method_pack);
+        require(p_idx >= 0 && is_method_pack(size_t(p_idx)));
         node->op = "pack-index";
         node->pack_index_param = size_t(p_idx);
         node->pack_index_is_method = true;
@@ -792,42 +1140,45 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->pack_index_param = size_t(p_idx);
         node->left = self(self, part.at("index"), depth + 1);
       }
-    } else if (kind == "fold") {
-      auto &fop = part.at("operator").str();
-      require(fop == "+" || fop == "-" || fop == "*" || fop == "/" ||
-              fop == "%" || fop == "&" || fop == "|" || fop == "^" ||
-              fop == "<<" || fop == ">>" || fop == "&&" || fop == "||" ||
-              fop == "==" || fop == "!=" || fop == "<" || fop == "<=" ||
-              fop == ">" || fop == ">=" || fop == ",");
-      auto p_idx = part.at("pack").integer();
-      bool is_mp =
-          !part.get("method_pack").null() && part.at("method_pack").boolean();
-      if (is_mp) {
-        require(cur_method_pack && size_t(p_idx) == *cur_method_pack);
+    } else if (kind == "fold" || kind == "pack-expansion") {
+      require(kind == "fold" || argument);
+      node->op = kind;
+      auto uses = std::make_shared<PackExpansion>();
+      auto outer = std::exchange(active, uses.get());
+      node->left = self(self, part.at("pattern"), depth + 1);
+      active = outer;
+      // The pattern itself is authoritative. Check that its actual uses
+      // match the saved slots, including their kind, order and count.
+      auto check = [&](const Json &item, PackExpansion::Slot slot) {
+        int index = item.at("pack").integer();
+        bool method = !item.get("method_pack").null() &&
+                      item.at("method_pack").boolean();
+        require(index >= 0 && size_t(index) == slot.index && method == slot.method);
+      };
+      require(!uses->empty());
+      if (uses->slots.size() == 1) {
+        require(part.get("packs").null());
+        check(part, uses->slots.front());
       } else {
-        require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
-                visible[size_t(p_idx)].is_pack);
+        require(part.get("pack").null() && part.get("method_pack").null());
+        auto &items = part.at("packs").array();
+        require(items.size() == uses->slots.size());
+        for (size_t i = 0; i < items.size(); ++i)
+          check(items[i], uses->slots[i]);
       }
-      node->op = "fold";
-      node->fold_op = fop;
-      node->fold_pack = size_t(p_idx);
-      node->fold_is_method_pack = is_mp;
-      node->fold_right = part.at("right_fold").boolean();
-      if (is_mp) {
-        node->left = self(self, part.at("pattern"), depth + 1);
-        if (!part.get("init").null())
-          node->right = self(self, part.at("init"), depth + 1);
-      } else {
-        auto saved_fold = active_fold_pack;
-        active_fold_pack = size_t(p_idx);
-        node->left = self(self, part.at("pattern"), depth + 1);
-        active_fold_pack = saved_fold;
+      node->expansion = std::move(uses);
+      if (kind == "fold") {
+        node->fold_op = part.at("operator").str();
+        require(DependentValue::fold_operator(node->fold_op));
+        node->fold_right = part.at("right_fold").boolean();
         if (!part.get("init").null()) {
-          auto saved2 = active_fold_pack;
-          active_fold_pack.reset();
+          active = nullptr;
           node->right = self(self, part.at("init"), depth + 1);
-          active_fold_pack = saved2;
+          active = outer;
         }
+      } else {
+        require(part.get("init").null() && part.get("operator").null() &&
+                part.get("right_fold").null());
       }
     } else if (kind == "decay-copy") {
       node->op = "decay_copy";
@@ -860,7 +1211,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->callee_name = cname;
       node->left = self(self, part.at("object"), depth + 1);
       for (auto &a : args)
-        node->call_args.push_back(self(self, a, depth + 1));
+        node->call_args.push_back(
+            self(self, a, depth + 1, false, false, false, false, true));
     } else if (kind == "member" || kind == "arrow") {
       auto &fname = part.at("name").str();
       require(!fname.empty() && !fname.contains("::") && !keyword(fname));
@@ -945,6 +1297,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->field_name = vname;
       node->left = self(self, part.at("init"), depth + 1, false, can_break,
                         can_continue, false);
+      require(!node->left->is_init || node->let_self || node->cast_kind ||
+              node->cast_param);
       if (ordinary_params) {
         ModuleDeclarations::TemplateParameter dummy;
         dummy.name = vname;
@@ -1168,13 +1522,18 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
   return read(read, row, 0, allow_if);
 }
 
-Pattern read_pattern(const Json &row, const Parameters &visible,
-                     unsigned depth = 0, bool allow_self = false) {
+Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
+                               unsigned depth, bool allow_self,
+                               bool allow_placeholder) const {
   require(depth < 96);
   Pattern result{site(row),
                  {row.at("const").boolean(), row.at("volatile").boolean()}};
   auto &kind = row.at("kind").str();
-  if (kind == "self") {
+  if (kind == "auto" || kind == "decltype(auto)") {
+    require(allow_placeholder && row.get("members").null());
+    result.placeholder =
+        kind == "auto" ? DeducedType::Auto : DeducedType::DecltypeAuto;
+  } else if (kind == "self") {
     require(allow_self);
     result.self_type = true;
   } else if (kind == "template-param") {
@@ -1188,21 +1547,22 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
     for (auto &arg : args)
       if (arg.at("kind").str() == "value")
         result.arguments.emplace_back().value =
-            read_value(arg.at("expression"), visible);
+            value(arg.at("expression"), visible);
       else
-        result.arguments.push_back(read_pattern(arg, visible, depth + 1));
+        result.arguments.push_back(pattern(arg, visible, depth + 1));
   } else if (kind == "decltype") {
-    result.decltype_expr = read_value(row.at("expression"), visible);
+    result.decltype_expr = value(row.at("expression"), visible);
   } else if (kind == "pack-index") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
             visible[size_t(index)].is_type() && visible[size_t(index)].is_pack);
     result.parameter = size_t(index);
-    result.pack_index = read_value(row.at("pack_index"), visible);
+    result.pack_index = value(row.at("pack_index"), visible);
   } else if (kind == "parameter") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
-            visible[index].is_type());
+            visible[index].is_type() &&
+            (!visible[index].is_pack || record_pack(size_t(index))));
     result.parameter = size_t(index);
   } else if (kind == "type")
     result.fixed = type(row.at("type"));
@@ -1214,9 +1574,9 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
     for (auto &arg : row.at("arguments").array())
       if (arg.at("kind").str() == "value")
         result.arguments.emplace_back().value =
-            read_value(arg.at("expression"), visible);
+            value(arg.at("expression"), visible);
       else
-        result.arguments.push_back(read_pattern(arg, visible, depth + 1));
+        result.arguments.push_back(pattern(arg, visible, depth + 1));
   }
   if (!row.get("members").null()) {
     require(!result.fixed);
@@ -1237,9 +1597,8 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
     if (layer.at("kind").str() == "array") {
       require(!cv.constant && !cv.vol);
       require(!bound.null() || &layer == &layers.back());
-      result.layers.push_back(
-          {K::Array, site(layer), cv,
-           bound.null() ? nullptr : read_value(bound, visible)});
+      result.layers.push_back({K::Array, site(layer), cv,
+                               bound.null() ? nullptr : value(bound, visible)});
     } else {
       require(bound.null());
       auto op = layer_kind(layer);
@@ -1249,6 +1608,24 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
     }
   }
   return result;
+}
+
+Pattern PatternReader::constant_type(const Json &row, const Parameters &visible,
+                                     const Loc &loc) const {
+  if (!row.get("deduced").null() && row.at("deduced").boolean()) {
+    // The original shorthand represents exactly an unqualified auto.
+    require(row.get("type").null());
+    Pattern type{loc};
+    type.placeholder = DeducedType::Auto;
+    return type;
+  }
+  auto type = pattern(row.at("type"), visible, 0, false, true);
+  if (type.placeholder == DeducedType::DecltypeAuto)
+    require(type.cv == DependentType::Cv{} && type.layers.empty());
+  for (auto &layer : type.layers)
+    require(type.deduced() ? layer.kind != K::Array
+                           : layer.kind != K::Ref && layer.kind != K::RRef);
+  return type;
 }
 
 Access read_access(const Json &row) {
@@ -1263,8 +1640,7 @@ Access read_access(const Json &row) {
 
 // Check spelling only. In particular, no qualified name may inject
 // a source fragment or escape the provider's namespace.
-void identifier(const string &id, const Dialect &dialect,
-                bool function = false) {
+void identifier(const string &id, const Dialect &dialect, bool function) {
   require(!id.empty() && !keyword(id));
   try {
     if (function && (id == "operator()" || id == "operator[]"))
@@ -1461,28 +1837,8 @@ Json ModuleDeclarations::json() const {
         srow["access"] = access_name(sf.access);
       if (!sf.value.empty())
         srow["value"] = hex_bytes(sf.value);
-      if (!sf.addresses.empty()) {
-        Json::Array bindings;
-        for (auto &p : sf.addresses) {
-          if (p.is_function) {
-            bindings.emplace_back(
-                Json{{"slot", p.slot}, {"function", p.target}});
-            continue;
-          }
-          Json arow{{"slot", p.slot},
-                    {"offset", p.offset},
-                    {"first", p.first},
-                    {"last", p.last}};
-          if (p.is_string) {
-            arow["string"] = hex_bytes(p.string_bytes);
-            arow["align"] = p.string_align;
-          } else {
-            arow["name"] = p.target;
-          }
-          bindings.push_back(std::move(arow));
-        }
-        srow["addresses"] = std::move(bindings);
-      }
+      if (!sf.addresses.empty())
+        srow["addresses"] = describe_addresses(sf.addresses);
       static_fields.push_back(std::move(srow));
     }
     if (!bases.empty())
@@ -1556,27 +1912,6 @@ Json ModuleDeclarations::json() const {
                             {"location", site(alias.location)},
                             {"target", describe(alias.target)},
                             {"exported", alias.exported}});
-  auto describe_addresses = [&](const vector<Object::Address> &addrs) {
-    Json::Array bindings;
-    for (auto &p : addrs) {
-      if (p.is_function) {
-        bindings.emplace_back(Json{{"slot", p.slot}, {"function", p.target}});
-        continue;
-      }
-      Json arow{{"slot", p.slot},
-                {"offset", p.offset},
-                {"first", p.first},
-                {"last", p.last}};
-      if (p.is_string) {
-        arow["string"] = hex_bytes(p.string_bytes);
-        arow["align"] = p.string_align;
-      } else {
-        arow["name"] = p.target;
-      }
-      bindings.push_back(std::move(arow));
-    }
-    return bindings;
-  };
   Json::Array variables;
   for (auto &[name, v] : objects) {
     Json row{{"name", name},
@@ -1661,41 +1996,11 @@ Json ModuleDeclarations::json() const {
   }
   Json::Array patterns;
   for (auto &def : templates) {
-    Json::Array params;
-    for (auto &param : def.parameters) {
-      Json item{{"name", param.name}};
-      if (param.is_pack)
-        item["pack"] = true;
-      if (param.is_template) {
-        item["kind"] = "template";
-        Json::Array tps;
-        for (const auto &sub : param.template_params) {
-          Json srow{{"name", sub.name}};
-          if (!sub.is_type())
-            srow["value_type"] = sub.value_type;
-          tps.push_back(std::move(srow));
-        }
-        item["parameters"] = std::move(tps);
-      } else if (!param.is_type()) {
-        if (param.value_type_desc)
-          item["type_desc"] = describe(*param.value_type_desc);
-        else {
-          item["value_type"] = param.value_type;
-          if (param.enum_value_type)
-            item["enum_value_type"] = true;
-        }
-      }
-      if (param.default_value)
-        item["default_value"] = param.default_value->json();
-      if (param.fallback)
-        item["default_type"] = describe(*param.fallback);
-      params.push_back(std::move(item));
-    }
     Json row{{"name", def.name},
              {"location", site(def.location)},
              {"declaration", site(def.declaration)},
              {"exported", def.exported},
-             {"parameters", std::move(params)}};
+             {"parameters", template_parameters(def.parameters)}};
     if (def.constraint)
       row["constraint"] = def.constraint->json();
     if (def.is_partial) {
@@ -1725,13 +2030,9 @@ Json ModuleDeclarations::json() const {
             item["bit_width"] = f.bit_width->json();
           if (f.alignment_expr)
             item["alignment"] = f.alignment_expr->json();
-          if (f.has_initializer()) {
-            Json init{{"location", site(f.init_location)},
-                      {"brace", f.brace_init}};
-            if (f.value_init)
-              init["value_init"] = true;
-            else
-              init["expression"] = f.default_value->json();
+          if (f.default_value) {
+            auto init = f.default_value->member_initializer();
+            init["location"] = site(f.init_location);
             item["initializer"] = std::move(init);
           }
           fields.push_back(std::move(item));
@@ -1794,10 +2095,12 @@ Json ModuleDeclarations::json() const {
             Json srow{{"name", s.name},
                       {"location", site(s.location)},
                       {"value", s.value->json()}};
-            if (s.deduced_type)
+            if (s.type.plain_auto())
               srow["deduced"] = true;
             else
               srow["type"] = describe(s.type);
+            if (s.shared_auto)
+              srow["shared_auto"] = true;
             if (s.access != Access::Public)
               srow["access"] = access_name(s.access);
             statics.push_back(std::move(srow));
@@ -1831,6 +2134,10 @@ Json ModuleDeclarations::json() const {
             Json mrow{{"base", describe(mu.base)},
                       {"name", mu.name},
                       {"location", site(mu.location)}};
+            if (mu.kind == MemberUsingKind::Constructor)
+              mrow["constructor"] = true;
+            if (mu.kind == MemberUsingKind::Type)
+              mrow["typename"] = true;
             if (mu.access != Access::Public)
               mrow["access"] = access_name(mu.access);
             mus.push_back(std::move(mrow));
@@ -1861,15 +2168,6 @@ Json ModuleDeclarations::json() const {
         if (!r.ctors.empty()) {
           Json::Array cs;
           for (auto &c : r.ctors) {
-            Json::Array ps;
-            for (auto &p : c.params) {
-              Json prow{{"name", p.name},
-                        {"location", site(p.location)},
-                        {"type", describe(p.type)}};
-              if (p.default_value)
-                prow["default"] = p.default_value->json();
-              ps.push_back(std::move(prow));
-            }
             Json::Array inits;
             for (auto &ci : c.inits) {
               Json::Array args;
@@ -1887,7 +2185,7 @@ Json ModuleDeclarations::json() const {
               inits.push_back(std::move(irow));
             }
             Json crow{{"location", site(c.location)},
-                      {"parameters", std::move(ps)},
+                      {"parameters", function_parameters(c.params)},
                       {"initializers", std::move(inits)},
                       {"explicit", c.is_explicit},
                       {"constexpr", c.is_constexpr},
@@ -1957,20 +2255,9 @@ Json ModuleDeclarations::json() const {
         if (!r.methods.empty()) {
           Json::Array ms;
           for (auto &m : r.methods) {
-            Json::Array ps;
-            for (auto &p : m.params) {
-              Json prow{{"name", p.name},
-                        {"location", site(p.location)},
-                        {"type", describe(p.type)}};
-              if (p.is_object_param)
-                prow["object"] = true;
-              if (p.default_value)
-                prow["default"] = p.default_value->json();
-              ps.push_back(std::move(prow));
-            }
             Json mrow{{"name", m.name},
                       {"location", site(m.location)},
-                      {"parameters", std::move(ps)},
+                      {"parameters", function_parameters(m.params)},
                       {"static", m.is_static},
                       {"const", m.is_const},
                       {"constexpr", m.is_constexpr},
@@ -1982,9 +2269,9 @@ Json ModuleDeclarations::json() const {
               mrow["return_expr"] = m.return_expr->json();
             if (!m.deletion_message.empty())
               mrow["deletion_message"] = m.deletion_message;
-            if (m.deduced_result != DeducedReturn::None)
+            if (m.deduced_result != DeducedType::None)
               mrow["deduced_result"] =
-                  m.deduced_result == DeducedReturn::DecltypeAuto
+                  m.deduced_result == DeducedType::DecltypeAuto
                       ? "decltype(auto)"
                       : "auto";
             else
@@ -2010,60 +2297,20 @@ Json ModuleDeclarations::json() const {
         if (!r.member_templates.empty()) {
           Json::Array mts;
           for (auto &mt : r.member_templates) {
-            Json::Array tparams;
-            for (auto &param : mt.template_params) {
-              Json item{{"name", param.name}};
-              if (param.is_pack)
-                item["pack"] = true;
-              if (param.is_template) {
-                item["kind"] = "template";
-                Json::Array tps;
-                for (const auto &sub : param.template_params) {
-                  Json srow{{"name", sub.name}};
-                  if (!sub.is_type())
-                    srow["value_type"] = sub.value_type;
-                  tps.push_back(std::move(srow));
-                }
-                item["parameters"] = std::move(tps);
-              } else if (!param.is_type()) {
-                if (param.value_type_desc)
-                  item["type_desc"] = describe(*param.value_type_desc);
-                else {
-                  item["value_type"] = param.value_type;
-                  if (param.enum_value_type)
-                    item["enum_value_type"] = true;
-                }
-              }
-              if (param.default_value)
-                item["default_value"] = param.default_value->json();
-              if (param.fallback)
-                item["default_type"] = describe(*param.fallback);
-              tparams.push_back(std::move(item));
-            }
-            Json::Array ps;
-            for (auto &p : mt.params) {
-              Json prow{{"name", p.name},
-                        {"location", site(p.location)},
-                        {"type", describe(p.type)}};
-              if (p.is_pack)
-                prow["pack"] = true;
-              if (p.default_value)
-                prow["default"] = p.default_value->json();
-              ps.push_back(std::move(prow));
-            }
             Json mtrow{{"name", mt.name},
                        {"location", site(mt.location)},
-                       {"template_parameters", std::move(tparams)},
-                       {"parameters", std::move(ps)},
+                       {"template_parameters",
+                        template_parameters(mt.template_params)},
+                       {"parameters", function_parameters(mt.params)},
                        {"return_expr", mt.return_expr->json()},
                        {"static", mt.is_static},
                        {"const", mt.is_const},
                        {"constexpr", mt.is_constexpr},
                        {"consteval", mt.is_consteval},
                        {"noexcept", mt.is_noexcept}};
-            if (mt.deduced_result != DeducedReturn::None)
+            if (mt.deduced_result != DeducedType::None)
               mtrow["deduced_result"] =
-                  mt.deduced_result == DeducedReturn::DecltypeAuto
+                  mt.deduced_result == DeducedType::DecltypeAuto
                       ? "decltype(auto)"
                       : "auto";
             else
@@ -2099,7 +2346,7 @@ Json ModuleDeclarations::json() const {
     } else if (def.variable) {
       auto &vp = *def.variable;
       Json vrow{{"inline", vp.is_inline}, {"value", vp.value->json()}};
-      if (vp.deduced_type)
+      if (vp.type.plain_auto())
         vrow["deduced"] = true;
       else
         vrow["type"] = describe(vp.type);
@@ -2108,18 +2355,7 @@ Json ModuleDeclarations::json() const {
       row["concept"] = true;
     } else if (def.function) {
       auto &ft = *def.function;
-      Json::Array ps;
-      for (auto &p : ft.params) {
-        Json prow{{"name", p.name},
-                  {"location", site(p.location)},
-                  {"type", describe(p.type)}};
-        if (p.is_pack)
-          prow["pack"] = true;
-        if (p.default_value)
-          prow["default"] = p.default_value->json();
-        ps.push_back(std::move(prow));
-      }
-      Json frow{{"parameters", std::move(ps)},
+      Json frow{{"parameters", function_parameters(ft.params)},
                 {"constexpr", ft.is_constexpr},
                 {"consteval", ft.is_consteval},
                 {"inline", ft.is_inline},
@@ -2130,10 +2366,10 @@ Json ModuleDeclarations::json() const {
         frow["return_expr"] = ft.return_expr->json();
       if (!ft.deletion_message.empty())
         frow["deletion_message"] = ft.deletion_message;
-      if (ft.deduced_result != DeducedReturn::None)
-        frow["deduced_result"] =
-            ft.deduced_result == DeducedReturn::DecltypeAuto ? "decltype(auto)"
-                                                             : "auto";
+      if (ft.deduced_result != DeducedType::None)
+        frow["deduced_result"] = ft.deduced_result == DeducedType::DecltypeAuto
+                                     ? "decltype(auto)"
+                                     : "auto";
       else
         frow["result"] = describe(ft.result);
       if (ft.trailing_constraint)
@@ -2233,6 +2469,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       break;
     start = dot + 1;
   }
+  PatternReader reader{dialect};
   ModuleDeclarations result;
   result.location = site(stored);
   for (auto &edge : stored.at("imports").array()) {
@@ -2240,8 +2477,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     require(!id.empty() && id != name);
     result.imports.push_back({id, site(edge), edge.at("reexport").boolean()});
   }
-  auto qualified = [&](const Json &row, bool function = false) {
-    auto &id = row.at("name").str();
+  auto check_name = [&](const string &id, bool function) {
     auto split = id.rfind("::");
     if (split == string::npos)
       identifier(id, dialect, function);
@@ -2249,7 +2485,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(result.spaces.contains(id.substr(0, split)));
       identifier(id.substr(split + 2), dialect, function);
     }
+  };
+  auto qualified = [&](const Json &row, bool function = false) {
+    auto &id = row.at("name").str();
+    check_name(id, function);
     return id;
+  };
+  auto read_addresses = [&](const Json &bindings, size_t size) {
+    auto addresses = read_bindings(bindings, size, true);
+    for (auto &p : addresses)
+      if (!p.is_string)
+        check_name(p.target, p.is_function);
+    return addresses;
   };
   for (auto &row : stored.at("namespaces").array()) {
     auto id = qualified(row);
@@ -2420,7 +2667,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 member.get("initializer").null());
         item.has_initializer = true;
         item.expression =
-            read_value(member.at("expression"), {}, earlier_fields);
+            reader.value(member.at("expression"), {}, earlier_fields);
       } else if (!member.get("initializer").null()) {
         auto &text = member.at("initializer").str();
         require(!field.empty() && !text.empty() &&
@@ -2536,7 +2783,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           if (!p.get("default_expression").null()) {
             require(p.get("default_initializer").null());
             item.has_default = true;
-            item.default_expr = read_value(p.at("default_expression"), {});
+            item.default_expr = reader.value(p.at("default_expression"), {});
           } else if (!p.get("default_initializer").null()) {
             auto &text = p.at("default_initializer").str();
             require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
@@ -2561,19 +2808,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               require(seen.contains(tname));
             m.initializers.push_back(
                 {tname, is_base,
-                 read_value(in.at("expression"), visible_params,
-                            earlier_fields)});
+                 reader.value(in.at("expression"), visible_params,
+                              earlier_fields)});
           }
         }
         if (!mrow.get("return_expr").null()) {
           require(!m.is_ctor && !m.is_dtor && !m.is_defaulted &&
                   !m.is_deleted && !m.is_virtual && !m.is_pure && !m.variadic &&
                   (m.is_constexpr || m.is_consteval || m.is_inline));
-          m.return_expr = read_value(mrow.at("return_expr"), visible_params,
-                                     (m.is_static || record.is_union)
-                                         ? std::span<const string>{}
-                                         : earlier_fields,
-                                     !record.is_union, 0, true, true);
+          m.return_expr = reader.value(mrow.at("return_expr"), visible_params,
+                                       (m.is_static || record.is_union)
+                                           ? std::span<const string>{}
+                                           : earlier_fields,
+                                       !record.is_union, 0, true, true);
         }
         if (!m.is_ctor && !m.is_dtor && !m.is_defaulted && !m.is_deleted)
           require(!(m.is_constexpr || m.is_consteval || m.is_inline) ||
@@ -2616,52 +2863,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                   text.find_first_not_of("0123456789abcdef") == string::npos);
           sf.value = unhex(text);
         }
-        if (!srow.get("addresses").null()) {
-          auto &bindings = srow.at("addresses").array();
-          require(!bindings.empty() && bindings.size() <= sf.value.size() / 8);
-          int next = 0;
-          for (auto &item : bindings) {
-            auto slot = item.at("slot").integer();
-            require(slot >= next && size_t(slot) + 8 <= sf.value.size() &&
-                    item.get("symbol").null());
-            next = slot + 8;
-            if (!item.get("function").null()) {
-              require(item.get("name").null() && item.get("string").null());
-              auto &fname = item.at("function").str();
-              auto split = fname.rfind("::");
-              if (split == string::npos)
-                identifier(fname, dialect, true);
-              else {
-                require(result.spaces.contains(fname.substr(0, split)));
-                identifier(fname.substr(split + 2), dialect, true);
-              }
-              sf.addresses.push_back(
-                  {slot, fname, 0, 0, 0, false, {}, 1, true});
-            } else if (!item.get("string").null()) {
-              require(item.get("name").null());
-              auto &shex = item.at("string").str();
-              require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
-                      shex.size() % 2 == 0 &&
-                      shex.find_first_not_of("0123456789abcdef") ==
-                          string::npos);
-              int salign =
-                  item.get("align").null() ? 1 : item.at("align").integer();
-              require(salign == 1 || salign == 2 || salign == 4);
-              sf.addresses.push_back({slot,
-                                      {},
-                                      item.at("offset").integer(),
-                                      item.at("first").integer(),
-                                      item.at("last").integer(),
-                                      true,
-                                      unhex(shex),
-                                      salign});
-            } else {
-              sf.addresses.push_back(
-                  {slot, qualified(item), item.at("offset").integer(),
-                   item.at("first").integer(), item.at("last").integer()});
-            }
-          }
-        }
+        if (!srow.get("addresses").null())
+          sf.addresses = read_addresses(srow.at("addresses"), sf.value.size());
         record.static_fields.push_back(std::move(sf));
       }
     }
@@ -2750,50 +2953,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                    row.at("exported").boolean()})
                 .second);
   }
-  auto read_addresses = [&](const Json &bindings_json, size_t value_size) {
-    vector<Object::Address> out;
-    auto &bindings = bindings_json.array();
-    require(!bindings.empty() && bindings.size() <= value_size / 8);
-    int next = 0;
-    for (auto &item : bindings) {
-      auto slot = item.at("slot").integer();
-      require(slot >= next && size_t(slot) + 8 <= value_size &&
-              item.get("symbol").null());
-      next = slot + 8;
-      if (!item.get("function").null()) {
-        require(item.get("name").null() && item.get("string").null());
-        auto &fname = item.at("function").str();
-        auto split = fname.rfind("::");
-        if (split == string::npos)
-          identifier(fname, dialect, true);
-        else {
-          require(result.spaces.contains(fname.substr(0, split)));
-          identifier(fname.substr(split + 2), dialect, true);
-        }
-        out.push_back({slot, fname, 0, 0, 0, false, {}, 1, true});
-      } else if (!item.get("string").null()) {
-        require(item.get("name").null());
-        auto &shex = item.at("string").str();
-        require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
-                shex.size() % 2 == 0 &&
-                shex.find_first_not_of("0123456789abcdef") == string::npos);
-        int salign = item.get("align").null() ? 1 : item.at("align").integer();
-        require(salign == 1 || salign == 2 || salign == 4);
-        out.push_back({slot,
-                       {},
-                       item.at("offset").integer(),
-                       item.at("first").integer(),
-                       item.at("last").integer(),
-                       true,
-                       unhex(shex),
-                       salign});
-      } else {
-        out.push_back({slot, qualified(item), item.at("offset").integer(),
-                       item.at("first").integer(), item.at("last").integer()});
-      }
-    }
-    return out;
-  };
   if (!stored.get("objects").null())
     for (auto &row : stored.at("objects").array()) {
       auto id = qualified(row);
@@ -2845,68 +3004,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
            std::move(v)});
     }
   for (auto &row : stored.at("templates").array()) {
-    auto &params = row.at("parameters").array();
-    require(!params.empty());
     TypeTemplate entry{qualified(row), site(row), site(row, "declaration"),
                        row.at("exported").boolean()};
     FileSet seen;
-    bool defaults = false;
-    for (size_t pi = 0; pi < params.size(); ++pi) {
-      auto &p = params[pi];
-      auto &id = p.at("name").str();
-      identifier(id, dialect);
-      require(seen.insert(id).second);
-      TemplateParameter item{id};
-      if (!p.get("pack").null())
-        item.is_pack = p.at("pack").boolean();
-      if (!p.get("kind").null() && p.at("kind").str() == "template") {
-        require(!item.is_pack && p.get("type_desc").null() &&
-                p.get("value_type").null());
-        item.is_template = true;
-        auto &tps = p.at("parameters").array();
-        require(!tps.empty());
-        for (const auto &sub : tps) {
-          auto &sn = sub.at("name").str();
-          identifier(sn, dialect);
-          TemplateParameter tp{sn};
-          if (!sub.get("value_type").null())
-            tp.value_type = sub.at("value_type").str();
-          item.template_params.push_back(std::move(tp));
-        }
-      } else if (!p.get("type_desc").null()) {
-        require(p.get("value_type").null());
-        item.value_type_desc = type(p.at("type_desc"));
-      } else if (!p.get("value_type").null()) {
-        auto &vname = p.at("value_type").str();
-        bool is_enum_val = !p.get("enum_value_type").null() &&
-                           p.at("enum_value_type").boolean();
-        if (is_enum_val) {
-          require(!vname.empty());
-          item.enum_value_type = true;
-        } else
-          require(vname == "auto" ||
-                  DependentValue::scalar_kind(vname).has_value());
-        item.value_type = vname;
-      }
-      if (!p.get("default_type").null()) {
-        require(item.is_type());
-        item.fallback = read_pattern(p.at("default_type"), entry.parameters);
-      }
-      if (!p.get("default_value").null()) {
-        require(!item.is_type());
-        item.default_value =
-            read_value(p.at("default_value"), entry.parameters);
-      }
-      require(!item.is_pack || (pi + 1 == params.size() && !item.fallback &&
-                                !item.default_value));
-      if (item.fallback || item.default_value)
-        defaults = true;
-      else
-        require(!defaults);
-      entry.parameters.push_back(std::move(item));
-    }
+    entry.parameters = reader.template_head(row.at("parameters"), seen,
+                                            !row.get("function").null());
     if (!row.get("constraint").null())
-      entry.constraint = read_value(row.at("constraint"), entry.parameters);
+      entry.constraint = reader.value(row.at("constraint"), entry.parameters);
     if (!row.get("partial").null() && row.at("partial").boolean()) {
       require(!entry.exported &&
               (!row.get("record").null() || !row.get("variable").null()));
@@ -2916,10 +3020,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       for (auto &arg : pargs)
         if (arg.at("kind").str() == "value")
           entry.partial_arguments.emplace_back().value =
-              read_value(arg.at("expression"), entry.parameters);
+              reader.value(arg.at("expression"), entry.parameters);
         else
           entry.partial_arguments.push_back(
-              read_pattern(arg, entry.parameters));
+              reader.pattern(arg, entry.parameters));
     }
     if (!row.get("record").null()) {
       require(row.get("target").null() && row.get("concept").null());
@@ -2933,7 +3037,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         if (!record.get("bases").null()) {
           require(!body.is_union);
           for (auto &b : record.at("bases").array()) {
-            auto btype = read_pattern(b.at("type"), entry.parameters);
+            auto btype = reader.pattern(b.at("type"), entry.parameters);
             require(btype.layers.empty() && !btype.cv.constant &&
                     !btype.cv.vol);
             bool is_virtual =
@@ -2963,7 +3067,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               require(eseen.insert(en).second);
               ValuePattern ev;
               if (!erow.get("value").null())
-                ev = read_value(erow.at("value"), entry.parameters);
+                ev = reader.value(erow.at("value"), entry.parameters);
               ne.enumerators.push_back({en, site(erow), std::move(ev)});
             }
             body.nested_enums.push_back(std::move(ne));
@@ -2975,27 +3079,31 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             identifier(id, dialect);
             require(!seen.contains(id) && fields.insert(id).second);
             body.aliases.push_back(
-                {id, site(a), read_pattern(a.at("type"), entry.parameters),
+                {id, site(a), reader.pattern(a.at("type"), entry.parameters),
                  read_access(a)});
           }
         }
+        vector<string> static_data;
         if (!record.get("statics").null()) {
           for (auto &s : record.at("statics").array()) {
             auto &id = s.at("name").str();
             identifier(id, dialect);
             require(!seen.contains(id) && fields.insert(id).second);
-            bool deduced_type =
-                !s.get("deduced").null() && s.at("deduced").boolean();
-            Pattern st;
-            if (deduced_type) {
-              require(s.get("type").null());
-            } else {
-              st = read_pattern(s.at("type"), entry.parameters);
-              require(st.layers.empty());
+            auto st = reader.constant_type(s, entry.parameters, site(s));
+            bool shared_auto =
+                !s.get("shared_auto").null() && s.at("shared_auto").boolean();
+            auto access = read_access(s);
+            if (shared_auto) {
+              require(st.deduced() && !body.statics.empty());
+              auto &previous = body.statics.back();
+              require(previous.type.placeholder == st.placeholder &&
+                      previous.type.cv == st.cv && previous.access == access);
             }
-            body.statics.push_back({id, site(s), std::move(st),
-                                    read_value(s.at("value"), entry.parameters),
-                                    read_access(s), deduced_type});
+            body.statics.push_back(
+                {id, site(s), std::move(st),
+                 reader.value(s.at("value"), entry.parameters, static_data),
+                 access, shared_auto});
+            static_data.push_back(id);
           }
         }
         if (!record.get("static_asserts").null()) {
@@ -3005,7 +3113,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               msg = sarow.at("message").str();
             body.static_asserts.push_back(
                 {site(sarow),
-                 read_value(sarow.at("condition"), entry.parameters),
+                 reader.value(sarow.at("condition"), entry.parameters,
+                              static_data),
                  std::move(msg)});
           }
         }
@@ -3019,13 +3128,21 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         if (!record.get("member_usings").null()) {
           require(!body.is_union);
           for (auto &mrow : record.at("member_usings").array()) {
-            auto btype = read_pattern(mrow.at("base"), entry.parameters);
+            auto btype = reader.pattern(mrow.at("base"), entry.parameters);
             require(btype.layers.empty() && !btype.cv.constant &&
                     !btype.cv.vol);
             auto &name = mrow.at("name").str();
             identifier(name, dialect);
+            auto kind = MemberUsingKind::Name;
+            if (!mrow.get("constructor").null() &&
+                mrow.at("constructor").boolean())
+              kind = MemberUsingKind::Constructor;
+            if (!mrow.get("typename").null() && mrow.at("typename").boolean()) {
+              require(kind == MemberUsingKind::Name);
+              kind = MemberUsingKind::Type;
+            }
             body.member_usings.push_back(
-                {std::move(btype), name, site(mrow), read_access(mrow)});
+                {std::move(btype), name, site(mrow), read_access(mrow), kind});
           }
         }
         if (!record.get("defaulted_eqs").null()) {
@@ -3038,12 +3155,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!eq.get("noexcept_expr").null()) {
               require(!is_noexcept);
               noexcept_expr =
-                  read_value(eq.at("noexcept_expr"), entry.parameters);
+                  reader.value(eq.at("noexcept_expr"), entry.parameters);
             }
             ValuePattern constraint_expr;
             if (!eq.get("constraint_expr").null())
               constraint_expr =
-                  read_value(eq.at("constraint_expr"), entry.parameters);
+                  reader.value(eq.at("constraint_expr"), entry.parameters);
             bool is_spaceship =
                 !eq.get("spaceship").null() && eq.at("spaceship").boolean();
             string ordering;
@@ -3060,7 +3177,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                  std::move(constraint_expr)});
           }
         }
-        vector<string> earlier_fields;
+        auto visible_data = static_data;
         size_t initialized = 0;
         for (auto &field : record.at("fields").array()) {
           auto &id = field.at("name").str();
@@ -3069,40 +3186,49 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                          fields.insert(id).second));
           ClassTemplate::Member item{
               id, site(field), field.at("mutable").boolean(),
-              read_pattern(field.at("type"), entry.parameters)};
+              reader.pattern(field.at("type"), entry.parameters)};
           item.access = read_access(field);
           if (!field.get("no_unique_address").null())
             item.no_unique_address = field.at("no_unique_address").boolean();
           if (!field.get("bit_width").null())
             item.bit_width =
-                read_value(field.at("bit_width"), entry.parameters);
+                reader.value(field.at("bit_width"), entry.parameters);
           if (!field.get("alignment").null())
             item.alignment_expr =
-                read_value(field.at("alignment"), entry.parameters);
+                reader.value(field.at("alignment"), entry.parameters);
           require(!item.bit_width ||
                   (!item.no_unique_address && !item.alignment_expr));
           if (!field.get("initializer").null()) {
             require(!body.is_union || ++initialized <= 1);
             auto &init = field.at("initializer");
             item.init_location = site(init);
-            item.brace_init = init.at("brace").boolean();
+            bool direct = init.at("brace").boolean();
+            std::shared_ptr<DependentValue> value;
             if (!init.get("value_init").null()) {
-              item.value_init = init.at("value_init").boolean();
-              require(item.value_init && init.get("expression").null());
+              require(init.at("value_init").boolean() &&
+                      init.get("expression").null());
             } else {
-              item.default_value = read_value(
-                  init.at("expression"), entry.parameters,
-                  body.is_union ? std::span<const string>{} : earlier_fields);
-              if (body.is_union)
-                require(!item.default_value->is_init);
+              value = reader.value(init.at("expression"), entry.parameters,
+                                   body.is_union ? static_data : visible_data,
+                                   false, 0, false, false, false, true);
+              require(!value->direct_init);
             }
+            // Restore compact field encodings once, before substitution.
+            if (!value || (direct && !value->is_init)) {
+              auto list = std::make_shared<DependentValue>();
+              list->loc = item.init_location;
+              list->is_init = true;
+              if (value)
+                list->elements.push_back({value});
+              value = std::move(list);
+            }
+            value->direct_init = direct;
+            item.default_value = std::move(value);
           }
-          if (!body.is_union)
-            earlier_fields.push_back(id);
+          visible_data.push_back(id);
           body.fields.push_back(std::move(item));
         }
         if (!record.get("constructors").null()) {
-          require(!body.is_union);
           for (auto &crow : record.at("constructors").array()) {
             bool is_explicit = crow.at("explicit").boolean();
             bool is_constexpr = crow.at("constexpr").boolean();
@@ -3132,39 +3258,22 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!crow.get("explicit_expr").null()) {
               require(!is_explicit);
               tc.explicit_expr =
-                  read_value(crow.at("explicit_expr"), entry.parameters);
+                  reader.value(crow.at("explicit_expr"), entry.parameters);
             }
             if (!crow.get("noexcept_expr").null()) {
               require(!is_noexcept);
               tc.noexcept_expr =
-                  read_value(crow.at("noexcept_expr"), entry.parameters);
+                  reader.value(crow.at("noexcept_expr"), entry.parameters);
             }
             if (!crow.get("constraint_expr").null())
               tc.constraint_expr =
-                  read_value(crow.at("constraint_expr"), entry.parameters);
-            FileSet pseen;
-            bool saw_default = false;
-            for (auto &p : crow.at("parameters").array()) {
-              auto &pid = p.at("name").str();
-              if (!pid.empty()) {
-                identifier(pid, dialect);
-                require(pseen.insert(pid).second);
-              }
-              ValuePattern dval;
-              if (!p.get("default").null()) {
-                saw_default = true;
-                dval = read_value(p.at("default"), entry.parameters);
-              } else {
-                require(!saw_default);
-              }
-              tc.params.push_back(
-                  {pid, site(p),
-                   read_pattern(p.at("type"), entry.parameters, 0, true),
-                   std::move(dval)});
-            }
+                  reader.value(crow.at("constraint_expr"), entry.parameters);
+            reader.parameters(crow, entry.parameters, tc.params,
+                              ParameterForm::Ordinary);
             FileSet seen_fields;
             vector<bool> seen_bases(body.bases.size(), false);
             auto &init_rows = crow.at("initializers").array();
+            require(!body.is_union || init_rows.size() <= 1);
             for (auto &irow : init_rows) {
               ClassTemplate::TemplateCtorInit ci;
               ci.location = site(irow);
@@ -3185,25 +3294,30 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               } else {
                 auto &target = irow.at("target").str();
                 identifier(target, dialect);
-                require(std::ranges::find(earlier_fields, target) !=
-                            earlier_fields.end() &&
+                require(std::ranges::find(visible_data, target) !=
+                            visible_data.end() &&
+                        std::ranges::find(static_data, target) ==
+                            static_data.end() &&
                         seen_fields.insert(target).second);
                 ci.target = target;
               }
               for (auto &a : irow.at("arguments").array())
-                ci.args.push_back(read_value(
-                    a, entry.parameters, earlier_fields, false,
-                    tc.params.size(), false, false, !body.bases.empty()));
+                ci.args.push_back(reader.value(
+                    a, entry.parameters, visible_data, false, tc.params.size(),
+                    false, false, !body.bases.empty()));
               require(ci.value_init == ci.args.empty());
+              if (ci.args.size() > 1)
+                require(std::ranges::none_of(
+                    ci.args, [](const auto &arg) { return arg->direct_init; }));
               tc.inits.push_back(std::move(ci));
             }
             if (is_defaulted || is_deleted)
               require(tc.params.empty() && tc.inits.empty());
             if (!crow.get("body").null()) {
               require(!is_defaulted && !is_deleted);
-              tc.body = read_value(crow.at("body"), entry.parameters,
-                                   earlier_fields, true, tc.params.size(), true,
-                                   false, !body.bases.empty(), true, true);
+              tc.body = reader.value(crow.at("body"), entry.parameters,
+                                     visible_data, true, tc.params.size(), true,
+                                     false, !body.bases.empty(), true, true);
             }
             body.ctors.push_back(std::move(tc));
           }
@@ -3218,12 +3332,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!arow.get("noexcept_expr").null()) {
               require(!is_noexcept);
               noexcept_expr =
-                  read_value(arow.at("noexcept_expr"), entry.parameters);
+                  reader.value(arow.at("noexcept_expr"), entry.parameters);
             }
             ValuePattern constraint_expr;
             if (!arow.get("constraint_expr").null())
               constraint_expr =
-                  read_value(arow.at("constraint_expr"), entry.parameters);
+                  reader.value(arow.at("constraint_expr"), entry.parameters);
             string del_msg;
             if (!arow.get("deletion_message").null()) {
               del_msg = arow.at("deletion_message").str();
@@ -3238,7 +3352,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
         }
         if (!record.get("destructors").null()) {
-          require(!body.is_union);
           for (auto &drow : record.at("destructors").array()) {
             bool is_defaulted = drow.at("defaulted").boolean();
             bool is_deleted = drow.at("deleted").boolean();
@@ -3247,18 +3360,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!drow.get("noexcept_expr").null()) {
               require(!is_noexcept);
               noexcept_expr =
-                  read_value(drow.at("noexcept_expr"), entry.parameters);
+                  reader.value(drow.at("noexcept_expr"), entry.parameters);
             }
             ValuePattern constraint_expr;
             if (!drow.get("constraint_expr").null())
               constraint_expr =
-                  read_value(drow.at("constraint_expr"), entry.parameters);
+                  reader.value(drow.at("constraint_expr"), entry.parameters);
             ValuePattern body_val;
             if (!drow.get("body").null()) {
               require(!is_defaulted && !is_deleted);
-              body_val = read_value(drow.at("body"), entry.parameters,
-                                    earlier_fields, true, 0, true, false,
-                                    !body.bases.empty(), true, true);
+              body_val = reader.value(drow.at("body"), entry.parameters,
+                                      visible_data, true, 0, true, false,
+                                      !body.bases.empty(), true, true);
             } else {
               require(is_defaulted != is_deleted);
             }
@@ -3275,7 +3388,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
         }
         if (!record.get("methods").null()) {
-          require(!body.is_union);
           for (auto &mrow : record.at("methods").array()) {
             auto &mname = mrow.at("name").str();
             bool is_conversion = !mrow.get("conversion").null() &&
@@ -3293,7 +3405,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!mrow.get("explicit_expr").null()) {
               require(!is_explicit);
               explicit_expr =
-                  read_value(mrow.at("explicit_expr"), entry.parameters);
+                  reader.value(mrow.at("explicit_expr"), entry.parameters);
             }
             bool is_static = mrow.at("static").boolean();
             bool is_const = mrow.at("const").boolean();
@@ -3304,12 +3416,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!mrow.get("noexcept_expr").null()) {
               require(!is_noexcept);
               noexcept_expr =
-                  read_value(mrow.at("noexcept_expr"), entry.parameters);
+                  reader.value(mrow.at("noexcept_expr"), entry.parameters);
             }
             ValuePattern constraint_expr;
             if (!mrow.get("constraint_expr").null())
               constraint_expr =
-                  read_value(mrow.at("constraint_expr"), entry.parameters);
+                  reader.value(mrow.at("constraint_expr"), entry.parameters);
             K ref_qualifier = K::Void;
             if (!mrow.get("ref").null()) {
               auto &rk = mrow.at("ref").str();
@@ -3327,18 +3439,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             require(!(is_static && is_const) &&
                     !(is_constexpr && is_consteval));
-            DeducedReturn deduced_result = DeducedReturn::None;
+            DeducedType deduced_result = DeducedType::None;
             Pattern mresult;
             if (!mrow.get("deduced_result").null()) {
               require(mrow.get("result").null() && !is_conversion);
               auto &dk = mrow.at("deduced_result").str();
               require(dk == "auto" || dk == "decltype(auto)");
               deduced_result = dk == "decltype(auto)"
-                                   ? DeducedReturn::DecltypeAuto
-                                   : DeducedReturn::Auto;
+                                   ? DeducedType::DecltypeAuto
+                                   : DeducedType::Auto;
             } else {
-              mresult = read_pattern(mrow.at("result"), entry.parameters, 0,
-                                     !is_conversion);
+              mresult = reader.pattern(mrow.at("result"), entry.parameters, 0,
+                                       !is_conversion);
             }
             ClassTemplate::TemplateMethod tm{mname,
                                              site(mrow),
@@ -3360,34 +3472,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                              std::move(explicit_expr),
                                              std::move(noexcept_expr),
                                              std::move(constraint_expr)};
-            FileSet pseen;
-            bool saw_default = false;
-            auto &mparams = mrow.at("parameters").array();
-            for (size_t pi = 0; pi < mparams.size(); ++pi) {
-              auto &p = mparams[pi];
-              auto &pid = p.at("name").str();
-              if (!pid.empty()) {
-                identifier(pid, dialect);
-                require(pseen.insert(pid).second);
-              }
-              bool is_object_param =
-                  !p.get("object").null() && p.at("object").boolean();
-              ValuePattern dval;
-              if (!p.get("default").null()) {
-                saw_default = true;
-                dval = read_value(p.at("default"), entry.parameters);
-              } else {
-                require(!saw_default);
-              }
-              if (is_object_param)
-                require(dialect.year >= 23 && pi == 0 && !is_static &&
-                        !is_const && ref_qualifier == K::Void &&
-                        !is_conversion && !dval);
-              tm.params.push_back(
-                  {pid, site(p),
-                   read_pattern(p.at("type"), entry.parameters, 0, true),
-                   std::move(dval), is_object_param});
-            }
+            bool allow_object = !is_static && !is_const &&
+                                ref_qualifier == K::Void && !is_conversion;
+            reader.parameters(mrow, entry.parameters, tm.params,
+                              allow_object ? ParameterForm::ExplicitObject
+                                           : ParameterForm::Ordinary);
             if (is_conversion)
               require(tm.params.empty());
             bool has_object_param =
@@ -3396,17 +3485,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (is_deleted) {
               require(mrow.get("return_expr").null());
             } else {
-              tm.return_expr = read_value(
+              tm.return_expr = reader.value(
                   mrow.at("return_expr"), entry.parameters,
-                  implicit_obj ? earlier_fields : std::span<const string>{},
-                  true, tm.params.size(), true, false,
+                  implicit_obj ? visible_data : static_data, true,
+                  tm.params.size(), true, false,
                   implicit_obj && !body.bases.empty(), implicit_obj, true);
             }
             body.methods.push_back(std::move(tm));
           }
         }
         if (!record.get("member_templates").null()) {
-          require(!body.is_union);
           for (auto &mtrow : record.at("member_templates").array()) {
             auto &mtname = mtrow.at("name").str();
             identifier(mtname, dialect);
@@ -3433,127 +3521,40 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             mt.is_consteval = is_consteval;
             mt.is_noexcept = is_noexcept;
             mt.ref_qualifier = ref_qualifier;
-            auto &tparams = mtrow.at("template_parameters").array();
-            require(!tparams.empty());
-            FileSet tseen;
-            bool tdefaults = false;
-            for (size_t pi = 0; pi < tparams.size(); ++pi) {
-              auto &p = tparams[pi];
-              auto &id = p.at("name").str();
-              identifier(id, dialect);
-              require(tseen.insert(id).second);
-              TemplateParameter item{id};
-              if (!p.get("pack").null())
-                item.is_pack = p.at("pack").boolean();
-              if (!p.get("kind").null() && p.at("kind").str() == "template") {
-                require(!item.is_pack && p.get("type_desc").null() &&
-                        p.get("value_type").null());
-                item.is_template = true;
-                auto &tps = p.at("parameters").array();
-                require(!tps.empty());
-                for (const auto &sub : tps) {
-                  auto &sn = sub.at("name").str();
-                  identifier(sn, dialect);
-                  TemplateParameter tp{sn};
-                  if (!sub.get("value_type").null())
-                    tp.value_type = sub.at("value_type").str();
-                  item.template_params.push_back(std::move(tp));
-                }
-              } else if (!p.get("type_desc").null()) {
-                require(p.get("value_type").null());
-                item.value_type_desc = type(p.at("type_desc"));
-              } else if (!p.get("value_type").null()) {
-                auto &vname = p.at("value_type").str();
-                bool is_enum_val = !p.get("enum_value_type").null() &&
-                                   p.at("enum_value_type").boolean();
-                if (is_enum_val) {
-                  require(!vname.empty());
-                  item.enum_value_type = true;
-                } else {
-                  require(vname == "auto" ||
-                          DependentValue::scalar_kind(vname).has_value());
-                }
-                item.value_type = vname;
-              }
-              vector<TemplateParameter> cur_combined = entry.parameters;
-              cur_combined.insert(cur_combined.end(),
-                                  mt.template_params.begin(),
-                                  mt.template_params.end());
-              if (!p.get("default_type").null()) {
-                require(item.is_type());
-                item.fallback =
-                    read_pattern(p.at("default_type"), cur_combined);
-              }
-              if (!p.get("default_value").null()) {
-                require(!item.is_type());
-                item.default_value =
-                    read_value(p.at("default_value"), cur_combined);
-              }
-              require(!item.is_pack || (pi + 1 == tparams.size() &&
-                                        !item.fallback && !item.default_value));
-              if (item.fallback || item.default_value)
-                tdefaults = true;
-              else
-                require(!tdefaults);
-              mt.template_params.push_back(std::move(item));
-            }
-            vector<TemplateParameter> combined_params = entry.parameters;
-            combined_params.insert(combined_params.end(),
-                                   mt.template_params.begin(),
-                                   mt.template_params.end());
+            FileSet inner_names;
+            auto combined_params =
+                reader.template_head(mtrow.at("template_parameters"),
+                                     inner_names, true, entry.parameters);
+            mt.template_params.assign(combined_params.begin() +
+                                          entry.parameters.size(),
+                                      combined_params.end());
             if (!mtrow.get("deduced_result").null()) {
               require(mtrow.get("result").null());
               auto &dk = mtrow.at("deduced_result").str();
               require(dk == "auto" || dk == "decltype(auto)");
               mt.deduced_result = dk == "decltype(auto)"
-                                      ? DeducedReturn::DecltypeAuto
-                                      : DeducedReturn::Auto;
+                                      ? DeducedType::DecltypeAuto
+                                      : DeducedType::Auto;
             } else {
               mt.result =
-                  read_pattern(mtrow.at("result"), combined_params, 0, true);
+                  reader.pattern(mtrow.at("result"), combined_params, 0, true);
             }
             if (!mtrow.get("noexcept_expr").null()) {
               require(!is_noexcept);
               mt.noexcept_expr =
-                  read_value(mtrow.at("noexcept_expr"), combined_params);
+                  reader.value(mtrow.at("noexcept_expr"), combined_params);
             }
             if (!mtrow.get("constraint_expr").null())
               mt.constraint_expr =
-                  read_value(mtrow.at("constraint_expr"), combined_params);
-            FileSet pseen;
-            bool saw_default = false;
-            std::optional<size_t> cur_method_pack;
-            auto &mparams = mtrow.at("parameters").array();
-            for (size_t pi = 0; pi < mparams.size(); ++pi) {
-              auto &p = mparams[pi];
-              auto &pid = p.at("name").str();
-              if (!pid.empty()) {
-                identifier(pid, dialect);
-                require(pseen.insert(pid).second);
-              }
-              bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
-              if (is_pack) {
-                require(pi + 1 == mparams.size() && p.get("default").null());
-                cur_method_pack = pi;
-              }
-              ValuePattern dval;
-              if (!p.get("default").null()) {
-                saw_default = true;
-                dval = read_value(p.at("default"), combined_params);
-              } else {
-                require(!saw_default);
-              }
-              mt.params.push_back(
-                  {pid, site(p),
-                   read_pattern(p.at("type"), combined_params, 0, true),
-                   std::move(dval), false, is_pack});
-            }
-            mt.return_expr = read_value(
+                  reader.value(mtrow.at("constraint_expr"), combined_params);
+            auto cur_method_pack =
+                reader.parameters(mtrow, combined_params, mt.params,
+                                  ParameterForm::MemberTemplate);
+            mt.return_expr = reader.value(
                 mtrow.at("return_expr"), combined_params,
-                !is_static ? earlier_fields : std::span<const string>{}, true,
-                mt.params.size(), true, false,
-                !is_static && !body.bases.empty(), !is_static, true,
-                cur_method_pack);
+                !is_static ? visible_data : static_data, true, mt.params.size(),
+                true, false, !is_static && !body.bases.empty(), !is_static,
+                true, cur_method_pack);
             body.member_templates.push_back(std::move(mt));
           }
         }
@@ -3577,19 +3578,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     } else if (!row.get("variable").null()) {
       require(row.get("target").null() && row.get("concept").null());
       auto &vrow = row.at("variable");
-      bool deduced_type =
-          !vrow.get("deduced").null() && vrow.at("deduced").boolean();
-      Pattern vt;
-      if (deduced_type) {
-        require(vrow.get("type").null());
-      } else {
-        vt = read_pattern(vrow.at("type"), entry.parameters);
-        for (auto &layer : vt.layers)
-          require(layer.kind != K::Ref && layer.kind != K::RRef);
-      }
       entry.variable = VariableTemplate{
-          std::move(vt), read_value(vrow.at("value"), entry.parameters),
-          vrow.at("inline").boolean(), deduced_type};
+          reader.constant_type(vrow, entry.parameters, entry.declaration),
+          reader.value(vrow.at("value"), entry.parameters),
+          vrow.at("inline").boolean()};
     } else if (!row.get("concept").null() && row.at("concept").boolean()) {
       require(row.get("target").null() && row.get("record").null() &&
               row.get("variable").null() && row.get("function").null() &&
@@ -3617,50 +3609,25 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(frow.get("result").null());
         auto &dk = frow.at("deduced_result").str();
         require(dk == "auto" || dk == "decltype(auto)");
-        ft.deduced_result = dk == "decltype(auto)" ? DeducedReturn::DecltypeAuto
-                                                   : DeducedReturn::Auto;
+        ft.deduced_result = dk == "decltype(auto)" ? DeducedType::DecltypeAuto
+                                                   : DeducedType::Auto;
       } else {
-        ft.result = read_pattern(frow.at("result"), entry.parameters);
+        ft.result = reader.pattern(frow.at("result"), entry.parameters);
       }
-      FileSet pseen;
-      bool saw_default = false;
-      std::optional<size_t> cur_method_pack;
-      auto &fps = frow.at("parameters").array();
-      for (size_t pi = 0; pi < fps.size(); ++pi) {
-        auto &p = fps[pi];
-        auto &pid = p.at("name").str();
-        if (!pid.empty()) {
-          identifier(pid, dialect);
-          require(pseen.insert(pid).second);
-        }
-        bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
-        if (is_pack) {
-          require(pi + 1 == fps.size() && p.get("default").null());
-          cur_method_pack = pi;
-        }
-        ValuePattern dval;
-        if (!p.get("default").null()) {
-          saw_default = true;
-          dval = read_value(p.at("default"), entry.parameters);
-        } else {
-          require(!saw_default);
-        }
-        ft.params.push_back({pid, site(p),
-                             read_pattern(p.at("type"), entry.parameters),
-                             std::move(dval), false, is_pack});
-      }
+      auto cur_method_pack = reader.parameters(
+          frow, entry.parameters, ft.params, ParameterForm::FreeTemplate);
       if (is_deleted) {
         require(frow.get("return_expr").null());
       } else {
-        ft.return_expr = read_value(frow.at("return_expr"), entry.parameters,
-                                    {}, false, ft.params.size(), true, false,
-                                    false, false, false, cur_method_pack);
+        ft.return_expr = reader.value(frow.at("return_expr"), entry.parameters,
+                                      {}, false, ft.params.size(), true, false,
+                                      false, false, false, cur_method_pack);
       }
       if (!frow.get("trailing_constraint").null())
         ft.trailing_constraint =
-            read_value(frow.at("trailing_constraint"), entry.parameters, {},
-                       false, ft.params.size(), false, false, false, false,
-                       false, cur_method_pack);
+            reader.value(frow.at("trailing_constraint"), entry.parameters, {},
+                         false, ft.params.size(), false, false, false, false,
+                         false, cur_method_pack);
       ft.is_constexpr = is_constexpr;
       ft.is_consteval = is_consteval;
       ft.is_inline = is_inline;
@@ -3670,11 +3637,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       if (!frow.get("noexcept_expr").null()) {
         require(!is_noexcept);
         ft.noexcept_expr =
-            read_value(frow.at("noexcept_expr"), entry.parameters);
+            reader.value(frow.at("noexcept_expr"), entry.parameters);
       }
       entry.function = std::move(ft);
     } else
-      entry.target = read_pattern(row.at("target"), entry.parameters);
+      entry.target = reader.pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));
   }
   for (auto &row : stored.at("functions").array()) {
@@ -3757,7 +3724,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       if (!p.get("default_expression").null()) {
         require(p.get("default_initializer").null());
         item.has_default = true;
-        item.default_expr = read_value(p.at("default_expression"), {});
+        item.default_expr = reader.value(p.at("default_expression"), {});
       } else if (!p.get("default_initializer").null()) {
         auto &text = p.at("default_initializer").str();
         require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
@@ -3775,8 +3742,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     if (!row.get("return_expr").null()) {
       require(f.defined && !f.is_deleted && !f.is_defaulted && !f.variadic &&
               !f.c_link && (is_constexpr || is_consteval || is_inline));
-      f.return_expr = read_value(row.at("return_expr"), visible_params, {},
-                                 false, 0, true, true);
+      f.return_expr = reader.value(row.at("return_expr"), visible_params, {},
+                                   false, 0, true, true);
     }
     require(!(is_constexpr || is_consteval || is_inline) || f.is_defaulted ||
             bool(f.return_expr));

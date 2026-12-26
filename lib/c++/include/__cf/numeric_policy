@@ -1,0 +1,103 @@
+#pragma once
+#include <__cf/execution_policy>
+
+// [algorithms.parallel.exec] Each standard policy permits sequential
+// execution. Keep the specified result and terminate if an element
+// operation escapes through the policy boundary.
+namespace std {
+template <__cf::ExecutionPolicy Policy, class I, class T, class Op>
+T reduce(Policy &&, I first, I last, T init, Op op) noexcept {
+  return std::reduce(first, last, std::move(init), op);
+}
+template <__cf::ExecutionPolicy Policy, class I, class T>
+T reduce(Policy &&, I first, I last, T init) noexcept {
+  return std::reduce(first, last, std::move(init));
+}
+template <__cf::ExecutionPolicy Policy, class I>
+typename iterator_traits<I>::value_type reduce(Policy &&, I first,
+                                               I last) noexcept {
+  return std::reduce(first, last);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class T, class Add,
+          class Unary>
+T transform_reduce(Policy &&, I first, I last, T init, Add add,
+                   Unary transform) noexcept {
+  return std::transform_reduce(first, last, std::move(init), add, transform);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class T, class Add,
+          class Mul>
+T transform_reduce(Policy &&, I first, I last, J other, T init, Add add,
+                   Mul mul) noexcept {
+  return std::transform_reduce(first, last, other, std::move(init), add, mul);
+}
+template <__cf::ExecutionPolicy Policy, class I, class J, class T>
+T transform_reduce(Policy &&, I first, I last, J other, T init) noexcept {
+  return std::transform_reduce(first, last, other, std::move(init));
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class T, class Op>
+O exclusive_scan(Policy &&, I first, I last, O result, T init, Op op) noexcept {
+  return std::exclusive_scan(first, last, result, std::move(init), op);
+}
+template <__cf::ExecutionPolicy Policy, class I, class O, class T>
+O exclusive_scan(Policy &&, I first, I last, O result, T init) noexcept {
+  return std::exclusive_scan(first, last, result, std::move(init));
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class Op, class T>
+O inclusive_scan(Policy &&, I first, I last, O result, Op op, T init) noexcept {
+  return std::inclusive_scan(first, last, result, op, std::move(init));
+}
+template <__cf::ExecutionPolicy Policy, class I, class O, class Op>
+O inclusive_scan(Policy &&, I first, I last, O result, Op op) noexcept {
+  return std::inclusive_scan(first, last, result, op);
+}
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O inclusive_scan(Policy &&, I first, I last, O result) noexcept {
+  return std::inclusive_scan(first, last, result);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class T, class Op,
+          class Unary>
+O transform_exclusive_scan(Policy &&, I first, I last, O result, T init, Op op,
+                           Unary unary) noexcept {
+  return std::transform_exclusive_scan(first, last, result, std::move(init), op,
+                                       unary);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class Op, class Unary,
+          class T>
+O transform_inclusive_scan(Policy &&, I first, I last, O result, Op op,
+                           Unary unary, T init) noexcept {
+  return std::transform_inclusive_scan(first, last, result, op, unary,
+                                       std::move(init));
+}
+template <__cf::ExecutionPolicy Policy, class I, class O, class Op, class Unary>
+O transform_inclusive_scan(Policy &&, I first, I last, O result, Op op,
+                           Unary unary) noexcept {
+  return std::transform_inclusive_scan(first, last, result, op, unary);
+}
+
+template <__cf::ExecutionPolicy Policy, class I, class O, class Op>
+O adjacent_difference(Policy &&, I first, I last, O result, Op op) noexcept {
+  // [adjacent.difference] Policy overloads have disjoint input and output.
+  // Read both neighbors directly without copying or moving an input value.
+  if (first == last)
+    return result;
+  *result = *first;
+  ++result;
+  auto previous = first;
+  while (++first != last) {
+    *result = op(*first, *previous);
+    ++result;
+    previous = first;
+  }
+  return result;
+}
+template <__cf::ExecutionPolicy Policy, class I, class O>
+O adjacent_difference(Policy &&policy, I first, I last, O result) noexcept {
+  return std::adjacent_difference(static_cast<Policy &&>(policy), first, last,
+                                  result, minus<>{});
+}
+} // namespace std

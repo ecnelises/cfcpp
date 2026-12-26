@@ -68,21 +68,20 @@ struct CaptureScan {
 };
 } // namespace
 
-Expr Parser::lambda() {
-  Depth depth_guard(*this);
-  auto start = need("[");
+Record &Parser::begin_closure(const Loc &loc, string_view identity) {
   if (owner && owner->anonymous_union)
-    diagnostic(start.loc, "closure type in an anonymous union",
-               "E.union.anonymous");
+    diagnostic(loc, "closure type in an anonymous union", "E.union.anonymous");
   // [expr.prim.lambda.closure] The closure type participates in the
   // linkage names of template specializations, e.g. an erased call thunk.
   // Two units must not merge the first closure from unrelated functions.
   // Corresponding inline definitions use the same enclosing linkage name
   // and a declaration-order ordinal independent of the rest of the unit.
   string context = fn ? fn->symbol : hex_bytes(scope_name());
-  if (!fn || (fn->local && !(fn->owner && fn->owner->lambda)))
-    context += "_" + hex_bytes(start.loc.file) + "_" +
-               to_string(start.loc.line) + "_" + to_string(start.loc.column);
+  if (!fn || fn->unit_local())
+    context += "_" + hex_bytes(loc.file) + "_" + to_string(loc.line) + "_" +
+               to_string(loc.column);
+  if (!identity.empty())
+    context += "_" + hex_bytes(identity);
   int occurrence = 0;
   auto &index = fn ? local_static_index : occurrence;
   string id;
@@ -90,18 +89,69 @@ Expr Parser::lambda() {
     id = "__lambda_" + to_string(context.size()) + "_" + context + "_" +
          to_string(index++);
   } while (ctx.names.contains(qualify(id)));
-  auto &closure = ctx.records.emplace_back(qualify(id), start.loc);
+  auto &closure = ctx.records.emplace_back(qualify(id), loc);
   closure.lambda = true;
   closure.contract_scope = in_contract || (owner && owner->contract_scope);
   closure.enclosing = owner;
   closure.enclosing_function = fn;
   closure.type = ty.add({K::Record, closure.name});
-  closure.type->unit_local = ns.contains("__anonymous") || (fn && fn->local) ||
-                             (owner && owner->type->unit_local);
+  closure.type->unit_local =
+      ns.contains("__anonymous") || (fn && fn->unit_local()) ||
+      (owner && owner->type->unit_local) ||
+      (namespace_initializer && namespace_initializer->is_static) ||
+      (!fn && !owner && !namespace_initializer && identity.empty());
   closure.type->record = &closure;
   // Qualified lookup canonicalizes aliases such as decltype(lambda) to
   // the internal closure name before looking up operator().
   ctx.names[closure.name] = closure.type;
+  return closure;
+}
+
+void Parser::add_capture(Record &closure, Args &values, const Token &name, Ty t,
+                         Expr e) {
+  if (t->object() && (e->lvalue || e->xvalue))
+    prepare_transfer(t, false, e->xvalue, e->type->is_const, name.loc, e);
+  if (closure.field(name.text))
+    diagnostic(name.loc, "duplicate lambda capture '" + name.text + "'",
+               "E.lambda.capture");
+  auto field = ctx.variable(name.text, t, name.loc, Storage::Field);
+  field->owner = &closure;
+  int align = t->ref() ? 8 : t->align();
+  field->offset = int(align_up(closure.size, align));
+  closure.size = field->offset + (t->ref() ? 8 : t->size());
+  closure.align = std::max(closure.align, align);
+  closure.fields.push_back(field);
+  values.push_back(e);
+}
+
+// Nested closures keep referring to the original enclosing object.
+// A copied host is stored directly, whereas a this capture stores a pointer.
+Expr Parser::lambda_host(const Loc &loc, bool copy) {
+  if (!self)
+    diagnostic(loc, "invalid capture of 'this'", "E.lambda.capture");
+  Expr host = id_expression(self, loc);
+  if (owner && owner->lambda) {
+    if (!owner->field("__cf_host"))
+      diagnostic(loc, "'this' is not captured by outer lambda",
+                 "E.lambda.capture");
+    host = named("__cf_host", loc);
+    if (!host->type->ptr())
+      host = address(host, loc);
+  }
+  return copy ? deref(host, loc) : host;
+}
+
+void Parser::finish_closure(Record &closure) {
+  closure.size = int(align_up(std::max(1, closure.size), closure.align));
+  complete_special_members(closure);
+  closure.complete = true;
+  observe_layout(ctx, closure, "lambda");
+}
+
+Expr Parser::lambda() {
+  Depth depth_guard(*this);
+  auto start = need("[");
+  auto &closure = begin_closure(start.loc);
   Args values;
   bool predicate_only = false;
   std::unordered_map<string, vector<string>> capture_packs;
@@ -110,34 +160,11 @@ Expr Parser::lambda() {
       diagnostic(name.loc,
                  "implicit capture required only by a contract assertion",
                  "E.contract.capture");
-    if (t->object() && (e->lvalue || e->xvalue))
-      prepare_transfer(t, false, e->xvalue, e->type->is_const, name.loc, e);
-    if (closure.field(name.text))
-      diagnostic(name.loc, "duplicate lambda capture '" + name.text + "'",
-                 "E.lambda.capture");
-    auto field = ctx.variable(name.text, t, name.loc, Storage::Field);
-    field->owner = &closure;
-    int align = t->ref() ? 8 : t->align();
-    field->offset = int(align_up(closure.size, align));
-    closure.size = field->offset + (t->ref() ? 8 : t->size());
-    closure.align = std::max(closure.align, align);
-    closure.fields.push_back(field);
-    values.push_back(e);
+    add_capture(closure, values, name, t, e);
   };
   auto capture_this = [&](Token t, bool copy) {
-    if (!self)
-      diagnostic(t.loc, "invalid capture of 'this'", "E.lambda.capture");
     t.text = "__cf_host";
-    Expr host = id_expression(self, t.loc);
-    if (owner && owner->lambda) {
-      if (!owner->field(t.text))
-        diagnostic(t.loc, "'this' is not captured by outer lambda");
-      host = named(t.text, t.loc);
-      if (!host->type->ptr())
-        host = address(host, t.loc);
-    }
-    if (copy)
-      host = deref(host, t.loc);
+    auto host = lambda_host(t.loc, copy);
     capture(t, host->type->plain, host);
   };
   auto ordinary = [&](Token t, bool ref) {
@@ -439,10 +466,7 @@ Expr Parser::lambda() {
         capture_this(t, false);
     }
   }
-  closure.size = int(align_up(std::max(1, closure.size), closure.align));
-  complete_special_members(closure);
-  closure.complete = true;
-  observe_layout(ctx, closure, "lambda");
+  finish_closure(closure);
 
   // Keep the defining scope's type aliases and template bindings. Ordinary
   // automatic variables are only reachable through the closure's fields.

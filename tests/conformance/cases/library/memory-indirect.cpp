@@ -104,8 +104,12 @@ int main() {
     return 4;
 
   std::indirect<int> moved_from(std::move(deduced));
+  std::indirect<int> second(27);
+  std::indirect<int> moved_again(std::move(second));
   std::hash<std::indirect<int>> h;
-  if (h(deduced) != 0 || h(moved_from) != std::hash<int>{}(10))
+  if (deduced != second || h(deduced) != h(second) ||
+      h(moved_from) != std::hash<int>{}(10) ||
+      h(moved_again) != std::hash<int>{}(27))
     return 5;
 
   return *sc + *sd;

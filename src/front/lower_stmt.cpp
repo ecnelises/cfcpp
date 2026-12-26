@@ -416,7 +416,7 @@ void Lower::declare(Variable *v) {
   if (checked && !v->type->array() && !v->type->ref())
     out.code.back().symbol = describe_type(module, v->type);
   if (checked && v->type->array() &&
-      (ctx.opt.dialect.year >= 26 || v->type->elem->array()))
+      (eval || ctx.opt.dialect.year >= 26 || v->type->elem->array()))
     external("__cf_array_object$" + similar_type_id(v->type->elem), ir::Void,
              {p, b.literal(v->type->size(), ir::U64),
               b.literal(v->type->elem->size(), ir::U64)});
@@ -845,6 +845,8 @@ void Lower::function(Function &f, bool as_base) {
     result_address = argument(ir::Ptr);
   if (f.implicit_object()) {
     object = argument(ir::Ptr);
+    if (f.is_virtual)
+      object = dynamic_target(object, f.owner->type);
     if (f.self) {
       locals[f.self] = b.alloc(8, 8);
       b.emit(ir::Store, ir::Void, {locals.at(f.self), object});

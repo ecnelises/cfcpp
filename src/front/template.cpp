@@ -7,32 +7,40 @@
 #include <algorithm>
 
 namespace cf::front {
-vector<Tokens> split_arguments(const Tokens &ts) {
+vector<std::span<const Token>> split_argument_views(std::span<const Token> ts) {
   if (ts.empty())
     return {};
-  vector<Tokens> result(1);
+  vector<std::span<const Token>> result;
   // In a balanced group relational and shift operators cannot alter
   // the surrounding template argument boundaries ([temp.names]).
   int groups = 0, angles = 0;
-  for (auto &t : ts) {
+  size_t first = 0;
+  for (size_t i = 0; i < ts.size(); ++i) {
+    auto &t = ts[i];
     if (t.is(",") && !groups && !angles) {
-      result.emplace_back();
-      continue;
-    }
-    if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
+      result.push_back(ts.subspan(first, i - first));
+      first = i + 1;
+    } else if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
       ++groups;
     else if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
       --groups;
     else if (!groups) {
-      if (t.is("<") && template_opener(result.back()))
+      if (t.is("<") && template_opener(ts.subspan(first, i - first)))
         ++angles;
       else if (t.is(">") && angles)
         --angles;
       else if (t.is(">>"))
         angles = std::max(0, angles - 2);
     }
-    result.back().push_back(t);
   }
+  result.push_back(ts.subspan(first));
+  return result;
+}
+
+vector<Tokens> split_arguments(const Tokens &ts) {
+  vector<Tokens> result;
+  for (auto part : split_argument_views(ts))
+    result.emplace_back(part.begin(), part.end());
   return result;
 }
 vector<Tokens> Parser::template_args() {
@@ -870,8 +878,28 @@ void Parser::check_definition_names(const Template &def,
            next.is("[[");
   };
 
+  size_t offset_member = body_end;
   for (size_t i = body + 1; i < body_end; ++i) {
     auto &tok = def.body[i];
+    // [support.types.layout] The first identifier in an offsetof
+    // designator is a member of the named type. Keep checking names
+    // inside the type-id and any array subscripts in the usual way.
+    if (i == offset_member)
+      continue;
+    if (tok.is("__builtin_cfcpp_offsetof") && i + 1 < body_end &&
+        def.body[i + 1].is("(")) {
+      auto close = match_delim(i + 1, "(", ")");
+      for (size_t k = i + 2; k < close; ++k) {
+        if (def.body[k].is("("))
+          k = match_delim(k, "(", ")");
+        else if (def.body[k].is("<"))
+          k = std::max(k, skip_angles(k) - 1);
+        else if (def.body[k].is(",")) {
+          offset_member = k + 1;
+          break;
+        }
+      }
+    }
     if (tok.is("{")) {
       local_scopes.emplace_back();
       opaque_scopes.push_back(false);
@@ -2067,18 +2095,7 @@ void Parser::template_decl(bool external) {
   // Attributes and more complex heads still use declaration replay.
   if (def.alias && !def.owner && def.body.size() >= 5 &&
       def.body[0].is("using") && def.body[2].is("=") &&
-      std::ranges::all_of(def.params, [](const auto &param) {
-        bool ttp_ok = param.template_params && !param.pack &&
-                      !param.template_params->empty() &&
-                      param.template_constraint.empty() &&
-                      std::ranges::all_of(
-                          *param.template_params, [](const TemplateParam &tp) {
-                            return !tp.pack && !tp.template_params &&
-                                   (tp.type || DependentValue::supported(tp));
-                          });
-        return (!param.template_params || ttp_ok) &&
-               (param.type || DependentValue::supported(param));
-      })) {
+      supported_template_parameters(def.params)) {
     auto rhs = std::span(def.body).subspan(3, def.body.size() - 4);
     if (auto type = DependentType::parse(ctx, def, rhs)) {
       def.alias_location = def.body.front().loc;
@@ -2188,6 +2205,24 @@ string_view arity_failure(vector<Tokens> &forms, size_t supplied,
   }
   return {};
 }
+
+// [temp.deduct.type] A non-final function parameter pack is a non-deduced
+// context. Skip its explicit prefix and any elements already determined by
+// another parameter, without guessing a length from the remaining arguments.
+size_t nondeduced_width(const TemplateMatch &match, const Tokens &form,
+                        const TemplateParam &first, size_t supplied) {
+  size_t width = 0;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto p = match.parameter(form[i]);
+    if (!p || !p->pack || pack_query(form, i))
+      continue;
+    if (p == &first)
+      width = std::max(width, supplied);
+    if (auto it = match.packs.find(p->name); it != match.packs.end())
+      width = std::max(width, it->second.elements.size());
+  }
+  return width;
+}
 } // namespace
 
 string Parser::bind(const Template &def, TemplateArguments args,
@@ -2206,6 +2241,20 @@ string Parser::bind(const Template &def, TemplateArguments args,
     input.in_contract = use.in_contract;
     input.specifier_access = use.specifier_access;
   };
+  // Semantic member templates number their parameters after those of
+  // the enclosing specialization. Defaults need exactly the same bindings
+  // as the signature and body, including defaults supplied by reflection.
+  const auto *member =
+      def.func_pattern ? def.func_pattern->member_context.get() : nullptr;
+  if (member && !def.environment.empty()) {
+    const auto &outer = def.environment.back();
+    auto &scope = scopes.back();
+    scope.names.insert(outer.names.begin(), outer.names.end());
+    scope.vars.insert(outer.vars.begin(), outer.vars.end());
+    scope.packs.insert(outer.packs.begin(), outer.packs.end());
+    scope.template_heads.insert(outer.template_heads.begin(),
+                                outer.template_heads.end());
+  }
   auto pack_begin = std::ranges::find(def.params, true, &TemplateParam::pack);
   size_t pack_index = pack_begin - def.params.begin();
   bool variadic = pack_begin != def.params.end();
@@ -2236,13 +2285,17 @@ string Parser::bind(const Template &def, TemplateArguments args,
   Tokens result;
   bool match_result = address_target && def.conversion_type.empty();
   std::optional<vector<Tokens>> parsed;
-  bool expanding = false;
+  bool expanding = false, nonfinal = false;
   if (deduce || call) {
     parsed = parameter_forms(def, match_result ? &result : nullptr);
-    if (parsed)
+    if (parsed) {
       expanding = expands_parameter_list(*parsed);
+      nonfinal =
+          variadic && parsed->size() > 1 &&
+          std::any_of(parsed->begin(), parsed->end() - 1, expands_parameter);
+    }
     // Even a fully explicit template-id can have the wrong arity.
-    if (call && parsed) {
+    if (call && parsed && !nonfinal) {
       auto reason = arity_failure(*parsed, call_args.size(), expanding);
       if (!reason.empty()) {
         state->rejection = reason;
@@ -2264,34 +2317,23 @@ string Parser::bind(const Template &def, TemplateArguments args,
     }
     if (def.explicit_object && !forms.empty() && !forms.front().empty())
       forms.front().erase(forms.front().begin());
-    if (!expanding && call_args.size() > forms.size())
-      return {};
-    auto fixed_count = forms.size() - size_t(expanding);
-    if (variadic && expanding && call_args.size() >= fixed_count &&
-        !deduction.expansion(forms.back(), call_args.size() - fixed_count))
-      return {};
-    size_t count =
-        expanding ? call_args.size() : std::min(call_args.size(), forms.size());
-    for (size_t i = 0; i < count; ++i) {
-      if (expanding && i >= fixed_count)
-        deduction.pack_position = i - fixed_count;
-      auto &form = forms[std::min(i, forms.size() - 1)];
+    auto match_argument = [&](const Tokens &form, size_t i) {
       if (form.empty())
-        continue;
+        return true;
       auto arg = call_args[i];
       if (!arg->type) {
         // [temp.deduct.call] A non-empty braced list deduces from the
         // individual elements of initializer_list<P> or P[N], including
         // a non-type parameter that denotes the list length.
         if (arg->kind != N::Init || arg->children.empty())
-          continue;
+          return true;
         auto contains = [&](string_view token) {
           return std::ranges::any_of(form,
                                      [&](auto &t) { return t.is(token); });
         };
         bool array = contains("[");
         if (!array && !contains("initializer_list"))
-          continue;
+          return true;
         for (auto item : arg->children) {
           if (!item->type)
             continue;
@@ -2299,34 +2341,74 @@ string Parser::bind(const Template &def, TemplateArguments args,
                                        int(arg->children.size()), loc)
                             : item->type;
           if (!deduction.argument(form, {type}, true))
-            return {};
+            return false;
         }
-        continue;
+        return true;
       }
       if (address_target && i < address_target->params.size()) {
         auto actual = address_target->params[i];
         // A forwarding reference is adjusted to its template parameter
         // when matching an lvalue-reference parameter of the target.
         if (actual->k == K::Ref && form.size() >= 2 && form[1].is("&&") &&
-            deduction.parameter(form.front())) {
-          if (!deduction.argument({form.front()}, {actual}))
-            return {};
-        } else if (!deduction.argument(form, {actual}))
+            deduction.parameter(form.front()))
+          return deduction.argument({form.front()}, {actual});
+        return deduction.argument(form, {actual});
+      }
+      return deduction.argument(form, {arg->type}, true, arg->lvalue);
+    };
+    auto fixed = forms.size() - size_t(expanding);
+    size_t next = 0;
+    vector<size_t> positions;
+    for (size_t i = 0; i < fixed; ++i) {
+      auto &form = forms[i];
+      if (nonfinal && expands_parameter(form)) {
+        auto width = nondeduced_width(deduction, form, *pack_begin,
+                                      args.size() - explicit_count);
+        if (width > call_args.size() - next && (call || address_target))
           return {};
+        next += std::min(width, call_args.size() - next);
+        positions.push_back(call_args.size());
         continue;
       }
-      if (!deduction.argument(form, {call_args[i]->type}, true,
-                              call_args[i]->lvalue))
+      if (next == call_args.size()) {
+        if (nonfinal && call && front::parameter_default(form) == form.end()) {
+          state->rejection = "too-few-arguments";
+          return {};
+        }
+        break;
+      }
+      if (nonfinal)
+        positions.push_back(next);
+      if (!match_argument(form, next++))
         return {};
+    }
+    if (expanding) {
+      if (variadic &&
+          !deduction.expansion(forms.back(), call_args.size() - next))
+        return {};
+      for (size_t i = next; i < call_args.size(); ++i) {
+        deduction.pack_position = i - next;
+        if (!match_argument(forms.back(), i))
+          return {};
+      }
+    } else if (next < call_args.size()) {
+      if (call)
+        state->rejection = "too-many-arguments";
+      return {};
     }
     // Constructors and deduction guides check conversions after their
     // own substitutions. Projected guides can have newly named class
     // parameters that never occurred in the original token stream.
     if (!address_target && !def.guide && !def.constructor &&
-        !std::ranges::any_of(def.params, &TemplateParam::class_parameter))
-      for (size_t i = 0; i < std::min(fixed_count, count); ++i)
-        if (!deduction.convertible(forms[i], call_args[i]))
+        !std::ranges::any_of(def.params, &TemplateParam::class_parameter)) {
+      auto count = nonfinal ? positions.size() : next;
+      for (size_t i = 0; i < count; ++i) {
+        auto index = nonfinal ? positions[i] : i;
+        if (index < call_args.size() &&
+            !deduction.convertible(forms[i], call_args[index]))
           return {};
+      }
+    }
     // For equally specific parameter patterns a fixed argument list
     // wins over a trailing function parameter pack ([temp.deduct.partial]).
     template_order = 2 * deduction.order - int(expanding);
@@ -2463,11 +2545,12 @@ string Parser::bind(const Template &def, TemplateArguments args,
         (i < explicit_count && !args.resolved.empty())) {
       TemplateArgument argument;
       if (typed_default)
-        argument.type = require_input(
-            param.default_type->substitute(ctx, def, scopes.back()));
+        argument.type = require_input(param.default_type->substitute(
+            ctx, member ? *member : def, scopes.back(),
+            def.owner ? def.owner->type : nullptr));
       else if (value_default)
-        argument.value = require_input(
-            param.default_value->substitute(ctx, def, scopes.back()));
+        argument.value = require_input(param.default_value->substitute(
+            ctx, member ? *member : def, scopes.back()));
       else
         argument = args.resolved[i];
       if (i)
@@ -2666,67 +2749,14 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     if (selected.var_pattern) {
       try {
         auto &vp = *selected.var_pattern;
-        Ty type = nullptr;
-        Expr pre_expr = nullptr;
-        if (vp.deduced_type) {
-          pre_expr = require_input(
-              vp.value->substitute(ctx, selected, p.scopes.back()));
-          if (!pre_expr || !pre_expr->type)
-            p.diagnostic(vp.loc, "cannot deduce variable template type");
-          type = ctx.types.qualify(pre_expr->type->plain, true,
-                                   pre_expr->type->is_volatile);
-        } else {
-          type =
-              require_input(vp.type.substitute(ctx, selected, p.scopes.back()));
-          if (!type->ref())
-            type = ctx.types.qualify(type, true, type->is_volatile);
-        }
-        if (type->k == K::Void || type->k == K::RRef)
-          p.diagnostic(vp.loc, "invalid variable template type");
-        p.complete_class(type, vp.loc);
-        if (type->incomplete())
-          p.diagnostic(vp.loc, "incomplete object type '" + type->name + "'");
-        auto eval_init = [&](auto &&self, Ty target,
-                             const DependentValue &node) -> Expr {
-          if (node.is_init) {
-            if (node.elements.empty())
-              return p.initialize(target, ctx.make(N::Init, node.loc), true);
-            bool is_arr = target->array();
-            bool is_agg = target->object() && !target->record->is_union &&
-                          target->record->aggregate();
-            if (!is_arr && !is_agg) {
-              if (target->object() && !target->record->is_union) {
-                Args items;
-                items.reserve(node.elements.size());
-                for (auto &el : node.elements)
-                  items.push_back(require_input(
-                      el->substitute(ctx, selected, p.scopes.back())));
-                auto list =
-                    ctx.make(N::Init, node.loc, nullptr, std::move(items));
-                return p.initialize(target, list, true);
-              }
-              p.diagnostic(node.loc, "invalid aggregate initializer");
-            }
-            size_t max_count =
-                is_arr ? size_t(target->count) : target->record->fields.size();
-            if (node.elements.size() > max_count)
-              p.diagnostic(node.loc, "too many initializers");
-            Args items;
-            items.reserve(node.elements.size());
-            for (size_t i = 0; i < node.elements.size(); ++i) {
-              Ty elem_type =
-                  is_arr ? target->elem : target->record->fields[i]->type;
-              items.push_back(self(self, elem_type, *node.elements[i]));
-            }
-            auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
-            return p.initialize(target, list, true);
-          }
-          auto sub =
-              require_input(node.substitute(ctx, selected, p.scopes.back()));
-          return p.initialize(target, sub);
-        };
-        auto expr = pre_expr ? p.initialize(type, pre_expr)
-                             : eval_init(eval_init, type, *vp.value);
+        ValueSubstitution subst{ctx, selected, p.scopes.back()};
+        subst.specialization = key;
+        Ty replacement = nullptr;
+        auto init = vp.type.deduced() ? subst.initializer(*vp.value) : nullptr;
+        auto type = p.constant_type(selected, vp.type, init,
+                                    vp.value->direct_init, replacement, vp.loc);
+        if (!init)
+          init = subst.initializer(*vp.value);
         auto v = ctx.variable(key, type, vp.loc, Storage::Global);
         bool unit_local =
             selected.scope.contains("__anonymous") || p.local_specialization;
@@ -2734,13 +2764,8 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         v->inline_storage = vp.is_inline && !unit_local;
         v->is_static = !v->inline_storage;
         v->symbol = v->object_symbol();
-        v->init = expr;
-        if (type->scalar() && !type->member_function()) {
-          if (auto c = try_constant(ctx, v->init, true);
-              c && c->address.empty())
-            v->folded = ctx.literal(vp.loc, type->plain, c->bits);
-        }
-        static_initialize(ctx, *v, true);
+        p.initialize_constant(*v, init,
+                              vp.value->direct_init && !vp.type.deduced());
         ctx.globals.emplace(key, v);
       } catch (Error &error) {
         query.reject(error);
@@ -2917,43 +2942,23 @@ bool Parser::parse_template_head(Context &ctx, const Template &def,
 
 void Parser::instantiate_semantic_function(const Template &def) {
   auto &fp = *def.func_pattern;
-  Template combined = def;
-  Scope combined_scope = scopes.back();
-  if (def.owner && !fp.outer_params.empty()) {
-    combined.params = fp.outer_params;
-    combined.params.insert(combined.params.end(), def.params.begin(),
-                           def.params.end());
-    if (!def.environment.empty()) {
-      const auto &outer_scope = def.environment.back();
-      for (const auto &[k, v] : outer_scope.names)
-        combined_scope.names.try_emplace(k, v);
-      for (const auto &[k, v] : outer_scope.vars)
-        combined_scope.vars.try_emplace(k, v);
-      for (const auto &[k, v] : outer_scope.packs)
-        combined_scope.packs.try_emplace(k, v);
-      for (const auto &[k, v] : outer_scope.template_heads)
-        combined_scope.template_heads.try_emplace(k, v);
-    }
-  }
-  const Template &sdef = combined;
-  const Scope &sscope = combined_scope;
+  const Template &sdef = fp.member_context ? *fp.member_context : def;
+  const Scope &sscope = scopes.back();
   Ty self_ty = def.owner ? def.owner->type : nullptr;
   Ty res = nullptr;
-  if (fp.deduced_result != DeducedReturn::None) {
-    res = fp.deduced_result == DeducedReturn::DecltypeAuto ? ty.decltype_auto
-                                                           : ty[K::Auto];
+  if (fp.deduced_result != DeducedType::None) {
+    res = fp.deduced_result == DeducedType::DecltypeAuto ? ty.decltype_auto
+                                                         : ty[K::Auto];
   } else {
     res = require_input(fp.result.substitute(ctx, sdef, sscope, self_ty));
-    complete_class(res, fp.loc);
-    if (!res || res->is_volatile ||
-        (!res->ref() && res->k != K::Void && res->incomplete()))
+    if (!res || res->is_volatile || res->array() || res->k == K::Fn)
       diagnostic(fp.loc, "invalid return type in semantic function template");
   }
   Function f;
   f.name = def.name;
   f.loc = fp.loc;
   f.result = res;
-  if (fp.deduced_result != DeducedReturn::None)
+  if (fp.deduced_result != DeducedType::None)
     f.return_pattern = res;
   if (def.owner) {
     f.owner = def.owner;
@@ -2962,505 +2967,51 @@ void Parser::instantiate_semantic_function(const Template &def) {
     f.is_static = fp.is_static;
     f.is_const = fp.is_const;
     f.ref_qualifier = fp.ref_qualifier;
-    if (!f.is_static)
-      f.self = ctx.variable(
-          "this", ty.ptr(ty.qualify(def.owner->type, f.is_const, false)),
-          fp.loc, Storage::Parameter);
   }
   f.constant = fp.is_constexpr || fp.is_consteval;
   f.immediate = fp.is_consteval;
   f.is_deleted = fp.is_deleted;
   f.deletion_message = fp.deletion_message;
   f.inline_decl = !fp.is_deleted;
-  f.weak = true;
   f.defined = true;
   f.instantiated = true;
   f.function_template = true;
   f.constrained = constrained || bool(fp.trailing_constraint);
   f.template_order = template_order;
-  if (fp.noexcept_expr) {
-    Expr nv = require_input(fp.noexcept_expr->substitute(
-        ctx, sdef, sscope, nullptr, f.self, f.owner));
-    f.no_throw = constant(ctx, boolean(nv)) != 0;
-    f.explicit_noexcept = true;
-  } else {
-    f.no_throw = fp.is_noexcept;
-    f.explicit_noexcept = fp.is_noexcept;
-  }
+  f.no_throw = fp.is_noexcept;
+  f.explicit_noexcept = fp.is_noexcept || bool(fp.noexcept_expr);
   f.pattern = &def;
-  vector<TemplateArgument> param_bindings;
-  vector<Expr> method_pack_bindings;
-  param_bindings.reserve(fp.params.size());
-  auto eval_ret = [&](auto &&self_fn, Ty target,
-                      const DependentValue &node) -> Expr {
-    if (node.is_init) {
-      if (node.elements.empty())
-        return initialize(target, ctx.make(N::Init, node.loc), true);
-      bool is_arr = target->array();
-      bool is_agg = target->object() && !target->record->is_union &&
-                    target->record->aggregate();
-      if (!is_arr && !is_agg) {
-        if (target->object() && !target->record->is_union) {
-          Args items;
-          items.reserve(node.elements.size());
-          for (auto &el : node.elements)
-            items.push_back(require_input(
-                el->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                               &param_bindings, &method_pack_bindings)));
-          auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
-          return initialize(target, list, true);
-        }
-        diagnostic(node.loc, "invalid aggregate return initializer");
-      }
-      size_t max_count =
-          is_arr ? size_t(target->count) : target->record->fields.size();
-      if (node.elements.size() > max_count)
-        diagnostic(node.loc, "too many return initializers");
-      Args items;
-      items.reserve(node.elements.size());
-      for (size_t i = 0; i < node.elements.size(); ++i) {
-        Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
-        items.push_back(self_fn(self_fn, elem_type, *node.elements[i]));
-      }
-      auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
-      return initialize(target, list, true);
-    }
-    auto sub = require_input(node.substitute(ctx, sdef, sscope, nullptr, f.self,
-                                             f.owner, &param_bindings,
-                                             &method_pack_bindings));
-    return initialize(target, sub);
-  };
-  for (auto &tp : fp.params) {
-    if (tp.is_pack) {
-      auto t_idx = *tp.type.parameter;
-      auto pit = sscope.packs.find(sdef.params[t_idx].name);
-      if (pit == sscope.packs.end())
-        diagnostic(tp.loc, "unbound parameter pack in function template");
-      for (size_t ei = 0; ei < pit->second.names.size(); ++ei) {
-        Scope elem_scope = sscope;
-        elem_scope.names[sdef.params[t_idx].name] =
-            sscope.names.at(pit->second.names[ei]);
-        auto pt =
-            require_input(tp.type.substitute(ctx, sdef, elem_scope, self_ty));
-        complete_class(pt, tp.loc);
-        if (!pt || pt->k == K::Void || pt->array())
-          diagnostic(tp.loc,
-                     "invalid parameter type in semantic function template");
-        string ename =
-            tp.name.empty() ? string{} : tp.name + "_" + to_string(ei);
-        auto *param = ctx.variable(ename, pt, tp.loc, Storage::Parameter);
-        f.params.push_back(param);
-        method_pack_bindings.push_back(ctx.use(param, tp.loc));
-      }
-      param_bindings.push_back({nullptr, nullptr});
-      continue;
-    }
-    auto pt = require_input(tp.type.substitute(ctx, sdef, sscope, self_ty));
-    complete_class(pt, tp.loc);
-    if (!pt || pt->k == K::Void || pt->array())
-      diagnostic(tp.loc,
-                 "invalid parameter type in semantic function template");
-    auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
-    if (tp.default_value)
-      param->init = eval_ret(eval_ret, pt, *tp.default_value);
-    f.params.push_back(param);
-    param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
-  }
+  instantiate_parameters(f, sdef, fp.params);
+  ValueSubstitution signature{ctx, sdef, sscope, nullptr, f.owner};
   if (fp.trailing_constraint) {
-    auto cond = fp.trailing_constraint->substitute(
-        ctx, sdef, sscope, nullptr, f.self, f.owner, &param_bindings,
-        &method_pack_bindings);
+    FunctionBindings args(ctx, f, sdef, sscope);
+    auto condition = signature;
+    condition.self = f.self;
+    condition.parameters = &args.parameters;
+    condition.arguments = &args;
+    auto cond = fp.trailing_constraint->substitute(condition);
     if (!cond)
       return;
     auto val = try_constant(ctx, boolean(*cond));
     if (!val || !val->bits)
       return;
   }
-  auto emit_ret_stmt = [&](auto &&self_fn, const DependentValue &node) -> Expr {
-    if ((node.op == "bind" || node.op == "bind_constexpr") && node.left &&
-        node.right && !node.bind_names.empty()) {
-      Expr init_expr = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      Ty pat = ty[K::Auto];
-      if (node.let_const)
-        pat = ty.qualify(pat, true);
-      if (node.let_decl == K::Ref)
-        pat = ty.ref(pat, false);
-      else if (node.let_decl == K::RRef)
-        pat = ty.ref(pat, true);
-      Spec spec;
-      spec.constant = node.op == "bind_constexpr";
-      Tokens btoks;
-      btoks.reserve(node.bind_names.size());
-      for (auto &bn : node.bind_names)
-        btoks.push_back({Kind::Id, bn, node.loc});
-      Vars bound_vars;
-      push();
-      Expr decl = decompose(btoks, pat, spec, init_expr, false, &bound_vars);
-      for (auto *bv : bound_vars)
-        param_bindings.push_back({nullptr, ctx.use(bv, node.loc)});
-      Expr rest = self_fn(self_fn, *node.right);
-      param_bindings.resize(param_bindings.size() - bound_vars.size());
-      leave();
-      return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
-    }
-    if ((node.op == "let" || node.op == "let_constexpr") && node.left &&
-        node.right && !node.field_name.empty()) {
-      Expr init_expr = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      if (node.let_self && !f.owner)
-        diagnostic(node.loc, "invalid class-local type in free function");
-      bool is_ce = node.op == "let_constexpr";
-      bool is_auto = !node.cast_param && !node.cast_kind && !node.let_self;
-      Ty var_type = init_expr->type->plain;
-      if (node.let_self) {
-        var_type = f.owner->type;
-      } else if (node.cast_param) {
-        auto it = sscope.names.find(sdef.params[*node.cast_param].name);
-        if (it == sscope.names.end() || !it->second)
-          diagnostic(node.loc, "unbound type template parameter");
-        var_type = it->second;
-      } else if (node.cast_kind) {
-        var_type = ctx.types[*node.cast_kind];
-      } else if (node.let_decl == K::Ptr) {
-        if (!var_type->ptr())
-          diagnostic(node.loc, "pointer local requires a pointer initializer");
-        var_type = var_type->elem->plain;
-      }
-      bool deduced_const =
-          is_auto && node.let_decl != K::Void &&
-          (node.let_decl == K::Ptr
-               ? (init_expr->type->plain->ptr() &&
-                  init_expr->type->plain->elem->is_const)
-               : (init_expr->type->ref() ? init_expr->type->elem->is_const
-                                         : init_expr->type->is_const));
-      bool base_const = node.let_const || deduced_const;
-      bool qconst = base_const || (is_ce && node.let_decl == K::Void);
-      if (node.let_decl == K::Ptr) {
-        var_type =
-            ctx.types.ptr(ctx.types.qualify(var_type, base_const, false));
-        if (is_ce)
-          var_type = ctx.types.qualify(var_type, true, false);
-      } else if (node.let_decl == K::Ref) {
-        var_type = ctx.types.ref(ctx.types.qualify(var_type, qconst, false));
-      } else if (node.let_decl == K::RRef) {
-        bool lval = is_auto && init_expr->lvalue;
-        var_type =
-            ctx.types.ref(ctx.types.qualify(var_type, qconst, false), !lval);
-      } else if (qconst) {
-        var_type = ctx.types.qualify(var_type, true, false);
-      }
-      if (!var_type->ref())
-        complete_class(var_type, node.loc);
-      init_expr = initialize(var_type, init_expr);
-      auto *lv =
-          ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
-      lv->constant = is_ce;
-      lv->init = init_expr;
-      if (is_ce && !var_type->ref()) {
-        if (auto c = try_constant(ctx, init_expr, true);
-            c && c->address.empty())
-          lv->folded = ctx.literal(node.loc, var_type->plain, c->bits);
-      }
-      Expr decl = ctx.make(N::Decl, node.loc, nullptr, {init_expr});
-      decl->var = lv;
-      param_bindings.push_back({nullptr, ctx.use(lv, node.loc)});
-      Expr rest = self_fn(self_fn, *node.right);
-      param_bindings.pop_back();
-      return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
-    }
-    if (node.op == "void_empty")
-      return ctx.make(N::Block, node.loc, nullptr, {});
-    if (node.op == "void_return") {
-      if (f.return_pattern) {
-        if (f.return_pattern->k != K::Auto)
-          diagnostic(node.loc, "cannot deduce return type from void",
-                     "E.deduction.return");
-        if (!f.result->placeholder() && f.result != ty[K::Void])
-          diagnostic(node.loc, "inconsistent deduced return types",
-                     "E.deduction.return");
-        f.result = ty[K::Void];
-      }
-      return ctx.make(N::Return, node.loc, nullptr, {});
-    }
-    if (node.op == "break")
-      return ctx.make(N::Break, node.loc);
-    if (node.op == "continue")
-      return ctx.make(N::Continue, node.loc);
-    if (node.op == "while" && node.left && node.right) {
-      Expr cond = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      Expr body = self_fn(self_fn, *node.right);
-      return ctx.make(N::While, node.loc, nullptr, {boolean(cond), body});
-    }
-    if (node.op == "do_while" && node.left && node.right) {
-      Expr cond = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      Expr body = self_fn(self_fn, *node.right);
-      return ctx.make(N::Do, node.loc, nullptr, {boolean(cond), body});
-    }
-    if (node.op == "switch" && node.left && node.right) {
-      Expr cond = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      Expr body = self_fn(self_fn, *node.right);
-      return ctx.make(N::Switch, node.loc, nullptr, {cond, body});
-    }
-    if (node.op == "case" && node.left) {
-      Expr val = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      uint64_t bits = constant(ctx, val);
-      Expr child = node.right ? self_fn(self_fn, *node.right)
-                              : ctx.make(N::Empty, node.loc);
-      auto n = ctx.make(N::Case, node.loc, nullptr, {child}, "case");
-      n->bits = bits;
-      return n;
-    }
-    if (node.op == "default") {
-      Expr child = node.right ? self_fn(self_fn, *node.right)
-                              : ctx.make(N::Empty, node.loc);
-      return ctx.make(N::Case, node.loc, nullptr, {child}, "default");
-    }
-    if (node.op == "range_for" && node.left && node.right &&
-        (!node.field_name.empty() || !node.bind_names.empty())) {
-      if (node.let_self && !f.owner)
-        diagnostic(node.loc, "invalid class-local type in free function");
-      Expr source = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      auto type = source->type;
-      if (type && type->object())
-        complete_class(type, node.loc);
-      if (!type || !type->aggregate())
-        diagnostic(node.loc, "range must be an array or class");
-      Ty range_ref = source->lvalue ? ty.ref(type, false) : ty.ref(type, true);
-      auto *rv = ctx.variable(".range", range_ref, node.loc, Storage::Local);
-      rv->init = initialize(range_ref, source);
-      Expr range_decl = ctx.make(N::Decl, node.loc, nullptr, {rv->init});
-      range_decl->var = rv;
-      Expr seq = ctx.use(rv, node.loc);
-      Expr begin, end;
-      if (type->array()) {
-        begin = decay(seq);
-        end = binary("+", begin, literal(node.loc, type->count), node.loc);
-      } else if (member_owner(type->record, "begin", node.loc) &&
-                 member_owner(type->record, "end", node.loc)) {
-        begin = call(member(seq, "begin", node.loc, false), {}, node.loc);
-        end = call(member(seq, "end", node.loc, false), {}, node.loc);
-      } else {
-        auto find = [&](const string &name) {
-          auto set = argument_lookup(name, {seq}, node.loc);
-          auto *chosen = resolve(set, {seq}, nullptr, node.loc, name);
-          return invoke(chosen, {seq}, nullptr, node.loc);
-        };
-        begin = find("begin");
-        end = find("end");
-      }
-      auto *it_var = ctx.variable(".begin", ty.decay(begin->type), node.loc,
-                                  Storage::Local);
-      it_var->init = initialize(it_var->type, begin);
-      Expr it_decl = ctx.make(N::Decl, node.loc, nullptr, {it_var->init});
-      it_decl->var = it_var;
-      auto *stop_var =
-          ctx.variable(".end", ty.decay(end->type), node.loc, Storage::Local);
-      stop_var->init = initialize(stop_var->type, end);
-      Expr stop_decl = ctx.make(N::Decl, node.loc, nullptr, {stop_var->init});
-      stop_decl->var = stop_var;
-      Expr init = ctx.make(N::Block, node.loc, nullptr,
-                           {range_decl, it_decl, stop_decl}, "declarations");
-      Expr iterator = ctx.use(it_var, node.loc);
-      Expr cond = boolean(
-          binary("!=", iterator, ctx.use(stop_var, node.loc), node.loc));
-      Expr step = unary("++", iterator, node.loc);
-      Expr element = unary("*", iterator, node.loc);
-      if (!node.bind_names.empty()) {
-        Ty pat = ty[K::Auto];
-        if (node.let_const)
-          pat = ty.qualify(pat, true);
-        if (node.let_decl == K::Ref)
-          pat = ty.ref(pat, false);
-        else if (node.let_decl == K::RRef)
-          pat = ty.ref(pat, true);
-        Tokens btoks;
-        btoks.reserve(node.bind_names.size());
-        for (auto &bn : node.bind_names)
-          btoks.push_back({Kind::Id, bn, node.loc});
-        Vars bound_vars;
-        push();
-        Expr elem_decl =
-            decompose(btoks, pat, Spec{}, element, false, &bound_vars);
-        for (auto *bv : bound_vars)
-          param_bindings.push_back({nullptr, ctx.use(bv, node.loc)});
-        Expr body_stmt = self_fn(self_fn, *node.right);
-        param_bindings.resize(param_bindings.size() - bound_vars.size());
-        leave();
-        Expr loop_body =
-            ctx.make(N::Block, node.loc, nullptr, {elem_decl, body_stmt});
-        return ctx.make(N::For, node.loc, nullptr,
-                        {init, cond, step, loop_body});
-      }
-      bool is_auto = !node.cast_param && !node.cast_kind && !node.let_self;
-      Ty var_type = element->type->plain;
-      if (node.let_self) {
-        var_type = f.owner->type;
-      } else if (node.cast_param) {
-        auto it = sscope.names.find(sdef.params[*node.cast_param].name);
-        if (it == sscope.names.end() || !it->second)
-          diagnostic(node.loc, "unbound type template parameter");
-        var_type = it->second;
-      } else if (node.cast_kind) {
-        var_type = ctx.types[*node.cast_kind];
-      }
-      bool deduced_const = is_auto && node.let_decl != K::Void &&
-                           (element->type->ref() ? element->type->elem->is_const
-                                                 : element->type->is_const);
-      bool qconst = node.let_const || deduced_const;
-      if (node.let_decl == K::Ref)
-        var_type = ctx.types.ref(ctx.types.qualify(var_type, qconst, false));
-      else if (node.let_decl == K::RRef) {
-        bool lval = is_auto && element->lvalue;
-        var_type =
-            ctx.types.ref(ctx.types.qualify(var_type, qconst, false), !lval);
-      } else if (qconst)
-        var_type = ctx.types.qualify(var_type, true, false);
-      if (!var_type->ref())
-        complete_class(var_type, node.loc);
-      Expr elem_init = initialize(var_type, element);
-      auto *lv =
-          ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
-      lv->init = elem_init;
-      Expr elem_decl = ctx.make(N::Decl, node.loc, nullptr, {elem_init});
-      elem_decl->var = lv;
-      param_bindings.push_back({nullptr, ctx.use(lv, node.loc)});
-      Expr body_stmt = self_fn(self_fn, *node.right);
-      param_bindings.pop_back();
-      Expr loop_body =
-          ctx.make(N::Block, node.loc, nullptr, {elem_decl, body_stmt});
-      return ctx.make(N::For, node.loc, nullptr, {init, cond, step, loop_body});
-    }
-    if (node.op == "for" && node.third) {
-      Expr cond = node.left ? boolean(require_input(node.left->substitute(
-                                  ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                  &param_bindings, &method_pack_bindings)))
-                            : nullptr;
-      Expr step = node.right ? require_input(node.right->substitute(
-                                   ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                   &param_bindings, &method_pack_bindings))
-                             : nullptr;
-      Expr body = self_fn(self_fn, *node.third);
-      return ctx.make(N::For, node.loc, nullptr, {nullptr, cond, step, body});
-    }
-    if (node.op == "void_stmt" && node.left)
-      return require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-    if (node.op == "seq" && node.left && node.right) {
-      Expr first =
-          (node.left->op == "if" || node.left->op == "if_constexpr" ||
-           node.left->op == "if_consteval" ||
-           node.left->op == "if_not_consteval" || node.left->op == "let" ||
-           node.left->op == "let_constexpr" || node.left->op == "bind" ||
-           node.left->op == "bind_constexpr" || node.left->op == "seq" ||
-           node.left->op == "void_return" || node.left->op == "void_empty" ||
-           node.left->op == "void_stmt" || node.left->op == "while" ||
-           node.left->op == "do_while" || node.left->op == "switch" ||
-           node.left->op == "case" || node.left->op == "default" ||
-           node.left->op == "for" || node.left->op == "range_for" ||
-           node.left->op == "break" || node.left->op == "continue")
-              ? self_fn(self_fn, *node.left)
-              : require_input(node.left->substitute(
-                    ctx, sdef, sscope, nullptr, f.self, f.owner,
-                    &param_bindings, &method_pack_bindings));
-      Expr rest = self_fn(self_fn, *node.right);
-      return ctx.make(N::Block, node.loc, nullptr, {first, rest});
-    }
-    if (node.op == "if_constexpr" && node.left && node.right) {
-      Expr cond = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      bool taken = constant(ctx, boolean(cond)) != 0;
-      if (!node.third)
-        return taken ? self_fn(self_fn, *node.right)
-                     : ctx.make(N::Block, node.loc, nullptr, {});
-      return self_fn(self_fn, taken ? *node.right : *node.third);
-    }
-    if ((node.op == "if_consteval" || node.op == "if_not_consteval") &&
-        node.right) {
-      bool reverse = node.op == "if_not_consteval";
-      Expr cond = ctx.make(N::IsConstant, node.loc, ty[K::Bool]);
-      if (reverse)
-        cond = unary("!", cond, node.loc);
-      Expr yes = self_fn(self_fn, *node.right);
-      Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
-      auto if_node = ctx.make(N::If, node.loc, nullptr, {cond, yes, no});
-      if_node->text = "consteval";
-      if_node->bits = reverse;
-      return if_node;
-    }
-    if (node.op == "if" && node.left && node.right) {
-      Expr cond = require_input(
-          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
-                                &param_bindings, &method_pack_bindings));
-      Expr yes = self_fn(self_fn, *node.right);
-      Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
-      return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
-    }
-    if (f.return_pattern) {
-      if (node.is_init)
-        diagnostic(node.loc, "cannot deduce a return type from a braced list",
-                   "E.deduction.return");
-      Expr sub = require_input(node.substitute(ctx, sdef, sscope, nullptr,
-                                               f.self, f.owner, &param_bindings,
-                                               &method_pack_bindings));
-      if (ctx.opt.dialect.year >= 23)
-        sub = move_operand(sub);
-      bool empty_ret = !sub || (sub->type && sub->type->k == K::Void);
-      if (empty_ret && f.return_pattern->k != K::Auto)
-        diagnostic(node.loc, "cannot deduce return type from void",
-                   "E.deduction.return");
-      Ty next =
-          empty_ret ? ty[K::Void] : deduce(f.return_pattern, sub, node.loc);
-      if (!f.result->placeholder() && f.result != next)
-        diagnostic(node.loc, "inconsistent deduced return types",
-                   "E.deduction.return");
-      f.result = next;
-      if (f.result->k == K::Void) {
-        if (sub)
-          return ctx.make(N::Block, node.loc, nullptr,
-                          {sub, ctx.make(N::Return, node.loc, nullptr, {})});
-        return ctx.make(N::Return, node.loc, nullptr, {});
-      }
-      Expr val = initialize_result(f.result, sub);
-      return ctx.make(N::Return, node.loc, nullptr, {val});
-    }
-    Expr val = eval_ret(eval_ret, f.result, node);
-    return ctx.make(N::Return, node.loc, nullptr, {val});
-  };
-  if (!fp.is_deleted) {
-    auto saved_fn = fn;
-    auto saved_owner = owner;
-    auto saved_self = self;
-    fn = &f;
-    if (f.owner) {
-      owner = f.owner;
-      self = f.self;
-    }
-    f.body = ctx.make(N::Block, fp.loc, nullptr,
-                      {emit_ret_stmt(emit_ret_stmt, *fp.return_expr)});
-    fn = saved_fn;
-    owner = saved_owner;
-    self = saved_self;
-  }
-  if (f.return_pattern && f.result->placeholder())
+  if (fp.is_deleted && f.return_pattern && f.result->placeholder())
     f.result = ty[K::Void];
+  f.set_linkage(local_specialization || ns.contains("__anonymous"));
+  f.weak = !f.local;
   f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);
   auto *entry = ctx.introduce_function(std::move(f));
   ctx.instantiated[specialization] = entry;
+  // [temp.inst] A body is outside the immediate substitution context.
+  // Publish the declaration before a recursive call can request it.
+  if (fp.noexcept_expr)
+    ctx.exception_conditions.emplace(
+        entry,
+        ExceptionCondition{signature.defer(fp.noexcept_expr, template_depth),
+                           entry->self, nullptr});
+  if (!fp.is_deleted)
+    ctx.delayed.emplace(entry, signature.defer(fp.return_expr, template_depth));
 }
 
 Overloads Parser::specialize(const string &name,

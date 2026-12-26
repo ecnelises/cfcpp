@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/hash>
 namespace std {
 namespace __cf {
@@ -291,9 +292,15 @@ public:
     __trim();
   }
   constexpr reference operator[](size_t i) {
+#if __cplusplus >= 202603L
+    __CF_HARDENED(i < __size);
+#endif
     return begin()[static_cast<ptrdiff_t>(i)];
   }
   constexpr bool operator[](size_t i) const {
+#if __cplusplus >= 202603L
+    __CF_HARDENED(i < __size);
+#endif
     return begin()[static_cast<ptrdiff_t>(i)];
   }
   constexpr reference at(size_t i) {
@@ -325,6 +332,9 @@ public:
     return back();
   }
   constexpr void pop_back() {
+#if __cplusplus >= 202603L
+    __CF_HARDENED(!empty());
+#endif
     --__size;
     if (__size % __width == 0)
       __words.pop_back();

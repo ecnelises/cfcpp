@@ -3,6 +3,7 @@ purpose = "A runtime slice cannot extend past the parent view."
 clauses = ["span.sub"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <span>
 int main() {

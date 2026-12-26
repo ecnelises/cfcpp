@@ -12,6 +12,8 @@ static_assert(sum_all() == 0);
 static_assert(sum_all(10, 20, 12) == 42);
 static_assert(sum_all(10, 20.5, 11.5) == 42.0);
 static_assert(weighted(2, 10, 5, 6) == 42);
+static_assert(offset() == 42);
+static_assert(offset(10, 12, 20) == 42);
 static_assert(count_args() == 0);
 static_assert(count_args(1, 2.0, true, 4L) == 4);
 static_assert(vsum(10, 20, 12) == 42);

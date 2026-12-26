@@ -1,0 +1,19 @@
+#pragma once
+#if __cplusplus >= 202603L
+#include <__cf/execution_policy>
+#include <iterator>
+namespace std::ranges::__cf_algo {
+template <class R>
+concept SizedRandomRange = random_access_range<R> && sized_range<R>;
+
+// A range can supply size() even when its sentinel cannot be subtracted
+// from an iterator. Adapt it before calling a bounded iterator overload.
+template <class R> constexpr auto policy_end(R &r) {
+  if constexpr (sized_sentinel_for<sentinel_t<R>, iterator_t<R>>)
+    return ranges::end(r);
+  else
+    return ranges::begin(r) +
+           static_cast<range_difference_t<R>>(ranges::size(r));
+}
+} // namespace std::ranges::__cf_algo
+#endif

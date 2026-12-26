@@ -3,8 +3,28 @@
 #include <variant>
 
 namespace cf::front {
+bool supported_template_parameters(std::span<const TemplateParam> params,
+                                   bool function = false);
+
 struct DependentApplication;
-enum class DeducedReturn { None, Auto, DecltypeAuto };
+struct FunctionBindings;
+// One ellipsis can expand template and function parameters together.
+// Indices belong to their respective parameter lists.
+struct PackExpansion {
+  struct Slot {
+    size_t index;
+    bool method;
+    bool operator==(const Slot &) const = default;
+  };
+  vector<Slot> slots;
+  void add(size_t index, bool method = false);
+  bool empty() const { return slots.empty(); }
+  size_t width(const Template &def, const Scope &scope, const Loc &loc,
+               const FunctionBindings *arguments = nullptr) const;
+  void select(const Template &def, Scope &scope, size_t position, const Loc &loc,
+              vector<TemplateArgument> *bindings = nullptr) const;
+};
+enum class DeducedType { None, Auto, DecltypeAuto };
 // A type-id starts with a fixed type, a positional parameter or a bound
 // template-id. Each declarator operator retains its own source site.
 struct DependentType {
@@ -30,11 +50,19 @@ struct DependentType {
   vector<string> member_path;
   Cv cv;
   vector<Layer> layers;
-  static std::optional<DependentType> parse(Context &ctx, const Template &def,
-                                            std::span<const Token> tokens,
-                                            unsigned depth = 0,
-                                            string_view self_name = {},
-                                            bool allow_pack = false);
+  DeducedType placeholder = DeducedType::None;
+  bool deduced() const { return placeholder != DeducedType::None; }
+  bool plain_auto() const {
+    return placeholder == DeducedType::Auto && cv == Cv{} && layers.empty();
+  }
+  static std::optional<DependentType>
+  parse(Context &ctx, const Template &def, std::span<const Token> tokens,
+        unsigned depth = 0, string_view self_name = {},
+        PackExpansion *expansion = nullptr,
+        bool allow_placeholder = false);
+  static std::optional<DependentType>
+  declarator(Context &ctx, const Template &def, DependentType specifiers,
+             std::span<const Token> operators);
   Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
                         Ty self = nullptr) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
@@ -43,9 +71,32 @@ struct DependentType {
   Tokens canonical_tokens(const Template &def) const;
 };
 
-// A simple aggregate definition owns the bound type of each field.
-// Template arguments remain positional until a particular specialization
-// needs a complete layout.
+// Distinguish the permitted parameter forms in both the source parser
+// and the declaration image reader.
+enum class ParameterForm {
+  Ordinary,
+  ExplicitObject,
+  FreeTemplate,
+  MemberTemplate
+};
+constexpr bool allows_parameter_pack(ParameterForm form) {
+  return form == ParameterForm::FreeTemplate ||
+         form == ParameterForm::MemberTemplate;
+}
+
+struct DependentParameter {
+  string name;
+  Loc loc;
+  DependentType type;
+  ValuePattern default_value;
+  bool is_object_param = false;
+  PackExpansion expansion;
+};
+
+enum class MemberUsingKind { Name, Type, Constructor };
+
+// Template arguments remain positional until a specialization needs its
+// class layout, member declarations or a particular definition.
 struct DependentClass {
   struct Base {
     DependentType type;
@@ -85,7 +136,8 @@ struct DependentClass {
     DependentType type;
     ValuePattern value;
     Access access = Access::Public;
-    bool deduced_type = false;
+    // This declarator shares the previous declarator's auto specifier.
+    bool shared_auto = false;
   };
   struct StaticAssert {
     Loc loc;
@@ -102,6 +154,7 @@ struct DependentClass {
     string name;
     Loc loc;
     Access access = Access::Public;
+    MemberUsingKind kind = MemberUsingKind::Name;
   };
   struct DefaultedEq {
     Loc loc;
@@ -138,26 +191,10 @@ struct DependentClass {
     ValuePattern constraint_expr;
     ValuePattern body;
   };
-  struct MethodParam {
-    string name;
-    Loc loc;
-    DependentType type;
-    ValuePattern default_value;
-    bool is_object_param = false;
-    bool is_pack = false;
-  };
-  struct CtorInit {
-    string target;
-    std::optional<size_t> base_index;
-    Loc loc;
-    vector<ValuePattern> args;
-    bool value_init = false;
-    bool delegating = false;
-  };
   struct Ctor {
     Loc loc;
-    vector<MethodParam> params;
-    vector<CtorInit> inits;
+    vector<DependentParameter> params;
+    vector<DependentCtorInit> inits;
     ValuePattern body;
     Access access = Access::Public;
     bool is_explicit = false;
@@ -177,7 +214,7 @@ struct DependentClass {
     string name;
     Loc loc;
     DependentType result;
-    vector<MethodParam> params;
+    vector<DependentParameter> params;
     ValuePattern return_expr;
     Access access = Access::Public;
     bool is_static = false;
@@ -190,7 +227,7 @@ struct DependentClass {
     bool is_deleted = false;
     string deletion_message;
     K ref_qualifier = K::Void;
-    DeducedReturn deduced_result = DeducedReturn::None;
+    DeducedType deduced_result = DeducedType::None;
     ValuePattern explicit_expr;
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
@@ -200,8 +237,8 @@ struct DependentClass {
     Loc loc;
     vector<TemplateParam> template_params;
     DependentType result;
-    DeducedReturn deduced_result = DeducedReturn::None;
-    vector<MethodParam> params;
+    DeducedType deduced_result = DeducedType::None;
+    vector<DependentParameter> params;
     ValuePattern return_expr;
     ValuePattern constraint_expr;
     Access access = Access::Public;
@@ -218,15 +255,12 @@ struct DependentClass {
     Loc loc;
     bool mutable_field;
     DependentType type;
-    bool value_init = false;
-    bool brace_init = false;
     Loc init_loc;
     ValuePattern default_value;
     Access access = Access::Public;
     bool no_unique_address = false;
     ValuePattern bit_width;
     ValuePattern alignment_expr;
-    bool has_initializer() const { return value_init || default_value; }
   };
   Loc loc;
   bool is_class = false, is_union = false, is_final = false;
@@ -256,7 +290,6 @@ struct DependentVariable {
   DependentType type;
   ValuePattern value;
   bool is_inline = false;
-  bool deduced_type = false;
 
   static std::shared_ptr<const DependentVariable> parse(Context &ctx,
                                                         const Template &def);
@@ -264,10 +297,12 @@ struct DependentVariable {
 
 struct DependentFunction {
   Loc loc;
-  vector<TemplateParam> outer_params;
+  // In a member template, body parameter indices cover the outer and
+  // inner heads. Keep their combined definition alive for deferred uses.
+  std::shared_ptr<const Template> member_context;
   DependentType result;
-  DeducedReturn deduced_result = DeducedReturn::None;
-  vector<DependentClass::MethodParam> params;
+  DeducedType deduced_result = DeducedType::None;
+  vector<DependentParameter> params;
   ValuePattern return_expr;
   ValuePattern trailing_constraint;
   bool is_static = false;
@@ -286,9 +321,33 @@ struct DependentFunction {
   Tokens canonical_signature(const Template &def) const;
 };
 
+// Bind names once for the whole body. Block declarations extend the
+// positional parameter list without losing the surrounding pack or object.
+struct ValueScope {
+  std::span<const string> fields, method_params, methods;
+  bool allow_this_fields = false;
+  bool allow_this = false;
+  std::span<const size_t> method_packs;
+  unsigned lambda_depth = 0;
+  bool allow_lambda = false;
+  bool in_function = false;
+  bool lambda_this = false;
+  std::span<const string> captures;
+  PackExpansion *expansion = nullptr;
+};
+enum class ValueForm { Expression, Assignment, CopyInit, DirectInit };
+struct BodyContext {
+  ValueScope names;
+  string_view class_name;
+  bool returns_self = false;
+  bool allow_void = false;
+  bool allow_deduced = false;
+};
+
 // [temp.arg.nontype] Positional integral expressions can be formed without
 // repeating name lookup. The ordinary operators and constant evaluator
 // still determine their types, value and validity at substitution time.
+struct ValueSubstitution;
 struct DependentValue {
   Loc loc;
   std::optional<size_t> parameter;
@@ -318,45 +377,79 @@ struct DependentValue {
   vector<ConceptArg> callee_template_args;
   string concept_name;
   vector<ConceptArg> concept_args;
-  struct ReqType {
+  // Requires-expression parameters and lambda signatures use the same
+  // restricted type-ids, with positional references into a template head.
+  struct LocalType {
     std::optional<size_t> type_param;
     std::optional<K> scalar_type;
     vector<string> member_path;
     bool is_const = false;
     K ref_or_ptr = K::Void;
+    static std::optional<LocalType> parse(const Template &def,
+                                          std::span<const Token> tokens);
+    Json json() const;
+    DependentType pattern(Context &ctx, const Loc &loc) const;
   };
-  struct RequiresParam {
+  struct LocalParameter {
     string name;
     Loc loc;
-    ReqType type;
+    LocalType type;
   };
+  struct Lambda {
+    struct Capture {
+      string name;
+      Loc loc;
+      bool by_ref = false;
+      bool initialized = false;
+    };
+    vector<Capture> captures;
+    vector<string> template_parameters;
+    vector<LocalParameter> parameters;
+    std::optional<LocalType> result;
+    DeducedType deduced_result = DeducedType::Auto;
+    bool capture_default = false;
+    bool captures_this = false, copy_this = false;
+    bool is_mutable = false, is_static = false;
+    bool is_consteval = false, is_noexcept = false;
+  };
+  std::shared_ptr<const Lambda> lambda;
   struct Requirement {
     enum class Kind { Simple, Type, Compound, Nested };
     Kind kind = Kind::Simple;
     Loc loc;
     ValuePattern expr;
-    ReqType type;
+    LocalType type;
     bool is_noexcept = false;
     string return_concept;
     vector<ConceptArg> return_concept_args;
   };
-  vector<RequiresParam> req_params;
+  vector<LocalParameter> req_params;
   vector<Requirement> requirements;
   bool is_init = false;
+  bool direct_init = false;
   bool let_self = false;
   bool let_const = false;
   bool parenthesized = false;
   K let_decl = K::Void;
   vector<string> bind_names;
-  vector<ValuePattern> elements;
-  std::optional<size_t> fold_pack;
-  bool fold_is_method_pack = false;
+  struct InitClause {
+    ValuePattern value;
+    string designator;
+    Loc loc;
+  };
+  vector<InitClause> elements;
+  bool designated() const {
+    return !elements.empty() && !elements.front().designator.empty();
+  }
+  std::shared_ptr<const PackExpansion> expansion;
+  static bool fold_operator(string_view op);
   string fold_op;
   bool fold_right = false;
   string op;
   ValuePattern left, right, third;
 
-  Json json() const;
+  Json json(bool field_initializer = false) const;
+  Json member_initializer() const;
   static string_view integral_name(K kind);
   static std::optional<K> integral_kind(string_view name);
   static string_view scalar_name(K kind);
@@ -387,29 +480,60 @@ struct DependentValue {
                                         const string &spelling, size_t arity,
                                         string &resolved_rel);
   static Expr parse_float(Context &ctx, const Token &token);
-  static ValuePattern
-  parse(Context &ctx, const Template &def, std::span<const Token> tokens,
-        std::span<const string> fields = {}, bool allow_init = false,
-        std::span<const string> method_params = {},
-        bool allow_this_fields = false, bool allow_assign = false,
-        std::span<const string> methods = {}, bool allow_this = false,
-        std::optional<size_t> method_pack = std::nullopt);
-  static ValuePattern parse_return_body(
-      Context &ctx, const Template &def, std::span<const Token> body_tokens,
-      std::span<const string> fields = {},
-      std::span<const string> method_params = {}, string_view self_name = {},
-      bool allow_this_fields = false, bool allow_void = false,
-      std::span<const string> methods = {}, bool allow_this = false,
-      string_view class_name = {}, bool allow_deduced = false,
-      std::optional<size_t> method_pack = std::nullopt);
+  static ValuePattern parse(Context &ctx, const Template &def,
+                            std::span<const Token> tokens,
+                            ValueForm form = ValueForm::Expression,
+                            ValueScope names = {});
+  static ValuePattern parse_return_body(Context &ctx, const Template &def,
+                                        std::span<const Token> body_tokens,
+                                        const BodyContext &body);
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
-             const vector<TemplateArgument> *bindings = nullptr,
-             Variable *self = nullptr, Record *owner = nullptr,
-             const vector<TemplateArgument> *method_bindings = nullptr,
-             const vector<Expr> *method_pack_bindings = nullptr) const;
+             const vector<TemplateArgument> *bindings = nullptr) const;
+  Result<Expr> substitute(const ValueSubstitution &env) const;
+  static ValuePattern parse_lambda(Context &ctx, const Template &def,
+                                   std::span<const Token> &input,
+                                   ValueScope outer, const Loc &loc);
+  Expr instantiate_lambda(const ValueSubstitution &env) const;
   Tokens canonical_tokens(const Template &def) const;
 };
+
+// Keep every pack in its own declaration slot. An empty expansion still
+// has an identity for sizeof..., folds and pack indexing.
+struct FunctionBindings {
+  struct Expansion {
+    size_t slot;
+    vector<Expr> elements;
+  };
+  vector<TemplateArgument> parameters;
+  vector<Expansion> packs;
+  FunctionBindings(Context &ctx, const Function &f, const Template &def,
+                   const Scope &scope);
+  const vector<Expr> *expansion(size_t slot) const;
+};
+
+// Substitute the leaves of a braced list without choosing the destination
+// subobjects. Only the initializing context knows the target type and whether
+// this is direct- or copy-list-initialization.
+struct ValueSubstitution {
+  Context &ctx;
+  const Template &definition;
+  const Scope &scope;
+  Variable *self = nullptr;
+  Record *owner = nullptr;
+  const vector<TemplateArgument> *parameters = nullptr;
+  const FunctionBindings *arguments = nullptr;
+  const vector<TemplateArgument> *bindings = nullptr;
+  bool unevaluated = false;
+  Function *enclosing_function = nullptr;
+  string_view specialization;
+
+  Expr expression(const DependentValue &node) const;
+  Result<void> expand(const DependentValue &node, Args &out) const;
+  Expr initializer(const DependentValue &node) const;
+  DelayedBody defer(ValuePattern value, int depth) const;
+};
+
 using DependentArgument = std::variant<DependentType, ValuePattern>;
 
 struct DependentPartial {
@@ -430,7 +554,8 @@ struct DependentApplication {
   ValuePattern value_argument(size_t index) const;
   static std::optional<DependentApplication>
   bind(Context &ctx, const Template &def, const Template &alias, Loc loc,
-       const vector<Tokens> &args, unsigned depth = 0);
+       const vector<Tokens> &args, unsigned depth = 0,
+       PackExpansion *expansion = nullptr);
   Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
                         Json *trace = nullptr) const;
 };

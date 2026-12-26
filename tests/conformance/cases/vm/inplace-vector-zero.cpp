@@ -1,8 +1,8 @@
 /* cf-test
 purpose = "A zero-capacity container cannot be popped."
 clauses = ["inplace.vector.modifiers","inplace.vector.overview"]
-mode = "vm-ub"
-code = "E.vm.ub.precondition"
+mode = "vm-policy"
+code = "E.vm.contract"
 years = [26]
 */
 #include <inplace_vector>

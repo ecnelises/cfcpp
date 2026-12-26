@@ -218,6 +218,8 @@ struct Fixup {
   // Optional half-open subobject range, relative to the symbol.
   int64_t lo = 0, hi = -1;
   vector<UnionState> path;
+  // Used only between constant evaluations. Final lowering drops the tag.
+  string erased_type;
 };
 struct Data {
   string name;

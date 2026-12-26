@@ -187,8 +187,12 @@ struct Lower {
   void link_bases(int p, Record *r);
   void zero_base(int p, Record *r);
   int subobject_address(int p, const Record *source, int delta);
+  int virtual_address(int p, int table, int adjustment = 0);
+  int dynamic_target(int p, Ty type);
+  int base_bounds(int p, Ty type);
   void set_dynamic_type(int p, Record *r);
   int adjust_pointer(int pointer, int64_t adjustment, const Record *source);
+  int base_conversion(Expr e, int address);
   int dynamic_conversion(Expr e);
   void cleanup(size_t keep);
   void declare(Variable *v);

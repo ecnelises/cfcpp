@@ -8,6 +8,7 @@ from functools import partial
 import hashlib
 from itertools import chain, groupby, islice
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import re
@@ -16,9 +17,9 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from runner import edg
+from runner import edg, limits
 from runner.execute import Invocation, Translation, Verdict, outcome, run_one
-from runner.snapshot import snapshot
+from runner.snapshot import snapshot, verify_snapshot
 from runner.plan import (BASE, DRAFTS, PROFILES, VM_MODES, YEARS, load_cases,
                          load_gaps, require)
 
@@ -120,8 +121,8 @@ def probe_reference(exe, flags, required, kind="gnu", years=YEARS):
     if kind in ("edg", "edg-run"):
         return edg.probe(exe, flags, source, years)
     for year in years:
-        p = subprocess.run([exe, *flags, f"-std=c++{year}", "-x", "c++", "-E", "-P", "-"],
-                           input=source.encode(), capture_output=True, timeout=20)
+        p = limits.capture([exe, *flags, f"-std=c++{year}", "-x", "c++", "-E", "-P", "-"],
+                           data=source.encode())
         values = re.findall(rb'^CFCPP_PROBE "(\w+)"\s+(\d+)[Ll]?\s*$', p.stdout, re.MULTILINE)
         available[year] = {k.decode(): int(v) for k, v in values} if not p.returncode else {}
     return available
@@ -207,7 +208,8 @@ def arguments():
     parser.add_argument("--repeat-front", action="store_true",
                         help="independently compile source for each optimization level")
     parser.add_argument("--filter", default="", help="regular expression on case identifiers")
-    parser.add_argument("-j", "--jobs", type=int, default=4)
+    parser.add_argument("-j", "--jobs", type=int, default=4,
+                        help="workers for cfcpp-only runs (runs with --reference are serial)")
     parser.add_argument("--timeout", type=int, default=20)
     parser.add_argument("--progress", type=int, default=0, metavar="N",
                         help="write a JSON progress record to stderr every N observations")
@@ -309,7 +311,11 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
     groups = defaultdict(Counter)
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        batches = bounded_map(pool, check_sweep, sweeps(plan(), args.repeat_front), 2 * args.jobs)
+        jobs = sweeps(plan(), args.repeat_front)
+        # Keep reference drivers serial on the main thread. Their resource
+        # limits must be set before exec, outside a threaded worker.
+        batches = (map(check_sweep, jobs) if oracle else
+                   bounded_map(pool, check_sweep, jobs, 2 * args.jobs))
         for row in progress(chain.from_iterable(batches), args.progress, total, sys.stderr):
             results.append(row)
             for key in ("role", "standard", "mode", "target", "configuration"):
@@ -319,6 +325,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
             if row["status"] in BAD:
                 print(row["status"], row["configuration"], row["id"], row["phase"], row["detail"],
                       flush=True)
+    verify_snapshot(binary.parent, hashes)
     by = defaultdict(dict)
     for (key, name), group in groups.items():
         by[key][name] = {s: group[s] for s in STATUSES}
@@ -347,8 +354,11 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         data["reference_args"] = args.reference_arg
         data["reference_features"] = reference_modes
         data["reference_draft"] = args.reference_draft
-        banner = subprocess.run([oracle, "--version"], text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, check=True, timeout=30).stdout
+        data["reference_limits"] = {"jobs": 1, "memory_mib": limits.REFERENCE_MIB,
+                                    "memory_limit": limits.MEMORY_LIMIT, "timeout": args.timeout}
+        probe = limits.capture([oracle, "--version"], timeout=30)
+        probe.check_returncode()
+        banner = os.fsdecode(probe.stdout or probe.stderr)
         data["reference"] = banner.splitlines()[0] if banner else Path(oracle).name
         data["reference_kind"] = kind
         data["reference_only"] = args.reference_only

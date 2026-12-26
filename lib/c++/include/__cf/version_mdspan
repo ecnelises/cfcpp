@@ -1,5 +1,6 @@
 #pragma once
 #if __cplusplus >= 202603L
+#define __cpp_lib_hardened_mdspan 202502L
 #define __cpp_lib_mdspan 202406L
 #define __cpp_lib_aligned_accessor 202411L
 #define __cpp_lib_submdspan 202603L

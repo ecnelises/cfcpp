@@ -1,4 +1,7 @@
 #pragma once
+#include <__cf/version_algorithm_value>
+#include <__cf/version_allocator>
+#include <__cf/version_parallel>
 #include <__cf/version_range_core>
 #define __cpp_lib_atomic_shared_ptr 201711L
 #define __cpp_lib_atomic_value_initialization 201911L
@@ -11,6 +14,7 @@
 #define __cpp_lib_shared_ptr_weak_type 201606L
 #define __cpp_lib_smart_ptr_for_overwrite 202002L
 #if __cplusplus >= 202603L
+#define __cpp_lib_hardened_shared_ptr_array 202506L
 #define __cpp_lib_raw_memory_algorithms 202411L
 #else
 #define __cpp_lib_raw_memory_algorithms 201606L
@@ -39,4 +43,9 @@
 #endif
 #if __cplusplus < 202302L
 #define __cpp_lib_polymorphic_allocator 201902L
+#endif
+#define __cpp_lib_constexpr_dynamic_alloc 201907L
+#define __cpp_lib_transparent_operators 201510L
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_memory 202502L
 #endif

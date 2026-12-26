@@ -295,7 +295,10 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   trace.scalar(e, to, cost);
   if (from == to && !explicit_cast)
     return e;
+  // [expr.const] A null void pointer still undergoes the conversion.
+  // Preserve it until the evaluator knows which branch was taken.
   if (e->kind == N::Literal &&
+      !(from->void_pointer() && to->ptr() && !to->void_pointer()) &&
       !ir::floating_effect(ir::Cast, from->ir_type(), to->ir_type())) {
     auto n = ir::evaluate(ir::Cast, from->ir_type(), to->ir_type(), e->bits);
     if (n) {

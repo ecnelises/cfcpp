@@ -4,4 +4,5 @@
 #define __cpp_lib_launder 201606L
 #if __cplusplus >= 202603L
 #define __cpp_lib_constexpr_new 202406L
+#define __cpp_lib_freestanding_operator_new 202306L
 #endif

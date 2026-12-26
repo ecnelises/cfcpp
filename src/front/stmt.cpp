@@ -131,6 +131,41 @@ Expr Parser::initialize_result(Ty type, Expr operand, bool throwing) {
   }
 }
 
+// The parser and semantic template instantiation arrive here with the
+// same operand, including an untyped list for a braced return.
+Expr Parser::return_statement(Expr e, const Loc &loc) {
+  if (ctx.opt.dialect.year >= 23)
+    e = move_operand(e);
+  if (auto pattern = fn->return_pattern) {
+    if (e && e->kind == N::Init && !e->type)
+      diagnostic(loc, "cannot deduce a return type from a braced list",
+                 "E.deduction.return");
+    bool empty = !e || (e->type && e->type->k == K::Void);
+    if (empty && pattern->k != K::Auto)
+      diagnostic(loc, "cannot deduce return type from void",
+                 "E.deduction.return");
+    auto next = empty ? ty[K::Void] : deduce(pattern, e, loc);
+    constrain_deduction(fn->return_constraint, pattern, next, loc);
+    if (!fn->result->placeholder() && fn->result != next)
+      diagnostic(loc, "inconsistent deduced return types",
+                 "E.deduction.return");
+    fn->result = next;
+  }
+  if (fn->result->k == K::Void) {
+    if (e && (!e->type || e->type->k != K::Void || fn->ctor || fn->dtor))
+      diagnostic(loc, "value returned from a void function", "E.return");
+  } else {
+    if (!e)
+      diagnostic(loc, "missing return value", "E.return");
+    e = initialize_result(fn->result, e);
+    if (ctx.opt.dialect.year >= 26 && fn->result->ref() &&
+        binds_to_temporary(e))
+      diagnostic(loc, "cannot bind returned reference to a temporary",
+                 "E.return.temporary");
+  }
+  return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});
+}
+
 Expr Parser::compound(bool scope) {
   auto loc = need("{").loc;
   if (scope)
@@ -269,36 +304,7 @@ Expr Parser::statement(bool scoped) {
     if (!is(";"))
       e = is("{") ? braced() : expression();
     need(";");
-    if (ctx.opt.dialect.year >= 23)
-      e = move_operand(e);
-    if (auto pattern = fn->return_pattern) {
-      if (e && e->kind == N::Init && !e->type)
-        diagnostic(loc, "cannot deduce a return type from a braced list",
-                   "E.deduction.return");
-      bool empty = !e || (e->type && e->type->k == K::Void);
-      if (empty && pattern->k != K::Auto)
-        diagnostic(loc, "cannot deduce return type from void",
-                   "E.deduction.return");
-      auto next = empty ? ty[K::Void] : deduce(pattern, e, loc);
-      constrain_deduction(fn->return_constraint, pattern, next, loc);
-      if (!fn->result->placeholder() && fn->result != next)
-        diagnostic(loc, "inconsistent deduced return types",
-                   "E.deduction.return");
-      fn->result = next;
-    }
-    if (fn->result->k == K::Void) {
-      if (e && (!e->type || e->type->k != K::Void || fn->ctor || fn->dtor))
-        diagnostic(loc, "value returned from a void function", "E.return");
-    } else {
-      if (!e)
-        diagnostic(loc, "missing return value", "E.return");
-      e = initialize_result(fn->result, e);
-      if (ctx.opt.dialect.year >= 26 && fn->result->ref() &&
-          binds_to_temporary(e))
-        diagnostic(loc, "cannot bind returned reference to a temporary",
-                   "E.return.temporary");
-    }
-    return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});
+    return return_statement(e, loc);
   }
   auto substatement = [&](bool header = true) {
     push(header);

@@ -29,6 +29,24 @@ Json spell(const Tokens &tokens) {
 
 Json type_pattern(const DependentType &type, const Map<string> &domains);
 
+Json function_parameters(std::span<const DependentParameter> params,
+                         const Map<string> &domains) {
+  Json::Array rows;
+  for (auto &p : params) {
+    Json row{{"name", p.name},
+             {"location", location(p.loc)},
+             {"type", type_pattern(p.type, domains)}};
+    if (p.is_object_param)
+      row["object"] = true;
+    if (!p.expansion.empty())
+      row["pack"] = true;
+    if (p.default_value)
+      row["default"] = p.default_value->json();
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
 Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
                 bool semantic) {
   Json::Array result;
@@ -70,7 +88,10 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
   Json result{{"location", location(type.loc)},
               {"const", type.cv.constant},
               {"volatile", type.cv.vol}};
-  if (type.self_type) {
+  if (type.deduced()) {
+    result["kind"] =
+        type.placeholder == DeducedType::Auto ? "auto" : "decltype(auto)";
+  } else if (type.self_type) {
     result["kind"] = "self";
   } else if (type.ttp_param) {
     result["kind"] = "template-param";
@@ -253,7 +274,7 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
           Json vrow{{"location", location(vp.loc)},
                     {"inline", vp.is_inline},
                     {"value", vp.value->json()}};
-          if (vp.deduced_type)
+          if (vp.type.plain_auto())
             vrow["deduced"] = true;
           else
             vrow["type"] = type_pattern(vp.type, domains);
@@ -261,30 +282,21 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
         }
         if (t->func_pattern && (semantic || t->body.empty())) {
           auto &fp = *t->func_pattern;
-          Json::Array ps;
-          for (auto &p : fp.params) {
-            Json prow{{"name", p.name},
-                      {"location", location(p.loc)},
-                      {"type", type_pattern(p.type, domains)}};
-            if (p.is_pack)
-              prow["pack"] = true;
-            if (p.default_value)
-              prow["default"] = p.default_value->json();
-            ps.push_back(std::move(prow));
-          }
-          Json frow{
-              {"location", location(fp.loc)}, {"parameters", std::move(ps)},
-              {"constexpr", fp.is_constexpr}, {"consteval", fp.is_consteval},
-              {"inline", fp.is_inline},       {"noexcept", fp.is_noexcept}};
+          Json frow{{"location", location(fp.loc)},
+                    {"parameters", function_parameters(fp.params, domains)},
+                    {"constexpr", fp.is_constexpr},
+                    {"consteval", fp.is_consteval},
+                    {"inline", fp.is_inline},
+                    {"noexcept", fp.is_noexcept}};
           if (fp.is_deleted)
             frow["deleted"] = true;
           else
             frow["return_expr"] = fp.return_expr->json();
           if (!fp.deletion_message.empty())
             frow["deletion_message"] = fp.deletion_message;
-          if (fp.deduced_result != DeducedReturn::None)
+          if (fp.deduced_result != DeducedType::None)
             frow["deduced_result"] =
-                fp.deduced_result == DeducedReturn::DecltypeAuto
+                fp.deduced_result == DeducedType::DecltypeAuto
                     ? "decltype(auto)"
                     : "auto";
           else
@@ -313,14 +325,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 item["bit_width"] = f.bit_width->json();
               if (f.alignment_expr)
                 item["alignment"] = f.alignment_expr->json();
-              if (f.has_initializer()) {
-                Json init{{"brace", f.brace_init}};
-                if (f.value_init)
-                  init["value_init"] = true;
-                else
-                  init["expression"] = f.default_value->json();
-                item["initializer"] = std::move(init);
-              }
+              if (f.default_value)
+                item["initializer"] = f.default_value->member_initializer();
               fields.push_back(std::move(item));
             }
             Json rec{{"key", r.is_union   ? "union"
@@ -386,10 +392,12 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 Json srow{{"name", s.name},
                           {"location", location(s.loc)},
                           {"value", s.value->json()}};
-                if (s.deduced_type)
+                if (s.type.plain_auto())
                   srow["deduced"] = true;
                 else
                   srow["type"] = type_pattern(s.type, domains);
+                if (s.shared_auto)
+                  srow["shared_auto"] = true;
                 if (s.access != Access::Public)
                   srow["access"] =
                       s.access == Access::Private ? "private" : "protected";
@@ -427,6 +435,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 Json mrow{{"base", type_pattern(mu.base, domains)},
                           {"name", mu.name},
                           {"location", location(mu.loc)}};
+                if (mu.kind == MemberUsingKind::Constructor)
+                  mrow["constructor"] = true;
+                if (mu.kind == MemberUsingKind::Type)
+                  mrow["typename"] = true;
                 if (mu.access != Access::Public)
                   mrow["access"] =
                       mu.access == Access::Private ? "private" : "protected";
@@ -459,15 +471,6 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             if (!r.ctors.empty()) {
               Json::Array cs;
               for (auto &c : r.ctors) {
-                Json::Array ps;
-                for (auto &p : c.params) {
-                  Json prow{{"name", p.name},
-                            {"location", location(p.loc)},
-                            {"type", type_pattern(p.type, domains)}};
-                  if (p.default_value)
-                    prow["default"] = p.default_value->json();
-                  ps.push_back(std::move(prow));
-                }
                 Json::Array inits;
                 for (auto &ci : c.inits) {
                   Json::Array args;
@@ -484,17 +487,18 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                     irow["target"] = ci.target;
                   inits.push_back(std::move(irow));
                 }
-                Json crow{{"location", location(c.loc)},
-                          {"parameters", std::move(ps)},
-                          {"initializers", std::move(inits)},
-                          {"explicit", c.is_explicit},
-                          {"constexpr", c.is_constexpr},
-                          {"consteval", c.is_consteval},
-                          {"noexcept", c.is_noexcept},
-                          {"defaulted", c.is_defaulted},
-                          {"deleted", c.is_deleted},
-                          {"copy", c.is_copy},
-                          {"move", c.is_move}};
+                Json crow{
+                    {"location", location(c.loc)},
+                    {"parameters", function_parameters(c.params, domains)},
+                    {"initializers", std::move(inits)},
+                    {"explicit", c.is_explicit},
+                    {"constexpr", c.is_constexpr},
+                    {"consteval", c.is_consteval},
+                    {"noexcept", c.is_noexcept},
+                    {"defaulted", c.is_defaulted},
+                    {"deleted", c.is_deleted},
+                    {"copy", c.is_copy},
+                    {"move", c.is_move}};
                 if (c.body)
                   crow["body"] = c.body->json();
                 if (!c.deletion_message.empty())
@@ -558,34 +562,24 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             if (!r.methods.empty()) {
               Json::Array ms;
               for (auto &m : r.methods) {
-                Json::Array ps;
-                for (auto &p : m.params) {
-                  Json prow{{"name", p.name},
-                            {"location", location(p.loc)},
-                            {"type", type_pattern(p.type, domains)}};
-                  if (p.is_object_param)
-                    prow["object"] = true;
-                  if (p.default_value)
-                    prow["default"] = p.default_value->json();
-                  ps.push_back(std::move(prow));
-                }
-                Json mrow{{"name", m.name},
-                          {"location", location(m.loc)},
-                          {"parameters", std::move(ps)},
-                          {"static", m.is_static},
-                          {"const", m.is_const},
-                          {"constexpr", m.is_constexpr},
-                          {"consteval", m.is_consteval},
-                          {"noexcept", m.is_noexcept}};
+                Json mrow{
+                    {"name", m.name},
+                    {"location", location(m.loc)},
+                    {"parameters", function_parameters(m.params, domains)},
+                    {"static", m.is_static},
+                    {"const", m.is_const},
+                    {"constexpr", m.is_constexpr},
+                    {"consteval", m.is_consteval},
+                    {"noexcept", m.is_noexcept}};
                 if (m.is_deleted)
                   mrow["deleted"] = true;
                 else
                   mrow["return_expr"] = m.return_expr->json();
                 if (!m.deletion_message.empty())
                   mrow["deletion_message"] = m.deletion_message;
-                if (m.deduced_result != DeducedReturn::None)
+                if (m.deduced_result != DeducedType::None)
                   mrow["deduced_result"] =
-                      m.deduced_result == DeducedReturn::DecltypeAuto
+                      m.deduced_result == DeducedType::DecltypeAuto
                           ? "decltype(auto)"
                           : "auto";
                 else
@@ -613,31 +607,21 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             if (!r.member_templates.empty()) {
               Json::Array mts;
               for (auto &mt : r.member_templates) {
-                Json::Array ps;
-                for (auto &p : mt.params) {
-                  Json prow{{"name", p.name},
-                            {"location", location(p.loc)},
-                            {"type", type_pattern(p.type, domains)}};
-                  if (p.is_pack)
-                    prow["pack"] = true;
-                  if (p.default_value)
-                    prow["default"] = p.default_value->json();
-                  ps.push_back(std::move(prow));
-                }
-                Json mtrow{{"name", mt.name},
-                           {"location", location(mt.loc)},
-                           {"template_parameters",
-                            parameters(mt.template_params, domains, semantic)},
-                           {"parameters", std::move(ps)},
-                           {"return_expr", mt.return_expr->json()},
-                           {"static", mt.is_static},
-                           {"const", mt.is_const},
-                           {"constexpr", mt.is_constexpr},
-                           {"consteval", mt.is_consteval},
-                           {"noexcept", mt.is_noexcept}};
-                if (mt.deduced_result != DeducedReturn::None)
+                Json mtrow{
+                    {"name", mt.name},
+                    {"location", location(mt.loc)},
+                    {"template_parameters",
+                     parameters(mt.template_params, domains, semantic)},
+                    {"parameters", function_parameters(mt.params, domains)},
+                    {"return_expr", mt.return_expr->json()},
+                    {"static", mt.is_static},
+                    {"const", mt.is_const},
+                    {"constexpr", mt.is_constexpr},
+                    {"consteval", mt.is_consteval},
+                    {"noexcept", mt.is_noexcept}};
+                if (mt.deduced_result != DeducedType::None)
                   mtrow["deduced_result"] =
-                      mt.deduced_result == DeducedReturn::DecltypeAuto
+                      mt.deduced_result == DeducedType::DecltypeAuto
                           ? "decltype(auto)"
                           : "auto";
                 else

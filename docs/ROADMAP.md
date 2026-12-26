@@ -24,14 +24,14 @@ library requirement with a reproducible example.
   check runs a registered assertion in the VM and verifies its output.
 * [x] Add [self-compilation](audit.md#rebuild-the-compiler) by translation
   unit, native stage linking, VM and native smoke tests and repeated
-  rebuilds with object and executable comparisons.
+  rebuilds with object and executable comparisons. The native harness
+  supports x86-64 Linux and arm64 macOS with a local SDK.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
 * [ ] Reduce remaining external discrepancies into reviewed requirements.
   Increase the share of consumers executed with unmodified headers.
-  Run a stable self-hosted compiler through the clause suite and extend
-  the host coverage beyond x86-64 Linux.
+  Run a stable self-hosted compiler through the complete clause suite.
 
 ## P0 · Improve frontend analysis
 
@@ -49,7 +49,7 @@ library requirement with a reproducible example.
    [integer expressions](../src/front/dependent_value.cpp) in mixed
    applications, defaults and
    [array bounds](../tests/conformance/cases/templates/alias-array-grid.cpp).
-   [Simple aggregate templates](../src/front/dependent_class.cpp) use
+   [Class templates](../src/front/dependent_members.cpp) use
    the same nodes to form their field types upon completion.
    Reflection shares the binder for types, values, templates and
    constraints on primary class, alias, variable and function templates,
@@ -157,15 +157,36 @@ library requirement with a reproducible example.
    (including `noexcept`, variadic, fields, and `nullptr` constants),
    default function arguments on free functions and methods,
    scoped, unscoped and opaque fixed-base enumerations, dependent array
-   bounds, aggregate deduction and re-exported dependencies. Extend this
-   representation to remaining member declarations and non-scalar
-   template member initializers.
-4. Extend the [reflection](reflection.md) evaluation context and staged
-   aggregate definitions to layout, member, designator, trait,
-   substitution and nested `define_aggregate` queries. Staged records
-   remain incomplete until commit, preserving rollback on failure and
-   module context during substitution. Compare failed probes, successful
-   injections and visibility after import.
+   bounds, aggregate deduction and re-exported dependencies.
+
+   [List initialization across imports](../tests/conformance/cases/modules/semantic-template-lists.cpp)
+   now covers nested and designated clauses, brace elision, union variants,
+   constructor initializers, static data, typed locals, default arguments
+   and returns. Multiple declarators retain independent pointer, bit-field
+   and array declarations. Grouped `static constexpr auto` declarations
+   preserve which members share a placeholder.
+   [Template parameter defaults](../tests/conformance/cases/modules/semantic-template-defaults.cpp)
+   can precede a trailing pack or a deduced function template parameter.
+   [Member declarations](../src/front/dependent_members.cpp)
+   retain their definition context until a use needs the body, default or
+   exception specification. [Mixed placeholder declarations](../tests/conformance/cases/modules/semantic-template-placeholders.cpp)
+   retain pointer layers, references and `decltype(auto)`.
+   [Lambda initializers](../tests/conformance/cases/modules/semantic-template-lambdas.cpp)
+   reconstruct captures, generic call operators and nested closures at
+   instantiation. [Function templates](../tests/conformance/cases/modules/semantic-template-packs.cpp)
+   can have non-final template and function parameter packs.
+   [Compound expansions](../tests/conformance/cases/modules/semantic-template-expansions.cpp)
+   bind nested template-ids, simultaneous packs, calls and folds.
+   Continue with declarations outside the
+   [supported grammar](modules.md#declaration-only-interfaces).
+4. The [reflection](reflection.md) evaluation context keeps staged
+   aggregate definitions incomplete during layout, member, designator,
+   trait, [substitution](../tests/conformance/cases/library/reflect-staged-substitution.cpp)
+   and nested `define_aggregate` queries. Failed probes leave the
+   pending definition untouched. A successful block can publish an
+   [explicit specialization through a re-export](../tests/conformance/cases/modules/reflect-injected-specialization.cpp).
+   Extend the checks to additional combinations of generated members
+   and template dependencies across module boundaries.
 
 ## P1 · Explain and replay
 

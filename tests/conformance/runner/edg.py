@@ -1,9 +1,9 @@
 """Black-box EDG reference driver. No EDG code is part of cfcpp."""
 import re
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import limits
 from .plan import require
 
 # EDG external interface, Diagnostics and Exit Status. Ask the driver not to
@@ -41,7 +41,7 @@ def probe(exe, extra, source, years):
                         encoding="utf-8")
         for year in years:
             cmd = [*flags(exe, year, extra), "--preprocess", "--no_line_commands", path]
-            p = subprocess.run(cmd, cwd=directory, capture_output=True, timeout=30)
+            p = limits.capture(cmd, cwd=directory, timeout=30)
             values = re.findall(rb'^CFCPP_PROBE "(\w+)"\s+(\d+)[Ll]?\s*$', p.stdout, re.MULTILINE)
             macros = {k.decode(): int(v) for k, v in values}
             require(not p.returncode and "__EDG_VERSION__" in macros and "__cplusplus" in macros,

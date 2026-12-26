@@ -102,6 +102,13 @@ Ty Parser::array_bound(Ty type, Expr init, const Loc &loc) {
   return ty.array(type->elem, bound, loc);
 }
 
+Expr Parser::copy_initialize(Ty type, Expr value) {
+  // Copy-list-initialization must reject a selected explicit constructor.
+  if (value->kind == N::Init && !value->type)
+    return convert(value, type);
+  return initialize(type, value);
+}
+
 Expr Parser::direct_list(Ty type, Expr value) {
   // [dcl.init.list] A single scalar may directly initialize an enum
   // with a fixed base. Check narrowing on the underlying type first.
@@ -339,16 +346,24 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       size_t next = 0;
       for (auto field : r.fields) {
         Expr init = nullptr;
-        if (next < args.size() && args[next]->text == field->name)
+        bool direct = false;
+        if (next < args.size() && args[next]->text == field->name) {
+          direct = args[next]->bits;
           init = args[next++]->arg();
-        else if (next < args.size() && field->anonymous_union &&
-                 field->type->record->field(args[next]->text))
+        } else if (next < args.size() && field->anonymous_union &&
+                   field->type->record->field(args[next]->text))
           init = ctx.make(N::Init, loc, nullptr, {args[next++]}, "designated");
+        auto initialize_member = [&] {
+          if (direct)
+            return direct_list(field->type, init);
+          if (init->kind == N::Init && !init->type)
+            return convert(init, field->type);
+          return initialize(field->type, init, true);
+        };
         if (r.is_union) {
           if (!init)
             continue;
-          auto n = ctx.make(N::Init, loc, type,
-                            {initialize(field->type, init, true)});
+          auto n = ctx.make(N::Init, loc, type, {initialize_member()});
           n->var = field;
           return n;
         }
@@ -363,7 +378,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           diagnostic(loc, "uninitialized reference member");
         if (!init)
           init = ctx.make(N::Init, loc);
-        members.push_back(initialize(field->type, init, true));
+        members.push_back(initialize_member());
       }
       if (next < args.size())
         diagnostic(args[next]->loc,
@@ -522,20 +537,21 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   }
   return result;
 }
+Expr Parser::direct_paren(Ty type, Args args, const Loc &loc) {
+  if (type->object())
+    return construct(type, std::move(args), loc);
+  // Parenthesized member initializers use direct initialization,
+  // including explicit conversions to the declared reference type.
+  return initialize(type,
+                    ctx.make(N::Init, loc, nullptr, std::move(args), "direct"));
+}
+
 Expr Parser::initializer(Ty type, bool direct) {
   auto loc = peek().loc;
   if (is("{"))
     return direct_list(type, braced());
-  if (direct && take("(")) {
-    auto args = list(")");
-    if (type->object())
-      return construct(type, std::move(args), loc);
-    // Parenthesized member initializers use direct initialization,
-    // including explicit conversions to the declared reference type.
-    return initialize(
-        type, ctx.make(N::Init, loc, nullptr, std::move(args), "direct"),
-        false);
-  }
+  if (direct && take("("))
+    return direct_paren(type, list(")"), loc);
   return initialize(type, expression(2));
 }
 } // namespace cf::front

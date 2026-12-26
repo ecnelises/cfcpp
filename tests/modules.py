@@ -541,27 +541,51 @@ static_assert(sizeof(typename [:p:]) == 42);""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
-        def check_semantic_program(self, module, case, years=(20, 23, 26)):
+        def check_semantic_program(self, module, case, years=(20, 23, 26), *, bridge=None):
             """Link the provider and consumer after discarding the provider source."""
             self.fixture(case + ".cpp")
             for year in years:
                 for vm in (False, True):
                     with self.subTest(year=year, vm=vm):
                         self.fixture(module + ".cppm")
-                        common = (f"-std=c++{year}",)
-                        emit = ("--target=vm", "--emit-ir") if vm else ("-c",)
-                        flags = (*common, *emit, "-O2")
+                        target = ("--target=vm",) if vm else ()
+                        common = (f"-std=c++{year}", *target)
+                        flags = (*common, "--emit-ir" if vm else "-c", "-O2")
                         parts = [name + (".cfir" if vm else ".o") for name in ("api", "main")]
                         self.invoke("", *flags, module + ".cppm", "-o", parts[0],
                                     "--module-output=api.cfmi", "--module-semantic-only")
                         (self.path / (module + ".cppm")).unlink()
-                        self.invoke("", *flags, "--module-file=api.cfmi", case + ".cpp",
+                        interface = "api.cfmi"
+                        if bridge:
+                            self.fixture(bridge + ".cppm")
+                            self.invoke("", *common, "--precompile", "--module-semantic-only",
+                                        "--module-file=api.cfmi", bridge + ".cppm", "-o", "bridge.cfmi")
+                            (self.path / (bridge + ".cppm")).unlink()
+                            (self.path / interface).unlink()
+                            interface = "bridge.cfmi"
+                        self.invoke("", *flags, "--module-file=" + interface, case + ".cpp",
                                     "-o", parts[1])
                         if vm:
                             self.check_result(*common, *parts)
                         else:
                             self.invoke("", *parts, "-o", "app")
                             self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+
+        def test_semantic_base_addresses(self):
+            self.check_semantic_program("base_addresses", "base-addresses")
+            saved = (self.path / "api.cfmi").read_text()
+            for name, change in (("sub", {"first": 0}), ("past", {"last": 24}),
+                                 ("ref", {"offset": 8}), ("raw", {"erased_type": "4142"})):
+                with self.subTest(name=name):
+                    image = json.loads(saved)
+                    objects = image["units"][0]["declarations"]["objects"]
+                    addr, = next(o for o in objects if o["name"] == name)["addresses"]
+                    self.assertEqual(addr["last"] - addr["first"], 4)
+                    addr.update(change)
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "--target=vm", "-std=c++26",
+                                    "-fsyntax-only", "--module-file=bad.cfmi",
+                                    "base-addresses.cpp")
 
         def test_semantic_aggregate_constants(self):
             self.check_semantic_program("readings", "object-aggregate")
@@ -607,6 +631,10 @@ static_assert(sizeof(typename [:p:]) == 42);""")
             (self.path / "addresses.cppm").unlink()
             self.write("use.cpp", "import addresses;")
             for name, change in (
+                    ("erased", {"erased_type": "float".encode().hex()}),
+                    ("erased_string", {"erased_type": "int".encode().hex()}),
+                    ("row", {"erased_type": "a2." + "int".encode().hex()}),
+                    ("field", {"erased_type": "int".encode().hex()}),
                     ("field", {"name": "missing"}), ("field", {"name": "state"}),
                     ("field", {"symbol": "main"}), ("field", {"offset": 9}),
                     ("field", {"last": 16}), ("item", {"offset": 3}),
@@ -2055,6 +2083,14 @@ int main(){return first + *second;}""")
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_fn_pack.cfmi",
                         "semantic-fn-pack.cpp")
+            templates = saved["units"][0]["declarations"]["templates"]
+            weighted = next(t for t in templates if t["name"] == "weighted")
+            fixed, pack = weighted["function"]["parameters"]
+            pack["type"] = fixed["type"]
+            self.write("bad.cfmi", json.dumps(saved))
+            self.write("use.cpp", "import semantic_fn_pack;")
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
             self.fixture("semantic_fn_pack.cppm")
             self.invoke("", "-std=c++26", "-c", "semantic_fn_pack.cppm",
                         "-o", "sfp.o", "--module-semantic-only",
@@ -2348,6 +2384,16 @@ int main(){return first + *second;}""")
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_template_using.cfmi",
                         "semantic-template-using.cpp")
+            templates = saved["units"][0]["declarations"]["templates"]
+            derived = next(t for t in templates if t["name"] == "Derived")
+            members = derived["record"]["member_usings"]
+            value_type = next(m for m in members if m["name"] == "value_type")
+            self.assertTrue(value_type["typename"])
+            value_type["constructor"] = True
+            self.write("bad.cfmi", json.dumps(saved))
+            self.write("use.cpp", "import semantic_template_using;")
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
             self.fixture("semantic_template_using.cppm")
             self.invoke("", "-std=c++20", "-c",
                         "semantic_template_using.cppm", "-o", "stu.o",
@@ -2359,6 +2405,77 @@ int main(){return first + *second;}""")
             self.assertEqual(
                 subprocess.run([self.path / "stu-app"],
                                timeout=15).returncode, 0)
+
+        def test_semantic_template_using_access(self):
+            flags = ("--target=vm", "-std=c++23")
+            self.write("access.cppm", """export module access;
+export template<class B> struct Expose : B {
+  using B::item;
+};
+export template<class B> struct TypeOnly : B {
+  using typename B::item;
+};
+export template<class B> struct Unrelated {
+  using typename B::item;
+};
+""")
+            self.invoke("", *flags, "--precompile", "access.cppm",
+                        "--module-semantic-only", "-o", "access.cfmi")
+            (self.path / "access.cppm").unlink()
+            for member, code in (("int item;", "E.member.access"),
+                                 ("void item() {}", "E.member.access"),
+                                 ("using item = int;", "E.member.access"),
+                                 ("int other;", "E.sema")):
+                with self.subTest(member=member):
+                    self.write("use.cpp", "import access; class Secret { " + member
+                               + " }; Expose<Secret> object;")
+                    error = self.diagnostic(code, *flags, "-fsyntax-only",
+                                            "--module-file=access.cfmi", "use.cpp")
+                    self.assertEqual(error["location"]["file"], "access.cppm")
+                    self.assertEqual(error["location"]["line"], 3)
+            for name, member, code in (
+                    ("TypeOnly", "int item;", "E.lookup.type"),
+                    ("TypeOnly", "void item();", "E.lookup.type"),
+                    ("Unrelated", "using item = int;", "E.class.conversion")):
+                with self.subTest(name=name, member=member):
+                    self.write("use.cpp", "import access; struct Base { " + member
+                               + " }; " + name + "<Base> object;")
+                    self.diagnostic(code, *flags, "-fsyntax-only",
+                                    "--module-file=access.cfmi", "use.cpp")
+                    base = " : Base" if name == "TypeOnly" else ""
+                    self.write("plain.cpp", "struct Base { " + member + " }; "
+                               + "struct Derived" + base + " { using typename Base::item; };")
+                    self.diagnostic(code, *flags, "-fsyntax-only", "plain.cpp")
+
+        def test_semantic_template_deferred_signature(self):
+            flags = ("--target=vm", "-std=c++23")
+            source = """export module lazy;
+export template<class T> struct Product {
+  using Missing = typename T::missing;
+};
+export template<class T> struct Box {
+  Product<T> identity(Product<T> v) const { return v; }
+  Product<T> make() const { return {}; }
+  int answer() const { return 42; }
+};
+"""
+            self.write("lazy.cppm", source)
+            self.invoke("", *flags, "--precompile", "lazy.cppm",
+                        "--module-semantic-only", "-o", "lazy.cfmi")
+            (self.path / "lazy.cppm").unlink()
+            direct = source.replace("export module lazy;", "").replace("export ", "")
+            for prefix, args, filename in ((direct, (), "use.cpp"),
+                                           ("import lazy;", ("--module-file=lazy.cfmi",),
+                                            "lazy.cppm")):
+                with self.subTest(provider=filename):
+                    start = prefix + "\nint main() { Box<int> b{}; "
+                    self.write("use.cpp", start + "return b.answer(); }")
+                    self.check_result(*flags, *args, "use.cpp")
+                    self.write("use.cpp", start + "b.make(); return 0; }")
+                    error = self.diagnostic("E.lookup.type", *flags, "-fsyntax-only",
+                                            *args, "use.cpp")
+                    self.assertEqual(error["location"]["file"], filename)
+                    self.assertEqual(error["location"]["line"], 3)
 
         def test_semantic_special_constraints(self):
             flags = ("--target=vm", "-std=c++20")
@@ -3033,6 +3150,14 @@ int main(){return first + *second;}""")
             self.write("bad.cfmi", json.dumps(image))
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Convert")
+            # A non-pack class parameter after a default still needs a default.
+            self.assertTrue(t["parameters"][1].pop("pack"))
+            self.write("gap.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=gap.cfmi", "use.cpp")
 
         def test_semantic_template_ops(self):
             flags = ("--target=vm", "-std=c++26")
@@ -5299,6 +5424,324 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def check_template_imports(self, suffix):
+            name = "semantic_template_" + suffix
+            provider = name + ".cppm"
+            client = "semantic-template-" + suffix + ".cpp"
+            self.fixture(client)
+            self.write("bridge.cppm", "export module bridge;\n"
+                       f"export import {name};")
+            self.write("through.cpp", (self.path / client).read_text().replace(
+                f"import {name};", "import bridge;"))
+            for std in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                with self.subTest(std=std):
+                    self.fixture(provider)
+                    self.invoke("", std, "--target=vm", "--precompile", provider,
+                                "--module-semantic-only", "-o", "provider.cfmi")
+                    (self.path / provider).unlink()
+                    image = json.loads((self.path / "provider.cfmi").read_text())
+                    self.check_result(std, "--target=vm",
+                                      "--module-file=provider.cfmi", client)
+                    if suffix == "lists" and std == "-std=c++26":
+                        self.fixture("reflect-template-members.cpp")
+                        self.check_result(std, "--target=vm", "--module-file=provider.cfmi",
+                                          "reflect-template-members.cpp")
+                    self.invoke("", std, "--target=vm", "--precompile",
+                                "bridge.cppm", "--module-semantic-only",
+                                "--module-file=provider.cfmi", "-o", "bridge.cfmi")
+                    (self.path / "provider.cfmi").unlink()
+                    self.check_result(std, "--target=vm",
+                                      "--module-file=bridge.cfmi", "through.cpp")
+
+                    self.fixture(provider)
+                    self.invoke("", std, "-c", provider, "-o", "provider.o",
+                                "--module-semantic-only", "--module-output=provider.cfmi")
+                    (self.path / provider).unlink()
+                    self.invoke("", std, "-O2", "--module-file=provider.cfmi",
+                                client, "provider.o", "-o", "app")
+                    self.assertEqual(subprocess.run(
+                        [self.path / "app"], timeout=15).returncode, 42)
+
+            return image
+
+        def test_semantic_template_lists(self):
+            self.check_template_imports("lists")
+
+        def test_semantic_template_expansions(self):
+            image = self.check_template_imports("expansions")
+            unit = image["units"][0]
+            self.assertNotIn("tokens", unit)
+            functions = {t["name"]: t["function"]
+                         for t in unit["declarations"]["templates"] if "function" in t}
+            pair = functions["fields"]["parameters"][0]
+            tag = functions["tags"]["parameters"][0]
+            fold = functions["dot"]["return_expr"]["right"]
+            spread = functions["products"]["return_expr"]["arguments"][1]
+            mixed = functions["typed"]["return_expr"]["arguments"][0]
+            self.assertEqual([a["index"] for a in pair["type"]["arguments"]], [0, 1])
+            self.assertEqual(spread["kind"], "pack-expansion")
+            self.assertEqual(fold["packs"], spread["packs"])
+            self.assertEqual([p["pack"] for p in fold["packs"]], [0, 2])
+            self.assertEqual(mixed["packs"], [{"method_pack": True, "pack": 0},
+                                              {"pack": 1}])
+            flags = ("--target=vm", "-std=c++26", "-fsyntax-only", "--module-file=exp.cfmi")
+            self.write("exp.cfmi", json.dumps(image))
+            for call in ("dot(1, 2)", "dot<int>(1, 2)",
+                         "products(1, 2)", "products<int>(1, 2)"):
+                with self.subTest(call=call):
+                    self.write("import.cpp", "import semantic_template_expansions;\n"
+                               f"int main() {{ return {call}; }}")
+                    problem = self.diagnostic("E.template.pack", *flags, "import.cpp")
+                    self.assertTrue(problem["location"]["file"].endswith(
+                        "semantic_template_expansions.cppm"))
+                    self.assertEqual(problem["notes"][0]["location"]["line"], 2)
+
+            self.write("import.cpp", "import semantic_template_expansions;")
+            for item, key, value in (
+                (pair, "pack", False),
+                (tag, "pack", False),
+                (fold["packs"][0], "pack", 2),
+                (fold["packs"][1], "method_pack", False),
+                (spread, "packs", spread["packs"][:1]),
+                (spread["pattern"]["right"], "index", 1),
+                (mixed, "packs", list(reversed(mixed["packs"]))),
+                (functions["products"], "return_expr", spread),
+            ):
+                with self.subTest(key=key, value=value):
+                    old = item[key]
+                    item[key] = value
+                    self.write("exp.cfmi", json.dumps(image))
+                    item[key] = old
+                    self.diagnostic("E.module.image", *flags, "import.cpp")
+
+        def test_semantic_template_packs(self):
+            image = self.check_template_imports("packs")
+            unit = image["units"][0]
+            self.assertNotIn("tokens", unit)
+            templates = {t["name"]: t for t in unit["declarations"]["templates"]}
+            combine = templates["combine"]["function"]
+            self.assertEqual([p.get("pack", False) for p in combine["parameters"]],
+                             [True, False, True])
+            result = combine["return_expr"]
+            self.assertEqual(result["left"]["left"]["pack"], 0)
+            self.assertEqual(result["right"]["pack"], 2)
+            last = templates["endpoints"]["function"]["return_expr"]["right"]
+            parameters = templates["with_weight"]["parameters"]
+            self.write("import.cpp", "import semantic_template_packs;")
+            for item, key, value in (
+                (templates["Accumulator"]["parameters"][0], "pack", True),
+                (parameters[0], "default_type", parameters[1]["default_type"]),
+                (combine["parameters"][0], "pack", False),
+                (result["right"]["pattern"], "index", 0),
+                (result["left"]["right"], "index", 2),
+                (last, "pack", 1),
+                (last["index"]["left"], "index", 1),
+            ):
+                with self.subTest(key=key, value=value):
+                    previous = item.get(key)
+                    item[key] = value
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "--target=vm", "-std=c++26",
+                                    "-fsyntax-only", "--module-file=bad.cfmi",
+                                    "import.cpp")
+                    if previous is None:
+                        del item[key]
+                    else:
+                        item[key] = previous
+
+        def test_semantic_template_lambdas(self):
+            image = self.check_template_imports("lambdas")
+            declarations = image["units"][0]["declarations"]
+            cls = next(t["record"] for t in declarations["templates"]
+                       if t["name"] == "Calculations")
+            values = {m["name"]: m["value"] for m in cls["statics"]}
+            generic = values["generic"]
+            self.assertEqual(generic["kind"], "lambda")
+            self.assertEqual(generic["parameters"][0]["type"]["index"], 1)
+            self.assertTrue(values["direct"]["static"])
+            self.assertEqual(values["sum"]["kind"], "invoke")
+            self.write("import.cpp", "import semantic_template_lambdas;")
+            for row, key, value in (
+                (generic, "template_parameters", []),
+                (generic["parameters"][0]["type"], "index", 2),
+                (values["captured"], "static", True),
+                (values["captured"]["captures"][0], "initialized", False),
+                (values["direct"], "mutable", True),
+                (values["fixed"], "host", "pointer"),
+                (values["fixed"], "deduced_result", "auto"),
+                (values["sum"], "target", {}),
+            ):
+                with self.subTest(key=key, value=value):
+                    previous = row.get(key)
+                    row[key] = value
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "--target=vm", "-std=c++26",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", "import.cpp")
+                    if previous is None:
+                        del row[key]
+                    else:
+                        row[key] = previous
+
+        def test_semantic_template_list_image(self):
+            flags = ("--target=vm", "-std=c++23")
+            self.fixture("semantic_template_lists.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_template_lists.cppm",
+                        "--module-semantic-only", "-o", "lists.cfmi")
+            (self.path / "semantic_template_lists.cppm").unlink()
+            original = json.loads((self.path / "lists.cfmi").read_text())
+            self.write("use.cpp", "import semantic_template_lists;")
+
+            def initializer(image, name):
+                declarations = image["units"][0]["declarations"]
+                batch = next(t for t in declarations["templates"]
+                             if t["name"] == "Batch")
+                field = next(f for f in batch["record"]["fields"]
+                             if f["name"] == name)
+                return field["initializer"]["expression"]
+
+            point = initializer(original, "point")
+            self.assertEqual(point["kind"], "designated-init")
+            self.assertEqual(point["elements"][0]["name"], "y")
+            image = copy.deepcopy(original)
+            templates = image["units"][0]["declarations"]["templates"]
+            derived = next(t for t in templates if t["name"] == "Extended")
+            self.assertTrue(derived["record"]["member_usings"][0].pop("constructor"))
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+            for desc, corrupt in (
+                    ("empty", lambda e: e.clear()),
+                    ("missing name", lambda e: e[0].pop("name")),
+                    ("qualified name", lambda e: e[0].update(name="Point::y")),
+                    ("keyword", lambda e: e[0].update(name="return")),
+                    ("missing location", lambda e: e[0].pop("location")),
+                    ("bad binding", lambda e: e[0]["value"].update(name="missing")),
+                    ("direct scalar", lambda e: e[0]["value"].update(direct=True)),
+                    ("missing value", lambda e: e[0].pop("value")),
+                    ("direct positional", lambda e: e[0].update(direct=True))):
+                with self.subTest(desc=desc):
+                    image = copy.deepcopy(original)
+                    name = "rows" if desc == "direct positional" else "point"
+                    corrupt(initializer(image, name)["elements"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_template_placeholders(self):
+            image = self.check_template_imports("placeholders")
+            client = "semantic-template-placeholders.cpp"
+            flags = ("--target=vm", "-std=c++26")
+            templates = {row["name"]: row
+                         for row in image["units"][0]["declarations"]["templates"]}
+            members = {m["name"]: m for m in templates["Pointers"]["record"]["statics"]}
+            self.assertTrue(members["value"]["shared_auto"])
+            self.assertTrue(members["first"]["type"]["const"])
+            self.assertTrue(members["last"]["type"]["layers"][0]["const"])
+            self.assertEqual(members["alias"]["type"]["kind"], "decltype(auto)")
+            self.assertTrue(members["size"]["deduced"])
+            pointer = templates["ptr"]["variable"]["type"]
+            for item, key, value in (
+                (members["first"], "deduced", True),
+                (members["value"]["type"], "const", False),
+                (members["alias"]["type"], "layers", pointer["layers"]),
+                (pointer["layers"][0], "kind", "array"),
+                (pointer, "members", ["bad"]),
+            ):
+                with self.subTest(key=key, value=value):
+                    previous = item.get(key)
+                    item[key] = value
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", client)
+                    if previous is None:
+                        del item[key]
+                    else:
+                        item[key] = previous
+
+        def test_semantic_shared_auto(self):
+            flags = ("--target=vm", "-std=c++23")
+            declaration = """template<class T, int N> struct Group {
+  static constexpr auto a = T(N), b{N + 2};
+  static constexpr auto c = 1L;
+};"""
+            self.write("group.cppm", "export module group;\nexport " + declaration)
+            self.invoke("", *flags, "--precompile", "group.cppm",
+                        "--module-semantic-only", "-o", "group.cfmi")
+            (self.path / "group.cppm").unlink()
+            for prefix, options in ((declaration, ()),
+                                    ("import group;", ("--module-file=group.cfmi",))):
+                with self.subTest(imported=bool(options)):
+                    self.write("use.cpp", prefix + "\nint main() { return Group<int, 40>::b; }")
+                    self.check_result(*flags, *options, "use.cpp")
+                    self.write("use.cpp", prefix + "\nint n = Group<long, 40>::a;")
+                    self.diagnostic("E.deduction.declaration", *flags, *options,
+                                    "-fsyntax-only", "use.cpp")
+
+            image = json.loads((self.path / "group.cfmi").read_text())
+            group = image["units"][0]["declarations"]["templates"][0]
+            a, b, c = group["record"]["statics"]
+            self.assertTrue(b["shared_auto"])
+            self.assertNotIn("shared_auto", c)
+            a["shared_auto"] = True
+            self.write("bad.cfmi", json.dumps(image))
+            self.write("use.cpp", "import group;")
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_template_list_diagnostics(self):
+            flags = ("--target=vm", "-std=c++23")
+            self.write("lists.cppm", """export module lists;
+export struct Tiny { unsigned char x; int y; };
+export template<int N> constexpr Tiny value = {.x=N};
+export template<int N> constexpr Tiny create() { return {.x=N}; }
+export template<int N> constexpr int read(Tiny t={.x=N}) { return t.x; }
+export template<int N> struct Field { Tiny t{.x=N}; };
+export template<int N> struct Ctor { Tiny t; constexpr Ctor():t{.x=N} {} constexpr Ctor(int):t{.x=42} {} };
+export template<class T> constexpr int local(int n) { T t{.x=n}; return t.x; }
+export template<class T> constexpr T unknown() { return {.z=0}; }
+export template<class T> constexpr T repeated() { return {.y=2, .y=3}; }
+export template<class T> constexpr T order() { return {.y=2, .x=1}; }
+export template<int N> struct Deferred {
+  static constexpr Tiny table[1] = {{.x=N}};
+  Tiny get(Tiny t = {.x=N}) { return t; }
+};
+export struct Number { int n; constexpr explicit Number(int v): n(v) {} };
+export struct Named { Number number; };
+export template<int N> constexpr Named direct() { return {.number{N}}; }
+export template<int N> constexpr Named copied() { return {.number = {N}}; }
+export template<int N> struct Explicit { Number x = {N}; };
+export template<int N> constexpr Number wrapped() { return {N}; }
+""")
+            self.invoke("", *flags, "--precompile", "lists.cppm",
+                        "--module-semantic-only", "-o", "lists.cfmi")
+            (self.path / "lists.cppm").unlink()
+            imported = (*flags, "--module-file=lists.cfmi", "use.cpp")
+
+            def use(expr):
+                self.write("use.cpp", "import lists; int main() { return " + expr + "; }")
+
+            for expr in ("read<300>(Tiny{42,0})", "Ctor<300>{0}.t.x", "direct<42>().number.n",
+                         "Field<300>{.t={.x=42}}.t.x", "Deferred<300>{}.get(Tiny{42,0}).x"):
+                with self.subTest(expr=expr):
+                    use(expr)
+                    self.check_result(*imported)
+            for expr in ("value<300>.x", "create<300>().x", "read<300>()",
+                         "Deferred<300>::table[0].x", "Deferred<300>{}.get().x",
+                         "Field<300>{}.t.x", "Ctor<300>{}.t.x", "local<Tiny>(42)"):
+                with self.subTest(expr=expr):
+                    use(expr)
+                    self.diagnostic("E.init.narrowing", "-fsyntax-only", *imported)
+            for expr in ("copied<42>().number.n", "Explicit<42>{}.x.n", "wrapped<42>().n"):
+                with self.subTest(expr=expr):
+                    use(expr)
+                    self.diagnostic("E.init.explicit", "-fsyntax-only", *imported)
+            for name, line in (("unknown", 9), ("repeated", 10), ("order", 11)):
+                with self.subTest(name=name):
+                    use(f"{name}<Tiny>().y")
+                    error = self.diagnostic("E.init.designator", "-fsyntax-only", *imported)
+                    self.assertEqual(error["location"]["file"], "lists.cppm")
+                    self.assertEqual(error["location"]["line"], line)
+
         def test_semantic_default_args(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_default_args.cppm",
@@ -5849,6 +6292,17 @@ int main(){
                     self.write("bad.cfmi", json.dumps(image))
                     self.diagnostic("E.module.image", "-std=c++26", "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_injected_specialization(self):
+            self.check_semantic_program("injected_slot", "reflect-injected-specialization",
+                                        (26,), bridge="injected_slot_bridge")
+            saved = json.loads((self.path / "bridge.cfmi").read_text())
+            provider = next(u for u in saved["units"] if u["name"] == "injected_slot")
+            spec, = provider["declarations"]["specializations"]
+            self.assertEqual(spec["primary"], "Slot")
+            self.assertEqual([f["name"] for f in spec["body"]["fields"]], ["key", "value"])
+            for item in [spec, *spec["body"]["fields"]]:
+                self.assertEqual(Path(item["location"]["file"]).name, "injected_slot.cppm")
 
         def test_semantic_generated_record(self):
             flags = ("-std=c++26",)

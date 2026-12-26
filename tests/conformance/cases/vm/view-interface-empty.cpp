@@ -3,6 +3,7 @@ purpose = "Enforce the front precondition at the user call site"
 clauses = ["view.interface.members"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <ranges>
 struct V : std::ranges::view_interface<V> {

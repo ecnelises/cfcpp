@@ -2,7 +2,7 @@
 // of the relational operators, and may implement != independently of ==.
 #define __CF_OPTIONAL_CMP(OP, EMPTY_LEFT, EMPTY_RIGHT)                         \
   template <class T, class U>                                                  \
-    requires requires(const T &x, const U &y) { x OP y; }                      \
+    requires requires(const T &x, const U &y) { __cf::accept<bool>(x OP y); }  \
   constexpr bool operator OP(const optional<T> &x, const optional<U> &y) {     \
     if (x && y)                                                                \
       return *x OP * y;                                                        \
@@ -11,7 +11,7 @@
   template <class T, class U>                                                  \
     requires(!__cf::is_optional<U> &&                                          \
              !is_same_v<remove_cvref_t<U>, nullopt_t> &&                       \
-             requires(const T &a, const U &b) { a OP b; })                     \
+             requires(const T &a, const U &b) { __cf::accept<bool>(a OP b); }) \
   constexpr bool operator OP(const optional<T> &x, const U &y) {               \
     if (x)                                                                     \
       return *x OP y;                                                          \
@@ -20,7 +20,7 @@
   template <class T, class U>                                                  \
     requires(!__cf::is_optional<T> &&                                          \
              !is_same_v<remove_cvref_t<T>, nullopt_t> &&                       \
-             requires(const T &a, const U &b) { a OP b; })                     \
+             requires(const T &a, const U &b) { __cf::accept<bool>(a OP b); }) \
   constexpr bool operator OP(const T &x, const optional<U> &y) {               \
     if (y)                                                                     \
       return x OP * y;                                                         \

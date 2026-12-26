@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/span_storage>
 #include <__cf/version_span>
 #if __cplusplus >= 202603L
@@ -8,7 +9,23 @@
 namespace std {
 template <class T, size_t Extent> class span {
   static_assert(is_object_v<T> && !is_abstract_v<T> && sizeof(T) > 0);
-  __cf::SpanStorage<T, Extent> storage;
+  using Storage = __cf::SpanStorage<T, Extent>;
+  Storage storage;
+  static constexpr size_t __checked_size(size_t n) noexcept {
+    if constexpr (Extent != dynamic_extent)
+      __CF_HARDENED(n == Extent);
+    return n;
+  }
+  // Validate the extent before invoking a user-defined address operation.
+  template <class I>
+  static constexpr Storage __from_iterator(I &first, size_t count) {
+    __checked_size(count);
+    return Storage(std::to_address(first), count);
+  }
+  template <class R> static constexpr Storage __from_range(R &r) {
+    auto count = __checked_size(ranges::size(r));
+    return Storage(ranges::data(r), count);
+  }
   constexpr T *offset(size_t n) const noexcept {
     return n ? storage.ptr + n : storage.ptr;
   }
@@ -36,12 +53,12 @@ public:
   template <class I>
     requires __cf::SpanIterator<I, T>
   constexpr explicit(Extent != dynamic_extent) span(I first, size_t count)
-      : storage(std::to_address(first), count) {}
+      : storage(__from_iterator(first, count)) {}
   template <class I, class S>
     requires(__cf::SpanIterator<I, T> && sized_sentinel_for<S, I> &&
              !is_convertible_v<S, size_t>)
   constexpr explicit(Extent != dynamic_extent) span(I first, S last)
-      : storage(std::to_address(first), static_cast<size_t>(last - first)) {}
+      : storage(__from_iterator(first, static_cast<size_t>(last - first))) {}
   template <size_t N>
     requires(Extent == dynamic_extent || N == Extent)
   constexpr span(type_identity_t<T> (&arr)[N]) noexcept : storage(arr, N) {}
@@ -57,38 +74,37 @@ public:
   constexpr explicit(Extent != dynamic_extent)
       span(initializer_list<value_type> il) noexcept
     requires is_const_v<T>
-      : storage(il.begin(), il.size()) {}
+      : storage(il.begin(), __checked_size(il.size())) {}
 #endif
   template <class R>
     requires __cf::SpanRange<R, T>
   constexpr explicit(Extent != dynamic_extent) span(R &&r)
-      : storage(ranges::data(r), ranges::size(r)) {}
+      : storage(__from_range(r)) {}
   constexpr span(const span &) noexcept = default;
   template <class U, size_t N>
     requires((Extent == dynamic_extent || N == dynamic_extent || Extent == N) &&
              __cf::SpanElement<U, T>)
   constexpr explicit(Extent != dynamic_extent && N == dynamic_extent)
       span(const span<U, N> &s) noexcept
-      : storage(s.data(), s.size()) {}
+      : storage(s.data(), __checked_size(s.size())) {}
   constexpr span &operator=(const span &) noexcept = default;
 
   template <size_t Count> constexpr span<T, Count> first() const {
     static_assert(Count <= Extent);
-    __builtin_cfcpp_precondition(Count <= size());
+    __CF_HARDENED(Count <= size());
     return span<T, Count>(data(), Count);
   }
   template <size_t Count> constexpr span<T, Count> last() const {
     static_assert(Count <= Extent);
-    __builtin_cfcpp_precondition(Count <= size());
+    __CF_HARDENED(Count <= size());
     return span<T, Count>(offset(size() - Count), Count);
   }
   template <size_t Offset, size_t Count = dynamic_extent>
   constexpr auto subspan() const {
     static_assert(Offset <= Extent &&
                   (Count == dynamic_extent || Count <= Extent - Offset));
-    __builtin_cfcpp_precondition(
-        Offset <= size() &&
-        (Count == dynamic_extent || Count <= size() - Offset));
+    __CF_HARDENED(Offset <= size() &&
+                  (Count == dynamic_extent || Count <= size() - Offset));
     if constexpr (Count != dynamic_extent)
       return span<T, Count>(offset(Offset), Count);
     else if constexpr (Extent != dynamic_extent)
@@ -97,17 +113,17 @@ public:
       return span<T, dynamic_extent>(offset(Offset), size() - Offset);
   }
   constexpr span<T, dynamic_extent> first(size_t count) const {
-    __builtin_cfcpp_precondition(count <= size());
+    __CF_HARDENED(count <= size());
     return span<T, dynamic_extent>(data(), count);
   }
   constexpr span<T, dynamic_extent> last(size_t count) const {
-    __builtin_cfcpp_precondition(count <= size());
+    __CF_HARDENED(count <= size());
     return span<T, dynamic_extent>(offset(size() - count), count);
   }
   constexpr span<T, dynamic_extent>
   subspan(size_t pos, size_t count = dynamic_extent) const {
-    __builtin_cfcpp_precondition(
-        pos <= size() && (count == dynamic_extent || count <= size() - pos));
+    __CF_HARDENED(pos <= size() &&
+                  (count == dynamic_extent || count <= size() - pos));
     return span<T, dynamic_extent>(
         offset(pos), count == dynamic_extent ? size() - pos : count);
   }
@@ -115,7 +131,7 @@ public:
   constexpr size_type size_bytes() const noexcept { return size() * sizeof(T); }
   constexpr bool empty() const noexcept { return size() == 0; }
   constexpr reference operator[](size_type idx) const {
-    __builtin_cfcpp_precondition(idx < size());
+    __CF_HARDENED(idx < size());
     return data()[idx];
   }
 #if __cplusplus >= 202603L
@@ -130,11 +146,11 @@ public:
 #endif
 #endif
   constexpr reference front() const {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *data();
   }
   constexpr reference back() const {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return data()[size() - 1];
   }
   constexpr pointer data() const noexcept { return storage.ptr; }

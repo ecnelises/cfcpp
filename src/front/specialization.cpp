@@ -1,7 +1,43 @@
-#include "front/parser.hpp"
+#include "front/match.hpp"
 #include <algorithm>
 
 namespace cf::front {
+namespace {
+void bind_specialization(Context &ctx, TemplateInstance &instance,
+                         Template &def) {
+  instance.explicit_class = &def;
+  instance.explicit_specialization = true;
+  instance.from_primary = false;
+  ctx.generic[def.name].push_back(&def);
+}
+} // namespace
+
+// The template arguments of a restored or injected class have already
+// been bound. Attach its declaration to the same canonical instance used
+// by a written full specialization, without reparsing an argument list.
+Template &declare_specialization(Context &ctx, Ty type, const Loc &loc,
+                                 bool forward) {
+  auto &info = ctx.instances.at(type);
+  if (auto previous = info.explicit_class) {
+    if (!forward)
+      previous->forward = false;
+    return *previous;
+  }
+  auto &primary = *type->record->primary_template;
+  auto &def = ctx.templates.emplace_back();
+  def.name = primary.name;
+  def.scope = primary.scope;
+  def.owner = primary.owner;
+  def.unit_local = primary.unit_local;
+  def.loc = loc;
+  def.first_declaration = ++ctx.declarations.epoch;
+  def.record = true;
+  def.partial = true;
+  def.forward = forward;
+  bind_specialization(ctx, info, def);
+  return def;
+}
+
 // [temp.expl.spec] A full class specialization declares a class, not
 // a pattern to deduce at each use. Bind the primary's arguments here,
 // including defaults. Equivalent type-ids must reach the same class.
@@ -52,10 +88,7 @@ void Parser::register_explicit_class(Template &def) {
       diagnostic(def.loc,
                  "explicit specialization of '" + key + "' after instantiation",
                  "E.template.specialization");
-    exact = &def;
-    info.explicit_specialization = true;
-    info.from_primary = false;
-    ctx.generic[def.name].push_back(exact);
+    bind_specialization(ctx, info, def);
   }
   publish(def.name, nullptr, nullptr, nullptr, exact);
   // Check ordinary members, default arguments and assertions immediately.

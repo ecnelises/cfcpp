@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/range_policy>
 #include <__cf/raw_storage>
 
 #if __cplusplus >= 202603L
@@ -36,10 +37,6 @@ struct DestroyAt {
     std::destroy_at(p);
   }
 };
-#if __cplusplus >= 202603L
-template <class R>
-concept SizedRandomRange = random_access_range<R> && sized_range<R>;
-#endif
 struct Destroy {
   template <class I, class S>
     requires __cf::RawInput<I> && sentinel_for<S, I> &&

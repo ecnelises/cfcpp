@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/hardened>
 #include <__cf/version_bitset>
 #include <bit>
 #include <iosfwd>
@@ -145,11 +146,11 @@ public:
 
   constexpr size_t size() const noexcept { return N; }
   constexpr bool operator[](size_t pos) const {
-    __builtin_cfcpp_precondition(pos < N);
+    __CF_HARDENED(pos < N);
     return (__bits[pos / __width] & __mask(pos)) != 0;
   }
   __CF_BITSET_CX reference operator[](size_t pos) {
-    __builtin_cfcpp_precondition(pos < N);
+    __CF_HARDENED(pos < N);
     return reference(__bits + pos / __width, __mask(pos));
   }
   __CF_BITSET_CX bool test(size_t pos) const {

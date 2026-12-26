@@ -1,6 +1,7 @@
 #pragma once
 #include <__cf/char_traits>
 #include <__cf/exception_base>
+#include <__cf/hardened>
 #include <__cf/hash>
 #include <__cf/ranges_size>
 #include <__cf/reverse_iterator>
@@ -82,7 +83,7 @@ public:
   constexpr const C *cbegin() const noexcept { return __ptr; }
   constexpr const C *cend() const noexcept { return __ptr + __length; }
   constexpr const C &operator[](size_t pos) const {
-    __builtin_cfcpp_precondition(pos < __length);
+    __CF_HARDENED(pos < __length);
     return __ptr[pos];
   }
   constexpr const C &at(size_t pos) const {
@@ -93,12 +94,12 @@ public:
   constexpr const C &front() const { return (*this)[0]; }
   constexpr const C &back() const { return (*this)[__length - 1]; }
   constexpr void remove_prefix(size_t n) {
-    __builtin_cfcpp_precondition(n <= __length);
+    __CF_HARDENED(n <= __length);
     __ptr += n;
     __length -= n;
   }
   constexpr void remove_suffix(size_t n) {
-    __builtin_cfcpp_precondition(n <= __length);
+    __CF_HARDENED(n <= __length);
     __length -= n;
   }
   constexpr void swap(basic_string_view &other) noexcept {

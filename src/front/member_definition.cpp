@@ -332,6 +332,42 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
   if (!p.done())
     p.error("trailing tokens after member definition");
 }
+
+// Only a placeholder needs its initializer to form the declaration.
+// Explicitly typed static members can keep the initializer until use.
+Ty Parser::constant_type(const Template &def, const DependentType &pattern,
+                         Expr &auto_init, bool direct, Ty &replacement,
+                         const Loc &loc) {
+  auto type = require_input(pattern.substitute(ctx, def, scopes.back(),
+                                               owner ? owner->type : nullptr));
+  if (pattern.deduced())
+    type = deduce_variable(type, auto_init, direct, replacement, loc);
+  if (type->k == K::Void || type->k == K::RRef)
+    diagnostic(loc, "invalid constexpr variable type");
+  if (!type->ref())
+    type = ty.qualify(type, true, type->is_volatile);
+  complete_class(type, loc);
+  if (type->incomplete() && !type->array())
+    diagnostic(loc, "incomplete object type '" + type->name + "'");
+  return type;
+}
+
+void Parser::initialize_constant(Variable &var, Expr init, bool direct) {
+  // [dcl.array] The initializer supplies an omitted bound, including
+  // when several clauses initialize a single aggregate element.
+  var.type = array_bound(var.type, init, var.loc);
+  if (var.type->incomplete())
+    diagnostic(var.loc, "incomplete object type '" + var.type->name + "'");
+  var.init =
+      direct ? direct_list(var.type, init) : copy_initialize(var.type, init);
+  if (var.type->scalar() && !var.type->member_function()) {
+    if (auto c = try_constant(ctx, var.init, true); c && c->address.empty())
+      var.folded = ctx.literal(var.loc, var.type->plain, c->bits);
+  }
+  var.external = false;
+  static_initialize(ctx, var, true);
+}
+
 Variable *Parser::require_static(Variable *data, const Loc &use) {
   if (!data->external || !data->owner ||
       (unevaluated && !data->type->incomplete()))
@@ -348,7 +384,13 @@ Variable *Parser::require_static(Variable *data, const Loc &use) {
   p.specialization = saved.owner->name;
   p.external_member = true;
   try {
-    if (item.mapped().in_class) {
+    if (saved.semantic_body) {
+      p.owner = saved.owner;
+      ValueSubstitution subst{ctx, *saved.semantic_def, p.scopes.back(),
+                              nullptr, p.owner};
+      p.initialize_constant(*data, subst.initializer(*saved.semantic_body),
+                            saved.semantic_body->direct_init);
+    } else if (item.mapped().in_class) {
       p.owner = saved.owner;
       p.member_access = data->access;
       p.static_initializer = data;

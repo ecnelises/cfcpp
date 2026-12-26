@@ -85,14 +85,14 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     }
     if (!e->text.empty() || e->children.size() > 256)
       return {};
-    vector<ValuePattern> elems;
+    vector<DependentValue::InitClause> elems;
     elems.reserve(e->children.size());
     for (auto child : e->children) {
       auto parsed = extract_field_expr(ctx, scope, child, self, r, earlier,
                                        depth + 1, params);
       if (!parsed)
         return {};
-      elems.push_back(std::move(parsed));
+      elems.push_back({std::move(parsed)});
     }
     auto node = std::make_shared<DependentValue>();
     node->loc = e->loc;
@@ -364,7 +364,8 @@ bool needs_module_entities(const ValuePattern &pattern) {
       needs_module_entities(pattern->right) ||
       needs_module_entities(pattern->third))
     return true;
-  if (std::ranges::any_of(pattern->elements, needs_module_entities))
+  if (std::ranges::any_of(pattern->elements, needs_module_entities,
+                          &DependentValue::InitClause::value))
     return true;
   return std::ranges::any_of(pattern->call_args, needs_module_entities);
 }
@@ -400,7 +401,7 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
   for (auto &a : node->call_args)
     a = rebind_record_enums(a, ctx, scope, loc);
   for (auto &el : node->elements)
-    el = rebind_record_enums(el, ctx, scope, loc);
+    el.value = rebind_record_enums(el.value, ctx, scope, loc);
   node->left = rebind_record_enums(node->left, ctx, scope, loc);
   node->right = rebind_record_enums(node->right, ctx, scope, loc);
   node->third = rebind_record_enums(node->third, ctx, scope, loc);
@@ -595,8 +596,8 @@ Expr ModuleDeclarations::reconstruct_field_init(
     for (size_t i = 0; i < pattern->elements.size(); ++i) {
       Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
       items.push_back(reconstruct_field_init(ctx, parser, scope, elem_type,
-                                             pattern->elements[i], self, owner,
-                                             loc, depth + 1, bindings));
+                                             pattern->elements[i].value, self,
+                                             owner, loc, depth + 1, bindings));
     }
     auto list = ctx.make(N::Init, pattern->loc, nullptr, std::move(items));
     try {
@@ -606,8 +607,8 @@ Expr ModuleDeclarations::reconstruct_field_init(
     }
   }
   auto expr = rebind_record_enums(pattern, ctx, scope, loc);
-  auto formed =
-      expr->substitute(ctx, Template{}, Scope{}, bindings, self, &owner);
+  auto formed = expr->substitute(
+      {ctx, Template{}, Scope{}, self, &owner, nullptr, nullptr, bindings});
   if (!formed)
     fail(loc, string(formed.error().what()) + " in module interface",
          "E.module.image");
@@ -1043,13 +1044,13 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
               (val->text == "default" || val->text == "value") &&
               val->children.empty()))) {
           // Base constructor call or value init captured as init node.
-          vector<ValuePattern> args;
+          vector<DependentValue::InitClause> args;
           for (auto child : val->children) {
             auto ex = extract_field_expr(ctx, scope, child, m->self, r, earlier,
                                          0, &m->params);
             if (!ex)
               unsupported(m->loc, "an unsupported base initializer");
-            args.push_back(std::move(ex));
+            args.push_back({std::move(ex)});
           }
           auto node = std::make_shared<DependentValue>();
           node->loc = val->loc;
@@ -1754,11 +1755,11 @@ void ModuleDeclarations::define_records(
               } else {
                 Args ctor_args;
                 for (auto &el : init.expression->elements) {
-                  auto re =
-                      rebind_record_enums(el, ctx, scope, init.expression->loc);
+                  auto re = rebind_record_enums(el.value, ctx, scope,
+                                                init.expression->loc);
                   auto formed =
-                      re->substitute(ctx, Template{}, Scope{}, &param_bindings,
-                                     entry_fn->self, &r);
+                      re->substitute({ctx, Template{}, Scope{}, entry_fn->self,
+                                      &r, nullptr, nullptr, &param_bindings});
                   if (!formed)
                     invalid(m.location, formed.error().what());
                   ctor_args.push_back(*formed);
@@ -1778,8 +1779,9 @@ void ModuleDeclarations::define_records(
           } else {
             auto re = rebind_record_enums(init.expression, ctx, scope,
                                           init.expression->loc);
-            auto formed = re->substitute(ctx, Template{}, Scope{},
-                                         &param_bindings, entry_fn->self, &r);
+            auto formed =
+                re->substitute({ctx, Template{}, Scope{}, entry_fn->self, &r,
+                                nullptr, nullptr, &param_bindings});
             if (!formed)
               invalid(m.location, formed.error().what());
             try {
@@ -2045,7 +2047,7 @@ void ModuleDeclarations::restore_record_initializers(
     for (auto &a : pattern->call_args)
       self_fn(self_fn, a, loc);
     for (auto &el : pattern->elements)
-      self_fn(self_fn, el, loc);
+      self_fn(self_fn, el.value, loc);
     self_fn(self_fn, pattern->left, loc);
     self_fn(self_fn, pattern->right, loc);
     self_fn(self_fn, pattern->third, loc);

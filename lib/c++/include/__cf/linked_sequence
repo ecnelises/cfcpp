@@ -1,6 +1,7 @@
 // Shared sequence requirements for <list> and <forward_list>. Public
 // iterator operations remain distinct, as do their splice conventions.
 #include <__cf/from_range>
+#include <__cf/hardened>
 #include <__cf/list_chain>
 #include <__cf/pmr_fwd>
 #include <__cf/range_access>
@@ -132,11 +133,11 @@ public:
     return __chain.max_size();
   }
   __CF_LIST_CX reference front() {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *begin();
   }
   __CF_LIST_CX const_reference front() const {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return *begin();
   }
   template <class... Args>
@@ -147,7 +148,10 @@ public:
   }
   __CF_LIST_CX void push_front(const T &x) { emplace_front(x); }
   __CF_LIST_CX void push_front(T &&x) { emplace_front(std::move(x)); }
-  __CF_LIST_CX void pop_front() { __chain.erase_after(__chain.head()); }
+  __CF_LIST_CX void pop_front() {
+    __CF_HARDENED(!empty());
+    __chain.erase_after(__chain.head());
+  }
   __CF_LIST_CX void clear() noexcept { __chain.clear(); }
   __CF_LIST_CX void resize(size_type n) { __chain.resize(n); }
   __CF_LIST_CX void resize(size_type n, const value_type &x) {
@@ -197,11 +201,11 @@ public:
   }
   __CF_LIST_CX const_reverse_iterator crend() const noexcept { return rend(); }
   __CF_LIST_CX reference back() {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return Chain::value(__chain.root.prev);
   }
   __CF_LIST_CX const_reference back() const {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     return Chain::value(__chain.root.prev);
   }
   template <class... Args> __CF_LIST_CX reference emplace_back(Args &&...args) {
@@ -212,7 +216,7 @@ public:
   __CF_LIST_CX void push_back(const T &x) { emplace_back(x); }
   __CF_LIST_CX void push_back(T &&x) { emplace_back(std::move(x)); }
   __CF_LIST_CX void pop_back() {
-    __builtin_cfcpp_precondition(!empty());
+    __CF_HARDENED(!empty());
     __chain.erase_after(__chain.root.prev->prev);
   }
   template <class... Args>

@@ -6,23 +6,56 @@ result = 42
 hosted = true
 */
 #include <ranges>
-struct End {
-  int* p;
-  friend bool operator==(int* i, End s) { return i == s.p; }
+struct Iter {
+  using value_type = int;
+  using difference_type = std::ptrdiff_t;
+  using iterator_category = std::bidirectional_iterator_tag;
+  int *p;
+  int *steps;
+  int &operator*() const { return *p; }
+  Iter &operator++() {
+    if (steps)
+      ++*steps;
+    ++p;
+    return *this;
+  }
+  Iter operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  Iter &operator--() {
+    --p;
+    return *this;
+  }
+  Iter operator--(int) {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  friend bool operator==(Iter, Iter) = default;
 };
-struct R {
+struct End {
+  int *p;
+  friend bool operator==(Iter i, End s) { return i.p == s.p; }
+};
+struct R : std::ranges::view_base {
   int a[2]{1, 21};
-  int starts = 0;
-  int* begin() { ++starts; return a; }
+  int *steps = nullptr;
+  R() = default;
+  explicit R(int &n) : steps(&n) {}
+  Iter begin() { return {a, steps}; }
   End end() { return {a + 2}; }
 };
 int main() {
-  R r;
-  auto v = r | std::views::reverse;
+  int steps = 0;
+  auto v = R(steps) | std::views::reverse;
   static_assert(!std::ranges::range<const decltype(v)>);
-  int n = *v.begin();
-  v.begin();
+  int &n = *v.begin();
+  int first = steps;
+  if (first != 2 || &*v.begin() != &n || steps != first)
+    return 1;
   auto other = v;
-  n += *other.begin();
-  return r.starts == 2 ? n : 0;
+  int &m = *other.begin();
+  return &n != &m ? n + m : 0;
 }

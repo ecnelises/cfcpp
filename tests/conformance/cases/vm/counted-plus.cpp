@@ -3,6 +3,7 @@ purpose = "Reject advancing beyond the count even when the pointer would remain 
 clauses = ["counted.iter.nav"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <iterator>
 int main() {

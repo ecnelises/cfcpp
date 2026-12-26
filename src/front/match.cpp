@@ -1,5 +1,6 @@
 #include "front/match.hpp"
 #include "front/diagnostic.hpp"
+#include "front/function_pattern.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -346,16 +347,26 @@ TemplateMatch::bind_resolved(Parser &binding, const Template &def,
   return key;
 }
 
-// [temp.inst] Naming a class specialization creates a pending binding.
-// The first completeness query selects its partial specialization.
-Result<Ty> TemplateMatch::name_record(Context &ctx, const Template &def,
-                                      const vector<TemplateArgument> &arguments,
-                                      const Loc &loc) {
-  Parser binding(ctx, {});
+// [temp.inst] A class specialization can remain incomplete. An alias
+// needs its denoted type now, including the enclosing bindings of a
+// member alias supplied as a template template argument.
+Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
+                                     const vector<TemplateArgument> &arguments,
+                                     const Loc &loc) {
+  Parser binding(ctx, def.record || def.alias_type ? Tokens{} : def.body);
+  binding.template_depth = 1;
   auto key = bind_resolved(binding, def, arguments, loc);
   if (!key)
     return std::unexpected(key.error());
-  return binding.name_class(def, *key, loc);
+  if (def.record)
+    return binding.name_class(def, *key, loc);
+  try {
+    return binding.instantiate_class(def, *key, loc);
+  } catch (const Error &error) {
+    if (invalid_signature(error))
+      return std::unexpected(error);
+    throw;
+  }
 }
 
 Expr TemplateMatch::convert_value(Context &ctx, Ty type, Expr value) {
@@ -408,8 +419,8 @@ bool TemplateMatch::any(const Tokens &form) const {
 bool TemplateMatch::expansion(const Tokens &form, size_t size) {
   // [temp.variadic] Only the packs expanded by the same ellipsis must
   // agree in length. Another parameter can deduce an independent pack.
-  for (auto &token : form)
-    if (auto p = parameter(token); p && p->pack) {
+  for (size_t i = 0; i < form.size(); ++i)
+    if (auto p = parameter(form[i]); p && p->pack && !pack_query(form, i)) {
       auto &bound = packs[p->name];
       if (bound.size && *bound.size != size)
         return false;

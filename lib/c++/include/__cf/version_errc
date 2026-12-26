@@ -1,0 +1,4 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_errc 202306L
+#endif

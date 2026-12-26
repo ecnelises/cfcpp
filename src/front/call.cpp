@@ -1061,9 +1061,7 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
   }
   for (size_t i = 0; i < args.size(); ++i) {
     if (i < f->params.size())
-      args[i] = args[i]->kind == N::Init && !args[i]->type
-                    ? convert(args[i], f->params[i]->type)
-                    : initialize(f->params[i]->type, args[i]);
+      args[i] = copy_initialize(f->params[i]->type, args[i]);
     else
       args[i] = default_promotion(args[i]);
   }

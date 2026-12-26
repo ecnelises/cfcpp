@@ -306,6 +306,28 @@ types (including multi-token builtin specifiers such as `unsigned long long`,
 `signed char`, `short int`, and `long double`) and named classes. Supported declarators include
 cv-qualification, pointers, references and arrays.
 [Parameter defaults](../tests/modules.py) can refer to earlier parameters.
+In a [member template](../tests/conformance/cases/modules/semantic-template-defaults.cpp),
+they can also name parameters of the enclosing class. A function template
+can deduce a later parameter from the call. A trailing parameter pack can
+follow a default even when the pack is empty.
+
+In a [function template](../tests/conformance/cases/modules/semantic-template-packs.cpp)
+a template parameter after a pack can have a default or be deduced.
+For `template<class... Ts, class U> int f(Ts... xs, U last)`,
+`f(42)` leaves `xs` empty and `f<int>(1, 41)` supplies one element.
+`f(1, 41)` fails deduction because the non-final function parameter
+pack is a [non-deduced context](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.type).
+Separate packs retain their positions in folds, constraints,
+`sizeof...` and C++26 pack indexing. The tests cover both direct
+imports and re-exports after removing the provider sources.
+
+[Compound patterns](../tests/conformance/cases/modules/semantic-template-expansions.cpp)
+include `Pair<A, B>... xs`, nested class and alias applications, and
+constant arguments like `Tag<Ns>... ts`. Calls and folds expand the
+packs belonging to the innermost ellipsis. Each expansion checks all
+lengths before substituting its first element. The reader verifies the
+saved pack positions against the uses in each argument or fold.
+
 Array bounds and integer arguments can use those integral parameters,
 `sizeof(T)` and `alignof(T)` on type parameters, `sizeof`/`alignof` on
 fundamental scalar types, parenthesized and unparenthesized `sizeof` on
@@ -345,7 +367,9 @@ declaration order (preserving access specifiers, `alignas`, bit-fields,
 and `[[no_unique_address]]`), along with concrete, dependent,
 template-id, multiple, private and virtual base classes, nested type
 aliases, `static constexpr` data members, `static_assert` declarations,
-class-scope `using enum`,
+class-scope `using enum`, [member `using`-declarations](../tests/conformance/cases/modules/semantic-template-using.cpp)
+for inherited constructors, types, fields, overload sets and individual
+enumerators (including enumerators from unrelated classes),
 member and hidden-friend defaulted `operator==` and `operator<=>` (auto
 and explicit ordering categories), defaulted/deleted
 default, copy, and move constructors, defaulted/deleted copy and move
@@ -408,12 +432,45 @@ initializers (scalars, bit-fields, arrays and nested non-union aggregates
 without relocations or `this` dependence). Non-union aggregates can also
 carry runtime default member initializers (scalars, arrays and nested
 aggregates) referencing earlier fields, `this->field`, module globals
-and unambiguous module functions. Aggregate class templates can carry
-value-initializers (`{}` or `= {}`), dependent scalar/expression
-initializers (`= expr` or `{expr}`), and braced array or nested aggregate
-initializers (`= {e0, e1, ...}` or `{e0, e1, ...}`), which are
-instantiated lazily on use per `[temp.inst]` and preserve narrowing
-checks and reflection queries. Inline namespaces, namespace aliases,
+and unambiguous module functions.
+
+[Class and union templates](../tests/conformance/cases/modules/units/semantic_template_lists.cppm)
+can use empty, positional and designated lists for default members,
+constructor initializers and `static constexpr` data. Lists can nest
+arrays and aggregates, select a union variant and refer to earlier
+fields. Comma-separated fields and explicitly typed static data members
+retain their own array bounds, pointer layers and initializers.
+For grouped declarations such as `static constexpr auto a = N, b{N + 1};`,
+the importer checks the deduced types together. The next declaration
+starts a new deduction. Both source and imported templates diagnose
+`static constexpr auto a = T(N), b = N;` with `E.deduction.declaration`
+when `T` is `long` and `N` is an `int`. Clang and GCC 16 accept this
+dependent case.
+
+In a [mixed declaration](../tests/conformance/cases/modules/units/semantic_template_placeholders.cppm)
+such as `static constexpr const auto *p = P, n{*P};`, each declarator
+keeps its own operators. The comparison uses the type deduced for
+`auto` before applying those operators. A reference deduced by
+`decltype(auto)` keeps the identity of the referred object.
+
+The [lambda tests](../tests/conformance/cases/modules/semantic-template-lambdas.cpp)
+exercise default member initializers, returned closures, nested captures,
+generic parameters, `noexcept` and conversion to a function pointer.
+Instantiation builds the closure from the saved pattern and the current
+template arguments. It can run after both the provider and re-exporting
+module sources have been removed. A private symbol for a generated call
+operator can still belong to an exported inline definition. References
+to translation-unit-local entities in the body are checked separately.
+
+The same representation supports variable templates, default
+arguments, typed local declarations and returns. The importer preserves
+direct-list and copy-list initialization, including the distinction
+between `.x{n}` and `.x = {n}` for an explicit constructor. A use that
+overrides a default skips substitution of that default. Extracting a
+[reflected member](../tests/conformance/cases/modules/reflect-template-members.cpp)
+can require its definition even when no ordinary expression uses it.
+
+Inline namespaces, namespace aliases,
 namespace-scope `using`-declarations (types, aliases, objects,
 enumerators, overload sets, and type templates), `using enum`,
 module-local `using`-directives, function types and function pointers
@@ -452,13 +509,10 @@ and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
 A provider with an unsupported declaration or dependency reports
-`E.module.semantic`. Use the replay formats for partial
-class template specializations, recursive class
-templates, function templates, `requires`-expressions or non-`DependentValue`
-constraints and concepts, non-trailing packs, multi-statement
-`constexpr`/`inline` functions and member functions, user-provided
-destructors, inline variables without a supported
-constant value, objects with internal linkage, rvalue references,
+`E.module.semantic`. Use the replay formats for declarators, bodies,
+initializers and constraints outside the supported pattern grammar,
+including expansion of base specifiers, inline variables
+without a supported constant value, objects with internal linkage, rvalue references,
 constants containing volatile fields, addresses of temporaries,
 header units and partitions.
 A semantic image is a build artifact. It can disclose paths and names.

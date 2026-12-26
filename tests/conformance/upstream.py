@@ -16,11 +16,11 @@ import tomllib
 from urllib.request import urlopen
 
 from run import write
-from runner import bootstrap
+from runner import bootstrap, limits
 from runner.audit import check, control
 from runner.plan import BASE, DRAFTS, index, require
 from runner.pins import consumer_jobs, consumer_source, expectation, profiles
-from runner.snapshot import digest, snapshot_tools, tree_digest
+from runner.snapshot import digest, snapshot_tools, tree_digest, verify_snapshot
 
 ROOT = BASE.parents[1]
 DATA = BASE / "upstream"
@@ -217,10 +217,12 @@ def main():
                         help="also try pinned future issue profiles for C++26 library consumers")
     parser.add_argument("--implementations", action="store_true",
                         help="also compile the complete amalgamated Catch2 implementation")
+    parser.add_argument("--bootstrap-target", choices=(bootstrap.LINUX, bootstrap.DARWIN),
+                        default=bootstrap.LINUX, help="target for native bootstrap objects")
     parser.add_argument("--bootstrap-sysroot", type=Path, dest="sysroot",
-                        help="build x86_64-linux objects and attempt a native first stage")
+                        help="build native objects using a Linux sysroot or macOS SDK")
     parser.add_argument("--bootstrap-stages", type=int, choices=(1, 2, 3), default=1, dest="stages",
-                        help="compile again with the previous stage on the native Linux host")
+                        help="compile again with the previous stage on a matching host")
     parser.add_argument("--control", default="g++", help="native syntax-only compiler for consumers")
     parser.add_argument("--timeout", type=int, default=30)
     parser.add_argument("--memory-mib", type=int, default=1024)
@@ -239,6 +241,7 @@ def main():
     suites = list(pins) if options.suite == "all" else [options.suite]
     report = {"format": "cfcpp.upstream/1", "timeout_seconds": options.timeout,
               "memory_mib": options.memory_mib, "filter": options.filter,
+              "memory_limit": limits.MEMORY_LIMIT,
               "pins": {s: pins[s] for s in suites if s in pins}}
     if options.suite != "bootstrap":
         report.update(years=options.years, input_sha256=tree_digest(DATA),
@@ -302,6 +305,10 @@ def main():
                 collect(libraries(pins[suite], binary, work, options, compiler))
             else:
                 collect(external(suite, pins[suite], binary, work, options))
+        verify_snapshot(work, artifacts)
+        if options.suite == "bootstrap":
+            require(tree_digest(work / "src") == report["source_sha256"],
+                    "bootstrap sources changed during execution")
     require(rows, "empty audit")
     if options.suite != "bootstrap":
         require(report["input_sha256"] == tree_digest(DATA) and

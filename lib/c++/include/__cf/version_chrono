@@ -1,2 +1,7 @@
 #pragma once
 #define __cpp_lib_chrono_udls 201304L
+#if __cplusplus >= 202603L
+#define __cpp_lib_chrono 202306L
+#else
+#define __cpp_lib_chrono 201907L
+#endif

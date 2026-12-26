@@ -16,3 +16,9 @@ export constexpr Link head = {&head};
 constexpr int distance = 2;
 export constexpr const int &length = distance;
 export const int *source() { return field; }
+#if __cplusplus >= 202603L
+export constexpr const void *erased = &points[1].x;
+export constexpr const void *erased_string = "ok";
+export constexpr const int (*row)[] = &values;
+export constexpr const void *erased_row = row;
+#endif

@@ -11,6 +11,13 @@ static_assert(item->y == 4);
 static_assert(past == tail.last && past - tail.first == 2);
 static_assert(tail.first[0] == 20);
 static_assert(head.next == &head);
+#if __cplusplus >= 202603L
+static_assert(static_cast<const int *>(erased) == field);
+static_assert(static_cast<const char *>(erased_string)[1] == 'k');
+static_assert(static_cast<const int (*)[3]>(erased_row) == &values);
+static_assert((*static_cast<const int (*)[]>(erased_row))[1] == 20);
+static_assert(static_cast<const int (*)[3]>(static_cast<const void *>(row)) == &values);
+#endif
 int main() {
   if (field != source() || &state != counter || &values[0] != &start) return 1;
   *counter += length;

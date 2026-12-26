@@ -1,0 +1,9 @@
+#pragma once
+#if __cplusplus >= 202302L
+#define __cpp_lib_ranges_zip 202110L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_tuple_like 202311L
+#elif __cplusplus >= 202302L
+#define __cpp_lib_tuple_like 202207L
+#endif

@@ -80,6 +80,8 @@ string referent(const ir::Fixup &fix) {
   auto key = hex_bytes(fix.symbol) + "_" + to_string(fix.addend);
   if (fix.hi >= 0)
     key += "_r" + to_string(fix.lo) + "_" + to_string(fix.hi);
+  if (!fix.erased_type.empty())
+    key += "_v" + hex_bytes(fix.erased_type);
   return key + variants(fix.path);
 }
 
@@ -132,7 +134,7 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
       return {ctx.literal(loc, type, 0), "0"};
     auto &fix = data.fixups.front();
     key = "addr" + referent(fix);
-    if (fix.hi < 0 && fix.path.empty()) {
+    if (fix.hi < 0 && fix.path.empty() && fix.erased_type.empty()) {
       auto result = ctx.make(N::ConstantAddress, loc, type, {}, fix.symbol);
       result->bits = uint64_t(fix.addend);
       return {result, std::move(key), local};

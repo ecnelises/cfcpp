@@ -188,6 +188,16 @@ constexpr void render(basic_string<C> &output, const argument<C> &v,
     format_text(output, f, &c, 1, '\'');
   } else if (floating(v.kind))
     format_real(output, f, v, punct);
+#if __cplusplus >= 202603L
+  else if (v.kind == character && v.negative) {
+    // [format.string.std] Numeric presentations use the unsigned
+    // character value. Keep the original argument for all other uses.
+    auto number = v;
+    number.negative = false;
+    number.number = static_cast<make_unsigned_t<C>>(0ull - v.number);
+    format_integer(output, f, number, punct);
+  }
+#endif
   else
     format_integer(output, f, v, punct);
 }

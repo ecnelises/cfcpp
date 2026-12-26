@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/version_parallel>
 #define __cpp_lib_constexpr_numeric 201911L
 #define __cpp_lib_gcd_lcm 201606L
 #define __cpp_lib_interpolate 201902L
@@ -7,4 +8,7 @@
 #endif
 #if __cplusplus >= 202603L
 #define __cpp_lib_saturation_arithmetic 202603L
+#endif
+#if __cplusplus >= 202603L
+#define __cpp_lib_freestanding_numeric 202502L
 #endif

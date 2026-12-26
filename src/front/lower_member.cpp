@@ -158,8 +158,7 @@ std::pair<int, int> Lower::member_callee(Expr e) {
   auto fn = b.emit(ir::Load, ir::Ptr, {entry});
   auto adjust = b.emit(ir::Load, ir::I64, {offset(entry, 8)});
   b.emit(ir::Store, ir::Void, {target, fn});
-  b.emit(ir::Store, ir::Void,
-         {self, b.emit(ir::Add, ir::Ptr, {object, adjust})});
+  b.emit(ir::Store, ir::Void, {self, virtual_address(object, table, adjust)});
   b.jump(ready);
   b.mark(ready);
   return {b.emit(ir::Load, ir::Ptr, {target}),

@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Virtual dispatch through the caught exception base preserves the diagnostic string in constant evaluation."
-clauses = ["exception","invalid.argument","expr.const"]
+clauses = ["exception","invalid.argument","expr.const","except.handle"]
 mode = "run"
 result = 42
 years = [26]

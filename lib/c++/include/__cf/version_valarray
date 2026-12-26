@@ -1,0 +1,5 @@
+#pragma once
+#if __cplusplus >= 202603L
+#define __cpp_lib_hardened_valarray 202502L
+#define __cpp_lib_valarray 202511L
+#endif

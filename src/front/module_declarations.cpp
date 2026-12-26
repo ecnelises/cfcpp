@@ -1013,7 +1013,7 @@ ModuleDeclarations::declare_specializations(Context &ctx,
     auto values = Type::intern_arguments(ctx, scope, *primary, spec.arguments,
                                          spec.location);
     auto formed =
-        TemplateMatch::name_record(ctx, *primary, values, spec.location);
+        TemplateMatch::apply_type(ctx, *primary, values, spec.location);
     if (!formed)
       fail(spec.location, formed.error().what(), "E.module.image");
     Ty type = *formed;
@@ -1026,19 +1026,9 @@ ModuleDeclarations::declare_specializations(Context &ctx,
       fail(spec.location,
            "duplicate explicit specialization in module interface",
            "E.module.image");
-    auto &def = ctx.templates.emplace_back();
-    def.name = primary->name;
-    def.scope = primary->scope;
-    def.loc = spec.location;
-    def.first_declaration = ++ctx.declarations.epoch;
-    def.record = true;
-    def.partial = true;
-    def.forward = !spec.body.complete;
+    auto &def =
+        declare_specialization(ctx, type, spec.location, !spec.body.complete);
     def.exported = spec.body.exported;
-    info.explicit_class = &def;
-    info.explicit_specialization = true;
-    info.from_primary = false;
-    ctx.generic[def.name].push_back(&def);
     if (def.exported)
       scope.publish_template(ctx, def.name, def);
     auto &r = *type->record;
@@ -1066,7 +1056,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
       fail(loc, "unknown class template specialization in module interface",
            "E.module.image");
     auto values = intern_arguments(ctx, scope, *def, arguments, loc, depth);
-    auto formed = TemplateMatch::name_record(ctx, *def, values, loc);
+    auto formed = TemplateMatch::apply_type(ctx, *def, values, loc);
     if (!formed)
       fail(loc, formed.error().what(), "E.module.image");
     target = *formed;

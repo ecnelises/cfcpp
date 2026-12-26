@@ -665,6 +665,92 @@ int main() {
                             p = subprocess.run([exe], capture_output=True, text=True, timeout=3)
                             self.assertEqual((p.returncode, p.stdout), (rc, stdout))
 
+        def test_library_feature_headers(self):
+            # Include each header in isolation. A preceding <version> would
+            # hide missing definitions in the feature's own headers.
+            rows = (ROOT / "tests/library_features.tsv").read_text().splitlines()
+            revisions = {}
+            for row in rows:
+                if not row or row.startswith("#"):
+                    continue
+                since, name, value, headers = row.split("\t")
+                versions = revisions.setdefault("__cpp_lib_" + name, {})
+                self.assertNotIn(int(since), versions, name)
+                versions[int(since)] = (int(value), [] if headers == "-" else headers.split())
+            for year in (20, 23, 26):
+                checks = {"version": []}
+                for macro, versions in revisions.items():
+                    edition = max((y for y in versions if y <= year), default=None)
+                    if edition is None:
+                        checks["version"].append(f"#ifdef {macro}\n#error premature {macro}\n#endif")
+                        continue
+                    value, headers = versions[edition]
+                    check = f"#if {macro} < {value}L\n#error missing or stale {macro}\n#endif"
+                    for name in ("version", *headers):
+                        checks.setdefault(name, []).append(check)
+                for header, body in checks.items():
+                    with self.subTest(year=year, header=header):
+                        source = "\n".join([f"#include <{header}>", *body, ""])
+                        tool("", "--target=vm", f"-std=c++{year}", "-E", "-", input=source)
+
+        def test_hardened_preconditions(self):
+            # The implementation chooses quick-enforce for the library.
+            # Even an observing user contract must never reach this handler.
+            source = """#include <array>
+#include <contracts>
+void handle_contract_violation(const std::contracts::contract_violation&) {
+  throw 7;
+}
+int main() {
+  std::array<int, 1> a{42};
+#line 82 "bounds.cpp"
+  return a[1];
+}
+"""
+            for mode in ("ignore", "observe", "enforce", "quick-enforce"):
+                for level in ("-O0", "-O2"):
+                    with self.subTest(mode=mode, level=level):
+                        result = json.loads(tool("", "--target=vm", "--run", "--json",
+                                                 "-std=c++26", level, f"-fcontracts={mode}",
+                                                 "-", input=source, ok=False))
+                        self.assertEqual(result["code"], "E.vm.contract")
+                        self.assertEqual(result["location"]["file"], "bounds.cpp")
+                        self.assertEqual(result["location"]["line"], 82)
+            native = json.loads(tool("fe", "--target=aarch64-darwin", "-std=c++26",
+                                     "-fcontracts=ignore", "-", input=source))
+            calls = {i["symbol"] for f in native["functions"] for i in f["code"]
+                     if i["op"] == "call"}
+            self.assertIn("abort", calls)
+            self.assertNotIn("__cf_contract_dispatch", calls)
+
+        def test_freestanding_library(self):
+            source = ROOT / "tests/programs/freestanding.cpp"
+            host = host_target(tool)
+            with tempfile.TemporaryDirectory() as tmp:
+                for year in (20, 23, 26):
+                    flags = ("-ffreestanding", f"-std=c++{year}", "-O2", source)
+                    with self.subTest(year=year, target="vm"):
+                        report = tool("", "--target=vm", "--run", "--json", *flags)
+                        self.assertEqual(json.loads(report)["result"], 42)
+                    for target in TARGETS:
+                        if not shutil.which(linker_for(target, host)):
+                            continue
+                        with self.subTest(year=year, target=target):
+                            exe = Path(tmp) / target
+                            tool("", "--target=" + target, *flags, "-o", exe)
+                            if target == host:
+                                self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42)
+
+        def test_freestanding_heap(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / "storage"
+                for name in ("freestanding_heap", "class-new-replace-nothrow"):
+                    src = ROOT / "tests/programs" / (name + ".cpp")
+                    for opt in ("-O0", "-O2"):
+                        with self.subTest(source=name, opt=opt):
+                            tool("", "-ffreestanding", "-std=c++26", opt, src, "-o", exe)
+                            self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42)
+
         def test_source_cross(self):
             host = host_target(tool)
             with tempfile.TemporaryDirectory() as tmp:

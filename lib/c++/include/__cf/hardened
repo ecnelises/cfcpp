@@ -1,0 +1,29 @@
+#pragma once
+
+// [structure.specifications] A hardened precondition uses a terminating
+// semantic even when the caller selects ignore or observe for contracts.
+// Use quick-enforce, with the same failure paths as language assertions.
+#if __cplusplus >= 202603L
+#ifdef __CFCPP_VM__
+namespace std::__cf {
+extern "C" {
+[[noreturn]] void __cf_contract_terminate() noexcept;
+}
+} // namespace std::__cf
+#define __CF_HARDENED_FAILURE() ::std::__cf::__cf_contract_terminate()
+#elif __STDC_HOSTED__
+namespace std {
+extern "C" {
+[[noreturn]] void abort() noexcept;
+}
+} // namespace std
+#define __CF_HARDENED_FAILURE() ::std::abort()
+#else
+#define __CF_HARDENED_FAILURE() __builtin_trap()
+#endif
+#define __CF_HARDENED(...)                                                     \
+  (static_cast<bool>((__VA_ARGS__)) ? static_cast<void>(0)                     \
+                                    : __CF_HARDENED_FAILURE())
+#else
+#define __CF_HARDENED(...) __builtin_cfcpp_precondition((__VA_ARGS__))
+#endif

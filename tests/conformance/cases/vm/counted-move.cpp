@@ -3,6 +3,7 @@ purpose = "Attribute the precondition failure through the move customization poi
 clauses = ["counted.iter.cust"]
 mode = "vm-ub"
 code = "E.vm.ub.precondition"
+cxx26 = {mode = "vm-policy", code = "E.vm.contract"}
 */
 #include <iterator>
 int main() {
