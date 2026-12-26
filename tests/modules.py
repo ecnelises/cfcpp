@@ -4625,7 +4625,7 @@ int detail(int x);
                          "export template<class T> requires requires(T x) { x + 1; } using A = T;",
                          "export template<class T> concept Addable = requires(T a) { a + a; };",
                          "export constexpr int g(int n){int s=0; for(int i=0;i<n;++i) s+=i; return s;}",
-                         "inline int g(int n){if(n>0) return n; return 0;}",
+                         "inline int g(int n){while(n>0) --n; return n;}",
                          "export struct S { constexpr int f(int n) const { int s = 0; for (int i = 0; i < n; ++i) s += i; return s; } };"):
                 with self.subTest(decl=decl):
                     self.write("api.cppm", "export module api;\n" + decl)
