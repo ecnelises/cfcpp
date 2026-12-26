@@ -360,6 +360,19 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["using_enums"] = std::move(ues);
           }
+          if (!r.member_usings.empty()) {
+            Json::Array mus;
+            for (auto &mu : r.member_usings) {
+              Json mrow{{"base", type_pattern(mu.base, domains)},
+                        {"name", mu.name},
+                        {"location", location(mu.loc)}};
+              if (mu.access != Access::Public)
+                mrow["access"] =
+                    mu.access == Access::Private ? "private" : "protected";
+              mus.push_back(std::move(mrow));
+            }
+            rec["member_usings"] = std::move(mus);
+          }
           if (!r.defaulted_eqs.empty()) {
             Json::Array eqs;
             for (auto &eq : r.defaulted_eqs) {

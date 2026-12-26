@@ -70,6 +70,12 @@ struct DependentClass {
     Loc loc;
     Access access = Access::Public;
   };
+  struct MemberUsing {
+    DependentType base;
+    string name;
+    Loc loc;
+    Access access = Access::Public;
+  };
   struct DefaultedEq {
     Loc loc;
     Access access = Access::Public;
@@ -176,6 +182,7 @@ struct DependentClass {
   vector<StaticConst> statics;
   vector<StaticAssert> static_asserts;
   vector<EnumImport> using_enums;
+  vector<MemberUsing> member_usings;
   vector<DefaultedEq> defaulted_eqs;
   vector<SpecialAssign> assigns;
   vector<SpecialDtor> dtors;

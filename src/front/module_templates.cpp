@@ -227,6 +227,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.using_enums.push_back(
             {ue.type->name.substr(prefix.size()), ue.loc, ue.access});
       }
+      for (auto &mu : pattern.member_usings)
+        body.member_usings.push_back({Pattern::capture(ctx, scope, mu.base),
+                                      mu.name, mu.loc, mu.access});
       for (auto &eq : pattern.defaulted_eqs)
         body.defaulted_eqs.push_back({eq.loc, eq.access, eq.is_friend,
                                       eq.by_value, eq.is_noexcept,
@@ -547,6 +550,16 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(ue.location, "unknown enumeration in template using enum");
         pattern->using_enums.push_back(
             {it->second->plain, ue.location, ue.access});
+      }
+      for (auto &mu : body.member_usings) {
+        if (body.is_union)
+          invalid(mu.location, "using-declaration on union template");
+        auto bt = mu.base.intern(ctx, scope);
+        if (!bt.layers.empty() || bt.cv.constant || bt.cv.vol ||
+            (bt.fixed && (!bt.fixed->object() || bt.fixed->record->is_union)))
+          invalid(mu.location, "using-declaration base type");
+        pattern->member_usings.push_back(
+            {std::move(bt), mu.name, mu.location, mu.access});
       }
       for (auto &eq : body.defaulted_eqs) {
         if (body.is_union || (eq.by_value && !eq.is_friend) ||

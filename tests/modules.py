@@ -1863,6 +1863,37 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_template_using(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_template_using.cppm",
+                         "semantic-template-using.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_using.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_using.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_using.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"member_usings"', dumped)
+            (self.path / "semantic_template_using.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_using.cfmi",
+                        "semantic-template-using.cpp")
+            self.fixture("semantic_template_using.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_template_using.cppm", "-o", "stu.o",
+                        "--module-semantic-only", "--module-output=stu.cfmi")
+            (self.path / "semantic_template_using.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=stu.cfmi",
+                        "semantic-template-using.cpp", "stu.o", "-o",
+                        "stu-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stu-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_special_constraints(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_special_constraints.cppm",

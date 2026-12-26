@@ -449,6 +449,51 @@ DependentClass::parse(Context &ctx, const Template &def) {
       members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
     }
+    if (members.size() >= 5 && members[0].is("using") && !result->is_union) {
+      auto end = std::ranges::find(members, ";", &Token::text);
+      if (end == members.end())
+        return {};
+      auto span = std::span(&*(members.begin() + 1),
+                            size_t(end - (members.begin() + 1)));
+      if (!span.empty() && span.front().is("typename"))
+        span = span.subspan(1);
+      int ang = 0, par = 0, brk = 0;
+      size_t last_sep = span.size();
+      for (size_t k = 0; k < span.size(); ++k) {
+        auto &tok = span[k];
+        if (!ang && !par && !brk && tok.is("::"))
+          last_sep = k;
+        else if (tok.is("("))
+          ++par;
+        else if (tok.is(")") && par > 0)
+          --par;
+        else if (tok.is("["))
+          ++brk;
+        else if (tok.is("]") && brk > 0)
+          --brk;
+        else if (!par && !brk && tok.is("<"))
+          ++ang;
+        else if (!par && !brk && tok.is(">") && ang > 0)
+          --ang;
+        else if (!par && !brk && tok.is(">>") && ang > 0)
+          ang = ang >= 2 ? ang - 2 : 0;
+      }
+      if (last_sep == 0 || last_sep + 2 != span.size() ||
+          !span[last_sep + 1].id() || keyword(span[last_sep + 1].text))
+        return {};
+      auto base_tokens = span.first(last_sep);
+      auto btype = DependentType::parse(ctx, def, base_tokens);
+      if (!btype || !btype->layers.empty() || btype->cv.constant ||
+          btype->cv.vol ||
+          (btype->fixed &&
+           (!btype->fixed->object() || btype->fixed->record->is_union)))
+        return {};
+      result->member_usings.push_back({std::move(*btype),
+                                       span[last_sep + 1].text, members[0].loc,
+                                       current_access});
+      members = members.subspan(size_t(end - members.begin()) + 1);
+      continue;
+    }
     if (members.size() >= 5 &&
         (members[0].is("static") || members[0].is("constexpr") ||
          members[0].is("inline"))) {
@@ -2360,6 +2405,60 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     owner = saved_owner;
     fn = saved_fn;
     self = saved_self;
+  }
+  for (auto &mu : pattern.member_usings) {
+    auto bt = require_input(mu.base.substitute(ctx, def, scopes.back()));
+    if (!bt || !bt->object())
+      diagnostic(mu.loc, "invalid base in using-declaration");
+    complete_class(bt, mu.loc);
+    Record *declaring = bt->record;
+    if (record.offset_to(declaring, false) < 0)
+      diagnostic(mu.loc, "using-declaration names a non-base class");
+    auto injected = unqualified(declaring->primary_template
+                                    ? declaring->primary_template->name
+                                    : declaring->name);
+    if (mu.name == injected) {
+      auto it = std::ranges::find_if(record.bases, [&](auto *b) {
+        return b->type->plain == declaring->type->plain;
+      });
+      if (it == record.bases.end())
+        diagnostic(mu.loc, "inherited constructor names a non-direct base");
+      if (std::ranges::find(record.inherited_bases, *it) ==
+          record.inherited_bases.end()) {
+        record.inherited_bases.push_back(*it);
+        ctx.inheriting[record.name + "::" + unqualified(record.name)] = &record;
+      }
+    } else {
+      record.imports[mu.name].push_back({declaring, mu.access});
+      auto source = declaring->name + "::" + mu.name;
+      auto dest = record.name + "::" + mu.name;
+      if (auto found = ctx.overloads.find(source);
+          found != ctx.overloads.end()) {
+        auto &set = ctx.overloads[dest];
+        for (auto *method : found->second) {
+          auto hides = [&](Function *decl) {
+            if (method == decl)
+              return true;
+            return decl->owner == &record &&
+                   method->is_const == decl->is_const &&
+                   method->is_volatile == decl->is_volatile &&
+                   method->variadic == decl->variadic &&
+                   method->ref_qualifier == decl->ref_qualifier &&
+                   std::ranges::equal(method->params, decl->params,
+                                      [](auto a, auto b) {
+                                        return a->type->plain == b->type->plain;
+                                      });
+          };
+          if (std::ranges::none_of(set, hides))
+            set.push_back(method);
+        }
+      }
+      if (auto tit = ctx.names.find(source);
+          tit != ctx.names.end() && !ctx.names.contains(dest)) {
+        ctx.names[dest] = tit->second;
+        ctx.type_access[dest] = {&record, mu.access};
+      }
+    }
   }
   observe_layout(ctx, record, "definition");
   complete_special_members(record);

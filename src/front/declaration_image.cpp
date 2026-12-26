@@ -1578,6 +1578,18 @@ Json ModuleDeclarations::json() const {
         }
         rec["using_enums"] = std::move(ues);
       }
+      if (!r.member_usings.empty()) {
+        Json::Array mus;
+        for (auto &mu : r.member_usings) {
+          Json mrow{{"base", describe(mu.base)},
+                    {"name", mu.name},
+                    {"location", site(mu.location)}};
+          if (mu.access != Access::Public)
+            mrow["access"] = access_name(mu.access);
+          mus.push_back(std::move(mrow));
+        }
+        rec["member_usings"] = std::move(mus);
+      }
       if (!r.defaulted_eqs.empty()) {
         Json::Array eqs;
         for (auto &eq : r.defaulted_eqs) {
@@ -2580,6 +2592,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           auto &ename = ue.at("enum").str();
           require(!ename.empty());
           body.using_enums.push_back({ename, site(ue), read_access(ue)});
+        }
+      }
+      if (!record.get("member_usings").null()) {
+        require(!body.is_union);
+        for (auto &mrow : record.at("member_usings").array()) {
+          auto btype = read_pattern(mrow.at("base"), entry.parameters);
+          require(btype.layers.empty() && !btype.cv.constant && !btype.cv.vol);
+          auto &name = mrow.at("name").str();
+          identifier(name, dialect);
+          body.member_usings.push_back(
+              {std::move(btype), name, site(mrow), read_access(mrow)});
         }
       }
       if (!record.get("defaulted_eqs").null()) {

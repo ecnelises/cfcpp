@@ -298,6 +298,12 @@ struct ModuleDeclarations {
       ValuePattern condition;
       string message;
     };
+    struct TemplateMemberUsing {
+      Pattern base;
+      string name;
+      Loc location;
+      Access access = Access::Public;
+    };
     struct TemplateDefaultedEq {
       Loc location;
       Access access = Access::Public;
@@ -403,6 +409,7 @@ struct ModuleDeclarations {
     vector<TemplateStatic> statics;
     vector<TemplateStaticAssert> static_asserts;
     vector<Aggregate::ClassUsingEnum> using_enums;
+    vector<TemplateMemberUsing> member_usings;
     vector<TemplateDefaultedEq> defaulted_eqs;
     vector<TemplateSpecialAssign> assigns;
     vector<TemplateSpecialDtor> dtors;
