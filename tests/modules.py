@@ -1216,6 +1216,57 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_static_assert(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_static_assert.cppm",
+                         "semantic-static-assert.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_static_assert.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_static_assert.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_static_assert.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"static_asserts"', dumped)
+            (self.path / "semantic_static_assert.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_static_assert.cfmi",
+                        "semantic-static-assert.cpp")
+            self.write("bad_zero.cpp",
+                       "import semantic_static_assert;\n"
+                       "AlignedBuf<int, 0> b;\n")
+            self.diagnostic("E.static_assert", *flags, "-fsyntax-only",
+                            "--module-file=semantic_static_assert.cfmi",
+                            "bad_zero.cpp")
+            self.write("bad_ptr.cpp",
+                       "import semantic_static_assert;\n"
+                       "AlignedBuf<int *, 1> b;\n")
+            self.diagnostic("E.static_assert", *flags, "-fsyntax-only",
+                            "--module-file=semantic_static_assert.cfmi",
+                            "bad_ptr.cpp")
+            self.fixture("semantic_static_assert.cppm")
+            self.invoke("", "-c", "semantic_static_assert.cppm", "-o",
+                        "ssa.o", "--module-semantic-only",
+                        "--module-output=ssa.cfmi")
+            (self.path / "semantic_static_assert.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ssa.cfmi",
+                        "semantic-static-assert.cpp", "ssa.o", "-o",
+                        "ssa-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssa-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_static_assert;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "AlignedBuf" and not x.get("partial"))
+            t["record"]["static_asserts"][0]["condition"]["left"]["index"] = 99
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_special(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_special.cppm",

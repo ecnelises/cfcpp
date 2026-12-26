@@ -227,6 +227,82 @@ DependentClass::parse(Context &ctx, const Template &def) {
       members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
     }
+    if (members.size() >= 5 && members[0].is("static_assert") &&
+        members[1].is("(")) {
+      int pdepth = 0;
+      size_t close_p = 1;
+      while (close_p < members.size()) {
+        if (members[close_p].is("("))
+          ++pdepth;
+        else if (members[close_p].is(")")) {
+          if (--pdepth == 0)
+            break;
+        }
+        ++close_p;
+      }
+      if (close_p + 1 >= members.size() || pdepth != 0 ||
+          !members[close_p + 1].is(";"))
+        return {};
+      auto inner = members.subspan(2, close_p - 2);
+      if (inner.empty())
+        return {};
+      int ang = 0, par = 0, brk = 0, brc = 0;
+      size_t comma = inner.size();
+      for (size_t k = 0; k < inner.size(); ++k) {
+        auto &tok = inner[k];
+        if (!ang && !par && !brk && !brc && tok.is(",")) {
+          comma = k;
+          break;
+        }
+        if (tok.is("("))
+          ++par;
+        else if (tok.is(")") && par > 0)
+          --par;
+        else if (tok.is("["))
+          ++brk;
+        else if (tok.is("]") && brk > 0)
+          --brk;
+        else if (tok.is("{"))
+          ++brc;
+        else if (tok.is("}") && brc > 0)
+          --brc;
+        else if (!par && !brk && !brc && tok.is("<"))
+          ++ang;
+        else if (!par && !brk && !brc && tok.is(">") && ang > 0)
+          --ang;
+        else if (!par && !brk && !brc && tok.is(">>") && ang > 0)
+          ang = ang >= 2 ? ang - 2 : 0;
+      }
+      auto cond_toks = inner.first(comma);
+      if (cond_toks.empty())
+        return {};
+      auto cond = DependentValue::parse(ctx, def, cond_toks);
+      if (!cond)
+        return {};
+      string msg;
+      if (comma < inner.size()) {
+        auto msg_toks = inner.subspan(comma + 1);
+        if (msg_toks.empty())
+          return {};
+        for (auto &mt : msg_toks) {
+          if (mt.kind != Kind::String)
+            return {};
+          try {
+            auto text = decode(mt, ctx.opt.dialect);
+            if (!text.suffix.empty() || !text.prefix.empty() ||
+                text.numeric_escape)
+              return {};
+            msg += text.bytes;
+          } catch (const Error &) {
+            return {};
+          }
+        }
+      }
+      result->static_asserts.push_back(
+          {members[0].loc, std::move(cond), std::move(msg)});
+      members = members.subspan(close_p + 2);
+      continue;
+    }
     if (members.size() >= 4 && members[0].is("using") &&
         members[1].is("enum")) {
       auto end = std::ranges::find(members, ";", &Token::text);
@@ -1120,6 +1196,15 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     static_initialize(ctx, *v, true);
     ctx.globals.emplace(id, v);
+  }
+  for (auto &sa : pattern.static_asserts) {
+    auto expr =
+        require_input(sa.condition->substitute(ctx, def, scopes.back()));
+    if (!constant(ctx, boolean(expr)))
+      diagnostic(sa.loc,
+                 sa.message.empty() ? "static assertion failed"
+                                    : "static assertion failed: " + sa.message,
+                 "E.static_assert");
   }
   for (auto &ue : pattern.using_enums) {
     for (auto *member : ctx.enumerators.at(ue.type)) {

@@ -57,6 +57,11 @@ struct DependentClass {
     ValuePattern value;
     Access access = Access::Public;
   };
+  struct StaticAssert {
+    Loc loc;
+    ValuePattern condition;
+    string message;
+  };
   struct EnumImport {
     Ty type;
     Loc loc;
@@ -145,6 +150,7 @@ struct DependentClass {
   vector<Base> bases;
   vector<Alias> aliases;
   vector<StaticConst> statics;
+  vector<StaticAssert> static_asserts;
   vector<EnumImport> using_enums;
   vector<DefaultedEq> defaulted_eqs;
   vector<SpecialAssign> assigns;

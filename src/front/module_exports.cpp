@@ -320,6 +320,17 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["statics"] = std::move(statics);
           }
+          if (!r.static_asserts.empty()) {
+            Json::Array sas;
+            for (auto &sa : r.static_asserts) {
+              Json sarow{{"location", location(sa.loc)},
+                         {"condition", sa.condition->json()}};
+              if (!sa.message.empty())
+                sarow["message"] = sa.message;
+              sas.push_back(std::move(sarow));
+            }
+            rec["static_asserts"] = std::move(sas);
+          }
           if (!r.using_enums.empty()) {
             Json::Array ues;
             for (auto &ue : r.using_enums) {

@@ -201,6 +201,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                                 Pattern::capture(ctx, scope, s.type), s.value,
                                 s.access});
       }
+      for (auto &sa : pattern.static_asserts)
+        body.static_asserts.push_back({sa.loc, sa.condition, sa.message});
       for (auto &ue : pattern.using_enums) {
         if (!ue.type || ue.type->k != K::Enum || ue.type->unit_local ||
             !ue.type->name.starts_with(prefix) ||
@@ -496,6 +498,12 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->statics.push_back({s.name, s.location, std::move(st),
                                     rebind_enums(s.value, ctx, scope),
                                     s.access});
+      }
+      for (auto &sa : body.static_asserts) {
+        if (!sa.condition)
+          invalid(sa.location, "static_assert condition in template");
+        pattern->static_asserts.push_back(
+            {sa.location, rebind_enums(sa.condition, ctx, scope), sa.message});
       }
       for (auto &ue : body.using_enums) {
         auto it = ctx.names.find(scope.prefix + "::" + ue.enum_name);

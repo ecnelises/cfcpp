@@ -1168,6 +1168,17 @@ Json ModuleDeclarations::json() const {
         }
         rec["statics"] = std::move(statics);
       }
+      if (!r.static_asserts.empty()) {
+        Json::Array sas;
+        for (auto &sa : r.static_asserts) {
+          Json sarow{{"location", site(sa.location)},
+                     {"condition", sa.condition->json()}};
+          if (!sa.message.empty())
+            sarow["message"] = sa.message;
+          sas.push_back(std::move(sarow));
+        }
+        rec["static_asserts"] = std::move(sas);
+      }
       if (!r.using_enums.empty()) {
         Json::Array ues;
         for (auto &ue : r.using_enums) {
@@ -2095,6 +2106,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           body.statics.push_back({id, site(s), std::move(st),
                                   read_value(s.at("value"), entry.parameters),
                                   read_access(s)});
+        }
+      }
+      if (!record.get("static_asserts").null()) {
+        for (auto &sarow : record.at("static_asserts").array()) {
+          string msg;
+          if (!sarow.get("message").null())
+            msg = sarow.at("message").str();
+          body.static_asserts.push_back(
+              {site(sarow), read_value(sarow.at("condition"), entry.parameters),
+               std::move(msg)});
         }
       }
       if (!record.get("using_enums").null()) {
