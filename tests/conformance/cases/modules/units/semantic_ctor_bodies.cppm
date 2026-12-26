@@ -22,9 +22,13 @@ export template <class T> struct Bounded {
     T extra = b;
     if (bump)
       extra += 2;
-    this->add(extra);
+    add(extra);
     ++adjustments;
   }
+  static constexpr T bias() { return 0; }
+  static constexpr T biased(T x) { return x + bias(); }
+  constexpr T total_with_forward() const { return biased(scaled()); }
+  constexpr T scaled() const { return val * 1; }
   constexpr T get() const { return val; }
   constexpr int adj() const { return adjustments; }
 };

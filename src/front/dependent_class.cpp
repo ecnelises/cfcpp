@@ -1248,6 +1248,20 @@ DependentClass::parse(Context &ctx, const Template &def) {
     members = members.subspan(size_t(end - members.begin()) + 1);
   }
   vector<string> method_fields = earlier_fields;
+  vector<string> member_methods;
+  vector<string> static_methods;
+  for (auto &pm : pending_methods) {
+    if (pm.method.is_conversion || pm.method.name.empty() ||
+        pm.method.name.starts_with("operator"))
+      continue;
+    if (std::ranges::find(member_methods, pm.method.name) ==
+        member_methods.end())
+      member_methods.push_back(pm.method.name);
+    if (pm.method.is_static &&
+        std::ranges::find(static_methods, pm.method.name) ==
+            static_methods.end())
+      static_methods.push_back(pm.method.name);
+  }
   if (!result->bases.empty()) {
     vector<const Record *> queue;
     std::unordered_set<const Record *> visited;
@@ -1269,6 +1283,18 @@ DependentClass::parse(Context &ctx, const Template &def) {
                        method_fields.end()) {
           method_fields.push_back(f->name);
         }
+      }
+      for (auto *m : rec->methods) {
+        if (m->ctor || m->dtor || m->local || m->name.empty())
+          continue;
+        auto mname = string(unqualified(m->name));
+        if (mname.empty() || mname.starts_with("operator"))
+          continue;
+        if (std::ranges::find(member_methods, mname) == member_methods.end())
+          member_methods.push_back(mname);
+        if (m->is_static &&
+            std::ranges::find(static_methods, mname) == static_methods.end())
+          static_methods.push_back(mname);
       }
     }
   }
@@ -1298,7 +1324,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
       ci.delegating = pci.delegating;
       for (auto &arg_toks : pci.arg_tokens) {
         auto parsed = DependentValue::parse(ctx, def, arg_toks, method_fields,
-                                            true, pc.param_names, has_bases);
+                                            true, pc.param_names, has_bases,
+                                            false, member_methods);
         if (!parsed)
           return {};
         ci.args.push_back(std::move(parsed));
@@ -1308,7 +1335,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
     if (!pc.body_tokens.empty()) {
       pc.ctor.body = DependentValue::parse_return_body(
           ctx, def, pc.body_tokens, method_fields, pc.param_names, {},
-          has_bases, true);
+          has_bases, true, member_methods);
       if (!pc.ctor.body)
         return {};
     }
@@ -1318,6 +1345,9 @@ DependentClass::parse(Context &ctx, const Template &def) {
     auto allowed_fields = pm.method.is_static
                               ? std::span<const string>{}
                               : std::span<const string>(method_fields);
+    auto allowed_methods = pm.method.is_static
+                               ? std::span<const string>(static_methods)
+                               : std::span<const string>(member_methods);
     string_view self_name =
         pm.method.result.self_type && pm.method.result.layers.empty()
             ? string_view(body[1].text)
@@ -1327,7 +1357,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                    pm.method.result.layers.empty();
     pm.method.return_expr = DependentValue::parse_return_body(
         ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name,
-        !pm.method.is_static && has_bases, is_void);
+        !pm.method.is_static && has_bases, is_void, allowed_methods);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));

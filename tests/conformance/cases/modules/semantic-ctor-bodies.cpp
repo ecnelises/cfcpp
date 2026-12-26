@@ -14,7 +14,7 @@ constexpr int run_all() {
   Bounded<int> b3(3, 5, true);
   if (b1.adj() != 1 || b2.adj() != 1 || b3.adj() != 1)
     return 1;
-  return b1.get() + b2.get() + b3.get();
+  return b1.get() + b2.get() + b3.total_with_forward();
 }
 
 static_assert(run_all() == 42);

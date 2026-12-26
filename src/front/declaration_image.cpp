@@ -2548,11 +2548,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
           if (is_conversion)
             require(tm.params.empty());
-          tm.return_expr =
-              read_value(mrow.at("return_expr"), entry.parameters,
-                         is_static ? std::span<const string>{} : earlier_fields,
-                         !is_static, tm.params.size(), true, false,
-                         !is_static && !body.bases.empty());
+          tm.return_expr = read_value(
+              mrow.at("return_expr"), entry.parameters,
+              is_static ? std::span<const string>{} : earlier_fields, true,
+              tm.params.size(), true, false, !is_static && !body.bases.empty());
           body.methods.push_back(std::move(tm));
         }
       }

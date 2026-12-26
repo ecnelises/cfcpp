@@ -263,12 +263,14 @@ struct DependentValue {
   parse(Context &ctx, const Template &def, std::span<const Token> tokens,
         std::span<const string> fields = {}, bool allow_init = false,
         std::span<const string> method_params = {},
-        bool allow_this_fields = false, bool allow_assign = false);
+        bool allow_this_fields = false, bool allow_assign = false,
+        std::span<const string> methods = {});
   static ValuePattern parse_return_body(
       Context &ctx, const Template &def, std::span<const Token> body_tokens,
       std::span<const string> fields = {},
       std::span<const string> method_params = {}, string_view self_name = {},
-      bool allow_this_fields = false, bool allow_void = false);
+      bool allow_this_fields = false, bool allow_void = false,
+      std::span<const string> methods = {});
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              const vector<TemplateArgument> *bindings = nullptr,
