@@ -43,8 +43,27 @@ void Parser::namespace_decl(bool inlined) {
   if (take("=")) {
     if (inlined || components.size() != 1 || name == "__anonymous")
       diagnostic(loc, "invalid namespace alias name", "E.namespace.alias");
-    auto target_name = qualified_id();
-    auto target = namespace_target(target_name, loc);
+    std::optional<string> target;
+    string target_name;
+    if (is("[:")) {
+      auto sloc = peek().loc;
+      auto sid = splice();
+      auto &r = reflections(ctx).get(sid, sloc);
+      if (r.kind != Entity::Namespace)
+        diagnostic(sloc, "splice does not designate a namespace",
+                   "E.namespace.target");
+      if (take("::")) {
+        target_name = qualified_id(false, nullptr, nullptr, nullptr, 0,
+                                   r.name.empty() ? "::" : "::" + r.name);
+        target = namespace_target(target_name, loc);
+      } else {
+        target_name = r.name;
+        target = r.name;
+      }
+    } else {
+      target_name = qualified_id();
+      target = namespace_target(target_name, loc);
+    }
     if (!target)
       diagnostic(loc, "unknown namespace '" + target_name + "'",
                  "E.namespace.target");
@@ -141,8 +160,40 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
 void Parser::using_decl() {
   auto loc = need("using").loc;
   if (take("enum")) {
-    auto name = qualified_id();
-    auto type = lookup_type(name);
+    Ty type = nullptr;
+    if (is("[:") || ((is("typename") || is("template")) && is("[:", 1)) ||
+        (is("typename") && is("template", 1) && is("[:", 2))) {
+      auto sloc = peek().loc;
+      bool had_typename = take("typename");
+      bool had_template = take("template");
+      auto sid = splice();
+      auto &r = reflections(ctx).get(sid, sloc);
+      if (r.kind == Entity::Template &&
+          (r.pattern->record || r.pattern->alias)) {
+        if (!is("<"))
+          diagnostic(sloc, "splice does not designate a type", "E.splice.type");
+        type = template_type("::" + r.name, sloc);
+      } else if (r.represents_type()) {
+        if (had_template)
+          diagnostic(sloc, "template splice requires a template",
+                     "E.splice.template");
+        type = r.type;
+      } else if (r.kind == Entity::Namespace && !had_typename &&
+                 !had_template && is("::")) {
+        type = nullptr;
+      } else {
+        diagnostic(sloc, "splice does not designate a type", "E.splice.type");
+      }
+      if (take("::")) {
+        string prefix = type ? "::" + type->plain->name
+                             : (r.name.empty() ? "::" : "::" + r.name);
+        auto name = qualified_id(false, nullptr, nullptr, nullptr, 0, prefix);
+        type = lookup_type(name);
+      }
+    } else {
+      auto name = qualified_id();
+      type = lookup_type(name);
+    }
     if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
       diagnostic(loc, "using enum requires a defined enumeration",
                  "E.enum.using");
@@ -164,18 +215,39 @@ void Parser::using_decl() {
       module_scope->using_enums.push_back(
           {ns, type->plain->name, loc, exporting});
   } else if (take("namespace")) {
-    auto name = qualified_id();
-    auto target = namespace_target(name, loc);
+    std::optional<string> target;
+    string name;
+    if (is("[:")) {
+      auto sloc = peek().loc;
+      auto sid = splice();
+      auto &r = reflections(ctx).get(sid, sloc);
+      if (r.kind != Entity::Namespace)
+        diagnostic(sloc, "splice does not designate a namespace",
+                   "E.namespace.target");
+      if (take("::")) {
+        name = qualified_id(false, nullptr, nullptr, nullptr, 0,
+                            r.name.empty() ? "::" : "::" + r.name);
+        target = namespace_target(name, loc);
+      } else {
+        name = r.name;
+        target = r.name;
+      }
+    } else {
+      name = qualified_id();
+      target = namespace_target(name, loc);
+    }
     if (!target)
       diagnostic(loc, "unknown namespace '" + name + "'", "E.namespace.target");
-    auto &used = fn ? scopes.back().using_ns : ctx.namespace_uses[ns];
-    if (std::ranges::find(used, *target) == used.end()) {
-      used.push_back(*target);
-      if (!fn)
-        ctx.declarations.bind(ctx.declarations.directives[ns], *target, loc);
+    if (!target->empty()) {
+      auto &used = fn ? scopes.back().using_ns : ctx.namespace_uses[ns];
+      if (std::ranges::find(used, *target) == used.end()) {
+        used.push_back(*target);
+        if (!fn)
+          ctx.declarations.bind(ctx.declarations.directives[ns], *target, loc);
+      }
+      if (module_scope && !fn && !owner)
+        module_scope->using_directives.push_back({ns, *target, loc});
     }
-    if (module_scope && !fn && !owner)
-      module_scope->using_directives.push_back({ns, *target, loc});
   } else {
     bool member = owner && !block_scope();
     bool first = true;
