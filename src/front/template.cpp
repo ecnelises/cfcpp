@@ -3,6 +3,7 @@
 #include "front/match.hpp"
 #include "front/odr.hpp"
 #include "front/precedence.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -105,7 +106,31 @@ Ty Template::placeholder(TypeSystem &types) {
 Ty Parser::template_argument(const TemplateParam &param) {
   if (!param.template_params)
     return type_id(true);
-  if ((!peek().id() || keyword(peek().text)) && !is("::") && !is("decltype"))
+  if (is("[:") || (is("template") && is("[:", 1))) {
+    auto saved = pos;
+    auto loc = peek().loc;
+    bool had_template = take("template");
+    auto id = splice();
+    auto &r = reflections(ctx).get(id, loc);
+    if (!had_template && is("::")) {
+      pos = saved;
+    } else {
+      if (r.kind != Entity::Template || r.pattern->partial ||
+          r.pattern->kind() != param.template_kind)
+        return nullptr;
+      require_access(r.pattern->owner, r.pattern->access, r.pattern->name, loc);
+      auto it = ctx.generic.find(r.pattern->name);
+      if (it == ctx.generic.end())
+        return nullptr;
+      Template *found = nullptr;
+      for (auto *candidate : it->second)
+        if (candidate == r.pattern)
+          found = candidate;
+      return found ? found->placeholder(ty) : nullptr;
+    }
+  }
+  if ((!peek().id() || keyword(peek().text)) && !is("::") && !is("decltype") &&
+      !is("[:"))
     return nullptr;
   auto loc = peek().loc;
   auto name = qualified_id();
