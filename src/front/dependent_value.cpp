@@ -457,31 +457,55 @@ Ty DependentValue::lookup_enum_type(Context &ctx, const Template &def,
 
 Variable *DependentValue::lookup_object(Context &ctx, const Template &def,
                                         string_view mod_prefix,
-                                        const string &spelling,
-                                        const Loc &loc) {
+                                        const string &spelling, const Loc &loc,
+                                        string &resolved_rel) {
   if (mod_prefix.empty())
     return nullptr;
   Parser parser(ctx, {});
   parser.ns = def.scope;
-  auto *g = parser.lookup(spelling, &loc);
-  if (!g || g->storage != Storage::Global || g->owner || g->is_static ||
-      g->type->ref() || !g->type->scalar() ||
-      !g->name.starts_with(string(mod_prefix) + "::"))
-    return nullptr;
-  return g;
+  auto prefix = string(mod_prefix) + "::";
+  Variable *found = nullptr;
+  string found_rel;
+  for (auto &path : parser.paths(spelling)) {
+    if (!path.starts_with(prefix))
+      continue;
+    auto it = ctx.globals.find(path);
+    if (it == ctx.globals.end())
+      continue;
+    auto *g = it->second;
+    if (!g || g->storage != Storage::Global || g->owner || g->is_static ||
+        g->type->ref() || !g->type->scalar())
+      continue;
+    if (found && found != g)
+      return nullptr;
+    found = g;
+    found_rel = path.substr(prefix.size());
+  }
+  if (!found) {
+    auto *g = parser.lookup(spelling, &loc);
+    if (!g || g->storage != Storage::Global || g->owner || g->is_static ||
+        g->type->ref() || !g->type->scalar() || !g->name.starts_with(prefix))
+      return nullptr;
+    resolved_rel = g->name.substr(prefix.size());
+    return g;
+  }
+  resolved_rel = std::move(found_rel);
+  return found;
 }
 
 Function *DependentValue::lookup_function(Context &ctx, const Template &def,
                                           string_view mod_prefix,
-                                          const string &spelling,
-                                          size_t arity) {
+                                          const string &spelling, size_t arity,
+                                          string &resolved_rel) {
   if (mod_prefix.empty())
     return nullptr;
   Parser parser(ctx, {});
   parser.ns = def.scope;
+  auto prefix = string(mod_prefix) + "::";
   Function *callee = nullptr;
+  string found_rel;
   for (auto &path : parser.paths(spelling)) {
-    if (!path.starts_with(string(mod_prefix) + "::"))
+    if (!path.starts_with(prefix))
       continue;
     auto it = ctx.overloads.find(path);
     if (it == ctx.overloads.end() || it->second.size() != 1)
@@ -504,7 +528,10 @@ Function *DependentValue::lookup_function(Context &ctx, const Template &def,
     if (callee && callee != f)
       return nullptr;
     callee = f;
+    found_rel = path.substr(prefix.size());
   }
+  if (callee)
+    resolved_rel = std::move(found_rel);
   return callee;
 }
 
@@ -554,16 +581,16 @@ bool DependentValue::lookup_callable(Context &ctx, const Template &def,
   return true;
 }
 
-const Template *DependentValue::lookup_concept(Context &ctx,
-                                               const Template &def,
-                                               string_view mod_prefix,
-                                               const string &spelling,
-                                               size_t arity) {
+const Template *
+DependentValue::lookup_concept(Context &ctx, const Template &def,
+                               string_view mod_prefix, const string &spelling,
+                               size_t arity, string &resolved_rel) {
   if (mod_prefix.empty())
     return nullptr;
   Parser parser(ctx, {});
   parser.ns = def.scope;
   const Template *found = nullptr;
+  string found_rel;
   auto prefix = string(mod_prefix) + "::";
   for (auto &path : parser.paths(spelling)) {
     if (!path.starts_with(prefix))
@@ -572,16 +599,18 @@ const Template *DependentValue::lookup_concept(Context &ctx,
     if (it == ctx.generic.end())
       continue;
     for (auto *t : it->second) {
-      if (!t->is_concept || !t->constraint_expr || t->owner || t->partial ||
-          !t->name.starts_with(prefix))
+      if (!t->is_concept || !t->constraint_expr || t->owner || t->partial)
         continue;
       if (!TemplateMatch::resolved_arguments(*t, arity))
         continue;
       if (found && found != t)
         return nullptr;
       found = t;
+      found_rel = path.substr(prefix.size());
     }
   }
+  if (found)
+    resolved_rel = std::move(found_rel);
   return found;
 }
 
@@ -855,11 +884,12 @@ struct ValueReader {
                   }
                 }
                 arg_spans.push_back(inner.subspan(seg_start));
-                auto *c =
-                    !arg_spans.empty() && arg_spans.size() <= 16
-                        ? DependentValue::lookup_concept(
-                              ctx, def, mod_prefix, spelling, arg_spans.size())
-                        : nullptr;
+                string concept_rel;
+                auto *c = !arg_spans.empty() && arg_spans.size() <= 16
+                              ? DependentValue::lookup_concept(
+                                    ctx, def, mod_prefix, spelling,
+                                    arg_spans.size(), concept_rel)
+                              : nullptr;
                 if (c) {
                   vector<DependentValue::ConceptArg> parsed_cargs;
                   bool ok = true;
@@ -903,7 +933,7 @@ struct ValueReader {
                     return {};
                   input = input.subspan(close_a + 1);
                   node->op = "concept";
-                  node->concept_name = c->name.substr(mod_prefix.size() + 2);
+                  node->concept_name = std::move(concept_rel);
                   node->concept_args = std::move(parsed_cargs);
                   parsed_concept = true;
                 } else {
@@ -1006,17 +1036,16 @@ struct ValueReader {
                 node->is_member_call = true;
                 node->callee_name = spelling;
               } else if (!mod_prefix.empty()) {
-                auto *callee = DependentValue::lookup_function(
-                    ctx, def, mod_prefix, spelling, parsed_args.size());
-                if (callee) {
-                  node->callee_name =
-                      callee->name.substr(mod_prefix.size() + 2);
-                } else {
-                  string rel_fn;
-                  if (!DependentValue::lookup_callable(ctx, def, mod_prefix,
-                                                       spelling, rel_fn, false))
-                    return {};
+                string rel_fn;
+                if (DependentValue::lookup_function(
+                        ctx, def, mod_prefix, spelling, parsed_args.size(),
+                        rel_fn)) {
                   node->callee_name = std::move(rel_fn);
+                } else if (DependentValue::lookup_callable(
+                               ctx, def, mod_prefix, spelling, rel_fn, false)) {
+                  node->callee_name = std::move(rel_fn);
+                } else {
+                  return {};
                 }
               } else {
                 return {};
@@ -1031,11 +1060,14 @@ struct ValueReader {
                 node->enum_name =
                     string(ModuleVisibility::relative(v->type->plain->name));
                 node->literal = v->folded->bits;
-              } else if (auto *g = DependentValue::lookup_object(
-                             ctx, def, mod_prefix, spelling, token.loc)) {
-                node->object_name = g->name.substr(mod_prefix.size() + 2);
-              } else
-                return {};
+              } else {
+                string obj_rel;
+                if (DependentValue::lookup_object(ctx, def, mod_prefix,
+                                                  spelling, token.loc, obj_rel))
+                  node->object_name = std::move(obj_rel);
+                else
+                  return {};
+              }
             }
           }
         }

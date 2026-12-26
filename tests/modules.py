@@ -1267,6 +1267,48 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_cross_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_cross_base.cppm",
+                         "semantic_cross_use.cppm",
+                         "semantic-cross-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_cross_base.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_cross_base.cfmi")
+            self.invoke("", *flags, "--precompile",
+                        "semantic_cross_use.cppm",
+                        "--module-file=semantic_cross_base.cfmi",
+                        "--module-semantic-only", "-o",
+                        "semantic_cross_use.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_cross_use.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_cross_base.cppm").unlink()
+            (self.path / "semantic_cross_use.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_cross_base.cfmi",
+                        "--module-file=semantic_cross_use.cfmi",
+                        "semantic-cross-templates.cpp")
+            self.fixture("semantic_cross_base.cppm")
+            self.fixture("semantic_cross_use.cppm")
+            self.invoke("", "-c", "semantic_cross_base.cppm", "-o", "scb.o",
+                        "--module-semantic-only", "--module-output=scb.cfmi")
+            self.invoke("", "-c", "semantic_cross_use.cppm", "-o", "scu.o",
+                        "--module-file=scb.cfmi",
+                        "--module-semantic-only", "--module-output=scu.cfmi")
+            (self.path / "semantic_cross_base.cppm").unlink()
+            (self.path / "semantic_cross_use.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scb.cfmi",
+                        "--module-file=scu.cfmi",
+                        "semantic-cross-templates.cpp", "scb.o", "scu.o", "-o",
+                        "sct-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sct-app"],
+                               timeout=15).returncode, 42)
+
         def test_semantic_loops(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_loops.cppm", "semantic-loops.cpp"):

@@ -248,16 +248,18 @@ struct DependentValue {
                              std::span<const Token> tokens, const Loc &loc);
   static Variable *lookup_object(Context &ctx, const Template &def,
                                  string_view mod_prefix, const string &spelling,
-                                 const Loc &loc);
+                                 const Loc &loc, string &resolved_rel);
   static Function *lookup_function(Context &ctx, const Template &def,
                                    string_view mod_prefix,
-                                   const string &spelling, size_t arity);
+                                   const string &spelling, size_t arity,
+                                   string &resolved_rel);
   static bool lookup_callable(Context &ctx, const Template &def,
                               string_view mod_prefix, const string &spelling,
                               string &resolved_rel, bool require_template);
   static const Template *lookup_concept(Context &ctx, const Template &def,
                                         string_view mod_prefix,
-                                        const string &spelling, size_t arity);
+                                        const string &spelling, size_t arity,
+                                        string &resolved_rel);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern
   parse(Context &ctx, const Template &def, std::span<const Token> tokens,
