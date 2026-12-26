@@ -376,6 +376,8 @@ Function *ReflectionStore::materialized_implicit(const Function *f) const {
 }
 
 void ReflectionStore::publish_function(ir::VM &vm, Function &root) {
+  if (!root.body)
+    return;
   ir::Module scratch;
   scratch.target = {Target::VM, Target::Virtual};
   scratch.dialect = ctx.opt.dialect;
@@ -416,6 +418,41 @@ void ReflectionStore::publish_function(ir::VM &vm, Function &root) {
       break;
   }
   scratch.verify();
+  std::unordered_set<string_view> needed_data;
+  for (auto &lf : scratch.functions)
+    for (auto &inst : lf.code)
+      if (!inst.symbol.empty())
+        needed_data.insert(inst.symbol);
+  for (auto &d : scratch.data)
+    if (d.readonly && !d.thread_storage && !d.name.empty())
+      vm.publish(d);
+  for (auto &s : ctx.strings)
+    if (s.readonly && !s.name.empty() && needed_data.contains(s.name))
+      vm.publish(s);
+  std::unordered_set<const Variable *> seen_vars;
+  auto publish_var_image = [&](auto &&self, const Variable *v) -> void {
+    if (!v || !v->image || v->image->name.empty() || !v->image->readonly ||
+        v->image->thread_storage || !seen_vars.insert(v).second)
+      return;
+    for (auto &fix : v->image->fixups) {
+      if (fix.symbol.empty())
+        continue;
+      for (auto &s : ctx.strings)
+        if (s.name == fix.symbol && s.readonly) {
+          vm.publish(s);
+          break;
+        }
+      for (auto &[name, g] : ctx.globals)
+        if (g && g->symbol == fix.symbol) {
+          self(self, g);
+          break;
+        }
+    }
+    vm.publish(*v->image);
+  };
+  for (auto &[name, g] : ctx.globals)
+    if (g && needed_data.contains(g->symbol))
+      publish_var_image(publish_var_image, g);
   for (auto &lf : scratch.functions)
     vm.publish(std::move(lf));
 }

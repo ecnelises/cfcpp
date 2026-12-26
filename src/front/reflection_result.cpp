@@ -142,6 +142,36 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
       return reference(t, args[1]);
     return read(t, args[1]);
   }
+  std::unordered_set<const cf::front::Variable *> seen_vars;
+  auto ensure_symbol_published = [&](auto &&self_data, auto &&self_sym,
+                                     string_view sym) -> void {
+    if (sym.empty())
+      return;
+    for (auto &s : ctx.strings)
+      if (s.name == sym && s.readonly) {
+        vm.publish(s);
+        return;
+      }
+    for (auto &[name, g] : ctx.globals)
+      if (g && g->symbol == sym) {
+        self_data(self_data, self_sym, g);
+        return;
+      }
+    for (auto &fn : ctx.functions)
+      if (fn.symbol == sym && fn.body && fn.constant) {
+        publish_function(vm, fn);
+        return;
+      }
+  };
+  auto ensure_data_published = [&](auto &&self_data, auto &&self_sym,
+                                   const cf::front::Variable *v) -> void {
+    if (!v || !v->image || v->image->name.empty() || !v->image->readonly ||
+        v->image->thread_storage || !seen_vars.insert(v).second)
+      return;
+    for (auto &fix : v->image->fixups)
+      self_sym(self_data, self_sym, fix.symbol);
+    vm.publish(*v->image);
+  };
   auto address_of = [&]() -> uint64_t {
     if (r.kind == Object)
       return vm.address(r.name) + r.index;
@@ -153,12 +183,17 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     if (r.kind != Variable || r.var->storage != Storage::Global ||
         r.var->thread_storage)
       return error("expected a variable with static storage");
-    if (!r.type->ref())
+    if (!r.type->ref()) {
+      ensure_data_published(ensure_data_published, ensure_symbol_published,
+                            r.var);
       return vm.address(r.var->symbol);
+    }
     auto &image = r.var->image;
     if (!image || image->fixups.size() != 1)
       return error("reference has no constant binding");
     auto &fix = image->fixups.front();
+    ensure_symbol_published(ensure_data_published, ensure_symbol_published,
+                            fix.symbol);
     return vm.address(fix.symbol) + fix.addend;
   };
   auto t = r.type;
@@ -248,8 +283,11 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     auto d = storage(dest);
     if (f->is_virtual)
       encode(d, 12, f->vslot + 1, 4);
-    else
+    else {
+      if (f->body && f->constant)
+        publish_function(vm, *f);
       d.fixups.push_back({0, f->symbol});
+    }
     if (member && base_delta)
       encode(d, 8, uint32_t(int32_t(base_delta)), 4);
     return promote(vm, d, dest);
@@ -299,6 +337,8 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     auto *target = invoker->method() ? invoker->conversion : invoker;
     if (!target)
       return error("incompatible lambda function pointer");
+    if (!invoker->method() && target->body && target->constant)
+      publish_function(vm, *target);
     auto d = storage(dest);
     d.fixups.push_back({0, target->symbol});
     return promote(vm, d, dest);
