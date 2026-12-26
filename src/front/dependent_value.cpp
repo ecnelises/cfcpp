@@ -246,6 +246,21 @@ Json DependentValue::json() const {
       args.push_back(a->json());
     result["kind"] = is_member_call ? "member-call" : "call";
     result["callee"] = callee_name;
+    if (!is_member_call && !callee_template_args.empty()) {
+      Json::Array targs;
+      for (auto &a : callee_template_args) {
+        if (a.type_param)
+          targs.emplace_back(
+              Json{{"kind", "type-parameter"}, {"index", int(*a.type_param)}});
+        else if (a.scalar_type)
+          targs.emplace_back(
+              Json{{"kind", "scalar"}, {"type", scalar_name(*a.scalar_type)}});
+        else
+          targs.emplace_back(
+              Json{{"kind", "value"}, {"expression", a.value->json()}});
+      }
+      result["template_args"] = std::move(targs);
+    }
     result["arguments"] = std::move(args);
   } else if (!left) {
     if (literal_kind == K::Bool) {
@@ -445,6 +460,52 @@ Function *DependentValue::lookup_function(Context &ctx, const Template &def,
     callee = f;
   }
   return callee;
+}
+
+bool DependentValue::lookup_callable(Context &ctx, const Template &def,
+                                     string_view mod_prefix,
+                                     const string &spelling,
+                                     string &resolved_rel,
+                                     bool require_template) {
+  if (mod_prefix.empty())
+    return false;
+  Parser parser(ctx, {});
+  parser.ns = def.scope;
+  auto prefix = string(mod_prefix) + "::";
+  string found;
+  for (auto &path : parser.paths(spelling)) {
+    if (!path.starts_with(prefix))
+      continue;
+    bool match = false;
+    if (auto it = ctx.generic.find(path); it != ctx.generic.end()) {
+      for (auto *t : it->second) {
+        if (!t->record && !t->alias && !t->variable && !t->is_concept &&
+            !t->owner && !t->guide && !t->constructor) {
+          match = true;
+          break;
+        }
+      }
+    }
+    if (!match && !require_template) {
+      if (auto it = ctx.overloads.find(path); it != ctx.overloads.end()) {
+        for (auto *f : it->second) {
+          if (!f->owner && !f->local && !f->variadic && !f->is_deleted) {
+            match = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!match)
+      continue;
+    if (!found.empty() && found != path)
+      return false;
+    found = path;
+  }
+  if (found.empty())
+    return false;
+  resolved_rel = found.substr(prefix.size());
+  return true;
 }
 
 const Template *DependentValue::lookup_concept(Context &ctx,
@@ -793,6 +854,71 @@ struct ValueReader {
                   node->concept_name = c->name.substr(mod_prefix.size() + 2);
                   node->concept_args = std::move(parsed_cargs);
                   parsed_concept = true;
+                } else {
+                  string rel_fn;
+                  if (!arg_spans.empty() && arg_spans.size() <= 16 &&
+                      close_a + 1 < input.size() &&
+                      input[close_a + 1].is("(") &&
+                      DependentValue::lookup_callable(ctx, def, mod_prefix,
+                                                      spelling, rel_fn, true)) {
+                    vector<DependentValue::ConceptArg> parsed_targs;
+                    bool ok = true;
+                    for (auto &as : arg_spans) {
+                      if (as.empty()) {
+                        ok = false;
+                        break;
+                      }
+                      if (as.size() == 1 && as[0].id()) {
+                        auto tp = std::ranges::find(def.params, as[0].text,
+                                                    &TemplateParam::name);
+                        if (tp != def.params.end() && tp->type && !tp->pack) {
+                          parsed_targs.push_back(
+                              {size_t(tp - def.params.begin()), std::nullopt,
+                               nullptr});
+                          continue;
+                        }
+                      }
+                      if (auto sk = DependentValue::parse_scalar_type(as)) {
+                        parsed_targs.push_back({std::nullopt, *sk, nullptr});
+                        continue;
+                      }
+                      auto val = DependentValue::parse(ctx, def, as, fields,
+                                                       false, method_params);
+                      if (!val) {
+                        ok = false;
+                        break;
+                      }
+                      parsed_targs.push_back(
+                          {std::nullopt, std::nullopt, std::move(val)});
+                    }
+                    if (ok) {
+                      input = input.subspan(close_a + 2);
+                      vector<ValuePattern> parsed_args;
+                      if (!input.empty() && !input.front().is(")")) {
+                        for (;;) {
+                          if (parsed_args.size() >= 16) {
+                            ok = false;
+                            break;
+                          }
+                          auto arg = conditional(depth + 1);
+                          if (!arg) {
+                            ok = false;
+                            break;
+                          }
+                          parsed_args.push_back(std::move(arg));
+                          if (input.empty() || !input.front().is(","))
+                            break;
+                          next();
+                        }
+                      }
+                      if (ok && !input.empty() && next().is(")")) {
+                        node->callee_name = std::move(rel_fn);
+                        node->callee_template_args = std::move(parsed_targs);
+                        node->call_args = std::move(parsed_args);
+                        parsed_concept = true;
+                      }
+                    }
+                  }
                 }
               }
               if (!parsed_concept) {
@@ -824,9 +950,15 @@ struct ValueReader {
                 return {};
               auto *callee = DependentValue::lookup_function(
                   ctx, def, mod_prefix, spelling, parsed_args.size());
-              if (!callee)
-                return {};
-              node->callee_name = callee->name.substr(mod_prefix.size() + 2);
+              if (callee) {
+                node->callee_name = callee->name.substr(mod_prefix.size() + 2);
+              } else {
+                string rel_fn;
+                if (!DependentValue::lookup_callable(ctx, def, mod_prefix,
+                                                     spelling, rel_fn, false))
+                  return {};
+                node->callee_name = std::move(rel_fn);
+              }
               node->call_args = std::move(parsed_args);
             } else {
               auto *v = DependentValue::lookup_enumerator(ctx, def, spelling,
@@ -1498,14 +1630,6 @@ Result<Expr> DependentValue::substitute(
         return failure("unresolved module function '" + node.callee_name + "'",
                        "E.init.member", node.loc);
       auto full = string(mod_prefix) + "::" + node.callee_name;
-      auto it = ctx.overloads.find(full);
-      if (it == ctx.overloads.end() || it->second.size() != 1)
-        return failure("unresolved module function '" + node.callee_name + "'",
-                       "E.init.member", node.loc);
-      auto *f = it->second.front();
-      if (f->owner || f->local || f->variadic || f->is_deleted)
-        return failure("invalid module function '" + node.callee_name + "'",
-                       "E.init.member", node.loc);
       Args eval_args;
       eval_args.reserve(node.call_args.size());
       for (auto &a : node.call_args) {
@@ -1514,11 +1638,62 @@ Result<Expr> DependentValue::substitute(
           return formed_arg;
         eval_args.push_back(*formed_arg);
       }
-      if (f->params.size() != eval_args.size())
-        return failure("argument count mismatch calling '" + node.callee_name +
-                           "'",
-                       "E.init.member", node.loc);
-      return p.invoke(f, std::move(eval_args), nullptr, node.loc);
+      if (node.callee_template_args.empty() && !ctx.generic.contains(full)) {
+        auto it = ctx.overloads.find(full);
+        if (it != ctx.overloads.end() && it->second.size() == 1) {
+          auto *f = it->second.front();
+          if (f->owner || f->local || f->variadic || f->is_deleted)
+            return failure("invalid module function '" + node.callee_name + "'",
+                           "E.init.member", node.loc);
+          if (f->params.size() != eval_args.size())
+            return failure("argument count mismatch calling '" +
+                               node.callee_name + "'",
+                           "E.init.member", node.loc);
+          return p.invoke(f, std::move(eval_args), nullptr, node.loc);
+        }
+      }
+      try {
+        Overloads set;
+        if (!node.callee_template_args.empty()) {
+          vector<TemplateArgument> targs;
+          targs.reserve(node.callee_template_args.size());
+          for (auto &a : node.callee_template_args) {
+            if (a.type_param) {
+              auto idx = *a.type_param;
+              if (idx >= def.params.size())
+                return failure("unbound type template parameter", "E.template",
+                               node.loc);
+              Ty t = nullptr;
+              if (bindings && idx < bindings->size())
+                t = (*bindings)[idx].type;
+              else if (auto sit = scope.names.find(def.params[idx].name);
+                       sit != scope.names.end())
+                t = sit->second;
+              if (!t)
+                return failure("unbound type template parameter", "E.template",
+                               node.loc);
+              targs.push_back({t});
+            } else if (a.scalar_type) {
+              targs.push_back({ctx.types[*a.scalar_type]});
+            } else {
+              auto val = self_fn(self_fn, *a.value);
+              if (!val)
+                return val;
+              targs.push_back({(*val)->type, *val});
+            }
+          }
+          set = p.specialize(full, TemplateArguments(std::move(targs)),
+                             eval_args, node.loc);
+        } else {
+          set = p.functions(full, eval_args, node.loc);
+        }
+        auto *chosen =
+            p.resolve(set, eval_args, nullptr, node.loc, node.callee_name);
+        return p.invoke(chosen, std::move(eval_args), nullptr, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                       node.loc);
+      }
     }
     if (node.pack_size_param) {
       auto index = *node.pack_size_param;

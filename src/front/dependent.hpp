@@ -220,6 +220,7 @@ struct DependentValue {
     std::optional<K> scalar_type;
     ValuePattern value;
   };
+  vector<ConceptArg> callee_template_args;
   string concept_name;
   vector<ConceptArg> concept_args;
   bool is_init = false;
@@ -247,6 +248,9 @@ struct DependentValue {
   static Function *lookup_function(Context &ctx, const Template &def,
                                    string_view mod_prefix,
                                    const string &spelling, size_t arity);
+  static bool lookup_callable(Context &ctx, const Template &def,
+                              string_view mod_prefix, const string &spelling,
+                              string &resolved_rel, bool require_template);
   static const Template *lookup_concept(Context &ctx, const Template &def,
                                         string_view mod_prefix,
                                         const string &spelling, size_t arity);

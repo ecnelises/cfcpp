@@ -43,6 +43,9 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
   }
   for (auto &a : node->call_args)
     a = rebind_enums(a, ctx, scope);
+  for (auto &a : node->callee_template_args)
+    if (a.value)
+      a.value = rebind_enums(a.value, ctx, scope);
   for (auto &a : node->concept_args)
     if (a.value)
       a.value = rebind_enums(a.value, ctx, scope);

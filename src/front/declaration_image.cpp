@@ -549,6 +549,29 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto &cname = part.at("callee").str();
       require(!cname.empty());
       node->callee_name = cname;
+      if (!part.get("template_args").null()) {
+        auto &targs = part.at("template_args").array();
+        require(!targs.empty() && targs.size() <= 16);
+        for (auto &arg : targs) {
+          auto &ak = arg.at("kind").str();
+          if (ak == "type-parameter") {
+            auto i = arg.at("index").integer();
+            require(i >= 0 && size_t(i) < visible.size() &&
+                    visible[i].is_type() && !visible[i].is_pack);
+            node->callee_template_args.push_back(
+                {size_t(i), std::nullopt, nullptr});
+          } else if (ak == "scalar") {
+            auto sk = DependentValue::scalar_kind(arg.at("type").str());
+            require(sk.has_value() && *sk != K::Null);
+            node->callee_template_args.push_back({std::nullopt, *sk, nullptr});
+          } else {
+            require(ak == "value");
+            node->callee_template_args.push_back(
+                {std::nullopt, std::nullopt,
+                 self(self, arg.at("expression"), depth + 1)});
+          }
+        }
+      }
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
       for (auto &a : args)

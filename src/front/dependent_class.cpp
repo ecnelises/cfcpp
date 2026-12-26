@@ -2176,6 +2176,31 @@ void emit_canonical_value(Tokens &out, const Template &def,
       emit_canonical_value(out, def, *v.call_args[i]);
     }
     out.push_back({Kind::Punct, ")", v.loc});
+  } else if (!v.callee_name.empty() && !v.is_member_call) {
+    emit_canonical_id(out, v.callee_name, v.loc);
+    if (!v.callee_template_args.empty()) {
+      out.push_back({Kind::Punct, "<", v.loc});
+      for (size_t i = 0; i < v.callee_template_args.size(); ++i) {
+        if (i)
+          out.push_back({Kind::Punct, ",", v.loc});
+        auto &a = v.callee_template_args[i];
+        if (a.type_param)
+          emit_canonical_id(out, def.params[*a.type_param].name, v.loc, true);
+        else if (a.scalar_type)
+          emit_canonical_qualified(
+              out, string(DependentValue::scalar_name(*a.scalar_type)), v.loc);
+        else
+          emit_canonical_value(out, def, *a.value);
+      }
+      out.push_back({Kind::Punct, ">", v.loc});
+    }
+    out.push_back({Kind::Punct, "(", v.loc});
+    for (size_t i = 0; i < v.call_args.size(); ++i) {
+      if (i)
+        out.push_back({Kind::Punct, ",", v.loc});
+      emit_canonical_value(out, def, *v.call_args[i]);
+    }
+    out.push_back({Kind::Punct, ")", v.loc});
   } else if ((v.op == "." || v.op == "->") && v.left && !v.field_name.empty()) {
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, v.op, v.loc});
