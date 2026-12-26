@@ -1721,6 +1721,49 @@ int main(){return first + *second;}""")
                 subprocess.run([self.path / "str-app"],
                                timeout=15).returncode, 0)
 
+        def test_semantic_member_requires(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_member_requires.cppm",
+                         "semantic-member-requires.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_member_requires.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_member_requires.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_member_requires.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"constraint_expr"', dumped)
+            (self.path / "semantic_member_requires.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_member_requires.cfmi",
+                        "semantic-member-requires.cpp")
+            self.fixture("semantic_member_requires.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_member_requires.cppm", "-o", "smr.o",
+                        "--module-semantic-only", "--module-output=smr.cfmi")
+            (self.path / "semantic_member_requires.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=smr.cfmi",
+                        "semantic-member-requires.cpp", "smr.o", "-o",
+                        "smr-app")
+            self.assertEqual(
+                subprocess.run([self.path / "smr-app"],
+                               timeout=15).returncode, 0)
+            # Tamper: invalid expression kind inside constraint_expr
+            self.write("use.cpp", "import semantic_member_requires;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Tagged")
+            t["record"]["constructors"][0]["constraint_expr"] = {
+                "kind": "not-a-valid-kind",
+                "location": {"file": "semantic_member_requires.cppm", "line": 8, "column": 5},
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

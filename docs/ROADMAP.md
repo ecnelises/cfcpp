@@ -103,7 +103,8 @@ library requirement with a reproducible example.
    `consteval` and `inline` free and
    non-virtual member functions (including `const` and ref-qualified
    `&`/`&&` overloads, C++23 explicit object parameters, conditional
-   `explicit(expr)` and `noexcept(expr)` specifiers, `static`
+   `explicit(expr)` and `noexcept(expr)` specifiers, trailing return
+   types, member trailing `requires`-clauses, `static`
    methods, unambiguous same-class and unqualified member calls,
    inherited fields and dependent `this->field`, cross-module semantic
    template calls/concepts/constants, explicit specialization

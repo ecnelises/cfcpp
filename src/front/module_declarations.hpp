@@ -353,6 +353,7 @@ struct ModuleDeclarations {
       bool is_move = false;
       ValuePattern explicit_expr;
       ValuePattern noexcept_expr;
+      ValuePattern constraint_expr;
     };
     struct TemplateMethod {
       string name;
@@ -371,6 +372,7 @@ struct ModuleDeclarations {
       K ref_qualifier = K::Void;
       ValuePattern explicit_expr;
       ValuePattern noexcept_expr;
+      ValuePattern constraint_expr;
     };
     struct Member {
       string name;

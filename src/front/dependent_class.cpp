@@ -66,6 +66,38 @@ bool parse_trailing_ret(std::span<const Token> toks, size_t &pos,
   ret_end = pos;
   return true;
 }
+
+bool parse_requires_expr(Context &ctx, const Template &def,
+                         std::span<const Token> toks, size_t &pos,
+                         ValuePattern &out, bool stop_on_colon) {
+  if (pos >= toks.size() || !toks[pos].is("requires"))
+    return false;
+  ++pos;
+  size_t start = pos;
+  int pd = 0, bd = 0, brd = 0;
+  while (pos < toks.size() &&
+         (pd || bd || brd ||
+          (!toks[pos].is("{") && !toks[pos].is(";") && !toks[pos].is("=") &&
+           !(stop_on_colon && toks[pos].is(":"))))) {
+    if (toks[pos].is("("))
+      ++pd;
+    else if (toks[pos].is(")") && pd > 0)
+      --pd;
+    else if (toks[pos].is("["))
+      ++bd;
+    else if (toks[pos].is("]") && bd > 0)
+      --bd;
+    else if (toks[pos].is("{"))
+      ++brd;
+    else if (toks[pos].is("}") && brd > 0)
+      --brd;
+    ++pos;
+  }
+  if (pd || bd || brd || pos <= start)
+    return false;
+  out = DependentValue::parse(ctx, def, toks.subspan(start, pos - start));
+  return bool(out);
+}
 } // namespace
 
 std::shared_ptr<const DependentClass>
@@ -740,6 +772,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
             is_noexcept = true;
           }
         }
+        ValuePattern constraint_expr;
+        if (tail < members.size() && members[tail].is("requires")) {
+          if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
+                                   true))
+            return {};
+        }
         if (tail + 2 < members.size() && members[tail].is("=") &&
             (members[tail + 1].is("default") ||
              members[tail + 1].is("delete")) &&
@@ -753,6 +791,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
           ctor.is_noexcept = is_noexcept;
           ctor.explicit_expr = std::move(explicit_expr);
           ctor.noexcept_expr = std::move(noexcept_expr);
+          ctor.constraint_expr = std::move(constraint_expr);
           ctor.is_defaulted = members[tail + 1].is("default");
           ctor.is_deleted = members[tail + 1].is("delete");
           if (plist.empty()) {
@@ -787,6 +826,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
           pc.ctor.is_noexcept = is_noexcept;
           pc.ctor.explicit_expr = std::move(explicit_expr);
           pc.ctor.noexcept_expr = std::move(noexcept_expr);
+          pc.ctor.constraint_expr = std::move(constraint_expr);
           if (!parse_method_params(plist, pc.ctor.params, pc.param_names))
             return {};
           if (members[tail].is(":")) {
@@ -1053,6 +1093,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
               is_noexcept = true;
             }
           }
+          ValuePattern constraint_expr;
+          if (tail < members.size() && members[tail].is("requires")) {
+            if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
+                                     false))
+              return {};
+          }
           if (tail + 3 < members.size() && members[tail].is("{")) {
             int bdepth = 0;
             size_t close_b = tail;
@@ -1082,6 +1128,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             pm.method.ref_qualifier = ref_qualifier;
             pm.method.explicit_expr = std::move(explicit_expr);
             pm.method.noexcept_expr = std::move(noexcept_expr);
+            pm.method.constraint_expr = std::move(constraint_expr);
             pm.ret_tokens.assign(members.begin() + tail + 1,
                                  members.begin() + close_b);
             pending_methods.push_back(std::move(pm));
@@ -1223,6 +1270,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   return {};
                 has_trailing_ret = true;
               }
+              ValuePattern constraint_expr;
+              if (tail < members.size() && members[tail].is("requires")) {
+                if (!parse_requires_expr(ctx, def, members, tail,
+                                         constraint_expr, false))
+                  return {};
+              }
               if (tail + 1 < members.size() && members[tail].is("{")) {
                 int bdepth = 0;
                 size_t close_b = tail;
@@ -1257,6 +1310,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   pm.method.is_noexcept = is_noexcept;
                   pm.method.ref_qualifier = ref_qualifier;
                   pm.method.noexcept_expr = std::move(noexcept_expr);
+                  pm.method.constraint_expr = std::move(constraint_expr);
                   auto plist =
                       members.subspan(open_p + 1, close_p - (open_p + 1));
                   bool allow_obj = !saw_static && !is_const &&
@@ -1822,6 +1876,13 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   };
   vector<DefinedCtor> defined_ctors;
   for (auto &tc : pattern.ctors) {
+    if (tc.constraint_expr) {
+      bool satisfied =
+          constant(ctx, boolean(require_input(tc.constraint_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      if (!satisfied)
+        continue;
+    }
     Function f;
     f.owner = &record;
     f.name = record.name + "::" + unqualified(record.name);
@@ -1829,6 +1890,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.access = tc.access;
     f.declared_at = ++record.declaration_count;
     f.ctor = true;
+    f.constrained = bool(tc.constraint_expr);
     f.result = ty[K::Void];
     f.explicit_ctor =
         tc.explicit_expr
@@ -1864,7 +1926,14 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       if (tc.is_defaulted)
         f.body = ctx.make(N::Block, tc.loc, nullptr, {});
       f.symbol = ctx.mangle(f);
-      ctx.introduce_function(std::move(f));
+      Function *introduced = ctx.introduce_function(std::move(f));
+      if (tc.constraint_expr)
+        ctx.member_constraints.insert_or_assign(
+            introduced,
+            MemberConstraint{
+                DelayedBody{tc.constraint_expr->canonical_tokens(def), scopes,
+                            def.scope, &record, template_depth},
+                introduced->self, true});
       continue;
     }
     f.defaulted = tc.is_defaulted;
@@ -1888,6 +1957,13 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.defined = true;
     f.symbol = ctx.mangle(f);
     Function *introduced = ctx.introduce_function(std::move(f));
+    if (tc.constraint_expr)
+      ctx.member_constraints.insert_or_assign(
+          introduced,
+          MemberConstraint{
+              DelayedBody{tc.constraint_expr->canonical_tokens(def), scopes,
+                          def.scope, &record, template_depth},
+              introduced->self, true});
     defined_ctors.push_back({introduced, &tc, std::move(param_bindings)});
   }
   {
@@ -2062,6 +2138,13 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     ctx.introduce_function(std::move(f));
   }
   for (auto &tm : pattern.methods) {
+    if (tm.constraint_expr) {
+      bool satisfied =
+          constant(ctx, boolean(require_input(tm.constraint_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      if (!satisfied)
+        continue;
+    }
     auto res = require_input(
         tm.result.substitute(ctx, def, scopes.back(), record.type));
     complete_class(res, tm.loc);
@@ -2073,6 +2156,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.owner = &record;
     f.name = tm.is_conversion ? record.name + "::operator " + res->name
                               : record.name + "::" + tm.name;
+    f.constrained = bool(tm.constraint_expr);
     f.explicit_ctor =
         tm.is_conversion &&
         (tm.explicit_expr
@@ -2125,6 +2209,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.pattern = &def;
     f.symbol = ctx.mangle(f);
     Function *mf = ctx.introduce_function(std::move(f));
+    if (tm.constraint_expr)
+      ctx.member_constraints.insert_or_assign(
+          mf, MemberConstraint{
+                  DelayedBody{tm.constraint_expr->canonical_tokens(def), scopes,
+                              def.scope, &record, template_depth},
+                  mf->self, true});
     DelayedBody db{{}, {scopes.back()}, def.scope, &record, template_depth};
     db.semantic_def = &def;
     db.semantic_body = tm.return_expr;

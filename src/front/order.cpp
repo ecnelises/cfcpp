@@ -1,4 +1,5 @@
 #include "front/constraints.hpp"
+#include "front/dependent.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -100,6 +101,7 @@ bool Parser::more_constrained(const Template &a, const Template &b,
     return comparison.satisfied(unconstrained(b) &&
                                 (!strict || !unconstrained(a)));
   size_t count = 0;
+  std::unordered_map<const Template *, Tokens> synthesized;
   auto normalize = [&](auto &&visit, const Template &def,
                        const ConstraintForm &form, const Mapping &arguments,
                        int depth) -> Normal {
@@ -170,7 +172,14 @@ bool Parser::more_constrained(const Template &a, const Template &b,
           else
             value = substitute(param.fallback, mapped);
         }
-        return visit(visit, target, ConstraintForm::parse(target.body), mapped,
+        const Tokens *tbody = &target.body;
+        if (tbody->empty() && target.constraint_expr) {
+          auto [it, fresh] = synthesized.try_emplace(&target);
+          if (fresh)
+            it->second = target.constraint_expr->canonical_tokens(target);
+          tbody = &it->second;
+        }
+        return visit(visit, target, ConstraintForm::parse(*tbody), mapped,
                      depth + 1);
       }
     }

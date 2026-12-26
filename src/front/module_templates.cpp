@@ -254,6 +254,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         entry_c.is_move = c.is_move;
         entry_c.explicit_expr = c.explicit_expr;
         entry_c.noexcept_expr = c.noexcept_expr;
+        entry_c.constraint_expr = c.constraint_expr;
         for (auto &p : c.params)
           entry_c.params.push_back({p.name, p.loc,
                                     Pattern::capture(ctx, scope, p.type),
@@ -281,7 +282,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_explicit,
             m.ref_qualifier,
             m.explicit_expr,
-            m.noexcept_expr};
+            m.noexcept_expr,
+            m.constraint_expr};
         for (auto &p : m.params)
           entry_m.params.push_back({p.name, p.loc,
                                     Pattern::capture(ctx, scope, p.type),
@@ -595,6 +597,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         dc.is_move = c.is_move;
         dc.explicit_expr = rebind_enums(c.explicit_expr, ctx, scope);
         dc.noexcept_expr = rebind_enums(c.noexcept_expr, ctx, scope);
+        dc.constraint_expr = rebind_enums(c.constraint_expr, ctx, scope);
         bool saw_default = false;
         for (auto &p : c.params) {
           if (p.default_value)
@@ -651,7 +654,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_explicit,
                                   m.ref_qualifier,
                                   rebind_enums(m.explicit_expr, ctx, scope),
-                                  rebind_enums(m.noexcept_expr, ctx, scope)};
+                                  rebind_enums(m.noexcept_expr, ctx, scope),
+                                  rebind_enums(m.constraint_expr, ctx, scope)};
         bool saw_default = false;
         for (size_t pi = 0; pi < m.params.size(); ++pi) {
           auto &p = m.params[pi];

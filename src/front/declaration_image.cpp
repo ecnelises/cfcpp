@@ -1554,6 +1554,8 @@ Json ModuleDeclarations::json() const {
             crow["explicit_expr"] = c.explicit_expr->json();
           if (c.noexcept_expr)
             crow["noexcept_expr"] = c.noexcept_expr->json();
+          if (c.constraint_expr)
+            crow["constraint_expr"] = c.constraint_expr->json();
           if (c.access != Access::Public)
             crow["access"] = access_name(c.access);
           cs.push_back(std::move(crow));
@@ -1617,6 +1619,8 @@ Json ModuleDeclarations::json() const {
             mrow["explicit_expr"] = m.explicit_expr->json();
           if (m.noexcept_expr)
             mrow["noexcept_expr"] = m.noexcept_expr->json();
+          if (m.constraint_expr)
+            mrow["constraint_expr"] = m.constraint_expr->json();
           if (m.access != Access::Public)
             mrow["access"] = access_name(m.access);
           ms.push_back(std::move(mrow));
@@ -2564,6 +2568,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             tc.noexcept_expr =
                 read_value(crow.at("noexcept_expr"), entry.parameters);
           }
+          if (!crow.get("constraint_expr").null())
+            tc.constraint_expr =
+                read_value(crow.at("constraint_expr"), entry.parameters);
           FileSet pseen;
           bool saw_default = false;
           for (auto &p : crow.at("parameters").array()) {
@@ -2680,6 +2687,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             noexcept_expr =
                 read_value(mrow.at("noexcept_expr"), entry.parameters);
           }
+          ValuePattern constraint_expr;
+          if (!mrow.get("constraint_expr").null())
+            constraint_expr =
+                read_value(mrow.at("constraint_expr"), entry.parameters);
           K ref_qualifier = K::Void;
           if (!mrow.get("ref").null()) {
             auto &rk = mrow.at("ref").str();
@@ -2713,7 +2724,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                            is_explicit,
                                            ref_qualifier,
                                            std::move(explicit_expr),
-                                           std::move(noexcept_expr)};
+                                           std::move(noexcept_expr),
+                                           std::move(constraint_expr)};
           FileSet pseen;
           bool saw_default = false;
           auto &mparams = mrow.at("parameters").array();

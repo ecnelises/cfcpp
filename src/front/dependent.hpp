@@ -127,6 +127,7 @@ struct DependentClass {
     bool is_move = false;
     ValuePattern explicit_expr;
     ValuePattern noexcept_expr;
+    ValuePattern constraint_expr;
   };
   struct Method {
     string name;
@@ -145,6 +146,7 @@ struct DependentClass {
     K ref_qualifier = K::Void;
     ValuePattern explicit_expr;
     ValuePattern noexcept_expr;
+    ValuePattern constraint_expr;
   };
   struct Field {
     string name;

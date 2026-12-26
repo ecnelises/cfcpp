@@ -423,6 +423,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 crow["explicit_expr"] = c.explicit_expr->json();
               if (c.noexcept_expr)
                 crow["noexcept_expr"] = c.noexcept_expr->json();
+              if (c.constraint_expr)
+                crow["constraint_expr"] = c.constraint_expr->json();
               if (c.access != Access::Public)
                 crow["access"] =
                     c.access == Access::Private ? "private" : "protected";
@@ -490,6 +492,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 mrow["explicit_expr"] = m.explicit_expr->json();
               if (m.noexcept_expr)
                 mrow["noexcept_expr"] = m.noexcept_expr->json();
+              if (m.constraint_expr)
+                mrow["constraint_expr"] = m.constraint_expr->json();
               if (m.access != Access::Public)
                 mrow["access"] =
                     m.access == Access::Private ? "private" : "protected";
