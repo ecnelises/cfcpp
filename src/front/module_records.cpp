@@ -256,10 +256,40 @@ Expr reconstruct_constant(Context &ctx, Ty type, string_view bytes,
 }
 } // namespace
 
+ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
+                                                     const ModuleScope &scope,
+                                                     const Function &f,
+                                                     const Record *owner,
+                                                     const FileSet *fields) {
+  if (!f.defined || !f.body || f.body->kind != N::Block ||
+      f.body->children.size() != 1)
+    return {};
+  Expr stmt = f.body->children[0];
+  if (!stmt || stmt->kind != N::Return || stmt->children.size() != 1)
+    return {};
+  if (!f.result || f.result->ref() || f.result->is_volatile ||
+      f.result->incomplete() ||
+      !(f.result->scalar() ||
+        (f.result->object() && !f.result->record->is_union &&
+         f.result->record->aggregate())))
+    return {};
+  Expr val = stmt->arg();
+  if (val->kind == N::Cast && val->text == "implicit" &&
+      val->children.size() == 1 && val->type && f.result->scalar() &&
+      val->type->plain == f.result->plain && val->arg()->type &&
+      val->arg()->type->scalar())
+    val = val->arg();
+  const Record empty_record{"", {}};
+  const FileSet empty_fields;
+  return extract_field_expr(ctx, scope, val, owner ? f.self : nullptr,
+                            owner ? *owner : empty_record,
+                            fields ? *fields : empty_fields, 0, &f.params);
+}
+
 Expr ModuleDeclarations::reconstruct_field_init(
     Context &ctx, Parser &parser, const ModuleScope &scope, Ty target,
     const ValuePattern &pattern, Variable *self, Record &owner, const Loc &loc,
-    unsigned depth) {
+    unsigned depth, const vector<TemplateArgument> *bindings) {
   if (depth >= 64)
     fail(loc, "deeply nested initializer in module interface",
          "E.module.image");
@@ -281,7 +311,7 @@ Expr ModuleDeclarations::reconstruct_field_init(
       Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
       items.push_back(reconstruct_field_init(ctx, parser, scope, elem_type,
                                              pattern->elements[i], self, owner,
-                                             loc, depth + 1));
+                                             loc, depth + 1, bindings));
     }
     auto list = ctx.make(N::Init, pattern->loc, nullptr, std::move(items));
     try {
@@ -292,7 +322,7 @@ Expr ModuleDeclarations::reconstruct_field_init(
   }
   auto expr = rebind_record_enums(pattern, ctx, scope, loc);
   auto formed =
-      expr->substitute(ctx, Template{}, Scope{}, nullptr, self, &owner);
+      expr->substitute(ctx, Template{}, Scope{}, bindings, self, &owner);
   if (!formed)
     fail(loc, string(formed.error().what()) + " in module interface",
          "E.module.image");
@@ -1702,7 +1732,8 @@ void ModuleDeclarations::restore_record_initializers(
     if (it == ctx.overloads.end())
       continue;
     for (auto *f : it->second) {
-      if (f->params.size() != sig.parameters.size())
+      if (f->variadic != sig.variadic ||
+          f->params.size() != sig.parameters.size())
         continue;
       bool match = true;
       for (size_t i = 0; i < f->params.size(); ++i)
@@ -1719,6 +1750,26 @@ void ModuleDeclarations::restore_record_initializers(
               ctx, parser, scope, f->params[i]->type,
               sig.parameters[i].default_bytes, sig.parameters[i].default_expr,
               sig.parameters[i].location);
+      if (sig.return_expr) {
+        if (!f->result || f->result->ref() || f->result->is_volatile ||
+            f->result->incomplete() ||
+            !(f->result->scalar() ||
+              (f->result->object() && !f->result->record->is_union &&
+               f->result->record->aggregate())))
+          fail(f->loc,
+               "invalid return type for inline function in module interface",
+               "E.module.image");
+        vector<TemplateArgument> param_bindings;
+        param_bindings.reserve(f->params.size());
+        for (auto *p : f->params)
+          param_bindings.push_back({nullptr, ctx.use(p, f->loc)});
+        Record empty_record{scope.prefix + "::", f->loc};
+        Expr val = reconstruct_field_init(
+            ctx, parser, scope, f->result, sig.return_expr, nullptr,
+            empty_record, f->loc, 0, &param_bindings);
+        Expr ret = ctx.make(N::Return, sig.return_expr->loc, nullptr, {val});
+        f->body = ctx.make(N::Block, f->loc, nullptr, {ret});
+      }
       break;
     }
   }

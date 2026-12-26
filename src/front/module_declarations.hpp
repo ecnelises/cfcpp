@@ -124,6 +124,10 @@ struct ModuleDeclarations {
     bool is_deleted = false;
     string deletion_message;
     bool is_defaulted = false;
+    bool is_constexpr = false;
+    bool is_consteval = false;
+    bool is_inline = false;
+    ValuePattern return_expr;
     vector<string> hidden_in;
   };
   struct Field {
@@ -416,11 +420,16 @@ struct ModuleDeclarations {
   void declare_records(Context &ctx, ModuleScope &scope) const;
   void define_records(Context &ctx, ModuleScope &scope,
                       const vector<Record *> &spec_records = {}) const;
-  static Expr reconstruct_field_init(Context &ctx, Parser &parser,
-                                     const ModuleScope &scope, Ty target,
-                                     const ValuePattern &pattern,
-                                     Variable *self, Record &owner,
-                                     const Loc &loc, unsigned depth = 0);
+  static ValuePattern capture_return_expr(const Context &ctx,
+                                          const ModuleScope &scope,
+                                          const Function &f,
+                                          const Record *owner = nullptr,
+                                          const FileSet *fields = nullptr);
+  static Expr
+  reconstruct_field_init(Context &ctx, Parser &parser, const ModuleScope &scope,
+                         Ty target, const ValuePattern &pattern, Variable *self,
+                         Record &owner, const Loc &loc, unsigned depth = 0,
+                         const vector<TemplateArgument> *bindings = nullptr);
   static bool capture_default(Context &ctx, const ModuleScope &scope,
                               const Variable &param, string &bytes,
                               ValuePattern &expr);

@@ -969,6 +969,14 @@ Json ModuleDeclarations::json() const {
       frow["deletion_message"] = f.deletion_message;
     if (f.is_defaulted)
       frow["defaulted"] = true;
+    if (f.is_constexpr)
+      frow["constexpr"] = true;
+    if (f.is_consteval)
+      frow["consteval"] = true;
+    if (f.is_inline)
+      frow["inline"] = true;
+    if (f.return_expr)
+      frow["return_expr"] = f.return_expr->json();
     if (!f.hidden_in.empty()) {
       Json::Array hidden;
       for (auto &h : f.hidden_in)
@@ -1902,6 +1910,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     }
     bool is_defaulted =
         !row.get("defaulted").null() && row.at("defaulted").boolean();
+    bool is_constexpr =
+        !row.get("constexpr").null() && row.at("constexpr").boolean();
+    bool is_consteval =
+        !row.get("consteval").null() && row.at("consteval").boolean();
+    bool is_inline = !row.get("inline").null() && row.at("inline").boolean();
+    require(!is_consteval || is_constexpr);
     vector<string> hidden_in;
     if (!row.get("hidden_in").null()) {
       require(is_defaulted);
@@ -1925,6 +1939,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 is_deleted,
                 std::move(deletion_message),
                 is_defaulted,
+                is_constexpr,
+                is_consteval,
+                is_inline,
+                {},
                 std::move(hidden_in)};
     if (f.is_defaulted)
       require(unqualified(f.name) == "operator==" && !f.variadic && !f.c_link &&
@@ -1932,6 +1950,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               f.deletion_message.empty());
     require(!f.is_deleted || f.defined);
     require(!f.no_throw || f.explicit_noexcept || f.is_defaulted);
+    Parameters visible_params;
     FileSet names;
     bool saw_default = false;
     for (auto &p : row.at("parameters").array()) {
@@ -1941,6 +1960,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(names.insert(id).second);
       }
       Parameter item{id, site(p), type(p.at("type"))};
+      TemplateParameter tp{id};
+      tp.value_type = "int";
+      visible_params.push_back(std::move(tp));
       if (!p.get("object").null()) {
         item.is_object_param = p.at("object").boolean();
         require(!item.is_object_param);
@@ -1963,6 +1985,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(!saw_default);
       f.parameters.push_back(std::move(item));
     }
+    if (!row.get("return_expr").null()) {
+      require(f.defined && !f.is_deleted && !f.is_defaulted && !f.variadic &&
+              !f.c_link && (is_constexpr || is_consteval || is_inline));
+      f.return_expr = read_value(row.at("return_expr"), visible_params);
+    }
+    require(!(is_constexpr || is_consteval || is_inline) || f.is_defaulted ||
+            bool(f.return_expr));
     result.functions.push_back(std::move(f));
   }
   if (!stored.get("using_directives").null())

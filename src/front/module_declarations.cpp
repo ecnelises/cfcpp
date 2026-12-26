@@ -473,13 +473,23 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         unqualified(f.name) == "operator==" &&
                         f.result->k == K::Bool && f.params.size() == 2 &&
                         f.params[0]->type == f.params[1]->type;
+    bool is_inline_or_constexpr =
+        !defaulted_eq && !f.defaulted && !f.is_deleted && !f.variadic &&
+        !f.c_link && (f.constant || f.immediate || f.inline_decl || f.weak);
+    ValuePattern return_expr;
+    if (is_inline_or_constexpr)
+      return_expr = capture_return_expr(ctx, scope, f);
+    bool simple_inline = is_inline_or_constexpr && bool(return_expr);
     if ((f.defaulted && !defaulted_eq) ||
         (!f.hidden_in.empty() && !defaulted_eq) ||
-        (f.weak && !f.is_deleted && !defaulted_eq) || f.local || f.block_only ||
-        (f.inline_decl && !defaulted_eq) || (f.constant && !defaulted_eq) ||
-        f.instantiated || f.contracts || f.coroutine || f.return_pattern ||
-        f.literal_max || f.constrained || !f.return_constraint.empty() ||
-        f.name.contains("::operator ") || f.symbol != ctx.mangle(f))
+        (f.weak && !f.is_deleted && !defaulted_eq && !simple_inline) ||
+        f.local || f.block_only ||
+        (f.inline_decl && !defaulted_eq && !simple_inline) ||
+        (f.constant && !defaulted_eq && !simple_inline) ||
+        (f.immediate && !simple_inline) || f.instantiated || f.contracts ||
+        f.coroutine || f.return_pattern || f.literal_max || f.constrained ||
+        !f.return_constraint.empty() || f.name.contains("::operator ") ||
+        f.symbol != ctx.mangle(f))
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     vector<string> hidden_in;
     for (auto *hr : f.hidden_in) {
@@ -505,6 +515,10 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.is_deleted,
                         f.deletion_message,
                         defaulted_eq,
+                        simple_inline && f.constant,
+                        simple_inline && f.immediate,
+                        simple_inline && (f.inline_decl || f.weak),
+                        std::move(return_expr),
                         std::move(hidden_in)};
     for (auto param : f.params) {
       if (param->indeterminate)
@@ -1199,6 +1213,19 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       f.imported = f.is_deleted;
       f.inline_decl = !f.is_deleted;
       comparison_owner = ptype->record;
+    } else if (signature.return_expr) {
+      if (signature.is_defaulted || signature.is_deleted ||
+          signature.variadic || signature.c_link || !signature.defined ||
+          !(signature.is_constexpr || signature.is_consteval ||
+            signature.is_inline))
+        fail(loc, "invalid inline function in module interface",
+             "E.module.image");
+      f.constant = signature.is_constexpr;
+      f.immediate = signature.is_consteval;
+      f.inline_decl = signature.is_inline || f.constant;
+      f.weak = true;
+      f.defined = true;
+      f.imported = false;
     }
     // The image never chooses an arbitrary linker symbol. Recompute
     // it using the same canonical types and owner as a source declaration.
