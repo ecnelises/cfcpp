@@ -168,7 +168,11 @@ Json DependentValue::json() const {
   auto site = loc;
   site.site = 0;
   Json result{{"location", site.json()}};
-  if ((op == "." || op == "->") && left && !field_name.empty()) {
+  if (op == "::" && type_query_param && !field_name.empty()) {
+    result["kind"] = "type-member";
+    result["index"] = int(*type_query_param);
+    result["name"] = field_name;
+  } else if ((op == "." || op == "->") && left && !field_name.empty()) {
     result["kind"] = op == "." ? "member" : "arrow";
     result["object"] = left->json();
     result["name"] = field_name;
@@ -556,9 +560,19 @@ struct ValueReader {
         } else {
           auto p =
               std::ranges::find(def.params, token.text, &TemplateParam::name);
-          if (p != def.params.end() && !p->pack &&
-              DependentValue::supported(*p) &&
-              (input.empty() || !input.front().is("::"))) {
+          if (p != def.params.end() && !p->pack && p->type &&
+              input.size() >= 2 && input[0].is("::") && input[1].id() &&
+              !keyword(input[1].text)) {
+            next();
+            auto &mem_tok = next();
+            if (!input.empty() && input.front().is("::"))
+              return {};
+            node->op = "::";
+            node->type_query_param = size_t(p - def.params.begin());
+            node->field_name = mem_tok.text;
+          } else if (p != def.params.end() && !p->pack &&
+                     DependentValue::supported(*p) &&
+                     (input.empty() || !input.front().is("::"))) {
             node->parameter = p - def.params.begin();
           } else if ((input.empty() || !input.front().is("::")) &&
                      std::ranges::find(fields, token.text) != fields.end()) {
@@ -795,6 +809,59 @@ Result<Expr> DependentValue::substitute(
     if (node.is_init)
       return failure("aggregate initializer requires a target type",
                      "E.init.member", node.loc);
+    if (node.op == "::" && node.type_query_param && !node.field_name.empty()) {
+      auto index = *node.type_query_param;
+      if (index >= def.params.size())
+        return failure("unbound type template parameter", "E.template",
+                       node.loc);
+      Ty t = nullptr;
+      if (bindings && index < bindings->size())
+        t = (*bindings)[index].type;
+      else if (auto it = scope.names.find(def.params[index].name);
+               it != scope.names.end())
+        t = it->second;
+      if (!t)
+        return failure("unbound type template parameter", "E.template",
+                       node.loc);
+      try {
+        p.complete_class(t, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+      if (!t->object() || t->incomplete())
+        return failure("qualified member requires a complete class type",
+                       "E.template", node.loc);
+      Variable *found = nullptr;
+      std::unordered_set<const Record *> visited;
+      vector<Record *> queue{t->record};
+      visited.insert(t->record);
+      for (size_t qi = 0; qi < queue.size(); ++qi) {
+        Record *rec = queue[qi];
+        auto it = ctx.globals.find(rec->name + "::" + node.field_name);
+        if (it != ctx.globals.end()) {
+          Variable *v = it->second;
+          if (!v->owner || v->storage == Storage::Global ||
+              v->storage == Storage::Enumerator) {
+            if (found && found != v)
+              return failure("ambiguous qualified member '" + node.field_name +
+                                 "'",
+                             "E.lookup.ambiguous", node.loc);
+            found = v;
+            continue;
+          }
+        }
+        for (auto *base : rec->bases) {
+          if (base && base->type && base->type->record &&
+              visited.insert(base->type->record).second)
+            queue.push_back(base->type->record);
+        }
+      }
+      if (!found)
+        return failure("unresolved qualified member '" + node.field_name + "'",
+                       "E.lookup.name", node.loc);
+      return ctx.use(found, node.loc);
+    }
     if ((node.op == "." || node.op == "->") && node.left &&
         !node.field_name.empty()) {
       auto base = self_fn(self_fn, *node.left);

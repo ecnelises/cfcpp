@@ -1216,6 +1216,52 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_type_member(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_type_member.cppm",
+                         "semantic-type-member.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_type_member.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_type_member.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_type_member.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"type-member"', dumped)
+            (self.path / "semantic_type_member.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_type_member.cfmi",
+                        "semantic-type-member.cpp")
+            self.fixture("semantic_type_member.cppm")
+            self.invoke("", "-c", "semantic_type_member.cppm", "-o",
+                        "stm.o", "--module-semantic-only",
+                        "--module-output=stm.cfmi")
+            (self.path / "semantic_type_member.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stm.cfmi",
+                        "semantic-type-member.cpp", "stm.o", "-o", "stm-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stm-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_type_member;")
+            def bad_index(d):
+                t = next(x for x in d["templates"]
+                         if x["name"] == "doubled_value")
+                t["variable"]["value"]["left"]["index"] = 9
+            def bad_name(d):
+                t = next(x for x in d["templates"]
+                         if x["name"] == "doubled_value")
+                t["variable"]["value"]["left"]["name"] = "a::b"
+            for corrupt in (bad_index, bad_name):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_self(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_self.cppm",

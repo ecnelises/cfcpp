@@ -553,6 +553,15 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < method_param_count);
       node->method_param = size_t(i);
+    } else if (kind == "type-member") {
+      auto i = part.at("index").integer();
+      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&
+              !visible[i].is_pack);
+      auto &fname = part.at("name").str();
+      require(!fname.empty() && !fname.contains("::") && !keyword(fname));
+      node->op = "::";
+      node->type_query_param = size_t(i);
+      node->field_name = fname;
     } else if (kind == "sizeof" || kind == "alignof") {
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&

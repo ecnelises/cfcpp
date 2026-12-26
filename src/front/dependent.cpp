@@ -322,6 +322,8 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
       result->type_query_param = *dt->parameter;
       return result;
     }
+    if (value->op == "::")
+      return {};
     if (dt->fixed && dt->layers.empty()) {
       Ty t = dt->fixed;
       if (t->ref())
@@ -444,9 +446,9 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
   return a->parameter == b->parameter &&
          a->type_query_param == b->type_query_param &&
          a->pack_size_param == b->pack_size_param &&
-         a->literal_kind == b->literal_kind && a->literal == b->literal &&
-         a->op == b->op && same(a->left, b->left, seen) &&
-         same(a->right, b->right, seen);
+         a->field_name == b->field_name && a->literal_kind == b->literal_kind &&
+         a->literal == b->literal && a->op == b->op &&
+         same(a->left, b->left, seen) && same(a->right, b->right, seen);
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || a.fixed != b.fixed ||

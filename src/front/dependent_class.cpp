@@ -2084,6 +2084,10 @@ void emit_canonical_value(Tokens &out, const Template &def,
     out.push_back({Kind::Punct, "(", v.loc});
     emit_canonical_id(out, def.params[*v.pack_size_param].name, v.loc, true);
     out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.op == "::" && v.type_query_param && !v.field_name.empty()) {
+    emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
+    out.push_back({Kind::Punct, "::", v.loc});
+    emit_canonical_id(out, v.field_name, v.loc);
   } else if (v.type_query_param) {
     emit_canonical_id(out, v.op, v.loc);
     out.push_back({Kind::Punct, "(", v.loc});
