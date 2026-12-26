@@ -58,6 +58,9 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
   if (depth >= 96 || type.layers.size() > max_layers)
     unsupported(type.loc, "a deeply nested template pattern");
   Pattern p{type.loc, type.cv, type.layers, type.parameter};
+  p.self_type = type.self_type;
+  if (type.self_type)
+    return p;
   if (type.fixed)
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);
   else if (type.nested) {
@@ -336,6 +339,9 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   for (auto &layer : result.layers)
     layer.bound = rebind_enums(layer.bound, ctx, scope);
   result.parameter = parameter;
+  result.self_type = self_type;
+  if (self_type)
+    return result;
   if (fixed) {
     auto t = fixed->intern(ctx, scope, location);
     if (t->plain != t || t->ptr() || t->ref() || t->array())

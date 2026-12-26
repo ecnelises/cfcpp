@@ -70,7 +70,9 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
   Json result{{"location", location(type.loc)},
               {"const", type.cv.constant},
               {"volatile", type.cv.vol}};
-  if (type.parameter) {
+  if (type.self_type) {
+    result["kind"] = "self";
+  } else if (type.parameter) {
     result["kind"] = "parameter";
     result["index"] = int(*type.parameter);
   } else if (type.fixed) {

@@ -92,9 +92,10 @@ library requirement with a reproducible example.
    methods, class-template member functions, and free function templates
    with deduction, constraints, overloads, and aggregate returns),
    defaulted `operator==`, `static_assert`, overloaded member and
-   conversion operators, parameter default arguments, partial class and
-   variable template specializations, defaulted/deleted assignment
-   operators and destructors,
+   conversion operators, parameter default arguments, injected-class-name
+   self-references, dependent template-id base constructor initializers,
+   partial class and variable template specializations, defaulted/deleted
+   assignment operators and destructors,
    and defaulted/deleted or empty-body `constexpr`
    constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,

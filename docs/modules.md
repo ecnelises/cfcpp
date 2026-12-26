@@ -340,8 +340,10 @@ class-scope `using enum`,
 member and hidden-friend defaulted `operator==`, defaulted/deleted
 default, copy, and move constructors, defaulted/deleted copy and move
 assignment operators and destructors, empty-body `constexpr`, `consteval`,
-and `inline` constructors with member and fixed or dependent base
-initializers, overloaded member operators (`operator[]`, `operator()`,
+and `inline` constructors with member and fixed or dependent
+(including template-id) base initializers, injected-class-name
+self-references in constructor and method signatures, overloaded member
+operators (`operator[]`, `operator()`,
 arithmetic, bitwise, and comparison), explicit/implicit conversion
 operators, and simple return-expression `constexpr`, `consteval`, and
 `inline` member functions (including forward-referenced fields).

@@ -426,7 +426,9 @@ Json describe(const Pattern &p) {
            {"const", p.cv.constant},
            {"volatile", p.cv.vol},
            {"layers", std::move(layers)}};
-  if (p.parameter) {
+  if (p.self_type) {
+    row["kind"] = "self";
+  } else if (p.parameter) {
     row["kind"] = "parameter";
     row["index"] = int(*p.parameter);
   } else if (p.fixed) {
@@ -609,12 +611,15 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
 }
 
 Pattern read_pattern(const Json &row, const Parameters &visible,
-                     unsigned depth = 0) {
+                     unsigned depth = 0, bool allow_self = false) {
   require(depth < 96);
   Pattern result{site(row),
                  {row.at("const").boolean(), row.at("volatile").boolean()}};
   auto &kind = row.at("kind").str();
-  if (kind == "parameter") {
+  if (kind == "self") {
+    require(allow_self);
+    result.self_type = true;
+  } else if (kind == "parameter") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
             visible[index].is_type());
@@ -2233,9 +2238,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             } else {
               require(!saw_default);
             }
-            tc.params.push_back({pid, site(p),
-                                 read_pattern(p.at("type"), entry.parameters),
-                                 std::move(dval)});
+            tc.params.push_back(
+                {pid, site(p),
+                 read_pattern(p.at("type"), entry.parameters, 0, true),
+                 std::move(dval)});
           }
           FileSet seen_fields;
           vector<bool> seen_bases(body.bases.size(), false);
@@ -2315,20 +2321,21 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                     !(is_static && mname.starts_with("operator")));
           }
           require(!(is_static && is_const) && !(is_constexpr && is_consteval));
-          ClassTemplate::TemplateMethod tm{
-              mname,
-              site(mrow),
-              read_pattern(mrow.at("result"), entry.parameters),
-              {},
-              {},
-              read_access(mrow),
-              is_static,
-              is_const,
-              is_constexpr,
-              is_consteval,
-              is_noexcept,
-              is_conversion,
-              is_explicit};
+          ClassTemplate::TemplateMethod tm{mname,
+                                           site(mrow),
+                                           read_pattern(mrow.at("result"),
+                                                        entry.parameters, 0,
+                                                        !is_conversion),
+                                           {},
+                                           {},
+                                           read_access(mrow),
+                                           is_static,
+                                           is_const,
+                                           is_constexpr,
+                                           is_consteval,
+                                           is_noexcept,
+                                           is_conversion,
+                                           is_explicit};
           FileSet pseen;
           bool saw_default = false;
           for (auto &p : mrow.at("parameters").array()) {
@@ -2344,9 +2351,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             } else {
               require(!saw_default);
             }
-            tm.params.push_back({pid, site(p),
-                                 read_pattern(p.at("type"), entry.parameters),
-                                 std::move(dval)});
+            tm.params.push_back(
+                {pid, site(p),
+                 read_pattern(p.at("type"), entry.parameters, 0, true),
+                 std::move(dval)});
           }
           if (is_conversion)
             require(tm.params.empty());

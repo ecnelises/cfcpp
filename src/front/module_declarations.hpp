@@ -249,6 +249,7 @@ struct ModuleDeclarations {
     std::optional<Type> fixed;
     string application;
     bool class_application = false;
+    bool self_type = false;
     vector<Pattern> arguments;
     // Only a template-id argument may be an integer expression.
     ValuePattern value;

@@ -21,13 +21,15 @@ struct DependentType {
   Ty fixed = nullptr;
   std::optional<size_t> parameter;
   std::shared_ptr<const DependentApplication> nested;
+  bool self_type = false;
   Cv cv;
   vector<Layer> layers;
   static std::optional<DependentType> parse(Context &ctx, const Template &def,
                                             std::span<const Token> tokens,
-                                            unsigned depth = 0);
-  Result<Ty> substitute(Context &ctx, const Template &def,
-                        const Scope &scope) const;
+                                            unsigned depth = 0,
+                                            string_view self_name = {});
+  Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
+                        Ty self = nullptr) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
                                           size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;

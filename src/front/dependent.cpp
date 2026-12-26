@@ -55,7 +55,8 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
 std::optional<DependentType> DependentType::parse(Context &ctx,
                                                   const Template &def,
                                                   std::span<const Token> tokens,
-                                                  unsigned depth) {
+                                                  unsigned depth,
+                                                  string_view self_name) {
   DependentType result;
   auto qualifiers = [&](Cv &cv) {
     while (!tokens.empty() &&
@@ -83,6 +84,49 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
       return {};
     result.parameter = param - def.params.begin();
     tokens = tokens.subspan(1);
+  } else if (!self_name.empty() && leaf.is(self_name)) {
+    if (tokens.size() >= 2 && tokens[1].is("<")) {
+      if (def.partial)
+        return {};
+      int ang = 0;
+      size_t close_a = 1;
+      while (close_a < tokens.size()) {
+        if (tokens[close_a].is("<"))
+          ++ang;
+        else if (tokens[close_a].is(">")) {
+          if (--ang == 0)
+            break;
+        } else if (tokens[close_a].is(">>")) {
+          if (ang <= 2)
+            return {};
+          ang -= 2;
+        }
+        ++close_a;
+      }
+      if (close_a >= tokens.size() || ang != 0)
+        return {};
+      auto inner = tokens.subspan(2, close_a - 2);
+      size_t idx = 0, pos = 0;
+      while (pos < inner.size()) {
+        if (idx >= def.params.size() || def.params[idx].pack ||
+            !inner[pos].is(def.params[idx].name))
+          return {};
+        ++idx;
+        ++pos;
+        if (pos < inner.size()) {
+          if (!inner[pos].is(",") || pos + 1 == inner.size())
+            return {};
+          ++pos;
+        }
+      }
+      if (idx != def.params.size())
+        return {};
+      result.self_type = true;
+      tokens = tokens.subspan(close_a + 1);
+    } else {
+      result.self_type = true;
+      tokens = tokens.subspan(1);
+    }
   } else if (is_fundamental(leaf.text)) {
     bool sg = false, us = false;
     int longs = 0, shorts = 0;
@@ -369,6 +413,7 @@ std::optional<DependentType> canonical(const DependentType &type,
     result.loc = type.loc;
     result.parameter = type.parameter;
     result.fixed = type.fixed;
+    result.self_type = type.self_type;
   }
   auto outer = type;
   for (auto &layer : outer.layers)
@@ -404,7 +449,8 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
          same(a->right, b->right, seen);
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
-  if (a.parameter != b.parameter || a.fixed != b.fixed || a.cv != b.cv ||
+  if (a.parameter != b.parameter || a.fixed != b.fixed ||
+      a.self_type != b.self_type || a.cv != b.cv ||
       !std::ranges::equal(a.layers, b.layers, [&](auto &x, auto &y) {
         return x.kind == y.kind && x.cv == y.cv && same(x.bound, y.bound, seen);
       }))
@@ -434,13 +480,18 @@ struct Substitution {
   const Template &def;
   const Scope &scope;
   Json *trace = nullptr;
+  Ty self = nullptr;
   Json::Array expansions;
   size_t remaining = 100000, recorded_defaults = 0;
 
   Result<Ty> type(const DependentType &node,
                   const vector<TemplateArgument> *arguments, unsigned depth) {
     Ty input = nullptr;
-    if (node.nested) {
+    if (node.self_type) {
+      if (!self)
+        return failure("unbound self type", "E.template", node.loc);
+      input = self;
+    } else if (node.nested) {
       auto result = call(*node.nested, arguments, depth);
       if (!result)
         return result;
@@ -612,8 +663,8 @@ struct Substitution {
 } // namespace
 
 Result<Ty> DependentType::substitute(Context &ctx, const Template &def,
-                                     const Scope &scope) const {
-  return Substitution{ctx, def, scope}.type(*this, nullptr, 0);
+                                     const Scope &scope, Ty self) const {
+  return Substitution{ctx, def, scope, nullptr, self}.type(*this, nullptr, 0);
 }
 
 // Project only the shape needed by deduction. The unmodified application

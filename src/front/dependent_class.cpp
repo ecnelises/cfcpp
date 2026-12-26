@@ -195,7 +195,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
       }
       if (!pname.empty() && !pseen.insert(pname).second)
         return false;
-      auto ptype = DependentType::parse(ctx, def, ptype_span);
+      auto ptype = DependentType::parse(ctx, def, ptype_span, 0, body[1].text);
       if (!ptype)
         return false;
       out_params.push_back({pname, ploc, std::move(*ptype), std::move(dval)});
@@ -664,53 +664,80 @@ DependentClass::parse(Context &ctx, const Template &def) {
             ++tail;
             for (;;) {
               auto id_start = tail;
-              while (tail < members.size() && !members[tail].is("(") &&
-                     !members[tail].is("{") && !members[tail].is(";"))
+              int id_ang = 0;
+              while (tail < members.size() &&
+                     (id_ang > 0 ||
+                      (!members[tail].is("(") && !members[tail].is("{") &&
+                       !members[tail].is(";")))) {
+                if (members[tail].is("<"))
+                  ++id_ang;
+                else if (members[tail].is(">") && id_ang > 0)
+                  --id_ang;
+                else if (members[tail].is(">>") && id_ang > 0)
+                  id_ang = id_ang >= 2 ? id_ang - 2 : 0;
                 ++tail;
-              if (tail == id_start || tail >= members.size() ||
+              }
+              if (tail == id_start || tail >= members.size() || id_ang != 0 ||
                   members[tail].is(";"))
                 return {};
               auto name_toks = members.subspan(id_start, tail - id_start);
               string target;
-              bool qualified = false;
-              size_t ni = 0;
-              if (name_toks[ni].is("::")) {
-                qualified = true;
-                ++ni;
-              }
-              if (ni >= name_toks.size() || !name_toks[ni].id() ||
-                  keyword(name_toks[ni].text))
-                return {};
-              target = name_toks[ni++].text;
-              while (ni + 1 < name_toks.size() && name_toks[ni].is("::") &&
-                     name_toks[ni + 1].id() &&
-                     !keyword(name_toks[ni + 1].text)) {
-                qualified = true;
-                target += "::" + name_toks[ni + 1].text;
-                ni += 2;
-              }
-              if (ni != name_toks.size())
-                return {};
               std::optional<size_t> base_index;
-              for (size_t bi = 0; bi < result->bases.size(); ++bi) {
-                const auto &bt = result->bases[bi].type;
-                if (!qualified && bt.parameter &&
-                    def.params[*bt.parameter].name == target) {
-                  base_index = bi;
-                  break;
-                }
-                if (bt.fixed) {
-                  const auto &fname = bt.fixed->name;
-                  if ((!qualified && unqualified(fname) == target) ||
-                      (qualified &&
-                       (fname == target || fname.ends_with("::" + target)))) {
+              bool has_angle = std::ranges::any_of(
+                  name_toks, [](auto &t) { return t.is("<"); });
+              if (has_angle) {
+                auto parsed_base = DependentType::parse(ctx, def, name_toks);
+                if (!parsed_base || !parsed_base->layers.empty() ||
+                    parsed_base->cv.constant || parsed_base->cv.vol)
+                  return {};
+                for (size_t bi = 0; bi < result->bases.size(); ++bi) {
+                  if (result->bases[bi].type.equivalent(ctx, *parsed_base)) {
                     base_index = bi;
                     break;
                   }
                 }
+                if (!base_index)
+                  return {};
+              } else {
+                bool qualified = false;
+                size_t ni = 0;
+                if (name_toks[ni].is("::")) {
+                  qualified = true;
+                  ++ni;
+                }
+                if (ni >= name_toks.size() || !name_toks[ni].id() ||
+                    keyword(name_toks[ni].text))
+                  return {};
+                target = name_toks[ni++].text;
+                while (ni + 1 < name_toks.size() && name_toks[ni].is("::") &&
+                       name_toks[ni + 1].id() &&
+                       !keyword(name_toks[ni + 1].text)) {
+                  qualified = true;
+                  target += "::" + name_toks[ni + 1].text;
+                  ni += 2;
+                }
+                if (ni != name_toks.size())
+                  return {};
+                for (size_t bi = 0; bi < result->bases.size(); ++bi) {
+                  const auto &bt = result->bases[bi].type;
+                  if (!qualified && bt.parameter &&
+                      def.params[*bt.parameter].name == target) {
+                    base_index = bi;
+                    break;
+                  }
+                  if (bt.fixed) {
+                    const auto &fname = bt.fixed->name;
+                    if ((!qualified && unqualified(fname) == target) ||
+                        (qualified &&
+                         (fname == target || fname.ends_with("::" + target)))) {
+                      base_index = bi;
+                      break;
+                    }
+                  }
+                }
+                if (!base_index && qualified)
+                  return {};
               }
-              if (!base_index && qualified)
-                return {};
               auto open_tok = members[tail].text;
               auto close_tok = open_tok == "(" ? ")" : "}";
               int d = 0;
@@ -1032,8 +1059,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   }
                   if (single_stmt && ret_end > ret_start) {
                     auto ret_type_toks = members.subspan(s, name_start - s);
-                    auto res_type =
-                        DependentType::parse(ctx, def, ret_type_toks);
+                    auto res_type = DependentType::parse(
+                        ctx, def, ret_type_toks, 0, body[1].text);
                     if (!res_type ||
                         (res_type->fixed && res_type->fixed->k == K::Void &&
                          res_type->layers.empty()) ||
@@ -1254,8 +1281,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
     auto allowed_fields = pm.method.is_static
                               ? std::span<const string>{}
                               : std::span<const string>(earlier_fields);
+    std::span<const Token> ret_toks = pm.ret_tokens;
+    if (pm.method.result.self_type && pm.method.result.layers.empty() &&
+        ret_toks.size() >= 3 && ret_toks.front().is(body[1].text) &&
+        ret_toks[1].is("{") && ret_toks.back().is("}"))
+      ret_toks = ret_toks.subspan(1);
     pm.method.return_expr = DependentValue::parse(
-        ctx, def, pm.ret_tokens, allowed_fields, true, pm.param_names);
+        ctx, def, ret_toks, allowed_fields, true, pm.param_names);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));
@@ -1554,7 +1586,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     vector<TemplateArgument> param_bindings;
     param_bindings.reserve(tc.params.size());
     for (auto &tp : tc.params) {
-      auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+      auto pt = require_input(
+          tp.type.substitute(ctx, def, scopes.back(), record.type));
       complete_class(pt, tp.loc);
       if (!pt || pt->k == K::Void || pt->array())
         diagnostic(tp.loc, "invalid parameter type in template constructor");
@@ -1695,7 +1728,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     ctx.introduce_function(std::move(f));
   }
   for (auto &tm : pattern.methods) {
-    auto res = require_input(tm.result.substitute(ctx, def, scopes.back()));
+    auto res = require_input(
+        tm.result.substitute(ctx, def, scopes.back(), record.type));
     complete_class(res, tm.loc);
     if (!res || res->ref() || res->is_volatile || res->k == K::Void ||
         res->incomplete())
@@ -1721,7 +1755,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     vector<TemplateArgument> param_bindings;
     param_bindings.reserve(tm.params.size());
     for (auto &tp : tm.params) {
-      auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+      auto pt = require_input(
+          tp.type.substitute(ctx, def, scopes.back(), record.type));
       complete_class(pt, tp.loc);
       if (!pt || pt->k == K::Void || pt->array())
         diagnostic(tp.loc,
@@ -2114,7 +2149,9 @@ void emit_canonical_type(Tokens &out, const Template &def,
     emit_canonical_id(out, "const", dt.loc);
   if (dt.cv.vol)
     emit_canonical_id(out, "volatile", dt.loc);
-  if (dt.parameter) {
+  if (dt.self_type) {
+    emit_canonical_id(out, string(unqualified(def.name)), dt.loc);
+  } else if (dt.parameter) {
     emit_canonical_id(out, def.params[*dt.parameter].name, dt.loc, true);
   } else if (dt.fixed) {
     emit_canonical_qualified(out, dt.fixed->name, dt.loc);

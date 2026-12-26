@@ -583,3 +583,12 @@ python3 tests/float_diff.py --extended --count 8192
 The current long double model uses binary64. The optional binary16,
 bfloat16 and binary128 types and host-independent literal conversion
 remain open.
+
+## Returned references to temporaries
+
+In C++26, the frontend diagnoses [return statements](https://timsong-cpp.github.io/cppwp/n5050/stmt.return)
+that bind a returned reference directly to a materialized temporary,
+class or array temporary, non-reference subobject, pointer-to-member
+access, or conditional/comma branch yielding one with
+`E.return.temporary` (P2748R5). C++20 and C++23 modes continue to
+accept those declarations.

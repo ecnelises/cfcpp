@@ -1216,6 +1216,52 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_self(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_self.cppm",
+                         "semantic-template-self.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_self.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_self.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_self.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"self"', dumped)
+            self.assertIn('"base_index"', dumped)
+            (self.path / "semantic_template_self.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_self.cfmi",
+                        "semantic-template-self.cpp")
+            self.fixture("semantic_template_self.cppm")
+            self.invoke("", "-c", "semantic_template_self.cppm", "-o",
+                        "stself.o", "--module-semantic-only",
+                        "--module-output=stself.cfmi")
+            (self.path / "semantic_template_self.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stself.cfmi",
+                        "semantic-template-self.cpp", "stself.o", "-o",
+                        "stself-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stself-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_self;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Vec2")
+            t["record"]["fields"][0]["type"] = {
+                "kind": "self",
+                "location": t["record"]["fields"][0]["type"]["location"],
+                "const": False,
+                "volatile": False,
+                "layers": [],
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_defaults(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_defaults.cppm",
