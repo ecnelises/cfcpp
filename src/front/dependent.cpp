@@ -52,11 +52,10 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
   return t;
 }
 
-std::optional<DependentType> DependentType::parse(Context &ctx,
-                                                  const Template &def,
-                                                  std::span<const Token> tokens,
-                                                  unsigned depth,
-                                                  string_view self_name) {
+std::optional<DependentType>
+DependentType::parse(Context &ctx, const Template &def,
+                     std::span<const Token> tokens, unsigned depth,
+                     string_view self_name, bool allow_pack) {
   DependentType result;
   auto qualifiers = [&](Cv &cv) {
     while (!tokens.empty() &&
@@ -91,35 +90,42 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
     if (!param->type || param->template_params)
       return {};
     if (param->pack) {
-      if (tokens.size() < 4 || !tokens[1].is("...") || !tokens[2].is("["))
-        return {};
-      int bd = 1, pd = 0, brd = 0;
-      size_t close = 3;
-      while (close < tokens.size() && bd > 0) {
-        auto &t = tokens[close];
-        if (t.is("["))
-          ++bd;
-        else if (t.is("]"))
-          --bd;
-        else if (t.is("("))
-          ++pd;
-        else if (t.is(")") && pd > 0)
-          --pd;
-        else if (t.is("{"))
-          ++brd;
-        else if (t.is("}") && brd > 0)
-          --brd;
-        if (bd > 0)
-          ++close;
+      if (allow_pack &&
+          !(tokens.size() >= 3 && tokens[1].is("...") && tokens[2].is("["))) {
+        result.parameter = param - def.params.begin();
+        tokens = tokens.subspan(1);
+      } else {
+        if (tokens.size() < 4 || !tokens[1].is("...") || !tokens[2].is("["))
+          return {};
+        int bd = 1, pd = 0, brd = 0;
+        size_t close = 3;
+        while (close < tokens.size() && bd > 0) {
+          auto &t = tokens[close];
+          if (t.is("["))
+            ++bd;
+          else if (t.is("]"))
+            --bd;
+          else if (t.is("("))
+            ++pd;
+          else if (t.is(")") && pd > 0)
+            --pd;
+          else if (t.is("{"))
+            ++brd;
+          else if (t.is("}") && brd > 0)
+            --brd;
+          if (bd > 0)
+            ++close;
+        }
+        if (bd != 0 || pd != 0 || brd != 0 || close <= 3)
+          return {};
+        auto idx =
+            DependentValue::parse(ctx, def, tokens.subspan(3, close - 3));
+        if (!idx)
+          return {};
+        result.parameter = param - def.params.begin();
+        result.pack_index = std::move(idx);
+        tokens = tokens.subspan(close + 1);
       }
-      if (bd != 0 || pd != 0 || brd != 0 || close <= 3)
-        return {};
-      auto idx = DependentValue::parse(ctx, def, tokens.subspan(3, close - 3));
-      if (!idx)
-        return {};
-      result.parameter = param - def.params.begin();
-      result.pack_index = std::move(idx);
-      tokens = tokens.subspan(close + 1);
     } else {
       result.parameter = param - def.params.begin();
       tokens = tokens.subspan(1);

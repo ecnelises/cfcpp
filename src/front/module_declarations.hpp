@@ -346,6 +346,7 @@ struct ModuleDeclarations {
       Pattern type;
       ValuePattern default_value;
       bool is_object_param = false;
+      bool is_pack = false;
     };
     struct TemplateCtorInit {
       string target;

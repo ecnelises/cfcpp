@@ -255,6 +255,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             Json prow{{"name", p.name},
                       {"location", location(p.loc)},
                       {"type", type_pattern(p.type, domains)}};
+            if (p.is_pack)
+              prow["pack"] = true;
             if (p.default_value)
               prow["default"] = p.default_value->json();
             ps.push_back(std::move(prow));

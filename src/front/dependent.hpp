@@ -31,7 +31,8 @@ struct DependentType {
   static std::optional<DependentType> parse(Context &ctx, const Template &def,
                                             std::span<const Token> tokens,
                                             unsigned depth = 0,
-                                            string_view self_name = {});
+                                            string_view self_name = {},
+                                            bool allow_pack = false);
   Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
                         Ty self = nullptr) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
@@ -119,6 +120,7 @@ struct DependentClass {
     DependentType type;
     ValuePattern default_value;
     bool is_object_param = false;
+    bool is_pack = false;
   };
   struct CtorInit {
     string target;
@@ -238,7 +240,9 @@ struct DependentValue {
   std::optional<size_t> method_param;
   std::optional<size_t> type_query_param;
   std::optional<size_t> pack_size_param;
+  std::optional<size_t> pack_size_method_param;
   std::optional<size_t> pack_index_param;
+  bool pack_index_is_method = false;
   std::optional<K> cast_kind;
   std::optional<size_t> cast_param;
   uint64_t literal = 0;
@@ -291,6 +295,7 @@ struct DependentValue {
   vector<string> bind_names;
   vector<ValuePattern> elements;
   std::optional<size_t> fold_pack;
+  bool fold_is_method_pack = false;
   string fold_op;
   bool fold_right = false;
   string op;
@@ -332,19 +337,22 @@ struct DependentValue {
         std::span<const string> fields = {}, bool allow_init = false,
         std::span<const string> method_params = {},
         bool allow_this_fields = false, bool allow_assign = false,
-        std::span<const string> methods = {}, bool allow_this = false);
+        std::span<const string> methods = {}, bool allow_this = false,
+        std::optional<size_t> method_pack = std::nullopt);
   static ValuePattern parse_return_body(
       Context &ctx, const Template &def, std::span<const Token> body_tokens,
       std::span<const string> fields = {},
       std::span<const string> method_params = {}, string_view self_name = {},
       bool allow_this_fields = false, bool allow_void = false,
       std::span<const string> methods = {}, bool allow_this = false,
-      string_view class_name = {}, bool allow_deduced = false);
+      string_view class_name = {}, bool allow_deduced = false,
+      std::optional<size_t> method_pack = std::nullopt);
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              const vector<TemplateArgument> *bindings = nullptr,
              Variable *self = nullptr, Record *owner = nullptr,
-             const vector<TemplateArgument> *method_bindings = nullptr) const;
+             const vector<TemplateArgument> *method_bindings = nullptr,
+             const vector<Expr> *method_pack_bindings = nullptr) const;
   Tokens canonical_tokens(const Template &def) const;
 };
 using DependentArgument = std::variant<DependentType, ValuePattern>;

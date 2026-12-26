@@ -2925,6 +2925,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
   }
   f.pattern = &def;
   vector<TemplateArgument> param_bindings;
+  vector<Expr> method_pack_bindings;
   param_bindings.reserve(fp.params.size());
   auto eval_ret = [&](auto &&self_fn, Ty target,
                       const DependentValue &node) -> Expr {
@@ -2939,9 +2940,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
           Args items;
           items.reserve(node.elements.size());
           for (auto &el : node.elements)
-            items.push_back(require_input(
-                el->substitute(ctx, def, scopes.back(), nullptr, nullptr,
-                               nullptr, &param_bindings)));
+            items.push_back(require_input(el->substitute(
+                ctx, def, scopes.back(), nullptr, nullptr, nullptr,
+                &param_bindings, &method_pack_bindings)));
           auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
           return initialize(target, list, true);
         }
@@ -2960,11 +2961,35 @@ void Parser::instantiate_semantic_function(const Template &def) {
       auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
       return initialize(target, list, true);
     }
-    auto sub = require_input(node.substitute(
-        ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+    auto sub = require_input(node.substitute(ctx, def, scopes.back(), nullptr,
+                                             nullptr, nullptr, &param_bindings,
+                                             &method_pack_bindings));
     return initialize(target, sub);
   };
   for (auto &tp : fp.params) {
+    if (tp.is_pack) {
+      auto t_idx = *tp.type.parameter;
+      auto pit = scopes.back().packs.find(def.params[t_idx].name);
+      if (pit == scopes.back().packs.end())
+        diagnostic(tp.loc, "unbound parameter pack in function template");
+      for (size_t ei = 0; ei < pit->second.names.size(); ++ei) {
+        Scope elem_scope = scopes.back();
+        elem_scope.names[def.params[t_idx].name] =
+            scopes.back().names.at(pit->second.names[ei]);
+        auto pt = require_input(tp.type.substitute(ctx, def, elem_scope));
+        complete_class(pt, tp.loc);
+        if (!pt || pt->k == K::Void || pt->array())
+          diagnostic(tp.loc,
+                     "invalid parameter type in semantic function template");
+        string ename =
+            tp.name.empty() ? string{} : tp.name + "_" + to_string(ei);
+        auto *param = ctx.variable(ename, pt, tp.loc, Storage::Parameter);
+        f.params.push_back(param);
+        method_pack_bindings.push_back(ctx.use(param, tp.loc));
+      }
+      param_bindings.push_back({nullptr, nullptr});
+      continue;
+    }
     auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
     complete_class(pt, tp.loc);
     if (!pt || pt->k == K::Void || pt->array())
@@ -2978,7 +3003,8 @@ void Parser::instantiate_semantic_function(const Template &def) {
   }
   if (fp.trailing_constraint) {
     auto cond = fp.trailing_constraint->substitute(
-        ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings);
+        ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings,
+        &method_pack_bindings);
     if (!cond)
       return;
     auto val = try_constant(ctx, boolean(*cond));
@@ -3309,8 +3335,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
       if (node.is_init)
         diagnostic(node.loc, "cannot deduce a return type from a braced list",
                    "E.deduction.return");
-      Expr sub = require_input(node.substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr sub = require_input(
+          node.substitute(ctx, def, scopes.back(), nullptr, nullptr, nullptr,
+                          &param_bindings, &method_pack_bindings));
       if (ctx.opt.dialect.year >= 23)
         sub = move_operand(sub);
       bool empty_ret = !sub || (sub->type && sub->type->k == K::Void);

@@ -1863,6 +1863,34 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_fn_pack(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_fn_pack.cppm", "semantic-fn-pack.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_fn_pack.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_fn_pack.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_fn_pack.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"method_pack": true', dumped)
+            (self.path / "semantic_fn_pack.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_fn_pack.cfmi",
+                        "semantic-fn-pack.cpp")
+            self.fixture("semantic_fn_pack.cppm")
+            self.invoke("", "-std=c++26", "-c", "semantic_fn_pack.cppm",
+                        "-o", "sfp.o", "--module-semantic-only",
+                        "--module-output=sfp.cfmi")
+            (self.path / "semantic_fn_pack.cppm").unlink()
+            self.invoke("", "-std=c++26", "-O2", "--module-file=sfp.cfmi",
+                        "semantic-fn-pack.cpp", "sfp.o", "-o", "sfp-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sfp-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_requires_expr(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_requires_expr.cppm",

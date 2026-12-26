@@ -285,6 +285,8 @@ Json DependentValue::json() const {
     result["kind"] = "fold";
     result["operator"] = fold_op;
     result["pack"] = int(*fold_pack);
+    if (fold_is_method_pack)
+      result["method_pack"] = true;
     result["right_fold"] = fold_right;
     result["pattern"] = left->json();
     if (right)
@@ -302,12 +304,18 @@ Json DependentValue::json() const {
   } else if (type_query_param) {
     result["kind"] = op;
     result["index"] = int(*type_query_param);
+  } else if (pack_size_method_param) {
+    result["kind"] = "sizeof...";
+    result["index"] = int(*pack_size_method_param);
+    result["method_pack"] = true;
   } else if (pack_size_param) {
     result["kind"] = "sizeof...";
     result["index"] = int(*pack_size_param);
   } else if (pack_index_param && left) {
     result["kind"] = "pack-index";
     result["pack"] = int(*pack_index_param);
+    if (pack_index_is_method)
+      result["method_pack"] = true;
     result["index"] = left->json();
   } else if ((op == "let" || op == "let_constexpr") && left && right &&
              !field_name.empty()) {
@@ -822,24 +830,32 @@ struct ValueReader {
   bool allow_pack_ref = false;
   std::optional<size_t> *used_pack = nullptr;
   bool *pack_conflict = nullptr;
+  std::optional<size_t> method_pack = std::nullopt;
+  bool *used_method_pack = nullptr;
 
-  bool record_pack(size_t index) {
+  bool record_pack(size_t index, bool is_method = false) {
     if (!allow_pack_ref || !used_pack || !pack_conflict)
       return false;
-    if (*used_pack && **used_pack != index) {
+    bool cur_is_method = used_method_pack && *used_method_pack;
+    if (*used_pack && (**used_pack != index || cur_is_method != is_method)) {
       *pack_conflict = true;
       return false;
     }
     *used_pack = index;
+    if (used_method_pack)
+      *used_method_pack = is_method;
     return true;
   }
 
   ValuePattern parse_sub(std::span<const Token> sub, unsigned depth) {
-    ValueReader r{ctx,          def,           sub,
-                  fields,       method_params, allow_this_fields,
-                  allow_assign, methods,       allow_this,
-                  count,        nodes,         allow_pack_ref,
-                  used_pack,    pack_conflict};
+    ValueReader r{ctx,           def,
+                  sub,           fields,
+                  method_params, allow_this_fields,
+                  allow_assign,  methods,
+                  allow_this,    count,
+                  nodes,         allow_pack_ref,
+                  used_pack,     pack_conflict,
+                  method_pack,   used_method_pack};
     auto v = r.conditional(depth + 1);
     count = r.count;
     nodes = r.nodes;
@@ -902,17 +918,20 @@ struct ValueReader {
           // Unary left fold: (... op E)
           std::optional<size_t> p_idx;
           bool p_bad = false;
-          ValueReader sub{ctx,    def,           inner.subspan(2),
-                          fields, method_params, allow_this_fields,
-                          false,  methods,       allow_this,
-                          count,  nodes,         true,
-                          &p_idx, &p_bad};
+          bool p_method = false;
+          ValueReader sub{ctx,      def,           inner.subspan(2),
+                          fields,   method_params, allow_this_fields,
+                          false,    methods,       allow_this,
+                          count,    nodes,         true,
+                          &p_idx,   &p_bad,        method_pack,
+                          &p_method};
           auto pat = sub.conditional(depth + 1);
           if (!pat || !sub.input.empty() || !p_idx || p_bad)
             return {};
           count = sub.count;
           nodes = sub.nodes;
           fold_node->fold_pack = *p_idx;
+          fold_node->fold_is_method_pack = p_method;
           fold_node->fold_op = inner[1].text;
           fold_node->fold_right = false;
           fold_node->left = std::move(pat);
@@ -924,17 +943,20 @@ struct ValueReader {
           // Unary right fold: (E op ...)
           std::optional<size_t> p_idx;
           bool p_bad = false;
-          ValueReader sub{ctx,    def,           inner.subspan(0, di - 1),
-                          fields, method_params, allow_this_fields,
-                          false,  methods,       allow_this,
-                          count,  nodes,         true,
-                          &p_idx, &p_bad};
+          bool p_method = false;
+          ValueReader sub{ctx,      def,           inner.subspan(0, di - 1),
+                          fields,   method_params, allow_this_fields,
+                          false,    methods,       allow_this,
+                          count,    nodes,         true,
+                          &p_idx,   &p_bad,        method_pack,
+                          &p_method};
           auto pat = sub.conditional(depth + 1);
           if (!pat || !sub.input.empty() || !p_idx || p_bad)
             return {};
           count = sub.count;
           nodes = sub.nodes;
           fold_node->fold_pack = *p_idx;
+          fold_node->fold_is_method_pack = p_method;
           fold_node->fold_op = inner[di - 1].text;
           fold_node->fold_right = true;
           fold_node->left = std::move(pat);
@@ -947,21 +969,24 @@ struct ValueReader {
           // Binary fold: (L op ... op R)
           std::optional<size_t> lp_idx, rp_idx;
           bool lp_bad = false, rp_bad = false;
-          ValueReader lsub{ctx,     def,           inner.subspan(0, di - 1),
-                           fields,  method_params, allow_this_fields,
-                           false,   methods,       allow_this,
-                           count,   nodes,         true,
-                           &lp_idx, &lp_bad};
+          bool lp_method = false, rp_method = false;
+          ValueReader lsub{ctx,       def,           inner.subspan(0, di - 1),
+                           fields,    method_params, allow_this_fields,
+                           false,     methods,       allow_this,
+                           count,     nodes,         true,
+                           &lp_idx,   &lp_bad,       method_pack,
+                           &lp_method};
           auto lpat = lsub.conditional(depth + 1);
           if (!lpat || !lsub.input.empty() || lp_bad)
             return {};
           count = lsub.count;
           nodes = lsub.nodes;
-          ValueReader rsub{ctx,     def,           inner.subspan(di + 2),
-                           fields,  method_params, allow_this_fields,
-                           false,   methods,       allow_this,
-                           count,   nodes,         true,
-                           &rp_idx, &rp_bad};
+          ValueReader rsub{ctx,       def,           inner.subspan(di + 2),
+                           fields,    method_params, allow_this_fields,
+                           false,     methods,       allow_this,
+                           count,     nodes,         true,
+                           &rp_idx,   &rp_bad,       method_pack,
+                           &rp_method};
           auto rpat = rsub.conditional(depth + 1);
           if (!rpat || !rsub.input.empty() || rp_bad)
             return {};
@@ -972,11 +997,13 @@ struct ValueReader {
           fold_node->fold_op = inner[di - 1].text;
           if (lp_idx) {
             fold_node->fold_pack = *lp_idx;
+            fold_node->fold_is_method_pack = lp_method;
             fold_node->fold_right = true;
             fold_node->left = std::move(lpat);
             fold_node->right = std::move(rpat);
           } else {
             fold_node->fold_pack = *rp_idx;
+            fold_node->fold_is_method_pack = rp_method;
             fold_node->fold_right = false;
             fold_node->left = std::move(rpat);
             fold_node->right = std::move(lpat);
@@ -1329,16 +1356,26 @@ struct ValueReader {
       node->literal = 0;
     } else if (token.is("sizeof") && input.size() >= 4 && input[0].is("...") &&
                input[1].is("(") && input[2].id() && input[3].is(")")) {
-      auto p =
-          std::ranges::find(def.params, input[2].text, &TemplateParam::name);
-      if (p == def.params.end() || !p->pack)
-        return {};
-      next();
-      next();
-      next();
-      next();
-      node->op = "sizeof...";
-      node->pack_size_param = p - def.params.begin();
+      if (method_pack && *method_pack < method_params.size() &&
+          input[2].text == method_params[*method_pack]) {
+        next();
+        next();
+        next();
+        next();
+        node->op = "sizeof...";
+        node->pack_size_method_param = *method_pack;
+      } else {
+        auto p =
+            std::ranges::find(def.params, input[2].text, &TemplateParam::name);
+        if (p == def.params.end() || !p->pack)
+          return {};
+        next();
+        next();
+        next();
+        next();
+        node->op = "sizeof...";
+        node->pack_size_param = p - def.params.begin();
+      }
     } else if ((token.is("sizeof") || token.is("alignof")) && !input.empty() &&
                input.front().is("(")) {
       int depth_p = 0, depth_b = 0, depth_br = 0;
@@ -1508,7 +1545,48 @@ struct ValueReader {
                       ? std::ranges::find(method_params, token.text)
                       : method_params.end();
         if (mp != method_params.end()) {
-          node->method_param = size_t(mp - method_params.begin());
+          size_t mp_idx = size_t(mp - method_params.begin());
+          if (method_pack && mp_idx == *method_pack) {
+            if (input.size() >= 3 && input[0].is("...") && input[1].is("[")) {
+              next();
+              next();
+              int bd = 1, pd = 0, brd = 0;
+              size_t close = 0;
+              while (close < input.size() && bd > 0) {
+                auto &t = input[close];
+                if (t.is("["))
+                  ++bd;
+                else if (t.is("]"))
+                  --bd;
+                else if (t.is("("))
+                  ++pd;
+                else if (t.is(")") && pd > 0)
+                  --pd;
+                else if (t.is("{"))
+                  ++brd;
+                else if (t.is("}") && brd > 0)
+                  --brd;
+                if (bd > 0)
+                  ++close;
+              }
+              if (bd != 0 || pd != 0 || brd != 0 || close == 0)
+                return {};
+              auto idx = parse_sub(input.first(close), depth);
+              if (!idx)
+                return {};
+              input = input.subspan(close + 1);
+              node->op = "pack-index";
+              node->pack_index_param = mp_idx;
+              node->pack_index_is_method = true;
+              node->left = std::move(idx);
+            } else if (record_pack(mp_idx, true)) {
+              node->method_param = mp_idx;
+            } else {
+              return {};
+            }
+          } else {
+            node->method_param = mp_idx;
+          }
         } else {
           auto p =
               std::ranges::find(def.params, token.text, &TemplateParam::name);
@@ -2048,10 +2126,24 @@ ValuePattern DependentValue::parse(
     Context &ctx, const Template &def, std::span<const Token> tokens,
     std::span<const string> fields, bool allow_init,
     std::span<const string> method_params, bool allow_this_fields,
-    bool allow_assign, std::span<const string> methods, bool allow_this) {
-  ValueReader reader{ctx,          def,           tokens,
-                     fields,       method_params, allow_this_fields,
-                     allow_assign, methods,       allow_this};
+    bool allow_assign, std::span<const string> methods, bool allow_this,
+    std::optional<size_t> method_pack) {
+  ValueReader reader{ctx,
+                     def,
+                     tokens,
+                     fields,
+                     method_params,
+                     allow_this_fields,
+                     allow_assign,
+                     methods,
+                     allow_this,
+                     0,
+                     0,
+                     false,
+                     nullptr,
+                     nullptr,
+                     method_pack,
+                     nullptr};
   auto value =
       allow_init && !tokens.empty() && tokens.front().is("{")
           ? reader.initializer(0)
@@ -2064,7 +2156,7 @@ ValuePattern DependentValue::parse_return_body(
     std::span<const string> fields, std::span<const string> method_params,
     string_view self_name, bool allow_this_fields, bool allow_void,
     std::span<const string> methods, bool allow_this, string_view class_name,
-    bool allow_deduced) {
+    bool allow_deduced, std::optional<size_t> method_pack) {
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -2275,9 +2367,9 @@ ValuePattern DependentValue::parse_return_body(
       return {};
     }
     auto init_toks = decl_toks.subspan(eq + 1);
-    node->left =
-        DependentValue::parse(ctx, def, init_toks, fields, false, cur_params,
-                              allow_this_fields, false, methods, allow_this);
+    node->left = DependentValue::parse(ctx, def, init_toks, fields, false,
+                                       cur_params, allow_this_fields, false,
+                                       methods, allow_this, method_pack);
     return node->left ? node : nullptr;
   };
   auto parse_stmt = [&](auto &&self_fn, std::span<const Token> toks,
@@ -2343,7 +2435,7 @@ ValuePattern DependentValue::parse_return_body(
         expr_toks = expr_toks.subspan(1);
       return DependentValue::parse(ctx, def, expr_toks, fields, true,
                                    cur_params, allow_this_fields, false,
-                                   methods, allow_this);
+                                   methods, allow_this, method_pack);
     }
     auto parse_if =
         [&](auto &&self_if, std::span<const Token> if_toks, unsigned if_depth,
@@ -3036,9 +3128,9 @@ ValuePattern DependentValue::parse_return_body(
     if (esemi == 0 || esemi >= toks.size())
       return {};
     auto stmt_toks = toks.subspan(0, esemi);
-    auto stmt_expr =
-        DependentValue::parse(ctx, def, stmt_toks, fields, false, cur_params,
-                              allow_this_fields, true, methods, allow_this);
+    auto stmt_expr = DependentValue::parse(ctx, def, stmt_toks, fields, false,
+                                           cur_params, allow_this_fields, true,
+                                           methods, allow_this, method_pack);
     if (!stmt_expr)
       return {};
     if (esemi + 1 == toks.size()) {
@@ -3065,7 +3157,8 @@ ValuePattern DependentValue::parse_return_body(
 Result<Expr> DependentValue::substitute(
     Context &ctx, const Template &def, const Scope &scope,
     const vector<TemplateArgument> *bindings, Variable *self, Record *owner,
-    const vector<TemplateArgument> *method_bindings) const {
+    const vector<TemplateArgument> *method_bindings,
+    const vector<Expr> *method_pack_bindings) const {
   Parser p(ctx, {});
   p.owner = owner;
   p.self = self;
@@ -3571,6 +3664,63 @@ Result<Expr> DependentValue::substitute(
                        node.loc);
       }
     }
+    if (node.op == "fold" && node.fold_pack && node.fold_is_method_pack &&
+        node.left) {
+      if (!method_pack_bindings)
+        return failure("unbound method parameter pack", "E.template.pack",
+                       node.loc);
+      Expr init_expr = nullptr;
+      if (node.right) {
+        auto r = self_fn(self_fn, *node.right);
+        if (!r)
+          return r;
+        init_expr = *r;
+      }
+      if (method_pack_bindings->empty()) {
+        if (init_expr)
+          return init_expr;
+        if (node.fold_op == "&&")
+          return ctx.literal(node.loc, ctx.types[K::Bool], 1);
+        if (node.fold_op == "||")
+          return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+        return failure("empty unary fold expression", "E.template.fold",
+                       node.loc);
+      }
+      vector<Expr> elems;
+      elems.reserve(method_pack_bindings->size());
+      auto mp_idx = *node.fold_pack;
+      for (const auto &pe : *method_pack_bindings) {
+        vector<TemplateArgument> local_mb;
+        if (method_bindings)
+          local_mb = *method_bindings;
+        if (mp_idx >= local_mb.size())
+          local_mb.resize(mp_idx + 1);
+        local_mb[mp_idx] = {nullptr, pe};
+        auto ev = node.left->substitute(ctx, def, scope, bindings, self, owner,
+                                        &local_mb, method_pack_bindings);
+        if (!ev)
+          return ev;
+        elems.push_back(*ev);
+      }
+      try {
+        if (!node.fold_right) {
+          Expr acc = init_expr ? init_expr : elems.front();
+          size_t start = init_expr ? 0 : 1;
+          for (size_t i = start; i < elems.size(); ++i)
+            acc = p.binary(node.fold_op, acc, elems[i], node.loc);
+          return acc;
+        } else {
+          Expr acc = init_expr ? init_expr : elems.back();
+          size_t count_e = init_expr ? elems.size() : elems.size() - 1;
+          for (size_t i = count_e; i > 0; --i)
+            acc = p.binary(node.fold_op, elems[i - 1], acc, node.loc);
+          return acc;
+        }
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+    }
     if (node.op == "fold" && node.fold_pack && node.left) {
       auto p_idx = *node.fold_pack;
       if (p_idx >= def.params.size())
@@ -3647,6 +3797,22 @@ Result<Expr> DependentValue::substitute(
                        node.loc);
       }
     }
+    if (node.pack_index_param && node.pack_index_is_method && node.left) {
+      if (!method_pack_bindings)
+        return failure("unbound method parameter pack", "E.template.pack",
+                       node.loc);
+      auto idx_res = self_fn(self_fn, *node.left);
+      if (!idx_res)
+        return idx_res;
+      auto c = try_constant(ctx, *idx_res);
+      if (!c || !(*idx_res)->type || !(*idx_res)->type->plain->integral())
+        return failure("pack index must be an integral constant expression",
+                       "E.template.pack", node.loc);
+      if ((ir::sign((*idx_res)->type->ir_type()) && int64_t(c->bits) < 0) ||
+          c->bits >= method_pack_bindings->size())
+        return failure("pack index out of range", "E.template.pack", node.loc);
+      return (*method_pack_bindings)[c->bits];
+    }
     if (node.pack_index_param && node.left) {
       auto p_idx = *node.pack_index_param;
       if (p_idx >= def.params.size())
@@ -3669,6 +3835,15 @@ Result<Expr> DependentValue::substitute(
         return failure("unbound value pack element", "E.template.pack",
                        node.loc);
       return vit->second->folded;
+    }
+    if (node.pack_size_method_param) {
+      if (!method_pack_bindings)
+        return failure("unbound method parameter pack", "E.template.pack",
+                       node.loc);
+      auto e = ctx.literal(node.loc, ctx.types.size_type(),
+                           method_pack_bindings->size());
+      e->integer_literal = false;
+      return e;
     }
     if (node.pack_size_param) {
       auto index = *node.pack_size_param;

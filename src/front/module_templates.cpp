@@ -206,7 +206,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &p : fp.params)
         ft.params.push_back({p.name, p.loc,
                              Pattern::capture(ctx, scope, p.type),
-                             p.default_value});
+                             p.default_value, false, p.is_pack});
       ft.return_expr = fp.return_expr;
       ft.trailing_constraint = fp.trailing_constraint;
       ft.is_constexpr = fp.is_constexpr;
@@ -783,7 +783,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         else if (saw_default)
           invalid(p.location, "missing default argument in function template");
         fp->params.push_back({p.name, p.location, p.type.intern(ctx, scope),
-                              rebind_enums(p.default_value, ctx, scope)});
+                              rebind_enums(p.default_value, ctx, scope), false,
+                              p.is_pack});
       }
       fp->return_expr = rebind_enums(ft.return_expr, ctx, scope);
       fp->trailing_constraint =

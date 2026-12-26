@@ -473,7 +473,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
                         size_t method_param_count = 0, bool allow_if = false,
                         bool ordinary_params = false,
                         bool allow_inherited_fields = false,
-                        bool allow_this = false, bool allow_self = false) {
+                        bool allow_this = false, bool allow_self = false,
+                        std::optional<size_t> cur_method_pack = std::nullopt) {
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
@@ -755,17 +756,31 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->left = self(self, part.at("operand"), depth + 1);
     } else if (kind == "sizeof...") {
       auto i = part.at("index").integer();
-      require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
-      node->op = kind;
-      node->pack_size_param = size_t(i);
+      if (!part.get("method_pack").null() && part.at("method_pack").boolean()) {
+        require(cur_method_pack && size_t(i) == *cur_method_pack);
+        node->op = kind;
+        node->pack_size_method_param = size_t(i);
+      } else {
+        require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
+        node->op = kind;
+        node->pack_size_param = size_t(i);
+      }
     } else if (kind == "pack-index") {
       auto p_idx = part.at("pack").integer();
-      require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
-              visible[size_t(p_idx)].is_pack &&
-              !visible[size_t(p_idx)].is_type());
-      node->op = "pack-index";
-      node->pack_index_param = size_t(p_idx);
-      node->left = self(self, part.at("index"), depth + 1);
+      if (!part.get("method_pack").null() && part.at("method_pack").boolean()) {
+        require(cur_method_pack && size_t(p_idx) == *cur_method_pack);
+        node->op = "pack-index";
+        node->pack_index_param = size_t(p_idx);
+        node->pack_index_is_method = true;
+        node->left = self(self, part.at("index"), depth + 1);
+      } else {
+        require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
+                visible[size_t(p_idx)].is_pack &&
+                !visible[size_t(p_idx)].is_type());
+        node->op = "pack-index";
+        node->pack_index_param = size_t(p_idx);
+        node->left = self(self, part.at("index"), depth + 1);
+      }
     } else if (kind == "fold") {
       auto &fop = part.at("operator").str();
       require(fop == "+" || fop == "-" || fop == "*" || fop == "/" ||
@@ -774,21 +789,34 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
               fop == "==" || fop == "!=" || fop == "<" || fop == "<=" ||
               fop == ">" || fop == ">=" || fop == ",");
       auto p_idx = part.at("pack").integer();
-      require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
-              visible[size_t(p_idx)].is_pack);
+      bool is_mp =
+          !part.get("method_pack").null() && part.at("method_pack").boolean();
+      if (is_mp) {
+        require(cur_method_pack && size_t(p_idx) == *cur_method_pack);
+      } else {
+        require(p_idx >= 0 && size_t(p_idx) < visible.size() &&
+                visible[size_t(p_idx)].is_pack);
+      }
       node->op = "fold";
       node->fold_op = fop;
       node->fold_pack = size_t(p_idx);
+      node->fold_is_method_pack = is_mp;
       node->fold_right = part.at("right_fold").boolean();
-      auto saved_fold = active_fold_pack;
-      active_fold_pack = size_t(p_idx);
-      node->left = self(self, part.at("pattern"), depth + 1);
-      active_fold_pack = saved_fold;
-      if (!part.get("init").null()) {
-        auto saved2 = active_fold_pack;
-        active_fold_pack.reset();
-        node->right = self(self, part.at("init"), depth + 1);
-        active_fold_pack = saved2;
+      if (is_mp) {
+        node->left = self(self, part.at("pattern"), depth + 1);
+        if (!part.get("init").null())
+          node->right = self(self, part.at("init"), depth + 1);
+      } else {
+        auto saved_fold = active_fold_pack;
+        active_fold_pack = size_t(p_idx);
+        node->left = self(self, part.at("pattern"), depth + 1);
+        active_fold_pack = saved_fold;
+        if (!part.get("init").null()) {
+          auto saved2 = active_fold_pack;
+          active_fold_pack.reset();
+          node->right = self(self, part.at("init"), depth + 1);
+          active_fold_pack = saved2;
+        }
       }
     } else if (kind == "cast") {
       node->op = "cast";
@@ -1924,6 +1952,8 @@ Json ModuleDeclarations::json() const {
         Json prow{{"name", p.name},
                   {"location", site(p.location)},
                   {"type", describe(p.type)}};
+        if (p.is_pack)
+          prow["pack"] = true;
         if (p.default_value)
           prow["default"] = p.default_value->json();
         ps.push_back(std::move(prow));
@@ -3177,11 +3207,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
       FileSet pseen;
       bool saw_default = false;
-      for (auto &p : frow.at("parameters").array()) {
+      std::optional<size_t> cur_method_pack;
+      auto &fps = frow.at("parameters").array();
+      for (size_t pi = 0; pi < fps.size(); ++pi) {
+        auto &p = fps[pi];
         auto &pid = p.at("name").str();
         if (!pid.empty()) {
           identifier(pid, dialect);
           require(pseen.insert(pid).second);
+        }
+        bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
+        if (is_pack) {
+          require(pi + 1 == fps.size() && p.get("default").null());
+          cur_method_pack = pi;
         }
         ValuePattern dval;
         if (!p.get("default").null()) {
@@ -3192,14 +3230,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         }
         ft.params.push_back({pid, site(p),
                              read_pattern(p.at("type"), entry.parameters),
-                             std::move(dval)});
+                             std::move(dval), false, is_pack});
       }
       ft.return_expr = read_value(frow.at("return_expr"), entry.parameters, {},
-                                  false, ft.params.size(), true);
+                                  false, ft.params.size(), true, false, false,
+                                  false, false, cur_method_pack);
       if (!frow.get("trailing_constraint").null())
         ft.trailing_constraint =
             read_value(frow.at("trailing_constraint"), entry.parameters, {},
-                       false, ft.params.size(), false);
+                       false, ft.params.size(), false, false, false, false,
+                       false, cur_method_pack);
       ft.is_constexpr = is_constexpr;
       ft.is_consteval = is_consteval;
       ft.is_inline = is_inline;

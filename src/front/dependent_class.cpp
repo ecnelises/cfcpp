@@ -3322,6 +3322,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   vector<string> param_names;
   FileSet pseen;
   bool saw_default = false;
+  std::optional<size_t> method_pack;
   while (!plist.empty()) {
     int angle = 0, paren = 0, bracket = 0, brace = 0;
     size_t comma = 0;
@@ -3355,16 +3356,32 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       ++comma;
     }
     auto part = plist.first(comma);
-    if (part.empty() || [&]() {
-          for (size_t i = 0; i < part.size(); ++i)
-            if (part[i].is("...") &&
-                (i + 1 >= part.size() || !part[i + 1].is("[")))
-              return true;
-          return false;
-        }())
+    if (part.empty())
       return {};
+    size_t dots_count = 0;
+    size_t dots_pos = size_t(-1);
+    for (size_t i = 0; i < part.size(); ++i) {
+      if (part[i].is("...") && (i + 1 >= part.size() || !part[i + 1].is("["))) {
+        ++dots_count;
+        dots_pos = i;
+      }
+    }
+    bool is_pack = false;
+    Tokens pack_decl_buf;
+    std::span<const Token> decl_part = part;
+    if (dots_count > 0) {
+      if (dots_count > 1 || comma != plist.size() || eq != size_t(-1))
+        return {};
+      if (dots_pos + 1 != part.size() &&
+          !(dots_pos + 2 == part.size() && part.back().id() &&
+            !keyword(part.back().text)))
+        return {};
+      pack_decl_buf.assign(part.begin(), part.end());
+      pack_decl_buf.erase(pack_decl_buf.begin() + dots_pos);
+      decl_part = pack_decl_buf;
+      is_pack = true;
+    }
     ValuePattern dval;
-    auto decl_part = part;
     if (eq != size_t(-1)) {
       if (eq == 0 || eq + 1 >= part.size())
         return {};
@@ -3383,10 +3400,18 @@ DependentFunction::parse(Context &ctx, const Template &def) {
         split_param_declarator(def, decl_part, pname, ploc, ptype_buf);
     if (!pname.empty() && !pseen.insert(pname).second)
       return {};
-    auto ptype = DependentType::parse(ctx, def, ptype_span);
+    auto ptype = DependentType::parse(ctx, def, ptype_span, 0, {}, is_pack);
     if (!ptype)
       return {};
-    fn->params.push_back({pname, ploc, std::move(*ptype), std::move(dval)});
+    if (is_pack && (!ptype->parameter || !def.params[*ptype->parameter].pack ||
+                    ptype->pack_index))
+      return {};
+    if (is_pack)
+      method_pack = fn->params.size();
+    DependentClass::MethodParam mp{pname, ploc, std::move(*ptype),
+                                   std::move(dval)};
+    mp.is_pack = is_pack;
+    fn->params.push_back(std::move(mp));
     param_names.push_back(std::move(pname));
     if (comma == plist.size())
       break;
@@ -3394,7 +3419,8 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   }
   if (!def.trailing.empty()) {
     fn->trailing_constraint =
-        DependentValue::parse(ctx, def, def.trailing, {}, false, param_names);
+        DependentValue::parse(ctx, def, def.trailing, {}, false, param_names,
+                              false, false, {}, false, method_pack);
     if (!fn->trailing_constraint)
       return {};
   }
@@ -3404,7 +3430,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
                  fn->result.fixed->k == K::Void && fn->result.layers.empty();
   fn->return_expr = DependentValue::parse_return_body(
       ctx, def, ret_tokens, {}, param_names, {}, false, is_void, {}, false, {},
-      is_deduced);
+      is_deduced, method_pack);
   if (!fn->return_expr)
     return {};
   return fn;
@@ -3478,11 +3504,22 @@ void emit_canonical_value(Tokens &out, const Template &def,
     }
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.pack_index_param && v.left) {
-    emit_canonical_id(out, def.params[*v.pack_index_param].name, v.loc, true);
+    if (v.pack_index_is_method)
+      emit_canonical_id(out, "__cf_mp_" + to_string(*v.pack_index_param),
+                        v.loc);
+    else
+      emit_canonical_id(out, def.params[*v.pack_index_param].name, v.loc, true);
     out.push_back({Kind::Punct, "...", v.loc});
     out.push_back({Kind::Punct, "[", v.loc});
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, "]", v.loc});
+  } else if (v.pack_size_method_param) {
+    emit_canonical_id(out, "sizeof", v.loc);
+    out.push_back({Kind::Punct, "...", v.loc});
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_id(out, "__cf_mp_" + to_string(*v.pack_size_method_param),
+                      v.loc);
+    out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.pack_size_param) {
     emit_canonical_id(out, "sizeof", v.loc);
     out.push_back({Kind::Punct, "...", v.loc});
@@ -3814,8 +3851,15 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
   for (size_t i = 0; i < params.size(); ++i) {
     if (i)
       out.push_back({Kind::Punct, ",", loc});
-    emit_canonical_type_named(out, def, params[i].type, params[i].name,
-                              params[i].loc);
+    if (params[i].is_pack) {
+      emit_canonical_type_named(out, def, params[i].type, {}, params[i].loc);
+      out.push_back({Kind::Punct, "...", params[i].loc});
+      if (!params[i].name.empty())
+        emit_canonical_id(out, params[i].name, params[i].loc);
+    } else {
+      emit_canonical_type_named(out, def, params[i].type, params[i].name,
+                                params[i].loc);
+    }
     if (params[i].default_value) {
       out.push_back({Kind::Punct, "=", params[i].default_value->loc});
       emit_canonical_value(out, def, *params[i].default_value);
