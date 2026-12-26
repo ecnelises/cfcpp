@@ -79,13 +79,18 @@ library requirement with a reproducible example.
    IEEE-754 bits, enumerations and `nullptr_t`, plus arithmetic,
    comparison and logical defaults), pointer (including `nullptr`
    defaults), lvalue-reference and structural aggregate class
-   parameters, trailing parameter packs and `sizeof...(P)`, simple
+   parameters, trailing parameter packs and `sizeof...(P)`, constrained
+   template parameters (`template <Concept T>`), dependent qualified
+   member types (`typename T::member`, nested chains,
+   `typename Template<T>::member`, and `typename Self::member`), simple
    `requires`-clauses, simple `DependentValue` concepts, `constexpr` and
    `inline constexpr` variable templates (including pointer/array types,
    braced aggregate/array initializers, and explicit specializations),
    conditional ternary expressions (`?:`), `static_cast`, single-token
    scalar/template-parameter functional casts, dependent `T::member`
-   static constants and enumerators, concept-id expressions, member access (`.`),
+   static constants and enumerators, concept-id expressions, module-local
+   function template calls (deduced and with explicit template arguments)
+   and overloaded free functions, member access (`.`),
    arrow (`->`), subscript (`[]`), postfix member calls, and unary
    `*`/`&` in `DependentValue`,
    simple return-expression, `if`/`if constexpr` return, and local
@@ -101,7 +106,7 @@ library requirement with a reproducible example.
    self-references, dependent template-id base constructor initializers,
    partial class and variable template specializations, defaulted/deleted
    assignment operators and destructors,
-   and defaulted/deleted or empty-body `constexpr`
+   and defaulted/deleted, delegating, or empty-body `constexpr`
    constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,
    private and virtual bases), nested type aliases, `static constexpr`

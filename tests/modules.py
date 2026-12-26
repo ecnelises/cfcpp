@@ -1216,6 +1216,46 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_delegating_ctor(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_delegating_ctor.cppm",
+                         "semantic-delegating-ctor.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_delegating_ctor.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_delegating_ctor.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_delegating_ctor.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"delegating": true', dumped)
+            (self.path / "semantic_delegating_ctor.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_delegating_ctor.cfmi",
+                        "semantic-delegating-ctor.cpp")
+            self.fixture("semantic_delegating_ctor.cppm")
+            self.invoke("", "-c", "semantic_delegating_ctor.cppm", "-o",
+                        "sdc.o", "--module-semantic-only",
+                        "--module-output=sdc.cfmi")
+            (self.path / "semantic_delegating_ctor.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sdc.cfmi",
+                        "semantic-delegating-ctor.cpp", "sdc.o", "-o",
+                        "sdc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sdc-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_delegating_ctor;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Pair")
+            t["record"]["constructors"][0]["initializers"][0]["target"] = "a"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_calls(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_calls.cppm",

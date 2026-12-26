@@ -1351,7 +1351,9 @@ Json ModuleDeclarations::json() const {
             Json irow{{"location", site(ci.location)},
                       {"value_init", ci.value_init},
                       {"arguments", std::move(args)}};
-            if (ci.base_index)
+            if (ci.delegating)
+              irow["delegating"] = true;
+            else if (ci.base_index)
               irow["base_index"] = int(*ci.base_index);
             else
               irow["target"] = ci.target;
@@ -2370,11 +2372,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
           FileSet seen_fields;
           vector<bool> seen_bases(body.bases.size(), false);
-          for (auto &irow : crow.at("initializers").array()) {
+          auto &init_rows = crow.at("initializers").array();
+          for (auto &irow : init_rows) {
             ClassTemplate::TemplateCtorInit ci;
             ci.location = site(irow);
             ci.value_init = irow.at("value_init").boolean();
-            if (!irow.get("base_index").null()) {
+            bool is_delegating = !irow.get("delegating").null() &&
+                                 irow.at("delegating").boolean();
+            if (is_delegating) {
+              require(init_rows.size() == 1 && irow.get("base_index").null() &&
+                      irow.get("target").null());
+              ci.delegating = true;
+            } else if (!irow.get("base_index").null()) {
               auto bi = irow.at("base_index").integer();
               require(bi >= 0 && size_t(bi) < body.bases.size() &&
                       !seen_bases[size_t(bi)]);

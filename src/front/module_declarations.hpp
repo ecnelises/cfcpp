@@ -332,6 +332,7 @@ struct ModuleDeclarations {
       Loc location;
       vector<ValuePattern> args;
       bool value_init = false;
+      bool delegating = false;
     };
     struct TemplateCtor {
       Loc location;

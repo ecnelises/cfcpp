@@ -255,8 +255,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                                     Pattern::capture(ctx, scope, p.type),
                                     p.default_value});
         for (auto &ci : c.inits)
-          entry_c.inits.push_back(
-              {ci.target, ci.base_index, ci.loc, ci.args, ci.value_init});
+          entry_c.inits.push_back({ci.target, ci.base_index, ci.loc, ci.args,
+                                   ci.value_init, ci.delegating});
         body.ctors.push_back(std::move(entry_c));
       }
       for (auto &m : pattern.methods) {
@@ -593,6 +593,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           dci.base_index = ci.base_index;
           dci.loc = ci.location;
           dci.value_init = ci.value_init;
+          dci.delegating = ci.delegating;
           for (auto &a : ci.args)
             dci.args.push_back(rebind_enums(a, ctx, scope));
           dc.inits.push_back(std::move(dci));

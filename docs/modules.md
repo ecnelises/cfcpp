@@ -322,7 +322,10 @@ and checks argument positions and declaration order. A hidden
 `template<class T> using Ptr = T*;` can supply the target of a public
 alias without adding `Ptr` to the consumer's lookup scope.
 
-A class template can use the same parameter, constraint, pack and default forms.
+A class template can use the same parameter, constraint, pack and default forms
+(including constrained template parameters `template <Concept T>` and
+dependent qualified member types `typename T::member`, nested chains,
+`typename Template<T>::member`, and `typename Self::member`).
 Simple `constexpr` variable templates (including `inline constexpr`,
 dependent types, pointer and array declarators, braced aggregate/array
 initializers, packs, defaults, `requires`-clauses, and explicit
@@ -339,7 +342,7 @@ aliases, `static constexpr` data members, `static_assert` declarations,
 class-scope `using enum`,
 member and hidden-friend defaulted `operator==`, defaulted/deleted
 default, copy, and move constructors, defaulted/deleted copy and move
-assignment operators and destructors, empty-body `constexpr`, `consteval`,
+assignment operators and destructors, delegating and empty-body `constexpr`, `consteval`,
 and `inline` constructors with member and fixed or dependent
 (including template-id) base initializers, injected-class-name
 self-references in constructor and method signatures, overloaded member
@@ -360,9 +363,10 @@ and variable template specializations (with pointer, array-bound,
 repeated-parameter, and constrained patterns), and `static_cast`,
 single-token scalar/template-parameter functional casts, dependent
 `T::member` static constants and enumerators, concept-id expressions,
-member access (`.`), arrow (`->`), subscript (`[]`), postfix member
-calls, and unary `*`/`&` in `DependentValue` follow the
-same representation.
+module-local function template calls (deduced and with explicit template
+arguments) and overloaded free functions, member access (`.`), arrow
+(`->`), subscript (`[]`), postfix member calls, and unary `*`/`&` in
+`DependentValue` follow the same representation.
 Each field has its own type pattern and may use an
 earlier alias or class template. Explicit class template specializations
 (with custom layouts, bases, constructors, methods, defaulted equality,

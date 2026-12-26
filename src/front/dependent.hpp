@@ -106,6 +106,7 @@ struct DependentClass {
     Loc loc;
     vector<ValuePattern> args;
     bool value_init = false;
+    bool delegating = false;
   };
   struct Ctor {
     Loc loc;

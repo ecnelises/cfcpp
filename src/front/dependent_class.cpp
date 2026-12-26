@@ -115,6 +115,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
     Loc loc;
     vector<Tokens> arg_tokens;
     bool value_init = false;
+    bool delegating = false;
   };
   struct PendingCtor {
     Ctor ctor;
@@ -686,21 +687,28 @@ DependentClass::parse(Context &ctx, const Template &def) {
               auto name_toks = members.subspan(id_start, tail - id_start);
               string target;
               std::optional<size_t> base_index;
+              bool delegating = false;
               bool has_angle = std::ranges::any_of(
                   name_toks, [](auto &t) { return t.is("<"); });
               if (has_angle) {
-                auto parsed_base = DependentType::parse(ctx, def, name_toks);
+                auto parsed_base =
+                    DependentType::parse(ctx, def, name_toks, 0, body[1].text);
                 if (!parsed_base || !parsed_base->layers.empty() ||
-                    parsed_base->cv.constant || parsed_base->cv.vol)
+                    parsed_base->cv.constant || parsed_base->cv.vol ||
+                    !parsed_base->member_path.empty())
                   return {};
-                for (size_t bi = 0; bi < result->bases.size(); ++bi) {
-                  if (result->bases[bi].type.equivalent(ctx, *parsed_base)) {
-                    base_index = bi;
-                    break;
+                if (parsed_base->self_type) {
+                  delegating = true;
+                } else {
+                  for (size_t bi = 0; bi < result->bases.size(); ++bi) {
+                    if (result->bases[bi].type.equivalent(ctx, *parsed_base)) {
+                      base_index = bi;
+                      break;
+                    }
                   }
+                  if (!base_index)
+                    return {};
                 }
-                if (!base_index)
-                  return {};
               } else {
                 bool qualified = false;
                 size_t ni = 0;
@@ -721,25 +729,29 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 }
                 if (ni != name_toks.size())
                   return {};
-                for (size_t bi = 0; bi < result->bases.size(); ++bi) {
-                  const auto &bt = result->bases[bi].type;
-                  if (!qualified && bt.parameter &&
-                      def.params[*bt.parameter].name == target) {
-                    base_index = bi;
-                    break;
-                  }
-                  if (bt.fixed) {
-                    const auto &fname = bt.fixed->name;
-                    if ((!qualified && unqualified(fname) == target) ||
-                        (qualified &&
-                         (fname == target || fname.ends_with("::" + target)))) {
+                if (!qualified && target == body[1].text) {
+                  delegating = true;
+                } else {
+                  for (size_t bi = 0; bi < result->bases.size(); ++bi) {
+                    const auto &bt = result->bases[bi].type;
+                    if (!qualified && bt.parameter &&
+                        def.params[*bt.parameter].name == target) {
                       base_index = bi;
                       break;
                     }
+                    if (bt.fixed) {
+                      const auto &fname = bt.fixed->name;
+                      if ((!qualified && unqualified(fname) == target) ||
+                          (qualified && (fname == target ||
+                                         fname.ends_with("::" + target)))) {
+                        base_index = bi;
+                        break;
+                      }
+                    }
                   }
+                  if (!base_index && qualified)
+                    return {};
                 }
-                if (!base_index && qualified)
-                  return {};
               }
               auto open_tok = members[tail].text;
               auto close_tok = open_tok == "(" ? ")" : "}";
@@ -757,8 +769,9 @@ DependentClass::parse(Context &ctx, const Template &def) {
               if (close_init >= members.size() || d != 0)
                 return {};
               PendingCtorInit pci;
-              pci.target = base_index ? string{} : target;
+              pci.target = (base_index || delegating) ? string{} : target;
               pci.base_index = base_index;
+              pci.delegating = delegating;
               pci.loc = name_toks.front().loc;
               auto arg_span =
                   members.subspan(tail + 1, close_init - (tail + 1));
@@ -1222,7 +1235,10 @@ DependentClass::parse(Context &ctx, const Template &def) {
     FileSet seen_fields;
     vector<bool> seen_bases(result->bases.size(), false);
     for (auto &pci : pc.inits) {
-      if (pci.base_index) {
+      if (pci.delegating) {
+        if (pc.inits.size() != 1)
+          return {};
+      } else if (pci.base_index) {
         if (seen_bases[*pci.base_index])
           return {};
         seen_bases[*pci.base_index] = true;
@@ -1237,6 +1253,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
       ci.base_index = pci.base_index;
       ci.loc = pci.loc;
       ci.value_init = pci.value_init;
+      ci.delegating = pci.delegating;
       for (auto &arg_toks : pci.arg_tokens) {
         auto parsed = DependentValue::parse(ctx, def, arg_toks, earlier_fields,
                                             true, pc.param_names);
@@ -1517,6 +1534,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                                              self, &record, &param_bindings));
     return initialize(target, sub);
   };
+  struct DefinedCtor {
+    Function *fn;
+    const DependentClass::Ctor *tc;
+    vector<TemplateArgument> param_bindings;
+  };
+  vector<DefinedCtor> defined_ctors;
   for (auto &tc : pattern.ctors) {
     Function f;
     f.owner = &record;
@@ -1571,80 +1594,127 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.inline_decl = true;
     f.weak = true;
     f.defined = true;
-    Args stmts;
-    bool set_dynamic = record.polymorphic();
-    for (auto *field : record.fields) {
-      if (set_dynamic && !field->is_base) {
-        stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
-        set_dynamic = false;
-      }
-      const DependentClass::CtorInit *matched = nullptr;
-      if (field->is_base) {
-        std::optional<size_t> bi;
-        for (size_t i = 0; i < record.bases.size(); ++i)
-          if (record.bases[i] == field) {
-            bi = i;
+    f.symbol = ctx.mangle(f);
+    Function *introduced = ctx.introduce_function(std::move(f));
+    defined_ctors.push_back({introduced, &tc, std::move(param_bindings)});
+  }
+  {
+    auto saved_owner = owner;
+    auto saved_fn = fn;
+    auto saved_self = self;
+    for (auto &entry : defined_ctors) {
+      Function &f = *entry.fn;
+      const auto &tc = *entry.tc;
+      auto &param_bindings = entry.param_bindings;
+      owner = &record;
+      fn = &f;
+      self = f.self;
+      if (tc.inits.size() == 1 && tc.inits[0].delegating) {
+        const auto &ci = tc.inits[0];
+        Expr delegate = nullptr;
+        if (ci.value_init) {
+          delegate = default_initialize(record.type, ci.loc, true);
+        } else {
+          Args ctor_args;
+          ctor_args.reserve(ci.args.size());
+          for (auto &a : ci.args)
+            ctor_args.push_back(
+                require_input(a->substitute(ctx, def, scopes.back(), nullptr,
+                                            f.self, &record, &param_bindings)));
+          delegate = construct(record.type, ctor_args, ci.loc);
+        }
+        auto *target = delegate->fn;
+        while (target) {
+          if (target == &f)
+            diagnostic(ci.loc, "cyclic constructor delegation",
+                       "E.class.delegate_cycle");
+          auto *body = target->body;
+          if (!body || body->children.empty() ||
+              body->arg()->kind != N::Delegate)
             break;
+          target = body->arg()->arg()->fn;
+        }
+        require_destructor(record.type, tc.loc);
+        f.body = ctx.make(N::Block, tc.loc, nullptr,
+                          {ctx.make(N::Delegate, ci.loc, nullptr, {delegate})});
+        continue;
+      }
+      Args stmts;
+      bool set_dynamic = record.polymorphic();
+      for (auto *field : record.fields) {
+        if (set_dynamic && !field->is_base) {
+          stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
+          set_dynamic = false;
+        }
+        const DependentClass::CtorInit *matched = nullptr;
+        if (field->is_base) {
+          std::optional<size_t> bi;
+          for (size_t i = 0; i < record.bases.size(); ++i)
+            if (record.bases[i] == field) {
+              bi = i;
+              break;
+            }
+          if (bi) {
+            for (auto &ci : tc.inits)
+              if (ci.base_index == bi) {
+                matched = &ci;
+                break;
+              }
           }
-        if (bi) {
+        } else {
           for (auto &ci : tc.inits)
-            if (ci.base_index == bi) {
+            if (!ci.base_index && ci.target == field->name) {
               matched = &ci;
               break;
             }
         }
-      } else {
-        for (auto &ci : tc.inits)
-          if (!ci.base_index && ci.target == field->name) {
-            matched = &ci;
-            break;
-          }
-      }
-      Expr val = nullptr;
-      auto saved_base = initializing_base;
-      if (field->is_base)
-        initializing_base = field->type->record;
-      if (matched) {
-        if (matched->value_init) {
-          val = default_initialize(field->type, matched->loc, true);
-        } else if (field->is_base ||
-                   (field->type->object() &&
-                    (matched->args.size() > 1 || !matched->args[0]->is_init))) {
-          if (matched->args.size() == 1 && matched->args[0]->is_init) {
+        Expr val = nullptr;
+        auto saved_base = initializing_base;
+        if (field->is_base)
+          initializing_base = field->type->record;
+        if (matched) {
+          if (matched->value_init) {
+            val = default_initialize(field->type, matched->loc, true);
+          } else if (field->is_base ||
+                     (field->type->object() && (matched->args.size() > 1 ||
+                                                !matched->args[0]->is_init))) {
+            if (matched->args.size() == 1 && matched->args[0]->is_init) {
+              val = eval_init_expr(eval_init_expr, field->type,
+                                   *matched->args[0], f.self, param_bindings);
+            } else {
+              Args ctor_args;
+              ctor_args.reserve(matched->args.size());
+              for (auto &a : matched->args)
+                ctor_args.push_back(require_input(
+                    a->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                  &record, &param_bindings)));
+              val = construct(field->type, ctor_args, matched->loc);
+            }
+          } else {
+            if (matched->args.size() != 1)
+              diagnostic(matched->loc, "invalid member initializer");
             val = eval_init_expr(eval_init_expr, field->type, *matched->args[0],
                                  f.self, param_bindings);
-          } else {
-            Args ctor_args;
-            ctor_args.reserve(matched->args.size());
-            for (auto &a : matched->args)
-              ctor_args.push_back(require_input(
-                  a->substitute(ctx, def, scopes.back(), nullptr, f.self,
-                                &record, &param_bindings)));
-            val = construct(field->type, ctor_args, matched->loc);
           }
         } else {
-          if (matched->args.size() != 1)
-            diagnostic(matched->loc, "invalid member initializer");
-          val = eval_init_expr(eval_init_expr, field->type, *matched->args[0],
-                               f.self, param_bindings);
+          val = member_default(field, tc.loc);
+          if (!val && (field->is_base || field->type->aggregate()))
+            val = default_initialize(field->type, field->loc);
+          if (!val && field->type->ref())
+            diagnostic(tc.loc, "uninitialized reference member");
         }
-      } else {
-        val = member_default(field, tc.loc);
-        if (!val && (field->is_base || field->type->aggregate()))
-          val = default_initialize(field->type, field->loc);
-        if (!val && field->type->ref())
-          diagnostic(tc.loc, "uninitialized reference member");
+        initializing_base = saved_base;
+        if (val) {
+          auto n = ctx.make(N::Decl, val->loc, nullptr, {val});
+          n->var = field;
+          stmts.push_back(n);
+        }
       }
-      initializing_base = saved_base;
-      if (val) {
-        auto n = ctx.make(N::Decl, val->loc, nullptr, {val});
-        n->var = field;
-        stmts.push_back(n);
-      }
+      f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
     }
-    f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
-    f.symbol = ctx.mangle(f);
-    ctx.introduce_function(std::move(f));
+    owner = saved_owner;
+    fn = saved_fn;
+    self = saved_self;
   }
   for (auto &ta : pattern.assigns) {
     Function f;
