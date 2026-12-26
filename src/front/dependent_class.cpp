@@ -3489,6 +3489,86 @@ void emit_canonical_value(Tokens &out, const Template &def,
     out.push_back({Kind::Punct, "(", v.loc});
     emit_canonical_id(out, def.params[*v.pack_size_param].name, v.loc, true);
     out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.op == "requires") {
+    auto emit_req_type = [&](const DependentValue::ReqType &rt, const Loc &l) {
+      if (rt.is_const)
+        emit_canonical_id(out, "const", l);
+      if (!rt.member_path.empty())
+        emit_canonical_id(out, "typename", l);
+      if (rt.type_param)
+        emit_canonical_id(out, def.params[*rt.type_param].name, l, true);
+      else
+        emit_canonical_qualified(
+            out, string(DependentValue::scalar_name(*rt.scalar_type)), l);
+      for (const auto &m : rt.member_path) {
+        out.push_back({Kind::Punct, "::", l});
+        emit_canonical_id(out, m, l);
+      }
+      if (rt.ref_or_ptr == K::Ptr)
+        out.push_back({Kind::Punct, "*", l});
+      else if (rt.ref_or_ptr == K::Ref)
+        out.push_back({Kind::Punct, "&", l});
+      else if (rt.ref_or_ptr == K::RRef)
+        out.push_back({Kind::Punct, "&&", l});
+    };
+    emit_canonical_id(out, "requires", v.loc);
+    if (!v.req_params.empty()) {
+      out.push_back({Kind::Punct, "(", v.loc});
+      for (size_t i = 0; i < v.req_params.size(); ++i) {
+        if (i)
+          out.push_back({Kind::Punct, ",", v.loc});
+        emit_req_type(v.req_params[i].type, v.req_params[i].loc);
+        emit_canonical_id(out, v.req_params[i].name, v.req_params[i].loc);
+      }
+      out.push_back({Kind::Punct, ")", v.loc});
+    }
+    out.push_back({Kind::Punct, "{", v.loc});
+    for (const auto &req : v.requirements) {
+      if (req.kind == DependentValue::Requirement::Kind::Type) {
+        emit_canonical_id(out, "typename", req.loc);
+        emit_req_type(req.type, req.loc);
+      } else if (req.kind == DependentValue::Requirement::Kind::Nested) {
+        emit_canonical_id(out, "requires", req.loc);
+        emit_canonical_value(out, def, *req.expr);
+      } else if (req.kind == DependentValue::Requirement::Kind::Compound) {
+        out.push_back({Kind::Punct, "{", req.loc});
+        emit_canonical_value(out, def, *req.expr);
+        out.push_back({Kind::Punct, "}", req.loc});
+        if (req.is_noexcept)
+          emit_canonical_id(out, "noexcept", req.loc);
+        if (!req.return_concept.empty()) {
+          out.push_back({Kind::Punct, "->", req.loc});
+          emit_canonical_qualified(out, req.return_concept, req.loc);
+          if (!req.return_concept_args.empty()) {
+            out.push_back({Kind::Punct, "<", req.loc});
+            for (size_t i = 0; i < req.return_concept_args.size(); ++i) {
+              if (i)
+                out.push_back({Kind::Punct, ",", req.loc});
+              auto &a = req.return_concept_args[i];
+              if (a.type_param)
+                emit_canonical_id(out, def.params[*a.type_param].name, req.loc,
+                                  true);
+              else if (a.scalar_type)
+                emit_canonical_qualified(
+                    out, string(DependentValue::scalar_name(*a.scalar_type)),
+                    req.loc);
+              else if (a.decltype_expr) {
+                emit_canonical_id(out, "decltype", req.loc);
+                out.push_back({Kind::Punct, "(", req.loc});
+                emit_canonical_value(out, def, *a.decltype_expr);
+                out.push_back({Kind::Punct, ")", req.loc});
+              } else
+                emit_canonical_value(out, def, *a.value);
+            }
+            out.push_back({Kind::Punct, ">", req.loc});
+          }
+        }
+      } else {
+        emit_canonical_value(out, def, *req.expr);
+      }
+      out.push_back({Kind::Punct, ";", req.loc});
+    }
+    out.push_back({Kind::Punct, "}", v.loc});
   } else if (v.op == "concept" && !v.concept_name.empty()) {
     emit_canonical_qualified(out, v.concept_name, v.loc);
     out.push_back({Kind::Punct, "<", v.loc});

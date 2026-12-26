@@ -173,6 +173,82 @@ Json DependentValue::json() const {
     result["kind"] = "type-member";
     result["index"] = int(*type_query_param);
     result["name"] = field_name;
+  } else if (op == "requires") {
+    auto json_req_type = [&](const ReqType &rt) -> Json {
+      Json tr;
+      if (rt.type_param) {
+        tr["kind"] = "type-parameter";
+        tr["index"] = int(*rt.type_param);
+      } else {
+        tr["kind"] = "scalar";
+        tr["type"] = scalar_name(*rt.scalar_type);
+      }
+      if (!rt.member_path.empty()) {
+        Json::Array ms;
+        for (const auto &m : rt.member_path)
+          ms.emplace_back(m);
+        tr["members"] = std::move(ms);
+      }
+      if (rt.is_const)
+        tr["const"] = true;
+      if (rt.ref_or_ptr != K::Void)
+        tr["ref"] = rt.ref_or_ptr == K::Ptr   ? "pointer"
+                    : rt.ref_or_ptr == K::Ref ? "lvalue"
+                                              : "rvalue";
+      return tr;
+    };
+    Json::Array ps;
+    for (const auto &rp : req_params) {
+      auto rloc = rp.loc;
+      rloc.site = 0;
+      ps.push_back({{"name", rp.name},
+                    {"location", rloc.json()},
+                    {"type", json_req_type(rp.type)}});
+    }
+    Json::Array rs;
+    for (const auto &req : requirements) {
+      auto rloc = req.loc;
+      rloc.site = 0;
+      Json rr{{"location", rloc.json()}};
+      if (req.kind == Requirement::Kind::Simple) {
+        rr["kind"] = "simple";
+        rr["expression"] = req.expr->json();
+      } else if (req.kind == Requirement::Kind::Type) {
+        rr["kind"] = "type";
+        rr["type"] = json_req_type(req.type);
+      } else if (req.kind == Requirement::Kind::Nested) {
+        rr["kind"] = "nested";
+        rr["expression"] = req.expr->json();
+      } else {
+        rr["kind"] = "compound";
+        rr["expression"] = req.expr->json();
+        if (req.is_noexcept)
+          rr["noexcept"] = true;
+        if (!req.return_concept.empty()) {
+          rr["concept"] = req.return_concept;
+          Json::Array cargs;
+          for (const auto &a : req.return_concept_args) {
+            if (a.type_param)
+              cargs.emplace_back(Json{{"kind", "type-parameter"},
+                                      {"index", int(*a.type_param)}});
+            else if (a.scalar_type)
+              cargs.emplace_back(Json{{"kind", "scalar"},
+                                      {"type", scalar_name(*a.scalar_type)}});
+            else if (a.decltype_expr)
+              cargs.emplace_back(Json{{"kind", "decltype"},
+                                      {"expression", a.decltype_expr->json()}});
+            else
+              cargs.emplace_back(
+                  Json{{"kind", "value"}, {"expression", a.value->json()}});
+          }
+          rr["concept_args"] = std::move(cargs);
+        }
+      }
+      rs.push_back(std::move(rr));
+    }
+    result["kind"] = "requires";
+    result["parameters"] = std::move(ps);
+    result["requirements"] = std::move(rs);
   } else if (op == "concept" && !concept_name.empty()) {
     Json::Array args;
     for (auto &a : concept_args) {
@@ -929,6 +1005,325 @@ struct ValueReader {
     if (!token.is("(") && (token.is("true") || token.is("false"))) {
       node->literal_kind = K::Bool;
       node->literal = token.is("true") ? 1 : 0;
+    } else if (token.is("requires") && !input.empty() &&
+               (input.front().is("(") || input.front().is("{"))) {
+      auto parse_req_type = [&](std::span<const Token> ts)
+          -> std::optional<DependentValue::ReqType> {
+        DependentValue::ReqType rt;
+        if (ts.empty())
+          return {};
+        if (ts.front().is("const")) {
+          rt.is_const = true;
+          ts = ts.subspan(1);
+        }
+        if (ts.empty())
+          return {};
+        if (ts.front().is("typename"))
+          ts = ts.subspan(1);
+        if (ts.empty())
+          return {};
+        if (ts.back().is("*")) {
+          rt.ref_or_ptr = K::Ptr;
+          ts = ts.first(ts.size() - 1);
+        } else if (ts.back().is("&&")) {
+          rt.ref_or_ptr = K::RRef;
+          ts = ts.first(ts.size() - 1);
+        } else if (ts.back().is("&")) {
+          rt.ref_or_ptr = K::Ref;
+          ts = ts.first(ts.size() - 1);
+        }
+        if (!ts.empty() && ts.back().is("const")) {
+          if (rt.is_const)
+            return {};
+          rt.is_const = true;
+          ts = ts.first(ts.size() - 1);
+        }
+        if (ts.empty())
+          return {};
+        if (ts[0].id()) {
+          auto tp =
+              std::ranges::find(def.params, ts[0].text, &TemplateParam::name);
+          if (tp != def.params.end() && tp->type && !tp->pack &&
+              !tp->template_params) {
+            rt.type_param = size_t(tp - def.params.begin());
+            size_t k = 1;
+            while (k < ts.size()) {
+              if (k + 1 >= ts.size() || !ts[k].is("::") || !ts[k + 1].id() ||
+                  keyword(ts[k + 1].text))
+                return {};
+              rt.member_path.push_back(ts[k + 1].text);
+              k += 2;
+            }
+            return rt;
+          }
+        }
+        if (auto sk = DependentValue::parse_scalar_type(ts);
+            sk && *sk != K::Null) {
+          rt.scalar_type = *sk;
+          return rt;
+        }
+        return {};
+      };
+      vector<string> extended_params(method_params.begin(),
+                                     method_params.end());
+      FileSet rpseen(extended_params.begin(), extended_params.end());
+      if (input.front().is("(")) {
+        int pd = 1;
+        size_t close_p = 1;
+        while (close_p < input.size() && pd > 0) {
+          if (input[close_p].is("("))
+            ++pd;
+          else if (input[close_p].is(")"))
+            --pd;
+          if (pd > 0)
+            ++close_p;
+        }
+        if (pd != 0 || close_p >= input.size())
+          return {};
+        auto plist = input.subspan(1, close_p - 1);
+        size_t start = 0;
+        while (!plist.empty() && start <= plist.size()) {
+          size_t comma = start;
+          int a2 = 0, p2 = 0;
+          while (comma < plist.size()) {
+            auto &t = plist[comma];
+            if (t.is("("))
+              ++p2;
+            else if (t.is(")") && p2 > 0)
+              --p2;
+            else if (!p2 && t.is("<"))
+              ++a2;
+            else if (!p2 && t.is(">") && a2 > 0)
+              --a2;
+            else if (!p2 && !a2 && t.is(","))
+              break;
+            ++comma;
+          }
+          auto part = plist.subspan(start, comma - start);
+          if (part.size() < 2)
+            return {};
+          if (std::ranges::any_of(part, [](const Token &t) {
+                return t.is("=") || t.is("...");
+              }))
+            return {};
+          auto &name_tok = part.back();
+          if (!name_tok.id() || keyword(name_tok.text) ||
+              !rpseen.insert(name_tok.text).second)
+            return {};
+          auto rt = parse_req_type(part.first(part.size() - 1));
+          if (!rt)
+            return {};
+          node->req_params.push_back(
+              {name_tok.text, name_tok.loc, std::move(*rt)});
+          extended_params.push_back(name_tok.text);
+          if (comma == plist.size())
+            break;
+          start = comma + 1;
+        }
+        input = input.subspan(close_p + 1);
+      }
+      if (input.empty() || !input.front().is("{"))
+        return {};
+      int brd = 1;
+      size_t close_br = 1;
+      while (close_br < input.size() && brd > 0) {
+        if (input[close_br].is("{"))
+          ++brd;
+        else if (input[close_br].is("}"))
+          --brd;
+        if (brd > 0)
+          ++close_br;
+      }
+      if (brd != 0 || close_br >= input.size() || close_br < 2)
+        return {};
+      auto body = input.subspan(1, close_br - 1);
+      auto after_req = input.subspan(close_br + 1);
+      auto parse_with_params = [&](std::span<const Token> sub) -> ValuePattern {
+        ValueReader r{ctx,   def,   sub,     fields, extended_params,
+                      false, false, methods, false,  count,
+                      nodes, false, nullptr, nullptr};
+        auto v = r.conditional(depth + 1);
+        count = r.count;
+        nodes = r.nodes;
+        return (v && r.input.empty()) ? v : nullptr;
+      };
+      auto mod_prefix_of = [](string_view path) -> string_view {
+        if (!path.starts_with("__cf_module_"))
+          return {};
+        auto end = path.find("::");
+        return end == string_view::npos ? string_view{} : path.substr(0, end);
+      };
+      auto mod_prefix = mod_prefix_of(def.name);
+      size_t rpos = 0;
+      while (rpos < body.size()) {
+        size_t semi = rpos;
+        int pd2 = 0, bd2 = 0, brd2 = 0;
+        while (semi < body.size()) {
+          auto &t = body[semi];
+          if (t.is("("))
+            ++pd2;
+          else if (t.is(")") && pd2 > 0)
+            --pd2;
+          else if (t.is("["))
+            ++bd2;
+          else if (t.is("]") && bd2 > 0)
+            --bd2;
+          else if (t.is("{"))
+            ++brd2;
+          else if (t.is("}") && brd2 > 0)
+            --brd2;
+          else if (!pd2 && !bd2 && !brd2 && t.is(";"))
+            break;
+          ++semi;
+        }
+        if (semi >= body.size() || semi == rpos)
+          return {};
+        auto rspan = body.subspan(rpos, semi - rpos);
+        DependentValue::Requirement req;
+        req.loc = rspan.front().loc;
+        if (rspan.front().is("typename")) {
+          auto rt = parse_req_type(rspan.subspan(1));
+          if (!rt || (!rt->type_param && !rt->scalar_type))
+            return {};
+          req.kind = DependentValue::Requirement::Kind::Type;
+          req.type = std::move(*rt);
+        } else if (rspan.front().is("requires")) {
+          auto expr = parse_with_params(rspan.subspan(1));
+          if (!expr)
+            return {};
+          req.kind = DependentValue::Requirement::Kind::Nested;
+          req.expr = std::move(expr);
+        } else if (rspan.front().is("{")) {
+          int b2 = 1;
+          size_t cb = 1;
+          while (cb < rspan.size() && b2 > 0) {
+            if (rspan[cb].is("{"))
+              ++b2;
+            else if (rspan[cb].is("}"))
+              --b2;
+            if (b2 > 0)
+              ++cb;
+          }
+          if (b2 != 0 || cb >= rspan.size() || cb < 2)
+            return {};
+          auto expr = parse_with_params(rspan.subspan(1, cb - 1));
+          if (!expr)
+            return {};
+          req.kind = DependentValue::Requirement::Kind::Compound;
+          req.expr = std::move(expr);
+          size_t tail = cb + 1;
+          if (tail < rspan.size() && rspan[tail].is("noexcept")) {
+            req.is_noexcept = true;
+            ++tail;
+          }
+          if (tail < rspan.size() && rspan[tail].is("->")) {
+            ++tail;
+            if (tail >= rspan.size() || mod_prefix.empty())
+              return {};
+            string cname;
+            while (tail < rspan.size() &&
+                   (rspan[tail].id() || rspan[tail].is("::"))) {
+              if (rspan[tail].is("::")) {
+                cname += "::";
+                ++tail;
+              } else {
+                cname += rspan[tail].text;
+                ++tail;
+              }
+            }
+            if (cname.empty())
+              return {};
+            vector<std::span<const Token>> extra_args;
+            if (tail < rspan.size() && rspan[tail].is("<")) {
+              int ang = 1, pp = 0, bb = 0;
+              size_t ca = tail + 1;
+              size_t seg = ca;
+              while (ca < rspan.size() && ang > 0) {
+                auto &tok = rspan[ca];
+                if (tok.is("("))
+                  ++pp;
+                else if (tok.is(")") && pp > 0)
+                  --pp;
+                else if (tok.is("["))
+                  ++bb;
+                else if (tok.is("]") && bb > 0)
+                  --bb;
+                else if (!pp && !bb && tok.is("<"))
+                  ++ang;
+                else if (!pp && !bb && tok.is(">")) {
+                  --ang;
+                  if (ang == 0) {
+                    if (ca > seg)
+                      extra_args.push_back(rspan.subspan(seg, ca - seg));
+                    break;
+                  }
+                } else if (!pp && !bb && ang == 1 && tok.is(",")) {
+                  if (ca == seg)
+                    return {};
+                  extra_args.push_back(rspan.subspan(seg, ca - seg));
+                  seg = ca + 1;
+                }
+                ++ca;
+              }
+              if (ang != 0 || ca >= rspan.size())
+                return {};
+              tail = ca + 1;
+            }
+            if (tail != rspan.size())
+              return {};
+            string concept_rel;
+            auto *c = DependentValue::lookup_concept(
+                ctx, def, mod_prefix, cname, 1 + extra_args.size(),
+                concept_rel);
+            if (!c)
+              return {};
+            req.return_concept = std::move(concept_rel);
+            for (size_t ai = 0; ai < extra_args.size(); ++ai) {
+              auto &as = extra_args[ai];
+              auto &cp = c->params[std::min(ai + 1, c->params.size() - 1)];
+              if (cp.type) {
+                if (as.size() == 1 && as[0].id()) {
+                  auto tp = std::ranges::find(def.params, as[0].text,
+                                              &TemplateParam::name);
+                  if (tp != def.params.end() && tp->type && !tp->pack) {
+                    req.return_concept_args.push_back(
+                        {size_t(tp - def.params.begin()), std::nullopt,
+                         nullptr});
+                    continue;
+                  }
+                }
+                if (auto sk = DependentValue::parse_scalar_type(as)) {
+                  req.return_concept_args.push_back(
+                      {std::nullopt, *sk, nullptr});
+                  continue;
+                }
+                return {};
+              } else {
+                auto val = parse_with_params(as);
+                if (!val)
+                  return {};
+                req.return_concept_args.push_back(
+                    {std::nullopt, std::nullopt, std::move(val)});
+              }
+            }
+          } else if (tail != rspan.size()) {
+            return {};
+          }
+        } else {
+          auto expr = parse_with_params(rspan);
+          if (!expr)
+            return {};
+          req.kind = DependentValue::Requirement::Kind::Simple;
+          req.expr = std::move(expr);
+        }
+        node->requirements.push_back(std::move(req));
+        rpos = semi + 1;
+      }
+      if (node->requirements.empty())
+        return {};
+      node->op = "requires";
+      input = after_req;
+      return node;
     } else if (token.is("nullptr")) {
       node->literal_kind = K::Null;
       node->literal = 0;
@@ -2688,6 +3083,142 @@ Result<Expr> DependentValue::substitute(
     if (node.is_init)
       return failure("aggregate initializer requires a target type",
                      "E.init.member", node.loc);
+    if (node.op == "requires") {
+      auto resolve_req_type = [&](const DependentValue::ReqType &rt,
+                                  const Loc &rloc) -> Result<Ty> {
+        Ty t = nullptr;
+        if (rt.type_param) {
+          auto index = *rt.type_param;
+          if (index >= def.params.size())
+            return failure("unbound type template parameter", "E.template",
+                           rloc);
+          if (bindings && index < bindings->size())
+            t = (*bindings)[index].type;
+          else if (auto sit = scope.names.find(def.params[index].name);
+                   sit != scope.names.end())
+            t = sit->second;
+        } else if (rt.scalar_type) {
+          t = ctx.types[*rt.scalar_type];
+        }
+        if (!t)
+          return failure("unbound type in requirement", "E.template", rloc);
+        for (const auto &mem : rt.member_path) {
+          auto next = TemplateMatch::member_type(ctx, t, mem, rloc);
+          if (!next)
+            return next;
+          t = *next;
+        }
+        if (rt.is_const)
+          t = ctx.types.qualify(t, true, false);
+        if (rt.ref_or_ptr == K::Ptr)
+          t = ctx.types.ptr(t);
+        else if (rt.ref_or_ptr == K::Ref)
+          t = ctx.types.ref(t, false);
+        else if (rt.ref_or_ptr == K::RRef)
+          t = ctx.types.ref(t, true);
+        return t;
+      };
+      p.scopes = {scope};
+      p.ns = def.scope;
+      p.template_depth = 1;
+      vector<TemplateArgument> local_bindings;
+      if (method_bindings)
+        local_bindings = *method_bindings;
+      for (const auto &rp : node.req_params) {
+        auto tr = resolve_req_type(rp.type, rp.loc);
+        if (!tr || !*tr || (*tr)->k == K::Void)
+          return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+        auto *v = ctx.variable(rp.name, *tr, rp.loc, Storage::Parameter);
+        v->requirement_parameter = true;
+        local_bindings.push_back({nullptr, ctx.use(v, rp.loc)});
+      }
+      for (const auto &req : node.requirements) {
+        if (req.kind == DependentValue::Requirement::Kind::Type) {
+          auto tr = resolve_req_type(req.type, req.loc);
+          if (!tr)
+            return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+          continue;
+        }
+        auto sub = req.expr->substitute(ctx, def, scope, bindings, self, owner,
+                                        &local_bindings);
+        if (!sub || !*sub)
+          return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+        if (req.kind == DependentValue::Requirement::Kind::Nested) {
+          try {
+            auto c = try_constant(ctx, p.boolean(*sub));
+            if (!c || !c->bits)
+              return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+          } catch (const Error &) {
+            return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+          }
+          continue;
+        }
+        if (!(*sub)->lvalue && !(*sub)->xvalue) {
+          try {
+            p.complete_class((*sub)->type, req.loc);
+          } catch (const Error &) {
+            return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+          }
+        }
+        if (req.kind == DependentValue::Requirement::Kind::Compound) {
+          if (req.is_noexcept && p.can_throw(*sub))
+            return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+          if (!req.return_concept.empty()) {
+            if (mod_prefix.empty())
+              return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+            auto full = string(mod_prefix) + "::" + req.return_concept;
+            const Template *c = nullptr;
+            if (auto it = ctx.generic.find(full); it != ctx.generic.end()) {
+              for (auto *t : it->second) {
+                if (t->is_concept && !t->owner && !t->partial) {
+                  c = t;
+                  break;
+                }
+              }
+            }
+            if (!c)
+              return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+            Ty res_t = ((*sub)->lvalue || (*sub)->xvalue)
+                           ? ctx.types.ref((*sub)->type, (*sub)->xvalue)
+                           : (*sub)->type;
+            vector<TemplateArgument> cargs;
+            cargs.push_back({res_t});
+            for (const auto &a : req.return_concept_args) {
+              if (a.type_param) {
+                auto index = *a.type_param;
+                Ty t = nullptr;
+                if (bindings && index < bindings->size())
+                  t = (*bindings)[index].type;
+                else if (auto sit = scope.names.find(def.params[index].name);
+                         sit != scope.names.end())
+                  t = sit->second;
+                if (!t)
+                  return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+                cargs.push_back({t});
+              } else if (a.scalar_type) {
+                cargs.push_back({ctx.types[*a.scalar_type]});
+              } else {
+                auto val = a.value->substitute(ctx, def, scope, bindings, self,
+                                               owner, &local_bindings);
+                if (!val)
+                  return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+                cargs.push_back({(*val)->type, *val});
+              }
+            }
+            try {
+              Expr ok =
+                  p.apply_variable(*c, req.loc, TemplateArguments(cargs), p, 0);
+              auto cv = try_constant(ctx, p.boolean(ok));
+              if (!cv || !cv->bits)
+                return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+            } catch (const Error &) {
+              return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+            }
+          }
+        }
+      }
+      return ctx.literal(node.loc, ctx.types[K::Bool], 1);
+    }
     if (node.op == "concept" && !node.concept_name.empty()) {
       if (mod_prefix.empty())
         return failure("unresolved concept '" + node.concept_name + "'",

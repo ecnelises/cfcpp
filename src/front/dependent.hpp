@@ -259,6 +259,30 @@ struct DependentValue {
   vector<ConceptArg> callee_template_args;
   string concept_name;
   vector<ConceptArg> concept_args;
+  struct ReqType {
+    std::optional<size_t> type_param;
+    std::optional<K> scalar_type;
+    vector<string> member_path;
+    bool is_const = false;
+    K ref_or_ptr = K::Void;
+  };
+  struct RequiresParam {
+    string name;
+    Loc loc;
+    ReqType type;
+  };
+  struct Requirement {
+    enum class Kind { Simple, Type, Compound, Nested };
+    Kind kind = Kind::Simple;
+    Loc loc;
+    ValuePattern expr;
+    ReqType type;
+    bool is_noexcept = false;
+    string return_concept;
+    vector<ConceptArg> return_concept_args;
+  };
+  vector<RequiresParam> req_params;
+  vector<Requirement> requirements;
   bool is_init = false;
   bool let_self = false;
   bool let_const = false;

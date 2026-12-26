@@ -605,6 +605,105 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < cur_mp);
       node->method_param = size_t(i);
+    } else if (kind == "requires") {
+      auto read_req_type = [&](const Json &trow) -> DependentValue::ReqType {
+        DependentValue::ReqType rt;
+        auto &tk = trow.at("kind").str();
+        if (tk == "type-parameter") {
+          auto i = trow.at("index").integer();
+          require(i >= 0 && vis_param_ok(size_t(i), true));
+          rt.type_param = size_t(i);
+        } else {
+          require(tk == "scalar");
+          auto sk = DependentValue::scalar_kind(trow.at("type").str());
+          require(sk.has_value() && *sk != K::Null);
+          rt.scalar_type = *sk;
+        }
+        if (!trow.get("members").null()) {
+          require(rt.type_param.has_value());
+          for (const auto &m : trow.at("members").array()) {
+            auto &ms = m.str();
+            require(!ms.empty() && !ms.contains("::") && !keyword(ms));
+            rt.member_path.push_back(ms);
+          }
+        }
+        if (!trow.get("const").null())
+          rt.is_const = trow.at("const").boolean();
+        if (!trow.get("ref").null()) {
+          auto &rk = trow.at("ref").str();
+          require(rk == "pointer" || rk == "lvalue" || rk == "rvalue");
+          rt.ref_or_ptr = rk == "pointer"  ? K::Ptr
+                          : rk == "lvalue" ? K::Ref
+                                           : K::RRef;
+        }
+        return rt;
+      };
+      node->op = "requires";
+      size_t saved_mp = cur_mp;
+      FileSet rpseen;
+      for (const auto &prow : part.at("parameters").array()) {
+        auto &pn = prow.at("name").str();
+        require(!pn.empty() && !pn.contains("::") && !keyword(pn));
+        require(rpseen.insert(pn).second);
+        node->req_params.push_back(
+            {pn, site(prow), read_req_type(prow.at("type"))});
+        ++cur_mp;
+      }
+      auto &rrows = part.at("requirements").array();
+      require(!rrows.empty() && rrows.size() <= 64);
+      for (const auto &rrow : rrows) {
+        DependentValue::Requirement req;
+        req.loc = site(rrow);
+        auto &rk = rrow.at("kind").str();
+        if (rk == "simple") {
+          req.kind = DependentValue::Requirement::Kind::Simple;
+          req.expr = self(self, rrow.at("expression"), depth + 1);
+        } else if (rk == "type") {
+          req.kind = DependentValue::Requirement::Kind::Type;
+          req.type = read_req_type(rrow.at("type"));
+        } else if (rk == "nested") {
+          req.kind = DependentValue::Requirement::Kind::Nested;
+          req.expr = self(self, rrow.at("expression"), depth + 1);
+        } else {
+          require(rk == "compound");
+          req.kind = DependentValue::Requirement::Kind::Compound;
+          req.expr = self(self, rrow.at("expression"), depth + 1);
+          if (!rrow.get("noexcept").null())
+            req.is_noexcept = rrow.at("noexcept").boolean();
+          if (!rrow.get("concept").null()) {
+            auto &cname = rrow.at("concept").str();
+            require(!cname.empty());
+            req.return_concept = cname;
+            if (!rrow.get("concept_args").null()) {
+              for (const auto &arg : rrow.at("concept_args").array()) {
+                auto &ak = arg.at("kind").str();
+                if (ak == "type-parameter") {
+                  auto i = arg.at("index").integer();
+                  require(i >= 0 && vis_param_ok(size_t(i), true));
+                  req.return_concept_args.push_back(
+                      {size_t(i), std::nullopt, nullptr});
+                } else if (ak == "scalar") {
+                  auto sk = DependentValue::scalar_kind(arg.at("type").str());
+                  require(sk.has_value() && *sk != K::Null);
+                  req.return_concept_args.push_back(
+                      {std::nullopt, *sk, nullptr});
+                } else if (ak == "decltype") {
+                  req.return_concept_args.push_back(
+                      {std::nullopt, std::nullopt, nullptr,
+                       self(self, arg.at("expression"), depth + 1)});
+                } else {
+                  require(ak == "value");
+                  req.return_concept_args.push_back(
+                      {std::nullopt, std::nullopt,
+                       self(self, arg.at("expression"), depth + 1)});
+                }
+              }
+            }
+          }
+        }
+        node->requirements.push_back(std::move(req));
+      }
+      cur_mp = saved_mp;
     } else if (kind == "concept-id") {
       auto &cname = part.at("name").str();
       require(!cname.empty());

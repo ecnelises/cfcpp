@@ -1863,6 +1863,42 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_requires_expr(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_requires_expr.cppm",
+                         "semantic-requires-expr.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_requires_expr.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_requires_expr.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_requires_expr.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "requires"', dumped)
+            (self.path / "semantic_requires_expr.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_requires_expr.cfmi",
+                        "semantic-requires-expr.cpp")
+            self.write("bad_req.cpp",
+                       "import semantic_requires_expr;\n"
+                       "int x = read_val(WideHolder{1});\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_requires_expr.cfmi",
+                            "bad_req.cpp")
+            self.fixture("semantic_requires_expr.cppm")
+            self.invoke("", "-std=c++20", "-c", "semantic_requires_expr.cppm",
+                        "-o", "sre.o", "--module-semantic-only",
+                        "--module-output=sre.cfmi")
+            (self.path / "semantic_requires_expr.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=sre.cfmi",
+                        "semantic-requires-expr.cpp", "sre.o", "-o", "sre-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sre-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_decltype(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_decltype.cppm", "semantic-decltype.cpp"):

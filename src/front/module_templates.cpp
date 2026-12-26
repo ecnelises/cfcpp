@@ -55,6 +55,15 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
     if (a.decltype_expr)
       a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
   }
+  for (auto &req : node->requirements) {
+    req.expr = rebind_enums(req.expr, ctx, scope);
+    for (auto &a : req.return_concept_args) {
+      if (a.value)
+        a.value = rebind_enums(a.value, ctx, scope);
+      if (a.decltype_expr)
+        a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
+    }
+  }
   for (auto &el : node->elements)
     el = rebind_enums(el, ctx, scope);
   node->left = rebind_enums(node->left, ctx, scope);
