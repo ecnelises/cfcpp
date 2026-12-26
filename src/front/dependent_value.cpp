@@ -552,6 +552,7 @@ struct ValueReader {
   std::span<const Token> input;
   std::span<const string> fields;
   std::span<const string> method_params;
+  bool allow_this_fields = false;
   size_t count = 0;
   size_t nodes = 0;
 
@@ -638,7 +639,8 @@ struct ValueReader {
         node->callee_name = member.text;
         node->call_args = std::move(parsed_args);
       } else {
-        if (std::ranges::find(fields, member.text) == fields.end())
+        if (std::ranges::find(fields, member.text) == fields.end() &&
+            (!allow_this_fields || !member.id() || keyword(member.text)))
           return {};
         node->field_name = member.text;
       }
@@ -1148,8 +1150,10 @@ ValuePattern DependentValue::parse(Context &ctx, const Template &def,
                                    std::span<const Token> tokens,
                                    std::span<const string> fields,
                                    bool allow_init,
-                                   std::span<const string> method_params) {
-  ValueReader reader{ctx, def, tokens, fields, method_params};
+                                   std::span<const string> method_params,
+                                   bool allow_this_fields) {
+  ValueReader reader{ctx,    def,           tokens,
+                     fields, method_params, allow_this_fields};
   auto value = allow_init && !tokens.empty() && tokens.front().is("{")
                    ? reader.initializer(0)
                    : reader.conditional(0);
@@ -1159,7 +1163,7 @@ ValuePattern DependentValue::parse(Context &ctx, const Template &def,
 ValuePattern DependentValue::parse_return_body(
     Context &ctx, const Template &def, std::span<const Token> body_tokens,
     std::span<const string> fields, std::span<const string> method_params,
-    string_view self_name) {
+    string_view self_name, bool allow_this_fields) {
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -1200,7 +1204,7 @@ ValuePattern DependentValue::parse_return_body(
           expr_toks.back().is("}"))
         expr_toks = expr_toks.subspan(1);
       return DependentValue::parse(ctx, def, expr_toks, fields, true,
-                                   cur_params);
+                                   cur_params, allow_this_fields);
     }
     if (toks.front().is("if")) {
       auto if_loc = toks.front().loc;
@@ -1216,8 +1220,8 @@ ValuePattern DependentValue::parse_return_body(
       if (close_p >= toks.size() || close_p <= pos + 1)
         return {};
       auto cond_toks = toks.subspan(pos + 1, close_p - (pos + 1));
-      auto cond =
-          DependentValue::parse(ctx, def, cond_toks, fields, false, cur_params);
+      auto cond = DependentValue::parse(ctx, def, cond_toks, fields, false,
+                                        cur_params, allow_this_fields);
       if (!cond)
         return {};
       size_t arm_start = close_p + 1;
@@ -1551,12 +1555,17 @@ Result<Expr> DependentValue::substitute(
       }
     }
     if (!node.field_name.empty()) {
-      if (!self || !owner || !owner->field(node.field_name))
+      if (!self || !owner)
         return failure("unresolved member '" + node.field_name +
                            "' in default member initializer",
                        "E.init.member", node.loc);
-      return p.member(p.unary("*", ctx.use(self, node.loc), node.loc),
-                      node.field_name, node.loc, false);
+      try {
+        return p.member(p.unary("*", ctx.use(self, node.loc), node.loc),
+                        node.field_name, node.loc, false);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                       node.loc);
+      }
     }
     if (!node.object_name.empty()) {
       if (mod_prefix.empty())

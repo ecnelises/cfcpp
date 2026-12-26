@@ -415,87 +415,89 @@ DependentClass::parse(Context &ctx, const Template &def) {
         (members[0].is("friend") || members[0].is("constexpr") ||
          members[0].is("bool"))) {
       auto end = std::ranges::find(members, ";", &Token::text);
-      if (end == members.end())
-        return {};
-      size_t s = 0;
-      bool is_friend = false, saw_constexpr = false, dup_spec = false;
-      while (s < size_t(end - members.begin()) &&
-             (members[s].is("friend") || members[s].is("constexpr"))) {
-        bool &flag = members[s].is("friend") ? is_friend : saw_constexpr;
-        if (flag) {
-          dup_spec = true;
-          break;
-        }
-        flag = true;
-        ++s;
-      }
-      bool looks_eq = s + 3 < size_t(end - members.begin()) &&
-                      members[s].is("bool") && members[s + 1].is("operator") &&
-                      members[s + 2].is("==") && members[s + 3].is("(");
-      if (looks_eq) {
-        if (dup_spec)
-          return {};
-        const auto &cname = body[1].text;
-        size_t p = s + 4;
-        size_t close = p;
-        while (close < size_t(end - members.begin()) && !members[close].is(")"))
-          ++close;
-        if (close >= size_t(end - members.begin()))
-          return {};
-        auto parse_eq_param = [&](std::span<const Token> pt,
-                                  bool &by_val) -> bool {
-          if (pt.size() >= 3 && pt[0].is("const") && pt[1].is(cname) &&
-              pt[2].is("&")) {
-            by_val = false;
-            return pt.size() == 3 ||
-                   (pt.size() == 4 && pt[3].id() && !keyword(pt[3].text));
+      if (end != members.end()) {
+        size_t s = 0;
+        bool is_friend = false, saw_constexpr = false, dup_spec = false;
+        while (s < size_t(end - members.begin()) &&
+               (members[s].is("friend") || members[s].is("constexpr"))) {
+          bool &flag = members[s].is("friend") ? is_friend : saw_constexpr;
+          if (flag) {
+            dup_spec = true;
+            break;
           }
-          if (pt.size() >= 1 && pt[0].is(cname)) {
-            by_val = true;
-            return pt.size() == 1 ||
-                   (pt.size() == 2 && pt[1].id() && !keyword(pt[1].text));
+          flag = true;
+          ++s;
+        }
+        bool looks_eq = s + 3 < size_t(end - members.begin()) &&
+                        members[s].is("bool") &&
+                        members[s + 1].is("operator") &&
+                        members[s + 2].is("==") && members[s + 3].is("(");
+        if (looks_eq) {
+          if (dup_spec)
+            return {};
+          const auto &cname = body[1].text;
+          size_t p = s + 4;
+          size_t close = p;
+          while (close < size_t(end - members.begin()) &&
+                 !members[close].is(")"))
+            ++close;
+          if (close >= size_t(end - members.begin()))
+            return {};
+          auto parse_eq_param = [&](std::span<const Token> pt,
+                                    bool &by_val) -> bool {
+            if (pt.size() >= 3 && pt[0].is("const") && pt[1].is(cname) &&
+                pt[2].is("&")) {
+              by_val = false;
+              return pt.size() == 3 ||
+                     (pt.size() == 4 && pt[3].id() && !keyword(pt[3].text));
+            }
+            if (pt.size() >= 1 && pt[0].is(cname)) {
+              by_val = true;
+              return pt.size() == 1 ||
+                     (pt.size() == 2 && pt[1].id() && !keyword(pt[1].text));
+            }
+            return false;
+          };
+          auto plist = members.subspan(p, close - p);
+          bool by_value = false;
+          if (!is_friend) {
+            if (!parse_eq_param(plist, by_value) || by_value)
+              return {};
+          } else {
+            auto comma = std::ranges::find(plist, ",", &Token::text);
+            if (comma == plist.end())
+              return {};
+            bool bv1 = false, bv2 = false;
+            auto p1 = plist.first(size_t(comma - plist.begin()));
+            auto p2 = plist.subspan(size_t(comma - plist.begin()) + 1);
+            if (!parse_eq_param(p1, bv1) || !parse_eq_param(p2, bv2) ||
+                bv1 != bv2)
+              return {};
+            by_value = bv1;
           }
-          return false;
-        };
-        auto plist = members.subspan(p, close - p);
-        bool by_value = false;
-        if (!is_friend) {
-          if (!parse_eq_param(plist, by_value) || by_value)
+          size_t tail = close + 1;
+          size_t limit = size_t(end - members.begin());
+          if (!is_friend) {
+            if (tail >= limit || !members[tail].is("const"))
+              return {};
+            ++tail;
+          }
+          bool is_noexcept = false;
+          if (tail < limit && members[tail].is("noexcept")) {
+            is_noexcept = true;
+            ++tail;
+          }
+          if (tail + 2 != limit || !members[tail].is("=") ||
+              !members[tail + 1].is("default"))
             return {};
-        } else {
-          auto comma = std::ranges::find(plist, ",", &Token::text);
-          if (comma == plist.end())
-            return {};
-          bool bv1 = false, bv2 = false;
-          auto p1 = plist.first(size_t(comma - plist.begin()));
-          auto p2 = plist.subspan(size_t(comma - plist.begin()) + 1);
-          if (!parse_eq_param(p1, bv1) || !parse_eq_param(p2, bv2) ||
-              bv1 != bv2)
-            return {};
-          by_value = bv1;
+          result->defaulted_eqs.push_back({members[0].loc, current_access,
+                                           is_friend, by_value, is_noexcept});
+          members = members.subspan(limit + 1);
+          continue;
         }
-        size_t tail = close + 1;
-        size_t limit = size_t(end - members.begin());
-        if (!is_friend) {
-          if (tail >= limit || !members[tail].is("const"))
-            return {};
-          ++tail;
-        }
-        bool is_noexcept = false;
-        if (tail < limit && members[tail].is("noexcept")) {
-          is_noexcept = true;
-          ++tail;
-        }
-        if (tail + 2 != limit || !members[tail].is("=") ||
-            !members[tail + 1].is("default"))
+        if (is_friend)
           return {};
-        result->defaulted_eqs.push_back(
-            {members[0].loc, current_access, is_friend, by_value, is_noexcept});
-        members = members.subspan(limit + 1);
-        continue;
       }
-      if (is_friend)
-        return {};
     }
     if (!result->is_union && !members.empty() && !members[0].is("[") &&
         !members[0].is("alignas") && !members[0].is("mutable") &&
@@ -1231,6 +1233,32 @@ DependentClass::parse(Context &ctx, const Template &def) {
     result->fields.push_back(std::move(field));
     members = members.subspan(size_t(end - members.begin()) + 1);
   }
+  vector<string> method_fields = earlier_fields;
+  if (!result->bases.empty()) {
+    vector<const Record *> queue;
+    std::unordered_set<const Record *> visited;
+    for (auto &b : result->bases) {
+      if (b.type.fixed && b.type.fixed->object() &&
+          b.type.fixed->record->complete &&
+          visited.insert(b.type.fixed->record).second)
+        queue.push_back(b.type.fixed->record);
+    }
+    for (size_t qi = 0; qi < queue.size(); ++qi) {
+      const Record *rec = queue[qi];
+      for (auto *f : rec->fields) {
+        if (f->is_base) {
+          if (f->type && f->type->object() && f->type->record->complete &&
+              visited.insert(f->type->record).second)
+            queue.push_back(f->type->record);
+        } else if (!f->name.empty() &&
+                   std::ranges::find(method_fields, f->name) ==
+                       method_fields.end()) {
+          method_fields.push_back(f->name);
+        }
+      }
+    }
+  }
+  bool has_bases = !result->bases.empty();
   for (auto &pc : pending_ctors) {
     FileSet seen_fields;
     vector<bool> seen_bases(result->bases.size(), false);
@@ -1255,8 +1283,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
       ci.value_init = pci.value_init;
       ci.delegating = pci.delegating;
       for (auto &arg_toks : pci.arg_tokens) {
-        auto parsed = DependentValue::parse(ctx, def, arg_toks, earlier_fields,
-                                            true, pc.param_names);
+        auto parsed = DependentValue::parse(ctx, def, arg_toks, method_fields,
+                                            true, pc.param_names, has_bases);
         if (!parsed)
           return {};
         ci.args.push_back(std::move(parsed));
@@ -1268,13 +1296,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
   for (auto &pm : pending_methods) {
     auto allowed_fields = pm.method.is_static
                               ? std::span<const string>{}
-                              : std::span<const string>(earlier_fields);
+                              : std::span<const string>(method_fields);
     string_view self_name =
         pm.method.result.self_type && pm.method.result.layers.empty()
             ? string_view(body[1].text)
             : string_view{};
     pm.method.return_expr = DependentValue::parse_return_body(
-        ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name);
+        ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name,
+        !pm.method.is_static && has_bases);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));

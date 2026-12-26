@@ -1216,6 +1216,36 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_inherited_fields(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_inherited_fields.cppm",
+                         "semantic-inherited-fields.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_inherited_fields.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_inherited_fields.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_inherited_fields.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_inherited_fields.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_inherited_fields.cfmi",
+                        "semantic-inherited-fields.cpp")
+            self.fixture("semantic_inherited_fields.cppm")
+            self.invoke("", "-c", "semantic_inherited_fields.cppm", "-o",
+                        "sif.o", "--module-semantic-only",
+                        "--module-output=sif.cfmi")
+            (self.path / "semantic_inherited_fields.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sif.cfmi",
+                        "semantic-inherited-fields.cpp", "sif.o", "-o",
+                        "sif-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sif-app"],
+                               timeout=15).returncode, 42)
+
         def test_semantic_delegating_ctor(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_delegating_ctor.cppm",

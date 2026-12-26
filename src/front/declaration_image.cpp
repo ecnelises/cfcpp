@@ -464,7 +464,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
                         std::span<const string> fields = {},
                         bool allow_member_calls = false,
                         size_t method_param_count = 0, bool allow_if = false,
-                        bool ordinary_params = false) {
+                        bool ordinary_params = false,
+                        bool allow_inherited_fields = false) {
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
@@ -523,7 +524,9 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       }
     } else if (kind == "field") {
       auto &fname = part.at("name").str();
-      require(std::ranges::find(fields, fname) != fields.end());
+      require(allow_inherited_fields
+                  ? (!fname.empty() && !fname.contains("::") && !keyword(fname))
+                  : std::ranges::find(fields, fname) != fields.end());
       node->field_name = fname;
     } else if (kind == "object") {
       auto &oname = part.at("name").str();
@@ -2399,7 +2402,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             for (auto &a : irow.at("arguments").array())
               ci.args.push_back(read_value(a, entry.parameters, earlier_fields,
-                                           false, tc.params.size()));
+                                           false, tc.params.size(), false,
+                                           false, !body.bases.empty()));
             require(ci.value_init == ci.args.empty());
             tc.inits.push_back(std::move(ci));
           }
@@ -2495,7 +2499,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tm.return_expr =
               read_value(mrow.at("return_expr"), entry.parameters,
                          is_static ? std::span<const string>{} : earlier_fields,
-                         !is_static, tm.params.size(), true);
+                         !is_static, tm.params.size(), true, false,
+                         !is_static && !body.bases.empty());
           body.methods.push_back(std::move(tm));
         }
       }
