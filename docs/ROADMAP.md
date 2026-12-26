@@ -83,12 +83,15 @@ library requirement with a reproducible example.
    `requires`-clauses, simple `DependentValue` concepts, `constexpr` and
    `inline constexpr` variable templates (including pointer/array types,
    braced aggregate/array initializers, and explicit specializations),
-   conditional ternary expressions (`?:`) in `DependentValue`,
+   conditional ternary expressions (`?:`), `static_cast`, and single-token
+   scalar/template-parameter functional casts in `DependentValue`,
    simple return-expression `constexpr`, `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
    methods, unambiguous same-class member calls, explicit specialization
-   methods, and class-template member functions), defaulted `operator==`
-   in class templates, member access specifiers, `alignas`, bit-fields,
+   methods, class-template member functions, and free function templates
+   with deduction, constraints, overloads, and aggregate returns),
+   defaulted `operator==` and defaulted/deleted or empty-body `constexpr`
+   constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,
    private and virtual bases), nested type aliases, `static constexpr`
    data members, class-scope `using enum`, explicit class template

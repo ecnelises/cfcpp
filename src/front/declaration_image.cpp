@@ -1241,6 +1241,20 @@ Json ModuleDeclarations::json() const {
                              {"value", vp.value->json()}};
     } else if (def.is_concept) {
       row["concept"] = true;
+    } else if (def.function) {
+      auto &ft = *def.function;
+      Json::Array ps;
+      for (auto &p : ft.params)
+        ps.emplace_back(Json{{"name", p.name},
+                             {"location", site(p.location)},
+                             {"type", describe(p.type)}});
+      row["function"] = Json{{"result", describe(ft.result)},
+                             {"parameters", std::move(ps)},
+                             {"return_expr", ft.return_expr->json()},
+                             {"constexpr", ft.is_constexpr},
+                             {"consteval", ft.is_consteval},
+                             {"inline", ft.is_inline},
+                             {"noexcept", ft.is_noexcept}};
     } else
       row["target"] = describe(*def.target);
     patterns.push_back(std::move(row));
@@ -2200,8 +2214,38 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           vrow.at("inline").boolean()};
     } else if (!row.get("concept").null() && row.at("concept").boolean()) {
       require(row.get("target").null() && row.get("record").null() &&
-              row.get("variable").null() && entry.constraint);
+              row.get("variable").null() && row.get("function").null() &&
+              entry.constraint);
       entry.is_concept = true;
+    } else if (!row.get("function").null()) {
+      require(row.get("target").null() && row.get("record").null() &&
+              row.get("variable").null() && row.get("concept").null());
+      auto &frow = row.at("function");
+      bool is_constexpr = frow.at("constexpr").boolean();
+      bool is_consteval = frow.at("consteval").boolean();
+      bool is_inline = frow.at("inline").boolean();
+      bool is_noexcept = frow.at("noexcept").boolean();
+      require((is_constexpr || is_consteval || is_inline) &&
+              !(is_constexpr && is_consteval));
+      FunctionTemplate ft;
+      ft.result = read_pattern(frow.at("result"), entry.parameters);
+      FileSet pseen;
+      for (auto &p : frow.at("parameters").array()) {
+        auto &pid = p.at("name").str();
+        if (!pid.empty()) {
+          identifier(pid, dialect);
+          require(pseen.insert(pid).second);
+        }
+        ft.params.push_back(
+            {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
+      }
+      ft.return_expr = read_value(frow.at("return_expr"), entry.parameters, {},
+                                  false, ft.params.size());
+      ft.is_constexpr = is_constexpr;
+      ft.is_consteval = is_consteval;
+      ft.is_inline = is_inline;
+      ft.is_noexcept = is_noexcept;
+      entry.function = std::move(ft);
     } else
       entry.target = read_pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));

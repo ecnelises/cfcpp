@@ -365,6 +365,15 @@ struct ModuleDeclarations {
     ValuePattern value;
     bool is_inline = false;
   };
+  struct FunctionTemplate {
+    Pattern result;
+    vector<ClassTemplate::TemplateMethodParam> params;
+    ValuePattern return_expr;
+    bool is_constexpr = false;
+    bool is_consteval = false;
+    bool is_inline = false;
+    bool is_noexcept = false;
+  };
   struct TypeTemplate {
     string name;
     Loc location, declaration;
@@ -373,6 +382,7 @@ struct ModuleDeclarations {
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;
     std::optional<VariableTemplate> variable;
+    std::optional<FunctionTemplate> function;
     ValuePattern constraint;
     vector<TemplateParameter> parameters;
   };

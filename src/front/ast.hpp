@@ -22,6 +22,7 @@ struct TemplateParam;
 struct DependentType;
 struct DependentClass;
 struct DependentVariable;
+struct DependentFunction;
 struct DependentValue;
 using ValuePattern = std::shared_ptr<const DependentValue>;
 using Ty = Type *;
@@ -628,6 +629,7 @@ struct Template {
   std::shared_ptr<const DependentType> alias_type;
   std::shared_ptr<const DependentClass> class_pattern;
   std::shared_ptr<const DependentVariable> var_pattern;
+  std::shared_ptr<const DependentFunction> func_pattern;
   Loc alias_location;
   std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);

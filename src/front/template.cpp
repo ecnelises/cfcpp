@@ -1913,6 +1913,9 @@ void Parser::template_decl(bool external) {
     def.class_pattern = DependentClass::parse(ctx, def);
   if (def.variable && !def.is_concept)
     def.var_pattern = DependentVariable::parse(ctx, def);
+  if (!def.record && !def.alias && !def.variable && !def.guide &&
+      !def.constructor)
+    def.func_pattern = DependentFunction::parse(ctx, def);
   if (def.is_concept && !def.owner && !def.partial && !def.params.empty() &&
       def.constraint.empty() && def.trailing.empty())
     def.constraint_expr = DependentValue::parse(ctx, def, def.body);
@@ -1930,8 +1933,10 @@ void Parser::template_decl(bool external) {
       def.alias_type = std::make_shared<DependentType>(std::move(*type));
     }
   }
-  if ((def.class_pattern || def.alias_type || def.var_pattern) && !def.owner &&
-      !def.partial && !def.constraint.empty() && def.trailing.empty())
+  if ((def.class_pattern || def.alias_type || def.var_pattern ||
+       def.func_pattern) &&
+      !def.owner && !def.partial && !def.constraint.empty() &&
+      def.trailing.empty())
     def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)
@@ -2699,6 +2704,74 @@ void Parser::instantiate_function(const Template &def) {
     translation_unit();
 }
 
+void Parser::instantiate_semantic_function(const Template &def) {
+  auto &fp = *def.func_pattern;
+  auto res = require_input(fp.result.substitute(ctx, def, scopes.back()));
+  complete_class(res, fp.loc);
+  if (!res || res->ref() || res->is_volatile || res->k == K::Void ||
+      res->incomplete())
+    diagnostic(fp.loc, "invalid return type in semantic function template");
+  Function f;
+  f.name = def.name;
+  f.loc = fp.loc;
+  f.result = res;
+  f.constant = fp.is_constexpr || fp.is_consteval;
+  f.immediate = fp.is_consteval;
+  f.inline_decl = true;
+  f.weak = true;
+  f.defined = true;
+  f.instantiated = true;
+  f.function_template = true;
+  f.constrained = constrained;
+  f.template_order = template_order;
+  f.no_throw = fp.is_noexcept;
+  f.explicit_noexcept = fp.is_noexcept;
+  f.pattern = &def;
+  vector<TemplateArgument> param_bindings;
+  param_bindings.reserve(fp.params.size());
+  for (auto &tp : fp.params) {
+    auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+    complete_class(pt, tp.loc);
+    if (!pt || pt->k == K::Void || pt->array())
+      diagnostic(tp.loc,
+                 "invalid parameter type in semantic function template");
+    auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+    f.params.push_back(param);
+    param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+  }
+  auto eval_ret = [&](auto &&self_fn, Ty target,
+                      const DependentValue &node) -> Expr {
+    if (node.is_init) {
+      bool is_arr = target->array();
+      bool is_agg = target->object() && !target->record->is_union &&
+                    target->record->aggregate();
+      if (!is_arr && !is_agg)
+        diagnostic(node.loc, "invalid aggregate return initializer");
+      size_t max_count =
+          is_arr ? size_t(target->count) : target->record->fields.size();
+      if (node.elements.size() > max_count)
+        diagnostic(node.loc, "too many return initializers");
+      Args items;
+      items.reserve(node.elements.size());
+      for (size_t i = 0; i < node.elements.size(); ++i) {
+        Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
+        items.push_back(self_fn(self_fn, elem_type, *node.elements[i]));
+      }
+      auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+      return initialize(target, list, true);
+    }
+    auto sub = require_input(node.substitute(
+        ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+    return initialize(target, sub);
+  };
+  Expr val = eval_ret(eval_ret, f.result, *fp.return_expr);
+  Expr ret = ctx.make(N::Return, fp.return_expr->loc, nullptr, {val});
+  f.body = ctx.make(N::Block, fp.loc, nullptr, {ret});
+  f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);
+  auto *entry = ctx.introduce_function(std::move(f));
+  ctx.instantiated[specialization] = entry;
+}
+
 Overloads Parser::specialize(const string &name,
                              TemplateArguments explicit_args, const Args &args,
                              Loc loc, const AssociatedClasses *associated,
@@ -2806,7 +2879,10 @@ Overloads Parser::specialize(const string &name,
           p.scopes.push_back(std::move(bindings));
           p.specialization = key;
           p.local_specialization = p.scopes.back().local_arguments;
-          p.instantiate_function(*def);
+          if (def->func_pattern)
+            p.instantiate_semantic_function(*def);
+          else
+            p.instantiate_function(*def);
         }
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);

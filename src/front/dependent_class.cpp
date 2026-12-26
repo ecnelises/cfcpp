@@ -1405,4 +1405,351 @@ DependentVariable::parse(Context &ctx, const Template &def) {
   return std::make_shared<DependentVariable>(DependentVariable{
       name_tok.loc, std::move(*pattern), std::move(val), saw_inline});
 }
+
+std::shared_ptr<const DependentFunction>
+DependentFunction::parse(Context &ctx, const Template &def) {
+  auto body = std::span(def.body);
+  if (def.record || def.alias || def.variable || def.guide || def.constructor ||
+      def.forward || def.partial || def.owner || def.friend_class ||
+      def.params.empty() || body.size() < 7)
+    return {};
+  for (size_t pi = 0; pi < def.params.size(); ++pi) {
+    const auto &param = def.params[pi];
+    bool pack_ok =
+        param.pack && pi + 1 == def.params.size() && !param.has_default();
+    if ((param.pack && !pack_ok) || param.template_params ||
+        (!param.type && !DependentValue::supported(param)))
+      return {};
+  }
+  size_t s = 0;
+  bool saw_constexpr = false, saw_consteval = false, saw_inline = false;
+  while (s < body.size() && (body[s].is("constexpr") ||
+                             body[s].is("consteval") || body[s].is("inline"))) {
+    bool &flag = body[s].is("constexpr")   ? saw_constexpr
+                 : body[s].is("consteval") ? saw_consteval
+                                           : saw_inline;
+    if (flag)
+      return {};
+    flag = true;
+    ++s;
+  }
+  if (!(saw_constexpr || saw_consteval || saw_inline) ||
+      (saw_constexpr && saw_consteval) || s >= body.size())
+    return {};
+  size_t scan = s;
+  while (scan < body.size() && !body[scan].is(";") && !body[scan].is("=") &&
+         !body[scan].is("{") && !body[scan].is("("))
+    ++scan;
+  if (scan >= body.size() || !body[scan].is("(") || scan < s + 2)
+    return {};
+  auto &fname_tok = body[scan - 1];
+  if (!fname_tok.id() || !fname_tok.is(unqualified(def.name)) ||
+      keyword(fname_tok.text))
+    return {};
+  int pdepth = 0;
+  size_t close_p = scan;
+  while (close_p < body.size()) {
+    if (body[close_p].is("("))
+      ++pdepth;
+    else if (body[close_p].is(")")) {
+      if (--pdepth == 0)
+        break;
+    }
+    ++close_p;
+  }
+  if (close_p >= body.size() || pdepth != 0)
+    return {};
+  size_t tail = close_p + 1;
+  bool is_noexcept = false;
+  if (tail < body.size() && body[tail].is("noexcept")) {
+    is_noexcept = true;
+    ++tail;
+  }
+  if (tail + 3 >= body.size() || !body[tail].is("{") ||
+      !body[tail + 1].is("return"))
+    return {};
+  int bdepth = 0;
+  size_t close_b = tail;
+  while (close_b < body.size()) {
+    if (body[close_b].is("{"))
+      ++bdepth;
+    else if (body[close_b].is("}")) {
+      if (--bdepth == 0)
+        break;
+    }
+    ++close_b;
+  }
+  if (close_b >= body.size() || bdepth != 0 || close_b < tail + 4 ||
+      !body[close_b - 1].is(";"))
+    return {};
+  size_t after = close_b + 1;
+  if (after < body.size() && body[after].is(";"))
+    ++after;
+  if (after != body.size())
+    return {};
+  size_t ret_start = tail + 2;
+  size_t ret_end = close_b - 1;
+  int inner_b = 0;
+  for (size_t k = ret_start; k < ret_end; ++k) {
+    if (body[k].is("{"))
+      ++inner_b;
+    else if (body[k].is("}"))
+      --inner_b;
+    else if (inner_b == 0 && body[k].is(";"))
+      return {};
+  }
+  if (ret_end <= ret_start)
+    return {};
+  auto ret_type_toks = body.subspan(s, (scan - 1) - s);
+  auto res_type = DependentType::parse(ctx, def, ret_type_toks);
+  if (!res_type ||
+      (res_type->fixed && res_type->fixed->k == K::Void &&
+       res_type->layers.empty()) ||
+      std::ranges::any_of(res_type->layers, [](auto &l) {
+        return l.kind == K::Ref || l.kind == K::RRef;
+      }))
+    return {};
+  auto fn = std::make_shared<DependentFunction>();
+  fn->loc = fname_tok.loc;
+  fn->result = std::move(*res_type);
+  fn->is_constexpr = saw_constexpr;
+  fn->is_consteval = saw_consteval;
+  fn->is_inline = saw_inline;
+  fn->is_noexcept = is_noexcept;
+  auto plist = body.subspan(scan + 1, close_p - (scan + 1));
+  vector<string> param_names;
+  FileSet pseen;
+  while (!plist.empty()) {
+    int angle = 0, paren = 0, bracket = 0;
+    size_t comma = 0;
+    while (comma < plist.size()) {
+      auto &tok = plist[comma];
+      if (!angle && !paren && !bracket && tok.is(","))
+        break;
+      if (tok.is("("))
+        ++paren;
+      else if (tok.is(")") && paren > 0)
+        --paren;
+      else if (tok.is("["))
+        ++bracket;
+      else if (tok.is("]") && bracket > 0)
+        --bracket;
+      else if (!paren && !bracket && tok.is("<"))
+        ++angle;
+      else if (!paren && !bracket && tok.is(">") && angle > 0)
+        --angle;
+      else if (!paren && !bracket && tok.is(">>") && angle > 0)
+        angle = angle >= 2 ? angle - 2 : 0;
+      ++comma;
+    }
+    auto part = plist.first(comma);
+    if (part.empty() || std::ranges::any_of(part, [](auto &tok) {
+          return tok.is("=") || tok.is("...");
+        }))
+      return {};
+    string pname;
+    Loc ploc = part.front().loc;
+    auto ptype_span = part;
+    if (part.size() >= 2 && part.back().id() && !keyword(part.back().text) &&
+        std::ranges::find(def.params, part.back().text, &TemplateParam::name) ==
+            def.params.end()) {
+      pname = part.back().text;
+      ploc = part.back().loc;
+      ptype_span = part.first(part.size() - 1);
+    }
+    if (!pname.empty() && !pseen.insert(pname).second)
+      return {};
+    auto ptype = DependentType::parse(ctx, def, ptype_span);
+    if (!ptype)
+      return {};
+    fn->params.push_back({pname, ploc, std::move(*ptype)});
+    param_names.push_back(std::move(pname));
+    if (comma == plist.size())
+      break;
+    plist = plist.subspan(comma + 1);
+  }
+  auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
+  fn->return_expr =
+      DependentValue::parse(ctx, def, ret_tokens, {}, true, param_names);
+  if (!fn->return_expr)
+    return {};
+  return fn;
+}
+
+Tokens DependentFunction::canonical_signature(const Template &def) const {
+  Tokens out;
+  auto emit_id = [&](const string &s, const Loc &l, bool is_param = false) {
+    Token tok{Kind::Id, s, l};
+    tok.template_parameter = is_param;
+    out.push_back(std::move(tok));
+  };
+  auto emit_punct = [&](const string &s, const Loc &l) {
+    out.push_back({Kind::Punct, s, l});
+  };
+  auto emit_qualified = [&](const string &full, const Loc &l) {
+    if (full.contains(' ')) {
+      size_t pos = 0;
+      while (pos < full.size()) {
+        while (pos < full.size() && full[pos] == ' ')
+          ++pos;
+        if (pos >= full.size())
+          break;
+        size_t start = pos;
+        while (pos < full.size() && full[pos] != ' ')
+          ++pos;
+        emit_id(full.substr(start, pos - start), l);
+      }
+      return;
+    }
+    if (full.contains("::"))
+      emit_punct("::", l);
+    size_t pos = 0;
+    while (pos < full.size()) {
+      auto next = full.find("::", pos);
+      if (next == string::npos) {
+        emit_id(full.substr(pos), l);
+        break;
+      }
+      if (next > pos)
+        emit_id(full.substr(pos, next - pos), l);
+      emit_punct("::", l);
+      pos = next + 2;
+    }
+  };
+  auto emit_value = [&](auto &&self, const DependentValue &v) -> void {
+    if (v.parameter) {
+      emit_id(def.params[*v.parameter].name, v.loc, true);
+    } else if (v.pack_size_param) {
+      emit_id("sizeof", v.loc);
+      emit_punct("...", v.loc);
+      emit_punct("(", v.loc);
+      emit_id(def.params[*v.pack_size_param].name, v.loc, true);
+      emit_punct(")", v.loc);
+    } else if (v.type_query_param) {
+      emit_id(v.op, v.loc);
+      emit_punct("(", v.loc);
+      emit_id(def.params[*v.type_query_param].name, v.loc, true);
+      emit_punct(")", v.loc);
+    } else if (v.op == "cast" && v.left) {
+      emit_id("static_cast", v.loc);
+      emit_punct("<", v.loc);
+      if (v.cast_param)
+        emit_id(def.params[*v.cast_param].name, v.loc, true);
+      else if (v.cast_kind == K::Enum && v.enum_type)
+        emit_qualified(v.enum_type->name, v.loc);
+      else if (v.cast_kind)
+        emit_qualified(string(DependentValue::scalar_name(*v.cast_kind)),
+                       v.loc);
+      emit_punct(">", v.loc);
+      emit_punct("(", v.loc);
+      self(self, *v.left);
+      emit_punct(")", v.loc);
+    } else if (v.op == "?:" && v.left && v.right && v.third) {
+      emit_punct("(", v.loc);
+      self(self, *v.left);
+      emit_punct("?", v.loc);
+      self(self, *v.right);
+      emit_punct(":", v.loc);
+      self(self, *v.third);
+      emit_punct(")", v.loc);
+    } else if (v.left && !v.right) {
+      emit_punct(v.op, v.loc);
+      emit_punct("(", v.loc);
+      self(self, *v.left);
+      emit_punct(")", v.loc);
+    } else if (v.left && v.right) {
+      emit_punct("(", v.loc);
+      self(self, *v.left);
+      emit_punct(v.op, v.loc);
+      self(self, *v.right);
+      emit_punct(")", v.loc);
+    } else if (v.literal_kind == K::Bool) {
+      emit_id(v.literal ? "true" : "false", v.loc);
+    } else if (v.literal_kind == K::Null) {
+      emit_id("nullptr", v.loc);
+    } else {
+      string lit = DependentValue::signed_kind(v.literal_kind)
+                       ? to_string(int64_t(v.literal))
+                       : to_string(v.literal);
+      out.push_back({Kind::Number, lit, v.loc});
+    }
+  };
+  auto emit_type = [&](auto &&self, const DependentType &dt) -> void {
+    if (dt.cv.constant)
+      emit_id("const", dt.loc);
+    if (dt.cv.vol)
+      emit_id("volatile", dt.loc);
+    if (dt.parameter) {
+      emit_id(def.params[*dt.parameter].name, dt.loc, true);
+    } else if (dt.fixed) {
+      emit_qualified(dt.fixed->name, dt.loc);
+    } else if (dt.nested) {
+      emit_qualified(dt.nested->pattern->name, dt.loc);
+      emit_punct("<", dt.loc);
+      for (size_t i = 0; i < dt.nested->arguments.size(); ++i) {
+        if (i)
+          emit_punct(",", dt.loc);
+        if (auto *t = std::get_if<DependentType>(&dt.nested->arguments[i]))
+          self(self, *t);
+        else
+          emit_value(emit_value,
+                     *std::get<ValuePattern>(dt.nested->arguments[i]));
+      }
+      emit_punct(">", dt.loc);
+    }
+    size_t first_arr = dt.layers.size();
+    for (size_t i = 0; i < dt.layers.size(); ++i) {
+      if (dt.layers[i].kind == K::Array) {
+        first_arr = i;
+        break;
+      }
+    }
+    bool wrap_ptr = first_arr > 0 && first_arr < dt.layers.size();
+    if (wrap_ptr)
+      emit_punct("(", dt.loc);
+    for (size_t i = 0; i < first_arr; ++i) {
+      const auto &l = dt.layers[i];
+      if (l.kind == K::Ptr) {
+        emit_punct("*", l.loc);
+        if (l.cv.constant)
+          emit_id("const", l.loc);
+        if (l.cv.vol)
+          emit_id("volatile", l.loc);
+      } else if (l.kind == K::Ref)
+        emit_punct("&", l.loc);
+      else if (l.kind == K::RRef)
+        emit_punct("&&", l.loc);
+    }
+    if (wrap_ptr)
+      emit_punct(")", dt.loc);
+    for (size_t i = dt.layers.size(); i > first_arr; --i) {
+      const auto &l = dt.layers[i - 1];
+      emit_punct("[", l.loc);
+      if (l.bound)
+        emit_value(emit_value, *l.bound);
+      emit_punct("]", l.loc);
+    }
+  };
+  if (is_constexpr)
+    emit_id("constexpr", loc);
+  if (is_consteval)
+    emit_id("consteval", loc);
+  if (is_inline)
+    emit_id("inline", loc);
+  emit_type(emit_type, result);
+  emit_id(string(unqualified(def.name)), loc);
+  emit_punct("(", loc);
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i)
+      emit_punct(",", loc);
+    emit_type(emit_type, params[i].type);
+    if (!params[i].name.empty())
+      emit_id(params[i].name, params[i].loc);
+  }
+  emit_punct(")", loc);
+  if (is_noexcept)
+    emit_id("noexcept", loc);
+  emit_punct(";", loc);
+  return out;
+}
 } // namespace cf::front

@@ -1407,7 +1407,12 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     // The image never chooses an arbitrary linker symbol. Recompute
     // it using the same canonical types and owner as a source declaration.
     f.symbol = ctx.mangle(f);
-    if (!symbols.insert(f.symbol).second || ctx.generic.contains(f.name) ||
+    bool generic_ok =
+        !ctx.generic.contains(f.name) ||
+        std::ranges::all_of(ctx.generic.at(f.name), [](const Template *e) {
+          return !e->record && !e->alias && !e->variable;
+        });
+    if (!symbols.insert(f.symbol).second || !generic_ok ||
         ctx.namespaces.contains(f.name) || ctx.names.contains(f.name) ||
         ctx.globals.contains(f.name))
       fail(loc, "conflicting module declarations", "E.module.image");

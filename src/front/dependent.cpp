@@ -16,8 +16,7 @@ const Loc &TemplateParam::default_site() const {
 // dependent nested-name-specifier still requires the full type parser.
 Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
                               std::span<const Token> &tokens) {
-  if ((!def.alias && !def.record && !(def.variable && !def.is_concept)) ||
-      def.owner)
+  if (def.owner || def.is_concept || def.guide || def.constructor)
     return nullptr;
   size_t end = tokens.front().is("::") ? 1 : 0;
   for (;;) {

@@ -1216,6 +1216,57 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_func_templates(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_func_templates.cppm",
+                         "semantic-func-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_func_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_func_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_func_templates.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"function"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_func_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_func_templates.cfmi",
+                        "semantic-func-templates.cpp")
+            self.write("bad_constraint.cpp",
+                       "import semantic_func_templates;\n"
+                       "int x = wide_id(char{1});\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_func_templates.cfmi",
+                            "bad_constraint.cpp")
+            self.fixture("semantic_func_templates.cppm")
+            self.invoke("", "-c", "semantic_func_templates.cppm", "-o",
+                        "sft.o", "--module-semantic-only",
+                        "--module-output=sft.cfmi")
+            (self.path / "semantic_func_templates.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sft.cfmi",
+                        "semantic-func-templates.cpp", "sft.o", "-o",
+                        "sft-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sft-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_func_templates;")
+            def bad_both_specs(d):
+                t = next(x for x in d["templates"] if x["name"] == "add")
+                t["function"]["consteval"] = True
+            def bad_param_index(d):
+                t = next(x for x in d["templates"] if x["name"] == "add")
+                t["function"]["return_expr"]["left"]["index"] = 99
+            for corrupt in (bad_both_specs, bad_param_index):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_casts(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_casts.cppm", "semantic-casts.cpp"):

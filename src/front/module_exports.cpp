@@ -227,6 +227,23 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                                      {"type", type_pattern(vp.type, domains)},
                                      {"value", vp.value->json()}};
         }
+        if (t->func_pattern && (semantic || t->body.empty())) {
+          auto &fp = *t->func_pattern;
+          Json::Array ps;
+          for (auto &p : fp.params)
+            ps.emplace_back(Json{{"name", p.name},
+                                 {"location", location(p.loc)},
+                                 {"type", type_pattern(p.type, domains)}});
+          pattern["function"] =
+              Json{{"location", location(fp.loc)},
+                   {"result", type_pattern(fp.result, domains)},
+                   {"parameters", std::move(ps)},
+                   {"return_expr", fp.return_expr->json()},
+                   {"constexpr", fp.is_constexpr},
+                   {"consteval", fp.is_consteval},
+                   {"inline", fp.is_inline},
+                   {"noexcept", fp.is_noexcept}};
+        }
         if (t->class_pattern && (semantic || t->body.empty())) {
           auto &r = *t->class_pattern;
           Json::Array fields;

@@ -147,6 +147,21 @@ struct DependentVariable {
                                                         const Template &def);
 };
 
+struct DependentFunction {
+  Loc loc;
+  DependentType result;
+  vector<DependentClass::MethodParam> params;
+  ValuePattern return_expr;
+  bool is_constexpr = false;
+  bool is_consteval = false;
+  bool is_inline = false;
+  bool is_noexcept = false;
+
+  static std::shared_ptr<const DependentFunction> parse(Context &ctx,
+                                                        const Template &def);
+  Tokens canonical_signature(const Template &def) const;
+};
+
 // [temp.arg.nontype] Positional integral expressions can be formed without
 // repeating name lookup. The ordinary operators and constant evaluator
 // still determine their types, value and validity at substitution time.

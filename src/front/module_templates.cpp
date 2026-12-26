@@ -103,7 +103,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         continue;
       if (def->name != id ||
           (!def->alias_type && !def->class_pattern && !def->var_pattern &&
-           !(def->is_concept && def->constraint_expr)) ||
+           !def->func_pattern && !(def->is_concept && def->constraint_expr)) ||
           def->owner || def->unit_local || def->partial ||
           def->params.empty() ||
           (!def->constraint.empty() && !def->constraint_expr) ||
@@ -114,6 +114,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       bool extra_primary = false;
       for (auto *other : items)
         if (other != def && other->name == id &&
+            !(def->func_pattern && other->func_pattern) &&
             !(other->record && other->params.empty() && other->partial &&
               !other->owner && !other->unit_local) &&
             !(other->variable && !other->is_concept && other->params.empty() &&
@@ -143,6 +144,20 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     } else if (def->is_concept) {
       entry.declaration = def->loc;
       entry.is_concept = true;
+    } else if (def->func_pattern) {
+      auto &fp = *def->func_pattern;
+      entry.declaration = fp.loc;
+      FunctionTemplate ft;
+      ft.result = Pattern::capture(ctx, scope, fp.result);
+      for (auto &p : fp.params)
+        ft.params.push_back(
+            {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
+      ft.return_expr = fp.return_expr;
+      ft.is_constexpr = fp.is_constexpr;
+      ft.is_consteval = fp.is_consteval;
+      ft.is_inline = fp.is_inline;
+      ft.is_noexcept = fp.is_noexcept;
+      entry.function = std::move(ft);
     } else {
       auto &pattern = *def->class_pattern;
       entry.declaration = pattern.loc;
@@ -333,8 +348,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                            ModuleScope &scope) const {
   for (auto &entry : templates) {
     auto id = scope.prefix + "::" + entry.name;
-    if (ctx.namespaces.contains(id) || ctx.names.contains(id) ||
-        ctx.generic.contains(id) || ctx.overloads.contains(id) ||
+    bool fn_template = entry.function.has_value();
+    bool generic_ok =
+        !ctx.generic.contains(id) ||
+        (fn_template &&
+         std::ranges::all_of(ctx.generic.at(id), [](const Template *e) {
+           return !e->record && !e->alias && !e->variable;
+         }));
+    if (ctx.namespaces.contains(id) || ctx.names.contains(id) || !generic_ok ||
+        (!fn_template && ctx.overloads.contains(id)) ||
         ctx.globals.contains(id))
       invalid(entry.location, "declaration");
     auto &def = ctx.templates.emplace_back();
@@ -345,7 +367,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.is_concept = entry.is_concept;
     def.record = entry.record.has_value();
     def.variable = entry.variable.has_value() || entry.is_concept;
-    def.alias = !def.record && !def.variable;
+    def.alias = !def.record && !def.variable && !fn_template;
     def.constraint_expr = rebind_enums(entry.constraint, ctx, scope);
     for (size_t pi = 0; pi < entry.parameters.size(); ++pi) {
       auto &item = entry.parameters[pi];
@@ -512,6 +534,24 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     } else if (entry.is_concept) {
       if (!def.constraint_expr)
         invalid(entry.location, "concept constraint");
+    } else if (entry.function) {
+      auto &ft = *entry.function;
+      if (!ft.return_expr ||
+          !(ft.is_constexpr || ft.is_consteval || ft.is_inline) ||
+          (ft.is_constexpr && ft.is_consteval))
+        invalid(entry.location, "invalid function template");
+      auto fp = std::make_shared<DependentFunction>();
+      fp->loc = entry.declaration;
+      fp->result = ft.result.intern(ctx, scope);
+      for (auto &p : ft.params)
+        fp->params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
+      fp->return_expr = rebind_enums(ft.return_expr, ctx, scope);
+      fp->is_constexpr = ft.is_constexpr;
+      fp->is_consteval = ft.is_consteval;
+      fp->is_inline = ft.is_inline;
+      fp->is_noexcept = ft.is_noexcept;
+      def.body = fp->canonical_signature(def);
+      def.func_pattern = std::move(fp);
     } else {
       def.alias_location = entry.declaration;
       def.alias_type =

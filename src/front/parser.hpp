@@ -604,6 +604,7 @@ class Parser {
   vector<Tokens> template_args();
   bool fixed_explicit(const Template &def) const;
   void instantiate_function(const Template &def);
+  void instantiate_semantic_function(const Template &def);
   Overloads specialize(const string &name, TemplateArguments explicit_args,
                        const Args &args, Loc loc,
                        const AssociatedClasses *associated = nullptr,

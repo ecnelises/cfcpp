@@ -336,9 +336,17 @@ declaration order (preserving access specifiers, `alignas`, bit-fields,
 and `[[no_unique_address]]`), along with concrete, dependent,
 template-id, multiple, private and virtual base classes, nested type
 aliases, `static constexpr` data members, class-scope `using enum`,
-member and hidden-friend defaulted `operator==`, and simple
-return-expression `constexpr`, `consteval`, and `inline` member functions
-(including forward-referenced fields).
+member and hidden-friend defaulted `operator==`, defaulted/deleted
+default, copy, and move constructors, empty-body `constexpr`, `consteval`,
+and `inline` constructors with member and fixed or dependent base
+initializers, and simple return-expression `constexpr`, `consteval`, and
+`inline` member functions (including forward-referenced fields).
+Simple return-expression `constexpr`, `consteval`, and `inline` free
+function templates (with argument deduction, default arguments, simple
+`requires`-clauses, trailing parameter packs, overloads, mixed
+non-template overloads, and braced aggregate returns) and `static_cast` /
+single-token scalar and template-parameter functional casts in
+`DependentValue` follow the same representation.
 Each field has its own type pattern and may use an
 earlier alias or class template. Explicit class template specializations
 (with custom layouts, bases, constructors, methods, defaulted equality,
