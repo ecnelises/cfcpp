@@ -1216,6 +1216,43 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_eq(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_eq.cppm",
+                         "semantic-template-eq.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_eq.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_eq.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_eq.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"defaulted_eqs"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_eq.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_eq.cfmi",
+                        "semantic-template-eq.cpp")
+            self.fixture("semantic_template_eq.cppm")
+            self.invoke("", "-c", "semantic_template_eq.cppm", "-o", "ste.o",
+                        "--module-semantic-only", "--module-output=ste.cfmi")
+            (self.path / "semantic_template_eq.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ste.cfmi",
+                        "semantic-template-eq.cpp", "ste.o", "-o", "ste-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ste-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_eq;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Box")
+            t["record"]["defaulted_eqs"][0]["by_value"] = True
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_var_spec(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_var_spec.cppm", "semantic-var-spec.cpp"):

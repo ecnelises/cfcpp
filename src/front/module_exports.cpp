@@ -314,6 +314,20 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["using_enums"] = std::move(ues);
           }
+          if (!r.defaulted_eqs.empty()) {
+            Json::Array eqs;
+            for (auto &eq : r.defaulted_eqs) {
+              Json eqrow{{"location", location(eq.loc)},
+                         {"friend", eq.is_friend},
+                         {"by_value", eq.by_value},
+                         {"noexcept", eq.is_noexcept}};
+              if (eq.access != Access::Public)
+                eqrow["access"] =
+                    eq.access == Access::Private ? "private" : "protected";
+              eqs.push_back(std::move(eqrow));
+            }
+            rec["defaulted_eqs"] = std::move(eqs);
+          }
           pattern["record"] = std::move(rec);
         }
         if (t->constraint_expr && (semantic || t->constraint.empty()))

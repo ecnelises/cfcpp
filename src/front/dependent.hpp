@@ -61,6 +61,13 @@ struct DependentClass {
     Loc loc;
     Access access = Access::Public;
   };
+  struct DefaultedEq {
+    Loc loc;
+    Access access = Access::Public;
+    bool is_friend = false;
+    bool by_value = false;
+    bool is_noexcept = false;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -82,6 +89,7 @@ struct DependentClass {
   vector<Alias> aliases;
   vector<StaticConst> statics;
   vector<EnumImport> using_enums;
+  vector<DefaultedEq> defaulted_eqs;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,

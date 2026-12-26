@@ -233,6 +233,92 @@ DependentClass::parse(Context &ctx, const Template &def) {
         continue;
       }
     }
+    if (members.size() >= 6 && !result->is_union &&
+        (members[0].is("friend") || members[0].is("constexpr") ||
+         members[0].is("bool"))) {
+      auto end = std::ranges::find(members, ";", &Token::text);
+      if (end == members.end())
+        return {};
+      size_t s = 0;
+      bool is_friend = false, saw_constexpr = false, dup_spec = false;
+      while (s < size_t(end - members.begin()) &&
+             (members[s].is("friend") || members[s].is("constexpr"))) {
+        bool &flag = members[s].is("friend") ? is_friend : saw_constexpr;
+        if (flag) {
+          dup_spec = true;
+          break;
+        }
+        flag = true;
+        ++s;
+      }
+      bool looks_eq = s + 3 < size_t(end - members.begin()) &&
+                      members[s].is("bool") && members[s + 1].is("operator") &&
+                      members[s + 2].is("==") && members[s + 3].is("(");
+      if (looks_eq) {
+        if (dup_spec)
+          return {};
+        const auto &cname = body[1].text;
+        size_t p = s + 4;
+        size_t close = p;
+        while (close < size_t(end - members.begin()) && !members[close].is(")"))
+          ++close;
+        if (close >= size_t(end - members.begin()))
+          return {};
+        auto parse_eq_param = [&](std::span<const Token> pt,
+                                  bool &by_val) -> bool {
+          if (pt.size() >= 3 && pt[0].is("const") && pt[1].is(cname) &&
+              pt[2].is("&")) {
+            by_val = false;
+            return pt.size() == 3 ||
+                   (pt.size() == 4 && pt[3].id() && !keyword(pt[3].text));
+          }
+          if (pt.size() >= 1 && pt[0].is(cname)) {
+            by_val = true;
+            return pt.size() == 1 ||
+                   (pt.size() == 2 && pt[1].id() && !keyword(pt[1].text));
+          }
+          return false;
+        };
+        auto plist = members.subspan(p, close - p);
+        bool by_value = false;
+        if (!is_friend) {
+          if (!parse_eq_param(plist, by_value) || by_value)
+            return {};
+        } else {
+          auto comma = std::ranges::find(plist, ",", &Token::text);
+          if (comma == plist.end())
+            return {};
+          bool bv1 = false, bv2 = false;
+          auto p1 = plist.first(size_t(comma - plist.begin()));
+          auto p2 = plist.subspan(size_t(comma - plist.begin()) + 1);
+          if (!parse_eq_param(p1, bv1) || !parse_eq_param(p2, bv2) ||
+              bv1 != bv2)
+            return {};
+          by_value = bv1;
+        }
+        size_t tail = close + 1;
+        size_t limit = size_t(end - members.begin());
+        if (!is_friend) {
+          if (tail >= limit || !members[tail].is("const"))
+            return {};
+          ++tail;
+        }
+        bool is_noexcept = false;
+        if (tail < limit && members[tail].is("noexcept")) {
+          is_noexcept = true;
+          ++tail;
+        }
+        if (tail + 2 != limit || !members[tail].is("=") ||
+            !members[tail + 1].is("default"))
+          return {};
+        result->defaulted_eqs.push_back(
+            {members[0].loc, current_access, is_friend, by_value, is_noexcept});
+        members = members.subspan(limit + 1);
+        continue;
+      }
+      if (is_friend)
+        return {};
+    }
     bool no_unique_address = false;
     ValuePattern align_expr;
     while (!members.empty()) {
@@ -547,6 +633,46 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   place_empty_bases(record);
   record.size = int(align_up(std::max(1, record.size), record.align));
   record.complete = true;
+  for (auto &eq : pattern.defaulted_eqs) {
+    Function f;
+    f.loc = eq.loc;
+    f.result = ty[K::Bool];
+    f.constant = true;
+    f.defaulted = true;
+    f.inline_decl = true;
+    f.weak = true;
+    f.defined = true;
+    f.no_throw = eq.is_noexcept;
+    f.explicit_noexcept = eq.is_noexcept;
+    if (!eq.is_friend) {
+      f.owner = &record;
+      f.name = record.name + "::operator==";
+      f.access = eq.access;
+      f.declared_at = ++record.declaration_count;
+      f.is_const = true;
+      Ty param_ty = ty.ref(ty.qualify(record.type, true));
+      f.params.push_back(
+          ctx.variable("", param_ty, eq.loc, Storage::Parameter));
+      f.self = ctx.variable("this", ty.ptr(ty.qualify(record.type, true)),
+                            eq.loc, Storage::Parameter);
+    } else {
+      f.name = (def.scope.empty() ? "" : def.scope + "::") + "operator==";
+      Ty param_ty =
+          eq.by_value ? record.type : ty.ref(ty.qualify(record.type, true));
+      f.params.push_back(
+          ctx.variable("", param_ty, eq.loc, Storage::Parameter));
+      f.params.push_back(
+          ctx.variable("", param_ty, eq.loc, Storage::Parameter));
+      f.hidden_in.push_back(&record);
+    }
+    f.symbol = ctx.mangle(f);
+    auto *entry = ctx.introduce_function(std::move(f));
+    if (eq.is_friend)
+      record.friend_functions.insert(entry);
+    record.comparisons.push_back(entry);
+  }
+  if (!record.comparisons.empty())
+    define_comparisons(record);
   observe_layout(ctx, record, "definition");
   complete_special_members(record);
   if (record.virtual_destructor && !record.abstract) {

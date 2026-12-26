@@ -1134,6 +1134,19 @@ Json ModuleDeclarations::json() const {
         }
         rec["using_enums"] = std::move(ues);
       }
+      if (!r.defaulted_eqs.empty()) {
+        Json::Array eqs;
+        for (auto &eq : r.defaulted_eqs) {
+          Json eqrow{{"location", site(eq.location)},
+                     {"friend", eq.is_friend},
+                     {"by_value", eq.by_value},
+                     {"noexcept", eq.is_noexcept}};
+          if (eq.access != Access::Public)
+            eqrow["access"] = access_name(eq.access);
+          eqs.push_back(std::move(eqrow));
+        }
+        rec["defaulted_eqs"] = std::move(eqs);
+      }
       row["record"] = std::move(rec);
     } else if (def.variable) {
       auto &vp = *def.variable;
@@ -1931,6 +1944,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           auto &ename = ue.at("enum").str();
           require(!ename.empty());
           body.using_enums.push_back({ename, site(ue), read_access(ue)});
+        }
+      }
+      if (!record.get("defaulted_eqs").null()) {
+        require(!body.is_union);
+        for (auto &eq : record.at("defaulted_eqs").array()) {
+          bool is_friend = eq.at("friend").boolean();
+          bool by_value = eq.at("by_value").boolean();
+          bool is_noexcept = eq.at("noexcept").boolean();
+          require(!by_value || is_friend);
+          body.defaulted_eqs.push_back(
+              {site(eq), read_access(eq), is_friend, by_value, is_noexcept});
         }
       }
       vector<string> earlier_fields;

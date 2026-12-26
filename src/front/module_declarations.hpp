@@ -289,6 +289,13 @@ struct ModuleDeclarations {
       ValuePattern value;
       Access access = Access::Public;
     };
+    struct TemplateDefaultedEq {
+      Loc location;
+      Access access = Access::Public;
+      bool is_friend = false;
+      bool by_value = false;
+      bool is_noexcept = false;
+    };
     struct Member {
       string name;
       Loc location;
@@ -309,6 +316,7 @@ struct ModuleDeclarations {
     vector<TemplateAlias> aliases;
     vector<TemplateStatic> statics;
     vector<Aggregate::ClassUsingEnum> using_enums;
+    vector<TemplateDefaultedEq> defaulted_eqs;
     vector<Member> fields;
   };
   struct VariableTemplate {

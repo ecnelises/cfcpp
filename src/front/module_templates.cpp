@@ -171,6 +171,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.using_enums.push_back(
             {ue.type->name.substr(prefix.size()), ue.loc, ue.access});
       }
+      for (auto &eq : pattern.defaulted_eqs)
+        body.defaulted_eqs.push_back(
+            {eq.loc, eq.access, eq.is_friend, eq.by_value, eq.is_noexcept});
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
             (ctx.opt.dialect.year < 26 || field.name != "_"))
@@ -389,6 +392,12 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(ue.location, "unknown enumeration in template using enum");
         pattern->using_enums.push_back(
             {it->second->plain, ue.location, ue.access});
+      }
+      for (auto &eq : body.defaulted_eqs) {
+        if (body.is_union || (eq.by_value && !eq.is_friend))
+          invalid(eq.location, "invalid defaulted operator== in template");
+        pattern->defaulted_eqs.push_back({eq.location, eq.access, eq.is_friend,
+                                          eq.by_value, eq.is_noexcept});
       }
       for (auto &field : body.fields)
         pattern->fields.push_back(
