@@ -4,6 +4,7 @@
 
 namespace cf::front {
 struct DependentApplication;
+enum class DeducedReturn { None, Auto, DecltypeAuto };
 // A type-id starts with a fixed type, a positional parameter or a bound
 // template-id. Each declarator operator retains its own source site.
 struct DependentType {
@@ -159,6 +160,7 @@ struct DependentClass {
     bool is_conversion = false;
     bool is_explicit = false;
     K ref_qualifier = K::Void;
+    DeducedReturn deduced_result = DeducedReturn::None;
     ValuePattern explicit_expr;
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
@@ -211,6 +213,7 @@ struct DependentVariable {
 struct DependentFunction {
   Loc loc;
   DependentType result;
+  DeducedReturn deduced_result = DeducedReturn::None;
   vector<DependentClass::MethodParam> params;
   ValuePattern return_expr;
   ValuePattern trailing_constraint;
@@ -257,6 +260,7 @@ struct DependentValue {
   bool is_init = false;
   bool let_self = false;
   bool let_const = false;
+  bool parenthesized = false;
   K let_decl = K::Void;
   vector<string> bind_names;
   vector<ValuePattern> elements;
@@ -309,7 +313,7 @@ struct DependentValue {
       std::span<const string> method_params = {}, string_view self_name = {},
       bool allow_this_fields = false, bool allow_void = false,
       std::span<const string> methods = {}, bool allow_this = false,
-      string_view class_name = {});
+      string_view class_name = {}, bool allow_deduced = false);
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              const vector<TemplateArgument> *bindings = nullptr,

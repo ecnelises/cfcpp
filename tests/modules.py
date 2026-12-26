@@ -1863,6 +1863,38 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_deduced_return(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_deduced_return.cppm",
+                         "semantic-deduced-return.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_deduced_return.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_deduced_return.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_deduced_return.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"deduced_result": "auto"', dumped)
+            self.assertIn('"deduced_result": "decltype(auto)"', dumped)
+            (self.path / "semantic_deduced_return.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_deduced_return.cfmi",
+                        "semantic-deduced-return.cpp")
+            self.fixture("semantic_deduced_return.cppm")
+            self.invoke("", "-std=c++20", "-c", "semantic_deduced_return.cppm",
+                        "-o", "sdr.o", "--module-semantic-only",
+                        "--module-output=sdr.cfmi")
+            (self.path / "semantic_deduced_return.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=sdr.cfmi",
+                        "semantic-deduced-return.cpp", "sdr.o", "-o",
+                        "sdr-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sdr-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_auto_nttp(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_auto_nttp.cppm",

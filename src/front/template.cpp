@@ -2816,15 +2816,23 @@ void Parser::instantiate_function(const Template &def) {
 
 void Parser::instantiate_semantic_function(const Template &def) {
   auto &fp = *def.func_pattern;
-  auto res = require_input(fp.result.substitute(ctx, def, scopes.back()));
-  complete_class(res, fp.loc);
-  if (!res || res->is_volatile ||
-      (!res->ref() && res->k != K::Void && res->incomplete()))
-    diagnostic(fp.loc, "invalid return type in semantic function template");
+  Ty res = nullptr;
+  if (fp.deduced_result != DeducedReturn::None) {
+    res = fp.deduced_result == DeducedReturn::DecltypeAuto ? ty.decltype_auto
+                                                           : ty[K::Auto];
+  } else {
+    res = require_input(fp.result.substitute(ctx, def, scopes.back()));
+    complete_class(res, fp.loc);
+    if (!res || res->is_volatile ||
+        (!res->ref() && res->k != K::Void && res->incomplete()))
+      diagnostic(fp.loc, "invalid return type in semantic function template");
+  }
   Function f;
   f.name = def.name;
   f.loc = fp.loc;
   f.result = res;
+  if (fp.deduced_result != DeducedReturn::None)
+    f.return_pattern = res;
   f.constant = fp.is_constexpr || fp.is_consteval;
   f.immediate = fp.is_consteval;
   f.inline_decl = true;
@@ -2998,8 +3006,18 @@ void Parser::instantiate_semantic_function(const Template &def) {
     }
     if (node.op == "void_empty")
       return ctx.make(N::Block, node.loc, nullptr, {});
-    if (node.op == "void_return")
+    if (node.op == "void_return") {
+      if (f.return_pattern) {
+        if (f.return_pattern->k != K::Auto)
+          diagnostic(node.loc, "cannot deduce return type from void",
+                     "E.deduction.return");
+        if (!f.result->placeholder() && f.result != ty[K::Void])
+          diagnostic(node.loc, "inconsistent deduced return types",
+                     "E.deduction.return");
+        f.result = ty[K::Void];
+      }
       return ctx.make(N::Return, node.loc, nullptr, {});
+    }
     if (node.op == "break")
       return ctx.make(N::Break, node.loc);
     if (node.op == "continue")
@@ -3215,11 +3233,43 @@ void Parser::instantiate_semantic_function(const Template &def) {
       Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
       return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
     }
+    if (f.return_pattern) {
+      if (node.is_init)
+        diagnostic(node.loc, "cannot deduce a return type from a braced list",
+                   "E.deduction.return");
+      Expr sub = require_input(node.substitute(
+          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      if (ctx.opt.dialect.year >= 23)
+        sub = move_operand(sub);
+      bool empty_ret = !sub || (sub->type && sub->type->k == K::Void);
+      if (empty_ret && f.return_pattern->k != K::Auto)
+        diagnostic(node.loc, "cannot deduce return type from void",
+                   "E.deduction.return");
+      Ty next =
+          empty_ret ? ty[K::Void] : deduce(f.return_pattern, sub, node.loc);
+      if (!f.result->placeholder() && f.result != next)
+        diagnostic(node.loc, "inconsistent deduced return types",
+                   "E.deduction.return");
+      f.result = next;
+      if (f.result->k == K::Void) {
+        if (sub)
+          return ctx.make(N::Block, node.loc, nullptr,
+                          {sub, ctx.make(N::Return, node.loc, nullptr, {})});
+        return ctx.make(N::Return, node.loc, nullptr, {});
+      }
+      Expr val = initialize_result(f.result, sub);
+      return ctx.make(N::Return, node.loc, nullptr, {val});
+    }
     Expr val = eval_ret(eval_ret, f.result, node);
     return ctx.make(N::Return, node.loc, nullptr, {val});
   };
+  auto saved_fn = fn;
+  fn = &f;
   f.body = ctx.make(N::Block, fp.loc, nullptr,
                     {emit_ret_stmt(emit_ret_stmt, *fp.return_expr)});
+  fn = saved_fn;
+  if (f.return_pattern && f.result->placeholder())
+    f.result = ty[K::Void];
   f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);
   auto *entry = ctx.introduce_function(std::move(f));
   ctx.instantiated[specialization] = entry;

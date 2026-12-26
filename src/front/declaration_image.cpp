@@ -1013,6 +1013,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       if (kind == "binary")
         node->right = self(self, part.at("right"), depth + 1);
     }
+    if (!part.get("parenthesized").null())
+      node->parenthesized = part.at("parenthesized").boolean();
     return node;
   };
   return read(read, row, 0, allow_if);
@@ -1764,7 +1766,6 @@ Json ModuleDeclarations::json() const {
           }
           Json mrow{{"name", m.name},
                     {"location", site(m.location)},
-                    {"result", describe(m.result)},
                     {"parameters", std::move(ps)},
                     {"return_expr", m.return_expr->json()},
                     {"static", m.is_static},
@@ -1772,6 +1773,13 @@ Json ModuleDeclarations::json() const {
                     {"constexpr", m.is_constexpr},
                     {"consteval", m.is_consteval},
                     {"noexcept", m.is_noexcept}};
+          if (m.deduced_result != DeducedReturn::None)
+            mrow["deduced_result"] =
+                m.deduced_result == DeducedReturn::DecltypeAuto
+                    ? "decltype(auto)"
+                    : "auto";
+          else
+            mrow["result"] = describe(m.result);
           if (m.ref_qualifier != K::Void)
             mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
           if (m.is_conversion)
@@ -1812,13 +1820,18 @@ Json ModuleDeclarations::json() const {
           prow["default"] = p.default_value->json();
         ps.push_back(std::move(prow));
       }
-      Json frow{{"result", describe(ft.result)},
-                {"parameters", std::move(ps)},
+      Json frow{{"parameters", std::move(ps)},
                 {"return_expr", ft.return_expr->json()},
                 {"constexpr", ft.is_constexpr},
                 {"consteval", ft.is_consteval},
                 {"inline", ft.is_inline},
                 {"noexcept", ft.is_noexcept}};
+      if (ft.deduced_result != DeducedReturn::None)
+        frow["deduced_result"] =
+            ft.deduced_result == DeducedReturn::DecltypeAuto ? "decltype(auto)"
+                                                             : "auto";
+      else
+        frow["result"] = describe(ft.result);
       if (ft.trailing_constraint)
         frow["trailing_constraint"] = ft.trailing_constraint->json();
       if (ft.noexcept_expr)
@@ -2940,11 +2953,22 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                         (mname == "operator()" || mname == "operator[]"))));
           }
           require(!(is_static && is_const) && !(is_constexpr && is_consteval));
+          DeducedReturn deduced_result = DeducedReturn::None;
+          Pattern mresult;
+          if (!mrow.get("deduced_result").null()) {
+            require(mrow.get("result").null() && !is_conversion);
+            auto &dk = mrow.at("deduced_result").str();
+            require(dk == "auto" || dk == "decltype(auto)");
+            deduced_result = dk == "decltype(auto)"
+                                 ? DeducedReturn::DecltypeAuto
+                                 : DeducedReturn::Auto;
+          } else {
+            mresult = read_pattern(mrow.at("result"), entry.parameters, 0,
+                                   !is_conversion);
+          }
           ClassTemplate::TemplateMethod tm{mname,
                                            site(mrow),
-                                           read_pattern(mrow.at("result"),
-                                                        entry.parameters, 0,
-                                                        !is_conversion),
+                                           std::move(mresult),
                                            {},
                                            {},
                                            read_access(mrow),
@@ -2956,6 +2980,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                            is_conversion,
                                            is_explicit,
                                            ref_qualifier,
+                                           deduced_result,
                                            std::move(explicit_expr),
                                            std::move(noexcept_expr),
                                            std::move(constraint_expr)};
@@ -3033,7 +3058,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require((is_constexpr || is_consteval || is_inline) &&
               !(is_constexpr && is_consteval));
       FunctionTemplate ft;
-      ft.result = read_pattern(frow.at("result"), entry.parameters);
+      if (!frow.get("deduced_result").null()) {
+        require(frow.get("result").null());
+        auto &dk = frow.at("deduced_result").str();
+        require(dk == "auto" || dk == "decltype(auto)");
+        ft.deduced_result = dk == "decltype(auto)" ? DeducedReturn::DecltypeAuto
+                                                   : DeducedReturn::Auto;
+      } else {
+        ft.result = read_pattern(frow.at("result"), entry.parameters);
+      }
       FileSet pseen;
       bool saw_default = false;
       for (auto &p : frow.at("parameters").array()) {

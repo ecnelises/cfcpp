@@ -445,6 +445,8 @@ Json DependentValue::json() const {
     if (right)
       result["right"] = right->json();
   }
+  if (parenthesized)
+    result["parenthesized"] = true;
   return result;
 }
 
@@ -907,6 +909,9 @@ struct ValueReader {
       result = conditional(depth + 1);
       if (!result || input.empty() || !next().is(")"))
         return {};
+      auto wrapped = std::make_shared<DependentValue>(*result);
+      wrapped->parenthesized = true;
+      result = std::move(wrapped);
     } else if (DependentValue::operation(token.text, true) ||
                (allow_assign && (token.is("++") || token.is("--")))) {
       node = std::make_shared<DependentValue>();
@@ -1634,7 +1639,8 @@ ValuePattern DependentValue::parse_return_body(
     Context &ctx, const Template &def, std::span<const Token> body_tokens,
     std::span<const string> fields, std::span<const string> method_params,
     string_view self_name, bool allow_this_fields, bool allow_void,
-    std::span<const string> methods, bool allow_this, string_view class_name) {
+    std::span<const string> methods, bool allow_this, string_view class_name,
+    bool allow_deduced) {
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -1881,15 +1887,16 @@ ValuePattern DependentValue::parse_return_body(
       return node;
     }
     if (toks.front().is("return")) {
-      if (func_is_void) {
-        if (toks.size() == 2 && toks[1].is(";")) {
-          auto node = std::make_shared<DependentValue>();
-          node->loc = toks.front().loc;
-          node->op = "void_return";
-          return node;
-        }
-        return {};
+      if (toks.size() == 2 && toks[1].is(";")) {
+        if (!func_is_void && !allow_deduced)
+          return {};
+        auto node = std::make_shared<DependentValue>();
+        node->loc = toks.front().loc;
+        node->op = "void_return";
+        return node;
       }
+      if (func_is_void && !allow_deduced)
+        return {};
       if (toks.size() < 3 || !toks.back().is(";"))
         return {};
       auto expr_toks = toks.subspan(1, toks.size() - 2);
@@ -2067,9 +2074,9 @@ ValuePattern DependentValue::parse_return_body(
                 after_then};
       }
       if (allow_implicit_else && then_unconditionally_returns) {
-        auto then_branch =
-            self_fn(self_fn, then_toks, if_depth + 1, params, !func_is_void,
-                    if_can_break, if_can_continue);
+        auto then_branch = self_fn(self_fn, then_toks, if_depth + 1, params,
+                                   !func_is_void && !allow_deduced,
+                                   if_can_break, if_can_continue);
         auto else_branch =
             self_fn(self_fn, if_toks.subspan(after_then), if_depth + 1, params,
                     if_must_return, if_can_break, if_can_continue);
@@ -2627,8 +2634,8 @@ ValuePattern DependentValue::parse_return_body(
                          std::move(tail));
   };
   vector<string> init_params(method_params.begin(), method_params.end());
-  return parse_stmt(parse_stmt, body_tokens, 0, init_params, !func_is_void,
-                    false, false);
+  return parse_stmt(parse_stmt, body_tokens, 0, init_params,
+                    !func_is_void && !allow_deduced, false, false);
 }
 
 Result<Expr> DependentValue::substitute(
@@ -2647,7 +2654,8 @@ Result<Expr> DependentValue::substitute(
   auto mod_prefix = module_prefix_of(!def.name.empty() ? string_view(def.name)
                                      : owner ? string_view(owner->name)
                                              : string_view{});
-  auto form = [&](auto &&self_fn, const DependentValue &node) -> Result<Expr> {
+  auto form_inner = [&](auto &&self_fn,
+                        const DependentValue &node) -> Result<Expr> {
     if (node.is_init)
       return failure("aggregate initializer requires a target type",
                      "E.init.member", node.loc);
@@ -3296,6 +3304,12 @@ Result<Expr> DependentValue::substitute(
       return failure(e.what(), e.code.empty() ? "E.template" : e.code,
                      node.loc);
     }
+  };
+  auto form = [&](auto &&self_fn, const DependentValue &node) -> Result<Expr> {
+    auto res = form_inner(self_fn, node);
+    if (res && *res && node.parenthesized)
+      (*res)->parenthesized = true;
+    return res;
   };
   return form(form, *this);
 }

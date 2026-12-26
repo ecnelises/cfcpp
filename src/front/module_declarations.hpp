@@ -387,6 +387,7 @@ struct ModuleDeclarations {
       bool is_conversion = false;
       bool is_explicit = false;
       K ref_qualifier = K::Void;
+      DeducedReturn deduced_result = DeducedReturn::None;
       ValuePattern explicit_expr;
       ValuePattern noexcept_expr;
       ValuePattern constraint_expr;
@@ -428,6 +429,7 @@ struct ModuleDeclarations {
   };
   struct FunctionTemplate {
     Pattern result;
+    DeducedReturn deduced_result = DeducedReturn::None;
     vector<ClassTemplate::TemplateMethodParam> params;
     ValuePattern return_expr;
     ValuePattern trailing_constraint;

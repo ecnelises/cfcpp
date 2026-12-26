@@ -257,13 +257,19 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             ps.push_back(std::move(prow));
           }
           Json frow{{"location", location(fp.loc)},
-                    {"result", type_pattern(fp.result, domains)},
                     {"parameters", std::move(ps)},
                     {"return_expr", fp.return_expr->json()},
                     {"constexpr", fp.is_constexpr},
                     {"consteval", fp.is_consteval},
                     {"inline", fp.is_inline},
                     {"noexcept", fp.is_noexcept}};
+          if (fp.deduced_result != DeducedReturn::None)
+            frow["deduced_result"] =
+                fp.deduced_result == DeducedReturn::DecltypeAuto
+                    ? "decltype(auto)"
+                    : "auto";
+          else
+            frow["result"] = type_pattern(fp.result, domains);
           if (fp.trailing_constraint)
             frow["trailing_constraint"] = fp.trailing_constraint->json();
           if (fp.noexcept_expr)
@@ -515,7 +521,6 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
               }
               Json mrow{{"name", m.name},
                         {"location", location(m.loc)},
-                        {"result", type_pattern(m.result, domains)},
                         {"parameters", std::move(ps)},
                         {"return_expr", m.return_expr->json()},
                         {"static", m.is_static},
@@ -523,6 +528,13 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                         {"constexpr", m.is_constexpr},
                         {"consteval", m.is_consteval},
                         {"noexcept", m.is_noexcept}};
+              if (m.deduced_result != DeducedReturn::None)
+                mrow["deduced_result"] =
+                    m.deduced_result == DeducedReturn::DecltypeAuto
+                        ? "decltype(auto)"
+                        : "auto";
+              else
+                mrow["result"] = type_pattern(m.result, domains);
               if (m.ref_qualifier != K::Void)
                 mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
               if (m.is_conversion)

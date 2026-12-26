@@ -184,7 +184,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       auto &fp = *def->func_pattern;
       entry.declaration = fp.loc;
       FunctionTemplate ft;
-      ft.result = Pattern::capture(ctx, scope, fp.result);
+      ft.deduced_result = fp.deduced_result;
+      if (fp.deduced_result == DeducedReturn::None)
+        ft.result = Pattern::capture(ctx, scope, fp.result);
       for (auto &p : fp.params)
         ft.params.push_back({p.name, p.loc,
                              Pattern::capture(ctx, scope, p.type),
@@ -274,7 +276,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         ClassTemplate::TemplateMethod entry_m{
             m.name,
             m.loc,
-            Pattern::capture(ctx, scope, m.result),
+            m.deduced_result == DeducedReturn::None
+                ? Pattern::capture(ctx, scope, m.result)
+                : Pattern{},
             {},
             m.return_expr,
             m.access,
@@ -286,6 +290,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_conversion,
             m.is_explicit,
             m.ref_qualifier,
+            m.deduced_result,
             m.explicit_expr,
             m.noexcept_expr,
             m.constraint_expr};
@@ -680,7 +685,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(m.location, "invalid member function in template");
         DependentClass::Method dm{m.name,
                                   m.location,
-                                  m.result.intern(ctx, scope),
+                                  m.deduced_result == DeducedReturn::None
+                                      ? m.result.intern(ctx, scope)
+                                      : DependentType{},
                                   {},
                                   rebind_enums(m.return_expr, ctx, scope),
                                   m.access,
@@ -692,6 +699,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_conversion,
                                   m.is_explicit,
                                   m.ref_qualifier,
+                                  m.deduced_result,
                                   rebind_enums(m.explicit_expr, ctx, scope),
                                   rebind_enums(m.noexcept_expr, ctx, scope),
                                   rebind_enums(m.constraint_expr, ctx, scope)};
@@ -748,7 +756,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         invalid(entry.location, "invalid function template");
       auto fp = std::make_shared<DependentFunction>();
       fp->loc = entry.declaration;
-      fp->result = ft.result.intern(ctx, scope);
+      fp->deduced_result = ft.deduced_result;
+      if (ft.deduced_result == DeducedReturn::None)
+        fp->result = ft.result.intern(ctx, scope);
       bool saw_default = false;
       for (auto &p : ft.params) {
         if (p.default_value)
