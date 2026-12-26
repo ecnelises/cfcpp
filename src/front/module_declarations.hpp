@@ -333,6 +333,12 @@ struct ModuleDeclarations {
     vector<Type::Argument> arguments;
     Aggregate body;
   };
+  struct VariableSpecialization {
+    string primary;
+    Loc location;
+    vector<Type::Argument> arguments;
+    Object value;
+  };
   struct Alias {
     Loc location;
     Type target;
@@ -396,6 +402,7 @@ struct ModuleDeclarations {
   vector<Signature> functions;
   vector<TypeTemplate> templates;
   vector<Specialization> specializations;
+  vector<VariableSpecialization> var_specializations;
   vector<UsingDeclaration> using_declarations;
   vector<UsingEnum> using_enums;
   vector<UsingDirective> using_directives;
@@ -418,6 +425,8 @@ struct ModuleDeclarations {
   void capture_specializations(Context &ctx, const ModuleScope &scope);
   vector<Record *> declare_specializations(Context &ctx,
                                            ModuleScope &scope) const;
+  void capture_var_specializations(Context &ctx, const ModuleScope &scope);
+  void restore_var_specializations(Context &ctx, ModuleScope &scope) const;
   void capture_enums(const Context &ctx, const ModuleScope &scope);
   void restore_enums(Context &ctx, ModuleScope &scope) const;
   void declare_records(Context &ctx, ModuleScope &scope) const;

@@ -3,6 +3,7 @@
 #include "front/modules.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
+#include <bit>
 #include <climits>
 
 namespace cf::front {
@@ -439,6 +440,7 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   result.capture_objects(ctx, scope);
   result.capture_templates(ctx, scope);
   result.capture_specializations(ctx, scope);
+  result.capture_var_specializations(ctx, scope);
   std::unordered_set<const Record *> spec_owners;
   for (auto &[ty, info] : ctx.instances)
     if (info.explicit_specialization && info.explicit_class &&
@@ -776,6 +778,181 @@ void ModuleDeclarations::capture_specializations(Context &ctx,
     body.exported = exact->exported;
     specializations.push_back(
         {string(rel), exact->loc, std::move(arguments), std::move(body)});
+  }
+}
+
+void ModuleDeclarations::capture_var_specializations(Context &ctx,
+                                                     const ModuleScope &scope) {
+  auto prefix = scope.prefix + "::";
+  vector<const Template *> ordered;
+  for (auto &[id, items] : ctx.generic) {
+    if (!id.starts_with(prefix))
+      continue;
+    for (auto *def : items) {
+      if (def->name == id && def->variable && !def->is_concept &&
+          def->partial && def->params.empty() && !def->owner &&
+          !def->unit_local)
+        ordered.push_back(def);
+    }
+  }
+  std::ranges::sort(ordered, [](const auto *a, const auto *b) {
+    return std::tuple(a->first_declaration, a->loc.line, a->loc.column) <
+           std::tuple(b->first_declaration, b->loc.line, b->loc.column);
+  });
+  for (auto *def : ordered) {
+    const Template *primary = nullptr;
+    for (auto *cand : ctx.generic.at(def->name)) {
+      if (!cand->partial && cand->variable && !cand->is_concept &&
+          cand->var_pattern && !cand->owner && !cand->unit_local) {
+        if (primary)
+          unsupported(def->loc, "an explicit variable template specialization");
+        primary = cand;
+      }
+    }
+    if (!primary || primary->params.empty())
+      unsupported(def->loc, "an explicit variable template specialization");
+    for (auto &param : primary->params)
+      if (param.pack || param.template_params ||
+          (!param.type && !DependentValue::supported(param)))
+        unsupported(def->loc, "an explicit variable template specialization");
+    Parser binding(ctx, {});
+    binding.ns = def->scope;
+    binding.scopes = def->environment;
+    binding.push();
+    auto key = binding.bind(*primary, def->pattern, {}, def->loc, binding);
+    if (key.empty())
+      unsupported(def->loc, "an explicit variable template specialization");
+    auto inst = template_instance(*primary, binding.scopes.back());
+    if (inst.args.size() != primary->params.size())
+      unsupported(def->loc, "an explicit variable template specialization");
+    if (!ctx.globals.contains(key)) {
+      try {
+        binding.apply_variable(*primary, def->loc, def->pattern, binding, 0);
+      } catch (const Error &) {
+        unsupported(def->loc, "an explicit variable template specialization");
+      }
+    }
+    auto git = ctx.globals.find(key);
+    if (git == ctx.globals.end())
+      unsupported(def->loc, "an explicit variable template specialization");
+    auto *v = git->second;
+    if (v->external || v->storage != Storage::Global || v->owner ||
+        v->thread_storage || v->type->ref())
+      unsupported(def->loc, "an explicit variable template specialization");
+    auto bytes = Object::representation(*v);
+    if (bytes.empty())
+      unsupported(def->loc,
+                  "an explicit variable template specialization initializer");
+    vector<Object::Address> addresses;
+    if (v->image && !v->image->fixups.empty())
+      addresses =
+          Object::capture_fixups(ctx, scope, v->type, *v->image, def->loc);
+    auto arguments =
+        Type::capture_arguments(ctx, scope, *primary, inst.args, def->loc);
+    Object obj{v->loc,
+               Type::capture(ctx, scope, v->type, v->loc),
+               v->declared_alignment.requested,
+               false,
+               true,
+               v->constant,
+               v->inline_storage,
+               v->thread_storage,
+               std::move(bytes),
+               std::move(addresses)};
+    var_specializations.push_back(
+        {string(ModuleVisibility::relative(primary->name)), def->loc,
+         std::move(arguments), std::move(obj)});
+  }
+}
+
+void ModuleDeclarations::restore_var_specializations(Context &ctx,
+                                                     ModuleScope &scope) const {
+  if (var_specializations.empty())
+    return;
+  FileSet seen_keys;
+  for (auto &vspec : var_specializations) {
+    auto it = ctx.generic.find(scope.prefix + "::" + vspec.primary);
+    if (it == ctx.generic.end())
+      fail(vspec.location,
+           "unknown primary variable template for specialization in module "
+           "interface",
+           "E.module.image");
+    const Template *primary = nullptr;
+    for (auto *cand : it->second) {
+      if (cand->variable && !cand->is_concept && !cand->partial &&
+          cand->var_pattern) {
+        if (primary)
+          fail(vspec.location,
+               "ambiguous primary variable template in module interface",
+               "E.module.image");
+        primary = cand;
+      }
+    }
+    if (!primary || primary->params.size() != vspec.arguments.size())
+      fail(vspec.location,
+           "unknown primary variable template for specialization in module "
+           "interface",
+           "E.module.image");
+    auto values = Type::intern_arguments(ctx, scope, *primary, vspec.arguments,
+                                         vspec.location);
+    Parser binding(ctx, {});
+    auto formed_key =
+        TemplateMatch::bind_resolved(binding, *primary, values, vspec.location);
+    if (!formed_key)
+      fail(vspec.location, formed_key.error().what(), "E.module.image");
+    auto &key = *formed_key;
+    if (!seen_keys.insert(key).second || ctx.globals.contains(key))
+      fail(vspec.location,
+           "duplicate explicit variable specialization in module interface",
+           "E.module.image");
+    auto &obj = vspec.value;
+    auto type = obj.type.intern(ctx, scope, obj.location);
+    auto elem = type;
+    while (elem->array())
+      elem = elem->elem;
+    if (elem->object() && !elem->record->complete) {
+      try {
+        Parser(ctx, {}).complete_class(elem, obj.location);
+      } catch (const Error &e) {
+        fail(obj.location, e.what(), "E.module.image");
+      }
+    }
+    if (type->k == K::RRef || type->k == K::Void || type->ref() ||
+        type->incomplete())
+      fail(obj.location, "invalid variable specialization type",
+           "E.module.image");
+    auto align = obj.alignment;
+    if (align < -1 || align > 4096 ||
+        (align > 0 &&
+         (!std::has_single_bit(unsigned(align)) || align < type->align())))
+      fail(obj.location, "invalid variable specialization alignment",
+           "E.module.image");
+    if (obj.value.empty() || (!obj.constant && !obj.inline_storage) ||
+        !Object::valid_value(type, obj.value))
+      fail(obj.location, "invalid variable specialization initializer",
+           "E.module.image");
+    auto v = ctx.variable(key, type, obj.location, Storage::Global);
+    v->declared_alignment.requested = align;
+    v->alignment = std::max(align, 0);
+    v->constant = obj.constant;
+    v->inline_storage = obj.inline_storage;
+    v->is_static = !v->inline_storage;
+    v->imported = false;
+    v->external = false;
+    v->thread_storage = obj.thread_storage;
+    v->symbol = v->object_symbol();
+    v->image = static_storage(*v);
+    v->image->bytes = obj.value;
+    if (!obj.addresses.empty())
+      Object::restore_fixups(ctx, scope, type, obj.addresses, *v->image,
+                             obj.location);
+    else if (type->scalar() && const_object(type) &&
+             (v->constant || type->integral() || type->k == K::Enum)) {
+      v->folded = ctx.literal(obj.location, type->plain,
+                              Object::scalar_bits(obj.value));
+      v->init = v->folded;
+    }
+    ctx.globals.emplace(key, v);
   }
 }
 
@@ -1244,6 +1421,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     if (!sig_uses_late_arg(signature))
       restore_fn(signature);
   restore_objects(ctx, scope, spec_records);
+  restore_var_specializations(ctx, scope);
   for (auto &[name, alias] : aliases) {
     auto id = path(name);
     auto type = alias.target.intern(ctx, scope, alias.location);

@@ -1216,6 +1216,46 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_var_spec(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_var_spec.cppm", "semantic-var-spec.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_var_spec.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_var_spec.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_var_spec.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn("var_specializations",
+                          saved["units"][0]["declarations"])
+            (self.path / "semantic_var_spec.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_var_spec.cfmi",
+                        "semantic-var-spec.cpp")
+            self.fixture("semantic_var_spec.cppm")
+            self.invoke("", "-c", "semantic_var_spec.cppm", "-o", "svs.o",
+                        "--module-semantic-only", "--module-output=svs.cfmi")
+            (self.path / "semantic_var_spec.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=svs.cfmi",
+                        "semantic-var-spec.cpp", "svs.o", "-o", "svs-app")
+            self.assertEqual(
+                subprocess.run([self.path / "svs-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_var_spec;")
+            def unknown_primary(d):
+                d["var_specializations"][0]["primary"] = "NoSuchVar"
+            def duplicate_spec(d):
+                d["var_specializations"].append(
+                    copy.deepcopy(d["var_specializations"][0]))
+            for corrupt in (unknown_primary, duplicate_spec):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_conditional(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_conditional.cppm",

@@ -914,6 +914,27 @@ Json ModuleDeclarations::json() const {
                             {"location", site(alias.location)},
                             {"target", describe(alias.target)},
                             {"exported", alias.exported}});
+  auto describe_addresses = [&](const vector<Object::Address> &addrs) {
+    Json::Array bindings;
+    for (auto &p : addrs) {
+      if (p.is_function) {
+        bindings.emplace_back(Json{{"slot", p.slot}, {"function", p.target}});
+        continue;
+      }
+      Json arow{{"slot", p.slot},
+                {"offset", p.offset},
+                {"first", p.first},
+                {"last", p.last}};
+      if (p.is_string) {
+        arow["string"] = hex_bytes(p.string_bytes);
+        arow["align"] = p.string_align;
+      } else {
+        arow["name"] = p.target;
+      }
+      bindings.push_back(std::move(arow));
+    }
+    return bindings;
+  };
   Json::Array variables;
   for (auto &[name, v] : objects) {
     Json row{{"name", name},
@@ -927,28 +948,26 @@ Json ModuleDeclarations::json() const {
              {"thread_local", v.thread_storage}};
     if (!v.value.empty())
       row["value"] = hex_bytes(v.value);
-    if (!v.addresses.empty()) {
-      Json::Array bindings;
-      for (auto &p : v.addresses) {
-        if (p.is_function) {
-          bindings.emplace_back(Json{{"slot", p.slot}, {"function", p.target}});
-          continue;
-        }
-        Json arow{{"slot", p.slot},
-                  {"offset", p.offset},
-                  {"first", p.first},
-                  {"last", p.last}};
-        if (p.is_string) {
-          arow["string"] = hex_bytes(p.string_bytes);
-          arow["align"] = p.string_align;
-        } else {
-          arow["name"] = p.target;
-        }
-        bindings.push_back(std::move(arow));
-      }
-      row["addresses"] = std::move(bindings);
-    }
+    if (!v.addresses.empty())
+      row["addresses"] = describe_addresses(v.addresses);
     variables.push_back(std::move(row));
+  }
+  Json::Array var_spec_list;
+  for (auto &vs : var_specializations) {
+    auto &v = vs.value;
+    Json vrow{
+        {"location", site(v.location)}, {"type", describe(v.type)},
+        {"alignment", v.alignment},     {"constexpr", v.constant},
+        {"inline", v.inline_storage},   {"thread_local", v.thread_storage}};
+    if (!v.value.empty())
+      vrow["value"] = hex_bytes(v.value);
+    if (!v.addresses.empty())
+      vrow["addresses"] = describe_addresses(v.addresses);
+    var_spec_list.emplace_back(
+        Json{{"primary", vs.primary},
+             {"location", site(vs.location)},
+             {"arguments", describe_arguments(vs.arguments)},
+             {"value", std::move(vrow)}});
   }
   for (auto &f : functions) {
     Json::Array params;
@@ -1181,6 +1200,8 @@ Json ModuleDeclarations::json() const {
     result["using_directives"] = std::move(using_dirs);
   if (!spec_list.empty())
     result["specializations"] = std::move(spec_list);
+  if (!var_spec_list.empty())
+    result["var_specializations"] = std::move(var_spec_list);
   if (!using_enum_list.empty())
     result["using_enums"] = std::move(using_enum_list);
   if (!using_decl_list.empty())
@@ -1710,6 +1731,50 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                    row.at("exported").boolean()})
                 .second);
   }
+  auto read_addresses = [&](const Json &bindings_json, size_t value_size) {
+    vector<Object::Address> out;
+    auto &bindings = bindings_json.array();
+    require(!bindings.empty() && bindings.size() <= value_size / 8);
+    int next = 0;
+    for (auto &item : bindings) {
+      auto slot = item.at("slot").integer();
+      require(slot >= next && size_t(slot) + 8 <= value_size &&
+              item.get("symbol").null());
+      next = slot + 8;
+      if (!item.get("function").null()) {
+        require(item.get("name").null() && item.get("string").null());
+        auto &fname = item.at("function").str();
+        auto split = fname.rfind("::");
+        if (split == string::npos)
+          identifier(fname, dialect, true);
+        else {
+          require(result.spaces.contains(fname.substr(0, split)));
+          identifier(fname.substr(split + 2), dialect, true);
+        }
+        out.push_back({slot, fname, 0, 0, 0, false, {}, 1, true});
+      } else if (!item.get("string").null()) {
+        require(item.get("name").null());
+        auto &shex = item.at("string").str();
+        require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
+                shex.size() % 2 == 0 &&
+                shex.find_first_not_of("0123456789abcdef") == string::npos);
+        int salign = item.get("align").null() ? 1 : item.at("align").integer();
+        require(salign == 1 || salign == 2 || salign == 4);
+        out.push_back({slot,
+                       {},
+                       item.at("offset").integer(),
+                       item.at("first").integer(),
+                       item.at("last").integer(),
+                       true,
+                       unhex(shex),
+                       salign});
+      } else {
+        out.push_back({slot, qualified(item), item.at("offset").integer(),
+                       item.at("first").integer(), item.at("last").integer()});
+      }
+    }
+    return out;
+  };
   if (!stored.get("objects").null())
     for (auto &row : stored.at("objects").array()) {
       auto id = qualified(row);
@@ -1729,51 +1794,36 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 text.find_first_not_of("0123456789abcdef") == string::npos);
         v.value = unhex(text);
       }
-      if (!row.get("addresses").null()) {
-        auto &bindings = row.at("addresses").array();
-        require(!bindings.empty() && bindings.size() <= v.value.size() / 8);
-        int next = 0;
-        for (auto &item : bindings) {
-          auto slot = item.at("slot").integer();
-          require(slot >= next && size_t(slot) + 8 <= v.value.size() &&
-                  item.get("symbol").null());
-          next = slot + 8;
-          if (!item.get("function").null()) {
-            require(item.get("name").null() && item.get("string").null());
-            auto &fname = item.at("function").str();
-            auto split = fname.rfind("::");
-            if (split == string::npos)
-              identifier(fname, dialect, true);
-            else {
-              require(result.spaces.contains(fname.substr(0, split)));
-              identifier(fname.substr(split + 2), dialect, true);
-            }
-            v.addresses.push_back({slot, fname, 0, 0, 0, false, {}, 1, true});
-          } else if (!item.get("string").null()) {
-            require(item.get("name").null());
-            auto &shex = item.at("string").str();
-            require(!shex.empty() && shex.size() <= 2 * Object::max_bytes &&
-                    shex.size() % 2 == 0 &&
-                    shex.find_first_not_of("0123456789abcdef") == string::npos);
-            int salign =
-                item.get("align").null() ? 1 : item.at("align").integer();
-            require(salign == 1 || salign == 2 || salign == 4);
-            v.addresses.push_back({slot,
-                                   {},
-                                   item.at("offset").integer(),
-                                   item.at("first").integer(),
-                                   item.at("last").integer(),
-                                   true,
-                                   unhex(shex),
-                                   salign});
-          } else {
-            v.addresses.push_back(
-                {slot, qualified(item), item.at("offset").integer(),
-                 item.at("first").integer(), item.at("last").integer()});
-          }
-        }
-      }
+      if (!row.get("addresses").null())
+        v.addresses = read_addresses(row.at("addresses"), v.value.size());
       require(result.objects.emplace(id, std::move(v)).second);
+    }
+  if (!stored.get("var_specializations").null())
+    for (auto &srow : stored.at("var_specializations").array()) {
+      auto &primary = srow.at("primary").str();
+      require(!primary.empty());
+      auto &vrow = srow.at("value");
+      require(vrow.get("symbol").null());
+      Object v{site(vrow),
+               type(vrow.at("type")),
+               vrow.at("alignment").integer(),
+               false,
+               true,
+               vrow.at("constexpr").boolean(),
+               vrow.at("inline").boolean(),
+               vrow.at("thread_local").boolean()};
+      if (!vrow.get("value").null()) {
+        auto &text = vrow.at("value").str();
+        require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
+                text.size() % 2 == 0 &&
+                text.find_first_not_of("0123456789abcdef") == string::npos);
+        v.value = unhex(text);
+      }
+      if (!vrow.get("addresses").null())
+        v.addresses = read_addresses(vrow.at("addresses"), v.value.size());
+      result.var_specializations.push_back(
+          {primary, site(srow), read_arguments(srow.at("arguments").array(), 0),
+           std::move(v)});
     }
   for (auto &row : stored.at("templates").array()) {
     auto &params = row.at("parameters").array();

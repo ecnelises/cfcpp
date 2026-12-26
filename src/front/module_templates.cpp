@@ -96,6 +96,10 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       if (def->name == id && def->record && def->params.empty() &&
           def->partial && !def->owner && !def->unit_local)
         continue;
+      if (def->name == id && def->variable && !def->is_concept &&
+          def->params.empty() && def->partial && !def->owner &&
+          !def->unit_local)
+        continue;
       if (def->name != id ||
           (!def->alias_type && !def->class_pattern && !def->var_pattern &&
            !(def->is_concept && def->constraint_expr)) ||
@@ -110,7 +114,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto *other : items)
         if (other != def && other->name == id &&
             !(other->record && other->params.empty() && other->partial &&
-              !other->owner && !other->unit_local))
+              !other->owner && !other->unit_local) &&
+            !(other->variable && !other->is_concept && other->params.empty() &&
+              other->partial && !other->owner && !other->unit_local))
           extra_primary = true;
       if (extra_primary)
         unsupported(
