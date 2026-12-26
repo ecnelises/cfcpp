@@ -250,6 +250,7 @@ struct ModuleDeclarations {
     string application;
     bool class_application = false;
     bool self_type = false;
+    vector<string> member_path;
     vector<Pattern> arguments;
     // Only a template-id argument may be an integer expression.
     ValuePattern value;

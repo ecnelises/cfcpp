@@ -22,6 +22,7 @@ struct DependentType {
   std::optional<size_t> parameter;
   std::shared_ptr<const DependentApplication> nested;
   bool self_type = false;
+  vector<string> member_path;
   Cv cv;
   vector<Layer> layers;
   static std::optional<DependentType> parse(Context &ctx, const Template &def,

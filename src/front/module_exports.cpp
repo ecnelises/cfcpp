@@ -100,6 +100,12 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
       result["defaults"] =
           int(application.arity() - application.arguments.size());
   }
+  if (!type.member_path.empty()) {
+    Json::Array members;
+    for (const auto &m : type.member_path)
+      members.emplace_back(m);
+    result["members"] = std::move(members);
+  }
   Json::Array layers;
   for (const auto &layer : type.layers) {
     auto kind = layer.kind == K::Array ? "array"

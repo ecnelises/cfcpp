@@ -446,6 +446,12 @@ Json describe(const Pattern &p) {
         arguments.push_back(describe(arg));
     row["arguments"] = std::move(arguments);
   }
+  if (!p.member_path.empty()) {
+    Json::Array members;
+    for (const auto &m : p.member_path)
+      members.emplace_back(m);
+    row["members"] = std::move(members);
+  }
   return row;
 }
 
@@ -720,6 +726,16 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
             read_value(arg.at("expression"), visible);
       else
         result.arguments.push_back(read_pattern(arg, visible, depth + 1));
+  }
+  if (!row.get("members").null()) {
+    require(!result.fixed);
+    auto &members = row.at("members").array();
+    require(!members.empty() && members.size() <= 16);
+    for (auto &m : members) {
+      auto &mname = m.str();
+      require(!mname.empty() && !mname.contains("::") && !keyword(mname));
+      result.member_path.push_back(mname);
+    }
   }
   auto &layers = row.at("layers").array();
   require(layers.size() <= ModuleDeclarations::max_layers);

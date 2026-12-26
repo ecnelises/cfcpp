@@ -1216,6 +1216,46 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_dep_member_type(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_dep_member_type.cppm",
+                         "semantic-dep-member-type.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_dep_member_type.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_dep_member_type.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_dep_member_type.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"members":', dumped)
+            (self.path / "semantic_dep_member_type.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_dep_member_type.cfmi",
+                        "semantic-dep-member-type.cpp")
+            self.fixture("semantic_dep_member_type.cppm")
+            self.invoke("", "-c", "semantic_dep_member_type.cppm", "-o",
+                        "sdmt.o", "--module-semantic-only",
+                        "--module-output=sdmt.cfmi")
+            (self.path / "semantic_dep_member_type.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sdmt.cfmi",
+                        "semantic-dep-member-type.cpp", "sdmt.o", "-o",
+                        "sdmt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sdmt-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_dep_member_type;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "ValueOf")
+            t["target"]["members"] = ["bad::name"]
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_local_vars(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_local_vars.cppm",

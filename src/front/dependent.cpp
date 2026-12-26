@@ -69,8 +69,16 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
     }
     return true;
   };
-  if (!qualifiers(result.cv) || tokens.empty() ||
-      !(tokens.front().id() || tokens.front().is("::")))
+  bool has_typename = false;
+  if (!qualifiers(result.cv) || tokens.empty())
+    return {};
+  if (tokens.front().is("typename")) {
+    has_typename = true;
+    tokens = tokens.subspan(1);
+    if (!qualifiers(result.cv) || tokens.empty())
+      return {};
+  }
+  if (!(tokens.front().id() || tokens.front().is("::")))
     return {};
   auto &leaf = tokens.front();
   result.loc = leaf.loc;
@@ -191,6 +199,17 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
         return {};
     }
   }
+  if (!result.fixed) {
+    while (tokens.size() >= 2 && tokens[0].is("::") && tokens[1].id() &&
+           !keyword(tokens[1].text)) {
+      result.member_path.push_back(tokens[1].text);
+      tokens = tokens.subspan(2);
+    }
+  }
+  if (has_typename && result.member_path.empty())
+    return {};
+  if (!result.member_path.empty() && !tokens.empty() && tokens.front().is("<"))
+    return {};
   if (!qualifiers(result.cv))
     return {};
   while (!tokens.empty()) {
@@ -233,6 +252,47 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
       return {};
   }
   return result;
+}
+
+Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
+                                      const string &name, const Loc &loc) {
+  if (!owner || !owner->object())
+    return failure("cannot resolve member type '" + name +
+                       "' on non-class type",
+                   "E.type.name", loc);
+  Parser(ctx, {}).complete_class(owner, loc);
+  auto direct = ctx.names.find(owner->record->name + "::" + name);
+  if (direct != ctx.names.end() && direct->second)
+    return direct->second;
+  Ty found = nullptr;
+  vector<const Record *> queue;
+  std::unordered_set<const Record *> visited;
+  visited.insert(owner->record);
+  for (auto *base : owner->record->bases)
+    if (base->type && base->type->object() &&
+        visited.insert(base->type->record).second)
+      queue.push_back(base->type->record);
+  for (size_t qi = 0; qi < queue.size(); ++qi) {
+    const Record *cur = queue[qi];
+    auto it = ctx.names.find(cur->name + "::" + name);
+    if (it != ctx.names.end() && it->second) {
+      if (found && found != it->second)
+        return failure("ambiguous member type '" + name + "' in '" +
+                           owner->name + "'",
+                       "E.lookup.ambiguous", loc);
+      found = it->second;
+      continue;
+    }
+    for (auto *base : cur->bases)
+      if (base->type && base->type->object() &&
+          visited.insert(base->type->record).second)
+        queue.push_back(base->type->record);
+  }
+  if (!found)
+    return failure("no member type named '" + name + "' in '" + owner->name +
+                       "'",
+                   "E.type.name", loc);
+  return found;
 }
 
 // [dcl.array] Only a complete object type can supply the element layout.
@@ -417,6 +477,13 @@ std::optional<DependentType> canonical(const DependentType &type,
     result.fixed = type.fixed;
     result.self_type = type.self_type;
   }
+  if (!type.member_path.empty()) {
+    if (result.fixed || !result.layers.empty() || result.cv.constant ||
+        result.cv.vol)
+      return {};
+    result.member_path.insert(result.member_path.end(),
+                              type.member_path.begin(), type.member_path.end());
+  }
   auto outer = type;
   for (auto &layer : outer.layers)
     if (layer.bound) {
@@ -452,7 +519,8 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || a.fixed != b.fixed ||
-      a.self_type != b.self_type || a.cv != b.cv ||
+      a.self_type != b.self_type || a.member_path != b.member_path ||
+      a.cv != b.cv ||
       !std::ranges::equal(a.layers, b.layers, [&](auto &x, auto &y) {
         return x.kind == y.kind && x.cv == y.cv && same(x.bound, y.bound, seen);
       }))
@@ -510,6 +578,12 @@ struct Substitution {
     auto t = node.fixed ? node.fixed : input;
     if (!t)
       return failure("unbound template type parameter", "E.template", node.loc);
+    for (const auto &mem : node.member_path) {
+      auto next = TemplateMatch::member_type(ctx, t, mem, node.loc);
+      if (!next)
+        return next;
+      t = *next;
+    }
     t = ctx.types.qualify(t, node.cv.constant, node.cv.vol);
     for (auto &layer : node.layers) {
       if (layer.kind == K::Array) {

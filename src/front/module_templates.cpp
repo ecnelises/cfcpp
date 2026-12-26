@@ -62,6 +62,7 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     unsupported(type.loc, "a deeply nested template pattern");
   Pattern p{type.loc, type.cv, type.layers, type.parameter};
   p.self_type = type.self_type;
+  p.member_path = type.member_path;
   if (type.self_type)
     return p;
   if (type.fixed)
@@ -347,6 +348,7 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
     layer.bound = rebind_enums(layer.bound, ctx, scope);
   result.parameter = parameter;
   result.self_type = self_type;
+  result.member_path = member_path;
   if (self_type)
     return result;
   if (fixed) {

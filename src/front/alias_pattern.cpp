@@ -125,6 +125,16 @@ project_type(const DependentType &type, const vector<Tokens> &args,
     }
   } else
     return {};
+  if (!pattern->member_path.empty()) {
+    if (pattern->member_path.size() * 2 + 1 > budget)
+      return {};
+    budget -= unsigned(pattern->member_path.size() * 2 + 1);
+    result.insert(result.begin(), {Kind::Id, "typename", pattern->loc});
+    for (const auto &mem : pattern->member_path) {
+      result.push_back({Kind::Punct, "::", pattern->loc});
+      result.push_back({Kind::Id, mem, pattern->loc});
+    }
+  }
   auto qualify = [&](DependentType::Cv cv, const Loc &loc) {
     if (!result.empty() && (result.back().is("&") || result.back().is("&&")))
       return;

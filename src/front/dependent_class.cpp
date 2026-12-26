@@ -238,10 +238,11 @@ DependentClass::parse(Context &ctx, const Template &def) {
       for (size_t i = 0; i < rhs.size(); ++i) {
         if (i + 1 < rhs.size() && rhs[i].is("[") && rhs[i + 1].is("["))
           return {};
-        if (rhs[i].id() && local.contains(rhs[i].text))
+        if (rhs[i].id() && local.contains(rhs[i].text) &&
+            !(i > 0 && rhs[i - 1].is("::")))
           return {};
       }
-      auto pattern = DependentType::parse(ctx, def, rhs);
+      auto pattern = DependentType::parse(ctx, def, rhs, 0, body[1].text);
       if (!pattern)
         return {};
       result->aliases.push_back(
@@ -387,11 +388,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
               local.contains(name_tok.text))
             return {};
           auto type_toks = std::span(&*spec_end, size_t((eq - 1) - spec_end));
-          if (std::ranges::any_of(type_toks, [&](auto &w) {
-                return w.id() && local.contains(w.text);
-              }))
-            return {};
-          auto pattern = DependentType::parse(ctx, def, type_toks);
+          for (size_t ti = 0; ti < type_toks.size(); ++ti) {
+            if (type_toks[ti].id() && local.contains(type_toks[ti].text) &&
+                !(ti > 0 && type_toks[ti - 1].is("::")))
+              return {};
+          }
+          auto pattern =
+              DependentType::parse(ctx, def, type_toks, 0, body[1].text);
           if (!pattern || !pattern->layers.empty())
             return {};
           auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
@@ -1147,11 +1150,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
       return {};
     // An injected class name or an earlier field can hide a namespace
     // binding. The class-scope parser handles those forms.
-    if (std::ranges::any_of(type, [&](auto &word) {
-          return word.id() && local.contains(word.text);
-        }))
-      return {};
-    auto pattern = DependentType::parse(ctx, def, type);
+    for (size_t ti = 0; ti < type.size(); ++ti) {
+      if (type[ti].id() && local.contains(type[ti].text) &&
+          !(ti > 0 && type[ti - 1].is("::")))
+        return {};
+    }
+    auto pattern = DependentType::parse(ctx, def, type, 0, body[1].text);
     if (!pattern)
       return {};
     Field field{name.text, name.loc, mut, std::move(*pattern)};
@@ -2218,6 +2222,8 @@ void emit_canonical_type(Tokens &out, const Template &def,
     emit_canonical_id(out, "const", dt.loc);
   if (dt.cv.vol)
     emit_canonical_id(out, "volatile", dt.loc);
+  if (!dt.member_path.empty())
+    emit_canonical_id(out, "typename", dt.loc);
   if (dt.self_type) {
     emit_canonical_id(out, string(unqualified(def.name)), dt.loc);
   } else if (dt.parameter) {
@@ -2237,6 +2243,10 @@ void emit_canonical_type(Tokens &out, const Template &def,
                              *std::get<ValuePattern>(dt.nested->arguments[i]));
     }
     out.push_back({Kind::Punct, ">", dt.loc});
+  }
+  for (const auto &mem : dt.member_path) {
+    out.push_back({Kind::Punct, "::", dt.loc});
+    emit_canonical_id(out, mem, dt.loc);
   }
   size_t first_arr = dt.layers.size();
   for (size_t i = 0; i < dt.layers.size(); ++i) {
