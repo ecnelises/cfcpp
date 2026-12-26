@@ -200,6 +200,8 @@ Tokens Parser::requires_clause() {
           take("template");
           if (take("decltype"))
             group("(", ")");
+          else if (is("[:"))
+            group("[:", ":]");
           else
             identifier();
           if (is("<"))

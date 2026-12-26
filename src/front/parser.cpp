@@ -934,6 +934,11 @@ bool Parser::decl_start() const {
       ++i;
       if (is("template", i))
         ++i;
+    } else if (is(")", i) || is(";", i) || is(",", i) || is("?", i) ||
+               is(":", i) || is("||", i) || is("==", i) || is("!=", i) ||
+               (is("&&", i) && (!peek(i + 1).id() || is("true", i + 1) ||
+                                is("false", i + 1)))) {
+      return false;
     }
   } else if (is("[:", i)) {
     saw_splice = true;

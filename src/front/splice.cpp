@@ -59,7 +59,18 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
         return finish(member(object, key, loc, false));
       return finish(named(key, loc));
     }
-    if (!r.pattern->is_concept && !r.pattern->constructor) {
+    if (r.pattern->is_concept) {
+      if (object)
+        diagnostic(loc, "cannot splice a concept as a class member",
+                   "E.splice.template");
+      if (!is("<"))
+        diagnostic(loc, "concept splice requires a template argument list",
+                   "E.splice.template");
+      auto site = peek().template_site;
+      auto args = template_args();
+      return finish(apply_variable(*r.pattern, loc, args, *this, site));
+    }
+    if (!r.pattern->constructor) {
       Expr e = object ? member(object, unqualified(r.name), loc, false)
                       : named("::" + r.name, loc);
       pinned_templates[e] = r.pattern;
