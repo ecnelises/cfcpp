@@ -355,7 +355,8 @@ operators, method and conversion ref-qualifiers (`&`/`&&`), C++23
 explicit object parameters, reference-returning methods and function
 templates, bare `this`,
 and simple return-expression, `if`/`if constexpr` return,
-local `const`/`constexpr` variable, mutating statement-sequence,
+local `const`/`constexpr`, injected-class-name, reference, and pointer
+variable, mutating statement-sequence,
 compound assignment, increment/decrement, or `void`-returning
 `constexpr`, `consteval`, and `inline` member functions (including
 forward-referenced and inherited fields and dependent `this->field`).

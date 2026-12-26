@@ -230,6 +230,9 @@ struct DependentValue {
   string concept_name;
   vector<ConceptArg> concept_args;
   bool is_init = false;
+  bool let_self = false;
+  bool let_const = false;
+  K let_decl = K::Void;
   vector<ValuePattern> elements;
   string op;
   ValuePattern left, right, third;
@@ -276,7 +279,8 @@ struct DependentValue {
       std::span<const string> fields = {},
       std::span<const string> method_params = {}, string_view self_name = {},
       bool allow_this_fields = false, bool allow_void = false,
-      std::span<const string> methods = {}, bool allow_this = false);
+      std::span<const string> methods = {}, bool allow_this = false,
+      string_view class_name = {});
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              const vector<TemplateArgument> *bindings = nullptr,

@@ -1494,6 +1494,52 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad2.cfmi", "use.cpp")
 
+        def test_semantic_locals(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_locals.cppm", "semantic-locals.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_locals.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_locals.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_locals.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"self": true', dumped)
+            self.assertIn('"decl": "lvalue"', dumped)
+            self.assertIn('"decl": "rvalue"', dumped)
+            self.assertIn('"decl": "ptr"', dumped)
+            (self.path / "semantic_locals.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_locals.cfmi",
+                        "semantic-locals.cpp")
+            self.fixture("semantic_locals.cppm")
+            self.invoke("", "-c", "semantic_locals.cppm", "-o", "sl.o",
+                        "--module-semantic-only", "--module-output=sl.cfmi")
+            (self.path / "semantic_locals.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sl.cfmi",
+                        "semantic-locals.cpp", "sl.o", "-o", "sl-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sl-app"],
+                               timeout=15).returncode, 42)
+            # Tamper: "self": true inside a free function template
+            self.write("use.cpp", "import semantic_locals;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "mutate_via_local")
+            t["function"]["return_expr"] = {
+                "kind": "let",
+                "location": t["location"],
+                "name": "bad",
+                "self": True,
+                "init": {"kind": "integer", "location": t["location"], "value": 1},
+                "body": {"kind": "integer", "location": t["location"], "value": 1},
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

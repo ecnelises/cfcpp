@@ -1389,7 +1389,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
     if (!pc.body_tokens.empty()) {
       pc.ctor.body = DependentValue::parse_return_body(
           ctx, def, pc.body_tokens, method_fields, pc.param_names, {},
-          has_bases, true, member_methods, true);
+          has_bases, true, member_methods, true, body[1].text);
       if (!pc.ctor.body)
         return {};
     }
@@ -1413,7 +1413,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
                    pm.method.result.layers.empty();
     pm.method.return_expr = DependentValue::parse_return_body(
         ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name,
-        implicit_obj && has_bases, is_void, allowed_methods, implicit_obj);
+        implicit_obj && has_bases, is_void, allowed_methods, implicit_obj,
+        body[1].text);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));
@@ -2065,26 +2066,54 @@ void Parser::instantiate_semantic_method(Function *f, const Template &def,
         node.right && !node.field_name.empty()) {
       Expr init_expr = require_input(node.left->substitute(
           ctx, def, scopes.back(), nullptr, f->self, &record, &param_bindings));
+      bool is_ce = node.op == "let_constexpr";
+      bool is_auto = !node.let_self && !node.cast_param && !node.cast_kind;
       Ty var_type = init_expr->type->plain;
-      if (node.cast_param) {
+      if (node.let_self) {
+        var_type = record.type;
+      } else if (node.cast_param) {
         auto it = scopes.back().names.find(def.params[*node.cast_param].name);
         if (it == scopes.back().names.end() || !it->second)
           diagnostic(node.loc, "unbound type template parameter");
         var_type = it->second;
-        complete_class(var_type, node.loc);
-        init_expr = initialize(var_type, init_expr);
       } else if (node.cast_kind) {
         var_type = ctx.types[*node.cast_kind];
-        init_expr = initialize(var_type, init_expr);
+      } else if (node.let_decl == K::Ptr) {
+        if (!var_type->ptr())
+          diagnostic(node.loc, "pointer local requires a pointer initializer");
+        var_type = var_type->elem->plain;
       }
-      bool is_ce = node.op == "let_constexpr";
-      if (is_ce)
+      bool deduced_const =
+          is_auto && node.let_decl != K::Void &&
+          (node.let_decl == K::Ptr
+               ? (init_expr->type->plain->ptr() &&
+                  init_expr->type->plain->elem->is_const)
+               : (init_expr->type->ref() ? init_expr->type->elem->is_const
+                                         : init_expr->type->is_const));
+      bool base_const = node.let_const || deduced_const;
+      bool qconst = base_const || (is_ce && node.let_decl == K::Void);
+      if (node.let_decl == K::Ptr) {
+        var_type =
+            ctx.types.ptr(ctx.types.qualify(var_type, base_const, false));
+        if (is_ce)
+          var_type = ctx.types.qualify(var_type, true, false);
+      } else if (node.let_decl == K::Ref) {
+        var_type = ctx.types.ref(ctx.types.qualify(var_type, qconst, false));
+      } else if (node.let_decl == K::RRef) {
+        bool lval = is_auto && init_expr->lvalue;
+        var_type =
+            ctx.types.ref(ctx.types.qualify(var_type, qconst, false), !lval);
+      } else if (qconst) {
         var_type = ctx.types.qualify(var_type, true, false);
+      }
+      if (!var_type->ref())
+        complete_class(var_type, node.loc);
+      init_expr = initialize(var_type, init_expr);
       auto *lv =
           ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
       lv->constant = is_ce;
       lv->init = init_expr;
-      if (is_ce) {
+      if (is_ce && !var_type->ref()) {
         if (auto c = try_constant(ctx, init_expr, true);
             c && c->address.empty())
           lv->folded = ctx.literal(node.loc, var_type->plain, c->bits);

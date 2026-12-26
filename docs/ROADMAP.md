@@ -94,7 +94,8 @@ library requirement with a reproducible example.
    arrow (`->`), subscript (`[]`), postfix member calls, and unary
    `*`/`&` in `DependentValue`,
    simple return-expression, `if`/`if constexpr` return, local
-   `const`/`constexpr` variable, mutating statement-sequence, compound
+   `const`/`constexpr`, injected-class-name, reference, and pointer
+   variable, mutating statement-sequence, compound
    assignment, increment/decrement, `while`/`for`/`do-while` loop (with
    `break`/`continue`), `switch` (`case`/`default`), `sizeof`/`alignof`
    scalar and expression queries, reference-returning, bare-`this`, and

@@ -466,7 +466,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
                         size_t method_param_count = 0, bool allow_if = false,
                         bool ordinary_params = false,
                         bool allow_inherited_fields = false,
-                        bool allow_this = false) {
+                        bool allow_this = false, bool allow_self = false) {
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
@@ -687,7 +687,11 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       require(in_if);
       auto &vname = part.at("name").str();
       require(!vname.empty() && !vname.contains("::") && !keyword(vname));
-      if (!part.get("index").null()) {
+      if (!part.get("self").null()) {
+        require(allow_self && part.at("self").boolean() &&
+                part.get("index").null() && part.get("type").null());
+        node->let_self = true;
+      } else if (!part.get("index").null()) {
         auto i = part.at("index").integer();
         require(i >= 0 && size_t(i) < cur_visible.size() &&
                 cur_visible[i].is_type() && !cur_visible[i].is_pack);
@@ -696,6 +700,16 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         auto sk = DependentValue::scalar_kind(part.at("type").str());
         require(sk.has_value() && *sk != K::Null);
         node->cast_kind = *sk;
+      }
+      if (!part.get("const").null())
+        node->let_const = part.at("const").boolean();
+      if (!part.get("decl").null()) {
+        auto &dk = part.at("decl").str();
+        require(dk == "lvalue" || dk == "rvalue" || dk == "ptr");
+        node->let_decl = dk == "lvalue"   ? K::Ref
+                         : dk == "rvalue" ? K::RRef
+                                          : K::Ptr;
+        require(!(kind == "let-constexpr" && node->let_decl == K::RRef));
       }
       node->op = kind == "let-constexpr" ? "let_constexpr" : "let";
       node->field_name = vname;
@@ -2538,7 +2552,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(!is_defaulted && !is_deleted);
             tc.body = read_value(crow.at("body"), entry.parameters,
                                  earlier_fields, true, tc.params.size(), true,
-                                 false, !body.bases.empty(), true);
+                                 false, !body.bases.empty(), true, true);
           }
           body.ctors.push_back(std::move(tc));
         }
@@ -2651,7 +2665,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               mrow.at("return_expr"), entry.parameters,
               implicit_obj ? earlier_fields : std::span<const string>{}, true,
               tm.params.size(), true, false,
-              implicit_obj && !body.bases.empty(), implicit_obj);
+              implicit_obj && !body.bases.empty(), implicit_obj, true);
           body.methods.push_back(std::move(tm));
         }
       }

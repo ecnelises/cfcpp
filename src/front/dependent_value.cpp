@@ -222,10 +222,20 @@ Json DependentValue::json() const {
              !field_name.empty()) {
     result["kind"] = op == "let_constexpr" ? "let-constexpr" : "let";
     result["name"] = field_name;
-    if (cast_param)
+    if (let_self)
+      result["self"] = true;
+    else if (cast_param)
       result["index"] = int(*cast_param);
     else if (cast_kind)
       result["type"] = scalar_name(*cast_kind);
+    if (let_const)
+      result["const"] = true;
+    if (let_decl == K::Ref)
+      result["decl"] = "lvalue";
+    else if (let_decl == K::RRef)
+      result["decl"] = "rvalue";
+    else if (let_decl == K::Ptr)
+      result["decl"] = "ptr";
     result["init"] = left->json();
     result["body"] = right->json();
   } else if (!field_name.empty()) {
@@ -1365,7 +1375,7 @@ ValuePattern DependentValue::parse_return_body(
     Context &ctx, const Template &def, std::span<const Token> body_tokens,
     std::span<const string> fields, std::span<const string> method_params,
     string_view self_name, bool allow_this_fields, bool allow_void,
-    std::span<const string> methods, bool allow_this) {
+    std::span<const string> methods, bool allow_this, string_view class_name) {
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -1464,11 +1474,31 @@ ValuePattern DependentValue::parse_return_body(
         std::ranges::find(cur_params, name_tok.text) != cur_params.end())
       return {};
     auto type_toks = decl_toks.subspan(pos, (eq - 1) - pos);
+    K decl_kind = K::Void;
+    if (type_toks.size() >= 2) {
+      if (type_toks.back().is("&")) {
+        decl_kind = K::Ref;
+        type_toks = type_toks.first(type_toks.size() - 1);
+      } else if (type_toks.back().is("&&")) {
+        decl_kind = K::RRef;
+        type_toks = type_toks.first(type_toks.size() - 1);
+      } else if (type_toks.back().is("*")) {
+        decl_kind = K::Ptr;
+        type_toks = type_toks.first(type_toks.size() - 1);
+      }
+    }
+    if (type_toks.empty() || (is_ce && decl_kind == K::RRef))
+      return {};
     auto node = std::make_shared<DependentValue>();
     node->loc = name_tok.loc;
     node->op = is_ce ? "let_constexpr" : "let";
     node->field_name = name_tok.text;
+    node->let_const = is_const;
+    node->let_decl = decl_kind;
     if (type_toks.size() == 1 && type_toks[0].is("auto")) {
+    } else if (!class_name.empty() && type_toks.size() == 1 &&
+               type_toks[0].is(class_name)) {
+      node->let_self = true;
     } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
       node->cast_kind = *sk;
     } else if (type_toks.size() == 1 && type_toks[0].id()) {

@@ -15,7 +15,7 @@ export template <class T> struct Accum {
     return *this;
   }
   constexpr Accum operator++(int) {
-    auto prev = *this;
+    Accum prev = *this;
     ++v;
     return prev;
   }
