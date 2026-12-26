@@ -10,6 +10,23 @@ models by digest. The subsequent trace and namespace lookup changes had
 separate checks below. See the [roadmap](ROADMAP.md) for next steps
 and the [implementation guide](status.md) for feature limits.
 
+## Structured binding comparisons on Windows
+
+With MSVC 19.52 in C++20 mode, nine of twelve array, class and
+destructor checks agreed with cfcpp. Three well-formed cases produced
+diagnostics in the reference compiler. The suite keeps the expectations
+from the wording and records the differences here.
+
+* [Direct initialization](../tests/conformance/cases/language/binding-array-direct.cpp)
+  selects an explicit element constructor. The
+  [xvalue case](../tests/conformance/cases/language/binding-array-move.cpp)
+  moves the elements. MSVC reported C2440 and C2280 respectively. See
+  [N4861, structured bindings](https://timsong-cpp.github.io/cppwp/n4861/dcl.struct.bind).
+* [Array qualifiers](../tests/conformance/cases/language/binding-array-qualifiers.cpp)
+  checks the corrected deduction rule in
+  [CWG 2506](https://cplusplus.github.io/CWG/issues/2506.html).
+  MSVC reported C2607.
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

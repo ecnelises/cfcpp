@@ -364,9 +364,11 @@ int Lower::new_expression(Expr e) {
   return p;
 }
 
-void Lower::init_elements(int address, Ty type, int count, Expr repeated) {
+void Lower::init_elements(int address, Ty type, int count, Expr repeated,
+                          Expr binding) {
   // Use a counted loop even for a large constant bound. During unwinding
   // the cursor identifies exactly the prefix of completed elements.
+  int source = binding ? place(binding->arg()) : 0;
   int cursor = b.alloc(8, 8);
   b.emit(ir::Store, ir::Void, {cursor, b.literal(0, ir::U64)});
   int top = b.label(), body = b.label(), done = b.label();
@@ -378,7 +380,11 @@ void Lower::init_elements(int address, Ty type, int count, Expr repeated) {
   auto start = temps.size();
   rollback.push_back(
       {start, Allocation{0, address, type, true, false, cursor, 0}});
+  if (binding)
+    locals[binding->var] = element_address(*this, source, i, type);
   init(element_address(*this, address, i, type), type, repeated);
+  if (binding)
+    locals.erase(binding->var);
   b.emit(ir::Store, ir::Void,
          {cursor, b.emit(ir::Add, ir::U64, {i, b.literal(1, ir::U64)})});
   finish_temps(start);

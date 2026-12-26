@@ -9,9 +9,10 @@ years = [26]
 
 namespace ex = std::execution;
 using namespace ex;
-int main() {
-  auto [tag, data, ... children] = when_all(just(40), just(1), just(1));
+template <class Sender> int sum(Sender source) {
+  auto [tag, data, ... children] = source;
   static_assert(sizeof...(children) == 3);
   auto [a, b, c] = *std::this_thread::sync_wait(when_all(children...));
   return a + b + c;
 }
+int main() { return sum(when_all(just(40), just(1), just(1))); }

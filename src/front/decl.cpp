@@ -736,14 +736,32 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         need("=");
       if (paren || brace)
         pop();
+      // [basic.scope.pdecl] The names already hide enclosing declarations
+      // in the initializer. A range-for declaration has a later locus.
+      push();
+      for (auto &id : names) {
+        auto name = id.text.starts_with("...") ? id.text.substr(3) : id.text;
+        auto pending = ctx.variable(name, ty[K::Auto], id.loc, Storage::Local);
+        pending->binding = ctx.make(N::Unresolved, id.loc, pending->type);
+        scopes.back().vars[name] = pending;
+      }
       auto init = expression(2);
+      leave();
       if (paren || brace)
         need(paren ? ")" : "}");
-      if (decision)
+      if (decision) {
         since(26, loc, "structured binding in a condition");
-      else
+        if (!init->type || !init->type->object() ||
+            init->type->record->is_union)
+          diagnostic(
+              loc, "a structured binding condition requires a non-union class",
+              "E.condition.variable");
+      } else
         need(";");
-      return decompose(names, pattern, spec, init, global);
+      return decompose(names, pattern, spec, init, global, nullptr,
+                       brace   ? BindingInit::List
+                       : paren ? BindingInit::Direct
+                               : BindingInit::Copy);
     }
     pos = save;
   }

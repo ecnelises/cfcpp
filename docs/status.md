@@ -281,6 +281,27 @@ expansions such as `Ts*...` and `Box<Ts>...` as well as dependent
 nested types in alias guides; partial ordering of transformed
 constraints still has limits.
 
+## Structured bindings
+
+The [frontend](../src/front/binding.cpp) evaluates an array initializer
+once. A by-value binding initializes each element in order, including
+elements of nested arrays. The form of the initializer selects copy or
+direct initialization under
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/dcl.struct.bind).
+The element loop [destroys a completed prefix](../tests/conformance/cases/language/binding-array-unwind.cpp)
+if a constructor throws. All modes apply the
+[CWG 2506](https://cplusplus.github.io/CWG/issues/2506.html) correction
+to the array's top-level cv-qualification.
+
+In [C++26](https://timsong-cpp.github.io/cppwp/n5050/dcl.struct.bind)
+the hidden object and tuple element variables participate in checks for
+`constexpr` and `constinit`. A structured binding condition tests the
+object before calling any `get`. A [binding pack](../tests/conformance/cases/language/binding-pack-template.cpp)
+requires a templated entity, including a generic lambda or an expansion
+statement. Its name is introduced even for zero elements. The tests cover
+selected scopes and instantiations. Pack expansion still depends on
+token rewriting, with limits on nested patterns and dependent lookup.
+
 ## Expansion statements
 
 In C++26, [`template for`](https://timsong-cpp.github.io/cppwp/n5050/stmt.expand)

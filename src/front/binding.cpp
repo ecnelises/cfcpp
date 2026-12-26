@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include <algorithm>
 
 namespace cf::front {
 Tokens Parser::binding_names() {
@@ -26,30 +27,71 @@ Tokens Parser::binding_names() {
   return names;
 }
 Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
-                       Expr init, bool global, Vars *expansion) {
+                       Expr init, bool global, Vars *expansion,
+                       BindingInit form) {
   auto loc = names.front().loc;
+  if (spec.inline_decl || spec.immediate || spec.external || spec.friend_decl ||
+      spec.mutable_field || spec.is_virtual || spec.explicit_ctor ||
+      (spec.init && spec.constant))
+    diagnostic(loc, "invalid specifier on structured binding",
+               "E.binding.specifier");
   if (!spec.type_constraint.empty())
     diagnostic(loc, "structured binding cannot have a type-constraint",
                "E.binding.constraint");
   if (spec.constant)
     since(26, loc, "constexpr structured binding");
+  if (spec.init) {
+    since(26, loc, "constinit structured binding");
+    if (!global && !spec.is_static)
+      diagnostic(loc, "constinit requires static or thread storage duration",
+                 "E.init.constinit");
+  }
   if (!init->type || !(pattern->k == K::Auto ||
                        (pattern->ref() && pattern->elem->k == K::Auto)))
     diagnostic(loc, "expected auto, auto& or auto&& in a structured binding",
                "E.binding");
+  if (init->type->array() && !init->type->count)
+    diagnostic(loc, "cannot decompose an array of unknown bound",
+               "E.binding.array");
   // The initializer is evaluated once to create the exposition-only object
   // e. Lookup of a binding designates one of its subobjects directly.
-  auto type =
-      init->type->array() && !pattern->ref()
-          ? ty.qualify(init->type, pattern->is_const, pattern->is_volatile)
-          : deduce(pattern, init, loc);
+  auto type = init->type->array() && !pattern->ref()
+                  ? ty.qualify(init->type->plain, pattern->is_const,
+                               pattern->is_volatile)
+                  : deduce(pattern, init, loc);
   if (spec.constant && !type->ref())
     type = ty.qualify(type, true);
   auto storage = global || spec.is_static ? Storage::Global : Storage::Local;
   string internal = ".Lcf.binding." + to_string(ctx.unique++);
   auto holder = ctx.variable(internal, type, loc, storage);
   holder->indeterminate = bool(spec.attrs.indeterminate);
-  holder->init = type->array() ? init : initialize(type, init);
+  require_destructor(type, loc);
+  if (type->array()) {
+    // [dcl.struct.bind] Initialize each element from the corresponding
+    // source element. Bind a single expression per dimension so bounds
+    // do not multiply the number of AST nodes or duplicate side effects.
+    auto array = [&](auto &&visit, Ty dest, Expr source) -> Expr {
+      if (!dest->array())
+        return form == BindingInit::Copy ? initialize(dest, source)
+                                         : direct_paren(dest, {source}, loc);
+      auto part = ctx.variable(internal + ".element", source->type->elem, loc,
+                               Storage::Local);
+      auto element = ctx.use(part, loc);
+      element->lvalue = source->lvalue;
+      element->xvalue = !source->lvalue;
+      auto copy = visit(visit, dest->elem, element);
+      auto result =
+          ctx.make(N::Construct, loc, dest, {source, copy}, "array binding");
+      result->var = part;
+      return result;
+    };
+    holder->init = array(array, type, init);
+  } else if (form == BindingInit::Direct)
+    holder->init = direct_paren(type, {init}, loc);
+  else if (form == BindingInit::List)
+    holder->init = direct_list(type, ctx.make(N::Init, loc, nullptr, {init}));
+  else
+    holder->init = initialize(type, init);
   holder->constant = spec.constant;
   holder->thread_storage = spec.thread_storage;
   if (spec.align && spec.align < type->align())
@@ -61,7 +103,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     holder->symbol = internal;
   }
   if (storage == Storage::Global || (spec.constant && !expansion))
-    static_initialize(ctx, *holder, spec.constant);
+    static_initialize(ctx, *holder, spec.constant || spec.init);
   auto object = ctx.use(holder, loc);
   auto t = object->type;
   complete_class(t, loc);
@@ -114,10 +156,13 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     else {
       if (!t->object() || t->record->is_union || !t->record->complete)
         diagnostic(loc, "cannot decompose '" + t->name + "'", "E.binding");
+      std::unordered_set<Record *> virtual_bases;
       auto collect = [&](auto &&visit, Record *r) -> void {
         for (auto base : r->bases)
-          visit(visit, base->type->record);
-        if (r->fields.size() == r->bases.size())
+          if (!base->is_virtual_base ||
+              virtual_bases.insert(base->type->record).second)
+            visit(visit, base->type->record);
+        if (std::ranges::all_of(r->fields, &Variable::is_base))
           return;
         if (!fields.empty())
           diagnostic(loc,
@@ -143,9 +188,23 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
       continue;
     }
     has_pack = true;
+    if (!expansion && !template_depth && !(fn && fn->instantiated))
+      diagnostic(id.loc, "structured binding pack requires a templated entity",
+                 "E.binding.pack");
     if (names.size() - 1 > count)
       diagnostic(id.loc, "too many non-pack bindings", "E.binding.arity");
     auto base = id.text.substr(3);
+    // A pack introduces a name even when there are no elements to
+    // declare. Check it before introducing the individual bindings.
+    if (!expansion) {
+      check_redeclaration(base, id.loc);
+      auto &scope = scopes.back();
+      if (scope.vars.contains(base) || scope.names.contains(base) ||
+          scope.block_functions.contains(base) ||
+          scope.using_functions.contains(base))
+        diagnostic(id.loc, "redefinition of '" + base + "'",
+                   "E.decl.redefinition");
+    }
     auto &elements = scopes.back().packs[base].names;
     size_t n = count - (names.size() - 1);
     for (size_t j = 0; j < n; ++j) {
@@ -221,6 +280,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
       // can have observable side effects even for an unused name.
       auto hidden =
           ctx.variable(internal + "." + to_string(i), slot, id.loc, storage);
+      require_destructor(slot, id.loc);
       hidden->init = initialize(slot, result);
       hidden->constant = spec.constant;
       hidden->thread_storage = spec.thread_storage;
@@ -228,8 +288,9 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
       if (storage == Storage::Global) {
         hidden->is_static = true;
         hidden->symbol = hidden->name;
-        static_initialize(ctx, *hidden, spec.constant);
       }
+      if (storage == Storage::Global || (spec.constant && !expansion))
+        static_initialize(ctx, *hidden, spec.constant || spec.init);
       add_decl(hidden);
       element = ctx.use(hidden, id.loc);
     } else {

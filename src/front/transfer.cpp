@@ -297,6 +297,8 @@ bool implicit_operation_throws(Expr e, Ty result) {
                                               e->arg(1)->type->is_const)
                                      .no_throw;
   case N::Construct:
+    if (e->text == "array binding")
+      return transfers(e->type->elem, e->arg(1));
     if (e->text == "inherited")
       return false; // The original base call is a separate child.
     if (!e->fn)

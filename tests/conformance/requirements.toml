@@ -3264,3 +3264,51 @@ support = "partial"
 years = [26]
 boundary = ["vm/hardened-span-order", "vm/hardened-mdspan-shape", "vm/hardened-shared-fixed", "vm/hardened-vector-bool"]
 negative = ["vm/hardened-array", "vm/hardened-array-empty", "vm/hardened-optional-ref", "vm/hardened-shared-negative", "vm/hardened-valarray", "vm/hardened-string-view", "vm/hardened-string-view-prefix", "vm/hardened-mdspan-index", "vm/hardened-vector-bool-pop"]
+
+[structured-binding-objects]
+clause = "dcl.struct.bind"
+claim = "Initialize an array binding from one evaluation of the source. Respect the initialization form, cv-qualification, element value category and destruction of completed elements."
+support = "partial"
+positive = ["language/binding-array-copy", "language/binding-array-direct", "language/binding-array-move", "language/binding-class-direct"]
+negative = ["diagnostics/binding-array-deleted", "diagnostics/binding-array-explicit", "diagnostics/binding-array-unknown", "diagnostics/binding-object-destructor"]
+boundary = ["language/binding-array-default", "language/binding-array-unwind", "language/binding-array-qualifiers", "language/binding-shared-virtual"]
+
+[structured-binding-locus]
+clause = "basic.scope.pdecl"
+claim = "Names in a structured binding hide enclosing declarations in their initializer. A range declaration takes effect after the range initializer."
+support = "partial"
+positive = ["language/binding-initializer"]
+negative = ["diagnostics/binding-initializer"]
+
+[structured-binding-specifiers]
+clause = "dcl.pre"
+claim = "Limit the declaration specifiers of a structured binding and permit constinit starting in C++26."
+support = "partial"
+negative = ["diagnostics/binding-inline", "diagnostics/binding-consteval"]
+difference = ["language/binding-constinit"]
+
+[structured-binding-constant-initialization]
+clause = "dcl.struct.bind"
+claim = "Check constant initialization of the object and each invented tuple element for constexpr and constinit declarations."
+support = "partial"
+years = [26]
+positive = ["language/binding-constinit", "language/binding-constexpr-local"]
+negative = ["diagnostics/binding-constinit-auto", "diagnostics/binding-constinit-runtime", "diagnostics/binding-constinit-accessor", "diagnostics/binding-constexpr-accessor"]
+boundary = ["library/constexpr-tuple-binding"]
+
+[structured-binding-packs]
+clause = "dcl.struct.bind"
+claim = "A structured binding pack requires a templated entity. Its name belongs to the enclosing scope even for zero elements."
+support = "partial"
+years = [26]
+positive = ["language/binding-pack-template", "language/binding-pack-lambda", "language/binding-pack-expansion"]
+negative = ["diagnostics/binding-pack-context", "diagnostics/binding-pack-zero", "diagnostics/binding-pack-reuse", "diagnostics/binding-pack-conflict", "diagnostics/binding-pack-prior", "diagnostics/binding-pack-initializer"]
+boundary = ["language/binding-pack-scope"]
+
+[structured-binding-condition]
+clause = "stmt.pre"
+claim = "A structured binding condition requires a non-union class and tests the object before initializing the tuple elements."
+support = "partial"
+years = [26]
+positive = ["language/condition-binding"]
+negative = ["diagnostics/binding-condition-array", "diagnostics/binding-condition-union"]

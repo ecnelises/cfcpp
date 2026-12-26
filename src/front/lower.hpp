@@ -111,7 +111,8 @@ struct Lower {
   int new_expression(Expr e);
   int delete_expression(Expr e);
   void destroy_array(int address, Ty type, int count);
-  void init_elements(int address, Ty type, int count, Expr repeated);
+  void init_elements(int address, Ty type, int count, Expr repeated,
+                     Expr binding = nullptr);
   void discard_allocation(const Allocation &allocation);
   void release_storage(Function *function, int storage, Ty type, int bytes,
                        bool array);

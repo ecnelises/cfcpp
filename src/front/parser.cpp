@@ -657,6 +657,10 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
       return found == ctx.globals.end() ? nullptr : found->second;
     }
     if (auto v = it->vars.find(name); v != it->vars.end()) {
+      if (use && v->second->binding &&
+          v->second->binding->kind == N::Unresolved)
+        diagnostic(*use, "use of '" + name + "' in its own binding initializer",
+                   "E.binding.initializer");
       if (use && it->ambiguous_placeholder && name == "_")
         diagnostic(*use, "ambiguous reference to '_'", "E.lookup.ambiguous");
       return v->second;
@@ -695,8 +699,11 @@ Overloads Parser::candidates(const string &name) const {
   return result;
 }
 void Parser::check_redeclaration(const string &name, const Loc &loc) const {
-  if (scopes.back().substatement &&
-      scopes[scopes.size() - 2].vars.contains(name))
+  auto conflicts = [&](const Scope &s) {
+    return s.vars.contains(name) || s.packs.contains(name);
+  };
+  if (scopes.back().packs.contains(name) ||
+      (scopes.back().substatement && conflicts(scopes[scopes.size() - 2])))
     diagnostic(loc, "redefinition of '" + name + "'", "E.decl.redefinition");
 }
 void Parser::declare(Variable *v, bool injected) {

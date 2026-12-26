@@ -390,8 +390,10 @@ class Parser {
   Expr declaration(bool global, bool field = false, bool decision = false,
                    DeclarationAttributes prefix = {});
   Tokens binding_names();
+  enum class BindingInit { Copy, Direct, List };
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,
-                 bool global, Vars *expanded = nullptr);
+                 bool global, Vars *expanded = nullptr,
+                 BindingInit form = BindingInit::Copy);
   Function *function(const Declarator &d, const Spec &spec, bool ctor = false,
                      bool dtor = false, bool block = false);
   void complete_signature(Function *f);

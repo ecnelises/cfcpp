@@ -117,6 +117,10 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
              !e->lvalue && !e->xvalue) {
     select(e, false, p);
   } else if (e->kind == N::Construct) {
+    if (e->text == "array binding") {
+      init_elements(p, type->elem, type->count, e->arg(1), e);
+      return;
+    }
     if (e->text == "inherited") {
       // [class.inhctor.init] The base call follows its normal place in
       // construction order, but all parameters precede every subobject.
