@@ -129,6 +129,8 @@ struct DependentClass {
     bool is_constexpr = false;
     bool is_consteval = false;
     bool is_noexcept = false;
+    bool is_conversion = false;
+    bool is_explicit = false;
   };
   struct Field {
     string name;

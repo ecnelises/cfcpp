@@ -673,6 +673,8 @@ void identifier(const string &id, const Dialect &dialect,
                 bool function = false) {
   require(!id.empty() && !keyword(id));
   try {
+    if (function && (id == "operator()" || id == "operator[]"))
+      return;
     if (function && id.starts_with("operator\"\"")) {
       auto suffix = id.substr(10);
       require(!suffix.empty() && !keyword(suffix));
@@ -1282,6 +1284,10 @@ Json ModuleDeclarations::json() const {
                     {"constexpr", m.is_constexpr},
                     {"consteval", m.is_consteval},
                     {"noexcept", m.is_noexcept}};
+          if (m.is_conversion)
+            mrow["conversion"] = true;
+          if (m.is_explicit)
+            mrow["explicit"] = true;
           if (m.access != Access::Public)
             mrow["access"] = access_name(m.access);
           ms.push_back(std::move(mrow));
@@ -2271,12 +2277,22 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         require(!body.is_union);
         for (auto &mrow : record.at("methods").array()) {
           auto &mname = mrow.at("name").str();
-          identifier(mname, dialect);
+          bool is_conversion =
+              !mrow.get("conversion").null() && mrow.at("conversion").boolean();
+          bool is_explicit =
+              !mrow.get("explicit").null() && mrow.at("explicit").boolean();
           bool is_static = mrow.at("static").boolean();
           bool is_const = mrow.at("const").boolean();
           bool is_constexpr = mrow.at("constexpr").boolean();
           bool is_consteval = mrow.at("consteval").boolean();
           bool is_noexcept = mrow.at("noexcept").boolean();
+          if (is_conversion)
+            require(mname.empty() && !is_static);
+          else {
+            identifier(mname, dialect, true);
+            require(!is_explicit &&
+                    !(is_static && mname.starts_with("operator")));
+          }
           require(!(is_static && is_const) && !(is_constexpr && is_consteval));
           ClassTemplate::TemplateMethod tm{
               mname,
@@ -2289,7 +2305,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               is_const,
               is_constexpr,
               is_consteval,
-              is_noexcept};
+              is_noexcept,
+              is_conversion,
+              is_explicit};
           FileSet pseen;
           for (auto &p : mrow.at("parameters").array()) {
             auto &pid = p.at("name").str();
@@ -2300,6 +2318,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             tm.params.push_back(
                 {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
           }
+          if (is_conversion)
+            require(tm.params.empty());
           tm.return_expr =
               read_value(mrow.at("return_expr"), entry.parameters,
                          is_static ? std::span<const string>{} : earlier_fields,

@@ -769,8 +769,110 @@ DependentClass::parse(Context &ctx, const Template &def) {
         }
         return {};
       }
-      if (saw_explicit)
+      if (saw_explicit && !(s < members.size() && members[s].is("operator")))
         return {};
+    }
+    if (!result->is_union && !members.empty() && !members[0].is("[") &&
+        !members[0].is("alignas") && !members[0].is("mutable") &&
+        !members[0].is("using") && !members[0].is("friend") &&
+        !members[0].is("virtual") && !members[0].is("static")) {
+      size_t s = 0;
+      bool saw_explicit = false, saw_constexpr = false, saw_consteval = false,
+           saw_inline = false, dup_spec = false;
+      while (s < members.size() &&
+             (members[s].is("explicit") || members[s].is("constexpr") ||
+              members[s].is("consteval") || members[s].is("inline"))) {
+        bool &flag = members[s].is("explicit")    ? saw_explicit
+                     : members[s].is("constexpr") ? saw_constexpr
+                     : members[s].is("consteval") ? saw_consteval
+                                                  : saw_inline;
+        if (flag) {
+          dup_spec = true;
+          break;
+        }
+        flag = true;
+        ++s;
+      }
+      if (!dup_spec && !(saw_constexpr && saw_consteval) &&
+          s + 3 < members.size() && members[s].is("operator")) {
+        size_t type_end = s + 1;
+        while (type_end < members.size() && !members[type_end].is("(") &&
+               !members[type_end].is(";") && !members[type_end].is("{"))
+          ++type_end;
+        if (type_end > s + 1 && type_end + 1 < members.size() &&
+            members[type_end].is("(") && members[type_end + 1].is(")")) {
+          auto target_toks = members.subspan(s + 1, type_end - (s + 1));
+          auto target_type = DependentType::parse(ctx, def, target_toks);
+          if (!target_type ||
+              (target_type->fixed && target_type->fixed->k == K::Void &&
+               target_type->layers.empty()) ||
+              std::ranges::any_of(target_type->layers, [](auto &l) {
+                return l.kind == K::Ref || l.kind == K::RRef;
+              }))
+            return {};
+          size_t tail = type_end + 2;
+          bool is_const = false, is_noexcept = false;
+          if (tail < members.size() && members[tail].is("const")) {
+            is_const = true;
+            ++tail;
+          }
+          if (tail < members.size() && members[tail].is("noexcept")) {
+            is_noexcept = true;
+            ++tail;
+          }
+          if (tail + 3 < members.size() && members[tail].is("{") &&
+              members[tail + 1].is("return")) {
+            int bdepth = 0;
+            size_t close_b = tail;
+            while (close_b < members.size()) {
+              if (members[close_b].is("{"))
+                ++bdepth;
+              else if (members[close_b].is("}")) {
+                if (--bdepth == 0)
+                  break;
+              }
+              ++close_b;
+            }
+            if (close_b >= members.size() || bdepth != 0 ||
+                close_b < tail + 4 || !members[close_b - 1].is(";"))
+              return {};
+            size_t ret_start = tail + 2;
+            size_t ret_end = close_b - 1;
+            int inner_b = 0;
+            for (size_t k = ret_start; k < ret_end; ++k) {
+              if (members[k].is("{"))
+                ++inner_b;
+              else if (members[k].is("}"))
+                --inner_b;
+              else if (inner_b == 0 && members[k].is(";"))
+                return {};
+            }
+            if (ret_end <= ret_start)
+              return {};
+            PendingMethod pm;
+            pm.method.name = "";
+            pm.method.loc = members[s].loc;
+            pm.method.result = std::move(*target_type);
+            pm.method.access = current_access;
+            pm.method.is_static = false;
+            pm.method.is_const = is_const;
+            pm.method.is_constexpr = saw_constexpr;
+            pm.method.is_consteval = saw_consteval;
+            pm.method.is_noexcept = is_noexcept;
+            pm.method.is_conversion = true;
+            pm.method.is_explicit = saw_explicit;
+            pm.ret_tokens.assign(members.begin() + ret_start,
+                                 members.begin() + ret_end);
+            pending_methods.push_back(std::move(pm));
+            size_t next_pos = close_b + 1;
+            if (next_pos < members.size() && members[next_pos].is(";"))
+              ++next_pos;
+            members = members.subspan(next_pos);
+            continue;
+          }
+          return {};
+        }
+      }
     }
     if (!result->is_union && !members.empty() && !members[0].is("[") &&
         !members[0].is("alignas") && !members[0].is("mutable") &&
@@ -801,15 +903,59 @@ DependentClass::parse(Context &ctx, const Template &def) {
                !members[scan].is("("))
           ++scan;
         if (scan < members.size() && members[scan].is("(") && scan >= s + 2) {
-          auto &mname_tok = members[scan - 1];
-          bool valid_name =
-              mname_tok.id() && !keyword(mname_tok.text) &&
-              mname_tok.text != body[1].text && mname_tok.text != "operator" &&
-              std::ranges::find(def.params, mname_tok.text,
-                                &TemplateParam::name) == def.params.end();
+          string mname;
+          Loc mloc;
+          size_t name_start = scan - 1;
+          size_t open_p = scan;
+          bool is_op = false;
+          bool valid_name = false;
+          auto supported_mem_op = [](string_view op) {
+            return op == "+" || op == "-" || op == "*" || op == "/" ||
+                   op == "%" || op == "^" || op == "&" || op == "|" ||
+                   op == "~" || op == "!" || op == "<" || op == ">" ||
+                   op == "<=" || op == ">=" || op == "==" || op == "!=" ||
+                   op == "<<" || op == ">>";
+          };
+          if (scan + 2 < members.size() && members[scan - 1].is("operator") &&
+              members[scan + 1].is(")") && members[scan + 2].is("(")) {
+            mname = "operator()";
+            mloc = members[scan - 1].loc;
+            name_start = scan - 1;
+            open_p = scan + 2;
+            is_op = true;
+            valid_name = !saw_static;
+          } else if (scan >= s + 4 && members[scan - 3].is("operator") &&
+                     members[scan - 2].is("[") && members[scan - 1].is("]")) {
+            mname = "operator[]";
+            mloc = members[scan - 3].loc;
+            name_start = scan - 3;
+            open_p = scan;
+            is_op = true;
+            valid_name = !saw_static;
+          } else if (scan >= s + 3 && members[scan - 2].is("operator") &&
+                     members[scan - 1].kind == Kind::Punct &&
+                     supported_mem_op(members[scan - 1].text)) {
+            mname = "operator" + members[scan - 1].text;
+            mloc = members[scan - 2].loc;
+            name_start = scan - 2;
+            open_p = scan;
+            is_op = true;
+            valid_name = !saw_static;
+          } else {
+            auto &mname_tok = members[scan - 1];
+            valid_name =
+                mname_tok.id() && !keyword(mname_tok.text) &&
+                mname_tok.text != body[1].text &&
+                mname_tok.text != "operator" &&
+                std::ranges::find(def.params, mname_tok.text,
+                                  &TemplateParam::name) == def.params.end();
+            mname = mname_tok.text;
+            mloc = mname_tok.loc;
+          }
+          (void)is_op;
           if (valid_name) {
             int pdepth = 0;
-            size_t close_p = scan;
+            size_t close_p = open_p;
             while (close_p < members.size()) {
               if (members[close_p].is("("))
                 ++pdepth;
@@ -862,7 +1008,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                     }
                   }
                   if (single_stmt && ret_end > ret_start) {
-                    auto ret_type_toks = members.subspan(s, (scan - 1) - s);
+                    auto ret_type_toks = members.subspan(s, name_start - s);
                     auto res_type =
                         DependentType::parse(ctx, def, ret_type_toks);
                     if (!res_type ||
@@ -873,8 +1019,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
                         }))
                       return {};
                     PendingMethod pm;
-                    pm.method.name = mname_tok.text;
-                    pm.method.loc = mname_tok.loc;
+                    pm.method.name = std::move(mname);
+                    pm.method.loc = mloc;
                     pm.method.result = std::move(*res_type);
                     pm.method.access = current_access;
                     pm.method.is_static = saw_static;
@@ -883,7 +1029,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                     pm.method.is_consteval = saw_consteval;
                     pm.method.is_noexcept = is_noexcept;
                     auto plist =
-                        members.subspan(scan + 1, close_p - (scan + 1));
+                        members.subspan(open_p + 1, close_p - (open_p + 1));
                     if (!parse_method_params(plist, pm.method.params,
                                              pm.param_names))
                       return {};
@@ -1530,7 +1676,9 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       diagnostic(tm.loc, "invalid return type in template member function");
     Function f;
     f.owner = &record;
-    f.name = record.name + "::" + tm.name;
+    f.name = tm.is_conversion ? record.name + "::operator " + res->name
+                              : record.name + "::" + tm.name;
+    f.explicit_ctor = tm.is_conversion && tm.is_explicit;
     f.loc = tm.loc;
     f.access = tm.access;
     f.declared_at = ++record.declaration_count;

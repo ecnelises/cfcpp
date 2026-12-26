@@ -356,6 +356,8 @@ struct ModuleDeclarations {
       bool is_constexpr = false;
       bool is_consteval = false;
       bool is_noexcept = false;
+      bool is_conversion = false;
+      bool is_explicit = false;
     };
     struct Member {
       string name;

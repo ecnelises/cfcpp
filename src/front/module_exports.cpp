@@ -442,6 +442,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                         {"constexpr", m.is_constexpr},
                         {"consteval", m.is_consteval},
                         {"noexcept", m.is_noexcept}};
+              if (m.is_conversion)
+                mrow["conversion"] = true;
+              if (m.is_explicit)
+                mrow["explicit"] = true;
               if (m.access != Access::Public)
                 mrow["access"] =
                     m.access == Access::Private ? "private" : "protected";

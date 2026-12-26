@@ -1216,6 +1216,63 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_ops(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_ops.cppm",
+                         "semantic-template-ops.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_ops.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_ops.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_ops.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"operator[]"', dumped)
+            self.assertIn('"operator()"', dumped)
+            self.assertIn('"conversion": true', dumped)
+            (self.path / "semantic_template_ops.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_ops.cfmi",
+                        "semantic-template-ops.cpp")
+            self.write("bad_explicit_conv.cpp",
+                       "import semantic_template_ops;\n"
+                       "int f(FixedVec<int, 3> v) { return v; }\n")
+            self.diagnostic("E.type.conversion", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_ops.cfmi",
+                            "bad_explicit_conv.cpp")
+            self.fixture("semantic_template_ops.cppm")
+            self.invoke("", "-c", "semantic_template_ops.cppm", "-o",
+                        "sto.o", "--module-semantic-only",
+                        "--module-output=sto.cfmi")
+            (self.path / "semantic_template_ops.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sto.cfmi",
+                        "semantic-template-ops.cpp", "sto.o", "-o",
+                        "sto-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sto-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_ops;")
+            def bad_static_op(d):
+                t = next(x for x in d["templates"] if x["name"] == "Adder")
+                m = next(x for x in t["record"]["methods"]
+                         if x["name"] == "operator+")
+                m["static"] = True
+            def bad_conv_name(d):
+                t = next(x for x in d["templates"] if x["name"] == "Adder")
+                m = next(x for x in t["record"]["methods"]
+                         if x.get("conversion"))
+                m["name"] = "foo"
+            for corrupt in (bad_static_op, bad_conv_name):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_static_assert(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_static_assert.cppm",

@@ -255,7 +255,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_const,
             m.is_constexpr,
             m.is_consteval,
-            m.is_noexcept};
+            m.is_noexcept,
+            m.is_conversion,
+            m.is_explicit};
         for (auto &p : m.params)
           entry_m.params.push_back(
               {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
@@ -569,7 +571,11 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       }
       for (auto &m : body.methods) {
         if (body.is_union || !m.return_expr || (m.is_static && m.is_const) ||
-            (m.is_constexpr && m.is_consteval))
+            (m.is_constexpr && m.is_consteval) ||
+            (m.is_conversion && (m.is_static || !m.params.empty())) ||
+            (!m.is_conversion &&
+             (m.is_explicit ||
+              (m.is_static && m.name.starts_with("operator")))))
           invalid(m.location, "invalid member function in template");
         DependentClass::Method dm{m.name,
                                   m.location,
@@ -581,7 +587,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_const,
                                   m.is_constexpr,
                                   m.is_consteval,
-                                  m.is_noexcept};
+                                  m.is_noexcept,
+                                  m.is_conversion,
+                                  m.is_explicit};
         for (auto &p : m.params)
           dm.params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
         pattern->methods.push_back(std::move(dm));
