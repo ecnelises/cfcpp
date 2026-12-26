@@ -447,7 +447,8 @@ void Parser::item() {
         break;
       bool dtor = is("~", sep + 1);
       bool conversion =
-          is("operator", sep + 1) && (peek(sep + 2).id() || is("::", sep + 2));
+          is("operator", sep + 1) &&
+          (peek(sep + 2).id() || is("::", sep + 2) || is("[:", sep + 2));
       if (!conversion && !(is("(", sep + 2 + dtor) &&
                            peek(i).text == peek(sep + 1 + dtor).text)) {
         i = sep + 1;

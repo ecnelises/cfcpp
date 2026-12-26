@@ -392,7 +392,7 @@ string Parser::operator_id(Ty *conversion) {
     }
     return name;
   }
-  if (peek().kind == Kind::Punct && !is("::"))
+  if (peek().kind == Kind::Punct && !is("::") && !is("[:"))
     return "operator" + pop().text;
   if (type_start()) {
     // A conversion-declarator is a sequence of pointer operators.

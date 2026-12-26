@@ -1614,15 +1614,17 @@ void Parser::template_decl(bool external) {
         continue;
       }
       if ((owner || (pos > start && tokens[pos - 1].is("::"))) &&
-          is("operator") && (peek(1).id() || is("::", 1)) && !is("new", 1) &&
-          !is("delete", 1) && !is("co_await", 1)) {
+          is("operator") && (peek(1).id() || is("::", 1) || is("[:", 1)) &&
+          !is("new", 1) && !is("delete", 1) && !is("co_await", 1)) {
         match = pos++;
         auto first = pos;
         while (!done() && !is("(") && !is(";") && !is("{")) {
           if (is("decltype") && is("(", 1)) {
             pop();
             group("(", ")");
-          } else if (is("<"))
+          } else if (is("[:"))
+            group("[:", ":]");
+          else if (is("<"))
             template_args();
           else
             pop();
