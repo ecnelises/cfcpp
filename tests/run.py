@@ -826,6 +826,15 @@ int main() { Item obj; return int(obj.get({42.0f}).n); }
             result = tool("vm", level, input=json.dumps(module))
             self.assertEqual(json.loads(result)["result"], 42)
 
+    def test_microsoft_empty_result(self):
+        source = ROOT / "tests/conformance/cases/language/no-unique-result.cpp"
+        module = tool("fe", "--target=x86_64-windows-msvc", source)
+        for level in ("-O0", "-O2"):
+            # A native run can happen to get the right byte from AL. The
+            # VM also checks that no empty object representation is read.
+            result = tool("vm", level, input=module)
+            self.assertEqual(json.loads(result)["result"], 42)
+
     def test_target_list(self):
         listing = json.loads(tool("", "--list-targets", "--json"))
         self.assertEqual(len(listing), 9)

@@ -4,6 +4,7 @@ int add(const int &, const int &);
 long long add(long long, int);
 State call(Callback, int &, const int &, State);
 double mix(int, double, float, long long, int, double, short, unsigned char);
+Empty mark(Empty, int &);
 Byte bump(Byte);
 Half bump(Half);
 Single bump(Single);

@@ -825,10 +825,14 @@ void Lower::normal_return(int result, const Loc &loc) {
   if (!result && out.result != ir::Void) {
     if (source->ctor)
       result = object;
-    else if (result_address)
-      result = out.result == ir::Ptr
-                   ? result_address
-                   : b.emit(ir::Load, out.result, {result_address});
+    else if (result_address) {
+      if (out.result == ir::Ptr)
+        result = result_address;
+      else if (empty_class(source->result))
+        result = b.literal(0, out.result);
+      else
+        result = b.emit(ir::Load, out.result, {result_address});
+    }
   }
   b.emit(ir::Ret, ir::Void, result ? vector<int>{result} : vector<int>{});
 }

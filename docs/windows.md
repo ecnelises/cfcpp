@@ -56,9 +56,11 @@ also passes partially consumed argument lists across that boundary.
 
 The [calling convention](../src/front/calling.cpp) classifies parameter
 and result types separately. Eligible records of 1, 2, 4 or 8 bytes travel
-as integers, even when the only member is a float. Other records use an
-aligned copy. A non-static member returning a class receives its result
-address immediately after `this`. Free and static functions that need
+as integers, even when the only member is a float. An empty class still
+occupies a register slot. Its return cannot overwrite a
+[`[[no_unique_address]]` sibling](../tests/conformance/cases/language/no-unique-result.cpp).
+Other records use an aligned copy. A non-static member returning a class
+receives its result address immediately after `this`. Free and static functions that need
 result storage receive its address first. The mixed tests check both
 orders, constructor return values, copy construction and parameter
 destruction. Layout-sensitive types, including multiple and virtual

@@ -12,6 +12,7 @@
 namespace exchange {
 enum class State : unsigned short { ready = 65530, done = 1 };
 using Callback = int (*)(const int &, const int &);
+struct Empty {};
 struct Byte {
   unsigned char x;
 };
@@ -50,6 +51,10 @@ double mix(int a, double b, float c, long long d, int e, double f, short g,
 }
 
 int Number::count;
+Empty mark(Empty, int &n) {
+  ++n;
+  return {};
+}
 Byte bump(Byte b) {
   ++b.x;
   return b;
@@ -139,6 +144,12 @@ int run() {
   if (PEER::Copy::count || PEER::Number::count ||
       PEER::Lifetime::destroyed != 2)
     return 9;
+  struct Tagged {
+    int value;
+    [[no_unique_address]] Empty marker;
+  } tagged{42, PEER::mark({}, out)};
+  if (tagged.value != 42 || out != 43)
+    return 10;
   return 0;
 }
 } // namespace OWN

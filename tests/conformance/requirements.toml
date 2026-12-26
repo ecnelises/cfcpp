@@ -2869,6 +2869,7 @@ clause = "dcl.attr.nouniqueaddr"
 claim = "Empty [[no_unique_address]] data members overlap non-empty storage and empty bases while separating same-type subobjects, and constant evaluation resolves known overlapping addresses on unknown references."
 support = "partial"
 positive = ["language/no-unique-overlap"]
+boundary = ["language/no-unique-result", "language/no-unique-return-subobject"]
 
 [virtual-covariant-return]
 clause = "class.virtual"

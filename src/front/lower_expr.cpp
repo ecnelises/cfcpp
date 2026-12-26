@@ -610,7 +610,12 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
                e->fn->params[i - first]->indeterminate)
         external("__cf_indeterminate", ir::Void, {copy});
       init(copy, formal, arg);
-      args.push_back(pt == ir::Ptr ? copy : b.emit(ir::Load, pt, {copy}));
+      if (pt == ir::Ptr)
+        args.push_back(copy);
+      else if (empty_class(formal))
+        args.push_back(b.literal(0, pt));
+      else
+        args.push_back(b.emit(ir::Load, pt, {copy}));
       if (abi.microsoft() && formal->object() && needs_destruction(formal))
         pending.push_back(temps.size());
       temps.push_back({copy, formal});
@@ -707,7 +712,9 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   if (ctx.exceptions && (!e->fn || (!e->fn->no_throw && (e->fn->can_propagate ||
                                                          e->fn->is_virtual))))
     check_exception();
-  if (ret->indirect_value() && !result.hidden)
+  // The register for an empty class contains no value bits. Its
+  // destination may share storage with a live no_unique_address sibling.
+  if (ret->indirect_value() && !result.hidden && !empty_class(ret))
     b.emit(ir::Store, ir::Void, {destination, id});
   if (materialize)
     temps.push_back({destination, ret, e});
