@@ -324,8 +324,10 @@ alias without adding `Ptr` to the consumer's lookup scope.
 
 A class template can use the same parameter, constraint, pack and default forms.
 Simple `constexpr` variable templates (including `inline constexpr`,
-dependent types, packs, defaults, `requires`-clauses, and explicit
-specializations for scalar, NTTP, enum, and floating-point values) and simple
+dependent types, pointer and array declarators, braced aggregate/array
+initializers, packs, defaults, `requires`-clauses, and explicit
+specializations for scalar, NTTP, enum, floating-point, and aggregate
+values) and simple
 concepts whose definitions are representable as `DependentValue` trees
 (including `sizeof`, `alignof`, `sizeof...`, NTTP comparisons, `&&`/`||`,
 defaults, and `using`-declarations) follow the same representation. The
@@ -333,7 +335,10 @@ image stores data members of a `struct`, `class` or `union` in
 declaration order (preserving access specifiers, `alignas`, bit-fields,
 and `[[no_unique_address]]`), along with concrete, dependent,
 template-id, multiple, private and virtual base classes, nested type
-aliases, `static constexpr` data members, and class-scope `using enum`.
+aliases, `static constexpr` data members, class-scope `using enum`,
+member and hidden-friend defaulted `operator==`, and simple
+return-expression `constexpr`, `consteval`, and `inline` member functions
+(including forward-referenced fields).
 Each field has its own type pattern and may use an
 earlier alias or class template. Explicit class template specializations
 (with custom layouts, bases, constructors, methods, defaulted equality,

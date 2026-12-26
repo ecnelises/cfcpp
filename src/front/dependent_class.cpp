@@ -110,6 +110,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
   size_t initialized_fields = 0;
   FileSet local{body[1].text};
   vector<string> earlier_fields;
+  struct PendingMethod {
+    Method method;
+    vector<string> param_names;
+    Tokens ret_tokens;
+  };
+  vector<PendingMethod> pending_methods;
   while (!members.empty()) {
     if (members.front().is(";")) {
       members = members.subspan(1);
@@ -200,37 +206,39 @@ DependentClass::parse(Context &ctx, const Template &def) {
         auto end = std::ranges::find(members, ";", &Token::text);
         if (end == members.end())
           return {};
-        auto eq =
-            std::find_if(spec_end, end, [](auto &w) { return w.is("="); });
-        if (eq == end || eq - spec_end < 2 || eq + 1 == end)
-          return {};
-        if (std::any_of(spec_end, eq,
-                        [](auto &w) { return w.is("(") || w.is("["); }))
-          return {};
-        auto &name_tok = *(eq - 1);
-        if (!name_tok.id() || keyword(name_tok.text) ||
-            std::ranges::find(def.params, name_tok.text,
-                              &TemplateParam::name) != def.params.end() ||
-            local.contains(name_tok.text))
-          return {};
-        auto type_toks = std::span(&*spec_end, size_t((eq - 1) - spec_end));
-        if (std::ranges::any_of(type_toks, [&](auto &w) {
-              return w.id() && local.contains(w.text);
-            }))
-          return {};
-        auto pattern = DependentType::parse(ctx, def, type_toks);
-        if (!pattern || !pattern->layers.empty())
-          return {};
-        auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
-        auto val = DependentValue::parse(ctx, def, init_toks);
-        if (!val)
-          return {};
-        result->statics.push_back({name_tok.text, name_tok.loc,
-                                   std::move(*pattern), std::move(val),
-                                   current_access});
-        local.insert(name_tok.text);
-        members = members.subspan(size_t(end - members.begin()) + 1);
-        continue;
+        auto eq = std::find_if(spec_end, end, [](auto &w) {
+          return w.is("=") || w.is("(") || w.is("{");
+        });
+        if (eq != end && eq->is("=")) {
+          if (eq - spec_end < 2 || eq + 1 == end)
+            return {};
+          if (std::any_of(spec_end, eq, [](auto &w) { return w.is("["); }))
+            return {};
+          auto &name_tok = *(eq - 1);
+          if (!name_tok.id() || keyword(name_tok.text) ||
+              std::ranges::find(def.params, name_tok.text,
+                                &TemplateParam::name) != def.params.end() ||
+              local.contains(name_tok.text))
+            return {};
+          auto type_toks = std::span(&*spec_end, size_t((eq - 1) - spec_end));
+          if (std::ranges::any_of(type_toks, [&](auto &w) {
+                return w.id() && local.contains(w.text);
+              }))
+            return {};
+          auto pattern = DependentType::parse(ctx, def, type_toks);
+          if (!pattern || !pattern->layers.empty())
+            return {};
+          auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
+          auto val = DependentValue::parse(ctx, def, init_toks);
+          if (!val)
+            return {};
+          result->statics.push_back({name_tok.text, name_tok.loc,
+                                     std::move(*pattern), std::move(val),
+                                     current_access});
+          local.insert(name_tok.text);
+          members = members.subspan(size_t(end - members.begin()) + 1);
+          continue;
+        }
       }
     }
     if (members.size() >= 6 && !result->is_union &&
@@ -318,6 +326,198 @@ DependentClass::parse(Context &ctx, const Template &def) {
       }
       if (is_friend)
         return {};
+    }
+    if (!result->is_union && !members.empty() && !members[0].is("[") &&
+        !members[0].is("alignas") && !members[0].is("mutable") &&
+        !members[0].is("using") && !members[0].is("friend") &&
+        !members[0].is("virtual") && !members[0].is("explicit")) {
+      size_t s = 0;
+      bool saw_static = false, saw_constexpr = false, saw_consteval = false,
+           saw_inline = false, dup_spec = false;
+      while (s < members.size() &&
+             (members[s].is("static") || members[s].is("constexpr") ||
+              members[s].is("consteval") || members[s].is("inline"))) {
+        bool &flag = members[s].is("static")      ? saw_static
+                     : members[s].is("constexpr") ? saw_constexpr
+                     : members[s].is("consteval") ? saw_consteval
+                                                  : saw_inline;
+        if (flag) {
+          dup_spec = true;
+          break;
+        }
+        flag = true;
+        ++s;
+      }
+      if (!dup_spec && !(saw_constexpr && saw_consteval) &&
+          s < members.size()) {
+        auto scan = s;
+        while (scan < members.size() && !members[scan].is(";") &&
+               !members[scan].is("=") && !members[scan].is("{") &&
+               !members[scan].is("("))
+          ++scan;
+        if (scan < members.size() && members[scan].is("(") && scan >= s + 2) {
+          auto &mname_tok = members[scan - 1];
+          bool valid_name =
+              mname_tok.id() && !keyword(mname_tok.text) &&
+              mname_tok.text != body[1].text && mname_tok.text != "operator" &&
+              std::ranges::find(def.params, mname_tok.text,
+                                &TemplateParam::name) == def.params.end();
+          if (valid_name) {
+            int pdepth = 0;
+            size_t close_p = scan;
+            while (close_p < members.size()) {
+              if (members[close_p].is("("))
+                ++pdepth;
+              else if (members[close_p].is(")")) {
+                if (--pdepth == 0)
+                  break;
+              }
+              ++close_p;
+            }
+            if (close_p < members.size() && pdepth == 0) {
+              size_t tail = close_p + 1;
+              bool is_const = false, is_noexcept = false;
+              if (!saw_static && tail < members.size() &&
+                  members[tail].is("const")) {
+                is_const = true;
+                ++tail;
+              }
+              if (tail < members.size() && members[tail].is("noexcept")) {
+                is_noexcept = true;
+                ++tail;
+              }
+              if (tail + 3 < members.size() && members[tail].is("{") &&
+                  members[tail + 1].is("return")) {
+                int bdepth = 0;
+                size_t close_b = tail;
+                while (close_b < members.size()) {
+                  if (members[close_b].is("{"))
+                    ++bdepth;
+                  else if (members[close_b].is("}")) {
+                    if (--bdepth == 0)
+                      break;
+                  }
+                  ++close_b;
+                }
+                if (close_b < members.size() && bdepth == 0 &&
+                    close_b >= tail + 4 && members[close_b - 1].is(";")) {
+                  // Ensure single return statement (no ';' at brace depth 0).
+                  size_t ret_start = tail + 2;
+                  size_t ret_end = close_b - 1;
+                  int inner_b = 0;
+                  bool single_stmt = true;
+                  for (size_t k = ret_start; k < ret_end; ++k) {
+                    if (members[k].is("{"))
+                      ++inner_b;
+                    else if (members[k].is("}"))
+                      --inner_b;
+                    else if (inner_b == 0 && members[k].is(";")) {
+                      single_stmt = false;
+                      break;
+                    }
+                  }
+                  if (single_stmt && ret_end > ret_start) {
+                    auto ret_type_toks = members.subspan(s, (scan - 1) - s);
+                    auto res_type =
+                        DependentType::parse(ctx, def, ret_type_toks);
+                    if (!res_type ||
+                        (res_type->fixed && res_type->fixed->k == K::Void &&
+                         res_type->layers.empty()) ||
+                        std::ranges::any_of(res_type->layers, [](auto &l) {
+                          return l.kind == K::Ref || l.kind == K::RRef;
+                        }))
+                      return {};
+                    PendingMethod pm;
+                    pm.method.name = mname_tok.text;
+                    pm.method.loc = mname_tok.loc;
+                    pm.method.result = std::move(*res_type);
+                    pm.method.access = current_access;
+                    pm.method.is_static = saw_static;
+                    pm.method.is_const = is_const;
+                    pm.method.is_constexpr = saw_constexpr;
+                    pm.method.is_consteval = saw_consteval;
+                    pm.method.is_noexcept = is_noexcept;
+                    auto plist =
+                        members.subspan(scan + 1, close_p - (scan + 1));
+                    FileSet pseen;
+                    bool params_ok = true;
+                    while (!plist.empty()) {
+                      int angle = 0, paren = 0, bracket = 0;
+                      size_t comma = 0;
+                      while (comma < plist.size()) {
+                        auto &tok = plist[comma];
+                        if (!angle && !paren && !bracket && tok.is(","))
+                          break;
+                        if (tok.is("("))
+                          ++paren;
+                        else if (tok.is(")") && paren > 0)
+                          --paren;
+                        else if (tok.is("["))
+                          ++bracket;
+                        else if (tok.is("]") && bracket > 0)
+                          --bracket;
+                        else if (!paren && !bracket && tok.is("<"))
+                          ++angle;
+                        else if (!paren && !bracket && tok.is(">") && angle > 0)
+                          --angle;
+                        else if (!paren && !bracket && tok.is(">>") &&
+                                 angle > 0)
+                          angle = angle >= 2 ? angle - 2 : 0;
+                        ++comma;
+                      }
+                      auto part = plist.first(comma);
+                      if (part.empty() ||
+                          std::ranges::any_of(part, [](auto &tok) {
+                            return tok.is("=") || tok.is("...");
+                          })) {
+                        params_ok = false;
+                        break;
+                      }
+                      string pname;
+                      Loc ploc = part.front().loc;
+                      auto ptype_span = part;
+                      if (part.size() >= 2 && part.back().id() &&
+                          !keyword(part.back().text) &&
+                          std::ranges::find(def.params, part.back().text,
+                                            &TemplateParam::name) ==
+                              def.params.end()) {
+                        pname = part.back().text;
+                        ploc = part.back().loc;
+                        ptype_span = part.first(part.size() - 1);
+                      }
+                      if (!pname.empty() && !pseen.insert(pname).second) {
+                        params_ok = false;
+                        break;
+                      }
+                      auto ptype = DependentType::parse(ctx, def, ptype_span);
+                      if (!ptype) {
+                        params_ok = false;
+                        break;
+                      }
+                      pm.method.params.push_back(
+                          {pname, ploc, std::move(*ptype)});
+                      pm.param_names.push_back(std::move(pname));
+                      if (comma == plist.size())
+                        break;
+                      plist = plist.subspan(comma + 1);
+                    }
+                    if (!params_ok)
+                      return {};
+                    pm.ret_tokens.assign(members.begin() + ret_start,
+                                         members.begin() + ret_end);
+                    pending_methods.push_back(std::move(pm));
+                    size_t next_pos = close_b + 1;
+                    if (next_pos < members.size() && members[next_pos].is(";"))
+                      ++next_pos;
+                    members = members.subspan(next_pos);
+                    continue;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
     bool no_unique_address = false;
     ValuePattern align_expr;
@@ -466,6 +666,16 @@ DependentClass::parse(Context &ctx, const Template &def) {
       earlier_fields.push_back(name.text);
     result->fields.push_back(std::move(field));
     members = members.subspan(size_t(end - members.begin()) + 1);
+  }
+  for (auto &pm : pending_methods) {
+    auto allowed_fields = pm.method.is_static
+                              ? std::span<const string>{}
+                              : std::span<const string>(earlier_fields);
+    pm.method.return_expr = DependentValue::parse(
+        ctx, def, pm.ret_tokens, allowed_fields, true, pm.param_names);
+    if (!pm.method.return_expr)
+      return {};
+    result->methods.push_back(std::move(pm.method));
   }
   return result;
 }
@@ -673,6 +883,76 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   }
   if (!record.comparisons.empty())
     define_comparisons(record);
+  for (auto &tm : pattern.methods) {
+    auto res = require_input(tm.result.substitute(ctx, def, scopes.back()));
+    complete_class(res, tm.loc);
+    if (!res || res->ref() || res->is_volatile || res->k == K::Void ||
+        res->incomplete())
+      diagnostic(tm.loc, "invalid return type in template member function");
+    Function f;
+    f.owner = &record;
+    f.name = record.name + "::" + tm.name;
+    f.loc = tm.loc;
+    f.access = tm.access;
+    f.declared_at = ++record.declaration_count;
+    f.result = res;
+    f.is_static = tm.is_static;
+    f.is_const = tm.is_const;
+    f.constant = tm.is_constexpr || tm.is_consteval;
+    f.immediate = tm.is_consteval;
+    f.inline_decl = true;
+    f.weak = true;
+    f.defined = true;
+    f.no_throw = tm.is_noexcept;
+    f.explicit_noexcept = tm.is_noexcept;
+    vector<TemplateArgument> param_bindings;
+    param_bindings.reserve(tm.params.size());
+    for (auto &tp : tm.params) {
+      auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+      complete_class(pt, tp.loc);
+      if (!pt || pt->k == K::Void || pt->array())
+        diagnostic(tp.loc,
+                   "invalid parameter type in template member function");
+      auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+      f.params.push_back(param);
+      param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+    }
+    if (!f.is_static)
+      f.self = ctx.variable("this",
+                            ty.ptr(ty.qualify(record.type, f.is_const, false)),
+                            tm.loc, Storage::Parameter);
+    auto eval_ret = [&](auto &&self_fn, Ty target,
+                        const DependentValue &node) -> Expr {
+      if (node.is_init) {
+        bool is_arr = target->array();
+        bool is_agg = target->object() && !target->record->is_union &&
+                      target->record->aggregate();
+        if (!is_arr && !is_agg)
+          diagnostic(node.loc, "invalid aggregate return initializer");
+        size_t max_count =
+            is_arr ? size_t(target->count) : target->record->fields.size();
+        if (node.elements.size() > max_count)
+          diagnostic(node.loc, "too many return initializers");
+        Args items;
+        items.reserve(node.elements.size());
+        for (size_t i = 0; i < node.elements.size(); ++i) {
+          Ty elem_type =
+              is_arr ? target->elem : target->record->fields[i]->type;
+          items.push_back(self_fn(self_fn, elem_type, *node.elements[i]));
+        }
+        auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+        return initialize(target, list, true);
+      }
+      auto sub = require_input(node.substitute(
+          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
+      return initialize(target, sub);
+    };
+    Expr val = eval_ret(eval_ret, f.result, *tm.return_expr);
+    Expr ret = ctx.make(N::Return, tm.return_expr->loc, nullptr, {val});
+    f.body = ctx.make(N::Block, tm.loc, nullptr, {ret});
+    f.symbol = ctx.mangle(f);
+    ctx.introduce_function(std::move(f));
+  }
   observe_layout(ctx, record, "definition");
   complete_special_members(record);
   if (record.virtual_destructor && !record.abstract) {

@@ -328,6 +328,31 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["defaulted_eqs"] = std::move(eqs);
           }
+          if (!r.methods.empty()) {
+            Json::Array ms;
+            for (auto &m : r.methods) {
+              Json::Array ps;
+              for (auto &p : m.params)
+                ps.emplace_back(Json{{"name", p.name},
+                                     {"location", location(p.loc)},
+                                     {"type", type_pattern(p.type, domains)}});
+              Json mrow{{"name", m.name},
+                        {"location", location(m.loc)},
+                        {"result", type_pattern(m.result, domains)},
+                        {"parameters", std::move(ps)},
+                        {"return_expr", m.return_expr->json()},
+                        {"static", m.is_static},
+                        {"const", m.is_const},
+                        {"constexpr", m.is_constexpr},
+                        {"consteval", m.is_consteval},
+                        {"noexcept", m.is_noexcept}};
+              if (m.access != Access::Public)
+                mrow["access"] =
+                    m.access == Access::Private ? "private" : "protected";
+              ms.push_back(std::move(mrow));
+            }
+            rec["methods"] = std::move(ms);
+          }
           pattern["record"] = std::move(rec);
         }
         if (t->constraint_expr && (semantic || t->constraint.empty()))

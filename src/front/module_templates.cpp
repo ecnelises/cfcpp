@@ -174,6 +174,24 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &eq : pattern.defaulted_eqs)
         body.defaulted_eqs.push_back(
             {eq.loc, eq.access, eq.is_friend, eq.by_value, eq.is_noexcept});
+      for (auto &m : pattern.methods) {
+        ClassTemplate::TemplateMethod entry_m{
+            m.name,
+            m.loc,
+            Pattern::capture(ctx, scope, m.result),
+            {},
+            m.return_expr,
+            m.access,
+            m.is_static,
+            m.is_const,
+            m.is_constexpr,
+            m.is_consteval,
+            m.is_noexcept};
+        for (auto &p : m.params)
+          entry_m.params.push_back(
+              {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
+        body.methods.push_back(std::move(entry_m));
+      }
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
             (ctx.opt.dialect.year < 26 || field.name != "_"))
@@ -398,6 +416,25 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(eq.location, "invalid defaulted operator== in template");
         pattern->defaulted_eqs.push_back({eq.location, eq.access, eq.is_friend,
                                           eq.by_value, eq.is_noexcept});
+      }
+      for (auto &m : body.methods) {
+        if (body.is_union || !m.return_expr || (m.is_static && m.is_const) ||
+            (m.is_constexpr && m.is_consteval))
+          invalid(m.location, "invalid member function in template");
+        DependentClass::Method dm{m.name,
+                                  m.location,
+                                  m.result.intern(ctx, scope),
+                                  {},
+                                  rebind_enums(m.return_expr, ctx, scope),
+                                  m.access,
+                                  m.is_static,
+                                  m.is_const,
+                                  m.is_constexpr,
+                                  m.is_consteval,
+                                  m.is_noexcept};
+        for (auto &p : m.params)
+          dm.params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
+        pattern->methods.push_back(std::move(dm));
       }
       for (auto &field : body.fields)
         pattern->fields.push_back(

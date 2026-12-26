@@ -1216,6 +1216,56 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_methods(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_methods.cppm",
+                         "semantic-template-methods.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_methods.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_methods.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_methods.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"method-parameter"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_methods.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_methods.cfmi",
+                        "semantic-template-methods.cpp")
+            self.fixture("semantic_template_methods.cppm")
+            self.invoke("", "-c", "semantic_template_methods.cppm", "-o",
+                        "stm.o", "--module-semantic-only",
+                        "--module-output=stm.cfmi")
+            (self.path / "semantic_template_methods.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stm.cfmi",
+                        "semantic-template-methods.cpp", "stm.o", "-o",
+                        "stm-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stm-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_methods;")
+            def bad_method_param(d):
+                t = next(x for x in d["templates"] if x["name"] == "Scaled")
+                m = next(x for x in t["record"]["methods"]
+                         if x["name"] == "apply")
+                m["return_expr"]["right"]["index"] = 99
+            def field_in_static(d):
+                t = next(x for x in d["templates"] if x["name"] == "Scaled")
+                m = next(x for x in t["record"]["methods"]
+                         if x["name"] == "width")
+                m["return_expr"] = {"kind": "field", "name": "v",
+                                    "location": m["location"]}
+            for corrupt in (bad_method_param, field_in_static):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_eq(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_eq.cppm",

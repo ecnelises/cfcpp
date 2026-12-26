@@ -99,6 +99,9 @@ Json DependentValue::json() const {
   if (parameter) {
     result["kind"] = "value-parameter";
     result["index"] = int(*parameter);
+  } else if (method_param) {
+    result["kind"] = "method-parameter";
+    result["index"] = int(*method_param);
   } else if (type_query_param) {
     result["kind"] = op;
     result["index"] = int(*type_query_param);
@@ -306,6 +309,7 @@ struct ValueReader {
   const Template &def;
   std::span<const Token> input;
   std::span<const string> fields;
+  std::span<const string> method_params;
   size_t count = 0;
   size_t nodes = 0;
 
@@ -371,64 +375,74 @@ struct ValueReader {
         return {};
       node->field_name = member.text;
     } else if (token.id()) {
-      auto p = std::ranges::find(def.params, token.text, &TemplateParam::name);
-      if (p != def.params.end() && !p->pack && DependentValue::supported(*p) &&
-          (input.empty() || !input.front().is("::"))) {
-        node->parameter = p - def.params.begin();
-      } else if ((input.empty() || !input.front().is("::")) &&
-                 std::ranges::find(fields, token.text) != fields.end()) {
-        node->field_name = token.text;
+      auto mp = (input.empty() || !input.front().is("::"))
+                    ? std::ranges::find(method_params, token.text)
+                    : method_params.end();
+      if (mp != method_params.end()) {
+        node->method_param = size_t(mp - method_params.begin());
       } else {
-        string spelling = token.text;
-        while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
-          next();
-          spelling += "::" + next().text;
-        }
-        auto module_prefix_of = [](string_view path) -> string_view {
-          if (!path.starts_with("__cf_module_"))
-            return {};
-          auto end = path.find("::");
-          return end == string_view::npos ? string_view{} : path.substr(0, end);
-        };
-        auto mod_prefix = module_prefix_of(def.name);
-        if (!input.empty() && input.front().is("(") && !mod_prefix.empty()) {
-          next();
-          vector<ValuePattern> parsed_args;
-          if (!input.empty() && !input.front().is(")")) {
-            for (;;) {
-              if (parsed_args.size() >= 16)
-                return {};
-              auto arg = conditional(depth + 1);
-              if (!arg)
-                return {};
-              parsed_args.push_back(std::move(arg));
-              if (input.empty() || !input.front().is(","))
-                break;
-              next();
-            }
-          }
-          if (input.empty() || !next().is(")"))
-            return {};
-          auto *callee = DependentValue::lookup_function(
-              ctx, def, mod_prefix, spelling, parsed_args.size());
-          if (!callee)
-            return {};
-          node->callee_name = callee->name.substr(mod_prefix.size() + 2);
-          node->call_args = std::move(parsed_args);
+        auto p =
+            std::ranges::find(def.params, token.text, &TemplateParam::name);
+        if (p != def.params.end() && !p->pack &&
+            DependentValue::supported(*p) &&
+            (input.empty() || !input.front().is("::"))) {
+          node->parameter = p - def.params.begin();
+        } else if ((input.empty() || !input.front().is("::")) &&
+                   std::ranges::find(fields, token.text) != fields.end()) {
+          node->field_name = token.text;
         } else {
-          auto *v =
-              DependentValue::lookup_enumerator(ctx, def, spelling, token.loc);
-          if (v) {
-            node->literal_kind = K::Enum;
-            node->enum_type = v->type->plain;
-            node->enum_name =
-                string(ModuleVisibility::relative(v->type->plain->name));
-            node->literal = v->folded->bits;
-          } else if (auto *g = DependentValue::lookup_object(
-                         ctx, def, mod_prefix, spelling, token.loc)) {
-            node->object_name = g->name.substr(mod_prefix.size() + 2);
-          } else
-            return {};
+          string spelling = token.text;
+          while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
+            next();
+            spelling += "::" + next().text;
+          }
+          auto module_prefix_of = [](string_view path) -> string_view {
+            if (!path.starts_with("__cf_module_"))
+              return {};
+            auto end = path.find("::");
+            return end == string_view::npos ? string_view{}
+                                            : path.substr(0, end);
+          };
+          auto mod_prefix = module_prefix_of(def.name);
+          if (!input.empty() && input.front().is("(") && !mod_prefix.empty()) {
+            next();
+            vector<ValuePattern> parsed_args;
+            if (!input.empty() && !input.front().is(")")) {
+              for (;;) {
+                if (parsed_args.size() >= 16)
+                  return {};
+                auto arg = conditional(depth + 1);
+                if (!arg)
+                  return {};
+                parsed_args.push_back(std::move(arg));
+                if (input.empty() || !input.front().is(","))
+                  break;
+                next();
+              }
+            }
+            if (input.empty() || !next().is(")"))
+              return {};
+            auto *callee = DependentValue::lookup_function(
+                ctx, def, mod_prefix, spelling, parsed_args.size());
+            if (!callee)
+              return {};
+            node->callee_name = callee->name.substr(mod_prefix.size() + 2);
+            node->call_args = std::move(parsed_args);
+          } else {
+            auto *v = DependentValue::lookup_enumerator(ctx, def, spelling,
+                                                        token.loc);
+            if (v) {
+              node->literal_kind = K::Enum;
+              node->enum_type = v->type->plain;
+              node->enum_name =
+                  string(ModuleVisibility::relative(v->type->plain->name));
+              node->literal = v->folded->bits;
+            } else if (auto *g = DependentValue::lookup_object(
+                           ctx, def, mod_prefix, spelling, token.loc)) {
+              node->object_name = g->name.substr(mod_prefix.size() + 2);
+            } else
+              return {};
+          }
         }
       }
     } else if (token.kind == Kind::Number) {
@@ -545,19 +559,19 @@ struct ValueReader {
 ValuePattern DependentValue::parse(Context &ctx, const Template &def,
                                    std::span<const Token> tokens,
                                    std::span<const string> fields,
-                                   bool allow_init) {
-  ValueReader reader{ctx, def, tokens, fields};
+                                   bool allow_init,
+                                   std::span<const string> method_params) {
+  ValueReader reader{ctx, def, tokens, fields, method_params};
   auto value = allow_init && !tokens.empty() && tokens.front().is("{")
                    ? reader.initializer(0)
                    : reader.conditional(0);
   return reader.input.empty() ? value : nullptr;
 }
 
-Result<Expr>
-DependentValue::substitute(Context &ctx, const Template &def,
-                           const Scope &scope,
-                           const vector<TemplateArgument> *bindings,
-                           Variable *self, Record *owner) const {
+Result<Expr> DependentValue::substitute(
+    Context &ctx, const Template &def, const Scope &scope,
+    const vector<TemplateArgument> *bindings, Variable *self, Record *owner,
+    const vector<TemplateArgument> *method_bindings) const {
   Parser p(ctx, {});
   p.owner = owner;
   p.self = self;
@@ -698,6 +712,13 @@ DependentValue::substitute(Context &ctx, const Template &def,
                            node.op == "sizeof" ? t->size() : t->align());
       e->integer_literal = false;
       return e;
+    }
+    if (node.method_param) {
+      auto index = *node.method_param;
+      if (!method_bindings || index >= method_bindings->size() ||
+          !(*method_bindings)[index].value)
+        return failure("unbound method parameter", "E.template", node.loc);
+      return (*method_bindings)[index].value;
     }
     if (node.parameter) {
       auto index = *node.parameter;

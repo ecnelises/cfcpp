@@ -296,6 +296,24 @@ struct ModuleDeclarations {
       bool by_value = false;
       bool is_noexcept = false;
     };
+    struct TemplateMethodParam {
+      string name;
+      Loc location;
+      Pattern type;
+    };
+    struct TemplateMethod {
+      string name;
+      Loc location;
+      Pattern result;
+      vector<TemplateMethodParam> params;
+      ValuePattern return_expr;
+      Access access = Access::Public;
+      bool is_static = false;
+      bool is_const = false;
+      bool is_constexpr = false;
+      bool is_consteval = false;
+      bool is_noexcept = false;
+    };
     struct Member {
       string name;
       Loc location;
@@ -317,6 +335,7 @@ struct ModuleDeclarations {
     vector<TemplateStatic> statics;
     vector<Aggregate::ClassUsingEnum> using_enums;
     vector<TemplateDefaultedEq> defaulted_eqs;
+    vector<TemplateMethod> methods;
     vector<Member> fields;
   };
   struct VariableTemplate {

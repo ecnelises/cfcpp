@@ -68,6 +68,24 @@ struct DependentClass {
     bool by_value = false;
     bool is_noexcept = false;
   };
+  struct MethodParam {
+    string name;
+    Loc loc;
+    DependentType type;
+  };
+  struct Method {
+    string name;
+    Loc loc;
+    DependentType result;
+    vector<MethodParam> params;
+    ValuePattern return_expr;
+    Access access = Access::Public;
+    bool is_static = false;
+    bool is_const = false;
+    bool is_constexpr = false;
+    bool is_consteval = false;
+    bool is_noexcept = false;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -90,6 +108,7 @@ struct DependentClass {
   vector<StaticConst> statics;
   vector<EnumImport> using_enums;
   vector<DefaultedEq> defaulted_eqs;
+  vector<Method> methods;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,
@@ -112,6 +131,7 @@ struct DependentVariable {
 struct DependentValue {
   Loc loc;
   std::optional<size_t> parameter;
+  std::optional<size_t> method_param;
   std::optional<size_t> type_query_param;
   std::optional<size_t> pack_size_param;
   uint64_t literal = 0;
@@ -149,11 +169,13 @@ struct DependentValue {
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,
                             std::span<const string> fields = {},
-                            bool allow_init = false);
-  Result<Expr> substitute(Context &ctx, const Template &def, const Scope &scope,
-                          const vector<TemplateArgument> *bindings = nullptr,
-                          Variable *self = nullptr,
-                          Record *owner = nullptr) const;
+                            bool allow_init = false,
+                            std::span<const string> method_params = {});
+  Result<Expr>
+  substitute(Context &ctx, const Template &def, const Scope &scope,
+             const vector<TemplateArgument> *bindings = nullptr,
+             Variable *self = nullptr, Record *owner = nullptr,
+             const vector<TemplateArgument> *method_bindings = nullptr) const;
 };
 using DependentArgument = std::variant<DependentType, ValuePattern>;
 

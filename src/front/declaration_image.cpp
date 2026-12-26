@@ -454,7 +454,8 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 // limits an expression to 64 primaries and at most 63 binary operators.
 ValuePattern read_value(const Json &row, const Parameters &visible,
                         std::span<const string> fields = {},
-                        bool allow_member_calls = false) {
+                        bool allow_member_calls = false,
+                        size_t method_param_count = 0) {
   unsigned remaining = 512;
   auto read = [&](auto &&self, const Json &part,
                   unsigned depth) -> ValuePattern {
@@ -546,6 +547,10 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       require(i >= 0 && size_t(i) < visible.size() && !visible[i].is_type() &&
               !visible[i].is_pack);
       node->parameter = size_t(i);
+    } else if (kind == "method-parameter") {
+      auto i = part.at("index").integer();
+      require(i >= 0 && size_t(i) < method_param_count);
+      node->method_param = size_t(i);
     } else if (kind == "sizeof" || kind == "alignof") {
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&
@@ -1146,6 +1151,30 @@ Json ModuleDeclarations::json() const {
           eqs.push_back(std::move(eqrow));
         }
         rec["defaulted_eqs"] = std::move(eqs);
+      }
+      if (!r.methods.empty()) {
+        Json::Array ms;
+        for (auto &m : r.methods) {
+          Json::Array ps;
+          for (auto &p : m.params)
+            ps.emplace_back(Json{{"name", p.name},
+                                 {"location", site(p.location)},
+                                 {"type", describe(p.type)}});
+          Json mrow{{"name", m.name},
+                    {"location", site(m.location)},
+                    {"result", describe(m.result)},
+                    {"parameters", std::move(ps)},
+                    {"return_expr", m.return_expr->json()},
+                    {"static", m.is_static},
+                    {"const", m.is_const},
+                    {"constexpr", m.is_constexpr},
+                    {"consteval", m.is_consteval},
+                    {"noexcept", m.is_noexcept}};
+          if (m.access != Access::Public)
+            mrow["access"] = access_name(m.access);
+          ms.push_back(std::move(mrow));
+        }
+        rec["methods"] = std::move(ms);
       }
       row["record"] = std::move(rec);
     } else if (def.variable) {
@@ -1996,6 +2025,46 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         if (!body.is_union)
           earlier_fields.push_back(id);
         body.fields.push_back(std::move(item));
+      }
+      if (!record.get("methods").null()) {
+        require(!body.is_union);
+        for (auto &mrow : record.at("methods").array()) {
+          auto &mname = mrow.at("name").str();
+          identifier(mname, dialect);
+          bool is_static = mrow.at("static").boolean();
+          bool is_const = mrow.at("const").boolean();
+          bool is_constexpr = mrow.at("constexpr").boolean();
+          bool is_consteval = mrow.at("consteval").boolean();
+          bool is_noexcept = mrow.at("noexcept").boolean();
+          require(!(is_static && is_const) && !(is_constexpr && is_consteval));
+          ClassTemplate::TemplateMethod tm{
+              mname,
+              site(mrow),
+              read_pattern(mrow.at("result"), entry.parameters),
+              {},
+              {},
+              read_access(mrow),
+              is_static,
+              is_const,
+              is_constexpr,
+              is_consteval,
+              is_noexcept};
+          FileSet pseen;
+          for (auto &p : mrow.at("parameters").array()) {
+            auto &pid = p.at("name").str();
+            if (!pid.empty()) {
+              identifier(pid, dialect);
+              require(pseen.insert(pid).second);
+            }
+            tm.params.push_back(
+                {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
+          }
+          tm.return_expr =
+              read_value(mrow.at("return_expr"), entry.parameters,
+                         is_static ? std::span<const string>{} : earlier_fields,
+                         false, tm.params.size());
+          body.methods.push_back(std::move(tm));
+        }
       }
       entry.record = std::move(body);
     } else if (!row.get("variable").null()) {
