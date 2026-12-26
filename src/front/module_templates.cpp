@@ -46,6 +46,7 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
     el = rebind_enums(el, ctx, scope);
   node->left = rebind_enums(node->left, ctx, scope);
   node->right = rebind_enums(node->right, ctx, scope);
+  node->third = rebind_enums(node->third, ctx, scope);
   return node;
 }
 } // namespace

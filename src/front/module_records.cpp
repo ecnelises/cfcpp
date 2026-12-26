@@ -155,6 +155,23 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     node->right = std::move(right);
     return node;
   }
+  if (e->kind == N::Conditional && e->children.size() == 3) {
+    auto cond = extract_field_expr(ctx, scope, e->arg(0), self, r, earlier,
+                                   depth + 1, params);
+    auto yes = extract_field_expr(ctx, scope, e->arg(1), self, r, earlier,
+                                  depth + 1, params);
+    auto no = extract_field_expr(ctx, scope, e->arg(2), self, r, earlier,
+                                 depth + 1, params);
+    if (!cond || !yes || !no)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = "?:";
+    node->left = std::move(cond);
+    node->right = std::move(yes);
+    node->third = std::move(no);
+    return node;
+  }
   return {};
 }
 
@@ -164,7 +181,8 @@ bool needs_module_entities(const ValuePattern &pattern) {
   if (!pattern->object_name.empty() || !pattern->callee_name.empty())
     return true;
   if (needs_module_entities(pattern->left) ||
-      needs_module_entities(pattern->right))
+      needs_module_entities(pattern->right) ||
+      needs_module_entities(pattern->third))
     return true;
   if (std::ranges::any_of(pattern->elements, needs_module_entities))
     return true;
@@ -204,6 +222,7 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
     el = rebind_record_enums(el, ctx, scope, loc);
   node->left = rebind_record_enums(node->left, ctx, scope, loc);
   node->right = rebind_record_enums(node->right, ctx, scope, loc);
+  node->third = rebind_record_enums(node->third, ctx, scope, loc);
   return node;
 }
 
@@ -1716,6 +1735,7 @@ void ModuleDeclarations::restore_record_initializers(
       self_fn(self_fn, el, loc);
     self_fn(self_fn, pattern->left, loc);
     self_fn(self_fn, pattern->right, loc);
+    self_fn(self_fn, pattern->third, loc);
   };
   auto refresh_record = [&](Record &r, const Aggregate &entry) {
     bool updated = false;

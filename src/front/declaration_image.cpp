@@ -546,6 +546,11 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
       node->op = kind;
       node->pack_size_param = size_t(i);
+    } else if (kind == "conditional") {
+      node->op = "?:";
+      node->left = self(self, part.at("condition"), depth + 1);
+      node->right = self(self, part.at("then"), depth + 1);
+      node->third = self(self, part.at("else"), depth + 1);
     } else {
       require(kind == "binary" || kind == "unary");
       node->op = part.at("operator").str();

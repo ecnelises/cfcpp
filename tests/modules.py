@@ -1216,6 +1216,50 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_conditional(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_conditional.cppm",
+                         "semantic-conditional.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_conditional.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_conditional.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_conditional.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"conditional"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_conditional.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_conditional.cfmi",
+                        "semantic-conditional.cpp")
+            self.fixture("semantic_conditional.cppm")
+            self.invoke("", "-c", "semantic_conditional.cppm", "-o", "scond.o",
+                        "--module-semantic-only", "--module-output=scond.cfmi")
+            (self.path / "semantic_conditional.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scond.cfmi",
+                        "semantic-conditional.cpp", "scond.o", "-o",
+                        "scond-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scond-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_conditional;")
+            def missing_else(d):
+                f = next(x for x in d["functions"] if x["name"] == "abs_val")
+                del f["return_expr"]["else"]
+            def bad_cond_index(d):
+                f = next(x for x in d["functions"] if x["name"] == "abs_val")
+                f["return_expr"]["condition"]["left"]["index"] = 99
+            for corrupt in (missing_else, bad_cond_index):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_constexpr_methods(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_constexpr_methods.cppm",

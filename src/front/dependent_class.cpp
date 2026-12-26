@@ -283,16 +283,16 @@ DependentClass::parse(Context &ctx, const Template &def) {
     });
     // A single identifier directly precedes the array suffix, bit-field
     // colon, default member initializer, or semicolon.
-    auto colon = std::find_if(members.begin(), init,
-                              [](auto &word) { return word.is(":"); });
     auto bracket = std::find_if(members.begin(), init,
                                 [](auto &word) { return word.is("["); });
+    auto colon = std::find_if(members.begin(), bracket,
+                              [](auto &word) { return word.is(":"); });
     ValuePattern bit_width;
     Tokens type;
     const Token *name_tok = nullptr;
-    if (colon != init) {
+    if (colon != bracket) {
       if (no_unique_address || align_expr || colon == members.begin() ||
-          bracket < colon || colon + 1 == init)
+          colon + 1 == init)
         return {};
       name_tok = &*(colon - 1);
       auto wtoks = std::span(&*(colon + 1), size_t(init - (colon + 1)));

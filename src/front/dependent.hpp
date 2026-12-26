@@ -117,7 +117,7 @@ struct DependentValue {
   bool is_init = false;
   vector<ValuePattern> elements;
   string op;
-  ValuePattern left, right;
+  ValuePattern left, right, third;
 
   Json json() const;
   static string_view integral_name(K kind);

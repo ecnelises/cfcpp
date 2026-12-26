@@ -152,6 +152,11 @@ Json DependentValue::json() const {
       result["value"] = signed_kind(literal_kind) ? to_string(int64_t(literal))
                                                   : to_string(literal);
     }
+  } else if (op == "?:" && left && right && third) {
+    result["kind"] = "conditional";
+    result["condition"] = left->json();
+    result["then"] = right->json();
+    result["else"] = third->json();
   } else {
     result["kind"] = right ? "binary" : "unary";
     result["operator"] = op;
@@ -316,7 +321,7 @@ struct ValueReader {
       return {};
     auto &token = next();
     if (token.is("(")) {
-      auto inner = expression(1, depth + 1);
+      auto inner = conditional(depth + 1);
       if (!inner || input.empty() || !next().is(")"))
         return {};
       return inner;
@@ -393,7 +398,7 @@ struct ValueReader {
             for (;;) {
               if (parsed_args.size() >= 16)
                 return {};
-              auto arg = expression(1, depth + 1);
+              auto arg = conditional(depth + 1);
               if (!arg)
                 return {};
               parsed_args.push_back(std::move(arg));
@@ -483,13 +488,33 @@ struct ValueReader {
     return left;
   }
 
+  ValuePattern conditional(unsigned depth) {
+    auto cond = expression(1, depth);
+    if (!cond || input.empty() || !input.front().is("?"))
+      return cond;
+    auto &q = next();
+    auto yes = conditional(depth + 1);
+    if (!yes || input.empty() || !next().is(":"))
+      return {};
+    auto no = conditional(depth + 1);
+    if (!no || ++nodes > 512)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = q.loc;
+    node->op = "?:";
+    node->left = std::move(cond);
+    node->right = std::move(yes);
+    node->third = std::move(no);
+    return node;
+  }
+
   ValuePattern initializer(unsigned depth) {
     if (input.empty() || depth >= 64 || nodes >= 512)
       return {};
     if (!input.front().is("{")) {
       size_t saved = count;
       count = 0;
-      auto expr = expression(1, depth);
+      auto expr = conditional(depth);
       count = saved;
       return expr;
     }
@@ -524,7 +549,7 @@ ValuePattern DependentValue::parse(Context &ctx, const Template &def,
   ValueReader reader{ctx, def, tokens, fields};
   auto value = allow_init && !tokens.empty() && tokens.front().is("{")
                    ? reader.initializer(0)
-                   : reader.expression(1, 0);
+                   : reader.conditional(0);
   return reader.input.empty() ? value : nullptr;
 }
 
@@ -668,6 +693,23 @@ DependentValue::substitute(Context &ctx, const Template &def,
                            node.literal_kind != K::Null &&
                            !DependentValue::real_kind(node.literal_kind);
       return e;
+    }
+    if (node.op == "?:" && node.left && node.right && node.third) {
+      auto cond = self_fn(self_fn, *node.left);
+      if (!cond)
+        return cond;
+      auto yes = self_fn(self_fn, *node.right);
+      if (!yes)
+        return yes;
+      auto no = self_fn(self_fn, *node.third);
+      if (!no)
+        return no;
+      try {
+        return p.conditional(*cond, *yes, *no, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
     }
     auto left = self_fn(self_fn, *node.left);
     if (!left)
