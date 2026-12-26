@@ -1230,6 +1230,29 @@ Json ModuleDeclarations::json() const {
         }
         rec["constructors"] = std::move(cs);
       }
+      if (!r.assigns.empty()) {
+        Json::Array as;
+        for (auto &a : r.assigns) {
+          Json arow{{"location", site(a.location)}, {"move", a.is_move},
+                    {"constexpr", a.is_constexpr},  {"noexcept", a.is_noexcept},
+                    {"defaulted", a.is_defaulted},  {"deleted", a.is_deleted}};
+          if (a.access != Access::Public)
+            arow["access"] = access_name(a.access);
+          as.push_back(std::move(arow));
+        }
+        rec["assignments"] = std::move(as);
+      }
+      if (r.dtor) {
+        auto &d = *r.dtor;
+        Json drow{{"location", site(d.location)},
+                  {"constexpr", d.is_constexpr},
+                  {"noexcept", d.is_noexcept},
+                  {"defaulted", d.is_defaulted},
+                  {"deleted", d.is_deleted}};
+        if (d.access != Access::Public)
+          drow["access"] = access_name(d.access);
+        rec["destructor"] = std::move(drow);
+      }
       if (!r.methods.empty()) {
         Json::Array ms;
         for (auto &m : r.methods) {
@@ -2196,6 +2219,32 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(tc.params.empty() && tc.inits.empty());
           body.ctors.push_back(std::move(tc));
         }
+      }
+      if (!record.get("assignments").null()) {
+        require(!body.is_union);
+        for (auto &arow : record.at("assignments").array()) {
+          bool is_defaulted = arow.at("defaulted").boolean();
+          bool is_deleted = arow.at("deleted").boolean();
+          require(is_defaulted != is_deleted);
+          body.assigns.push_back(
+              {site(arow), read_access(arow), arow.at("move").boolean(),
+               arow.at("constexpr").boolean(), arow.at("noexcept").boolean(),
+               is_defaulted, is_deleted});
+        }
+      }
+      if (!record.get("destructor").null()) {
+        require(!body.is_union);
+        auto &drow = record.at("destructor");
+        bool is_defaulted = drow.at("defaulted").boolean();
+        bool is_deleted = drow.at("deleted").boolean();
+        require(is_defaulted != is_deleted);
+        body.dtor =
+            ClassTemplate::TemplateSpecialDtor{site(drow),
+                                               read_access(drow),
+                                               drow.at("constexpr").boolean(),
+                                               drow.at("noexcept").boolean(),
+                                               is_defaulted,
+                                               is_deleted};
       }
       if (!record.get("methods").null()) {
         require(!body.is_union);

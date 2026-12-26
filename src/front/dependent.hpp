@@ -69,6 +69,23 @@ struct DependentClass {
     bool by_value = false;
     bool is_noexcept = false;
   };
+  struct SpecialAssign {
+    Loc loc;
+    Access access = Access::Public;
+    bool is_move = false;
+    bool is_constexpr = false;
+    bool is_noexcept = false;
+    bool is_defaulted = false;
+    bool is_deleted = false;
+  };
+  struct SpecialDtor {
+    Loc loc;
+    Access access = Access::Public;
+    bool is_constexpr = false;
+    bool is_noexcept = false;
+    bool is_defaulted = false;
+    bool is_deleted = false;
+  };
   struct MethodParam {
     string name;
     Loc loc;
@@ -130,6 +147,8 @@ struct DependentClass {
   vector<StaticConst> statics;
   vector<EnumImport> using_enums;
   vector<DefaultedEq> defaulted_eqs;
+  vector<SpecialAssign> assigns;
+  std::optional<SpecialDtor> dtor;
   vector<Ctor> ctors;
   vector<Method> methods;
   vector<Field> fields;

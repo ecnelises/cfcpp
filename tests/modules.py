@@ -1216,6 +1216,64 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_special(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_special.cppm",
+                         "semantic-template-special.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_special.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_special.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_special.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"assignments"', dumped)
+            self.assertIn('"destructor"', dumped)
+            (self.path / "semantic_template_special.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_special.cfmi",
+                        "semantic-template-special.cpp")
+            self.write("bad_move_assign.cpp",
+                       "import semantic_template_special;\n"
+                       "int main() { Handle<int> a(1); a = Handle<int>(2); }\n")
+            self.diagnostic("E.overload.deleted", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_special.cfmi",
+                            "bad_move_assign.cpp")
+            self.write("bad_dtor.cpp",
+                       "import semantic_template_special;\n"
+                       "int main() { Dead<int> d{1}; return d.v; }\n")
+            self.diagnostic("E.dtor.deleted", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_special.cfmi",
+                            "bad_dtor.cpp")
+            self.fixture("semantic_template_special.cppm")
+            self.invoke("", "-c", "semantic_template_special.cppm", "-o",
+                        "sts.o", "--module-semantic-only",
+                        "--module-output=sts.cfmi")
+            (self.path / "semantic_template_special.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sts.cfmi",
+                        "semantic-template-special.cpp", "sts.o", "-o",
+                        "sts-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sts-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_special;")
+            def both_assign(d):
+                t = next(x for x in d["templates"] if x["name"] == "Handle")
+                t["record"]["assignments"][0]["deleted"] = True
+            def both_dtor(d):
+                t = next(x for x in d["templates"] if x["name"] == "Dead")
+                t["record"]["destructor"]["defaulted"] = True
+            for corrupt in (both_assign, both_dtor):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_var_partial(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_var_partial.cppm",

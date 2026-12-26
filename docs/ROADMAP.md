@@ -91,7 +91,8 @@ library requirement with a reproducible example.
    methods, unambiguous same-class member calls, explicit specialization
    methods, class-template member functions, and free function templates
    with deduction, constraints, overloads, and aggregate returns),
-   defaulted `operator==`, partial class template specializations,
+   defaulted `operator==`, partial class and variable template
+   specializations, defaulted/deleted assignment operators and destructors,
    and defaulted/deleted or empty-body `constexpr`
    constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,

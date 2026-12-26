@@ -212,6 +212,15 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &eq : pattern.defaulted_eqs)
         body.defaulted_eqs.push_back(
             {eq.loc, eq.access, eq.is_friend, eq.by_value, eq.is_noexcept});
+      for (auto &a : pattern.assigns)
+        body.assigns.push_back({a.loc, a.access, a.is_move, a.is_constexpr,
+                                a.is_noexcept, a.is_defaulted, a.is_deleted});
+      if (pattern.dtor) {
+        auto &d = *pattern.dtor;
+        body.dtor = ClassTemplate::TemplateSpecialDtor{
+            d.loc,         d.access,       d.is_constexpr,
+            d.is_noexcept, d.is_defaulted, d.is_deleted};
+      }
       for (auto &c : pattern.ctors) {
         ClassTemplate::TemplateCtor entry_c;
         entry_c.location = c.loc;
@@ -501,6 +510,21 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(eq.location, "invalid defaulted operator== in template");
         pattern->defaulted_eqs.push_back({eq.location, eq.access, eq.is_friend,
                                           eq.by_value, eq.is_noexcept});
+      }
+      for (auto &a : body.assigns) {
+        if (body.is_union || a.is_defaulted == a.is_deleted)
+          invalid(a.location, "invalid defaulted assignment in template");
+        pattern->assigns.push_back({a.location, a.access, a.is_move,
+                                    a.is_constexpr, a.is_noexcept,
+                                    a.is_defaulted, a.is_deleted});
+      }
+      if (body.dtor) {
+        auto &d = *body.dtor;
+        if (body.is_union || d.is_defaulted == d.is_deleted)
+          invalid(d.location, "invalid destructor in template");
+        pattern->dtor = DependentClass::SpecialDtor{
+            d.location,    d.access,       d.is_constexpr,
+            d.is_noexcept, d.is_defaulted, d.is_deleted};
       }
       for (auto &c : body.ctors) {
         if (body.is_union || (c.is_defaulted && c.is_deleted) ||

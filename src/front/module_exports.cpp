@@ -387,6 +387,32 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["constructors"] = std::move(cs);
           }
+          if (!r.assigns.empty()) {
+            Json::Array as;
+            for (auto &a : r.assigns) {
+              Json arow{
+                  {"location", location(a.loc)}, {"move", a.is_move},
+                  {"constexpr", a.is_constexpr}, {"noexcept", a.is_noexcept},
+                  {"defaulted", a.is_defaulted}, {"deleted", a.is_deleted}};
+              if (a.access != Access::Public)
+                arow["access"] =
+                    a.access == Access::Private ? "private" : "protected";
+              as.push_back(std::move(arow));
+            }
+            rec["assignments"] = std::move(as);
+          }
+          if (r.dtor) {
+            auto &d = *r.dtor;
+            Json drow{{"location", location(d.loc)},
+                      {"constexpr", d.is_constexpr},
+                      {"noexcept", d.is_noexcept},
+                      {"defaulted", d.is_defaulted},
+                      {"deleted", d.is_deleted}};
+            if (d.access != Access::Public)
+              drow["access"] =
+                  d.access == Access::Private ? "private" : "protected";
+            rec["destructor"] = std::move(drow);
+          }
           if (!r.methods.empty()) {
             Json::Array ms;
             for (auto &m : r.methods) {

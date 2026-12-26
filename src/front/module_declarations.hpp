@@ -296,6 +296,23 @@ struct ModuleDeclarations {
       bool by_value = false;
       bool is_noexcept = false;
     };
+    struct TemplateSpecialAssign {
+      Loc location;
+      Access access = Access::Public;
+      bool is_move = false;
+      bool is_constexpr = false;
+      bool is_noexcept = false;
+      bool is_defaulted = false;
+      bool is_deleted = false;
+    };
+    struct TemplateSpecialDtor {
+      Loc location;
+      Access access = Access::Public;
+      bool is_constexpr = false;
+      bool is_noexcept = false;
+      bool is_defaulted = false;
+      bool is_deleted = false;
+    };
     struct TemplateMethodParam {
       string name;
       Loc location;
@@ -356,6 +373,8 @@ struct ModuleDeclarations {
     vector<TemplateStatic> statics;
     vector<Aggregate::ClassUsingEnum> using_enums;
     vector<TemplateDefaultedEq> defaulted_eqs;
+    vector<TemplateSpecialAssign> assigns;
+    std::optional<TemplateSpecialDtor> dtor;
     vector<TemplateCtor> ctors;
     vector<TemplateMethod> methods;
     vector<Member> fields;

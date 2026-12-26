@@ -415,6 +415,83 @@ DependentClass::parse(Context &ctx, const Template &def) {
         flag = true;
         ++s;
       }
+      if (!dup_spec && !(saw_constexpr && saw_consteval) && !saw_explicit &&
+          !saw_consteval && s + 6 < members.size() && members[s].is("~") &&
+          members[s + 1].is(body[1].text) && members[s + 2].is("(") &&
+          members[s + 3].is(")")) {
+        if (result->dtor)
+          return {};
+        size_t tail = s + 4;
+        bool is_noexcept = false;
+        if (tail < members.size() && members[tail].is("noexcept")) {
+          is_noexcept = true;
+          ++tail;
+        }
+        if (tail + 2 >= members.size() || !members[tail].is("=") ||
+            !(members[tail + 1].is("default") ||
+              members[tail + 1].is("delete")) ||
+            !members[tail + 2].is(";"))
+          return {};
+        result->dtor = SpecialDtor{members[s].loc,
+                                   current_access,
+                                   saw_constexpr,
+                                   is_noexcept,
+                                   members[tail + 1].is("default"),
+                                   members[tail + 1].is("delete")};
+        members = members.subspan(tail + 3);
+        continue;
+      }
+      if (!dup_spec && !(saw_constexpr && saw_consteval) && !saw_explicit &&
+          !saw_consteval && s + 8 < members.size() &&
+          members[s].is(body[1].text) && members[s + 1].is("&") &&
+          members[s + 2].is("operator") && members[s + 3].is("=") &&
+          members[s + 4].is("(")) {
+        const auto &cname = body[1].text;
+        int pdepth = 0;
+        size_t close_p = s + 4;
+        while (close_p < members.size()) {
+          if (members[close_p].is("("))
+            ++pdepth;
+          else if (members[close_p].is(")")) {
+            if (--pdepth == 0)
+              break;
+          }
+          ++close_p;
+        }
+        if (close_p >= members.size() || pdepth != 0)
+          return {};
+        auto plist = members.subspan(s + 5, close_p - (s + 5));
+        bool is_move = false;
+        if (plist.size() >= 3 && plist[0].is("const") && plist[1].is(cname) &&
+            plist[2].is("&") &&
+            (plist.size() == 3 ||
+             (plist.size() == 4 && plist[3].id() && !keyword(plist[3].text)))) {
+          is_move = false;
+        } else if (plist.size() >= 2 && plist[0].is(cname) &&
+                   plist[1].is("&&") &&
+                   (plist.size() == 2 || (plist.size() == 3 && plist[2].id() &&
+                                          !keyword(plist[2].text)))) {
+          is_move = true;
+        } else
+          return {};
+        size_t tail = close_p + 1;
+        bool is_noexcept = false;
+        if (tail < members.size() && members[tail].is("noexcept")) {
+          is_noexcept = true;
+          ++tail;
+        }
+        if (tail + 2 >= members.size() || !members[tail].is("=") ||
+            !(members[tail + 1].is("default") ||
+              members[tail + 1].is("delete")) ||
+            !members[tail + 2].is(";"))
+          return {};
+        result->assigns.push_back({members[s].loc, current_access, is_move,
+                                   saw_constexpr, is_noexcept,
+                                   members[tail + 1].is("default"),
+                                   members[tail + 1].is("delete")});
+        members = members.subspan(tail + 3);
+        continue;
+      }
       if (!dup_spec && !(saw_constexpr && saw_consteval) &&
           s + 1 < members.size() && members[s].is(body[1].text) &&
           members[s + 1].is("(")) {
@@ -1306,6 +1383,57 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       }
     }
     f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
+    f.symbol = ctx.mangle(f);
+    ctx.introduce_function(std::move(f));
+  }
+  for (auto &ta : pattern.assigns) {
+    Function f;
+    f.owner = &record;
+    f.name = record.name + "::operator=";
+    f.loc = ta.loc;
+    f.access = ta.access;
+    f.declared_at = ++record.declaration_count;
+    f.result = ty.ref(record.type);
+    f.constant = ta.is_constexpr;
+    f.no_throw = ta.is_noexcept;
+    f.explicit_noexcept = ta.is_noexcept;
+    f.defaulted = ta.is_defaulted;
+    f.is_deleted = ta.is_deleted;
+    f.inline_decl = !ta.is_deleted;
+    f.weak = true;
+    f.defined = true;
+    Ty ptype = ta.is_move ? ty.ref(record.type, true)
+                          : ty.ref(ty.qualify(record.type, true));
+    f.params.push_back(ctx.variable("", ptype, ta.loc, Storage::Parameter));
+    f.self =
+        ctx.variable("this", ty.ptr(record.type), ta.loc, Storage::Parameter);
+    if (ta.is_defaulted)
+      f.body = ctx.make(N::Block, ta.loc, nullptr, {});
+    f.symbol = ctx.mangle(f);
+    ctx.introduce_function(std::move(f));
+  }
+  if (pattern.dtor) {
+    auto &td = *pattern.dtor;
+    Function f;
+    f.owner = &record;
+    f.name = record.name + "::~" + unqualified(record.name);
+    f.loc = td.loc;
+    f.access = td.access;
+    f.declared_at = ++record.declaration_count;
+    f.dtor = true;
+    f.result = ty[K::Void];
+    f.constant = td.is_constexpr;
+    f.no_throw = td.is_noexcept;
+    f.explicit_noexcept = td.is_noexcept;
+    f.defaulted = td.is_defaulted;
+    f.is_deleted = td.is_deleted;
+    f.inline_decl = !td.is_deleted;
+    f.weak = true;
+    f.defined = true;
+    f.self =
+        ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
+    if (td.is_defaulted)
+      f.body = ctx.make(N::Block, td.loc, nullptr, {});
     f.symbol = ctx.mangle(f);
     ctx.introduce_function(std::move(f));
   }
