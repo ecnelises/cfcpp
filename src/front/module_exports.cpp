@@ -392,7 +392,9 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 Json irow{{"location", location(ci.loc)},
                           {"value_init", ci.value_init},
                           {"arguments", std::move(args)}};
-                if (ci.base_index)
+                if (ci.delegating)
+                  irow["delegating"] = true;
+                else if (ci.base_index)
                   irow["base_index"] = int(*ci.base_index);
                 else
                   irow["target"] = ci.target;
@@ -409,6 +411,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                         {"deleted", c.is_deleted},
                         {"copy", c.is_copy},
                         {"move", c.is_move}};
+              if (c.body)
+                crow["body"] = c.body->json();
               if (c.access != Access::Public)
                 crow["access"] =
                     c.access == Access::Private ? "private" : "protected";

@@ -1400,6 +1400,8 @@ Json ModuleDeclarations::json() const {
                     {"deleted", c.is_deleted},
                     {"copy", c.is_copy},
                     {"move", c.is_move}};
+          if (c.body)
+            crow["body"] = c.body->json();
           if (c.access != Access::Public)
             crow["access"] = access_name(c.access);
           cs.push_back(std::move(crow));
@@ -2436,6 +2438,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
           if (is_defaulted || is_deleted)
             require(tc.params.empty() && tc.inits.empty());
+          if (!crow.get("body").null()) {
+            require(!is_defaulted && !is_deleted);
+            tc.body = read_value(crow.at("body"), entry.parameters,
+                                 earlier_fields, true, tc.params.size(), true,
+                                 false, !body.bases.empty());
+          }
           body.ctors.push_back(std::move(tc));
         }
       }

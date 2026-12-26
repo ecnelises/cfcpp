@@ -1267,6 +1267,47 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_ctor_bodies(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_ctor_bodies.cppm",
+                         "semantic-ctor-bodies.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_ctor_bodies.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_ctor_bodies.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_ctor_bodies.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            t = next(x for x in saved["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Bounded")
+            self.assertTrue(any("body" in c for c in t["record"]["constructors"]))
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_ctor_bodies.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_ctor_bodies.cfmi",
+                        "semantic-ctor-bodies.cpp")
+            self.fixture("semantic_ctor_bodies.cppm")
+            self.invoke("", "-c", "semantic_ctor_bodies.cppm", "-o",
+                        "scb.o", "--module-semantic-only",
+                        "--module-output=scb.cfmi")
+            (self.path / "semantic_ctor_bodies.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scb.cfmi",
+                        "semantic-ctor-bodies.cpp", "scb.o", "-o",
+                        "scb-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scb-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_ctor_bodies;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Bounded")
+            ctor = next(c for c in t["record"]["constructors"] if "body" in c)
+            ctor["body"] = {"kind": "bogus", "location": ctor["location"]}
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_inherited_fields(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_inherited_fields.cppm",

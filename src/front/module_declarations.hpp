@@ -338,6 +338,7 @@ struct ModuleDeclarations {
       Loc location;
       vector<TemplateMethodParam> params;
       vector<TemplateCtorInit> inits;
+      ValuePattern body;
       Access access = Access::Public;
       bool is_explicit = false;
       bool is_constexpr = false;

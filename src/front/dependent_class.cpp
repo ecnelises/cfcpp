@@ -121,6 +121,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
     Ctor ctor;
     vector<string> param_names;
     vector<PendingCtorInit> inits;
+    Tokens body_tokens;
   };
   vector<PendingCtor> pending_ctors;
   struct PendingMethod {
@@ -825,11 +826,26 @@ DependentClass::parse(Context &ctx, const Template &def) {
               break;
             }
           }
-          if (tail + 1 >= members.size() || !members[tail].is("{") ||
-              !members[tail + 1].is("}"))
+          if (tail >= members.size() || !members[tail].is("{"))
             return {};
+          int bd = 0;
+          size_t close_b = tail;
+          while (close_b < members.size()) {
+            if (members[close_b].is("{"))
+              ++bd;
+            else if (members[close_b].is("}")) {
+              if (--bd == 0)
+                break;
+            }
+            ++close_b;
+          }
+          if (close_b >= members.size() || bd != 0)
+            return {};
+          if (close_b > tail + 1)
+            pc.body_tokens.assign(members.begin() + tail + 1,
+                                  members.begin() + close_b);
           pending_ctors.push_back(std::move(pc));
-          size_t next_pos = tail + 2;
+          size_t next_pos = close_b + 1;
           if (next_pos < members.size() && members[next_pos].is(";"))
             ++next_pos;
           members = members.subspan(next_pos);
@@ -1289,6 +1305,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
       }
       pc.ctor.inits.push_back(std::move(ci));
     }
+    if (!pc.body_tokens.empty()) {
+      pc.ctor.body = DependentValue::parse_return_body(
+          ctx, def, pc.body_tokens, method_fields, pc.param_names, {},
+          has_bases, true);
+      if (!pc.ctor.body)
+        return {};
+    }
     result->ctors.push_back(std::move(pc.ctor));
   }
   for (auto &pm : pending_methods) {
@@ -1564,6 +1587,85 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                                              self, &record, &param_bindings));
     return initialize(target, sub);
   };
+  auto emit_stmt = [&](auto &&self_fn, const DependentValue &node, Function &f,
+                       vector<TemplateArgument> &param_bindings) -> Expr {
+    if ((node.op == "let" || node.op == "let_constexpr") && node.left &&
+        node.right && !node.field_name.empty()) {
+      Expr init_expr = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
+      Ty var_type = init_expr->type->plain;
+      if (node.cast_param) {
+        auto it = scopes.back().names.find(def.params[*node.cast_param].name);
+        if (it == scopes.back().names.end() || !it->second)
+          diagnostic(node.loc, "unbound type template parameter");
+        var_type = it->second;
+        complete_class(var_type, node.loc);
+        init_expr = initialize(var_type, init_expr);
+      } else if (node.cast_kind) {
+        var_type = ctx.types[*node.cast_kind];
+        init_expr = initialize(var_type, init_expr);
+      }
+      bool is_ce = node.op == "let_constexpr";
+      if (is_ce)
+        var_type = ctx.types.qualify(var_type, true, false);
+      auto *lv =
+          ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
+      lv->constant = is_ce;
+      lv->init = init_expr;
+      if (is_ce) {
+        if (auto c = try_constant(ctx, init_expr, true);
+            c && c->address.empty())
+          lv->folded = ctx.literal(node.loc, var_type->plain, c->bits);
+      }
+      Expr decl = ctx.make(N::Decl, node.loc, nullptr, {init_expr});
+      decl->var = lv;
+      param_bindings.push_back({nullptr, ctx.use(lv, node.loc)});
+      Expr rest = self_fn(self_fn, *node.right, f, param_bindings);
+      param_bindings.pop_back();
+      return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
+    }
+    if (node.op == "void_empty")
+      return ctx.make(N::Block, node.loc, nullptr, {});
+    if (node.op == "void_return")
+      return ctx.make(N::Return, node.loc, nullptr, {});
+    if (node.op == "void_stmt" && node.left)
+      return require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
+    if (node.op == "seq" && node.left && node.right) {
+      Expr first =
+          (node.left->op == "if" || node.left->op == "if_constexpr" ||
+           node.left->op == "let" || node.left->op == "let_constexpr" ||
+           node.left->op == "seq" || node.left->op == "void_return" ||
+           node.left->op == "void_empty" || node.left->op == "void_stmt")
+              ? self_fn(self_fn, *node.left, f, param_bindings)
+              : require_input(node.left->substitute(ctx, def, scopes.back(),
+                                                    nullptr, f.self, &record,
+                                                    &param_bindings));
+      Expr rest = self_fn(self_fn, *node.right, f, param_bindings);
+      return ctx.make(N::Block, node.loc, nullptr, {first, rest});
+    }
+    if (node.op == "if_constexpr" && node.left && node.right) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
+      bool taken = constant(ctx, boolean(cond)) != 0;
+      if (!node.third)
+        return taken ? self_fn(self_fn, *node.right, f, param_bindings)
+                     : ctx.make(N::Block, node.loc, nullptr, {});
+      return self_fn(self_fn, taken ? *node.right : *node.third, f,
+                     param_bindings);
+    }
+    if (node.op == "if" && node.left && node.right) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
+      Expr yes = self_fn(self_fn, *node.right, f, param_bindings);
+      Expr no = node.third ? self_fn(self_fn, *node.third, f, param_bindings)
+                           : nullptr;
+      return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
+    }
+    Expr val =
+        eval_init_expr(eval_init_expr, f.result, node, f.self, param_bindings);
+    return ctx.make(N::Return, node.loc, nullptr, {val});
+  };
   struct DefinedCtor {
     Function *fn;
     const DependentClass::Ctor *tc;
@@ -1740,6 +1842,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
           stmts.push_back(n);
         }
       }
+      if (set_dynamic)
+        stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
       f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
     }
     owner = saved_owner;
@@ -1843,91 +1947,28 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       f.self = ctx.variable("this",
                             ty.ptr(ty.qualify(record.type, f.is_const, false)),
                             tm.loc, Storage::Parameter);
-    auto emit_ret_stmt = [&](auto &&self_fn,
-                             const DependentValue &node) -> Expr {
-      if ((node.op == "let" || node.op == "let_constexpr") && node.left &&
-          node.right && !node.field_name.empty()) {
-        Expr init_expr = require_input(
-            node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
-                                  &record, &param_bindings));
-        Ty var_type = init_expr->type->plain;
-        if (node.cast_param) {
-          auto it = scopes.back().names.find(def.params[*node.cast_param].name);
-          if (it == scopes.back().names.end() || !it->second)
-            diagnostic(node.loc, "unbound type template parameter");
-          var_type = it->second;
-          complete_class(var_type, node.loc);
-          init_expr = initialize(var_type, init_expr);
-        } else if (node.cast_kind) {
-          var_type = ctx.types[*node.cast_kind];
-          init_expr = initialize(var_type, init_expr);
-        }
-        bool is_ce = node.op == "let_constexpr";
-        if (is_ce)
-          var_type = ctx.types.qualify(var_type, true, false);
-        auto *lv =
-            ctx.variable(node.field_name, var_type, node.loc, Storage::Local);
-        lv->constant = is_ce;
-        lv->init = init_expr;
-        if (is_ce) {
-          if (auto c = try_constant(ctx, init_expr, true);
-              c && c->address.empty())
-            lv->folded = ctx.literal(node.loc, var_type->plain, c->bits);
-        }
-        Expr decl = ctx.make(N::Decl, node.loc, nullptr, {init_expr});
-        decl->var = lv;
-        param_bindings.push_back({nullptr, ctx.use(lv, node.loc)});
-        Expr rest = self_fn(self_fn, *node.right);
-        param_bindings.pop_back();
-        return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
-      }
-      if (node.op == "void_empty")
-        return ctx.make(N::Block, node.loc, nullptr, {});
-      if (node.op == "void_return")
-        return ctx.make(N::Return, node.loc, nullptr, {});
-      if (node.op == "void_stmt" && node.left)
-        return require_input(node.left->substitute(ctx, def, scopes.back(),
-                                                   nullptr, f.self, &record,
-                                                   &param_bindings));
-      if (node.op == "seq" && node.left && node.right) {
-        Expr first =
-            (node.left->op == "if" || node.left->op == "if_constexpr" ||
-             node.left->op == "let" || node.left->op == "let_constexpr" ||
-             node.left->op == "seq" || node.left->op == "void_return" ||
-             node.left->op == "void_empty" || node.left->op == "void_stmt")
-                ? self_fn(self_fn, *node.left)
-                : require_input(node.left->substitute(ctx, def, scopes.back(),
-                                                      nullptr, f.self, &record,
-                                                      &param_bindings));
-        Expr rest = self_fn(self_fn, *node.right);
-        return ctx.make(N::Block, node.loc, nullptr, {first, rest});
-      }
-      if (node.op == "if_constexpr" && node.left && node.right) {
-        Expr cond = require_input(
-            node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
-                                  &record, &param_bindings));
-        bool taken = constant(ctx, boolean(cond)) != 0;
-        if (!node.third)
-          return taken ? self_fn(self_fn, *node.right)
-                       : ctx.make(N::Block, node.loc, nullptr, {});
-        return self_fn(self_fn, taken ? *node.right : *node.third);
-      }
-      if (node.op == "if" && node.left && node.right) {
-        Expr cond = require_input(
-            node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
-                                  &record, &param_bindings));
-        Expr yes = self_fn(self_fn, *node.right);
-        Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
-        return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
-      }
-      Expr val = eval_init_expr(eval_init_expr, f.result, node, f.self,
-                                param_bindings);
-      return ctx.make(N::Return, node.loc, nullptr, {val});
-    };
-    f.body = ctx.make(N::Block, tm.loc, nullptr,
-                      {emit_ret_stmt(emit_ret_stmt, *tm.return_expr)});
+    f.body =
+        ctx.make(N::Block, tm.loc, nullptr,
+                 {emit_stmt(emit_stmt, *tm.return_expr, f, param_bindings)});
     f.symbol = ctx.mangle(f);
     ctx.introduce_function(std::move(f));
+  }
+  {
+    auto saved_owner = owner;
+    auto saved_fn = fn;
+    auto saved_self = self;
+    for (auto &entry : defined_ctors) {
+      if (!entry.tc->body)
+        continue;
+      owner = &record;
+      fn = entry.fn;
+      self = entry.fn->self;
+      entry.fn->body->children.push_back(emit_stmt(
+          emit_stmt, *entry.tc->body, *entry.fn, entry.param_bindings));
+    }
+    owner = saved_owner;
+    fn = saved_fn;
+    self = saved_self;
   }
   observe_layout(ctx, record, "definition");
   complete_special_members(record);

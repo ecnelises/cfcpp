@@ -112,6 +112,7 @@ struct DependentClass {
     Loc loc;
     vector<MethodParam> params;
     vector<CtorInit> inits;
+    ValuePattern body;
     Access access = Access::Public;
     bool is_explicit = false;
     bool is_constexpr = false;

@@ -257,6 +257,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         for (auto &ci : c.inits)
           entry_c.inits.push_back({ci.target, ci.base_index, ci.loc, ci.args,
                                    ci.value_init, ci.delegating});
+        entry_c.body = c.body;
         body.ctors.push_back(std::move(entry_c));
       }
       for (auto &m : pattern.methods) {
@@ -563,7 +564,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         if (body.is_union || (c.is_defaulted && c.is_deleted) ||
             (c.is_constexpr && c.is_consteval) || (c.is_copy && c.is_move) ||
             ((c.is_defaulted || c.is_deleted) &&
-             (!c.params.empty() || !c.inits.empty())))
+             (!c.params.empty() || !c.inits.empty() || c.body)))
           invalid(c.location, "invalid constructor in template");
         DependentClass::Ctor dc;
         dc.loc = c.location;
@@ -598,6 +599,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
             dci.args.push_back(rebind_enums(a, ctx, scope));
           dc.inits.push_back(std::move(dci));
         }
+        if (c.body)
+          dc.body = rebind_enums(c.body, ctx, scope);
         pattern->ctors.push_back(std::move(dc));
       }
       for (auto &m : body.methods) {
