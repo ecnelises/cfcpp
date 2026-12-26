@@ -246,6 +246,53 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
         tokens = tokens.subspan(1);
       }
       result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
+    } else if (op.is("(")) {
+      vector<Layer> inner;
+      bool saw_ref = false;
+      for (;;) {
+        if (tokens.empty())
+          return {};
+        auto &it = tokens.front();
+        tokens = tokens.subspan(1);
+        if (it.is(")"))
+          break;
+        if (saw_ref)
+          return {};
+        if (it.is("*")) {
+          auto &layer = inner.emplace_back(Layer{K::Ptr, it.loc});
+          if (!qualifiers(layer.cv))
+            return {};
+        } else if (it.is("&") || it.is("&&")) {
+          inner.push_back({it.is("&") ? K::Ref : K::RRef, it.loc});
+          saw_ref = true;
+        } else {
+          return {};
+        }
+      }
+      if (inner.empty() || tokens.empty() || !tokens.front().is("["))
+        return {};
+      vector<Layer> bounds;
+      while (!tokens.empty() && tokens.front().is("[")) {
+        auto loc = tokens.front().loc;
+        tokens = tokens.subspan(1);
+        auto close = std::ranges::find(tokens, "]", &Token::text);
+        if (close == tokens.end())
+          return {};
+        Layer layer{K::Array, loc};
+        if (close != tokens.begin()) {
+          layer.bound = DependentValue::parse(
+              ctx, def, tokens.first(close - tokens.begin()));
+          if (!layer.bound)
+            return {};
+        } else if (!bounds.empty())
+          return {};
+        bounds.push_back(std::move(layer));
+        tokens = tokens.subspan(size_t(close - tokens.begin()) + 1);
+      }
+      if (!tokens.empty())
+        return {};
+      result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
+      result.layers.insert(result.layers.end(), inner.begin(), inner.end());
     } else if ((op.is("&") || op.is("&&")) && tokens.empty())
       result.layers.push_back({op.is("&") ? K::Ref : K::RRef, op.loc});
     else

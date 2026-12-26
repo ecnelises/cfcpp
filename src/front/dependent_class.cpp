@@ -98,6 +98,62 @@ bool parse_requires_expr(Context &ctx, const Template &def,
   out = DependentValue::parse(ctx, def, toks.subspan(start, pos - start));
   return bool(out);
 }
+
+std::span<const Token> split_param_declarator(const Template &def,
+                                              std::span<const Token> decl_part,
+                                              string &pname, Loc &ploc,
+                                              Tokens &ptype_buf) {
+  pname.clear();
+  ploc = decl_part.front().loc;
+  for (size_t lp = 0; lp < decl_part.size(); ++lp) {
+    if (!decl_part[lp].is("("))
+      continue;
+    size_t rp = lp + 1;
+    int pd = 1;
+    while (rp < decl_part.size() && pd) {
+      if (decl_part[rp].is("("))
+        ++pd;
+      else if (decl_part[rp].is(")"))
+        --pd;
+      if (pd)
+        ++rp;
+    }
+    if (pd || rp + 1 >= decl_part.size() || !decl_part[rp + 1].is("[") ||
+        rp <= lp + 1)
+      continue;
+    bool ok = true;
+    for (size_t k = lp + 1; k + 1 < rp; ++k) {
+      const auto &t = decl_part[k];
+      if (!t.is("*") && !t.is("&") && !t.is("&&") && !t.is("const") &&
+          !t.is("volatile")) {
+        ok = false;
+        break;
+      }
+    }
+    const auto &cand = decl_part[rp - 1];
+    if (ok && cand.id() && !keyword(cand.text) &&
+        std::ranges::find(def.params, cand.text, &TemplateParam::name) ==
+            def.params.end()) {
+      pname = cand.text;
+      ploc = cand.loc;
+      ptype_buf.clear();
+      ptype_buf.reserve(decl_part.size() - 1);
+      for (size_t k = 0; k < decl_part.size(); ++k)
+        if (k != rp - 1)
+          ptype_buf.push_back(decl_part[k]);
+      return ptype_buf;
+    }
+  }
+  if (decl_part.size() >= 2 && decl_part.back().id() &&
+      !keyword(decl_part.back().text) &&
+      std::ranges::find(def.params, decl_part.back().text,
+                        &TemplateParam::name) == def.params.end()) {
+    pname = decl_part.back().text;
+    ploc = decl_part.back().loc;
+    return decl_part.first(decl_part.size() - 1);
+  }
+  return decl_part;
+}
 } // namespace
 
 std::shared_ptr<const DependentClass>
@@ -284,16 +340,10 @@ DependentClass::parse(Context &ctx, const Template &def) {
         return false;
       }
       string pname;
-      Loc ploc = decl_part.front().loc;
-      auto ptype_span = decl_part;
-      if (decl_part.size() >= 2 && decl_part.back().id() &&
-          !keyword(decl_part.back().text) &&
-          std::ranges::find(def.params, decl_part.back().text,
-                            &TemplateParam::name) == def.params.end()) {
-        pname = decl_part.back().text;
-        ploc = decl_part.back().loc;
-        ptype_span = decl_part.first(decl_part.size() - 1);
-      }
+      Loc ploc;
+      Tokens ptype_buf;
+      auto ptype_span =
+          split_param_declarator(def, decl_part, pname, ploc, ptype_buf);
       if (!pname.empty() && !pseen.insert(pname).second)
         return false;
       auto ptype = DependentType::parse(ctx, def, ptype_span, 0, body[1].text);
@@ -3082,16 +3132,10 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       return {};
     }
     string pname;
-    Loc ploc = decl_part.front().loc;
-    auto ptype_span = decl_part;
-    if (decl_part.size() >= 2 && decl_part.back().id() &&
-        !keyword(decl_part.back().text) &&
-        std::ranges::find(def.params, decl_part.back().text,
-                          &TemplateParam::name) == def.params.end()) {
-      pname = decl_part.back().text;
-      ploc = decl_part.back().loc;
-      ptype_span = decl_part.first(decl_part.size() - 1);
-    }
+    Loc ploc;
+    Tokens ptype_buf;
+    auto ptype_span =
+        split_param_declarator(def, decl_part, pname, ploc, ptype_buf);
     if (!pname.empty() && !pseen.insert(pname).second)
       return {};
     auto ptype = DependentType::parse(ctx, def, ptype_span);
@@ -3284,8 +3328,9 @@ void emit_canonical_value(Tokens &out, const Template &def,
   }
 }
 
-void emit_canonical_type(Tokens &out, const Template &def,
-                         const DependentType &dt) {
+void emit_canonical_type_named(Tokens &out, const Template &def,
+                               const DependentType &dt, string_view name,
+                               const Loc &name_loc) {
   if (dt.cv.constant)
     emit_canonical_id(out, "const", dt.loc);
   if (dt.cv.vol)
@@ -3305,7 +3350,7 @@ void emit_canonical_type(Tokens &out, const Template &def,
       if (i)
         out.push_back({Kind::Punct, ",", dt.loc});
       if (auto *t = std::get_if<DependentType>(&dt.nested->arguments[i]))
-        emit_canonical_type(out, def, *t);
+        emit_canonical_type_named(out, def, *t, {}, t->loc);
       else
         emit_canonical_value(out, def,
                              *std::get<ValuePattern>(dt.nested->arguments[i]));
@@ -3316,38 +3361,48 @@ void emit_canonical_type(Tokens &out, const Template &def,
     out.push_back({Kind::Punct, "::", dt.loc});
     emit_canonical_id(out, mem, dt.loc);
   }
-  size_t first_arr = dt.layers.size();
-  for (size_t i = 0; i < dt.layers.size(); ++i) {
-    if (dt.layers[i].kind == K::Array) {
-      first_arr = i;
-      break;
+  Tokens decl;
+  if (!name.empty())
+    emit_canonical_id(decl, string(name), name_loc);
+  bool need_paren = false;
+  for (size_t i = dt.layers.size(); i > 0; --i) {
+    const auto &l = dt.layers[i - 1];
+    if (l.kind == K::Array) {
+      if (need_paren) {
+        Tokens wrapped;
+        wrapped.push_back({Kind::Punct, "(", l.loc});
+        wrapped.insert(wrapped.end(), decl.begin(), decl.end());
+        wrapped.push_back({Kind::Punct, ")", l.loc});
+        decl = std::move(wrapped);
+        need_paren = false;
+      }
+      decl.push_back({Kind::Punct, "[", l.loc});
+      if (l.bound)
+        emit_canonical_value(decl, def, *l.bound);
+      decl.push_back({Kind::Punct, "]", l.loc});
+    } else {
+      Tokens prefix;
+      if (l.kind == K::Ptr) {
+        prefix.push_back({Kind::Punct, "*", l.loc});
+        if (l.cv.constant)
+          emit_canonical_id(prefix, "const", l.loc);
+        if (l.cv.vol)
+          emit_canonical_id(prefix, "volatile", l.loc);
+      } else if (l.kind == K::Ref)
+        prefix.push_back({Kind::Punct, "&", l.loc});
+      else if (l.kind == K::RRef)
+        prefix.push_back({Kind::Punct, "&&", l.loc});
+      prefix.insert(prefix.end(), decl.begin(), decl.end());
+      decl = std::move(prefix);
+      need_paren = true;
     }
   }
-  bool wrap_ptr = first_arr > 0 && first_arr < dt.layers.size();
-  if (wrap_ptr)
-    out.push_back({Kind::Punct, "(", dt.loc});
-  for (size_t i = 0; i < first_arr; ++i) {
-    const auto &l = dt.layers[i];
-    if (l.kind == K::Ptr) {
-      out.push_back({Kind::Punct, "*", l.loc});
-      if (l.cv.constant)
-        emit_canonical_id(out, "const", l.loc);
-      if (l.cv.vol)
-        emit_canonical_id(out, "volatile", l.loc);
-    } else if (l.kind == K::Ref)
-      out.push_back({Kind::Punct, "&", l.loc});
-    else if (l.kind == K::RRef)
-      out.push_back({Kind::Punct, "&&", l.loc});
-  }
-  if (wrap_ptr)
-    out.push_back({Kind::Punct, ")", dt.loc});
-  for (size_t i = dt.layers.size(); i > first_arr; --i) {
-    const auto &l = dt.layers[i - 1];
-    out.push_back({Kind::Punct, "[", l.loc});
-    if (l.bound)
-      emit_canonical_value(out, def, *l.bound);
-    out.push_back({Kind::Punct, "]", l.loc});
-  }
+  out.insert(out.end(), decl.begin(), decl.end());
+}
+
+void emit_canonical_type(Tokens &out, const Template &def,
+                         const DependentType &dt) {
+  emit_canonical_type_named(out, def, dt, {}, dt.loc);
 }
 } // namespace
 
@@ -3377,9 +3432,8 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
   for (size_t i = 0; i < params.size(); ++i) {
     if (i)
       out.push_back({Kind::Punct, ",", loc});
-    emit_canonical_type(out, def, params[i].type);
-    if (!params[i].name.empty())
-      emit_canonical_id(out, params[i].name, params[i].loc);
+    emit_canonical_type_named(out, def, params[i].type, params[i].name,
+                              params[i].loc);
     if (params[i].default_value) {
       out.push_back({Kind::Punct, "=", params[i].default_value->loc});
       emit_canonical_value(out, def, *params[i].default_value);

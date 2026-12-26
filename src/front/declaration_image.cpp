@@ -1029,8 +1029,7 @@ Pattern read_pattern(const Json &row, const Parameters &visible,
           {K::Array, site(layer), cv,
            bound.null() ? nullptr : read_value(bound, visible)});
     } else {
-      require(bound.null() &&
-              (result.layers.empty() || result.layers.back().kind != K::Array));
+      require(bound.null());
       auto op = layer_kind(layer);
       require(op == K::Ptr ||
               (&layer == &layers.back() && !cv.constant && !cv.vol));

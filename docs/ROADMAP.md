@@ -120,8 +120,10 @@ library requirement with a reproducible example.
    and conversion operators, parameter default arguments, injected-class-name
    self-references, dependent template-id base constructor initializers,
    partial class and variable template specializations, defaulted/deleted
-   assignment operators and destructors (with `noexcept(expr)` and
-   `requires`-clauses),
+   assignment operators and destructors (with `noexcept(expr)`,
+   `requires`-clauses, and multiple constrained destructors),
+   class-scope `using`-declarations in class templates, array-reference
+   and array-pointer parameter/alias declarators,
    and defaulted/deleted, delegating, or `constexpr` (empty- or
    statement-body) constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,

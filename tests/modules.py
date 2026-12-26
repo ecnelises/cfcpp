@@ -1863,6 +1863,35 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_array_ref(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_array_ref.cppm",
+                         "semantic-array-ref.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_array_ref.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_array_ref.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_array_ref.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            self.assertNotIn("tokens", saved["units"][0])
+            (self.path / "semantic_array_ref.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_array_ref.cfmi",
+                        "semantic-array-ref.cpp")
+            self.fixture("semantic_array_ref.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_array_ref.cppm", "-o", "sar.o",
+                        "--module-semantic-only", "--module-output=sar.cfmi")
+            (self.path / "semantic_array_ref.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=sar.cfmi",
+                        "semantic-array-ref.cpp", "sar.o", "-o",
+                        "sar-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sar-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_template_using(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_template_using.cppm",
