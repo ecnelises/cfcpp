@@ -1,5 +1,12 @@
 # A review applies only to the stated behavior. Each fixture must cite
 # the clause in every listed edition. An observation never changes a review.
+[sized-sentinel-difference]
+clause = "iterator.concept.sizedsentinel"
+claim = "Both differences have exactly the iterator difference type, which for an object pointer is ptrdiff_t. An explicit opt-out prevents the sized distance shortcut."
+support = "implemented"
+positive = ["library/iter-concept-sentinel", "library/iter-sentinel-direction"]
+boundary = ["library/iter-concept-sized", "library/iter-sentinel-width", "library/iter-sentinel-opt-out"]
+
 [termination-callbacks]
 clause = "support.start.term"
 claim = "Normal termination invokes registered callbacks after thread-local cleanup. Quick termination uses a separate stack and _Exit bypasses both."
