@@ -5,6 +5,7 @@ from io import BytesIO, StringIO
 import json
 import os
 import re
+import shutil
 import signal
 import struct
 import subprocess
@@ -16,7 +17,7 @@ import time
 import tomllib
 from types import SimpleNamespace
 import hashlib
-from runner import audit, bootstrap, edg, limits, links
+from runner import audit, bootstrap, edg, limits, links, msvc
 from runner.snapshot import TOOLS, alias_tool, snapshot, tool_name, verify_snapshot
 from subprocess import CompletedProcess
 import unittest
@@ -36,7 +37,7 @@ from runner.audit import verdict as audit_verdict
 from runner.execute import (Invocation, Translation, Verdict, compare, diagnostic,
                             negative_reference, outcome, run_one)
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import (bounded_map, counts, junit, progress, schedule, sweeps, runtime_roots,
+from run import (bounded_map, counts, junit, probe_reference, progress, schedule, sweeps, runtime_roots,
                  report_row, reference_mode, reference_skip, write)
 
 
@@ -775,7 +776,7 @@ class TestHarness(unittest.TestCase):
         self.assertEqual((result.status, result.phase), ("ERROR", "reference"))
         self.assertIn("memory limit", result.detail)
 
-    @unittest.skipUnless(os.name == "posix", "private process groups require POSIX")
+    @unittest.skipUnless(os.name in ("posix", "nt"), "requires private groups or jobs")
     def test_compiler_group_cleanup(self):
         # A child surviving its driver would write the marker later.
         python = [sys.executable, "-S", "-c"]
@@ -788,9 +789,24 @@ class TestHarness(unittest.TestCase):
                         limits.capture([*python, start + "time.sleep(3)"], work, .25)
                 else:
                     self.assertEqual(limits.capture([*python, start + "print(42)"], work).stdout,
-                                     b"42\n")
+                                     b"42" + os.linesep.encode())
             time.sleep(.6)
             self.assertEqual(list(Path(work).iterdir()), [])
+
+    @unittest.skipUnless(os.name == "nt", "requires a Windows job")
+    def test_windows_compiler_limits(self):
+        python = [sys.executable, "-I", "-S", "-c"]
+        self.assertEqual(limits.MEMORY_LIMIT, "windows-job-commit")
+        echo = ("import sys, os; sys.stdout.buffer.write(sys.stdin.buffer.read()); "
+                "sys.stderr.buffer.write(os.environ['PROBE'].encode()); sys.exit(2)")
+        result = limits.capture([*python, echo], data=b"a\0b\n", output_bytes=3,
+                                env=dict(os.environ, PROBE="test"))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"a\0b", b"tes"))
+        with self.assertRaisesRegex(OSError, "output exceeds"):
+            limits.capture([*python, "print('x' * 2**20)"], file_mib=1)
+        allocation = "try: bytearray(128 * 1024**2)\nexcept MemoryError: print('limited')"
+        result = limits.capture([*python, allocation], memory_mib=64)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, b"limited"))
 
     def test_bootstrap_stages(self):
         with TemporaryDirectory() as directory:
@@ -1251,6 +1267,101 @@ class TestHarness(unittest.TestCase):
                                 (b"otherfixture.cpp:7: error: bad", "FAIL")):
             with patch("runner.limits.capture", return_value=CompletedProcess([], 1, b"", message)):
                 self.assertEqual(run_one(job, Path("bin"), "host", 1).status, status)
+
+    def test_msvc_editions(self):
+        def probe(value, ignored=""):
+            text = (f'CFCPP_PROBE "__cplusplus" {value}L\r\n'
+                    'CFCPP_PROBE "_MSC_VER" 1952\r\n')
+            warning = f"cl: warning D9002 : /std:{ignored}" if ignored else ""
+            return CompletedProcess([], 0, text.encode(), warning.encode())
+
+        standards = {}
+        replies = [probe(202002), probe(201402, "c++23"), probe(202302),
+                   probe(201402, "c++26"), probe(202400)]
+        with patch("runner.limits.capture", side_effect=replies) as compiler:
+            available = probe_reference("cl", ["/DTEST"], [], "msvc", standards=standards)
+        self.assertEqual(standards, {20: "c++20", 23: "c++23preview", 26: "c++latest"})
+        self.assertEqual(reference_mode(26, available[26]), "draft")
+        for call in compiler.call_args_list:
+            flags = call.args[0]
+            for flag in ("/EP", "/Zc:__cplusplus", "/Zc:preprocessor", "/DTEST", "/permissive-"):
+                self.assertIn(flag, flags)
+        with patch("runner.limits.capture", return_value=probe(201402, "c++20")):
+            self.assertEqual(probe_reference("cl", [], [], "msvc", [20]), {20: {}})
+        with patch("runner.limits.capture", return_value=CompletedProcess([], 1, b"", b"bad")):
+            with self.assertRaisesRegex(ValueError, "MSVC"):
+                probe_reference("cl", [], [], "msvc", [20])
+
+    def test_msvc_primary_location(self):
+        job = Invocation(self.case, "host", None, "cl.exe", reference_kind="msvc")
+        for message, status in ((b"fixture.cpp(7,2): error C2338: bad", "PASS"),
+                                (b"fixture.cpp(7): fatal error C1189: bad", "PASS"),
+                                (b"fixture.cpp(7): warning C4996: bad", "FAIL"),
+                                (b"fixture.cpp(7): note: here\nfixture.cpp(3): error C2039: bad", "FAIL"),
+                                (b"fixture.cpp(7): fatal error C1001: compiler fault", "ERROR"),
+                                (b"fixture.cpp(7): fatal error C1060: heap limit", "ERROR"),
+                                (b"otherfixture.cpp(7): error C2607: bad", "FAIL")):
+            for stdout, stderr in ((message, b""), (b"", message)):
+                with patch("runner.limits.capture", return_value=CompletedProcess([], 2, stdout, stderr)):
+                    verdict = run_one(job, Path("bin"), "host", 1)
+                self.assertEqual(verdict.status, status)
+                if status == "PASS":
+                    self.assertEqual(verdict.reference_diagnostic["match"], "expected-line")
+                    self.assertIn(verdict.code, ("C2338", "C1189"))
+        self.assertEqual(msvc.decode("目录".encode(), Path("目录")), "目录")
+        if os.name == "nt":
+            name = "目录".encode("mbcs", "replace")
+            self.assertEqual(msvc.decode(name), name.decode("mbcs"))
+
+    def test_msvc_reference(self):
+        case = replace(self.case, mode="run", code="", stdout="ok\n", result=42, stdin="data",
+                       units=(("m.cppm", "a" * 64), ("impl.cppu", "b" * 64)))
+        job, = schedule([case], "host", [], [0], "cl.exe", reference_kind="msvc")
+        self.assertEqual(job.level, 0)
+        built = CompletedProcess([], 0, b"", b"")
+        ran = CompletedProcess([], 42, b"ok\r\n", b"")
+        with patch("runner.limits.capture", side_effect=[built] * 3 + [ran]) as compiler:
+            self.assertEqual(run_one(job, Path("."), "host", 20).status, "PASS")
+        module, implementation, main, execute = compiler.call_args_list
+        self.assertIn("/interface", module.args[0])
+        self.assertIn("/ifcOutput", module.args[0])
+        self.assertNotIn("/interface", implementation.args[0])
+        self.assertIn("/reference", implementation.args[0])
+        self.assertIn("/reference", main.args[0])
+        self.assertIn("/Od", main.args[0])
+        self.assertEqual(execute.args[3], b"data")
+        job = replace(job, case=replace(case, profile="wide-utf8", units=()))
+        with patch("runner.limits.capture", return_value=built) as compiler:
+            self.assertEqual(run_one(job, Path("."), "host", 20).phase, "reference-translate")
+            compiler.assert_called_once()
+            self.assertIn("/Zs", compiler.call_args.args[0])
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("cl.exe") and os.environ.get("LIB"),
+                         "requires a Visual Studio developer shell")
+    def test_msvc_installed(self):
+        cl = shutil.which("cl.exe")
+        standards = {}
+        features = probe_reference(cl, [], [], "msvc", [20], standards)
+        if reference_mode(20, features[20]) != "advertised":
+            self.skipTest("cl does not advertise C++20")
+        with TemporaryDirectory(prefix="cl reference ") as work:
+            directory = Path(work)
+            (directory / "answer.cppm").write_text(
+                "export module answer;\nexport int value() { return 42; }\n")
+            path = directory / "main.cpp"
+            path.write_text("import answer;\nint main() { return value(); }\n")
+            case = replace(self.case, path=path, mode="run", code="", result=42,
+                           units=(("answer.cppm", "a" * 64),))
+            job = Invocation(case, "host", 0, cl, reference_kind="msvc",
+                             reference_standard=standards[20])
+            verdict = run_one(job, Path("."), "host", 30)
+            self.assertEqual((verdict.status, verdict.phase), ("PASS", "reference-execute"),
+                             verdict.detail)
+            path.write_text("\nstatic_assert(false);\n")
+            job = replace(job, case=replace(self.case, path=path, line=2), level=None)
+            verdict = run_one(job, Path("."), "host", 30)
+            self.assertEqual((verdict.status, verdict.engine), ("PASS", "msvc"), verdict.detail)
+            self.assertEqual(verdict.reference_diagnostic["match"], "expected-line")
 
     def test_differential_rows(self):
         key = self.case.id, "c++20"

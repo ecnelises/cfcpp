@@ -11,9 +11,12 @@ if os.name == "posix":
 
 if sys.platform == "darwin":
     from .darwin_memory import group_memory
+if os.name == "nt":
+    from . import windows_job
 
 REFERENCE_MIB = 512
-MEMORY_LIMIT = "sampled-group-memory" if sys.platform == "darwin" else "rlimit-as"
+MEMORY_LIMIT = ("windows-job-commit" if os.name == "nt" else
+                "sampled-group-memory" if sys.platform == "darwin" else "rlimit-as")
 
 
 class MemoryLimit(OSError):
@@ -63,14 +66,21 @@ def capture(command, cwd=None, timeout=20, data=None, *, memory_mib=REFERENCE_MI
             file_mib=64, output_bytes=4 * 1024**2, env=None):
     # Temporary files keep compiler diagnostics out of the runner's heap while
     # waiting and let us supervise grandchildren without blocking on pipes.
-    if os.name != "posix":
-        raise OSError("compiler probes require POSIX process groups and resource limits")
-    if memory_mib <= 0 or timeout <= 0:
+    if os.name not in ("posix", "nt"):
+        raise OSError("compiler probes require process groups or Windows jobs")
+    if min(memory_mib, file_mib, timeout) <= 0 or output_bytes < 0:
         raise ValueError("expected positive resource limits")
     with TemporaryFile() as inp, TemporaryFile() as out, TemporaryFile() as err:
         if data is not None:
             inp.write(data)
             inp.seek(0)
+        if os.name == "nt":
+            status = windows_job.run(command, cwd, timeout, (inp, out, err),
+                                     memory_mib, file_mib, env)
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(command, status,
+                                               out.read(output_bytes), err.read(output_bytes))
         with subprocess.Popen(command, cwd=cwd, stdin=inp if data is not None else subprocess.DEVNULL,
                               stdout=out, stderr=err, start_new_session=True, env=env,
                               preexec_fn=lambda: limit_resources(memory_mib, file_mib)) as process:

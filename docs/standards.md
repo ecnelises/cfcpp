@@ -12,10 +12,20 @@ and the [implementation guide](status.md) for feature limits.
 
 ## Structured binding comparisons on Windows
 
-With MSVC 19.52 in C++20 mode, nine of twelve array, class and
-destructor checks agreed with cfcpp. Three well-formed cases produced
-diagnostics in the reference compiler. The suite keeps the expectations
-from the wording and records the differences here.
+The [Windows reference driver](../tests/conformance/README.md#validation-boundaries-for-windows-and-darwin)
+compared 41 sources from `fc679c93` with MSVC 19.52.37032 for x64.
+The VM passed all 86 edition checks. The reference agreed on 67 and
+differed on 19. All comparisons finished without tool errors or skips.
+The subset includes the binding cases, two overlapping member tests,
+a module, vocabulary types and normal termination.
+
+| Edition | MSVC option | `__cplusplus` | VM passes | MSVC matches | Differences |
+|---|---|---:|---:|---:|---:|
+| C++20 | `/std:c++20` | 202002 | 21 | 17 | 4 |
+| C++23 | `/std:c++23` | 202302 | 24 | 20 | 4 |
+| C++26 draft | `/std:c++latest` | 202400 | 41 | 30 | 11 |
+
+All three modes showed the following differences.
 
 * [Direct initialization](../tests/conformance/cases/language/binding-array-direct.cpp)
   selects an explicit element constructor. The
@@ -26,6 +36,20 @@ from the wording and records the differences here.
   checks the corrected deduction rule in
   [CWG 2506](https://cplusplus.github.io/CWG/issues/2506.html).
   MSVC reported C2607.
+* MSVC accepted [a binding's own name](../tests/conformance/cases/diagnostics/binding-initializer.cpp)
+  as its initializer. The binding hides the outer parameter immediately
+  after the identifier list under
+  [basic.scope.pdecl](https://timsong-cpp.github.io/cppwp/n4861/basic.scope.pdecl).
+
+The seven further differences in draft mode involved `constexpr`,
+`constinit` and packs. They include one error on the pack declaration
+instead of the [later redeclaration](../tests/conformance/cases/diagnostics/binding-pack-reuse.cpp).
+A corresponding line for a negative fixture does not establish support for
+the whole feature. Review the comparison with the same selection using
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^((language|diagnostics)/(no-unique-(result|return-subobject)|binding-.*)|modules/semantic-structured-bindings|library/(optional-bool|expected-(bool|unexpected)|termination-return))$' --json build-win/bindings.json
+~~~
 
 ## Historical VM run
 

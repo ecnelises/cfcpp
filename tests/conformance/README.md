@@ -173,6 +173,36 @@ can request `filesystem_links = true` to check the host's link privileges
 independently of the implementation. Their native Windows observations
 include [the denied operations](../../docs/filesystem.md#checks).
 
+In an x64 Visual Studio developer shell, use `--reference cl` to compare
+the same frozen cases with MSVC. The example includes diagnostic and
+multi-unit checks. Use `--msvc cl` with `differential.py` to add the same
+compiler to a multi-compiler comparison.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(diagnostics/binding-inline|language/no-unique-result|modules/implementation)$' --json build-win/cl.json
+~~~
+
+The [driver](runner/msvc.py) probes the installed
+[`/std` modes](https://learn.microsoft.com/en-us/cpp/build/reference/std-specify-language-standard-version)
+with `/Zc:__cplusplus`, `/Zc:preprocessor`, `/permissive-` and `/utf-8`.
+It tries the published edition switch before `c++23preview` or
+`c++latest`. An ignored option does not count as a supported edition.
+The report records the selected options, macro values and compiler version.
+Provisional C++26 modes require `--reference-draft`. The driver builds
+module interfaces in fixture order and passes their IFC files to later
+units using [`/reference`](https://learn.microsoft.com/en-us/cpp/build/reference/module-reference).
+For a negative case it checks the source and line of an error and records
+the diagnostic code. A warning, a note or an internal compiler failure
+cannot satisfy that check.
+
+On Windows, CPython starts each reference command suspended and puts it
+in a private [job object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+before resuming it. The 512 MiB commit limit covers the whole compiler
+tree. Closing the job terminates remaining children on exit or timeout.
+Output file sizes are sampled during execution. The Windows limit applies
+to captured stdout and stderr, without a per-file quota on object files.
+If the host prohibits a nested job, the probe fails before the compiler runs.
+
 For cross-host tests, the linker generates PE32+ and Mach-O files using UCRT import declarations and the libSystem text interface, respectively. The test loader parses the PE import table, the Mach-O indirect symbol table, and dynamic library ordinals, then executes the target machine code in Unicorn. The test model implements only a subset of the declared C interfaces, including heap allocation, basic string operations, [file and formatted input/output](../../docs/cstdio.md). Actual calls to unmodeled interfaces result in test errors. The imports section of the report lists the names of imported functions from the file, including those on the execution path that were not called.
 
 Reports are grouped by engine. Native uses the build machine's system, qemu-user employs the Linux user-mode emulator, unicorn executes only target instructions, unicorn-c-abi-model additionally provides simulated C interfaces, and cfcpp-vm serves as an independent check target. Compile-time checks do not involve an execution engine. CPU simulation cannot verify the real system's loader, full CRT initialization and teardown, dynamic library export versions, exception unwinding, or operating system interfaces. Platform-native tests remain a separate verification requirement.

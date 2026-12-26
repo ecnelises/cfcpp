@@ -17,7 +17,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from runner import edg, limits
+from runner import edg, limits, msvc
 from runner.execute import Invocation, Translation, Verdict, outcome, run_one
 from runner.snapshot import snapshot, verify_snapshot
 from runner.plan import (BASE, DRAFTS, PROFILES, VM_MODES, YEARS, load_cases,
@@ -108,7 +108,7 @@ def reference_skip(case, features, allow_draft=False):
     return ""
 
 
-def probe_reference(exe, flags, required, kind="gnu", years=YEARS):
+def probe_reference(exe, flags, required, kind="gnu", years=YEARS, standards=None):
     available = {}
     # Expand feature macros through the reference preprocessor. A library may
     # define them in terms of another macro. No cfcpp invocation is gated.
@@ -116,10 +116,13 @@ def probe_reference(exe, flags, required, kind="gnu", years=YEARS):
     for name in sorted({"__cplusplus", "_LIBCPP_VERSION", "__GLIBCXX__", "_GLIBCXX_RELEASE",
                         "__GLIBC__", "__GLIBC_MINOR__", "__clang_major__", "__GNUC__",
                         "__x86_64__", "__aarch64__", "__linux__", "__APPLE__", "_WIN32",
+                        "_MSC_VER", "_MSVC_LANG", "_MSVC_STL_VERSION", "_M_X64", "_M_ARM64",
                         "__SIZEOF_POINTER__", "__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__", *required}):
         source += f'#ifdef {name}\nCFCPP_PROBE "{name}" {name}\n#endif\n'
     if kind in ("edg", "edg-run"):
         return edg.probe(exe, flags, source, years)
+    if kind == "msvc":
+        return msvc.probe(exe, flags, source, years, {} if standards is None else standards)
     for year in years:
         p = limits.capture([exe, *flags, f"-std=c++{year}", "-x", "c++", "-E", "-P", "-"],
                            data=source.encode())
@@ -153,7 +156,7 @@ def schedule(cases, host, targets, levels, oracle, roots=None, future=False, ref
                 root = (roots or {}).get(target) if case.hosted else None
                 yield Invocation(case, target, level, sysroot=root, future=future)
         if oracle and case.mode not in VM_MODES:
-            level = 0 if case.mode == "run" and reference_kind == "gnu" else None
+            level = 0 if case.mode == "run" and reference_kind in ("gnu", "msvc") else None
             yield Invocation(case, host, level, oracle, reference_kind=reference_kind,
                              reference_args=tuple(reference_args))
 
@@ -215,9 +218,9 @@ def arguments():
                         help="write a JSON progress record to stderr every N observations")
     parser.add_argument("--sysroot", action="append", default=[], metavar="TARGET=DIR",
                         help="use this libc sysroot and QEMU prefix for a hosted Linux cross target")
-    parser.add_argument("--reference", help="path or name of GCC, Clang, EDG cpfe or EDG eccp")
-    parser.add_argument("--reference-kind", choices=("gnu", "edg", "edg-run"),
-                        help="GCC/Clang, EDG translation only, or EDG with runtime checks")
+    parser.add_argument("--reference", help="path or name of GCC, Clang, MSVC cl, EDG cpfe or EDG eccp")
+    parser.add_argument("--reference-kind", choices=("gnu", "msvc", "edg", "edg-run"),
+                        help="GCC/Clang, MSVC, EDG translation only, or EDG with runtime checks")
     parser.add_argument("--reference-draft", action="store_true",
                         help="also compare provisional C++26 modes newer than C++23")
     parser.add_argument("--reference-only", action="store_true",
@@ -269,16 +272,18 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         host if x == "host" else x for x in args.targets.split(",")]
     require(set(targets) <= set(supported) and len(targets) == len(set(targets)), "invalid targets")
     oracle, reference_modes, kind = "", {}, "gnu"
+    reference_standards = {}
     if args.reference:
         oracle = shutil.which(args.reference)
         require(oracle, "reference compiler is unavailable")
         oracle = str(Path(oracle).absolute())
         required = {key for case in cases for key, _ in case.reference_requires}
-        kind = args.reference_kind or {"cpfe": "edg", "eccp": "edg-run"}.get(
-            Path(oracle).name, "gnu")
-        require(not (kind == "edg-run" and Path(oracle).name == "cpfe"),
+        name = Path(oracle).name.lower().removesuffix(".exe")
+        kind = args.reference_kind or {"cpfe": "edg", "eccp": "edg-run", "cl": "msvc"}.get(name, "gnu")
+        require(not (kind == "edg-run" and name == "cpfe"),
                 "EDG execution requires the eccp driver")
-        reference_modes = probe_reference(oracle, args.reference_arg, required, kind, years)
+        reference_modes = probe_reference(oracle, args.reference_arg, required, kind, years,
+                                          reference_standards)
     roots = runtime_roots(args.sysroot, targets, host)
     plan = partial(schedule, cases, host, targets, levels, oracle, roots, args.future,
                    args.reference_arg, kind, args.reference_only)
@@ -288,6 +293,8 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
 
     def check(job, translation):
         case = job.case
+        if job.reference and case.year in reference_standards:
+            job = replace(job, reference_standard=reference_standards[case.year])
         if job.reference and (why := reference_skip(case, reference_modes[case.year],
                                                     args.reference_draft)):
             v = Verdict("SKIP", "reference", why)
@@ -356,9 +363,12 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         data["reference_draft"] = args.reference_draft
         data["reference_limits"] = {"jobs": 1, "memory_mib": limits.REFERENCE_MIB,
                                     "memory_limit": limits.MEMORY_LIMIT, "timeout": args.timeout}
-        probe = limits.capture([oracle, "--version"], timeout=30)
+        if reference_standards:
+            data["reference_standards"] = reference_standards
+        probe = limits.capture([oracle] if kind == "msvc" else [oracle, "--version"], timeout=30)
         probe.check_returncode()
-        banner = os.fsdecode(probe.stdout or probe.stderr)
+        banner = (msvc.decode(probe.stderr or probe.stdout) if kind == "msvc"
+                  else os.fsdecode(probe.stdout or probe.stderr))
         data["reference"] = banner.splitlines()[0] if banner else Path(oracle).name
         data["reference_kind"] = kind
         data["reference_only"] = args.reference_only

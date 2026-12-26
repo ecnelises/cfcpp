@@ -35,6 +35,11 @@ def reference_environment(profile):
 
 
 def environment(compiler, kind, flags):
+    if kind == "msvc":
+        return {"target": os.environ.get("VSCMD_ARG_TGT_ARCH"),
+                "toolset": os.environ.get("VCToolsVersion"),
+                "sdk": os.environ.get("WindowsSDKVersion"),
+                "include_search_cxx20": os.environ.get("INCLUDE", "").split(os.pathsep)}
     if kind == "edg":
         return {"base": os.environ.get("EDG_BASE"), "sdk": os.environ.get("SDKROOT"),
                 "system_headers": {key: os.environ[key] for key in EDG_ENV if key in os.environ}}
@@ -73,6 +78,8 @@ def profiles(options):
     yield "gcc", options.gcc, "gnu", []
     yield "clang", options.clang, "gnu", []
     yield "edg", options.edg, "edg", []
+    if options.msvc:
+        yield "msvc", options.msvc, "msvc", []
     if options.libcxx:
         yield "clang-libcxx", options.clang, "gnu", ["-stdlib=libc++"]
     if options.edg_gnu:
@@ -102,6 +109,7 @@ def main():
     parser.add_argument("--gcc", default="g++")
     parser.add_argument("--clang", default="clang++")
     parser.add_argument("--edg", default=os.environ.get("CPFE", "cpfe"))
+    parser.add_argument("--msvc", metavar="CL", help="also compare MSVC in a developer shell")
     parser.add_argument("--libcxx", action="store_true", help="add Clang with -stdlib=libc++")
     parser.add_argument("--edg-gnu", action="store_true", help="also use EDG with system GCC headers")
     parser.add_argument("--reference-draft", action="store_true", help="compare provisional C++26")

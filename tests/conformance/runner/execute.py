@@ -11,7 +11,7 @@ import signal
 import subprocess
 from tempfile import TemporaryDirectory
 
-from . import edg, limits
+from . import edg, limits, msvc
 from .links import denied_links, link_defines
 from .plan import VM_MODES
 
@@ -26,6 +26,7 @@ class Invocation:
     future: bool = False
     reference_args: tuple[str, ...] = ()
     reference_kind: str = "gnu"
+    reference_standard: str = ""
 
     @property
     def translation_only(self):
@@ -232,6 +233,8 @@ def negative_reference(case, process, phase, engine=""):
     if engine == "edg-frontend":
         pattern = edg.DIRECTIVE if process.returncode == 4 else edg.ERROR
         errors = pattern.findall(process.stderr)
+    elif engine == "msvc":
+        errors = msvc.ERROR.findall(msvc.diagnostics(process, case.path))
     else:
         if process.returncode != 1:
             return error(phase, f"reference exit {process.returncode} / " + excerpt(process.stderr))
@@ -239,15 +242,17 @@ def negative_reference(case, process, phase, engine=""):
     first = None
     for path, number, code in errors:
         location = {"file": Path(os.fsdecode(path)).name, "line": int(number)}
-        if path == bytes(case.path) and int(number) == case.reference_line:
+        same_file = Path(os.fsdecode(path)) == case.path if engine == "msvc" else path == bytes(case.path)
+        if same_file and int(number) == case.reference_line:
             return Verdict("PASS", phase, code=code.decode(), engine=engine,
                            reference_diagnostic=dict(info, match="expected-line", **location))
         if first is None:
-            kind = "different-line" if path == bytes(case.path) else "different-file"
+            kind = "different-line" if same_file else "different-file"
             first = dict(info, match=kind, **location)
     info = first or dict(info, match="no-location")
     detail = f"reference diagnostic {info['match']} (expected line {case.reference_line})"
-    return Verdict("FAIL", phase, detail + " / " + excerpt(process.stderr),
+    diagnostics = msvc.diagnostics(process, case.path) if engine == "msvc" else process.stderr
+    return Verdict("FAIL", phase, detail + " / " + excerpt(diagnostics),
                    engine=engine, reference_diagnostic=info)
 
 
@@ -298,6 +303,22 @@ def edg_reference(job, tmp, timeout):
                    engine="edg-native")
 
 
+def msvc_reference(job, tmp, timeout):
+    phase, p, exe = msvc.compile_case(job, tmp, timeout)
+    diagnostics = msvc.diagnostics(p, job.case.path)
+    if phase == "reference-unit" or p.returncode not in (0, 2) or msvc.FAULT.search(diagnostics):
+        return error(phase, f"cl exit {p.returncode} / " + excerpt(diagnostics))
+    if job.case.mode == "diagnose":
+        return negative_reference(job.case, p, phase, "msvc")
+    if p.returncode:
+        return failure(phase, excerpt(diagnostics))
+    if not exe:
+        return Verdict("PASS", "reference-translate", engine="msvc")
+    run = limits.capture([exe], runtime_dir(tmp), timeout, job.case.input_bytes)
+    return replace(compare(job.case, run.returncode, run.stdout, run.stderr, "reference-execute",
+                           windows_text=True), engine="msvc")
+
+
 def reference(job, tmp, timeout):
     case = job.case
     if case.mode in VM_MODES:
@@ -308,6 +329,8 @@ def reference(job, tmp, timeout):
         return Verdict("SKIP", "reference", "cfcpp-only recursive default stress test")
     if job.reference_kind in ("edg", "edg-run"):
         return edg_reference(job, tmp, timeout)
+    if job.reference_kind == "msvc":
+        return msvc_reference(job, tmp, timeout)
     exe = tmp / "oracle"
     flags = [job.reference, *job.reference_args, f"-std=c++{case.year}", "-pedantic-errors"]
     objects = []
