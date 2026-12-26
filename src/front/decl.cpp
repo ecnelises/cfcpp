@@ -1549,7 +1549,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                                        declaring_class, template_depth},
                            self, std::nullopt});
     } else {
-      Parser p(ctx, requires_clause());
+      Tokens clause = requires_clause();
+      Parser p(ctx, clause);
       p.scopes = scopes;
       p.owner = declaring_class;
       p.self = self;
@@ -1573,6 +1574,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         self = enclosing_self;
         leave();
         return nullptr;
+      }
+      if (current.owner && !current.function_template) {
+        pending.emplace(
+            MemberConstraint{DelayedBody{std::move(clause), scopes, ns,
+                                         declaring_class, template_depth},
+                             self, true});
       }
     }
     current.constrained = true;

@@ -113,13 +113,12 @@ void Parser::complete_special_members(Record &r) {
   bool declared_ctor = false;
   bool provided_ctor = r.has_provided_constructor_template;
   Overloads defaults;
+  Overloads dtors;
   bool dynamic = !r.virtual_bases.empty();
   for (auto f : r.methods) {
     dynamic |= f->is_virtual;
-    if (f->dtor) {
-      dtor.method = f;
-      virtual_dtor |= f->is_virtual;
-    }
+    if (f->dtor)
+      dtors.push_back(f);
     if (f->ctor) {
       declared_ctor = true;
       provided_ctor |= !f->defaulted && !f->is_deleted;
@@ -133,6 +132,24 @@ void Parser::complete_special_members(Record &r) {
       ctor.method = *chosen;
     else if (chosen.error().kind == OverloadFailure::Deleted)
       ctor.method = chosen.error().deleted;
+  }
+  if (!dtors.empty()) {
+    if (dtors.size() == 1) {
+      dtor.method = dtors.front();
+    } else {
+      Node obj{N::Empty, {}, r.type};
+      obj.lvalue = true;
+      auto chosen = best_overload(dtors, {}, &obj);
+      if (chosen)
+        dtor.method = *chosen;
+      else if (chosen.error().kind == OverloadFailure::Deleted)
+        dtor.method = chosen.error().deleted;
+      else
+        diagnostic(dtors.back()->loc,
+                   "ambiguous destructor for '" + r.name + "'",
+                   "E.dtor.ambiguous");
+    }
+    virtual_dtor |= dtor.method && dtor.method->is_virtual;
   }
   for (auto base : r.bases) {
     dynamic |= base->type->record->polymorphic();
