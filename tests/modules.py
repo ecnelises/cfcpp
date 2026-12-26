@@ -1216,6 +1216,53 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_member_access(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_member_access.cppm",
+                         "semantic-member-access.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_member_access.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_member_access.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_member_access.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"member"', dumped)
+            self.assertIn('"arrow"', dumped)
+            self.assertIn('"subscript"', dumped)
+            (self.path / "semantic_member_access.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_member_access.cfmi",
+                        "semantic-member-access.cpp")
+            self.fixture("semantic_member_access.cppm")
+            self.invoke("", "-c", "semantic_member_access.cppm", "-o",
+                        "sma.o", "--module-semantic-only",
+                        "--module-output=sma.cfmi")
+            (self.path / "semantic_member_access.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sma.cfmi",
+                        "semantic-member-access.cpp", "sma.o", "-o",
+                        "sma-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sma-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_member_access;")
+            def bad_member_name(d):
+                f = next(x for x in d["functions"] if x["name"] == "sum_pt")
+                f["return_expr"]["left"]["name"] = "a::b"
+            def bad_subscript_obj(d):
+                f = next(x for x in d["functions"] if x["name"] == "at")
+                f["return_expr"]["object"]["index"] = 99
+            for corrupt in (bad_member_name, bad_subscript_obj):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_func_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_func_templates.cppm",

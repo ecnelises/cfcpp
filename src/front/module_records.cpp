@@ -177,19 +177,56 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
       }
     }
   }
-  if (e->kind == N::Field && e->var && e->var->owner == &r &&
-      earlier.contains(e->var->name) && e->children.size() == 1) {
+  if (e->kind == N::Field && e->var && e->children.size() == 1) {
     auto base = e->arg();
     bool is_self = (base->kind == N::Name && base->var == self) ||
                    (base->kind == N::Deref && base->children.size() == 1 &&
                     base->arg()->kind == N::Name && base->arg()->var == self);
-    if (is_self) {
+    if (is_self && e->var->owner == &r && earlier.contains(e->var->name)) {
       auto node = std::make_shared<DependentValue>();
       node->loc = e->loc;
       node->field_name = e->var->name;
       return node;
     }
+    if (base->kind == N::Deref && base->children.size() == 1 &&
+        base->text != "[]") {
+      if (auto obj = extract_field_expr(ctx, scope, base->arg(), self, r,
+                                        earlier, depth + 1, params)) {
+        auto node = std::make_shared<DependentValue>();
+        node->loc = e->loc;
+        node->op = "->";
+        node->field_name = e->var->name;
+        node->left = std::move(obj);
+        return node;
+      }
+      return {};
+    }
+    if (auto obj = extract_field_expr(ctx, scope, base, self, r, earlier,
+                                      depth + 1, params)) {
+      auto node = std::make_shared<DependentValue>();
+      node->loc = e->loc;
+      node->op = ".";
+      node->field_name = e->var->name;
+      node->left = std::move(obj);
+      return node;
+    }
     return {};
+  }
+  if (e->kind == N::Deref && e->text == "[]" && e->children.size() == 1 &&
+      e->arg()->kind == N::Binary && e->arg()->text == "+" &&
+      e->arg()->children.size() == 2) {
+    auto obj = extract_field_expr(ctx, scope, e->arg()->arg(0), self, r,
+                                  earlier, depth + 1, params);
+    auto idx = extract_field_expr(ctx, scope, e->arg()->arg(1), self, r,
+                                  earlier, depth + 1, params);
+    if (!obj || !idx)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = "[]";
+    node->left = std::move(obj);
+    node->right = std::move(idx);
+    return node;
   }
   if (e->kind == N::Unary && e->children.size() == 1 &&
       DependentValue::operation(e->text, true)) {

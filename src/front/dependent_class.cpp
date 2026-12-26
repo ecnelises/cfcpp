@@ -1644,6 +1644,16 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
       emit_punct("(", v.loc);
       self(self, *v.left);
       emit_punct(")", v.loc);
+    } else if ((v.op == "." || v.op == "->") && v.left &&
+               !v.field_name.empty()) {
+      self(self, *v.left);
+      emit_punct(v.op, v.loc);
+      emit_id(v.field_name, v.loc);
+    } else if (v.op == "[]" && v.left && v.right) {
+      self(self, *v.left);
+      emit_punct("[", v.loc);
+      self(self, *v.right);
+      emit_punct("]", v.loc);
     } else if (v.op == "?:" && v.left && v.right && v.third) {
       emit_punct("(", v.loc);
       self(self, *v.left);

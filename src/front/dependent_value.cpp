@@ -168,7 +168,15 @@ Json DependentValue::json() const {
   auto site = loc;
   site.site = 0;
   Json result{{"location", site.json()}};
-  if (parameter) {
+  if ((op == "." || op == "->") && left && !field_name.empty()) {
+    result["kind"] = op == "." ? "member" : "arrow";
+    result["object"] = left->json();
+    result["name"] = field_name;
+  } else if (op == "[]" && left && right) {
+    result["kind"] = "subscript";
+    result["object"] = left->json();
+    result["index"] = right->json();
+  } else if (parameter) {
     result["kind"] = "value-parameter";
     result["index"] = int(*parameter);
   } else if (method_param) {
@@ -421,20 +429,23 @@ struct ValueReader {
     if (input.empty() || depth >= 64 || ++count > 64 || ++nodes > 512)
       return {};
     auto &token = next();
+    ValuePattern result;
+    std::shared_ptr<DependentValue> node;
     if (token.is("(")) {
-      auto inner = conditional(depth + 1);
-      if (!inner || input.empty() || !next().is(")"))
+      result = conditional(depth + 1);
+      if (!result || input.empty() || !next().is(")"))
         return {};
-      return inner;
-    }
-    auto node = std::make_shared<DependentValue>();
-    node->loc = token.loc;
-    if (DependentValue::operation(token.text, true)) {
+    } else if (DependentValue::operation(token.text, true)) {
+      node = std::make_shared<DependentValue>();
+      node->loc = token.loc;
       node->op = token.text;
       node->left = primary(depth + 1);
-      if (!node->left)
-        return {};
-    } else if (token.is("true") || token.is("false")) {
+      return node->left ? node : nullptr;
+    } else {
+      node = std::make_shared<DependentValue>();
+      node->loc = token.loc;
+    }
+    if (!token.is("(") && (token.is("true") || token.is("false"))) {
       node->literal_kind = K::Bool;
       node->literal = token.is("true") ? 1 : 0;
     } else if (token.is("nullptr")) {
@@ -638,9 +649,41 @@ struct ValueReader {
           return {};
         }
       }
-    } else
+    } else if (!token.is("("))
       return {};
-    return node;
+    if (!result)
+      result = std::move(node);
+    while (result && !input.empty()) {
+      if ((input.front().is(".") || input.front().is("->")) &&
+          input.size() >= 2 && input[1].id() && !keyword(input[1].text)) {
+        if (++nodes > 512)
+          return {};
+        auto &op_tok = next();
+        auto &mem_tok = next();
+        auto next_node = std::make_shared<DependentValue>();
+        next_node->loc = op_tok.loc;
+        next_node->op = op_tok.text;
+        next_node->field_name = mem_tok.text;
+        next_node->left = std::move(result);
+        result = std::move(next_node);
+      } else if (input.front().is("[")) {
+        if (++nodes > 512)
+          return {};
+        auto &op_tok = next();
+        auto idx = conditional(depth + 1);
+        if (!idx || input.empty() || !next().is("]"))
+          return {};
+        auto next_node = std::make_shared<DependentValue>();
+        next_node->loc = op_tok.loc;
+        next_node->op = "[]";
+        next_node->left = std::move(result);
+        next_node->right = std::move(idx);
+        result = std::move(next_node);
+      } else {
+        break;
+      }
+    }
+    return result;
   }
 
   ValuePattern expression(int min, unsigned depth) {
@@ -752,6 +795,42 @@ Result<Expr> DependentValue::substitute(
     if (node.is_init)
       return failure("aggregate initializer requires a target type",
                      "E.init.member", node.loc);
+    if ((node.op == "." || node.op == "->") && node.left &&
+        !node.field_name.empty()) {
+      auto base = self_fn(self_fn, *node.left);
+      if (!base)
+        return base;
+      try {
+        Expr target = *base;
+        if (node.op == "->")
+          target = p.deref(p.arrow_pointer(target, node.loc), node.loc);
+        if (target->type && target->type->object())
+          p.complete_class(target->type, node.loc);
+        return p.member(target, node.field_name, node.loc, false, true);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                       node.loc);
+      }
+    }
+    if (node.op == "[]" && node.left && node.right) {
+      auto base = self_fn(self_fn, *node.left);
+      if (!base)
+        return base;
+      auto idx = self_fn(self_fn, *node.right);
+      if (!idx)
+        return idx;
+      try {
+        if ((*base)->type && (*base)->type->object())
+          return p.call(p.member(*base, "operator[]", node.loc, false, false),
+                        {*idx}, node.loc);
+        auto res = p.deref(p.binary("+", *base, *idx, node.loc), node.loc);
+        res->text = "[]";
+        return res;
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                       node.loc);
+      }
+    }
     if (!node.field_name.empty()) {
       if (!self || !owner || !owner->field(node.field_name))
         return failure("unresolved member '" + node.field_name +

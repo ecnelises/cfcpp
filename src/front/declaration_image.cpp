@@ -580,6 +580,16 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->cast_kind = *sk;
       }
       node->left = self(self, part.at("value"), depth + 1);
+    } else if (kind == "member" || kind == "arrow") {
+      auto &fname = part.at("name").str();
+      require(!fname.empty() && !fname.contains("::") && !keyword(fname));
+      node->op = kind == "member" ? "." : "->";
+      node->field_name = fname;
+      node->left = self(self, part.at("object"), depth + 1);
+    } else if (kind == "subscript") {
+      node->op = "[]";
+      node->left = self(self, part.at("object"), depth + 1);
+      node->right = self(self, part.at("index"), depth + 1);
     } else if (kind == "conditional") {
       node->op = "?:";
       node->left = self(self, part.at("condition"), depth + 1);
