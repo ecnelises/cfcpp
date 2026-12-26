@@ -623,7 +623,7 @@ int main() { return pick(40, 2); }
     assert {e["selection"] for e in validate_semantics(partial) if "selection" in e} == {
         "primary", "partial"}
     assert partial["specializations"]["events"][1]["outcome"] == "substitution-failed"
-    assert any(e.get("class_method") == "token-replay" and e.get("selection") == "partial"
+    assert any(e.get("class_method") == "dependent-type" and e.get("selection") == "partial"
                for e in validate_semantics(partial))
     same = "template<class T> struct Box { T value; };\n"
     paired = job(same + "Box<int> left;", operation="check", observe=["semantics"])
