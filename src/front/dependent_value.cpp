@@ -299,11 +299,30 @@ Json DependentValue::json() const {
     else
       result["type"] = scalar_name(*cast_kind);
     result["value"] = left->json();
-  } else if ((op == "if" || op == "if_constexpr") && left && right && third) {
+  } else if (op == "void_empty") {
+    result["kind"] = "void-empty";
+  } else if (op == "void_stmt" && left) {
+    result["kind"] = "void-stmt";
+    result["value"] = left->json();
+  } else if (op == "seq" && left && right) {
+    result["kind"] = "seq";
+    result["first"] = left->json();
+    result["next"] = right->json();
+  } else if (DependentValue::assign_op(op) && left && right) {
+    result["kind"] = "assign";
+    result["operator"] = op;
+    result["left"] = left->json();
+    result["right"] = right->json();
+  } else if (DependentValue::update_op(op) && left && !right) {
+    result["kind"] = "update";
+    result["operator"] = op;
+    result["operand"] = left->json();
+  } else if ((op == "if" || op == "if_constexpr") && left && right) {
     result["kind"] = op == "if_constexpr" ? "if-constexpr" : "if";
     result["condition"] = left->json();
     result["then"] = right->json();
-    result["else"] = third->json();
+    if (third)
+      result["else"] = third->json();
   } else if (op == "?:" && left && right && third) {
     result["kind"] = "conditional";
     result["condition"] = left->json();
@@ -317,6 +336,16 @@ Json DependentValue::json() const {
       result["right"] = right->json();
   }
   return result;
+}
+
+bool DependentValue::assign_op(string_view op) {
+  return op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" ||
+         op == "%=" || op == "&=" || op == "|=" || op == "^=" || op == "<<=" ||
+         op == ">>=";
+}
+
+bool DependentValue::update_op(string_view op) {
+  return op == "++" || op == "--" || op == "post++" || op == "post--";
 }
 
 bool DependentValue::operation(string_view op, bool unary) {
@@ -553,6 +582,7 @@ struct ValueReader {
   std::span<const string> fields;
   std::span<const string> method_params;
   bool allow_this_fields = false;
+  bool allow_assign = false;
   size_t count = 0;
   size_t nodes = 0;
 
@@ -573,7 +603,8 @@ struct ValueReader {
       result = conditional(depth + 1);
       if (!result || input.empty() || !next().is(")"))
         return {};
-    } else if (DependentValue::operation(token.text, true)) {
+    } else if (DependentValue::operation(token.text, true) ||
+               (allow_assign && (token.is("++") || token.is("--")))) {
       node = std::make_shared<DependentValue>();
       node->loc = token.loc;
       node->op = token.text;
@@ -1062,6 +1093,16 @@ struct ValueReader {
         next_node->left = std::move(result);
         next_node->right = std::move(idx);
         result = std::move(next_node);
+      } else if (allow_assign &&
+                 (input.front().is("++") || input.front().is("--"))) {
+        if (++nodes > 512)
+          return {};
+        auto &op_tok = next();
+        auto next_node = std::make_shared<DependentValue>();
+        next_node->loc = op_tok.loc;
+        next_node->op = op_tok.is("++") ? "post++" : "post--";
+        next_node->left = std::move(result);
+        result = std::move(next_node);
       } else {
         break;
       }
@@ -1112,6 +1153,23 @@ struct ValueReader {
     return node;
   }
 
+  ValuePattern assign_expr(unsigned depth) {
+    auto lhs = conditional(depth);
+    if (!lhs || !allow_assign || input.empty() ||
+        !DependentValue::assign_op(input.front().text))
+      return lhs;
+    auto &op = next();
+    auto rhs = assign_expr(depth + 1);
+    if (!rhs || ++nodes > 512)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = op.loc;
+    node->op = op.text;
+    node->left = std::move(lhs);
+    node->right = std::move(rhs);
+    return node;
+  }
+
   ValuePattern initializer(unsigned depth) {
     if (input.empty() || depth >= 64 || nodes >= 512)
       return {};
@@ -1151,19 +1209,20 @@ ValuePattern DependentValue::parse(Context &ctx, const Template &def,
                                    std::span<const string> fields,
                                    bool allow_init,
                                    std::span<const string> method_params,
-                                   bool allow_this_fields) {
-  ValueReader reader{ctx,    def,           tokens,
-                     fields, method_params, allow_this_fields};
-  auto value = allow_init && !tokens.empty() && tokens.front().is("{")
-                   ? reader.initializer(0)
-                   : reader.conditional(0);
+                                   bool allow_this_fields, bool allow_assign) {
+  ValueReader reader{
+      ctx, def, tokens, fields, method_params, allow_this_fields, allow_assign};
+  auto value =
+      allow_init && !tokens.empty() && tokens.front().is("{")
+          ? reader.initializer(0)
+          : (allow_assign ? reader.assign_expr(0) : reader.conditional(0));
   return reader.input.empty() ? value : nullptr;
 }
 
 ValuePattern DependentValue::parse_return_body(
     Context &ctx, const Template &def, std::span<const Token> body_tokens,
     std::span<const string> fields, std::span<const string> method_params,
-    string_view self_name, bool allow_this_fields) {
+    string_view self_name, bool allow_this_fields, bool allow_void) {
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -1177,12 +1236,50 @@ ValuePattern DependentValue::parse_return_body(
     }
     return toks.size();
   };
+  auto find_semi = [&](std::span<const Token> toks, size_t start) -> size_t {
+    int pd = 0, bd = 0, brd = 0;
+    for (size_t i = start; i < toks.size(); ++i) {
+      auto &t = toks[i];
+      if (t.is("("))
+        ++pd;
+      else if (t.is(")") && pd > 0)
+        --pd;
+      else if (t.is("["))
+        ++bd;
+      else if (t.is("]") && bd > 0)
+        --bd;
+      else if (t.is("{"))
+        ++brd;
+      else if (t.is("}") && brd > 0)
+        --brd;
+      else if (!pd && !bd && !brd && t.is(";"))
+        return i;
+    }
+    return toks.size();
+  };
   auto parse_stmt = [&](auto &&self_fn, std::span<const Token> toks,
-                        unsigned depth,
-                        vector<string> &cur_params) -> ValuePattern {
-    if (toks.empty() || depth >= 16)
+                        unsigned depth, vector<string> &cur_params,
+                        bool in_void) -> ValuePattern {
+    if (depth >= 16)
       return {};
+    if (toks.empty()) {
+      if (!in_void)
+        return {};
+      auto node = std::make_shared<DependentValue>();
+      node->loc = def.loc;
+      node->op = "void_empty";
+      return node;
+    }
     if (toks.front().is("return")) {
+      if (in_void) {
+        if (toks.size() == 2 && toks[1].is(";")) {
+          auto node = std::make_shared<DependentValue>();
+          node->loc = toks.front().loc;
+          node->op = "void_empty";
+          return node;
+        }
+        return {};
+      }
       if (toks.size() < 3 || !toks.back().is(";"))
         return {};
       auto expr_toks = toks.subspan(1, toks.size() - 2);
@@ -1227,6 +1324,7 @@ ValuePattern DependentValue::parse_return_body(
       size_t arm_start = close_p + 1;
       if (arm_start >= toks.size())
         return {};
+      bool then_is_return = false;
       ValuePattern then_branch;
       size_t after_then = arm_start;
       if (toks[arm_start].is("{")) {
@@ -1234,33 +1332,55 @@ ValuePattern DependentValue::parse_return_body(
         if (close_b >= toks.size())
           return {};
         auto inner = toks.subspan(arm_start + 1, close_b - (arm_start + 1));
-        then_branch = self_fn(self_fn, inner, depth + 1, cur_params);
+        then_is_return = !inner.empty() && inner.front().is("return");
+        then_branch = self_fn(self_fn, inner, depth + 1, cur_params,
+                              in_void || !then_is_return);
         after_then = close_b + 1;
       } else if (toks[arm_start].is("return")) {
-        int bdepth = 0;
-        size_t semi = arm_start + 1;
-        while (semi < toks.size()) {
-          if (toks[semi].is("{"))
-            ++bdepth;
-          else if (toks[semi].is("}")) {
-            if (bdepth == 0)
-              return {};
-            --bdepth;
-          } else if (bdepth == 0 && toks[semi].is(";"))
-            break;
-          ++semi;
-        }
+        then_is_return = true;
+        size_t semi = find_semi(toks, arm_start);
         if (semi >= toks.size())
           return {};
         auto inner = toks.subspan(arm_start, semi - arm_start + 1);
-        then_branch = self_fn(self_fn, inner, depth + 1, cur_params);
+        then_branch = self_fn(self_fn, inner, depth + 1, cur_params, in_void);
         after_then = semi + 1;
       } else {
-        return {};
+        size_t semi = find_semi(toks, arm_start);
+        if (semi >= toks.size())
+          return {};
+        auto inner = toks.subspan(arm_start, semi - arm_start + 1);
+        then_branch = self_fn(self_fn, inner, depth + 1, cur_params, true);
+        after_then = semi + 1;
       }
-      if (!then_branch || after_then >= toks.size())
+      if (!then_branch)
         return {};
+      if (after_then >= toks.size()) {
+        if (!in_void)
+          return {};
+        auto node = std::make_shared<DependentValue>();
+        node->loc = if_loc;
+        node->op = is_ce ? "if_constexpr" : "if";
+        node->left = std::move(cond);
+        node->right = std::move(then_branch);
+        return node;
+      }
       auto rest = toks.subspan(after_then);
+      if (!rest.front().is("else") && !then_is_return) {
+        auto if_node = std::make_shared<DependentValue>();
+        if_node->loc = if_loc;
+        if_node->op = is_ce ? "if_constexpr" : "if";
+        if_node->left = std::move(cond);
+        if_node->right = std::move(then_branch);
+        auto tail = self_fn(self_fn, rest, depth + 1, cur_params, in_void);
+        if (!tail)
+          return {};
+        auto seq = std::make_shared<DependentValue>();
+        seq->loc = if_loc;
+        seq->op = "seq";
+        seq->left = std::move(if_node);
+        seq->right = std::move(tail);
+        return seq;
+      }
       ValuePattern else_branch;
       if (rest.front().is("else")) {
         rest = rest.subspan(1);
@@ -1271,12 +1391,12 @@ ValuePattern DependentValue::parse_return_body(
           if (close_b + 1 != rest.size())
             return {};
           else_branch = self_fn(self_fn, rest.subspan(1, close_b - 1),
-                                depth + 1, cur_params);
+                                depth + 1, cur_params, in_void);
         } else {
-          else_branch = self_fn(self_fn, rest, depth + 1, cur_params);
+          else_branch = self_fn(self_fn, rest, depth + 1, cur_params, in_void);
         }
       } else {
-        else_branch = self_fn(self_fn, rest, depth + 1, cur_params);
+        else_branch = self_fn(self_fn, rest, depth + 1, cur_params, in_void);
       }
       if (!else_branch)
         return {};
@@ -1325,46 +1445,77 @@ ValuePattern DependentValue::parse_return_body(
         }
       }
     }
-    if (eq < pos + 2 || semi == toks.size() || semi <= eq + 1 ||
-        semi + 1 >= toks.size())
-      return {};
-    auto &name_tok = toks[eq - 1];
-    if (!name_tok.id() || keyword(name_tok.text) ||
-        std::ranges::find(def.params, name_tok.text, &TemplateParam::name) !=
-            def.params.end() ||
-        std::ranges::find(cur_params, name_tok.text) != cur_params.end())
-      return {};
-    auto type_toks = toks.subspan(pos, (eq - 1) - pos);
-    auto node = std::make_shared<DependentValue>();
-    node->loc = name_tok.loc;
-    node->op = is_ce ? "let_constexpr" : "let";
-    node->field_name = name_tok.text;
-    if (type_toks.size() == 1 && type_toks[0].is("auto")) {
-      // deduced
-    } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
-      node->cast_kind = *sk;
-    } else if (type_toks.size() == 1 && type_toks[0].id()) {
-      auto tp = std::ranges::find(def.params, type_toks[0].text,
-                                  &TemplateParam::name);
-      if (tp == def.params.end() || !tp->type || tp->pack)
-        return {};
-      node->cast_param = size_t(tp - def.params.begin());
-    } else {
-      return {};
+    if (eq < toks.size() && eq >= pos + 2 && semi != toks.size() &&
+        semi > eq + 1 && semi + 1 < toks.size() && toks[eq - 1].id() &&
+        !keyword(toks[eq - 1].text)) {
+      auto &name_tok = toks[eq - 1];
+      if (std::ranges::find(def.params, name_tok.text, &TemplateParam::name) ==
+              def.params.end() &&
+          std::ranges::find(cur_params, name_tok.text) == cur_params.end()) {
+        auto type_toks = toks.subspan(pos, (eq - 1) - pos);
+        bool valid_decl = false;
+        auto node = std::make_shared<DependentValue>();
+        node->loc = name_tok.loc;
+        node->op = is_ce ? "let_constexpr" : "let";
+        node->field_name = name_tok.text;
+        if (type_toks.size() == 1 && type_toks[0].is("auto")) {
+          valid_decl = true;
+        } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
+          node->cast_kind = *sk;
+          valid_decl = true;
+        } else if (type_toks.size() == 1 && type_toks[0].id()) {
+          auto tp = std::ranges::find(def.params, type_toks[0].text,
+                                      &TemplateParam::name);
+          if (tp != def.params.end() && tp->type && !tp->pack) {
+            node->cast_param = size_t(tp - def.params.begin());
+            valid_decl = true;
+          }
+        }
+        if (valid_decl) {
+          auto init_toks = toks.subspan(eq + 1, semi - (eq + 1));
+          node->left = DependentValue::parse(ctx, def, init_toks, fields, false,
+                                             cur_params, allow_this_fields);
+          if (!node->left)
+            return {};
+          cur_params.push_back(name_tok.text);
+          node->right = self_fn(self_fn, toks.subspan(semi + 1), depth + 1,
+                                cur_params, in_void);
+          cur_params.pop_back();
+          return node->right ? node : nullptr;
+        }
+      }
     }
-    auto init_toks = toks.subspan(eq + 1, semi - (eq + 1));
-    node->left =
-        DependentValue::parse(ctx, def, init_toks, fields, false, cur_params);
-    if (!node->left)
+    // Expression statement: expr; [rest...]
+    size_t esemi = find_semi(toks, 0);
+    if (esemi == 0 || esemi >= toks.size())
       return {};
-    cur_params.push_back(name_tok.text);
-    node->right =
-        self_fn(self_fn, toks.subspan(semi + 1), depth + 1, cur_params);
-    cur_params.pop_back();
-    return node->right ? node : nullptr;
+    auto stmt_toks = toks.subspan(0, esemi);
+    auto stmt_expr = DependentValue::parse(ctx, def, stmt_toks, fields, false,
+                                           cur_params, allow_this_fields, true);
+    if (!stmt_expr)
+      return {};
+    if (esemi + 1 == toks.size()) {
+      if (!in_void)
+        return {};
+      auto node = std::make_shared<DependentValue>();
+      node->loc = stmt_toks.front().loc;
+      node->op = "void_stmt";
+      node->left = std::move(stmt_expr);
+      return node;
+    }
+    auto tail = self_fn(self_fn, toks.subspan(esemi + 1), depth + 1, cur_params,
+                        in_void);
+    if (!tail)
+      return {};
+    auto seq = std::make_shared<DependentValue>();
+    seq->loc = stmt_toks.front().loc;
+    seq->op = "seq";
+    seq->left = std::move(stmt_expr);
+    seq->right = std::move(tail);
+    return seq;
   };
   vector<string> init_params(method_params.begin(), method_params.end());
-  return parse_stmt(parse_stmt, body_tokens, 0, init_params);
+  return parse_stmt(parse_stmt, body_tokens, 0, init_params, allow_void);
 }
 
 Result<Expr> DependentValue::substitute(
@@ -1838,6 +1989,33 @@ Result<Expr> DependentValue::substitute(
         return no;
       try {
         return p.conditional(*cond, *yes, *no, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+    }
+    if (DependentValue::assign_op(node.op) && node.left && node.right) {
+      auto lhs = self_fn(self_fn, *node.left);
+      if (!lhs)
+        return lhs;
+      auto rhs = self_fn(self_fn, *node.right);
+      if (!rhs)
+        return rhs;
+      try {
+        return p.assign(node.op, *lhs, *rhs, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+    }
+    if (DependentValue::update_op(node.op) && node.left && !node.right) {
+      auto lhs = self_fn(self_fn, *node.left);
+      if (!lhs)
+        return lhs;
+      bool is_post = node.op.starts_with("post");
+      string_view sym = (node.op == "++" || node.op == "post++") ? "++" : "--";
+      try {
+        return p.unary(string(sym), *lhs, node.loc, is_post);
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.template" : e.code,
                        node.loc);

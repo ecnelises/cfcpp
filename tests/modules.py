@@ -1216,6 +1216,57 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_mutating_methods(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_mutating_methods.cppm",
+                         "semantic-mutating-methods.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_mutating_methods.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_mutating_methods.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_mutating_methods.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "assign"', dumped)
+            self.assertIn('"kind": "update"', dumped)
+            self.assertIn('"kind": "seq"', dumped)
+            (self.path / "semantic_mutating_methods.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_mutating_methods.cfmi",
+                        "semantic-mutating-methods.cpp")
+            self.fixture("semantic_mutating_methods.cppm")
+            self.invoke("", "-c", "semantic_mutating_methods.cppm", "-o",
+                        "smm.o", "--module-semantic-only",
+                        "--module-output=smm.cfmi")
+            (self.path / "semantic_mutating_methods.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=smm.cfmi",
+                        "semantic-mutating-methods.cpp", "smm.o", "-o",
+                        "smm-app")
+            self.assertEqual(
+                subprocess.run([self.path / "smm-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_mutating_methods;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Accumulator")
+            reset_m = next(
+                m for m in t["record"]["methods"] if m["name"] == "reset")
+            bad_loc = reset_m["location"]
+            reset_m["parameters"][0]["default"] = {
+                "kind": "assign",
+                "location": bad_loc,
+                "operator": "=",
+                "left": {"kind": "integer", "location": bad_loc, "value": 0},
+                "right": {"kind": "integer", "location": bad_loc, "value": 1},
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_inherited_fields(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_inherited_fields.cppm",

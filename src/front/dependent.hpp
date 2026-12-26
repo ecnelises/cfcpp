@@ -238,6 +238,8 @@ struct DependentValue {
   static bool real_kind(K kind);
   static bool signed_kind(K kind);
   static bool operation(string_view op, bool unary);
+  static bool assign_op(string_view op);
+  static bool update_op(string_view op);
   static bool supported(const TemplateParam &param);
   static Variable *lookup_enumerator(Context &ctx, const Template &def,
                                      const string &spelling, const Loc &loc);
@@ -256,18 +258,16 @@ struct DependentValue {
                                         string_view mod_prefix,
                                         const string &spelling, size_t arity);
   static Expr parse_float(Context &ctx, const Token &token);
-  static ValuePattern parse(Context &ctx, const Template &def,
-                            std::span<const Token> tokens,
-                            std::span<const string> fields = {},
-                            bool allow_init = false,
-                            std::span<const string> method_params = {},
-                            bool allow_this_fields = false);
   static ValuePattern
-  parse_return_body(Context &ctx, const Template &def,
-                    std::span<const Token> body_tokens,
-                    std::span<const string> fields = {},
-                    std::span<const string> method_params = {},
-                    string_view self_name = {}, bool allow_this_fields = false);
+  parse(Context &ctx, const Template &def, std::span<const Token> tokens,
+        std::span<const string> fields = {}, bool allow_init = false,
+        std::span<const string> method_params = {},
+        bool allow_this_fields = false, bool allow_assign = false);
+  static ValuePattern parse_return_body(
+      Context &ctx, const Template &def, std::span<const Token> body_tokens,
+      std::span<const string> fields = {},
+      std::span<const string> method_params = {}, string_view self_name = {},
+      bool allow_this_fields = false, bool allow_void = false);
   Result<Expr>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              const vector<TemplateArgument> *bindings = nullptr,

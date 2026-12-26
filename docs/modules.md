@@ -349,10 +349,13 @@ self-references in constructor and method signatures, overloaded member
 operators (`operator[]`, `operator()`,
 arithmetic, bitwise, and comparison), explicit/implicit conversion
 operators, and simple return-expression, `if`/`if constexpr` return,
-or local `const`/`constexpr` variable `constexpr`, `consteval`, and
-`inline` member functions (including forward-referenced fields).
-Simple return-expression, `if`/`if constexpr` return, and local
-`const`/`constexpr` variable `constexpr`,
+local `const`/`constexpr` variable, mutating statement-sequence,
+compound assignment, increment/decrement, or `void`-returning
+`constexpr`, `consteval`, and `inline` member functions (including
+forward-referenced and inherited fields and dependent `this->field`).
+Simple return-expression, `if`/`if constexpr` return, local
+`const`/`constexpr` variable, mutating statement-sequence, compound
+assignment, increment/decrement, and `void`-returning `constexpr`,
 `consteval`, and `inline` free
 function templates (with argument deduction, parameter and template
 default arguments, simple

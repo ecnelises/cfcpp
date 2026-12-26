@@ -701,12 +701,36 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->right = self(self, part.at("body"), depth + 1, true);
         --cur_mp;
       }
+    } else if (kind == "void-empty") {
+      require(in_if);
+      node->op = "void_empty";
+    } else if (kind == "void-stmt") {
+      require(in_if);
+      node->op = "void_stmt";
+      node->left = self(self, part.at("value"), depth + 1, false);
+    } else if (kind == "seq") {
+      require(in_if);
+      node->op = "seq";
+      node->left = self(self, part.at("first"), depth + 1, true);
+      node->right = self(self, part.at("next"), depth + 1, true);
+    } else if (kind == "assign") {
+      require(allow_if);
+      node->op = part.at("operator").str();
+      require(DependentValue::assign_op(node->op));
+      node->left = self(self, part.at("left"), depth + 1, false);
+      node->right = self(self, part.at("right"), depth + 1, false);
+    } else if (kind == "update") {
+      require(allow_if);
+      node->op = part.at("operator").str();
+      require(DependentValue::update_op(node->op));
+      node->left = self(self, part.at("operand"), depth + 1, false);
     } else if (kind == "if" || kind == "if-constexpr") {
       require(in_if);
       node->op = kind == "if-constexpr" ? "if_constexpr" : "if";
       node->left = self(self, part.at("condition"), depth + 1, false);
       node->right = self(self, part.at("then"), depth + 1, true);
-      node->third = self(self, part.at("else"), depth + 1, true);
+      if (!part.get("else").null())
+        node->third = self(self, part.at("else"), depth + 1, true);
     } else if (kind == "conditional") {
       node->op = "?:";
       node->left = self(self, part.at("condition"), depth + 1);

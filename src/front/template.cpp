@@ -2779,8 +2779,8 @@ void Parser::instantiate_semantic_function(const Template &def) {
   auto &fp = *def.func_pattern;
   auto res = require_input(fp.result.substitute(ctx, def, scopes.back()));
   complete_class(res, fp.loc);
-  if (!res || res->ref() || res->is_volatile || res->k == K::Void ||
-      res->incomplete())
+  if (!res || res->ref() || res->is_volatile ||
+      (res->k != K::Void && res->incomplete()))
     diagnostic(fp.loc, "invalid return type in semantic function template");
   Function f;
   f.name = def.name;
@@ -2895,17 +2895,36 @@ void Parser::instantiate_semantic_function(const Template &def) {
       param_bindings.pop_back();
       return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
     }
-    if (node.op == "if_constexpr" && node.left && node.right && node.third) {
+    if (node.op == "void_empty")
+      return ctx.make(N::Block, node.loc, nullptr, {});
+    if (node.op == "void_stmt" && node.left)
+      return require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+    if (node.op == "seq" && node.left && node.right) {
+      Expr first = (node.left->op == "if" || node.left->op == "if_constexpr" ||
+                    node.left->op == "let" ||
+                    node.left->op == "let_constexpr" || node.left->op == "seq")
+                       ? self_fn(self_fn, *node.left)
+                       : require_input(node.left->substitute(
+                             ctx, def, scopes.back(), nullptr, nullptr, nullptr,
+                             &param_bindings));
+      Expr rest = self_fn(self_fn, *node.right);
+      return ctx.make(N::Block, node.loc, nullptr, {first, rest});
+    }
+    if (node.op == "if_constexpr" && node.left && node.right) {
       Expr cond = require_input(node.left->substitute(
           ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
       bool taken = constant(ctx, boolean(cond)) != 0;
+      if (!node.third)
+        return taken ? self_fn(self_fn, *node.right)
+                     : ctx.make(N::Block, node.loc, nullptr, {});
       return self_fn(self_fn, taken ? *node.right : *node.third);
     }
-    if (node.op == "if" && node.left && node.right && node.third) {
+    if (node.op == "if" && node.left && node.right) {
       Expr cond = require_input(node.left->substitute(
           ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
       Expr yes = self_fn(self_fn, *node.right);
-      Expr no = self_fn(self_fn, *node.third);
+      Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
       return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
     }
     Expr val = eval_ret(eval_ret, f.result, node);

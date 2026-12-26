@@ -93,11 +93,13 @@ library requirement with a reproducible example.
    and overloaded free functions, member access (`.`),
    arrow (`->`), subscript (`[]`), postfix member calls, and unary
    `*`/`&` in `DependentValue`,
-   simple return-expression, `if`/`if constexpr` return, and local
-   `const`/`constexpr` variable `constexpr`,
+   simple return-expression, `if`/`if constexpr` return, local
+   `const`/`constexpr` variable, mutating statement-sequence, compound
+   assignment, increment/decrement, and `void`-returning `constexpr`,
    `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
-   methods, unambiguous same-class member calls, explicit specialization
+   methods, unambiguous same-class member calls, inherited fields and
+   dependent `this->field`, explicit specialization
    methods, class-template member functions, and free function templates
    with deduction, trailing `requires`-clauses, constraints, overloads,
    and aggregate returns),

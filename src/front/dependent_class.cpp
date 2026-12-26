@@ -1030,7 +1030,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 is_noexcept = true;
                 ++tail;
               }
-              if (tail + 3 < members.size() && members[tail].is("{")) {
+              if (tail + 1 < members.size() && members[tail].is("{")) {
                 int bdepth = 0;
                 size_t close_b = tail;
                 while (close_b < members.size()) {
@@ -1043,13 +1043,11 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   ++close_b;
                 }
                 if (close_b < members.size() && bdepth == 0 &&
-                    close_b >= tail + 4) {
+                    close_b >= tail + 1) {
                   auto ret_type_toks = members.subspan(s, name_start - s);
                   auto res_type = DependentType::parse(ctx, def, ret_type_toks,
                                                        0, body[1].text);
                   if (!res_type ||
-                      (res_type->fixed && res_type->fixed->k == K::Void &&
-                       res_type->layers.empty()) ||
                       std::ranges::any_of(res_type->layers, [](auto &l) {
                         return l.kind == K::Ref || l.kind == K::RRef;
                       }))
@@ -1301,9 +1299,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
         pm.method.result.self_type && pm.method.result.layers.empty()
             ? string_view(body[1].text)
             : string_view{};
+    bool is_void = pm.method.result.fixed &&
+                   pm.method.result.fixed->k == K::Void &&
+                   pm.method.result.layers.empty();
     pm.method.return_expr = DependentValue::parse_return_body(
         ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name,
-        !pm.method.is_static && has_bases);
+        !pm.method.is_static && has_bases, is_void);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));
@@ -1800,8 +1801,9 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     auto res = require_input(
         tm.result.substitute(ctx, def, scopes.back(), record.type));
     complete_class(res, tm.loc);
-    if (!res || res->ref() || res->is_volatile || res->k == K::Void ||
-        res->incomplete())
+    if (!res || res->ref() || res->is_volatile ||
+        (res->k != K::Void && res->incomplete()) ||
+        (tm.is_conversion && res->k == K::Void))
       diagnostic(tm.loc, "invalid return type in template member function");
     Function f;
     f.owner = &record;
@@ -1879,19 +1881,40 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
         param_bindings.pop_back();
         return ctx.make(N::Block, node.loc, nullptr, {decl, rest});
       }
-      if (node.op == "if_constexpr" && node.left && node.right && node.third) {
+      if (node.op == "void_empty")
+        return ctx.make(N::Block, node.loc, nullptr, {});
+      if (node.op == "void_stmt" && node.left)
+        return require_input(node.left->substitute(ctx, def, scopes.back(),
+                                                   nullptr, f.self, &record,
+                                                   &param_bindings));
+      if (node.op == "seq" && node.left && node.right) {
+        Expr first =
+            (node.left->op == "if" || node.left->op == "if_constexpr" ||
+             node.left->op == "let" || node.left->op == "let_constexpr" ||
+             node.left->op == "seq")
+                ? self_fn(self_fn, *node.left)
+                : require_input(node.left->substitute(ctx, def, scopes.back(),
+                                                      nullptr, f.self, &record,
+                                                      &param_bindings));
+        Expr rest = self_fn(self_fn, *node.right);
+        return ctx.make(N::Block, node.loc, nullptr, {first, rest});
+      }
+      if (node.op == "if_constexpr" && node.left && node.right) {
         Expr cond = require_input(
             node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
                                   &record, &param_bindings));
         bool taken = constant(ctx, boolean(cond)) != 0;
+        if (!node.third)
+          return taken ? self_fn(self_fn, *node.right)
+                       : ctx.make(N::Block, node.loc, nullptr, {});
         return self_fn(self_fn, taken ? *node.right : *node.third);
       }
-      if (node.op == "if" && node.left && node.right && node.third) {
+      if (node.op == "if" && node.left && node.right) {
         Expr cond = require_input(
             node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
                                   &record, &param_bindings));
         Expr yes = self_fn(self_fn, *node.right);
-        Expr no = self_fn(self_fn, *node.third);
+        Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
         return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
       }
       Expr val = eval_init_expr(eval_init_expr, f.result, node, f.self,
@@ -2048,7 +2071,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (pd || bd || brd)
       return {};
   }
-  if (tail + 3 >= body.size() || !body[tail].is("{"))
+  if (tail + 1 >= body.size() || !body[tail].is("{"))
     return {};
   int bdepth = 0;
   size_t close_b = tail;
@@ -2061,7 +2084,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     }
     ++close_b;
   }
-  if (close_b >= body.size() || bdepth != 0 || close_b < tail + 4)
+  if (close_b >= body.size() || bdepth != 0 || close_b < tail + 1)
     return {};
   size_t after = close_b + 1;
   if (after < body.size() && body[after].is(";"))
@@ -2072,10 +2095,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   size_t ret_end = close_b;
   auto ret_type_toks = body.subspan(s, (scan - 1) - s);
   auto res_type = DependentType::parse(ctx, def, ret_type_toks);
-  if (!res_type ||
-      (res_type->fixed && res_type->fixed->k == K::Void &&
-       res_type->layers.empty()) ||
-      std::ranges::any_of(res_type->layers, [](auto &l) {
+  if (!res_type || std::ranges::any_of(res_type->layers, [](auto &l) {
         return l.kind == K::Ref || l.kind == K::RRef;
       }))
     return {};
@@ -2168,8 +2188,10 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       return {};
   }
   auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
-  fn->return_expr =
-      DependentValue::parse_return_body(ctx, def, ret_tokens, {}, param_names);
+  bool is_void = fn->result.fixed && fn->result.fixed->k == K::Void &&
+                 fn->result.layers.empty();
+  fn->return_expr = DependentValue::parse_return_body(
+      ctx, def, ret_tokens, {}, param_names, {}, false, is_void);
   if (!fn->return_expr)
     return {};
   return fn;
