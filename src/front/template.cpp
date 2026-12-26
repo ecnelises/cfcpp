@@ -3026,7 +3026,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
       return ctx.make(N::Case, node.loc, nullptr, {child}, "default");
     }
     if (node.op == "range_for" && node.left && node.right &&
-        !node.field_name.empty()) {
+        (!node.field_name.empty() || !node.bind_names.empty())) {
       if (node.let_self)
         diagnostic(node.loc, "invalid class-local type in free function");
       Expr source = require_input(node.left->substitute(
@@ -3076,6 +3076,32 @@ void Parser::instantiate_semantic_function(const Template &def) {
           binary("!=", iterator, ctx.use(stop_var, node.loc), node.loc));
       Expr step = unary("++", iterator, node.loc);
       Expr element = unary("*", iterator, node.loc);
+      if (!node.bind_names.empty()) {
+        Ty pat = ty[K::Auto];
+        if (node.let_const)
+          pat = ty.qualify(pat, true);
+        if (node.let_decl == K::Ref)
+          pat = ty.ref(pat, false);
+        else if (node.let_decl == K::RRef)
+          pat = ty.ref(pat, true);
+        Tokens btoks;
+        btoks.reserve(node.bind_names.size());
+        for (auto &bn : node.bind_names)
+          btoks.push_back({Kind::Id, bn, node.loc});
+        Vars bound_vars;
+        push();
+        Expr elem_decl =
+            decompose(btoks, pat, Spec{}, element, false, &bound_vars);
+        for (auto *bv : bound_vars)
+          param_bindings.push_back({nullptr, ctx.use(bv, node.loc)});
+        Expr body_stmt = self_fn(self_fn, *node.right);
+        param_bindings.resize(param_bindings.size() - bound_vars.size());
+        leave();
+        Expr loop_body =
+            ctx.make(N::Block, node.loc, nullptr, {elem_decl, body_stmt});
+        return ctx.make(N::For, node.loc, nullptr,
+                        {init, cond, step, loop_body});
+      }
       bool is_auto = !node.cast_param && !node.cast_kind;
       Ty var_type = element->type->plain;
       if (node.cast_param) {

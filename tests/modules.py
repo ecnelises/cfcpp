@@ -1854,6 +1854,14 @@ int main(){return first + *second;}""")
             self.write("bad2.cfmi", json.dumps(image))
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad2.cfmi", "use.cpp")
+            # Tamper 3: range-for with both "name" and "names"
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "sum_pairs")
+            t["function"]["return_expr"]["body"]["first"]["name"] = "x"
+            self.write("bad3.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad3.cfmi", "use.cpp")
 
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")

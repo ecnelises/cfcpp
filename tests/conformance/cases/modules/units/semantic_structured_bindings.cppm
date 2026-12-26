@@ -35,3 +35,18 @@ export template <class T> struct Box {
     y += d;
   }
 };
+
+export template <class T> constexpr int sum_pairs(const T &items) {
+  int total = 0;
+  for (const auto &[k, v] : items) {
+    total += int(k + v);
+  }
+  return total;
+}
+
+export template <class T> constexpr void bump_pairs(T &items) {
+  for (auto &[k, v] : items) {
+    k += 1;
+    v += 2;
+  }
+}
