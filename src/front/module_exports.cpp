@@ -258,6 +258,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                     {"noexcept", fp.is_noexcept}};
           if (fp.trailing_constraint)
             frow["trailing_constraint"] = fp.trailing_constraint->json();
+          if (fp.noexcept_expr)
+            frow["noexcept_expr"] = fp.noexcept_expr->json();
           pattern["function"] = std::move(frow);
         }
         if (t->class_pattern && (semantic || t->body.empty())) {
@@ -417,6 +419,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                         {"move", c.is_move}};
               if (c.body)
                 crow["body"] = c.body->json();
+              if (c.explicit_expr)
+                crow["explicit_expr"] = c.explicit_expr->json();
+              if (c.noexcept_expr)
+                crow["noexcept_expr"] = c.noexcept_expr->json();
               if (c.access != Access::Public)
                 crow["access"] =
                     c.access == Access::Private ? "private" : "protected";
@@ -480,6 +486,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 mrow["conversion"] = true;
               if (m.is_explicit)
                 mrow["explicit"] = true;
+              if (m.explicit_expr)
+                mrow["explicit_expr"] = m.explicit_expr->json();
+              if (m.noexcept_expr)
+                mrow["noexcept_expr"] = m.noexcept_expr->json();
               if (m.access != Access::Public)
                 mrow["access"] =
                     m.access == Access::Private ? "private" : "protected";

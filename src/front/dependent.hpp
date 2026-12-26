@@ -125,6 +125,8 @@ struct DependentClass {
     bool is_deleted = false;
     bool is_copy = false;
     bool is_move = false;
+    ValuePattern explicit_expr;
+    ValuePattern noexcept_expr;
   };
   struct Method {
     string name;
@@ -141,6 +143,8 @@ struct DependentClass {
     bool is_conversion = false;
     bool is_explicit = false;
     K ref_qualifier = K::Void;
+    ValuePattern explicit_expr;
+    ValuePattern noexcept_expr;
   };
   struct Field {
     string name;
@@ -195,6 +199,7 @@ struct DependentFunction {
   bool is_consteval = false;
   bool is_inline = false;
   bool is_noexcept = false;
+  ValuePattern noexcept_expr;
 
   static std::shared_ptr<const DependentFunction> parse(Context &ctx,
                                                         const Template &def);

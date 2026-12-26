@@ -93,7 +93,7 @@ library requirement with a reproducible example.
    and overloaded free functions, member access (`.`),
    arrow (`->`), subscript (`[]`), postfix member calls, and unary
    `*`/`&` in `DependentValue`,
-   simple return-expression, `if`/`if constexpr` return, local
+   simple return-expression, `if`/`if constexpr`/C++23 `if consteval` return, local
    `const`/`constexpr`, injected-class-name, reference, and pointer
    variable, mutating statement-sequence, compound
    assignment, increment/decrement, `while`/`for`/range-`for`/`do-while` loop (with
@@ -102,7 +102,8 @@ library requirement with a reproducible example.
    `void`-returning `constexpr`,
    `consteval` and `inline` free and
    non-virtual member functions (including `const` and ref-qualified
-   `&`/`&&` overloads, C++23 explicit object parameters, `static`
+   `&`/`&&` overloads, C++23 explicit object parameters, conditional
+   `explicit(expr)` and `noexcept(expr)` specifiers, `static`
    methods, unambiguous same-class and unqualified member calls,
    inherited fields and dependent `this->field`, cross-module semantic
    template calls/concepts/constants, explicit specialization

@@ -1632,6 +1632,66 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad2.cfmi", "use.cpp")
 
+        def test_semantic_conditional_specs(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_conditional_specs.cppm",
+                         "semantic-conditional-specs.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_conditional_specs.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_conditional_specs.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_conditional_specs.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"explicit_expr"', dumped)
+            self.assertIn('"noexcept_expr"', dumped)
+            (self.path / "semantic_conditional_specs.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_conditional_specs.cfmi",
+                        "semantic-conditional-specs.cpp")
+            self.fixture("semantic_conditional_specs.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_conditional_specs.cppm", "-o", "scs.o",
+                        "--module-semantic-only", "--module-output=scs.cfmi")
+            (self.path / "semantic_conditional_specs.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=scs.cfmi",
+                        "semantic-conditional-specs.cpp", "scs.o", "-o",
+                        "scs-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scs-app"],
+                               timeout=15).returncode, 0)
+            self.write("use.cpp", "import semantic_conditional_specs;")
+            # Tamper 1: both explicit and explicit_expr on ctor
+            image = copy.deepcopy(saved)
+            g = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Guard")
+            g["record"]["constructors"][0]["explicit"] = True
+            self.write("bad1.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad1.cfmi", "use.cpp")
+            # Tamper 2: explicit_expr on non-conversion method
+            image = copy.deepcopy(saved)
+            g = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "Guard")
+            get_m = next(m for m in g["record"]["methods"]
+                         if m["name"] == "get")
+            get_m["explicit_expr"] = g["record"]["constructors"][0][
+                "explicit_expr"]
+            self.write("bad2.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad2.cfmi", "use.cpp")
+            # Tamper 3: both noexcept and noexcept_expr on free function template
+            image = copy.deepcopy(saved)
+            p = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "pass")
+            p["function"]["noexcept"] = True
+            self.write("bad3.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad3.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

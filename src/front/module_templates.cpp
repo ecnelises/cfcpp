@@ -194,6 +194,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       ft.is_consteval = fp.is_consteval;
       ft.is_inline = fp.is_inline;
       ft.is_noexcept = fp.is_noexcept;
+      ft.noexcept_expr = fp.noexcept_expr;
       entry.function = std::move(ft);
     } else {
       auto &pattern = *def->class_pattern;
@@ -251,6 +252,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         entry_c.is_deleted = c.is_deleted;
         entry_c.is_copy = c.is_copy;
         entry_c.is_move = c.is_move;
+        entry_c.explicit_expr = c.explicit_expr;
+        entry_c.noexcept_expr = c.noexcept_expr;
         for (auto &p : c.params)
           entry_c.params.push_back({p.name, p.loc,
                                     Pattern::capture(ctx, scope, p.type),
@@ -276,7 +279,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_noexcept,
             m.is_conversion,
             m.is_explicit,
-            m.ref_qualifier};
+            m.ref_qualifier,
+            m.explicit_expr,
+            m.noexcept_expr};
         for (auto &p : m.params)
           entry_m.params.push_back({p.name, p.loc,
                                     Pattern::capture(ctx, scope, p.type),
@@ -570,7 +575,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
             d.is_noexcept, d.is_defaulted, d.is_deleted};
       }
       for (auto &c : body.ctors) {
-        if (body.is_union || (c.is_defaulted && c.is_deleted) ||
+        if (body.is_union || (c.is_explicit && c.explicit_expr) ||
+            (c.is_noexcept && c.noexcept_expr) ||
+            (c.is_defaulted && c.is_deleted) ||
             (c.is_constexpr && c.is_consteval) || (c.is_copy && c.is_move) ||
             ((c.is_defaulted || c.is_deleted) &&
              (!c.params.empty() || !c.inits.empty() || c.body)))
@@ -586,6 +593,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         dc.is_deleted = c.is_deleted;
         dc.is_copy = c.is_copy;
         dc.is_move = c.is_move;
+        dc.explicit_expr = rebind_enums(c.explicit_expr, ctx, scope);
+        dc.noexcept_expr = rebind_enums(c.noexcept_expr, ctx, scope);
         bool saw_default = false;
         for (auto &p : c.params) {
           if (p.default_value)
@@ -615,9 +624,11 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       for (auto &m : body.methods) {
         if (body.is_union || !m.return_expr || (m.is_static && m.is_const) ||
             (m.is_constexpr && m.is_consteval) ||
+            (m.is_explicit && m.explicit_expr) ||
+            (m.is_noexcept && m.noexcept_expr) ||
             (m.is_conversion && (m.is_static || !m.params.empty())) ||
             (!m.is_conversion &&
-             (m.is_explicit ||
+             (m.is_explicit || m.explicit_expr ||
               (m.is_static && m.name.starts_with("operator") &&
                !(ctx.opt.dialect.year >= 23 &&
                  (m.name == "operator()" || m.name == "operator[]"))))) ||
@@ -638,7 +649,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_noexcept,
                                   m.is_conversion,
                                   m.is_explicit,
-                                  m.ref_qualifier};
+                                  m.ref_qualifier,
+                                  rebind_enums(m.explicit_expr, ctx, scope),
+                                  rebind_enums(m.noexcept_expr, ctx, scope)};
         bool saw_default = false;
         for (size_t pi = 0; pi < m.params.size(); ++pi) {
           auto &p = m.params[pi];
@@ -684,7 +697,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       auto &ft = *entry.function;
       if (!ft.return_expr ||
           !(ft.is_constexpr || ft.is_consteval || ft.is_inline) ||
-          (ft.is_constexpr && ft.is_consteval))
+          (ft.is_constexpr && ft.is_consteval) ||
+          (ft.is_noexcept && ft.noexcept_expr))
         invalid(entry.location, "invalid function template");
       auto fp = std::make_shared<DependentFunction>();
       fp->loc = entry.declaration;
@@ -705,6 +719,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       fp->is_consteval = ft.is_consteval;
       fp->is_inline = ft.is_inline;
       fp->is_noexcept = ft.is_noexcept;
+      fp->noexcept_expr = rebind_enums(ft.noexcept_expr, ctx, scope);
       def.body = fp->canonical_signature(def);
       def.func_pattern = std::move(fp);
     } else {

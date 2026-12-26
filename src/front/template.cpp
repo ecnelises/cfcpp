@@ -2822,8 +2822,15 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.function_template = true;
   f.constrained = constrained || bool(fp.trailing_constraint);
   f.template_order = template_order;
-  f.no_throw = fp.is_noexcept;
-  f.explicit_noexcept = fp.is_noexcept;
+  if (fp.noexcept_expr) {
+    Expr nv =
+        require_input(fp.noexcept_expr->substitute(ctx, def, scopes.back()));
+    f.no_throw = constant(ctx, boolean(nv)) != 0;
+    f.explicit_noexcept = true;
+  } else {
+    f.no_throw = fp.is_noexcept;
+    f.explicit_noexcept = fp.is_noexcept;
+  }
   f.pattern = &def;
   vector<TemplateArgument> param_bindings;
   param_bindings.reserve(fp.params.size());

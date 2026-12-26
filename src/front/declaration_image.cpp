@@ -1550,6 +1550,10 @@ Json ModuleDeclarations::json() const {
                     {"move", c.is_move}};
           if (c.body)
             crow["body"] = c.body->json();
+          if (c.explicit_expr)
+            crow["explicit_expr"] = c.explicit_expr->json();
+          if (c.noexcept_expr)
+            crow["noexcept_expr"] = c.noexcept_expr->json();
           if (c.access != Access::Public)
             crow["access"] = access_name(c.access);
           cs.push_back(std::move(crow));
@@ -1609,6 +1613,10 @@ Json ModuleDeclarations::json() const {
             mrow["conversion"] = true;
           if (m.is_explicit)
             mrow["explicit"] = true;
+          if (m.explicit_expr)
+            mrow["explicit_expr"] = m.explicit_expr->json();
+          if (m.noexcept_expr)
+            mrow["noexcept_expr"] = m.noexcept_expr->json();
           if (m.access != Access::Public)
             mrow["access"] = access_name(m.access);
           ms.push_back(std::move(mrow));
@@ -1643,6 +1651,8 @@ Json ModuleDeclarations::json() const {
                 {"noexcept", ft.is_noexcept}};
       if (ft.trailing_constraint)
         frow["trailing_constraint"] = ft.trailing_constraint->json();
+      if (ft.noexcept_expr)
+        frow["noexcept_expr"] = ft.noexcept_expr->json();
       row["function"] = std::move(frow);
     } else
       row["target"] = describe(*def.target);
@@ -2544,6 +2554,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tc.is_deleted = is_deleted;
           tc.is_copy = is_copy;
           tc.is_move = is_move;
+          if (!crow.get("explicit_expr").null()) {
+            require(!is_explicit);
+            tc.explicit_expr =
+                read_value(crow.at("explicit_expr"), entry.parameters);
+          }
+          if (!crow.get("noexcept_expr").null()) {
+            require(!is_noexcept);
+            tc.noexcept_expr =
+                read_value(crow.at("noexcept_expr"), entry.parameters);
+          }
           FileSet pseen;
           bool saw_default = false;
           for (auto &p : crow.at("parameters").array()) {
@@ -2643,11 +2663,23 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               !mrow.get("conversion").null() && mrow.at("conversion").boolean();
           bool is_explicit =
               !mrow.get("explicit").null() && mrow.at("explicit").boolean();
+          ValuePattern explicit_expr;
+          if (!mrow.get("explicit_expr").null()) {
+            require(!is_explicit);
+            explicit_expr =
+                read_value(mrow.at("explicit_expr"), entry.parameters);
+          }
           bool is_static = mrow.at("static").boolean();
           bool is_const = mrow.at("const").boolean();
           bool is_constexpr = mrow.at("constexpr").boolean();
           bool is_consteval = mrow.at("consteval").boolean();
           bool is_noexcept = mrow.at("noexcept").boolean();
+          ValuePattern noexcept_expr;
+          if (!mrow.get("noexcept_expr").null()) {
+            require(!is_noexcept);
+            noexcept_expr =
+                read_value(mrow.at("noexcept_expr"), entry.parameters);
+          }
           K ref_qualifier = K::Void;
           if (!mrow.get("ref").null()) {
             auto &rk = mrow.at("ref").str();
@@ -2658,7 +2690,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(mname.empty() && !is_static);
           else {
             identifier(mname, dialect, true);
-            require(!is_explicit &&
+            require(!is_explicit && !explicit_expr &&
                     !(is_static && mname.starts_with("operator") &&
                       !(dialect.year >= 23 &&
                         (mname == "operator()" || mname == "operator[]"))));
@@ -2679,7 +2711,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                            is_noexcept,
                                            is_conversion,
                                            is_explicit,
-                                           ref_qualifier};
+                                           ref_qualifier,
+                                           std::move(explicit_expr),
+                                           std::move(noexcept_expr)};
           FileSet pseen;
           bool saw_default = false;
           auto &mparams = mrow.at("parameters").array();
@@ -2777,6 +2811,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       ft.is_consteval = is_consteval;
       ft.is_inline = is_inline;
       ft.is_noexcept = is_noexcept;
+      if (!frow.get("noexcept_expr").null()) {
+        require(!is_noexcept);
+        ft.noexcept_expr =
+            read_value(frow.at("noexcept_expr"), entry.parameters);
+      }
       entry.function = std::move(ft);
     } else
       entry.target = read_pattern(row.at("target"), entry.parameters);

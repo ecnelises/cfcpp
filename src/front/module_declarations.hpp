@@ -351,6 +351,8 @@ struct ModuleDeclarations {
       bool is_deleted = false;
       bool is_copy = false;
       bool is_move = false;
+      ValuePattern explicit_expr;
+      ValuePattern noexcept_expr;
     };
     struct TemplateMethod {
       string name;
@@ -367,6 +369,8 @@ struct ModuleDeclarations {
       bool is_conversion = false;
       bool is_explicit = false;
       K ref_qualifier = K::Void;
+      ValuePattern explicit_expr;
+      ValuePattern noexcept_expr;
     };
     struct Member {
       string name;
@@ -410,6 +414,7 @@ struct ModuleDeclarations {
     bool is_consteval = false;
     bool is_inline = false;
     bool is_noexcept = false;
+    ValuePattern noexcept_expr;
   };
   struct TypeTemplate {
     string name;

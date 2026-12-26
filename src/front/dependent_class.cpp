@@ -8,6 +8,35 @@
 #include <climits>
 
 namespace cf::front {
+namespace {
+bool parse_paren_value(Context &ctx, const Template &def,
+                       std::span<const Token> toks, size_t &pos,
+                       ValuePattern &out) {
+  if (pos >= toks.size() || !toks[pos].is("("))
+    return false;
+  int pdepth = 0;
+  size_t close = pos;
+  while (close < toks.size()) {
+    if (toks[close].is("("))
+      ++pdepth;
+    else if (toks[close].is(")")) {
+      if (--pdepth == 0)
+        break;
+    }
+    ++close;
+  }
+  if (close >= toks.size() || pdepth != 0 || close <= pos + 1)
+    return false;
+  auto expr =
+      DependentValue::parse(ctx, def, toks.subspan(pos + 1, close - pos - 1));
+  if (!expr)
+    return false;
+  out = std::move(expr);
+  pos = close + 1;
+  return true;
+}
+} // namespace
+
 std::shared_ptr<const DependentClass>
 DependentClass::parse(Context &ctx, const Template &def) {
   auto body = std::span(def.body);
@@ -544,11 +573,26 @@ DependentClass::parse(Context &ctx, const Template &def) {
       size_t s = 0;
       bool saw_explicit = false, saw_constexpr = false, saw_consteval = false,
            saw_inline = false, dup_spec = false;
+      ValuePattern explicit_expr;
       while (s < members.size() &&
              (members[s].is("explicit") || members[s].is("constexpr") ||
               members[s].is("consteval") || members[s].is("inline"))) {
-        bool &flag = members[s].is("explicit")    ? saw_explicit
-                     : members[s].is("constexpr") ? saw_constexpr
+        if (members[s].is("explicit")) {
+          if (saw_explicit || explicit_expr) {
+            dup_spec = true;
+            break;
+          }
+          if (s + 1 < members.size() && members[s + 1].is("(")) {
+            ++s;
+            if (!parse_paren_value(ctx, def, members, s, explicit_expr))
+              return {};
+            continue;
+          }
+          saw_explicit = true;
+          ++s;
+          continue;
+        }
+        bool &flag = members[s].is("constexpr")   ? saw_constexpr
                      : members[s].is("consteval") ? saw_consteval
                                                   : saw_inline;
         if (flag) {
@@ -559,9 +603,9 @@ DependentClass::parse(Context &ctx, const Template &def) {
         ++s;
       }
       if (!dup_spec && !(saw_constexpr && saw_consteval) && !saw_explicit &&
-          !saw_consteval && s + 6 < members.size() && members[s].is("~") &&
-          members[s + 1].is(body[1].text) && members[s + 2].is("(") &&
-          members[s + 3].is(")")) {
+          !explicit_expr && !saw_consteval && s + 6 < members.size() &&
+          members[s].is("~") && members[s + 1].is(body[1].text) &&
+          members[s + 2].is("(") && members[s + 3].is(")")) {
         if (result->dtor)
           return {};
         size_t tail = s + 4;
@@ -585,7 +629,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
         continue;
       }
       if (!dup_spec && !(saw_constexpr && saw_consteval) && !saw_explicit &&
-          !saw_consteval && s + 8 < members.size() &&
+          !explicit_expr && !saw_consteval && s + 8 < members.size() &&
           members[s].is(body[1].text) && members[s + 1].is("&") &&
           members[s + 2].is("operator") && members[s + 3].is("=") &&
           members[s + 4].is("(")) {
@@ -655,9 +699,15 @@ DependentClass::parse(Context &ctx, const Template &def) {
         auto plist = members.subspan(s + 2, close_p - (s + 2));
         size_t tail = close_p + 1;
         bool is_noexcept = false;
+        ValuePattern noexcept_expr;
         if (tail < members.size() && members[tail].is("noexcept")) {
-          is_noexcept = true;
           ++tail;
+          if (tail < members.size() && members[tail].is("(")) {
+            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+              return {};
+          } else {
+            is_noexcept = true;
+          }
         }
         if (tail + 2 < members.size() && members[tail].is("=") &&
             (members[tail + 1].is("default") ||
@@ -670,6 +720,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
           ctor.is_constexpr = saw_constexpr;
           ctor.is_consteval = saw_consteval;
           ctor.is_noexcept = is_noexcept;
+          ctor.explicit_expr = std::move(explicit_expr);
+          ctor.noexcept_expr = std::move(noexcept_expr);
           ctor.is_defaulted = members[tail + 1].is("default");
           ctor.is_deleted = members[tail + 1].is("delete");
           if (plist.empty()) {
@@ -702,6 +754,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
           pc.ctor.is_constexpr = saw_constexpr;
           pc.ctor.is_consteval = saw_consteval;
           pc.ctor.is_noexcept = is_noexcept;
+          pc.ctor.explicit_expr = std::move(explicit_expr);
+          pc.ctor.noexcept_expr = std::move(noexcept_expr);
           if (!parse_method_params(plist, pc.ctor.params, pc.param_names))
             return {};
           if (members[tail].is(":")) {
@@ -900,11 +954,26 @@ DependentClass::parse(Context &ctx, const Template &def) {
       size_t s = 0;
       bool saw_explicit = false, saw_constexpr = false, saw_consteval = false,
            saw_inline = false, dup_spec = false;
+      ValuePattern explicit_expr;
       while (s < members.size() &&
              (members[s].is("explicit") || members[s].is("constexpr") ||
               members[s].is("consteval") || members[s].is("inline"))) {
-        bool &flag = members[s].is("explicit")    ? saw_explicit
-                     : members[s].is("constexpr") ? saw_constexpr
+        if (members[s].is("explicit")) {
+          if (saw_explicit || explicit_expr) {
+            dup_spec = true;
+            break;
+          }
+          if (s + 1 < members.size() && members[s + 1].is("(")) {
+            ++s;
+            if (!parse_paren_value(ctx, def, members, s, explicit_expr))
+              return {};
+            continue;
+          }
+          saw_explicit = true;
+          ++s;
+          continue;
+        }
+        bool &flag = members[s].is("constexpr")   ? saw_constexpr
                      : members[s].is("consteval") ? saw_consteval
                                                   : saw_inline;
         if (flag) {
@@ -933,6 +1002,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             return {};
           size_t tail = type_end + 2;
           bool is_const = false, is_noexcept = false;
+          ValuePattern noexcept_expr;
           K ref_qualifier = K::Void;
           if (tail < members.size() && members[tail].is("const")) {
             is_const = true;
@@ -944,8 +1014,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
             ++tail;
           }
           if (tail < members.size() && members[tail].is("noexcept")) {
-            is_noexcept = true;
             ++tail;
+            if (tail < members.size() && members[tail].is("(")) {
+              if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+                return {};
+            } else {
+              is_noexcept = true;
+            }
           }
           if (tail + 3 < members.size() && members[tail].is("{")) {
             int bdepth = 0;
@@ -974,6 +1049,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
             pm.method.is_conversion = true;
             pm.method.is_explicit = saw_explicit;
             pm.method.ref_qualifier = ref_qualifier;
+            pm.method.explicit_expr = std::move(explicit_expr);
+            pm.method.noexcept_expr = std::move(noexcept_expr);
             pm.ret_tokens.assign(members.begin() + tail + 1,
                                  members.begin() + close_b);
             pending_methods.push_back(std::move(pm));
@@ -1084,6 +1161,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             if (close_p < members.size() && pdepth == 0) {
               size_t tail = close_p + 1;
               bool is_const = false, is_noexcept = false;
+              ValuePattern noexcept_expr;
               K ref_qualifier = K::Void;
               if (!saw_static && tail < members.size() &&
                   members[tail].is("const")) {
@@ -1096,8 +1174,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 ++tail;
               }
               if (tail < members.size() && members[tail].is("noexcept")) {
-                is_noexcept = true;
                 ++tail;
+                if (tail < members.size() && members[tail].is("(")) {
+                  if (!parse_paren_value(ctx, def, members, tail,
+                                         noexcept_expr))
+                    return {};
+                } else {
+                  is_noexcept = true;
+                }
               }
               if (tail + 1 < members.size() && members[tail].is("{")) {
                 int bdepth = 0;
@@ -1129,6 +1213,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   pm.method.is_consteval = saw_consteval;
                   pm.method.is_noexcept = is_noexcept;
                   pm.method.ref_qualifier = ref_qualifier;
+                  pm.method.noexcept_expr = std::move(noexcept_expr);
                   auto plist =
                       members.subspan(open_p + 1, close_p - (open_p + 1));
                   bool allow_obj = !saw_static && !is_const &&
@@ -1702,11 +1787,22 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.declared_at = ++record.declaration_count;
     f.ctor = true;
     f.result = ty[K::Void];
-    f.explicit_ctor = tc.is_explicit;
+    f.explicit_ctor =
+        tc.explicit_expr
+            ? constant(ctx, boolean(require_input(tc.explicit_expr->substitute(
+                                ctx, def, scopes.back())))) != 0
+            : tc.is_explicit;
     f.constant = tc.is_constexpr || tc.is_consteval;
     f.immediate = tc.is_consteval;
-    f.no_throw = tc.is_noexcept;
-    f.explicit_noexcept = tc.is_noexcept;
+    if (tc.noexcept_expr) {
+      f.no_throw =
+          constant(ctx, boolean(require_input(tc.noexcept_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      f.explicit_noexcept = true;
+    } else {
+      f.no_throw = tc.is_noexcept;
+      f.explicit_noexcept = tc.is_noexcept;
+    }
     f.self =
         ctx.variable("this", ty.ptr(record.type), tc.loc, Storage::Parameter);
     if (tc.is_deleted || (tc.is_defaulted && (tc.is_copy || tc.is_move))) {
@@ -1934,7 +2030,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.owner = &record;
     f.name = tm.is_conversion ? record.name + "::operator " + res->name
                               : record.name + "::" + tm.name;
-    f.explicit_ctor = tm.is_conversion && tm.is_explicit;
+    f.explicit_ctor =
+        tm.is_conversion &&
+        (tm.explicit_expr
+             ? constant(ctx, boolean(require_input(tm.explicit_expr->substitute(
+                                 ctx, def, scopes.back())))) != 0
+             : tm.is_explicit);
     f.loc = tm.loc;
     f.access = tm.access;
     f.declared_at = ++record.declaration_count;
@@ -1947,8 +2048,15 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.inline_decl = true;
     f.weak = true;
     f.defined = true;
-    f.no_throw = tm.is_noexcept;
-    f.explicit_noexcept = tm.is_noexcept;
+    if (tm.noexcept_expr) {
+      f.no_throw =
+          constant(ctx, boolean(require_input(tm.noexcept_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      f.explicit_noexcept = true;
+    } else {
+      f.no_throw = tm.is_noexcept;
+      f.explicit_noexcept = tm.is_noexcept;
+    }
     vector<TemplateArgument> param_bindings;
     param_bindings.reserve(tm.params.size());
     for (auto &tp : tm.params) {
@@ -2434,9 +2542,15 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     return {};
   size_t tail = close_p + 1;
   bool is_noexcept = false;
+  ValuePattern noexcept_expr;
   if (tail < body.size() && body[tail].is("noexcept")) {
-    is_noexcept = true;
     ++tail;
+    if (tail < body.size() && body[tail].is("(")) {
+      if (!parse_paren_value(ctx, def, body, tail, noexcept_expr))
+        return {};
+    } else {
+      is_noexcept = true;
+    }
   }
   if (!def.trailing.empty()) {
     if (tail >= body.size() || !body[tail].is("requires"))
@@ -2494,6 +2608,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   fn->is_consteval = saw_consteval;
   fn->is_inline = saw_inline;
   fn->is_noexcept = is_noexcept;
+  fn->noexcept_expr = std::move(noexcept_expr);
   auto plist = body.subspan(scan + 1, close_p - (scan + 1));
   vector<string> param_names;
   FileSet pseen;
@@ -2852,7 +2967,12 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
     }
   }
   out.push_back({Kind::Punct, ")", loc});
-  if (is_noexcept)
+  if (noexcept_expr) {
+    emit_canonical_id(out, "noexcept", loc);
+    out.push_back({Kind::Punct, "(", loc});
+    emit_canonical_value(out, def, *noexcept_expr);
+    out.push_back({Kind::Punct, ")", loc});
+  } else if (is_noexcept)
     emit_canonical_id(out, "noexcept", loc);
   out.push_back({Kind::Punct, ";", loc});
   return out;
