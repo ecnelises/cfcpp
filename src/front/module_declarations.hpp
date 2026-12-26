@@ -249,6 +249,7 @@ struct ModuleDeclarations {
     vector<DependentType::Layer> layers;
     std::optional<size_t> parameter;
     ValuePattern pack_index;
+    ValuePattern decltype_expr;
     std::optional<Type> fixed;
     string application;
     bool class_application = false;

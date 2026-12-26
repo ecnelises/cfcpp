@@ -1863,6 +1863,34 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_decltype(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_decltype.cppm", "semantic-decltype.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_decltype.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_decltype.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_decltype.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "decltype"', dumped)
+            (self.path / "semantic_decltype.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_decltype.cfmi",
+                        "semantic-decltype.cpp")
+            self.fixture("semantic_decltype.cppm")
+            self.invoke("", "-std=c++20", "-c", "semantic_decltype.cppm",
+                        "-o", "sdt.o", "--module-semantic-only",
+                        "--module-output=sdt.cfmi")
+            (self.path / "semantic_decltype.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=sdt.cfmi",
+                        "semantic-decltype.cpp", "sdt.o", "-o", "sdt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sdt-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_deduced_return(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_deduced_return.cppm",

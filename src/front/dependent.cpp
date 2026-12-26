@@ -167,6 +167,40 @@ std::optional<DependentType> DependentType::parse(Context &ctx,
       result.self_type = true;
       tokens = tokens.subspan(1);
     }
+  } else if (leaf.is("decltype") && tokens.size() >= 3 && tokens[1].is("(")) {
+    int pd = 1, bd = 0, brd = 0;
+    size_t close = 2;
+    while (close < tokens.size() && pd > 0) {
+      auto &t = tokens[close];
+      if (t.is("("))
+        ++pd;
+      else if (t.is(")"))
+        --pd;
+      else if (t.is("["))
+        ++bd;
+      else if (t.is("]") && bd > 0)
+        --bd;
+      else if (t.is("{"))
+        ++brd;
+      else if (t.is("}") && brd > 0)
+        --brd;
+      if (pd > 0)
+        ++close;
+    }
+    if (pd != 0 || bd != 0 || brd != 0 || close <= 2)
+      return {};
+    auto inner = tokens.subspan(2, close - 2);
+    if (inner.size() == 1 && inner[0].is("auto"))
+      return {};
+    if (inner.size() == 1 && inner[0].is("nullptr")) {
+      result.fixed = ctx.types[K::Null];
+    } else {
+      auto expr = DependentValue::parse(ctx, def, inner);
+      if (!expr)
+        return {};
+      result.decltype_expr = std::move(expr);
+    }
+    tokens = tokens.subspan(close + 1);
   } else if (is_fundamental(leaf.text)) {
     bool sg = false, us = false;
     int longs = 0, shorts = 0;
@@ -546,6 +580,11 @@ std::optional<DependentType> canonical(const DependentType &type,
         return {};
       result = std::move(*value);
     }
+  } else if (type.decltype_expr) {
+    result.loc = type.loc;
+    result.decltype_expr = canonical(type.decltype_expr, bindings, state);
+    if (!result.decltype_expr)
+      return {};
   } else if (type.parameter && type.pack_index) {
     if (bindings)
       return {};
@@ -606,8 +645,9 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
 }
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || !same(a.pack_index, b.pack_index, seen) ||
-      a.fixed != b.fixed || a.self_type != b.self_type ||
-      a.member_path != b.member_path || a.cv != b.cv ||
+      !same(a.decltype_expr, b.decltype_expr, seen) || a.fixed != b.fixed ||
+      a.self_type != b.self_type || a.member_path != b.member_path ||
+      a.cv != b.cv ||
       !std::ranges::equal(a.layers, b.layers, [&](auto &x, auto &y) {
         return x.kind == y.kind && x.cv == y.cv && same(x.bound, y.bound, seen);
       }))
@@ -653,6 +693,24 @@ struct Substitution {
       if (!result)
         return result;
       input = *result;
+    } else if (node.decltype_expr) {
+      auto expr_res =
+          node.decltype_expr->substitute(ctx, def, scope, arguments);
+      if (!expr_res)
+        return std::unexpected(expr_res.error());
+      Expr e = *expr_res;
+      if (!e->parenthesized &&
+          ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
+        input = e->var->type;
+      else if (!e->parenthesized && e->kind == N::Function && e->type)
+        input = e->type;
+      else if (!e->type)
+        return failure("decltype of unresolved overloaded function",
+                       "E.type.decltype", node.loc);
+      else if (e->lvalue || e->xvalue)
+        input = ctx.types.ref(e->type, e->xvalue);
+      else
+        input = e->type;
     } else if (node.parameter && node.pack_index) {
       auto index = *node.parameter;
       auto pit = scope.packs.find(def.params[index].name);

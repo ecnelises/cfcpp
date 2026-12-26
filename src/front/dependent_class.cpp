@@ -580,9 +580,22 @@ DependentClass::parse(Context &ctx, const Template &def) {
         auto end = std::ranges::find(members, ";", &Token::text);
         if (end == members.end())
           return {};
-        auto eq = std::find_if(spec_end, end, [](auto &w) {
-          return w.is("=") || w.is("(") || w.is("{");
-        });
+        auto eq = spec_end;
+        while (eq != end && !eq->is("=") && !eq->is("(") && !eq->is("{")) {
+          if (eq->is("decltype") && eq + 1 != end && (eq + 1)->is("(")) {
+            int pd = 1;
+            eq += 2;
+            while (eq != end && pd > 0) {
+              if (eq->is("("))
+                ++pd;
+              else if (eq->is(")"))
+                --pd;
+              ++eq;
+            }
+            continue;
+          }
+          ++eq;
+        }
         if (eq != end && eq->is("=")) {
           if (eq - spec_end < 2 || eq + 1 == end)
             return {};
@@ -3098,9 +3111,26 @@ DependentVariable::parse(Context &ctx, const Template &def) {
   if (eq == end || eq - spec_end < 2 || eq + 1 == end)
     return {};
   auto bracket = std::find_if(spec_end, eq, [](auto &w) { return w.is("["); });
-  if (bracket == spec_end ||
-      std::any_of(spec_end, bracket, [](auto &w) { return w.is("("); }))
+  if (bracket == spec_end)
     return {};
+  for (auto it = spec_end; it != bracket; ++it) {
+    if (it->is("(")) {
+      if (it == spec_end || !(it - 1)->is("decltype"))
+        return {};
+      int pd = 1;
+      ++it;
+      while (it != bracket && pd > 0) {
+        if (it->is("("))
+          ++pd;
+        else if (it->is(")"))
+          --pd;
+        if (pd > 0)
+          ++it;
+      }
+      if (pd != 0)
+        return {};
+    }
+  }
   auto &name_tok = *(bracket - 1);
   if (!name_tok.id() || !name_tok.is(unqualified(def.name)))
     return {};
@@ -3586,6 +3616,11 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
     emit_canonical_id(out, "typename", dt.loc);
   if (dt.self_type) {
     emit_canonical_id(out, string(unqualified(def.name)), dt.loc);
+  } else if (dt.decltype_expr) {
+    emit_canonical_id(out, "decltype", dt.loc);
+    out.push_back({Kind::Punct, "(", dt.loc});
+    emit_canonical_value(out, def, *dt.decltype_expr);
+    out.push_back({Kind::Punct, ")", dt.loc});
   } else if (dt.parameter && dt.pack_index) {
     emit_canonical_id(out, def.params[*dt.parameter].name, dt.loc, true);
     out.push_back({Kind::Punct, "...", dt.loc});

@@ -63,10 +63,11 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     unsigned depth) {
   if (depth >= 96 || type.layers.size() > max_layers)
     unsupported(type.loc, "a deeply nested template pattern");
-  Pattern p{type.loc, type.cv, type.layers, type.parameter, type.pack_index};
+  Pattern p{type.loc,       type.cv,         type.layers,
+            type.parameter, type.pack_index, type.decltype_expr};
   p.self_type = type.self_type;
   p.member_path = type.member_path;
-  if (type.self_type)
+  if (type.self_type || type.decltype_expr)
     return p;
   if (type.fixed)
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);
@@ -378,9 +379,10 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
     layer.bound = rebind_enums(layer.bound, ctx, scope);
   result.parameter = parameter;
   result.pack_index = rebind_enums(pack_index, ctx, scope);
+  result.decltype_expr = rebind_enums(decltype_expr, ctx, scope);
   result.self_type = self_type;
   result.member_path = member_path;
-  if (self_type)
+  if (self_type || result.decltype_expr)
     return result;
   if (fixed) {
     auto t = fixed->intern(ctx, scope, location);

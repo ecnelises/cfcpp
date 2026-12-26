@@ -72,6 +72,9 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
               {"volatile", type.cv.vol}};
   if (type.self_type) {
     result["kind"] = "self";
+  } else if (type.decltype_expr) {
+    result["kind"] = "decltype";
+    result["expression"] = type.decltype_expr->json();
   } else if (type.parameter && type.pack_index) {
     result["kind"] = "pack-index";
     result["index"] = int(*type.parameter);

@@ -22,6 +22,7 @@ struct DependentType {
   Ty fixed = nullptr;
   std::optional<size_t> parameter;
   ValuePattern pack_index;
+  ValuePattern decltype_expr;
   std::shared_ptr<const DependentApplication> nested;
   bool self_type = false;
   vector<string> member_path;
