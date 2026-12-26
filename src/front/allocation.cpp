@@ -166,18 +166,42 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
     complete_class(p->type->elem, loc);
   if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
-  auto id = qualified ? *qualified : identifier();
-  if (!qualified && is("...") && is("[", 1) && pack(id.text))
-    id.text = pack_index(id.text, id.loc);
   auto object = p->type->elem->plain;
-  auto name = unqualified(object->name);
-  auto t = lookup_type(id.text);
-  if ((!t || t->plain != object) && name.substr(0, name.find('<')) != id.text)
-    diagnostic(id.loc, "destructor name does not match object type",
-               "E.dtor.type");
+  Loc id_loc = loc;
+  if (!qualified && is("decltype")) {
+    id_loc = peek().loc;
+    auto t = decltype_specifier();
+    if (t && t->object())
+      complete_class(t, id_loc);
+    if (!t || t->ref() || t->plain != object)
+      diagnostic(id_loc, "destructor name does not match object type",
+                 "E.dtor.type");
+  } else if (!qualified &&
+             (is("[:") || ((is("typename") || is("template")) && is("[:", 1)) ||
+              (is("typename") && is("template", 1) && is("[:", 2)))) {
+    id_loc = peek().loc;
+    take("typename");
+    take("template");
+    auto t = splice_type();
+    if (t && t->object())
+      complete_class(t, id_loc);
+    if (!t || t->ref() || t->plain != object)
+      diagnostic(id_loc, "destructor name does not match object type",
+                 "E.dtor.type");
+  } else {
+    auto id = qualified ? *qualified : identifier();
+    if (!qualified && is("...") && is("[", 1) && pack(id.text))
+      id.text = pack_index(id.text, id.loc);
+    id_loc = id.loc;
+    auto name = unqualified(object->name);
+    auto t = lookup_type(id.text);
+    if ((!t || t->plain != object) && name.substr(0, name.find('<')) != id.text)
+      diagnostic(id.loc, "destructor name does not match object type",
+                 "E.dtor.type");
+  }
   need("(");
   need(")");
-  require_destructor(object, id.loc);
+  require_destructor(object, id_loc);
   return ctx.make(N::Delete, loc, ty[K::Void], {p},
                   qualified ? "qualified-destroy" : "destroy");
 }
