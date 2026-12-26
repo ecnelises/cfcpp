@@ -209,6 +209,8 @@ Ty Parser::enclosed_type() {
     // require f to name a class template. Retry as an expression if
     // that lookup failed in the immediate context.
     if (ex.code != "E.parse" && ex.code != "E.lookup.type" &&
+        !((ex.code == "E.splice.type" || ex.code == "E.splice.qualifier") &&
+          !tokens[saved].is("typename")) &&
         !(ex.code == "E.template" && ex.notes.empty()))
       throw;
   }
