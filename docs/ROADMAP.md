@@ -95,7 +95,8 @@ library requirement with a reproducible example.
    `*`/`&` in `DependentValue`,
    simple return-expression, `if`/`if constexpr` return, local
    `const`/`constexpr` variable, mutating statement-sequence, compound
-   assignment, increment/decrement, and `void`-returning `constexpr`,
+   assignment, increment/decrement, `while`/`for` loop (with
+   `break`/`continue`), and `void`-returning `constexpr`,
    `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
    methods, unambiguous same-class member calls, inherited fields and
@@ -108,8 +109,8 @@ library requirement with a reproducible example.
    self-references, dependent template-id base constructor initializers,
    partial class and variable template specializations, defaulted/deleted
    assignment operators and destructors,
-   and defaulted/deleted, delegating, or empty-body `constexpr`
-   constructors in class templates, member access specifiers, `alignas`, bit-fields,
+   and defaulted/deleted, delegating, or `constexpr` (empty- or
+   statement-body) constructors in class templates, member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,
    private and virtual bases), nested type aliases, `static constexpr`
    data members, class-scope `using enum`, explicit class template

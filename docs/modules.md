@@ -419,6 +419,8 @@ aggregates, arrays, nonzero offsets, and wide/UTF character literals),
 constexpr function pointers (including overloaded functions,
 `inline constexpr` variables, aggregates, and arrays),
 defaulted `operator==` on classes,
+non-empty `constexpr` constructor bodies and `while`/`for` loops (with
+`break`/`continue`) in semantic template bodies,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 

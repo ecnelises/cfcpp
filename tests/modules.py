@@ -1267,6 +1267,46 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_loops(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_loops.cppm", "semantic-loops.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_loops.cppm",
+                        "--module-semantic-only", "-o", "semantic_loops.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_loops.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "while"', dumped)
+            self.assertIn('"kind": "for"', dumped)
+            self.assertIn('"kind": "break"', dumped)
+            self.assertIn('"kind": "continue"', dumped)
+            (self.path / "semantic_loops.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_loops.cfmi",
+                        "semantic-loops.cpp")
+            self.fixture("semantic_loops.cppm")
+            self.invoke("", "-c", "semantic_loops.cppm", "-o", "sl.o",
+                        "--module-semantic-only", "--module-output=sl.cfmi")
+            (self.path / "semantic_loops.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sl.cfmi",
+                        "semantic-loops.cpp", "sl.o", "-o", "sl-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sl-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_loops;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "gcd_t")
+            t["function"]["return_expr"] = {
+                "kind": "break",
+                "location": t["location"],
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_ctor_bodies(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_ctor_bodies.cppm",

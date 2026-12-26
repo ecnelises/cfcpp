@@ -1628,6 +1628,28 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       return ctx.make(N::Block, node.loc, nullptr, {});
     if (node.op == "void_return")
       return ctx.make(N::Return, node.loc, nullptr, {});
+    if (node.op == "break")
+      return ctx.make(N::Break, node.loc);
+    if (node.op == "continue")
+      return ctx.make(N::Continue, node.loc);
+    if (node.op == "while" && node.left && node.right) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
+      Expr body = self_fn(self_fn, *node.right, f, param_bindings);
+      return ctx.make(N::While, node.loc, nullptr, {boolean(cond), body});
+    }
+    if (node.op == "for" && node.third) {
+      Expr cond = node.left ? boolean(require_input(node.left->substitute(
+                                  ctx, def, scopes.back(), nullptr, f.self,
+                                  &record, &param_bindings)))
+                            : nullptr;
+      Expr step = node.right ? require_input(node.right->substitute(
+                                   ctx, def, scopes.back(), nullptr, f.self,
+                                   &record, &param_bindings))
+                             : nullptr;
+      Expr body = self_fn(self_fn, *node.third, f, param_bindings);
+      return ctx.make(N::For, node.loc, nullptr, {nullptr, cond, step, body});
+    }
     if (node.op == "void_stmt" && node.left)
       return require_input(node.left->substitute(
           ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
@@ -1636,7 +1658,9 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
           (node.left->op == "if" || node.left->op == "if_constexpr" ||
            node.left->op == "let" || node.left->op == "let_constexpr" ||
            node.left->op == "seq" || node.left->op == "void_return" ||
-           node.left->op == "void_empty" || node.left->op == "void_stmt")
+           node.left->op == "void_empty" || node.left->op == "void_stmt" ||
+           node.left->op == "while" || node.left->op == "for" ||
+           node.left->op == "break" || node.left->op == "continue")
               ? self_fn(self_fn, *node.left, f, param_bindings)
               : require_input(node.left->substitute(ctx, def, scopes.back(),
                                                     nullptr, f.self, &record,
