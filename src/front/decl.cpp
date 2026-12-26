@@ -2088,13 +2088,31 @@ void Parser::require_body(Function *f, const Loc &use) {
     demand.row()["function"] = f->name;
     demand.row()["declaration"] = f->loc.json();
   }
-  if (ctx.delayed.at(f).tokens.empty()) {
+  if (ctx.delayed.at(f).tokens.empty() && !ctx.delayed.at(f).semantic_body) {
     demand.finish("deferred");
     request();
     return;
   }
   auto saved = std::move(ctx.delayed.at(f));
   ctx.delayed.erase(f); // recursive calls see the existing declaration
+  if (saved.semantic_body && saved.semantic_def) {
+    Parser p(ctx, {});
+    p.ns = std::move(saved.ns);
+    p.owner = saved.owner;
+    p.scopes = std::move(saved.scopes);
+    p.template_depth = std::max(saved.depth, template_depth);
+    try {
+      p.instantiate_semantic_method(f, *saved.semantic_def,
+                                    *saved.semantic_body);
+      demand.finish("instantiated");
+    } catch (Error &ex) {
+      demand.reject(ex);
+      if (f->instantiated)
+        note_instantiation(ex, ctx.opt, use, f->name);
+      throw;
+    }
+    return;
+  }
   Parser p(ctx, std::move(saved.tokens));
   p.ns = std::move(saved.ns);
   p.owner = saved.owner;

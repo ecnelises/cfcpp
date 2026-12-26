@@ -328,6 +328,8 @@ class Parser {
   void add_field(Record &record, Variable &field);
   void check_mutable(Ty type, const Loc &loc, bool function = false) const;
   void instantiate_fields(const Template &def, Record &record);
+  void instantiate_semantic_method(Function *f, const Template &def,
+                                   const DependentValue &body);
   Tokens capture_initializer(const Loc &loc, bool parameter, bool equal);
   void save_default(Variable *field, bool equal);
   Expr source_location(Ty type, const Loc &loc, string function);

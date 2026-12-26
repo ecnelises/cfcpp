@@ -552,6 +552,8 @@ struct DelayedBody {
   Record *owner;
   int depth;
   bool evaluating = false;
+  const Template *semantic_def = nullptr;
+  ValuePattern semantic_body;
 };
 enum class ContractKind { Pre = 1, Post, Assert };
 struct Contract {
