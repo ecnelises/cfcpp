@@ -46,9 +46,52 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
   if (arrow)
     object = deref(arrow_pointer(object, loc), loc);
   auto finish = [&](Expr e) { return address_of ? unary("&", e, loc) : e; };
+  auto construct_type = [&](Ty type) -> Expr {
+    if (type->k == K::Deduced) {
+      bool list_init = is("{");
+      Expr init;
+      if (list_init)
+        init = braced();
+      else {
+        need("(");
+        init = ctx.make(N::Init, loc, nullptr, list(")"), "direct");
+      }
+      type = deduce_class(type, init, loc);
+      require_destructor(type, loc);
+      return initialize(type, init, list_init);
+    }
+    require_destructor(type, loc);
+    if (is("{"))
+      return direct_list(type, braced());
+    need("(");
+    auto args = list(")");
+    if (type->array())
+      diagnostic(loc, "parenthesized type conversion to an array",
+                 "E.type.array");
+    if (type->object())
+      return construct(type, args, loc);
+    if (args.empty())
+      return ctx.literal(loc, type, 0);
+    if (args.size() != 1)
+      diagnostic(loc, "expected a single expression");
+    return convert(args[0], type, Conversion::Explicit);
+  };
+  auto placeholder_for = [&](const Template *pattern) -> Ty {
+    if (auto it = ctx.generic.find(pattern->name); it != ctx.generic.end())
+      for (auto t : it->second)
+        if (t == pattern)
+          return t->placeholder(ty);
+    return nullptr;
+  };
   if (r.kind == Entity::Template && templated) {
     if (r.pattern->record || r.pattern->alias) {
+      if (!object && !address_of && !is("<") && (is("{") || is("("))) {
+        if (auto placeholder = placeholder_for(r.pattern))
+          return construct_type(placeholder);
+      }
       auto type = template_type("::" + r.name, loc);
+      if (!object && !address_of && !is("::") && (is("{") || is("(")))
+        return construct_type(type);
       if (type->object())
         complete_class(type, loc);
       need("::");
@@ -93,6 +136,14 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
     if (object)
       return finish(member(object, key, loc, false));
     return finish(named(key, loc));
+  }
+  if (!object && !address_of && (is("{") || is("("))) {
+    if (r.represents_type())
+      return construct_type(r.type);
+    if (r.kind == Entity::Template && (r.pattern->record || r.pattern->alias)) {
+      if (auto placeholder = placeholder_for(r.pattern))
+        return construct_type(placeholder);
+    }
   }
   return reflected_expression(r, loc, object, address_of);
 }
