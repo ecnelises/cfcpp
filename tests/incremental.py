@@ -96,7 +96,7 @@ def incremental_suite(binary, timeout):
             chain = set(sources) - {"other.cpp"}
             self.assertEqual(self.compiled(self.build(*flags, result=42)), chain)
             self.write("api.cppm", code.replace("int value(){return 40;}",
-                                                "inline int value(){int x=40; return x;}"))
+                                                "inline int value(){int x=40; while(x>40) --x; return x;}"))
             self.build(*flags, failure="semantic-only")
             self.write("api.cppm", code.replace("int", "long"))
             self.assertEqual(self.compiled(self.build(*flags, result=42)), set())
