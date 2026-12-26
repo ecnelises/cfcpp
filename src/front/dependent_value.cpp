@@ -1,4 +1,5 @@
 #include "front/dependent.hpp"
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include <algorithm>
@@ -172,6 +173,22 @@ Json DependentValue::json() const {
     result["kind"] = "type-member";
     result["index"] = int(*type_query_param);
     result["name"] = field_name;
+  } else if (op == "concept" && !concept_name.empty()) {
+    Json::Array args;
+    for (auto &a : concept_args) {
+      if (a.type_param)
+        args.emplace_back(
+            Json{{"kind", "type-parameter"}, {"index", int(*a.type_param)}});
+      else if (a.scalar_type)
+        args.emplace_back(
+            Json{{"kind", "scalar"}, {"type", scalar_name(*a.scalar_type)}});
+      else
+        args.emplace_back(
+            Json{{"kind", "value"}, {"expression", a.value->json()}});
+    }
+    result["kind"] = "concept-id";
+    result["name"] = concept_name;
+    result["arguments"] = std::move(args);
   } else if ((op == "." || op == "->") && left && is_member_call &&
              !callee_name.empty()) {
     Json::Array args;
@@ -420,6 +437,37 @@ Function *DependentValue::lookup_function(Context &ctx, const Template &def,
   return callee;
 }
 
+const Template *DependentValue::lookup_concept(Context &ctx,
+                                               const Template &def,
+                                               string_view mod_prefix,
+                                               const string &spelling,
+                                               size_t arity) {
+  if (mod_prefix.empty())
+    return nullptr;
+  Parser parser(ctx, {});
+  parser.ns = def.scope;
+  const Template *found = nullptr;
+  auto prefix = string(mod_prefix) + "::";
+  for (auto &path : parser.paths(spelling)) {
+    if (!path.starts_with(prefix))
+      continue;
+    auto it = ctx.generic.find(path);
+    if (it == ctx.generic.end())
+      continue;
+    for (auto *t : it->second) {
+      if (!t->is_concept || !t->constraint_expr || t->owner || t->partial ||
+          !t->name.starts_with(prefix))
+        continue;
+      if (!TemplateMatch::resolved_arguments(*t, arity))
+        continue;
+      if (found && found != t)
+        return nullptr;
+      found = t;
+    }
+  }
+  return found;
+}
+
 Expr DependentValue::parse_float(Context &ctx, const Token &token) {
   Parser parser(ctx, {});
   auto expr = parser.number(token);
@@ -628,8 +676,125 @@ struct ValueReader {
                                               : path.substr(0, end);
             };
             auto mod_prefix = module_prefix_of(def.name);
-            if (!input.empty() && input.front().is("(") &&
+            bool parsed_concept = false;
+            if (!input.empty() && input.front().is("<") &&
                 !mod_prefix.empty()) {
+              auto saved_input = input;
+              auto saved_count = count;
+              auto saved_nodes = nodes;
+              int ang = 0, par = 0, brk = 0;
+              size_t close_a = input.size();
+              bool bad_angle = false;
+              for (size_t k = 0; k < input.size(); ++k) {
+                auto &tok = input[k];
+                if (tok.is("("))
+                  ++par;
+                else if (tok.is(")") && par > 0)
+                  --par;
+                else if (tok.is("["))
+                  ++brk;
+                else if (tok.is("]") && brk > 0)
+                  --brk;
+                else if (!par && !brk && tok.is("<"))
+                  ++ang;
+                else if (!par && !brk && tok.is(">>")) {
+                  bad_angle = true;
+                  break;
+                } else if (!par && !brk && tok.is(">")) {
+                  if (--ang == 0) {
+                    close_a = k;
+                    break;
+                  }
+                }
+              }
+              if (!bad_angle && close_a < input.size() && close_a > 1) {
+                auto inner = input.subspan(1, close_a - 1);
+                vector<std::span<const Token>> arg_spans;
+                size_t seg_start = 0;
+                int a2 = 0, p2 = 0, b2 = 0;
+                for (size_t k = 0; k < inner.size(); ++k) {
+                  auto &tok = inner[k];
+                  if (tok.is("("))
+                    ++p2;
+                  else if (tok.is(")") && p2 > 0)
+                    --p2;
+                  else if (tok.is("["))
+                    ++b2;
+                  else if (tok.is("]") && b2 > 0)
+                    --b2;
+                  else if (!p2 && !b2 && tok.is("<"))
+                    ++a2;
+                  else if (!p2 && !b2 && tok.is(">") && a2 > 0)
+                    --a2;
+                  else if (!p2 && !b2 && !a2 && tok.is(",")) {
+                    arg_spans.push_back(
+                        inner.subspan(seg_start, k - seg_start));
+                    seg_start = k + 1;
+                  }
+                }
+                arg_spans.push_back(inner.subspan(seg_start));
+                auto *c =
+                    !arg_spans.empty() && arg_spans.size() <= 16
+                        ? DependentValue::lookup_concept(
+                              ctx, def, mod_prefix, spelling, arg_spans.size())
+                        : nullptr;
+                if (c) {
+                  vector<DependentValue::ConceptArg> parsed_cargs;
+                  bool ok = true;
+                  for (size_t ai = 0; ai < arg_spans.size(); ++ai) {
+                    auto &as = arg_spans[ai];
+                    if (as.empty()) {
+                      ok = false;
+                      break;
+                    }
+                    auto &param = c->params[std::min(ai, c->params.size() - 1)];
+                    if (param.type) {
+                      if (as.size() == 1 && as[0].id()) {
+                        auto tp = std::ranges::find(def.params, as[0].text,
+                                                    &TemplateParam::name);
+                        if (tp != def.params.end() && tp->type && !tp->pack) {
+                          parsed_cargs.push_back(
+                              {size_t(tp - def.params.begin()), std::nullopt,
+                               nullptr});
+                          continue;
+                        }
+                      }
+                      if (auto sk = DependentValue::parse_scalar_type(as)) {
+                        parsed_cargs.push_back({std::nullopt, *sk, nullptr});
+                        continue;
+                      }
+                      ok = false;
+                      break;
+                    } else {
+                      auto val = DependentValue::parse(ctx, def, as, fields,
+                                                       false, method_params);
+                      if (!val) {
+                        ok = false;
+                        break;
+                      }
+                      parsed_cargs.push_back(
+                          {std::nullopt, std::nullopt, std::move(val)});
+                    }
+                  }
+                  if (!ok)
+                    return {};
+                  input = input.subspan(close_a + 1);
+                  node->op = "concept";
+                  node->concept_name = c->name.substr(mod_prefix.size() + 2);
+                  node->concept_args = std::move(parsed_cargs);
+                  parsed_concept = true;
+                }
+              }
+              if (!parsed_concept) {
+                input = saved_input;
+                count = saved_count;
+                nodes = saved_nodes;
+              }
+            }
+            if (parsed_concept) {
+              // handled above
+            } else if (!input.empty() && input.front().is("(") &&
+                       !mod_prefix.empty()) {
               next();
               vector<ValuePattern> parsed_args;
               if (!input.empty() && !input.front().is(")")) {
@@ -1001,6 +1166,58 @@ Result<Expr> DependentValue::substitute(
     if (node.is_init)
       return failure("aggregate initializer requires a target type",
                      "E.init.member", node.loc);
+    if (node.op == "concept" && !node.concept_name.empty()) {
+      if (mod_prefix.empty())
+        return failure("unresolved concept '" + node.concept_name + "'",
+                       "E.lookup.name", node.loc);
+      auto full = string(mod_prefix) + "::" + node.concept_name;
+      auto it = ctx.generic.find(full);
+      const Template *c = nullptr;
+      if (it != ctx.generic.end()) {
+        for (auto *t : it->second) {
+          if (t->is_concept && !t->owner && !t->partial) {
+            c = t;
+            break;
+          }
+        }
+      }
+      if (!c)
+        return failure("unresolved concept '" + node.concept_name + "'",
+                       "E.lookup.name", node.loc);
+      vector<TemplateArgument> args;
+      args.reserve(node.concept_args.size());
+      for (auto &a : node.concept_args) {
+        if (a.type_param) {
+          auto index = *a.type_param;
+          if (index >= def.params.size())
+            return failure("unbound type template parameter", "E.template",
+                           node.loc);
+          Ty t = nullptr;
+          if (bindings && index < bindings->size())
+            t = (*bindings)[index].type;
+          else if (auto sit = scope.names.find(def.params[index].name);
+                   sit != scope.names.end())
+            t = sit->second;
+          if (!t)
+            return failure("unbound type template parameter", "E.template",
+                           node.loc);
+          args.push_back({t});
+        } else if (a.scalar_type) {
+          args.push_back({ctx.types[*a.scalar_type]});
+        } else {
+          auto val = self_fn(self_fn, *a.value);
+          if (!val)
+            return val;
+          args.push_back({(*val)->type, *val});
+        }
+      }
+      try {
+        return p.apply_variable(*c, node.loc, TemplateArguments(args), p, 0);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+    }
     if (node.op == "::" && node.type_query_param && !node.field_name.empty()) {
       auto index = *node.type_query_param;
       if (index >= def.params.size())

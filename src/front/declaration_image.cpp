@@ -553,6 +553,31 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < method_param_count);
       node->method_param = size_t(i);
+    } else if (kind == "concept-id") {
+      auto &cname = part.at("name").str();
+      require(!cname.empty());
+      auto &args = part.at("arguments").array();
+      require(!args.empty() && args.size() <= 16);
+      node->op = "concept";
+      node->concept_name = cname;
+      for (auto &arg : args) {
+        auto &ak = arg.at("kind").str();
+        if (ak == "type-parameter") {
+          auto i = arg.at("index").integer();
+          require(i >= 0 && size_t(i) < visible.size() &&
+                  visible[i].is_type() && !visible[i].is_pack);
+          node->concept_args.push_back({size_t(i), std::nullopt, nullptr});
+        } else if (ak == "scalar") {
+          auto sk = DependentValue::scalar_kind(arg.at("type").str());
+          require(sk.has_value() && *sk != K::Null);
+          node->concept_args.push_back({std::nullopt, *sk, nullptr});
+        } else {
+          require(ak == "value");
+          node->concept_args.push_back(
+              {std::nullopt, std::nullopt,
+               self(self, arg.at("expression"), depth + 1)});
+        }
+      }
     } else if (kind == "type-member") {
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&

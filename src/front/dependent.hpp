@@ -213,6 +213,13 @@ struct DependentValue {
   string callee_name;
   bool is_member_call = false;
   vector<ValuePattern> call_args;
+  struct ConceptArg {
+    std::optional<size_t> type_param;
+    std::optional<K> scalar_type;
+    ValuePattern value;
+  };
+  string concept_name;
+  vector<ConceptArg> concept_args;
   bool is_init = false;
   vector<ValuePattern> elements;
   string op;
@@ -238,6 +245,9 @@ struct DependentValue {
   static Function *lookup_function(Context &ctx, const Template &def,
                                    string_view mod_prefix,
                                    const string &spelling, size_t arity);
+  static const Template *lookup_concept(Context &ctx, const Template &def,
+                                        string_view mod_prefix,
+                                        const string &spelling, size_t arity);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,
