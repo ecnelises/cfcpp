@@ -301,6 +301,27 @@ struct ModuleDeclarations {
       Loc location;
       Pattern type;
     };
+    struct TemplateCtorInit {
+      string target;
+      std::optional<size_t> base_index;
+      Loc location;
+      vector<ValuePattern> args;
+      bool value_init = false;
+    };
+    struct TemplateCtor {
+      Loc location;
+      vector<TemplateMethodParam> params;
+      vector<TemplateCtorInit> inits;
+      Access access = Access::Public;
+      bool is_explicit = false;
+      bool is_constexpr = false;
+      bool is_consteval = false;
+      bool is_noexcept = false;
+      bool is_defaulted = false;
+      bool is_deleted = false;
+      bool is_copy = false;
+      bool is_move = false;
+    };
     struct TemplateMethod {
       string name;
       Loc location;
@@ -335,6 +356,7 @@ struct ModuleDeclarations {
     vector<TemplateStatic> statics;
     vector<Aggregate::ClassUsingEnum> using_enums;
     vector<TemplateDefaultedEq> defaulted_eqs;
+    vector<TemplateCtor> ctors;
     vector<TemplateMethod> methods;
     vector<Member> fields;
   };

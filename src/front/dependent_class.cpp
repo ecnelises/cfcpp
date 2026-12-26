@@ -110,12 +110,80 @@ DependentClass::parse(Context &ctx, const Template &def) {
   size_t initialized_fields = 0;
   FileSet local{body[1].text};
   vector<string> earlier_fields;
+  struct PendingCtorInit {
+    string target;
+    std::optional<size_t> base_index;
+    Loc loc;
+    vector<Tokens> arg_tokens;
+    bool value_init = false;
+  };
+  struct PendingCtor {
+    Ctor ctor;
+    vector<string> param_names;
+    vector<PendingCtorInit> inits;
+  };
+  vector<PendingCtor> pending_ctors;
   struct PendingMethod {
     Method method;
     vector<string> param_names;
     Tokens ret_tokens;
   };
   vector<PendingMethod> pending_methods;
+  auto parse_method_params = [&](std::span<const Token> plist,
+                                 vector<MethodParam> &out_params,
+                                 vector<string> &out_names) -> bool {
+    FileSet pseen;
+    while (!plist.empty()) {
+      int angle = 0, paren = 0, bracket = 0;
+      size_t comma = 0;
+      while (comma < plist.size()) {
+        auto &tok = plist[comma];
+        if (!angle && !paren && !bracket && tok.is(","))
+          break;
+        if (tok.is("("))
+          ++paren;
+        else if (tok.is(")") && paren > 0)
+          --paren;
+        else if (tok.is("["))
+          ++bracket;
+        else if (tok.is("]") && bracket > 0)
+          --bracket;
+        else if (!paren && !bracket && tok.is("<"))
+          ++angle;
+        else if (!paren && !bracket && tok.is(">") && angle > 0)
+          --angle;
+        else if (!paren && !bracket && tok.is(">>") && angle > 0)
+          angle = angle >= 2 ? angle - 2 : 0;
+        ++comma;
+      }
+      auto part = plist.first(comma);
+      if (part.empty() || std::ranges::any_of(part, [](auto &tok) {
+            return tok.is("=") || tok.is("...");
+          }))
+        return false;
+      string pname;
+      Loc ploc = part.front().loc;
+      auto ptype_span = part;
+      if (part.size() >= 2 && part.back().id() && !keyword(part.back().text) &&
+          std::ranges::find(def.params, part.back().text,
+                            &TemplateParam::name) == def.params.end()) {
+        pname = part.back().text;
+        ploc = part.back().loc;
+        ptype_span = part.first(part.size() - 1);
+      }
+      if (!pname.empty() && !pseen.insert(pname).second)
+        return false;
+      auto ptype = DependentType::parse(ctx, def, ptype_span);
+      if (!ptype)
+        return false;
+      out_params.push_back({pname, ploc, std::move(*ptype)});
+      out_names.push_back(std::move(pname));
+      if (comma == plist.size())
+        break;
+      plist = plist.subspan(comma + 1);
+    }
+    return true;
+  };
   while (!members.empty()) {
     if (members.front().is(";")) {
       members = members.subspan(1);
@@ -330,6 +398,231 @@ DependentClass::parse(Context &ctx, const Template &def) {
     if (!result->is_union && !members.empty() && !members[0].is("[") &&
         !members[0].is("alignas") && !members[0].is("mutable") &&
         !members[0].is("using") && !members[0].is("friend") &&
+        !members[0].is("virtual") && !members[0].is("static")) {
+      size_t s = 0;
+      bool saw_explicit = false, saw_constexpr = false, saw_consteval = false,
+           saw_inline = false, dup_spec = false;
+      while (s < members.size() &&
+             (members[s].is("explicit") || members[s].is("constexpr") ||
+              members[s].is("consteval") || members[s].is("inline"))) {
+        bool &flag = members[s].is("explicit")    ? saw_explicit
+                     : members[s].is("constexpr") ? saw_constexpr
+                     : members[s].is("consteval") ? saw_consteval
+                                                  : saw_inline;
+        if (flag) {
+          dup_spec = true;
+          break;
+        }
+        flag = true;
+        ++s;
+      }
+      if (!dup_spec && !(saw_constexpr && saw_consteval) &&
+          s + 1 < members.size() && members[s].is(body[1].text) &&
+          members[s + 1].is("(")) {
+        const auto &cname = body[1].text;
+        int pdepth = 0;
+        size_t close_p = s + 1;
+        while (close_p < members.size()) {
+          if (members[close_p].is("("))
+            ++pdepth;
+          else if (members[close_p].is(")")) {
+            if (--pdepth == 0)
+              break;
+          }
+          ++close_p;
+        }
+        if (close_p >= members.size() || pdepth != 0)
+          return {};
+        auto plist = members.subspan(s + 2, close_p - (s + 2));
+        size_t tail = close_p + 1;
+        bool is_noexcept = false;
+        if (tail < members.size() && members[tail].is("noexcept")) {
+          is_noexcept = true;
+          ++tail;
+        }
+        if (tail + 2 < members.size() && members[tail].is("=") &&
+            (members[tail + 1].is("default") ||
+             members[tail + 1].is("delete")) &&
+            members[tail + 2].is(";")) {
+          Ctor ctor;
+          ctor.loc = members[s].loc;
+          ctor.access = current_access;
+          ctor.is_explicit = saw_explicit;
+          ctor.is_constexpr = saw_constexpr;
+          ctor.is_consteval = saw_consteval;
+          ctor.is_noexcept = is_noexcept;
+          ctor.is_defaulted = members[tail + 1].is("default");
+          ctor.is_deleted = members[tail + 1].is("delete");
+          if (plist.empty()) {
+            ctor.is_copy = false;
+            ctor.is_move = false;
+          } else if (plist[0].is("const") && plist.size() >= 3 &&
+                     plist[1].is(cname) && plist[2].is("&") &&
+                     (plist.size() == 3 ||
+                      (plist.size() == 4 && plist[3].id() &&
+                       !keyword(plist[3].text)))) {
+            ctor.is_copy = true;
+          } else if (plist[0].is(cname) && plist.size() >= 2 &&
+                     plist[1].is("&&") &&
+                     (plist.size() == 2 ||
+                      (plist.size() == 3 && plist[2].id() &&
+                       !keyword(plist[2].text)))) {
+            ctor.is_move = true;
+          } else
+            return {};
+          result->ctors.push_back(std::move(ctor));
+          members = members.subspan(tail + 3);
+          continue;
+        }
+        if (tail < members.size() &&
+            (members[tail].is(":") || members[tail].is("{"))) {
+          PendingCtor pc;
+          pc.ctor.loc = members[s].loc;
+          pc.ctor.access = current_access;
+          pc.ctor.is_explicit = saw_explicit;
+          pc.ctor.is_constexpr = saw_constexpr;
+          pc.ctor.is_consteval = saw_consteval;
+          pc.ctor.is_noexcept = is_noexcept;
+          if (!parse_method_params(plist, pc.ctor.params, pc.param_names))
+            return {};
+          if (members[tail].is(":")) {
+            ++tail;
+            for (;;) {
+              auto id_start = tail;
+              while (tail < members.size() && !members[tail].is("(") &&
+                     !members[tail].is("{") && !members[tail].is(";"))
+                ++tail;
+              if (tail == id_start || tail >= members.size() ||
+                  members[tail].is(";"))
+                return {};
+              auto name_toks = members.subspan(id_start, tail - id_start);
+              string target;
+              bool qualified = false;
+              size_t ni = 0;
+              if (name_toks[ni].is("::")) {
+                qualified = true;
+                ++ni;
+              }
+              if (ni >= name_toks.size() || !name_toks[ni].id() ||
+                  keyword(name_toks[ni].text))
+                return {};
+              target = name_toks[ni++].text;
+              while (ni + 1 < name_toks.size() && name_toks[ni].is("::") &&
+                     name_toks[ni + 1].id() &&
+                     !keyword(name_toks[ni + 1].text)) {
+                qualified = true;
+                target += "::" + name_toks[ni + 1].text;
+                ni += 2;
+              }
+              if (ni != name_toks.size())
+                return {};
+              std::optional<size_t> base_index;
+              for (size_t bi = 0; bi < result->bases.size(); ++bi) {
+                const auto &bt = result->bases[bi].type;
+                if (!qualified && bt.parameter &&
+                    def.params[*bt.parameter].name == target) {
+                  base_index = bi;
+                  break;
+                }
+                if (bt.fixed) {
+                  const auto &fname = bt.fixed->name;
+                  if ((!qualified && unqualified(fname) == target) ||
+                      (qualified &&
+                       (fname == target || fname.ends_with("::" + target)))) {
+                    base_index = bi;
+                    break;
+                  }
+                }
+              }
+              if (!base_index && qualified)
+                return {};
+              auto open_tok = members[tail].text;
+              auto close_tok = open_tok == "(" ? ")" : "}";
+              int d = 0;
+              size_t close_init = tail;
+              while (close_init < members.size()) {
+                if (members[close_init].is(open_tok))
+                  ++d;
+                else if (members[close_init].is(close_tok)) {
+                  if (--d == 0)
+                    break;
+                }
+                ++close_init;
+              }
+              if (close_init >= members.size() || d != 0)
+                return {};
+              PendingCtorInit pci;
+              pci.target = base_index ? string{} : target;
+              pci.base_index = base_index;
+              pci.loc = name_toks.front().loc;
+              auto arg_span =
+                  members.subspan(tail + 1, close_init - (tail + 1));
+              if (arg_span.empty()) {
+                pci.value_init = true;
+              } else {
+                while (!arg_span.empty()) {
+                  int ang = 0, par = 0, brk = 0, brc = 0;
+                  size_t comma = 0;
+                  while (comma < arg_span.size()) {
+                    auto &tok = arg_span[comma];
+                    if (!ang && !par && !brk && !brc && tok.is(","))
+                      break;
+                    if (tok.is("("))
+                      ++par;
+                    else if (tok.is(")") && par > 0)
+                      --par;
+                    else if (tok.is("["))
+                      ++brk;
+                    else if (tok.is("]") && brk > 0)
+                      --brk;
+                    else if (tok.is("{"))
+                      ++brc;
+                    else if (tok.is("}") && brc > 0)
+                      --brc;
+                    else if (!par && !brk && !brc && tok.is("<"))
+                      ++ang;
+                    else if (!par && !brk && !brc && tok.is(">") && ang > 0)
+                      --ang;
+                    else if (!par && !brk && !brc && tok.is(">>") && ang > 0)
+                      ang = ang >= 2 ? ang - 2 : 0;
+                    ++comma;
+                  }
+                  if (comma == 0)
+                    return {};
+                  Tokens one(arg_span.begin(), arg_span.begin() + comma);
+                  pci.arg_tokens.push_back(std::move(one));
+                  if (comma == arg_span.size())
+                    break;
+                  arg_span = arg_span.subspan(comma + 1);
+                }
+              }
+              pc.inits.push_back(std::move(pci));
+              tail = close_init + 1;
+              if (tail < members.size() && members[tail].is(",")) {
+                ++tail;
+                continue;
+              }
+              break;
+            }
+          }
+          if (tail + 1 >= members.size() || !members[tail].is("{") ||
+              !members[tail + 1].is("}"))
+            return {};
+          pending_ctors.push_back(std::move(pc));
+          size_t next_pos = tail + 2;
+          if (next_pos < members.size() && members[next_pos].is(";"))
+            ++next_pos;
+          members = members.subspan(next_pos);
+          continue;
+        }
+        return {};
+      }
+      if (saw_explicit)
+        return {};
+    }
+    if (!result->is_union && !members.empty() && !members[0].is("[") &&
+        !members[0].is("alignas") && !members[0].is("mutable") &&
+        !members[0].is("using") && !members[0].is("friend") &&
         !members[0].is("virtual") && !members[0].is("explicit")) {
       size_t s = 0;
       bool saw_static = false, saw_constexpr = false, saw_consteval = false,
@@ -439,69 +732,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
                     pm.method.is_noexcept = is_noexcept;
                     auto plist =
                         members.subspan(scan + 1, close_p - (scan + 1));
-                    FileSet pseen;
-                    bool params_ok = true;
-                    while (!plist.empty()) {
-                      int angle = 0, paren = 0, bracket = 0;
-                      size_t comma = 0;
-                      while (comma < plist.size()) {
-                        auto &tok = plist[comma];
-                        if (!angle && !paren && !bracket && tok.is(","))
-                          break;
-                        if (tok.is("("))
-                          ++paren;
-                        else if (tok.is(")") && paren > 0)
-                          --paren;
-                        else if (tok.is("["))
-                          ++bracket;
-                        else if (tok.is("]") && bracket > 0)
-                          --bracket;
-                        else if (!paren && !bracket && tok.is("<"))
-                          ++angle;
-                        else if (!paren && !bracket && tok.is(">") && angle > 0)
-                          --angle;
-                        else if (!paren && !bracket && tok.is(">>") &&
-                                 angle > 0)
-                          angle = angle >= 2 ? angle - 2 : 0;
-                        ++comma;
-                      }
-                      auto part = plist.first(comma);
-                      if (part.empty() ||
-                          std::ranges::any_of(part, [](auto &tok) {
-                            return tok.is("=") || tok.is("...");
-                          })) {
-                        params_ok = false;
-                        break;
-                      }
-                      string pname;
-                      Loc ploc = part.front().loc;
-                      auto ptype_span = part;
-                      if (part.size() >= 2 && part.back().id() &&
-                          !keyword(part.back().text) &&
-                          std::ranges::find(def.params, part.back().text,
-                                            &TemplateParam::name) ==
-                              def.params.end()) {
-                        pname = part.back().text;
-                        ploc = part.back().loc;
-                        ptype_span = part.first(part.size() - 1);
-                      }
-                      if (!pname.empty() && !pseen.insert(pname).second) {
-                        params_ok = false;
-                        break;
-                      }
-                      auto ptype = DependentType::parse(ctx, def, ptype_span);
-                      if (!ptype) {
-                        params_ok = false;
-                        break;
-                      }
-                      pm.method.params.push_back(
-                          {pname, ploc, std::move(*ptype)});
-                      pm.param_names.push_back(std::move(pname));
-                      if (comma == plist.size())
-                        break;
-                      plist = plist.subspan(comma + 1);
-                    }
-                    if (!params_ok)
+                    if (!parse_method_params(plist, pm.method.params,
+                                             pm.param_names))
                       return {};
                     pm.ret_tokens.assign(members.begin() + ret_start,
                                          members.begin() + ret_end);
@@ -666,6 +898,36 @@ DependentClass::parse(Context &ctx, const Template &def) {
       earlier_fields.push_back(name.text);
     result->fields.push_back(std::move(field));
     members = members.subspan(size_t(end - members.begin()) + 1);
+  }
+  for (auto &pc : pending_ctors) {
+    FileSet seen_fields;
+    vector<bool> seen_bases(result->bases.size(), false);
+    for (auto &pci : pc.inits) {
+      if (pci.base_index) {
+        if (seen_bases[*pci.base_index])
+          return {};
+        seen_bases[*pci.base_index] = true;
+      } else {
+        if (std::ranges::find(earlier_fields, pci.target) ==
+                earlier_fields.end() ||
+            !seen_fields.insert(pci.target).second)
+          return {};
+      }
+      CtorInit ci;
+      ci.target = std::move(pci.target);
+      ci.base_index = pci.base_index;
+      ci.loc = pci.loc;
+      ci.value_init = pci.value_init;
+      for (auto &arg_toks : pci.arg_tokens) {
+        auto parsed = DependentValue::parse(ctx, def, arg_toks, earlier_fields,
+                                            true, pc.param_names);
+        if (!parsed)
+          return {};
+        ci.args.push_back(std::move(parsed));
+      }
+      pc.ctor.inits.push_back(std::move(ci));
+    }
+    result->ctors.push_back(std::move(pc.ctor));
   }
   for (auto &pm : pending_methods) {
     auto allowed_fields = pm.method.is_static
@@ -883,6 +1145,158 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
   }
   if (!record.comparisons.empty())
     define_comparisons(record);
+  auto eval_init_expr =
+      [&](auto &&self_fn, Ty target, const DependentValue &node, Variable *self,
+          const vector<TemplateArgument> &param_bindings) -> Expr {
+    if (node.is_init) {
+      bool is_arr = target->array();
+      bool is_agg = target->object() && !target->record->is_union &&
+                    target->record->aggregate();
+      if (!is_arr && !is_agg)
+        diagnostic(node.loc, "invalid aggregate initializer");
+      size_t max_count =
+          is_arr ? size_t(target->count) : target->record->fields.size();
+      if (node.elements.size() > max_count)
+        diagnostic(node.loc, "too many initializers");
+      Args items;
+      items.reserve(node.elements.size());
+      for (size_t i = 0; i < node.elements.size(); ++i) {
+        Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
+        items.push_back(self_fn(self_fn, elem_type, *node.elements[i], self,
+                                param_bindings));
+      }
+      auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+      return initialize(target, list, true);
+    }
+    auto sub = require_input(node.substitute(ctx, def, scopes.back(), nullptr,
+                                             self, &record, &param_bindings));
+    return initialize(target, sub);
+  };
+  for (auto &tc : pattern.ctors) {
+    Function f;
+    f.owner = &record;
+    f.name = record.name + "::" + unqualified(record.name);
+    f.loc = tc.loc;
+    f.access = tc.access;
+    f.declared_at = ++record.declaration_count;
+    f.ctor = true;
+    f.result = ty[K::Void];
+    f.explicit_ctor = tc.is_explicit;
+    f.constant = tc.is_constexpr || tc.is_consteval;
+    f.immediate = tc.is_consteval;
+    f.no_throw = tc.is_noexcept;
+    f.explicit_noexcept = tc.is_noexcept;
+    f.self =
+        ctx.variable("this", ty.ptr(record.type), tc.loc, Storage::Parameter);
+    if (tc.is_deleted || (tc.is_defaulted && (tc.is_copy || tc.is_move))) {
+      if (tc.is_copy)
+        f.params.push_back(ctx.variable("",
+                                        ty.ref(ty.qualify(record.type, true)),
+                                        tc.loc, Storage::Parameter));
+      else if (tc.is_move)
+        f.params.push_back(ctx.variable("", ty.ref(record.type, true), tc.loc,
+                                        Storage::Parameter));
+      f.defaulted = tc.is_defaulted;
+      f.is_deleted = tc.is_deleted;
+      f.inline_decl = !tc.is_deleted;
+      f.weak = true;
+      f.defined = true;
+      if (tc.is_defaulted)
+        f.body = ctx.make(N::Block, tc.loc, nullptr, {});
+      f.symbol = ctx.mangle(f);
+      ctx.introduce_function(std::move(f));
+      continue;
+    }
+    f.defaulted = tc.is_defaulted;
+    vector<TemplateArgument> param_bindings;
+    param_bindings.reserve(tc.params.size());
+    for (auto &tp : tc.params) {
+      auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+      complete_class(pt, tp.loc);
+      if (!pt || pt->k == K::Void || pt->array())
+        diagnostic(tp.loc, "invalid parameter type in template constructor");
+      auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+      f.params.push_back(param);
+      param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+    }
+    f.inline_decl = true;
+    f.weak = true;
+    f.defined = true;
+    Args stmts;
+    bool set_dynamic = record.polymorphic();
+    for (auto *field : record.fields) {
+      if (set_dynamic && !field->is_base) {
+        stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
+        set_dynamic = false;
+      }
+      const DependentClass::CtorInit *matched = nullptr;
+      if (field->is_base) {
+        std::optional<size_t> bi;
+        for (size_t i = 0; i < record.bases.size(); ++i)
+          if (record.bases[i] == field) {
+            bi = i;
+            break;
+          }
+        if (bi) {
+          for (auto &ci : tc.inits)
+            if (ci.base_index == bi) {
+              matched = &ci;
+              break;
+            }
+        }
+      } else {
+        for (auto &ci : tc.inits)
+          if (!ci.base_index && ci.target == field->name) {
+            matched = &ci;
+            break;
+          }
+      }
+      Expr val = nullptr;
+      auto saved_base = initializing_base;
+      if (field->is_base)
+        initializing_base = field->type->record;
+      if (matched) {
+        if (matched->value_init) {
+          val = default_initialize(field->type, matched->loc, true);
+        } else if (field->is_base ||
+                   (field->type->object() &&
+                    (matched->args.size() > 1 || !matched->args[0]->is_init))) {
+          if (matched->args.size() == 1 && matched->args[0]->is_init) {
+            val = eval_init_expr(eval_init_expr, field->type, *matched->args[0],
+                                 f.self, param_bindings);
+          } else {
+            Args ctor_args;
+            ctor_args.reserve(matched->args.size());
+            for (auto &a : matched->args)
+              ctor_args.push_back(require_input(
+                  a->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                &record, &param_bindings)));
+            val = construct(field->type, ctor_args, matched->loc);
+          }
+        } else {
+          if (matched->args.size() != 1)
+            diagnostic(matched->loc, "invalid member initializer");
+          val = eval_init_expr(eval_init_expr, field->type, *matched->args[0],
+                               f.self, param_bindings);
+        }
+      } else {
+        val = member_default(field, tc.loc);
+        if (!val && (field->is_base || field->type->aggregate()))
+          val = default_initialize(field->type, field->loc);
+        if (!val && field->type->ref())
+          diagnostic(tc.loc, "uninitialized reference member");
+      }
+      initializing_base = saved_base;
+      if (val) {
+        auto n = ctx.make(N::Decl, val->loc, nullptr, {val});
+        n->var = field;
+        stmts.push_back(n);
+      }
+    }
+    f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
+    f.symbol = ctx.mangle(f);
+    ctx.introduce_function(std::move(f));
+  }
   for (auto &tm : pattern.methods) {
     auto res = require_input(tm.result.substitute(ctx, def, scopes.back()));
     complete_class(res, tm.loc);
@@ -921,33 +1335,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       f.self = ctx.variable("this",
                             ty.ptr(ty.qualify(record.type, f.is_const, false)),
                             tm.loc, Storage::Parameter);
-    auto eval_ret = [&](auto &&self_fn, Ty target,
-                        const DependentValue &node) -> Expr {
-      if (node.is_init) {
-        bool is_arr = target->array();
-        bool is_agg = target->object() && !target->record->is_union &&
-                      target->record->aggregate();
-        if (!is_arr && !is_agg)
-          diagnostic(node.loc, "invalid aggregate return initializer");
-        size_t max_count =
-            is_arr ? size_t(target->count) : target->record->fields.size();
-        if (node.elements.size() > max_count)
-          diagnostic(node.loc, "too many return initializers");
-        Args items;
-        items.reserve(node.elements.size());
-        for (size_t i = 0; i < node.elements.size(); ++i) {
-          Ty elem_type =
-              is_arr ? target->elem : target->record->fields[i]->type;
-          items.push_back(self_fn(self_fn, elem_type, *node.elements[i]));
-        }
-        auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
-        return initialize(target, list, true);
-      }
-      auto sub = require_input(node.substitute(
-          ctx, def, scopes.back(), nullptr, f.self, &record, &param_bindings));
-      return initialize(target, sub);
-    };
-    Expr val = eval_ret(eval_ret, f.result, *tm.return_expr);
+    Expr val = eval_init_expr(eval_init_expr, f.result, *tm.return_expr, f.self,
+                              param_bindings);
     Expr ret = ctx.make(N::Return, tm.return_expr->loc, nullptr, {val});
     f.body = ctx.make(N::Block, tm.loc, nullptr, {ret});
     f.symbol = ctx.mangle(f);

@@ -328,6 +328,46 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["defaulted_eqs"] = std::move(eqs);
           }
+          if (!r.ctors.empty()) {
+            Json::Array cs;
+            for (auto &c : r.ctors) {
+              Json::Array ps;
+              for (auto &p : c.params)
+                ps.emplace_back(Json{{"name", p.name},
+                                     {"location", location(p.loc)},
+                                     {"type", type_pattern(p.type, domains)}});
+              Json::Array inits;
+              for (auto &ci : c.inits) {
+                Json::Array args;
+                for (auto &a : ci.args)
+                  args.push_back(a->json());
+                Json irow{{"location", location(ci.loc)},
+                          {"value_init", ci.value_init},
+                          {"arguments", std::move(args)}};
+                if (ci.base_index)
+                  irow["base_index"] = int(*ci.base_index);
+                else
+                  irow["target"] = ci.target;
+                inits.push_back(std::move(irow));
+              }
+              Json crow{{"location", location(c.loc)},
+                        {"parameters", std::move(ps)},
+                        {"initializers", std::move(inits)},
+                        {"explicit", c.is_explicit},
+                        {"constexpr", c.is_constexpr},
+                        {"consteval", c.is_consteval},
+                        {"noexcept", c.is_noexcept},
+                        {"defaulted", c.is_defaulted},
+                        {"deleted", c.is_deleted},
+                        {"copy", c.is_copy},
+                        {"move", c.is_move}};
+              if (c.access != Access::Public)
+                crow["access"] =
+                    c.access == Access::Private ? "private" : "protected";
+              cs.push_back(std::move(crow));
+            }
+            rec["constructors"] = std::move(cs);
+          }
           if (!r.methods.empty()) {
             Json::Array ms;
             for (auto &m : r.methods) {

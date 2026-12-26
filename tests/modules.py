@@ -1258,6 +1258,65 @@ int main(){return first + *second;}""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_template_ctors(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_template_ctors.cppm",
+                         "semantic-template-ctors.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_ctors.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_ctors.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_ctors.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"constructors"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_template_ctors.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_ctors.cfmi",
+                        "semantic-template-ctors.cpp")
+            self.write("bad_explicit.cpp",
+                       "import semantic_template_ctors;\n"
+                       "void f(Box<int, 2>);\n"
+                       "void g() { f(10); }\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_ctors.cfmi",
+                            "bad_explicit.cpp")
+            self.write("bad_copy.cpp",
+                       "import semantic_template_ctors;\n"
+                       "int main() { NonCopy<int> a(1); NonCopy<int> b(a); }\n")
+            self.diagnostic("E.copy.deleted", *flags, "-fsyntax-only",
+                            "--module-file=semantic_template_ctors.cfmi",
+                            "bad_copy.cpp")
+            self.fixture("semantic_template_ctors.cppm")
+            self.invoke("", "-c", "semantic_template_ctors.cppm", "-o",
+                        "stc.o", "--module-semantic-only",
+                        "--module-output=stc.cfmi")
+            (self.path / "semantic_template_ctors.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=stc.cfmi",
+                        "semantic-template-ctors.cpp", "stc.o", "-o",
+                        "stc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stc-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_template_ctors;")
+            def bad_base_index(d):
+                t = next(x for x in d["templates"] if x["name"] == "Derived")
+                t["record"]["constructors"][0]["initializers"][0]["base_index"] = 99
+            def bad_default_params(d):
+                t = next(x for x in d["templates"] if x["name"] == "Box")
+                c = next(x for x in t["record"]["constructors"] if x["defaulted"])
+                c["deleted"] = True
+            for corrupt in (bad_base_index, bad_default_params):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_methods(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_methods.cppm",

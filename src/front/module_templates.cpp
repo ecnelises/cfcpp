@@ -175,6 +175,26 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &eq : pattern.defaulted_eqs)
         body.defaulted_eqs.push_back(
             {eq.loc, eq.access, eq.is_friend, eq.by_value, eq.is_noexcept});
+      for (auto &c : pattern.ctors) {
+        ClassTemplate::TemplateCtor entry_c;
+        entry_c.location = c.loc;
+        entry_c.access = c.access;
+        entry_c.is_explicit = c.is_explicit;
+        entry_c.is_constexpr = c.is_constexpr;
+        entry_c.is_consteval = c.is_consteval;
+        entry_c.is_noexcept = c.is_noexcept;
+        entry_c.is_defaulted = c.is_defaulted;
+        entry_c.is_deleted = c.is_deleted;
+        entry_c.is_copy = c.is_copy;
+        entry_c.is_move = c.is_move;
+        for (auto &p : c.params)
+          entry_c.params.push_back(
+              {p.name, p.loc, Pattern::capture(ctx, scope, p.type)});
+        for (auto &ci : c.inits)
+          entry_c.inits.push_back(
+              {ci.target, ci.base_index, ci.loc, ci.args, ci.value_init});
+        body.ctors.push_back(std::move(entry_c));
+      }
       for (auto &m : pattern.methods) {
         ClassTemplate::TemplateMethod entry_m{
             m.name,
@@ -417,6 +437,39 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(eq.location, "invalid defaulted operator== in template");
         pattern->defaulted_eqs.push_back({eq.location, eq.access, eq.is_friend,
                                           eq.by_value, eq.is_noexcept});
+      }
+      for (auto &c : body.ctors) {
+        if (body.is_union || (c.is_defaulted && c.is_deleted) ||
+            (c.is_constexpr && c.is_consteval) || (c.is_copy && c.is_move) ||
+            ((c.is_defaulted || c.is_deleted) &&
+             (!c.params.empty() || !c.inits.empty())))
+          invalid(c.location, "invalid constructor in template");
+        DependentClass::Ctor dc;
+        dc.loc = c.location;
+        dc.access = c.access;
+        dc.is_explicit = c.is_explicit;
+        dc.is_constexpr = c.is_constexpr;
+        dc.is_consteval = c.is_consteval;
+        dc.is_noexcept = c.is_noexcept;
+        dc.is_defaulted = c.is_defaulted;
+        dc.is_deleted = c.is_deleted;
+        dc.is_copy = c.is_copy;
+        dc.is_move = c.is_move;
+        for (auto &p : c.params)
+          dc.params.push_back({p.name, p.location, p.type.intern(ctx, scope)});
+        for (auto &ci : c.inits) {
+          if (ci.base_index && *ci.base_index >= body.bases.size())
+            invalid(ci.location, "invalid base initializer index in template");
+          DependentClass::CtorInit dci;
+          dci.target = ci.target;
+          dci.base_index = ci.base_index;
+          dci.loc = ci.location;
+          dci.value_init = ci.value_init;
+          for (auto &a : ci.args)
+            dci.args.push_back(rebind_enums(a, ctx, scope));
+          dc.inits.push_back(std::move(dci));
+        }
+        pattern->ctors.push_back(std::move(dc));
       }
       for (auto &m : body.methods) {
         if (body.is_union || !m.return_expr || (m.is_static && m.is_const) ||

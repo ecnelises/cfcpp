@@ -1170,6 +1170,45 @@ Json ModuleDeclarations::json() const {
         }
         rec["defaulted_eqs"] = std::move(eqs);
       }
+      if (!r.ctors.empty()) {
+        Json::Array cs;
+        for (auto &c : r.ctors) {
+          Json::Array ps;
+          for (auto &p : c.params)
+            ps.emplace_back(Json{{"name", p.name},
+                                 {"location", site(p.location)},
+                                 {"type", describe(p.type)}});
+          Json::Array inits;
+          for (auto &ci : c.inits) {
+            Json::Array args;
+            for (auto &a : ci.args)
+              args.push_back(a->json());
+            Json irow{{"location", site(ci.location)},
+                      {"value_init", ci.value_init},
+                      {"arguments", std::move(args)}};
+            if (ci.base_index)
+              irow["base_index"] = int(*ci.base_index);
+            else
+              irow["target"] = ci.target;
+            inits.push_back(std::move(irow));
+          }
+          Json crow{{"location", site(c.location)},
+                    {"parameters", std::move(ps)},
+                    {"initializers", std::move(inits)},
+                    {"explicit", c.is_explicit},
+                    {"constexpr", c.is_constexpr},
+                    {"consteval", c.is_consteval},
+                    {"noexcept", c.is_noexcept},
+                    {"defaulted", c.is_defaulted},
+                    {"deleted", c.is_deleted},
+                    {"copy", c.is_copy},
+                    {"move", c.is_move}};
+          if (c.access != Access::Public)
+            crow["access"] = access_name(c.access);
+          cs.push_back(std::move(crow));
+        }
+        rec["constructors"] = std::move(cs);
+      }
       if (!r.methods.empty()) {
         Json::Array ms;
         for (auto &m : r.methods) {
@@ -2043,6 +2082,71 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         if (!body.is_union)
           earlier_fields.push_back(id);
         body.fields.push_back(std::move(item));
+      }
+      if (!record.get("constructors").null()) {
+        require(!body.is_union);
+        for (auto &crow : record.at("constructors").array()) {
+          bool is_explicit = crow.at("explicit").boolean();
+          bool is_constexpr = crow.at("constexpr").boolean();
+          bool is_consteval = crow.at("consteval").boolean();
+          bool is_noexcept = crow.at("noexcept").boolean();
+          bool is_defaulted = crow.at("defaulted").boolean();
+          bool is_deleted = crow.at("deleted").boolean();
+          bool is_copy = crow.at("copy").boolean();
+          bool is_move = crow.at("move").boolean();
+          require(!(is_constexpr && is_consteval) &&
+                  !(is_defaulted && is_deleted) && !(is_copy && is_move));
+          ClassTemplate::TemplateCtor tc;
+          tc.location = site(crow);
+          tc.access = read_access(crow);
+          tc.is_explicit = is_explicit;
+          tc.is_constexpr = is_constexpr;
+          tc.is_consteval = is_consteval;
+          tc.is_noexcept = is_noexcept;
+          tc.is_defaulted = is_defaulted;
+          tc.is_deleted = is_deleted;
+          tc.is_copy = is_copy;
+          tc.is_move = is_move;
+          FileSet pseen;
+          for (auto &p : crow.at("parameters").array()) {
+            auto &pid = p.at("name").str();
+            if (!pid.empty()) {
+              identifier(pid, dialect);
+              require(pseen.insert(pid).second);
+            }
+            tc.params.push_back(
+                {pid, site(p), read_pattern(p.at("type"), entry.parameters)});
+          }
+          FileSet seen_fields;
+          vector<bool> seen_bases(body.bases.size(), false);
+          for (auto &irow : crow.at("initializers").array()) {
+            ClassTemplate::TemplateCtorInit ci;
+            ci.location = site(irow);
+            ci.value_init = irow.at("value_init").boolean();
+            if (!irow.get("base_index").null()) {
+              auto bi = irow.at("base_index").integer();
+              require(bi >= 0 && size_t(bi) < body.bases.size() &&
+                      !seen_bases[size_t(bi)]);
+              seen_bases[size_t(bi)] = true;
+              ci.base_index = size_t(bi);
+            } else {
+              auto &target = irow.at("target").str();
+              identifier(target, dialect);
+              require(std::ranges::find(earlier_fields, target) !=
+                          earlier_fields.end() &&
+                      seen_fields.insert(target).second);
+              ci.target = target;
+            }
+            for (auto &a : irow.at("arguments").array())
+              ci.args.push_back(read_value(a, entry.parameters, earlier_fields,
+                                           false, tc.params.size()));
+            require(ci.value_init == ci.args.empty());
+            tc.inits.push_back(std::move(ci));
+          }
+          if (is_defaulted || is_deleted)
+            require(tc.params.empty() && tc.inits.empty());
+          body.ctors.push_back(std::move(tc));
+        }
       }
       if (!record.get("methods").null()) {
         require(!body.is_union);

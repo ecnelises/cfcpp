@@ -73,6 +73,27 @@ struct DependentClass {
     Loc loc;
     DependentType type;
   };
+  struct CtorInit {
+    string target;
+    std::optional<size_t> base_index;
+    Loc loc;
+    vector<ValuePattern> args;
+    bool value_init = false;
+  };
+  struct Ctor {
+    Loc loc;
+    vector<MethodParam> params;
+    vector<CtorInit> inits;
+    Access access = Access::Public;
+    bool is_explicit = false;
+    bool is_constexpr = false;
+    bool is_consteval = false;
+    bool is_noexcept = false;
+    bool is_defaulted = false;
+    bool is_deleted = false;
+    bool is_copy = false;
+    bool is_move = false;
+  };
   struct Method {
     string name;
     Loc loc;
@@ -108,6 +129,7 @@ struct DependentClass {
   vector<StaticConst> statics;
   vector<EnumImport> using_enums;
   vector<DefaultedEq> defaulted_eqs;
+  vector<Ctor> ctors;
   vector<Method> methods;
   vector<Field> fields;
 
