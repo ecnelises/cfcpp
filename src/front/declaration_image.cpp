@@ -631,6 +631,14 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
               !visible[i].is_pack);
       node->op = kind;
       node->type_query_param = size_t(i);
+    } else if (kind == "sizeof-scalar" || kind == "alignof-scalar") {
+      auto sk = DependentValue::scalar_kind(part.at("type").str());
+      require(sk.has_value() && *sk != K::Null);
+      node->op = kind[0] == 's' ? "sizeof" : "alignof";
+      node->cast_kind = *sk;
+    } else if (kind == "sizeof-expr") {
+      node->op = "sizeof-expr";
+      node->left = self(self, part.at("operand"), depth + 1);
     } else if (kind == "sizeof...") {
       auto i = part.at("index").integer();
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);

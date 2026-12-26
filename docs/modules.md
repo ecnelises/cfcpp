@@ -302,8 +302,9 @@ types (including multi-token builtin specifiers such as `unsigned long long`,
 cv-qualification, pointers, references and arrays.
 [Parameter defaults](../tests/modules.py) can refer to earlier parameters.
 Array bounds and integer arguments can use those integral parameters,
-`sizeof(T)` and `alignof(T)` on type parameters,
-trailing parameter packs and `sizeof...(P)` in alias and class templates,
+`sizeof(T)` and `alignof(T)` on type parameters, `sizeof`/`alignof` on
+fundamental scalar types, parenthesized and unparenthesized `sizeof` on
+expressions, trailing parameter packs and `sizeof...(P)` in alias and class templates,
 simple `requires`-clauses representable as `DependentValue` trees,
 `true`/`false`, standard integer literals (decimal, octal, hex, binary
 with suffixes and digit separators) and built-in arithmetic, bitwise,
@@ -340,15 +341,18 @@ and `[[no_unique_address]]`), along with concrete, dependent,
 template-id, multiple, private and virtual base classes, nested type
 aliases, `static constexpr` data members, `static_assert` declarations,
 class-scope `using enum`,
-member and hidden-friend defaulted `operator==`, defaulted/deleted
+member and hidden-friend defaulted `operator==` and `operator<=>` (auto
+and explicit ordering categories), defaulted/deleted
 default, copy, and move constructors, defaulted/deleted copy and move
 assignment operators and destructors, delegating and empty-body `constexpr`, `consteval`,
 and `inline` constructors with member and fixed or dependent
 (including template-id) base initializers, injected-class-name
 self-references in constructor and method signatures, overloaded member
-operators (`operator[]`, `operator()`,
+operators (`operator[]`, `operator()`, C++23 static `operator()`/`operator[]`,
+compound assignment, inc/dec, `->`, `<=>`,
 arithmetic, bitwise, and comparison), explicit/implicit conversion
-operators, and simple return-expression, `if`/`if constexpr` return,
+operators, reference-returning methods and function templates, bare `this`,
+and simple return-expression, `if`/`if constexpr` return,
 local `const`/`constexpr` variable, mutating statement-sequence,
 compound assignment, increment/decrement, or `void`-returning
 `constexpr`, `consteval`, and `inline` member functions (including

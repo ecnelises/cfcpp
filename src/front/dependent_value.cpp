@@ -262,6 +262,12 @@ Json DependentValue::json() const {
       result["template_args"] = std::move(targs);
     }
     result["arguments"] = std::move(args);
+  } else if ((op == "sizeof" || op == "alignof") && cast_kind) {
+    result["kind"] = op + "-scalar";
+    result["type"] = scalar_name(*cast_kind);
+  } else if (op == "sizeof-expr" && left) {
+    result["kind"] = "sizeof-expr";
+    result["operand"] = left->json();
   } else if (op == "this") {
     result["kind"] = "this";
   } else if (op == "void_empty") {
@@ -699,18 +705,71 @@ struct ValueReader {
       next();
       node->op = "sizeof...";
       node->pack_size_param = p - def.params.begin();
-    } else if ((token.is("sizeof") || token.is("alignof")) &&
-               input.size() >= 3 && input[0].is("(") && input[1].id() &&
-               input[2].is(")")) {
-      auto p =
-          std::ranges::find(def.params, input[1].text, &TemplateParam::name);
-      if (p == def.params.end() || !p->type || p->pack)
+    } else if ((token.is("sizeof") || token.is("alignof")) && !input.empty() &&
+               input.front().is("(")) {
+      int depth_p = 0, depth_b = 0, depth_br = 0;
+      size_t close = 0;
+      while (close < input.size()) {
+        auto &t = input[close];
+        if (t.is("("))
+          ++depth_p;
+        else if (t.is(")")) {
+          if (--depth_p == 0)
+            break;
+        } else if (t.is("["))
+          ++depth_b;
+        else if (t.is("]") && depth_b > 0)
+          --depth_b;
+        else if (t.is("{"))
+          ++depth_br;
+        else if (t.is("}") && depth_br > 0)
+          --depth_br;
+        ++close;
+      }
+      if (close >= input.size() || depth_p != 0 || depth_b != 0 ||
+          depth_br != 0 || close < 2)
         return {};
-      next();
-      next();
-      next();
-      node->op = token.text;
-      node->type_query_param = p - def.params.begin();
+      auto inner = input.subspan(1, close - 1);
+      auto after = input.subspan(close + 1);
+      if (inner.size() == 1 && inner[0].id()) {
+        auto p =
+            std::ranges::find(def.params, inner[0].text, &TemplateParam::name);
+        if (p != def.params.end() && p->type && !p->pack) {
+          input = after;
+          node->op = token.text;
+          node->type_query_param = p - def.params.begin();
+          return node;
+        }
+      }
+      if (auto sk = DependentValue::parse_scalar_type(inner);
+          sk && *sk != K::Null) {
+        input = after;
+        node->op = token.text;
+        node->cast_kind = *sk;
+        return node;
+      }
+      if (token.is("sizeof")) {
+        auto saved_input = input;
+        input = inner;
+        auto sub = conditional(depth + 1);
+        bool fully_consumed = input.empty();
+        input = saved_input;
+        if (!sub || !fully_consumed)
+          return {};
+        input = after;
+        node->op = "sizeof-expr";
+        node->left = std::move(sub);
+        return node;
+      }
+      return {};
+    } else if (token.is("sizeof") && !input.empty() && !input.front().is("(") &&
+               !input.front().is("...")) {
+      auto sub = primary(depth + 1);
+      if (!sub)
+        return {};
+      node->op = "sizeof-expr";
+      node->left = std::move(sub);
+      return node;
     } else if (token.is("this") && input.size() >= 2 && input[0].is("->") &&
                input[1].id()) {
       next();
@@ -2365,6 +2424,33 @@ Result<Expr> DependentValue::substitute(
         return failure("unbound parameter pack", "E.template.pack", node.loc);
       auto e =
           ctx.literal(node.loc, ctx.types.size_type(), it->second.names.size());
+      e->integer_literal = false;
+      return e;
+    }
+    if ((node.op == "sizeof" || node.op == "alignof") && node.cast_kind) {
+      Ty t = ctx.types[*node.cast_kind];
+      auto e = ctx.literal(node.loc, ctx.types.size_type(),
+                           node.op == "sizeof" ? t->size() : t->align());
+      e->integer_literal = false;
+      return e;
+    }
+    if (node.op == "sizeof-expr" && node.left) {
+      auto sub = self_fn(self_fn, *node.left);
+      if (!sub)
+        return sub;
+      Ty t = (*sub)->type;
+      if (t && t->ref())
+        t = t->elem;
+      try {
+        p.complete_class(t, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+      if (!t || t->k == K::Void || t->k == K::Fn || t->incomplete())
+        return failure("sizeof requires a complete object type", "E.template",
+                       node.loc);
+      auto e = ctx.literal(node.loc, ctx.types.size_type(), t->size());
       e->integer_literal = false;
       return e;
     }

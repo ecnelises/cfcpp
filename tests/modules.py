@@ -1403,6 +1403,48 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_sizeof(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_sizeof.cppm", "semantic-sizeof.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_sizeof.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_sizeof.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_sizeof.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "sizeof-scalar"', dumped)
+            self.assertIn('"kind": "alignof-scalar"', dumped)
+            self.assertIn('"kind": "sizeof-expr"', dumped)
+            (self.path / "semantic_sizeof.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_sizeof.cfmi",
+                        "semantic-sizeof.cpp")
+            self.fixture("semantic_sizeof.cppm")
+            self.invoke("", "-c", "semantic_sizeof.cppm", "-o", "ssz.o",
+                        "--module-semantic-only", "--module-output=ssz.cfmi")
+            (self.path / "semantic_sizeof.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=ssz.cfmi",
+                        "semantic-sizeof.cpp", "ssz.o", "-o", "ssz-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ssz-app"],
+                               timeout=15).returncode, 42)
+            # Tamper: invalid scalar kind in sizeof-scalar
+            self.write("use.cpp", "import semantic_sizeof;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "FitsInLongLong")
+            t["constraint"]["right"] = {
+                "kind": "sizeof-scalar",
+                "location": t["location"],
+                "type": "nullptr_t",
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

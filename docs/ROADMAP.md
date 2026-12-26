@@ -96,7 +96,9 @@ library requirement with a reproducible example.
    simple return-expression, `if`/`if constexpr` return, local
    `const`/`constexpr` variable, mutating statement-sequence, compound
    assignment, increment/decrement, `while`/`for`/`do-while` loop (with
-   `break`/`continue`), `switch` (`case`/`default`), and `void`-returning `constexpr`,
+   `break`/`continue`), `switch` (`case`/`default`), `sizeof`/`alignof`
+   scalar and expression queries, reference-returning, bare-`this`, and
+   `void`-returning `constexpr`,
    `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
    methods, unambiguous same-class and unqualified member calls,
@@ -106,8 +108,10 @@ library requirement with a reproducible example.
    instantiation, and free function templates
    with deduction, trailing `requires`-clauses, constraints, overloads,
    and aggregate returns),
-   defaulted `operator==`, `static_assert`, overloaded member and
-   conversion operators, parameter default arguments, injected-class-name
+   defaulted `operator==` and `operator<=>` (auto and explicit ordering
+   categories), `static_assert`, overloaded member (including compound
+   assignment, inc/dec, `->`, `<=>`, and C++23 static `operator()`/`[]`)
+   and conversion operators, parameter default arguments, injected-class-name
    self-references, dependent template-id base constructor initializers,
    partial class and variable template specializations, defaulted/deleted
    assignment operators and destructors,
