@@ -339,7 +339,13 @@ bool Parser::satisfies(const Template &def, string_view key) {
   p.ns = def.scope;
   p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = template_depth;
-  p.expand_packs();
+  try {
+    p.expand_packs();
+  } catch (const Error &e) {
+    if (substitution_failure(e))
+      return false;
+    throw;
+  }
   return p.check_constraint(&def, key);
 }
 

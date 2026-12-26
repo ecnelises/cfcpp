@@ -2451,7 +2451,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
   // Class bodies are expanded once, after selection. Expanding here
   // would leak parameter names from member functions into the binding
   // used when completing the class, including other members' packs.
-  if (variadic && !def.record)
+  if (variadic && !def.record && !def.is_concept)
     expand_signature(def);
   key += ">";
   if (!def.is_concept && (!def.constraint.empty() || def.constraint_expr)) {
@@ -2513,9 +2513,20 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     p.scopes.push_back(std::move(binding));
     p.ns = def.scope;
     p.owner = def.owner;
-    bool value = (def.body.empty() && def.constraint_expr)
-                     ? p.satisfies(def, key)
-                     : p.check_constraint(&def, key);
+    bool value = false;
+    if (def.body.empty() && def.constraint_expr) {
+      value = p.satisfies(def, key);
+    } else {
+      try {
+        if (std::ranges::any_of(def.params, &TemplateParam::pack))
+          p.expand_signature(def);
+        value = p.check_constraint(&def, key);
+      } catch (const Error &e) {
+        if (!invalid_signature(e))
+          throw;
+        value = false;
+      }
+    }
     ctx.concept_values.emplace(key, value);
     remember();
     return literal(loc, query.satisfied(value), K::Bool);

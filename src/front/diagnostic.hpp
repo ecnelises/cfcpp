@@ -11,17 +11,27 @@ inline bool invalid_signature(const Error &e) {
   if (!e.notes.empty())
     return false;
   return e.code == "E.sema" || e.code == "E.trait" || e.code == "E.template" ||
-         e.code.starts_with("E.type.") || e.code == "E.reflect.name" ||
-         e.code == "E.reflect.overload" || e.code == "E.reflect.parameter" ||
-         e.code.starts_with("E.splice.") || e.code.starts_with("E.lookup.") ||
-         e.code.starts_with("E.overload.") || e.code == "E.class.ambiguous" ||
-         e.code == "E.class.conversion" || e.code == "E.class.abstract" ||
-         e.code == "E.new.type" || e.code == "E.new.bound" ||
-         e.code == "E.init.aggregate" || e.code == "E.init.narrowing" ||
-         e.code == "E.init.explicit" || e.code == "E.ctor.deleted" ||
-         e.code == "E.copy.deleted" || e.code == "E.assign.deleted" ||
-         e.code.starts_with("E.dtor.") || e.code.starts_with("E.member.") ||
-         e.code == "E.compare.operands" || e.code == "E.compare.equality";
+         e.code == "E.template.pack.index" || e.code == "E.template.fold" ||
+         e.code == "E.template.pack" || e.code.starts_with("E.type.") ||
+         e.code.starts_with("E.cast.") || e.code == "E.delete.type" ||
+         e.code == "E.delete.incomplete" || e.code == "E.bitfield.address" ||
+         e.code == "E.bitfield.reference" || e.code == "E.bitfield.sizeof" ||
+         e.code == "E.subscript.arity" || e.code == "E.typeid.incomplete" ||
+         e.code == "E.throw.type" || e.code == "E.new.placement" ||
+         e.code == "E.object.address" || e.code == "E.object.field" ||
+         e.code == "E.object.missing" || e.code == "E.ctor.ambiguous" ||
+         e.code == "E.copy.arguments" || e.code == "E.align.operand" ||
+         e.code == "E.reflect.name" || e.code == "E.reflect.overload" ||
+         e.code == "E.reflect.parameter" || e.code.starts_with("E.splice.") ||
+         e.code.starts_with("E.lookup.") || e.code.starts_with("E.overload.") ||
+         e.code == "E.class.ambiguous" || e.code == "E.class.conversion" ||
+         e.code == "E.class.abstract" || e.code == "E.new.type" ||
+         e.code == "E.new.bound" || e.code == "E.init.aggregate" ||
+         e.code == "E.init.narrowing" || e.code == "E.init.explicit" ||
+         e.code == "E.ctor.deleted" || e.code == "E.copy.deleted" ||
+         e.code == "E.assign.deleted" || e.code.starts_with("E.dtor.") ||
+         e.code.starts_with("E.member.") || e.code == "E.compare.operands" ||
+         e.code == "E.compare.equality";
 }
 // Both resource trees can contain C++ function templates, including
 // the global checked arithmetic functions in <stdckdint.h>.
