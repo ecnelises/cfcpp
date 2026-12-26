@@ -1216,6 +1216,47 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_postfix_calls(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_postfix_calls.cppm",
+                         "semantic-postfix-calls.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_postfix_calls.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_postfix_calls.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_postfix_calls.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"dot-call"', dumped)
+            self.assertIn('"arrow-call"', dumped)
+            self.assertIn('"operator": "*"', dumped)
+            self.assertIn('"operator": "&"', dumped)
+            (self.path / "semantic_postfix_calls.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_postfix_calls.cfmi",
+                        "semantic-postfix-calls.cpp")
+            self.fixture("semantic_postfix_calls.cppm")
+            self.invoke("", "-c", "semantic_postfix_calls.cppm", "-o",
+                        "spc.o", "--module-semantic-only",
+                        "--module-output=spc.cfmi")
+            (self.path / "semantic_postfix_calls.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=spc.cfmi",
+                        "semantic-postfix-calls.cpp", "spc.o", "-o", "spc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "spc-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_postfix_calls;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "combine")
+            t["function"]["return_expr"]["left"]["callee"] = "bad::name"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_type_member(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_type_member.cppm",

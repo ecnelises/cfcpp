@@ -177,6 +177,40 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
       }
     }
   }
+  if (e->kind == N::Call && e->fn && e->fn->owner && !e->fn->local &&
+      !e->fn->variadic && !e->fn->is_deleted && !e->fn->is_virtual &&
+      !e->fn->ctor && !e->fn->dtor && !e->fn->is_static &&
+      e->fn->implicit_object() &&
+      e->children.size() == 1 + e->fn->params.size()) {
+    auto base = e->arg(0);
+    bool is_arrow = base->kind == N::Deref && base->children.size() == 1 &&
+                    base->text != "[]";
+    if (auto obj = extract_field_expr(ctx, scope, is_arrow ? base->arg() : base,
+                                      self, r, earlier, depth + 1, params)) {
+      vector<ValuePattern> args;
+      args.reserve(e->children.size() - 1);
+      bool ok = true;
+      for (size_t i = 1; i < e->children.size(); ++i) {
+        auto parsed = extract_field_expr(ctx, scope, e->children[i], self, r,
+                                         earlier, depth + 1, params);
+        if (!parsed) {
+          ok = false;
+          break;
+        }
+        args.push_back(std::move(parsed));
+      }
+      if (ok) {
+        auto node = std::make_shared<DependentValue>();
+        node->loc = e->loc;
+        node->op = is_arrow ? "->" : ".";
+        node->left = std::move(obj);
+        node->is_member_call = true;
+        node->callee_name = string(unqualified(e->fn->name));
+        node->call_args = std::move(args);
+        return node;
+      }
+    }
+  }
   if (e->kind == N::Field && e->var && e->children.size() == 1) {
     auto base = e->arg();
     bool is_self = (base->kind == N::Name && base->var == self) ||
@@ -226,6 +260,28 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     node->op = "[]";
     node->left = std::move(obj);
     node->right = std::move(idx);
+    return node;
+  }
+  if (e->kind == N::Deref && e->text != "[]" && e->children.size() == 1) {
+    auto left = extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
+                                   depth + 1, params);
+    if (!left)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = "*";
+    node->left = std::move(left);
+    return node;
+  }
+  if (e->kind == N::Address && e->text == "&" && e->children.size() == 1) {
+    auto left = extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
+                                   depth + 1, params);
+    if (!left)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = "&";
+    node->left = std::move(left);
     return node;
   }
   if (e->kind == N::Unary && e->children.size() == 1 &&

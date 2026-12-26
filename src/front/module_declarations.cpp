@@ -442,12 +442,21 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   result.capture_specializations(ctx, scope);
   result.capture_var_specializations(ctx, scope);
   std::unordered_set<const Record *> spec_owners;
-  for (auto &[ty, info] : ctx.instances)
-    if (info.explicit_specialization && info.explicit_class &&
-        info.explicit_class->name.starts_with(prefix) &&
-        !info.explicit_class->owner && !info.explicit_class->unit_local &&
-        ty->object())
+  for (auto &[ty, info] : ctx.instances) {
+    if (!ty->object())
+      continue;
+    if (info.explicit_specialization) {
+      if (info.explicit_class &&
+          info.explicit_class->name.starts_with(prefix) &&
+          !info.explicit_class->owner && !info.explicit_class->unit_local)
+        spec_owners.insert(ty->record);
+    } else if (auto *primary = ty->record->primary_template;
+               primary && primary->class_pattern &&
+               primary->name.starts_with(prefix) && !primary->owner &&
+               !primary->unit_local) {
       spec_owners.insert(ty->record);
+    }
+  }
   for (auto &[name, entry] : scope.published)
     if (!entry.namespace_alias.empty()) {
       if (!result.namespace_aliases.contains(name))

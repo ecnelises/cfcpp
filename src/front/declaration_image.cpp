@@ -591,6 +591,17 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
         node->cast_kind = *sk;
       }
       node->left = self(self, part.at("value"), depth + 1);
+    } else if (kind == "dot-call" || kind == "arrow-call") {
+      auto &cname = part.at("callee").str();
+      require(!cname.empty() && !cname.contains("::") && !keyword(cname));
+      auto &args = part.at("arguments").array();
+      require(args.size() <= 16);
+      node->op = kind == "dot-call" ? "." : "->";
+      node->is_member_call = true;
+      node->callee_name = cname;
+      node->left = self(self, part.at("object"), depth + 1);
+      for (auto &a : args)
+        node->call_args.push_back(self(self, a, depth + 1));
     } else if (kind == "member" || kind == "arrow") {
       auto &fname = part.at("name").str();
       require(!fname.empty() && !fname.contains("::") && !keyword(fname));
@@ -2370,7 +2381,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tm.return_expr =
               read_value(mrow.at("return_expr"), entry.parameters,
                          is_static ? std::span<const string>{} : earlier_fields,
-                         false, tm.params.size());
+                         !is_static, tm.params.size());
           body.methods.push_back(std::move(tm));
         }
       }

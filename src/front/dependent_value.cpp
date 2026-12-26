@@ -172,6 +172,15 @@ Json DependentValue::json() const {
     result["kind"] = "type-member";
     result["index"] = int(*type_query_param);
     result["name"] = field_name;
+  } else if ((op == "." || op == "->") && left && is_member_call &&
+             !callee_name.empty()) {
+    Json::Array args;
+    for (auto &a : call_args)
+      args.push_back(a->json());
+    result["kind"] = op == "." ? "dot-call" : "arrow-call";
+    result["object"] = left->json();
+    result["callee"] = callee_name;
+    result["arguments"] = std::move(args);
   } else if ((op == "." || op == "->") && left && !field_name.empty()) {
     result["kind"] = op == "." ? "member" : "arrow";
     result["object"] = left->json();
@@ -267,7 +276,7 @@ bool DependentValue::operation(string_view op, bool unary) {
   if (op == "+" || op == "-")
     return true;
   if (unary)
-    return op == "~" || op == "!";
+    return op == "~" || op == "!" || op == "*" || op == "&";
   return op == "*" || op == "/" || op == "%" || op == "^" || op == "|" ||
          op == "&" || op == "<<" || op == ">>" || op == "<" || op == "<=" ||
          op == ">" || op == ">=" || op == "==" || op == "!=" || op == "&&" ||
@@ -483,9 +492,32 @@ struct ValueReader {
                input[1].id()) {
       next();
       auto &member = next();
-      if (std::ranges::find(fields, member.text) == fields.end())
-        return {};
-      node->field_name = member.text;
+      if (!input.empty() && input.front().is("(")) {
+        next();
+        vector<ValuePattern> parsed_args;
+        if (!input.empty() && !input.front().is(")")) {
+          for (;;) {
+            if (parsed_args.size() >= 16)
+              return {};
+            auto arg = conditional(depth + 1);
+            if (!arg)
+              return {};
+            parsed_args.push_back(std::move(arg));
+            if (input.empty() || !input.front().is(","))
+              break;
+            next();
+          }
+        }
+        if (input.empty() || !next().is(")"))
+          return {};
+        node->is_member_call = true;
+        node->callee_name = member.text;
+        node->call_args = std::move(parsed_args);
+      } else {
+        if (std::ranges::find(fields, member.text) == fields.end())
+          return {};
+        node->field_name = member.text;
+      }
     } else if (token.is("static_cast") && !input.empty() &&
                input.front().is("<")) {
       next();
@@ -677,8 +709,31 @@ struct ValueReader {
         auto next_node = std::make_shared<DependentValue>();
         next_node->loc = op_tok.loc;
         next_node->op = op_tok.text;
-        next_node->field_name = mem_tok.text;
         next_node->left = std::move(result);
+        if (!input.empty() && input.front().is("(")) {
+          next();
+          vector<ValuePattern> parsed_args;
+          if (!input.empty() && !input.front().is(")")) {
+            for (;;) {
+              if (parsed_args.size() >= 16)
+                return {};
+              auto arg = conditional(depth + 1);
+              if (!arg)
+                return {};
+              parsed_args.push_back(std::move(arg));
+              if (input.empty() || !input.front().is(","))
+                break;
+              next();
+            }
+          }
+          if (input.empty() || !next().is(")"))
+            return {};
+          next_node->is_member_call = true;
+          next_node->callee_name = mem_tok.text;
+          next_node->call_args = std::move(parsed_args);
+        } else {
+          next_node->field_name = mem_tok.text;
+        }
         result = std::move(next_node);
       } else if (input.front().is("[")) {
         if (++nodes > 512)
@@ -863,6 +918,32 @@ Result<Expr> DependentValue::substitute(
       return ctx.use(found, node.loc);
     }
     if ((node.op == "." || node.op == "->") && node.left &&
+        node.is_member_call && !node.callee_name.empty()) {
+      auto base = self_fn(self_fn, *node.left);
+      if (!base)
+        return base;
+      Args eval_args;
+      eval_args.reserve(node.call_args.size());
+      for (auto &a : node.call_args) {
+        auto formed_arg = self_fn(self_fn, *a);
+        if (!formed_arg)
+          return formed_arg;
+        eval_args.push_back(*formed_arg);
+      }
+      try {
+        Expr target = *base;
+        if (node.op == "->")
+          target = p.deref(p.arrow_pointer(target, node.loc), node.loc);
+        if (target->type && target->type->object())
+          p.complete_class(target->type, node.loc);
+        return p.call(p.member(target, node.callee_name, node.loc, false, true),
+                      std::move(eval_args), node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                       node.loc);
+      }
+    }
+    if ((node.op == "." || node.op == "->") && node.left &&
         !node.field_name.empty()) {
       auto base = self_fn(self_fn, *node.left);
       if (!base)
@@ -923,6 +1004,24 @@ Result<Expr> DependentValue::substitute(
         return failure("member call '" + node.callee_name +
                            "' requires a class owner",
                        "E.init.member", node.loc);
+      if (self) {
+        Args eval_args;
+        eval_args.reserve(node.call_args.size());
+        for (auto &a : node.call_args) {
+          auto formed_arg = self_fn(self_fn, *a);
+          if (!formed_arg)
+            return formed_arg;
+          eval_args.push_back(*formed_arg);
+        }
+        try {
+          Expr obj = p.unary("*", ctx.use(self, node.loc), node.loc);
+          return p.call(p.member(obj, node.callee_name, node.loc, false, true),
+                        std::move(eval_args), node.loc);
+        } catch (const Error &e) {
+          return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                         node.loc);
+        }
+      }
       auto full = owner->name + "::" + node.callee_name;
       auto it = ctx.overloads.find(full);
       if (it == ctx.overloads.end() || it->second.size() != 1)
@@ -1124,12 +1223,23 @@ Result<Expr> DependentValue::substitute(
     auto left = self_fn(self_fn, *node.left);
     if (!left)
       return left;
-    if (!node.right)
-      return p.unary(node.op, *left, node.loc);
+    if (!node.right) {
+      try {
+        return p.unary(node.op, *left, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
+    }
     auto right = self_fn(self_fn, *node.right);
     if (!right)
       return right;
-    return p.binary(node.op, *left, *right, node.loc);
+    try {
+      return p.binary(node.op, *left, *right, node.loc);
+    } catch (const Error &e) {
+      return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                     node.loc);
+    }
   };
   return form(form, *this);
 }
