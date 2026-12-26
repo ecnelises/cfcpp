@@ -654,10 +654,18 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                  result.nested_aliases.size() +
                                  nested_type_count)
     unsupported(r.loc, "a non-aggregate class or member declaration");
+  FileSet all_fields;
+  if (!r.is_union)
+    for (auto *v : r.fields)
+      if (!v->is_base && !v->anonymous_union && !v->name.empty())
+        all_fields.insert(v->name);
   for (auto *m : r.methods) {
     if (m->function_template || m->contracts || m->coroutine || m->conversion ||
-        m->name.ends_with("::operator") || m->immediate)
+        m->name.ends_with("::operator"))
       unsupported(m->loc, "an unsupported member");
+    if (m->immediate && (m->ctor || m->dtor || m->is_virtual || m->pure ||
+                         m->defaulted || m->is_deleted))
+      unsupported(m->loc, "an unsupported consteval member");
     if (m->dtor && !m->defaulted && !m->is_deleted)
       unsupported(m->loc, "a user-provided destructor");
     if (m->defaulted_late)
@@ -686,6 +694,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     entry.is_const = m->is_const;
     entry.is_volatile = m->is_volatile;
     entry.is_constexpr = m->constant;
+    entry.is_consteval = m->immediate;
     entry.is_defaulted = m->defaulted;
     entry.is_explicit = m->explicit_ctor;
     entry.is_virtual = m->is_virtual;
@@ -760,21 +769,28 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                                         stmt->var->is_base, std::move(ex)});
         }
       }
-    } else if (!m->ctor && !m->dtor && m->constant && !m->is_deleted) {
+    } else if (!m->ctor && !m->dtor &&
+               (m->constant || m->immediate || (m->weak && m->defined)) &&
+               !m->pure && !m->is_deleted) {
       bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
                           m->result->k == K::Bool;
       bool defaulted_assign = m->defaulted && transfer_member(*m) &&
                               m->name.ends_with("::operator=");
-      if (!defaulted_eq && !defaulted_assign)
-        unsupported(m->loc, "a constexpr member function");
-    } else if (!m->ctor && !m->dtor && m->weak && m->defined && !m->pure &&
-               !m->is_deleted) {
-      bool defaulted_eq = m->defaulted && m->name.ends_with("::operator==") &&
-                          m->result->k == K::Bool;
-      bool defaulted_assign = m->defaulted && transfer_member(*m) &&
-                              m->name.ends_with("::operator=");
-      if (!defaulted_eq && !defaulted_assign)
-        unsupported(m->loc, "an inline member function");
+      if (!defaulted_eq && !defaulted_assign) {
+        if (!m->defaulted && !m->is_virtual && !m->variadic &&
+            (m->is_static || m->implicit_object()) &&
+            (!r.is_union || m->is_static))
+          entry.return_expr = capture_return_expr(
+              ctx, scope, *m, &r, m->is_static ? nullptr : &all_fields);
+        if (entry.return_expr) {
+          entry.is_inline = true;
+          entry.is_constexpr = m->constant;
+          entry.is_consteval = m->immediate;
+        } else {
+          unsupported(m->loc, m->constant ? "a constexpr member function"
+                                          : "an inline member function");
+        }
+      }
     }
     result.methods.push_back(std::move(entry));
   }
@@ -1203,6 +1219,7 @@ void ModuleDeclarations::define_records(
       f.is_const = m.is_const;
       f.is_volatile = m.is_volatile;
       f.constant = m.is_constexpr;
+      f.immediate = m.is_consteval;
       f.defaulted = m.is_defaulted;
       f.explicit_ctor = m.is_explicit;
       f.is_virtual = m.is_virtual;
@@ -1239,6 +1256,17 @@ void ModuleDeclarations::define_records(
         f.weak = true;
         f.inline_decl = true;
         f.defined = true;
+      } else if (m.return_expr) {
+        if (m.is_ctor || m.is_dtor || m.is_defaulted || m.is_deleted ||
+            m.is_virtual || m.is_pure || m.variadic ||
+            !(m.is_constexpr || m.is_consteval || m.is_inline))
+          invalid(m.location, "invalid inline member function");
+        f.constant = m.is_constexpr;
+        f.immediate = m.is_consteval;
+        f.inline_decl = m.is_inline || f.constant;
+        f.weak = true;
+        f.defined = true;
+        f.imported = false;
       } else {
         f.imported = !(m.is_ctor && m.is_constexpr && !m.is_defaulted) &&
                      !synthetic_dtor && !synthetic_default_ctor;
@@ -1773,36 +1801,45 @@ void ModuleDeclarations::restore_record_initializers(
       break;
     }
   }
-  for (auto &[name, entry] : records) {
-    auto &r = *ctx.names.at(scope.prefix + "::" + name)->record;
-    for (auto &msig : entry.methods) {
-      for (auto *m : r.methods) {
-        bool name_ok =
-            msig.is_conversion
-                ? (unqualified(m->name).starts_with("operator ") &&
-                   m->result == msig.result.intern(ctx, scope, msig.location))
-                : (unqualified(m->name) == msig.name);
-        if (!name_ok || m->params.size() != msig.parameters.size())
-          continue;
-        bool match = true;
-        for (size_t i = 0; i < m->params.size(); ++i)
-          if (m->params[i]->type !=
-              msig.parameters[i].type.intern(ctx, scope,
-                                             msig.parameters[i].location)) {
-            match = false;
-            break;
-          }
-        if (!match)
-          continue;
-        for (size_t i = 0; i < msig.parameters.size(); ++i)
-          if (msig.parameters[i].has_default)
-            m->params[i]->init = restore_default(
-                ctx, parser, scope, m->params[i]->type,
-                msig.parameters[i].default_bytes,
-                msig.parameters[i].default_expr, msig.parameters[i].location);
-        break;
+  auto restore_methods = [&](Record &r, const Aggregate &entry) {
+    for (size_t mi = 0; mi < entry.methods.size(); ++mi) {
+      auto &msig = entry.methods[mi];
+      if (mi >= r.methods.size())
+        invalid(msig.location, "mismatched method table");
+      auto *m = r.methods[mi];
+      if (m->params.size() != msig.parameters.size())
+        invalid(msig.location, "mismatched method parameter count");
+      for (size_t i = 0; i < msig.parameters.size(); ++i)
+        if (msig.parameters[i].has_default)
+          m->params[i]->init = restore_default(
+              ctx, parser, scope, m->params[i]->type,
+              msig.parameters[i].default_bytes, msig.parameters[i].default_expr,
+              msig.parameters[i].location);
+      if (msig.return_expr) {
+        if (!m->result || m->result->ref() || m->result->is_volatile ||
+            m->result->incomplete() ||
+            !(m->result->scalar() ||
+              (m->result->object() && !m->result->record->is_union &&
+               m->result->record->aggregate())))
+          fail(m->loc,
+               "invalid return type for inline member function in module "
+               "interface",
+               "E.module.image");
+        vector<TemplateArgument> param_bindings;
+        param_bindings.reserve(m->params.size());
+        for (auto *p : m->params)
+          param_bindings.push_back({nullptr, ctx.use(p, m->loc)});
+        Expr val = reconstruct_field_init(ctx, parser, scope, m->result,
+                                          msig.return_expr, m->self, r, m->loc,
+                                          0, &param_bindings);
+        Expr ret = ctx.make(N::Return, msig.return_expr->loc, nullptr, {val});
+        m->body = ctx.make(N::Block, m->loc, nullptr, {ret});
       }
     }
-  }
+  };
+  for (auto &[name, entry] : records)
+    restore_methods(*ctx.names.at(scope.prefix + "::" + name)->record, entry);
+  for (size_t i = 0; i < specializations.size(); ++i)
+    restore_methods(*spec_records[i], specializations[i].body);
 }
 } // namespace cf::front

@@ -1216,6 +1216,59 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_constexpr_methods(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_constexpr_methods.cppm",
+                         "semantic-constexpr-methods.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_constexpr_methods.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_constexpr_methods.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_constexpr_methods.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"return_expr"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_constexpr_methods.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_constexpr_methods.cfmi",
+                        "semantic-constexpr-methods.cpp")
+            self.fixture("semantic_constexpr_methods.cppm")
+            self.invoke("", "-c", "semantic_constexpr_methods.cppm", "-o",
+                        "scm.o", "--module-semantic-only",
+                        "--module-output=scm.cfmi")
+            (self.path / "semantic_constexpr_methods.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scm.cfmi",
+                        "semantic-constexpr-methods.cpp", "scm.o", "-o",
+                        "scm-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scm-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_constexpr_methods;")
+            def bad_field(d):
+                rec = next(x for x in d["records"] if x["name"] == "Vec2")
+                m = next(x for x in rec["methods"] if x["name"] == "sum")
+                m["return_expr"]["left"]["name"] = "nope"
+            def field_in_static(d):
+                rec = next(x for x in d["records"] if x["name"] == "Vec2")
+                m = next(x for x in rec["methods"] if x["name"] == "bias")
+                m["return_expr"] = {"kind": "field", "name": "x",
+                                    "location": m["location"]}
+            def consteval_without_constexpr(d):
+                rec = next(x for x in d["records"] if x["name"] == "Vec2")
+                m = next(x for x in rec["methods"] if x["name"] == "tag")
+                m["constexpr"] = False
+            for corrupt in (bad_field, field_in_static,
+                            consteval_without_constexpr):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_constexpr_funcs(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_constexpr_funcs.cppm",
@@ -3690,7 +3743,8 @@ int detail(int x);
                          "export template<class T> requires requires(T x) { x + 1; } using A = T;",
                          "export template<class T> concept Addable = requires(T a) { a + a; };",
                          "export constexpr int g(int n){int s=0; for(int i=0;i<n;++i) s+=i; return s;}",
-                         "inline int g(int n){if(n>0) return n; return 0;}"):
+                         "inline int g(int n){if(n>0) return n; return 0;}",
+                         "export struct S { constexpr int f(int n) const { int s = 0; for (int i = 0; i < n; ++i) s += i; return s; } };"):
                 with self.subTest(decl=decl):
                     self.write("api.cppm", "export module api;\n" + decl)
                     self.diagnostic("E.module.semantic", "--precompile", "--module-semantic-only",

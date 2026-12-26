@@ -195,9 +195,11 @@ rebuild test exercises this distinction.
 
 ## Declaration-only interfaces
 
-For a named module containing ordinary non-inline free functions,
-namespace variables, simple aggregates, aliases or unconstrained alias
-templates, use
+For a named module containing ordinary free functions,
+simple return-expression `constexpr`, `consteval`, and `inline` free or
+member functions, namespace variables, simple aggregates, aliases,
+unconstrained or simple-constrained alias, class, and variable templates,
+or simple concepts, use
 `--module-semantic-only` with `--precompile` or `--module-output`.
 The engine equivalent is `cf::ModuleOutput::Semantic`. The import path
 and the requirement to link the provider object are the same as for
@@ -277,7 +279,10 @@ nested type aliases, class-scope `using enum`, friend classes and
 friend functions (including friend defaulted `operator==`),
 virtual and pure virtual
 methods (including `override`, `final`, and defaulted virtual destructors),
-defaulted assignment operators, and non-inline member functions. The [importer](../src/front/module_records.cpp)
+defaulted assignment operators, simple return-expression `constexpr`,
+`consteval`, and `inline` non-virtual member functions (including `const`
+overloads, `static` methods, and explicit specialization methods), and
+non-inline member functions. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and
 implicit special members. The table preserves array bounds, including
 a missing outer bound in an alias, and the element qualifiers. Fields
@@ -316,7 +321,12 @@ and checks argument positions and declaration order. A hidden
 `template<class T> using Ptr = T*;` can supply the target of a public
 alias without adding `Ptr` to the consumer's lookup scope.
 
-A class template can use the same parameter, constraint, pack and default forms. The
+A class template can use the same parameter, constraint, pack and default forms.
+Simple `constexpr` variable templates (including `inline constexpr`,
+dependent types, packs, defaults, and `requires`-clauses) and simple
+concepts whose definitions are representable as `DependentValue` trees
+(including `sizeof`, `alignof`, `sizeof...`, NTTP comparisons, `&&`/`||`,
+defaults, and `using`-declarations) follow the same representation. The
 image stores data members of a `struct`, `class` or `union` in
 declaration order (preserving access specifiers, `alignas`, bit-fields,
 and `[[no_unique_address]]`), along with concrete, dependent,
@@ -378,8 +388,9 @@ A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for partial
 class template specializations, recursive class
 templates, function templates, `requires`-expressions or non-`DependentValue`
-constraints, non-trailing packs, in-class inline member functions, user-provided
-destructors, inline functions, inline variables without a supported
+constraints and concepts, non-trailing packs, multi-statement
+`constexpr`/`inline` functions and member functions, user-provided
+destructors, inline variables without a supported
 constant value, objects with internal linkage, rvalue references,
 constants containing volatile fields, addresses of temporaries,
 header units and partitions.

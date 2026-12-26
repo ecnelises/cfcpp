@@ -166,6 +166,8 @@ struct ModuleDeclarations {
     bool is_const = false;
     bool is_volatile = false;
     bool is_constexpr = false;
+    bool is_consteval = false;
+    bool is_inline = false;
     bool is_defaulted = false;
     bool is_explicit = false;
     bool is_virtual = false;
@@ -181,6 +183,7 @@ struct ModuleDeclarations {
     bool no_return = false;
     K ref_qualifier = K::Void;
     vector<MemberInit> initializers;
+    ValuePattern return_expr;
     Access access = Access::Public;
   };
   struct Aggregate {

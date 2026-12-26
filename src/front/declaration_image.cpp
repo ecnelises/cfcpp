@@ -772,8 +772,14 @@ Json ModuleDeclarations::json() const {
         mrow["conversion"] = true;
       if (m.ref_qualifier != K::Void)
         mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+      if (m.is_consteval)
+        mrow["consteval"] = true;
+      if (m.is_inline)
+        mrow["inline"] = true;
       if (!inits.empty())
         mrow["initializers"] = std::move(inits);
+      if (m.return_expr)
+        mrow["return_expr"] = m.return_expr->json();
       methods.push_back(std::move(mrow));
     }
     Json rec{{"name", name},
@@ -1405,6 +1411,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         m.is_const = mrow.at("const").boolean();
         m.is_volatile = mrow.at("volatile").boolean();
         m.is_constexpr = mrow.at("constexpr").boolean();
+        if (!mrow.get("consteval").null())
+          m.is_consteval = mrow.at("consteval").boolean();
+        if (!mrow.get("inline").null())
+          m.is_inline = mrow.at("inline").boolean();
+        require(!m.is_consteval || m.is_constexpr);
         m.is_defaulted = mrow.at("defaulted").boolean();
         m.is_explicit = mrow.at("explicit").boolean();
         if (!mrow.get("virtual").null())
@@ -1510,6 +1521,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                             earlier_fields)});
           }
         }
+        if (!mrow.get("return_expr").null()) {
+          require(!m.is_ctor && !m.is_dtor && !m.is_defaulted &&
+                  !m.is_deleted && !m.is_virtual && !m.is_pure && !m.variadic &&
+                  (m.is_constexpr || m.is_consteval || m.is_inline));
+          m.return_expr = read_value(mrow.at("return_expr"), visible_params,
+                                     (m.is_static || record.is_union)
+                                         ? std::span<const string>{}
+                                         : earlier_fields);
+        }
+        if (!m.is_ctor && !m.is_dtor && !m.is_defaulted && !m.is_deleted)
+          require(!(m.is_constexpr || m.is_consteval || m.is_inline) ||
+                  bool(m.return_expr));
         record.methods.push_back(std::move(m));
       }
     }
