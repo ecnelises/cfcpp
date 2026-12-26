@@ -1216,6 +1216,60 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_var_partial(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_var_partial.cppm",
+                         "semantic-var-partial.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_var_partial.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_var_partial.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_var_partial.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"partial": true', dumped)
+            self.assertIn('"partial_arguments"', dumped)
+            (self.path / "semantic_var_partial.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_var_partial.cfmi",
+                        "semantic-var-partial.cpp")
+            self.fixture("semantic_var_partial.cppm")
+            self.invoke("", "-c", "semantic_var_partial.cppm", "-o",
+                        "svp.o", "--module-semantic-only",
+                        "--module-output=svp.cfmi")
+            (self.path / "semantic_var_partial.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=svp.cfmi",
+                        "semantic-var-partial.cpp", "svp.o", "-o",
+                        "svp-app")
+            self.assertEqual(
+                subprocess.run([self.path / "svp-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_var_partial;")
+            def exported_partial(d):
+                t = next(x for x in d["templates"] if x.get("partial"))
+                t["exported"] = True
+            def wrong_arg_kind(d):
+                t = next(x for x in d["templates"]
+                         if x["name"] == "rank_v" and x.get("partial"))
+                t["partial_arguments"][0] = {
+                    "kind": "value",
+                    "expression": {"kind": "integer", "value": 1,
+                                   "location": t["location"]}}
+            def missing_primary(d):
+                d["templates"] = [
+                    x for x in d["templates"]
+                    if not (x["name"] == "rank_v" and not x.get("partial"))]
+            for corrupt in (exported_partial, wrong_arg_kind, missing_primary):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_partial_spec(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_partial_spec.cppm",

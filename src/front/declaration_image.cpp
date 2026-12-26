@@ -2020,7 +2020,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     if (!row.get("constraint").null())
       entry.constraint = read_value(row.at("constraint"), entry.parameters);
     if (!row.get("partial").null() && row.at("partial").boolean()) {
-      require(!entry.exported && !row.get("record").null());
+      require(!entry.exported &&
+              (!row.get("record").null() || !row.get("variable").null()));
       entry.is_partial = true;
       auto &pargs = row.at("partial_arguments").array();
       require(!pargs.empty());

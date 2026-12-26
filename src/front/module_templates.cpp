@@ -101,10 +101,11 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           def->params.empty() && def->partial && !def->owner &&
           !def->unit_local)
         continue;
-      bool semantic_partial = def->partial && def->record &&
-                              def->class_pattern && def->partial_pattern &&
-                              !def->owner && !def->unit_local &&
-                              !def->params.empty();
+      bool semantic_partial =
+          def->partial && def->partial_pattern && !def->owner &&
+          !def->unit_local && !def->params.empty() &&
+          ((def->record && def->class_pattern) ||
+           (def->variable && !def->is_concept && def->var_pattern));
       if (def->name != id ||
           (!def->alias_type && !def->class_pattern && !def->var_pattern &&
            !def->func_pattern && !(def->is_concept && def->constraint_expr)) ||
@@ -123,8 +124,11 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
               ((def->partial && !other->partial) ||
                (other->partial && !other->owner && !other->unit_local &&
                 (other->params.empty() || other->partial_pattern)))) &&
-            !(other->variable && !other->is_concept && other->params.empty() &&
-              other->partial && !other->owner && !other->unit_local))
+            !(def->variable && !def->is_concept && other->variable &&
+              !other->is_concept &&
+              ((def->partial && !other->partial) ||
+               (other->partial && !other->owner && !other->unit_local &&
+                (other->params.empty() || other->partial_pattern)))))
           extra_primary = true;
       if (extra_primary)
         unsupported(
@@ -369,12 +373,14 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     bool fn_template = entry.function.has_value();
     const Template *partial_primary = nullptr;
     if (entry.is_partial) {
-      if (!entry.record || entry.partial_arguments.empty() || entry.exported ||
+      if (!(entry.record || entry.variable) ||
+          entry.partial_arguments.empty() || entry.exported ||
           !ctx.generic.contains(id))
         invalid(entry.location, "partial specialization");
       for (auto *cand : ctx.generic.at(id))
-        if (cand->record && !cand->partial && !cand->owner &&
-            !cand->params.empty())
+        if (cand->record == entry.record.has_value() &&
+            cand->variable == entry.variable.has_value() && !cand->is_concept &&
+            !cand->partial && !cand->owner && !cand->params.empty())
           partial_primary = cand;
       if (!partial_primary ||
           entry.partial_arguments.size() > partial_primary->params.size())

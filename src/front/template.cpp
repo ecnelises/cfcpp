@@ -1909,54 +1909,55 @@ void Parser::template_decl(bool external) {
         param.default_value = DependentValue::parse(ctx, def, param.fallback);
     }
   }
-  if (def.record) {
-    def.class_pattern = DependentClass::parse(ctx, def);
-    if (def.partial && def.class_pattern && !def.owner && !def.params.empty() &&
-        !def.pattern.empty()) {
-      auto it = ctx.generic.find(def.name);
-      const Template *primary = nullptr;
-      if (it != ctx.generic.end()) {
-        for (auto *cand : it->second) {
-          if (cand->record && !cand->partial && !cand->owner &&
-              !cand->params.empty()) {
-            primary = primary ? nullptr : cand;
-            if (!primary)
-              break;
-          }
-        }
-      }
-      if (primary && def.pattern.size() <= primary->params.size()) {
-        bool ok = true;
-        for (size_t i = def.pattern.size(); i < primary->params.size(); ++i)
-          if (!primary->params[i].has_default())
-            ok = false;
-        auto pp = std::make_shared<DependentPartial>();
-        for (size_t i = 0; ok && i < def.pattern.size(); ++i) {
-          if (primary->params[i].pack || primary->params[i].template_params) {
-            ok = false;
+  auto parse_partial_pattern = [&] {
+    if (!def.partial || def.owner || def.params.empty() || def.pattern.empty())
+      return;
+    auto it = ctx.generic.find(def.name);
+    const Template *primary = nullptr;
+    if (it != ctx.generic.end()) {
+      for (auto *cand : it->second) {
+        if (cand->record == def.record && cand->variable == def.variable &&
+            !cand->is_concept && !cand->partial && !cand->owner &&
+            !cand->params.empty()) {
+          primary = primary ? nullptr : cand;
+          if (!primary)
             break;
-          }
-          if (primary->params[i].type) {
-            auto dt = DependentType::parse(ctx, def, def.pattern[i]);
-            if (!dt)
-              ok = false;
-            else
-              pp->arguments.emplace_back(std::move(*dt));
-          } else {
-            auto dv = DependentValue::parse(ctx, def, def.pattern[i]);
-            if (!dv)
-              ok = false;
-            else
-              pp->arguments.emplace_back(std::move(dv));
-          }
         }
-        if (ok)
-          def.partial_pattern = std::move(pp);
       }
     }
+    if (!primary || def.pattern.size() > primary->params.size())
+      return;
+    for (size_t i = def.pattern.size(); i < primary->params.size(); ++i)
+      if (!primary->params[i].has_default())
+        return;
+    auto pp = std::make_shared<DependentPartial>();
+    for (size_t i = 0; i < def.pattern.size(); ++i) {
+      if (primary->params[i].pack || primary->params[i].template_params)
+        return;
+      if (primary->params[i].type) {
+        auto dt = DependentType::parse(ctx, def, def.pattern[i]);
+        if (!dt)
+          return;
+        pp->arguments.emplace_back(std::move(*dt));
+      } else {
+        auto dv = DependentValue::parse(ctx, def, def.pattern[i]);
+        if (!dv)
+          return;
+        pp->arguments.emplace_back(std::move(dv));
+      }
+    }
+    def.partial_pattern = std::move(pp);
+  };
+  if (def.record) {
+    def.class_pattern = DependentClass::parse(ctx, def);
+    if (def.class_pattern)
+      parse_partial_pattern();
   }
-  if (def.variable && !def.is_concept)
+  if (def.variable && !def.is_concept) {
     def.var_pattern = DependentVariable::parse(ctx, def);
+    if (def.var_pattern)
+      parse_partial_pattern();
+  }
   if (!def.record && !def.alias && !def.variable && !def.guide &&
       !def.constructor)
     def.func_pattern = DependentFunction::parse(ctx, def);

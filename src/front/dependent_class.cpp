@@ -1367,9 +1367,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
 std::shared_ptr<const DependentVariable>
 DependentVariable::parse(Context &ctx, const Template &def) {
   auto body = std::span(def.body);
-  if (!def.variable || def.is_concept || def.forward || def.partial ||
-      def.owner || def.params.empty() || body.size() < 5 ||
-      !body.back().is(";"))
+  if (!def.variable || def.is_concept || def.forward || def.owner ||
+      def.params.empty() || body.size() < 5 || !body.back().is(";"))
     return {};
   for (size_t pi = 0; pi < def.params.size(); ++pi) {
     const auto &param = def.params[pi];
