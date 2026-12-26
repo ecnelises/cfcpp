@@ -272,6 +272,11 @@ DependentClass::parse(Context &ctx, const Template &def) {
     Tokens body_tokens;
   };
   vector<PendingCtor> pending_ctors;
+  struct PendingDtor {
+    SpecialDtor dtor;
+    Tokens body_tokens;
+  };
+  vector<PendingDtor> pending_dtors;
   struct PendingMethod {
     Method method;
     vector<string> param_names;
@@ -794,6 +799,32 @@ DependentClass::parse(Context &ctx, const Template &def) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
                                    false))
             return {};
+        }
+        if (tail < members.size() && members[tail].is("{")) {
+          int bdepth = 0;
+          size_t close_b = tail;
+          while (close_b < members.size()) {
+            if (members[close_b].is("{"))
+              ++bdepth;
+            else if (members[close_b].is("}")) {
+              if (--bdepth == 0)
+                break;
+            }
+            ++close_b;
+          }
+          if (close_b >= members.size() || bdepth != 0)
+            return {};
+          Tokens btoks(members.begin() + tail + 1, members.begin() + close_b);
+          pending_dtors.push_back(
+              {SpecialDtor{members[s].loc, current_access, saw_constexpr,
+                           is_noexcept, false, false, std::move(noexcept_expr),
+                           std::move(constraint_expr), nullptr},
+               std::move(btoks)});
+          size_t next = close_b + 1;
+          if (next < members.size() && members[next].is(";"))
+            ++next;
+          members = members.subspan(next);
+          continue;
         }
         if (tail + 2 >= members.size() || !members[tail].is("=") ||
             !(members[tail + 1].is("default") ||
@@ -1706,6 +1737,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
     }
     result->ctors.push_back(std::move(pc.ctor));
   }
+  for (auto &pd : pending_dtors) {
+    pd.dtor.body = DependentValue::parse_return_body(
+        ctx, def, pd.body_tokens, method_fields, {}, body[1].text, has_bases,
+        true, member_methods, true, body[1].text);
+    if (!pd.dtor.body)
+      return {};
+    result->dtors.push_back(std::move(pd.dtor));
+  }
   for (auto &pm : pending_methods) {
     bool has_object_param =
         !pm.method.params.empty() && pm.method.params[0].is_object_param;
@@ -2300,6 +2339,11 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                           def.scope, &record, template_depth},
               introduced->self, true});
   }
+  struct DefinedDtor {
+    Function *fn;
+    const DependentClass::SpecialDtor *td;
+  };
+  vector<DefinedDtor> defined_dtors;
   for (auto &td : pattern.dtors) {
     if (td.constraint_expr) {
       bool satisfied =
@@ -2349,6 +2393,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
               DelayedBody{td.constraint_expr->canonical_tokens(def), scopes,
                           def.scope, &record, template_depth},
               introduced->self, true});
+    if (td.body)
+      defined_dtors.push_back({introduced, &td});
   }
   for (auto &tm : pattern.methods) {
     if (tm.constraint_expr) {
@@ -2451,6 +2497,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       instantiate_semantic_method(entry.fn, def, *entry.tc->body);
       prev_body->children.push_back(entry.fn->body);
       entry.fn->body = std::move(prev_body);
+    }
+    for (auto &entry : defined_dtors) {
+      owner = &record;
+      fn = entry.fn;
+      self = entry.fn->self;
+      instantiate_semantic_method(entry.fn, def, *entry.td->body);
     }
     owner = saved_owner;
     fn = saved_fn;

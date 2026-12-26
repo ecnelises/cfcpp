@@ -1863,6 +1863,38 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_template_dtor_body(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_template_dtor_body.cppm",
+                         "semantic-template-dtor-body.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_dtor_body.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_dtor_body.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_dtor_body.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"destructors"', dumped)
+            self.assertIn('"body"', dumped)
+            (self.path / "semantic_template_dtor_body.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_dtor_body.cfmi",
+                        "semantic-template-dtor-body.cpp")
+            self.fixture("semantic_template_dtor_body.cppm")
+            self.invoke("", "-std=c++20", "-c",
+                        "semantic_template_dtor_body.cppm", "-o", "stdb.o",
+                        "--module-semantic-only", "--module-output=stdb.cfmi")
+            (self.path / "semantic_template_dtor_body.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=stdb.cfmi",
+                        "semantic-template-dtor-body.cpp", "stdb.o", "-o",
+                        "stdb-app")
+            self.assertEqual(
+                subprocess.run([self.path / "stdb-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_array_ref(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_array_ref.cppm",

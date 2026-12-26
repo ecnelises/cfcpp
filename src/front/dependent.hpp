@@ -107,6 +107,7 @@ struct DependentClass {
     bool is_deleted = false;
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
+    ValuePattern body;
   };
   struct MethodParam {
     string name;

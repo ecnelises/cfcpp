@@ -335,6 +335,7 @@ struct ModuleDeclarations {
       bool is_deleted = false;
       ValuePattern noexcept_expr;
       ValuePattern constraint_expr;
+      ValuePattern body;
     };
     struct TemplateMethodParam {
       string name;

@@ -1691,6 +1691,8 @@ Json ModuleDeclarations::json() const {
             drow["noexcept_expr"] = d.noexcept_expr->json();
           if (d.constraint_expr)
             drow["constraint_expr"] = d.constraint_expr->json();
+          if (d.body)
+            drow["body"] = d.body->json();
           if (d.access != Access::Public)
             drow["access"] = access_name(d.access);
           ds.push_back(std::move(drow));
@@ -2818,11 +2820,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           if (!drow.get("constraint_expr").null())
             constraint_expr =
                 read_value(drow.at("constraint_expr"), entry.parameters);
-          require(is_defaulted != is_deleted);
+          ValuePattern body_val;
+          if (!drow.get("body").null()) {
+            require(!is_defaulted && !is_deleted);
+            body_val = read_value(drow.at("body"), entry.parameters,
+                                  earlier_fields, true, 0, true, false,
+                                  !body.bases.empty(), true, true);
+          } else {
+            require(is_defaulted != is_deleted);
+          }
           body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
               site(drow), read_access(drow), drow.at("constexpr").boolean(),
               is_noexcept, is_defaulted, is_deleted, std::move(noexcept_expr),
-              std::move(constraint_expr)});
+              std::move(constraint_expr), std::move(body_val)});
         }
       }
       if (!record.get("methods").null()) {

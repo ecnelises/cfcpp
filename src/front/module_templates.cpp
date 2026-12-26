@@ -242,7 +242,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &d : pattern.dtors)
         body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
             d.loc, d.access, d.is_constexpr, d.is_noexcept, d.is_defaulted,
-            d.is_deleted, d.noexcept_expr, d.constraint_expr});
+            d.is_deleted, d.noexcept_expr, d.constraint_expr, d.body});
       for (auto &c : pattern.ctors) {
         ClassTemplate::TemplateCtor entry_c;
         entry_c.location = c.loc;
@@ -588,13 +588,16 @@ void ModuleDeclarations::restore_templates(Context &ctx,
              rebind_enums(a.constraint_expr, ctx, scope)});
       }
       for (auto &d : body.dtors) {
-        if (body.is_union || (d.is_noexcept && d.noexcept_expr) ||
-            d.is_defaulted == d.is_deleted)
+        bool valid_kind = (d.is_defaulted && !d.is_deleted && !d.body) ||
+                          (!d.is_defaulted && d.is_deleted && !d.body) ||
+                          (!d.is_defaulted && !d.is_deleted && bool(d.body));
+        if (body.is_union || (d.is_noexcept && d.noexcept_expr) || !valid_kind)
           invalid(d.location, "invalid destructor in template");
         pattern->dtors.push_back(DependentClass::SpecialDtor{
             d.location, d.access, d.is_constexpr, d.is_noexcept, d.is_defaulted,
             d.is_deleted, rebind_enums(d.noexcept_expr, ctx, scope),
-            rebind_enums(d.constraint_expr, ctx, scope)});
+            rebind_enums(d.constraint_expr, ctx, scope),
+            rebind_enums(d.body, ctx, scope)});
       }
       for (auto &c : body.ctors) {
         if (body.is_union || (c.is_explicit && c.explicit_expr) ||
