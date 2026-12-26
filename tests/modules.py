@@ -1879,6 +1879,7 @@ int main(){return first + *second;}""")
             self.assertNotIn("tokens", saved["units"][0])
             self.assertIn('"noexcept_expr"', dumped)
             self.assertIn('"constraint_expr"', dumped)
+            self.assertIn('"destructors"', dumped)
             (self.path / "semantic_special_constraints.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_special_constraints.cfmi",
@@ -1899,7 +1900,7 @@ int main(){return first + *second;}""")
             image = copy.deepcopy(saved)
             t = next(x for x in image["units"][0]["declarations"]["templates"]
                      if x["name"] == "Cell")
-            t["record"]["destructor"]["noexcept"] = True
+            t["record"]["destructors"][0]["noexcept"] = True
             self.write("bad1.cfmi", json.dumps(image))
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad1.cfmi", "use.cpp")
@@ -2659,7 +2660,7 @@ int main(){return first + *second;}""")
             self.assertIn("declarations", saved["units"][0])
             self.assertNotIn("tokens", saved["units"][0])
             self.assertIn('"assignments"', dumped)
-            self.assertIn('"destructor"', dumped)
+            self.assertIn('"destructors"', dumped)
             (self.path / "semantic_template_special.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_template_special.cfmi",
@@ -2693,7 +2694,7 @@ int main(){return first + *second;}""")
                 t["record"]["assignments"][0]["deleted"] = True
             def both_dtor(d):
                 t = next(x for x in d["templates"] if x["name"] == "Dead")
-                t["record"]["destructor"]["defaulted"] = True
+                t["record"]["destructors"][0]["defaulted"] = True
             for corrupt in (both_assign, both_dtor):
                 with self.subTest(fn=corrupt.__name__):
                     image = copy.deepcopy(saved)

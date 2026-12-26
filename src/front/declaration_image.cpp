@@ -1668,20 +1668,23 @@ Json ModuleDeclarations::json() const {
         }
         rec["assignments"] = std::move(as);
       }
-      if (r.dtor) {
-        auto &d = *r.dtor;
-        Json drow{{"location", site(d.location)},
-                  {"constexpr", d.is_constexpr},
-                  {"noexcept", d.is_noexcept},
-                  {"defaulted", d.is_defaulted},
-                  {"deleted", d.is_deleted}};
-        if (d.noexcept_expr)
-          drow["noexcept_expr"] = d.noexcept_expr->json();
-        if (d.constraint_expr)
-          drow["constraint_expr"] = d.constraint_expr->json();
-        if (d.access != Access::Public)
-          drow["access"] = access_name(d.access);
-        rec["destructor"] = std::move(drow);
+      if (!r.dtors.empty()) {
+        Json::Array ds;
+        for (auto &d : r.dtors) {
+          Json drow{{"location", site(d.location)},
+                    {"constexpr", d.is_constexpr},
+                    {"noexcept", d.is_noexcept},
+                    {"defaulted", d.is_defaulted},
+                    {"deleted", d.is_deleted}};
+          if (d.noexcept_expr)
+            drow["noexcept_expr"] = d.noexcept_expr->json();
+          if (d.constraint_expr)
+            drow["constraint_expr"] = d.constraint_expr->json();
+          if (d.access != Access::Public)
+            drow["access"] = access_name(d.access);
+          ds.push_back(std::move(drow));
+        }
+        rec["destructors"] = std::move(ds);
       }
       if (!r.methods.empty()) {
         Json::Array ms;
@@ -2777,32 +2780,28 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                std::move(constraint_expr)});
         }
       }
-      if (!record.get("destructor").null()) {
+      if (!record.get("destructors").null()) {
         require(!body.is_union);
-        auto &drow = record.at("destructor");
-        bool is_defaulted = drow.at("defaulted").boolean();
-        bool is_deleted = drow.at("deleted").boolean();
-        bool is_noexcept = drow.at("noexcept").boolean();
-        ValuePattern noexcept_expr;
-        if (!drow.get("noexcept_expr").null()) {
-          require(!is_noexcept);
-          noexcept_expr =
-              read_value(drow.at("noexcept_expr"), entry.parameters);
+        for (auto &drow : record.at("destructors").array()) {
+          bool is_defaulted = drow.at("defaulted").boolean();
+          bool is_deleted = drow.at("deleted").boolean();
+          bool is_noexcept = drow.at("noexcept").boolean();
+          ValuePattern noexcept_expr;
+          if (!drow.get("noexcept_expr").null()) {
+            require(!is_noexcept);
+            noexcept_expr =
+                read_value(drow.at("noexcept_expr"), entry.parameters);
+          }
+          ValuePattern constraint_expr;
+          if (!drow.get("constraint_expr").null())
+            constraint_expr =
+                read_value(drow.at("constraint_expr"), entry.parameters);
+          require(is_defaulted != is_deleted);
+          body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
+              site(drow), read_access(drow), drow.at("constexpr").boolean(),
+              is_noexcept, is_defaulted, is_deleted, std::move(noexcept_expr),
+              std::move(constraint_expr)});
         }
-        ValuePattern constraint_expr;
-        if (!drow.get("constraint_expr").null())
-          constraint_expr =
-              read_value(drow.at("constraint_expr"), entry.parameters);
-        require(is_defaulted != is_deleted);
-        body.dtor =
-            ClassTemplate::TemplateSpecialDtor{site(drow),
-                                               read_access(drow),
-                                               drow.at("constexpr").boolean(),
-                                               is_noexcept,
-                                               is_defaulted,
-                                               is_deleted,
-                                               std::move(noexcept_expr),
-                                               std::move(constraint_expr)};
       }
       if (!record.get("methods").null()) {
         require(!body.is_union);

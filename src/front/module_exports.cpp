@@ -454,21 +454,24 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["assignments"] = std::move(as);
           }
-          if (r.dtor) {
-            auto &d = *r.dtor;
-            Json drow{{"location", location(d.loc)},
-                      {"constexpr", d.is_constexpr},
-                      {"noexcept", d.is_noexcept},
-                      {"defaulted", d.is_defaulted},
-                      {"deleted", d.is_deleted}};
-            if (d.noexcept_expr)
-              drow["noexcept_expr"] = d.noexcept_expr->json();
-            if (d.constraint_expr)
-              drow["constraint_expr"] = d.constraint_expr->json();
-            if (d.access != Access::Public)
-              drow["access"] =
-                  d.access == Access::Private ? "private" : "protected";
-            rec["destructor"] = std::move(drow);
+          if (!r.dtors.empty()) {
+            Json::Array ds;
+            for (auto &d : r.dtors) {
+              Json drow{{"location", location(d.loc)},
+                        {"constexpr", d.is_constexpr},
+                        {"noexcept", d.is_noexcept},
+                        {"defaulted", d.is_defaulted},
+                        {"deleted", d.is_deleted}};
+              if (d.noexcept_expr)
+                drow["noexcept_expr"] = d.noexcept_expr->json();
+              if (d.constraint_expr)
+                drow["constraint_expr"] = d.constraint_expr->json();
+              if (d.access != Access::Public)
+                drow["access"] =
+                    d.access == Access::Private ? "private" : "protected";
+              ds.push_back(std::move(drow));
+            }
+            rec["destructors"] = std::move(ds);
           }
           if (!r.methods.empty()) {
             Json::Array ms;

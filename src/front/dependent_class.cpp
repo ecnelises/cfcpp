@@ -682,8 +682,6 @@ DependentClass::parse(Context &ctx, const Template &def) {
           !explicit_expr && !saw_consteval && s + 6 < members.size() &&
           members[s].is("~") && members[s + 1].is(body[1].text) &&
           members[s + 2].is("(") && members[s + 3].is(")")) {
-        if (result->dtor)
-          return {};
         size_t tail = s + 4;
         bool is_noexcept = false;
         ValuePattern noexcept_expr;
@@ -707,14 +705,10 @@ DependentClass::parse(Context &ctx, const Template &def) {
               members[tail + 1].is("delete")) ||
             !members[tail + 2].is(";"))
           return {};
-        result->dtor = SpecialDtor{members[s].loc,
-                                   current_access,
-                                   saw_constexpr,
-                                   is_noexcept,
-                                   members[tail + 1].is("default"),
-                                   members[tail + 1].is("delete"),
-                                   std::move(noexcept_expr),
-                                   std::move(constraint_expr)};
+        result->dtors.push_back(SpecialDtor{
+            members[s].loc, current_access, saw_constexpr, is_noexcept,
+            members[tail + 1].is("default"), members[tail + 1].is("delete"),
+            std::move(noexcept_expr), std::move(constraint_expr)});
         members = members.subspan(tail + 3);
         continue;
       }
@@ -1877,6 +1871,10 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       f.hidden_in.push_back(&record);
     }
     f.symbol = ctx.mangle(f);
+    if (eq.constraint_expr)
+      f.symbol +=
+          "$Q" +
+          hex_bytes(render(eq.constraint_expr->canonical_tokens(def), true));
     auto *entry = ctx.introduce_function(std::move(f));
     if (eq.constraint_expr)
       ctx.member_constraints.insert_or_assign(
@@ -1987,6 +1985,10 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       if (tc.is_defaulted)
         f.body = ctx.make(N::Block, tc.loc, nullptr, {});
       f.symbol = ctx.mangle(f);
+      if (tc.constraint_expr)
+        f.symbol +=
+            "$Q" +
+            hex_bytes(render(tc.constraint_expr->canonical_tokens(def), true));
       Function *introduced = ctx.introduce_function(std::move(f));
       if (tc.constraint_expr)
         ctx.member_constraints.insert_or_assign(
@@ -2017,6 +2019,10 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.weak = true;
     f.defined = true;
     f.symbol = ctx.mangle(f);
+    if (tc.constraint_expr)
+      f.symbol +=
+          "$Q" +
+          hex_bytes(render(tc.constraint_expr->canonical_tokens(def), true));
     Function *introduced = ctx.introduce_function(std::move(f));
     if (tc.constraint_expr)
       ctx.member_constraints.insert_or_assign(
@@ -2186,6 +2192,10 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     if (ta.is_defaulted)
       f.body = ctx.make(N::Block, ta.loc, nullptr, {});
     f.symbol = ctx.mangle(f);
+    if (ta.constraint_expr)
+      f.symbol +=
+          "$Q" +
+          hex_bytes(render(ta.constraint_expr->canonical_tokens(def), true));
     Function *introduced = ctx.introduce_function(std::move(f));
     if (ta.constraint_expr)
       ctx.member_constraints.insert_or_assign(
@@ -2195,51 +2205,55 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                           def.scope, &record, template_depth},
               introduced->self, true});
   }
-  if (pattern.dtor) {
-    auto &td = *pattern.dtor;
-    bool dtor_ok =
-        !td.constraint_expr ||
-        constant(ctx, boolean(require_input(td.constraint_expr->substitute(
-                          ctx, def, scopes.back())))) != 0;
-    if (dtor_ok) {
-      Function f;
-      f.owner = &record;
-      f.name = record.name + "::~" + unqualified(record.name);
-      f.loc = td.loc;
-      f.access = td.access;
-      f.declared_at = ++record.declaration_count;
-      f.dtor = true;
-      f.result = ty[K::Void];
-      f.constant = td.is_constexpr;
-      f.constrained = bool(td.constraint_expr);
-      if (td.noexcept_expr) {
-        f.no_throw =
-            constant(ctx, boolean(require_input(td.noexcept_expr->substitute(
-                              ctx, def, scopes.back())))) != 0;
-        f.explicit_noexcept = true;
-      } else {
-        f.no_throw = td.is_noexcept;
-        f.explicit_noexcept = td.is_noexcept;
-      }
-      f.defaulted = td.is_defaulted;
-      f.is_deleted = td.is_deleted;
-      f.inline_decl = !td.is_deleted;
-      f.weak = true;
-      f.defined = true;
-      f.self =
-          ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
-      if (td.is_defaulted)
-        f.body = ctx.make(N::Block, td.loc, nullptr, {});
-      f.symbol = ctx.mangle(f);
-      Function *introduced = ctx.introduce_function(std::move(f));
-      if (td.constraint_expr)
-        ctx.member_constraints.insert_or_assign(
-            introduced,
-            MemberConstraint{
-                DelayedBody{td.constraint_expr->canonical_tokens(def), scopes,
-                            def.scope, &record, template_depth},
-                introduced->self, true});
+  for (auto &td : pattern.dtors) {
+    if (td.constraint_expr) {
+      bool satisfied =
+          constant(ctx, boolean(require_input(td.constraint_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      if (!satisfied)
+        continue;
     }
+    Function f;
+    f.owner = &record;
+    f.name = record.name + "::~" + unqualified(record.name);
+    f.loc = td.loc;
+    f.access = td.access;
+    f.declared_at = ++record.declaration_count;
+    f.dtor = true;
+    f.result = ty[K::Void];
+    f.constant = td.is_constexpr;
+    f.constrained = bool(td.constraint_expr);
+    if (td.noexcept_expr) {
+      f.no_throw =
+          constant(ctx, boolean(require_input(td.noexcept_expr->substitute(
+                            ctx, def, scopes.back())))) != 0;
+      f.explicit_noexcept = true;
+    } else {
+      f.no_throw = td.is_noexcept;
+      f.explicit_noexcept = td.is_noexcept;
+    }
+    f.defaulted = td.is_defaulted;
+    f.is_deleted = td.is_deleted;
+    f.inline_decl = !td.is_deleted;
+    f.weak = true;
+    f.defined = true;
+    f.self =
+        ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
+    if (td.is_defaulted)
+      f.body = ctx.make(N::Block, td.loc, nullptr, {});
+    f.symbol = ctx.mangle(f);
+    if (td.constraint_expr)
+      f.symbol +=
+          "$Q" +
+          hex_bytes(render(td.constraint_expr->canonical_tokens(def), true));
+    Function *introduced = ctx.introduce_function(std::move(f));
+    if (td.constraint_expr)
+      ctx.member_constraints.insert_or_assign(
+          introduced,
+          MemberConstraint{
+              DelayedBody{td.constraint_expr->canonical_tokens(def), scopes,
+                          def.scope, &record, template_depth},
+              introduced->self, true});
   }
   for (auto &tm : pattern.methods) {
     if (tm.constraint_expr) {
@@ -2312,6 +2326,10 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.instantiated = true;
     f.pattern = &def;
     f.symbol = ctx.mangle(f);
+    if (tm.constraint_expr)
+      f.symbol +=
+          "$Q" +
+          hex_bytes(render(tm.constraint_expr->canonical_tokens(def), true));
     Function *mf = ctx.introduce_function(std::move(f));
     if (tm.constraint_expr)
       ctx.member_constraints.insert_or_assign(

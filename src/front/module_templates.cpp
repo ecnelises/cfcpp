@@ -236,12 +236,10 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.assigns.push_back({a.loc, a.access, a.is_move, a.is_constexpr,
                                 a.is_noexcept, a.is_defaulted, a.is_deleted,
                                 a.noexcept_expr, a.constraint_expr});
-      if (pattern.dtor) {
-        auto &d = *pattern.dtor;
-        body.dtor = ClassTemplate::TemplateSpecialDtor{
-            d.loc,          d.access,     d.is_constexpr,  d.is_noexcept,
-            d.is_defaulted, d.is_deleted, d.noexcept_expr, d.constraint_expr};
-      }
+      for (auto &d : pattern.dtors)
+        body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
+            d.loc, d.access, d.is_constexpr, d.is_noexcept, d.is_defaulted,
+            d.is_deleted, d.noexcept_expr, d.constraint_expr});
       for (auto &c : pattern.ctors) {
         ClassTemplate::TemplateCtor entry_c;
         entry_c.location = c.loc;
@@ -576,20 +574,14 @@ void ModuleDeclarations::restore_templates(Context &ctx,
              rebind_enums(a.noexcept_expr, ctx, scope),
              rebind_enums(a.constraint_expr, ctx, scope)});
       }
-      if (body.dtor) {
-        auto &d = *body.dtor;
+      for (auto &d : body.dtors) {
         if (body.is_union || (d.is_noexcept && d.noexcept_expr) ||
             d.is_defaulted == d.is_deleted)
           invalid(d.location, "invalid destructor in template");
-        pattern->dtor = DependentClass::SpecialDtor{
-            d.location,
-            d.access,
-            d.is_constexpr,
-            d.is_noexcept,
-            d.is_defaulted,
-            d.is_deleted,
-            rebind_enums(d.noexcept_expr, ctx, scope),
-            rebind_enums(d.constraint_expr, ctx, scope)};
+        pattern->dtors.push_back(DependentClass::SpecialDtor{
+            d.location, d.access, d.is_constexpr, d.is_noexcept, d.is_defaulted,
+            d.is_deleted, rebind_enums(d.noexcept_expr, ctx, scope),
+            rebind_enums(d.constraint_expr, ctx, scope)});
       }
       for (auto &c : body.ctors) {
         if (body.is_union || (c.is_explicit && c.explicit_expr) ||

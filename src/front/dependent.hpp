@@ -178,7 +178,7 @@ struct DependentClass {
   vector<EnumImport> using_enums;
   vector<DefaultedEq> defaulted_eqs;
   vector<SpecialAssign> assigns;
-  std::optional<SpecialDtor> dtor;
+  vector<SpecialDtor> dtors;
   vector<Ctor> ctors;
   vector<Method> methods;
   vector<Field> fields;

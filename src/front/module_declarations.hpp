@@ -405,7 +405,7 @@ struct ModuleDeclarations {
     vector<Aggregate::ClassUsingEnum> using_enums;
     vector<TemplateDefaultedEq> defaulted_eqs;
     vector<TemplateSpecialAssign> assigns;
-    std::optional<TemplateSpecialDtor> dtor;
+    vector<TemplateSpecialDtor> dtors;
     vector<TemplateCtor> ctors;
     vector<TemplateMethod> methods;
     vector<Member> fields;
