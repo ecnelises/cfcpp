@@ -23,7 +23,7 @@ python3 tests/conformance/run.py --bin build/bin --targets vm \
 
 - `make regression` Run compiler, tool protocol, object file, and end-to-end regressions.
 - `make test` also runs the [embedding and provider checks](../../docs/engine.md), tests the detector itself and runs clause tests for the VM and build machine targets.
-- `make conformance-all` Select the seven matrix targets. The experimental freestanding [Wasm tests](../../docs/wasm.md) run separately with `make wasm`. Optional tools include lld, QEMU user, and the Python Unicorn package. Cross-host Windows and Darwin execution uses CPU emulators with a limited runtime model. Darwin runs natively on Apple Silicon.
+- `make conformance-all` selects the eight matrix targets. The experimental freestanding [Wasm tests](../../docs/wasm.md) run separately with `make wasm`. Optional tools include lld, QEMU user, and the Python Unicorn package. Cross-host Windows and Darwin execution uses CPU emulators with a limited runtime model. Darwin runs natively on Apple Silicon.
 - `make conformance-strict` accepts only all PASS. Use `TEST_FLAGS='--targets all'` to extend to all targets. Normal mode allows precisely registered XFAIL and explicit SKIP, so that other regressions can be detected while unimplemented features remain.
 - `build/conformance.json` and `build/conformance.xml` are the machine report and the JUnit report, respectively. The full-target and strict-mode outputs are written to the `matrix` and `strict` files in the same directory. Each JSON record includes the draft, clause tag, number, original link, test case summary, target, optimization level, and observations. Different configurations reuse the same source code, so counts must distinguish between the number of unique test cases and the number of runs.
 
@@ -166,6 +166,12 @@ Supports target prefixes containing `lib/crt1.o` directly and Debian cross-insta
 ### Validation boundaries for Windows and Darwin
 
 On Apple Silicon, `--targets vm,host` selects the checked VM and native Darwin. The native runner uses system `ld`, dyld and libSystem. Use `make darwin` for additional split-object and mixed-compiler tests.
+
+On x64 Windows, `--targets x86_64-windows,x86_64-windows-msvc` runs both
+[native ABI profiles](../../docs/windows.md). Hosted filesystem tests
+can request `filesystem_links = true` to check the host's link privileges
+independently of the implementation. Their native Windows observations
+include [the denied operations](../../docs/filesystem.md#checks).
 
 For cross-host tests, the linker generates PE32+ and Mach-O files using UCRT import declarations and the libSystem text interface, respectively. The test loader parses the PE import table, the Mach-O indirect symbol table, and dynamic library ordinals, then executes the target machine code in Unicorn. The test model implements only a subset of the declared C interfaces, including heap allocation, basic string operations, [file and formatted input/output](../../docs/cstdio.md). Actual calls to unmodeled interfaces result in test errors. The imports section of the report lists the names of imported functions from the file, including those on the execution path that were not called.
 

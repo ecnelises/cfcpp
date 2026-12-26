@@ -4,8 +4,9 @@ clauses = ["fs.op.copy", "fs.op.copy.file", "fs.op.copy.symlink", "fs.enum.copy.
 mode = "run"
 result = 42
 hosted = true
+filesystem_links = true
 */
-#include <filesystem>
+#include "filesystem_links.hpp"
 #include <fstream>
 namespace fs = std::filesystem;
 using O = fs::copy_options;
@@ -35,9 +36,11 @@ int main() {
   if (!fs::copy_file(p, q, O::update_existing, ec) || ec ||
       fs::file_size(q) != 17055)
     return 5;
-  fs::copy(p, "copy/link", O::create_hard_links);
-  if (fs::copy_file(p, "copy/link", O::overwrite_existing, ec) || !ec ||
-      fs::file_size(p) != 17055)
+  fs::copy(p, "copy/link", O::create_hard_links, ec);
+  if (!created("copy/link", ec, true))
+    return 11;
+  if (hard && (fs::copy_file(p, "copy/link", O::overwrite_existing, ec) ||
+               !ec || fs::file_size(p) != 17055))
     return 6;
   fs::copy("copy/src", "copy/shallow");
   if (!fs::exists("copy/shallow/data") || fs::exists("copy/shallow/a"))
@@ -45,12 +48,14 @@ int main() {
   fs::copy("copy/src", "copy/dirs", O::recursive | O::directories_only);
   if (!fs::is_directory("copy/dirs/a") || fs::exists("copy/dirs/data"))
     return 8;
-  fs::create_symlink("data", "copy/src/s");
+  fs::create_symlink("data", "copy/src/s", ec);
+  if (!created("copy/src/s", ec))
+    return 12;
   fs::copy("copy/src", "copy/deep", O::recursive | O::copy_symlinks);
   if (fs::file_size("copy/deep/a/data") != 17055 ||
-      fs::read_symlink("copy/deep/s") != "data")
+      (symbolic && fs::read_symlink("copy/deep/s") != "data"))
     return 9;
-  if (fs::remove_all("copy") != 16)
+  if (fs::remove_all("copy") != 13u + hard + 2u * symbolic)
     return 10;
   return 42;
 }

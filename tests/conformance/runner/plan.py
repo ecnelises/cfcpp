@@ -16,7 +16,7 @@ PROFILES = {"constexpr-library-ub": "The constant evaluator rejects modeled libr
             "wide-utf8": "Wide streams use UTF-8 as their external encoding",
             "global-c-names": "The selected C++ wrappers expose C typedefs, allocation, numeric conversion, locale and string functions in both namespaces"}
 FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdin",
-          "stdin_hex", "stdout", "stderr", "hosted", "profile"}
+          "stdin_hex", "stdout", "stderr", "hosted", "profile", "filesystem_links"}
 TAG = re.compile(r"^/\* cf-test\n(.*?)\n\*/\n", re.DOTALL)
 
 
@@ -42,6 +42,7 @@ class Case:
     stdin_hex: str = ""
     profile: str = ""
     call_line: int = 0
+    filesystem_links: bool = False
 
     @property
     def ifndr(self):
@@ -158,7 +159,12 @@ def parse_case(path, root, lookup):
         if mode == "constexpr":
             require("static_assert" in source, "constexpr case must contain a static_assert")
         if mode == "run":
-            fields = {"stdin", "stdin_hex", "stdout", "stderr", "result", "hosted", "profile"}
+            fields = {"stdin", "stdin_hex", "stdout", "stderr", "result", "hosted", "profile",
+                      "filesystem_links"}
+            if "filesystem_links" in cfg:
+                require(type(cfg["filesystem_links"]) is bool and cfg.get("hosted") is True and
+                        any(label.startswith("fs.") for label in labels),
+                        "filesystem_links requires a hosted filesystem case")
             if "profile" in cfg:
                 require(isinstance(cfg["profile"], str) and cfg["profile"] in PROFILES,
                         "unknown implementation profile")

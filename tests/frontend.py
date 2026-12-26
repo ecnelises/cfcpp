@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from backend import TARGETS, host_target, linker_for, runs_natively
+from conformance.runner.links import denied_links, link_defines
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -332,25 +333,7 @@ int main() { example::Site::record(); }
                         self.assertEqual(run.returncode, 42, run.stderr)
 
         def test_filesystem_tree(self):
-            flags = []
-            if os.name == "nt":
-                # Check the host's privileges independently of the target
-                # library. Exercise its error paths when links are denied.
-                with tempfile.TemporaryDirectory() as tmp:
-                    base = Path(tmp)
-                    try:
-                        (base / "sym").symlink_to(".", target_is_directory=True)
-                    except OSError as error:
-                        if error.winerror != 1314:
-                            raise
-                        flags.append("-DTEST_DENY_SYMLINK")
-                    (base / "file").touch()
-                    try:
-                        (base / "alias").hardlink_to(base / "file")
-                    except OSError as error:
-                        if error.winerror != 5:
-                            raise
-                        flags.append("-DTEST_DENY_HARDLINK")
+            flags = link_defines(denied_links()) if os.name == "nt" else []
             self.check_native_model("filesystem_tree", 20,
                                     "1024 binary copies and 128 directory levels\n", *flags)
 

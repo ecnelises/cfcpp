@@ -12,6 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from . import edg, limits
+from .links import denied_links, link_defines
 from .plan import VM_MODES
 
 
@@ -53,6 +54,7 @@ class Verdict:
     engine: str = ""
     imports: tuple[str, ...] = ()
     reference_diagnostic: dict | None = None
+    denied_links: tuple[str, ...] | None = None
 
 
 def outcome(verdict, gap=None):
@@ -379,9 +381,16 @@ def run_one(job, binary, host, timeout, translation=None):
     try:
         with TemporaryDirectory(prefix="cfcpp-case-") as work:
             tmp = Path(work)
+            denied = None
+            defines = []
+            if case.filesystem_links and os.name == "nt" and runs_natively(host, target):
+                denied = denied_links(tmp)
+                defines = link_defines(denied)
             if job.reference:
                 phase = "reference"
-                return reference(job, tmp, timeout)
+                if defines:
+                    job = replace(job, reference_args=(*job.reference_args, *defines))
+                return replace(reference(job, tmp, timeout), denied_links=denied)
 
             def tool(name, *args, input=None, cwd=tmp):
                 return invoke([binary / f"cfcpp-{name}", "--json", *args], cwd, timeout, input)
@@ -397,7 +406,7 @@ def run_one(job, binary, host, timeout, translation=None):
             # one as a note. Keep the primary file as the diagnostic site.
             sources = ([*case.extra_sources(), case.path] if case.ifndr else
                        [case.path, *case.extra_sources()])
-            args = [*flags, f"--target={target}", f"-std={job.standard}", *sources]
+            args = [*flags, *defines, f"--target={target}", f"-std={job.standard}", *sources]
             if case.mode == "diagnose":
                 phase = "check"
                 return diagnostic(tool("check", *args), phase, case, True)
@@ -447,7 +456,8 @@ def run_one(job, binary, host, timeout, translation=None):
                 return (error if binary_output.returncode < 0 else failure)(phase, text)
             phase = "execute"
             if target != "vm":
-                return native(job, exe, host, tmp, timeout, binary.parent / "models")
+                result = native(job, exe, host, tmp, timeout, binary.parent / "models")
+                return replace(result, denied_links=denied)
             # The linked VM image is a file. Pipe guest input separately
             # so zero bytes and newlines are preserved without argv limits.
             proc = tool("vm", exe, "--stdin=-", input=case.input_bytes, cwd=runtime_dir(tmp))

@@ -108,6 +108,13 @@ the harness checks link privileges first and expects the corresponding
 error code if the host denies link creation.
 `python3 tests/conformance/run.py --bin build/bin --filter /filesystem-`
 also checks negative results, directory ranges and timestamps.
+Cases with `filesystem_links = true` [probe native Windows link privileges](../tests/conformance/runner/links.py)
+in the test directory before translation. The JSON observation lists
+`denied_links`. If Windows rejects hard links with access denied or
+symbolic links with privilege not held, the case checks that the library
+reports the corresponding error and leaves no link. Other operations on
+the tree still run. The VM and the emulators exercise successful creation
+independently of the host account.
 The [test model](../tests/filesystem_model.py) decodes file system calls
 from Mach-O and PE binaries in Unicorn. These tests check ABI argument
 passing, record offsets and the library's interpretation of simulated OS

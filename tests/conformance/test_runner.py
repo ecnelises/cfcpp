@@ -16,7 +16,7 @@ import time
 import tomllib
 from types import SimpleNamespace
 import hashlib
-from runner import audit, bootstrap, edg, limits
+from runner import audit, bootstrap, edg, limits, links
 from runner.snapshot import TOOLS, alias_tool, snapshot, tool_name, verify_snapshot
 from subprocess import CompletedProcess
 import unittest
@@ -61,6 +61,43 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(self.verdict(json.dumps(self.record).encode()), "PASS")
         self.record["notes"][0]["location"]["file"] = "unrelated.cc"
         self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
+
+    def test_filesystem_privileges(self):
+        with patch.object(Path, "symlink_to") as sym, patch.object(Path, "hardlink_to") as hard:
+            self.assertEqual(links.denied_links(), ())
+            denied = OSError("access denied")
+            denied.winerror = 5
+            privilege = OSError("privilege not held")
+            privilege.winerror = 1314
+            sym.side_effect = privilege
+            self.assertEqual(links.denied_links(), ("symlink",))
+            hard.side_effect = denied
+            self.assertEqual(links.link_defines(links.denied_links()),
+                             ["-DTEST_DENY_SYMLINK", "-DTEST_DENY_HARDLINK"])
+            sym.side_effect = denied
+            with self.assertRaises(OSError):
+                links.denied_links()
+            sym.side_effect = None
+            hard.side_effect = privilege
+            with self.assertRaises(OSError):
+                links.denied_links()
+
+    def test_filesystem_plan(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "suite/links.cpp"
+            path.parent.mkdir()
+            source = ('/* cf-test\npurpose = "probe the link privileges"\n'
+                      'clauses = ["fs.op.create.symlink"]\nmode = "run"\nresult = 42\n'
+                      'hosted = true\nfilesystem_links = true\n*/\nint main(){return 42;}\n')
+            for invalid in (source.replace("hosted = true", "hosted = false"),
+                            source.replace("fs.op.create.symlink", "dcl.pre"),
+                            source.replace("filesystem_links = true", "filesystem_links = 1")):
+                path.write_text(invalid)
+                with self.assertRaisesRegex(ValueError, "filesystem_links"):
+                    load_cases(root)
+            path.write_text(source)
+            self.assertTrue(load_cases(root)[0][0].filesystem_links)
 
     def test_constexpr_call_chain(self):
         with TemporaryDirectory() as work:
