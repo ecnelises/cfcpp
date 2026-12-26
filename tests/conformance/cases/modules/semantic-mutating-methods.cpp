@@ -13,11 +13,20 @@ constexpr int run_all() {
   a.add(10);
   a.clamp_min(20);
   int mid = a.add_and_get(10);
+  a.apply_step(25, 2);
+  a.apply_step(35, 1);
+  int after_abs = a.add_abs_and_get(-3);
+  a.skip_zero_add(0);
+  a.skip_zero_add(2);
+  a.count_neg_only(-1);
+  a.count_neg_only(2);
   int extra = 0;
   add_to(&extra, 12);
   bump_if_pos(&extra, -5);
   bump_if_pos(&extra, 0);
-  return a.steps() == 2 && mid == 30 ? a.get() + extra : 1;
+  return a.steps() == 7 && mid == 30 && after_abs == 38 && extra == 12
+             ? a.get()
+             : 1;
 }
 
 static_assert(run_all() == 42);

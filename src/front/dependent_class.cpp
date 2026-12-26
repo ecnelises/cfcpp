@@ -1883,6 +1883,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       }
       if (node.op == "void_empty")
         return ctx.make(N::Block, node.loc, nullptr, {});
+      if (node.op == "void_return")
+        return ctx.make(N::Return, node.loc, nullptr, {});
       if (node.op == "void_stmt" && node.left)
         return require_input(node.left->substitute(ctx, def, scopes.back(),
                                                    nullptr, f.self, &record,
@@ -1891,7 +1893,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
         Expr first =
             (node.left->op == "if" || node.left->op == "if_constexpr" ||
              node.left->op == "let" || node.left->op == "let_constexpr" ||
-             node.left->op == "seq")
+             node.left->op == "seq" || node.left->op == "void_return" ||
+             node.left->op == "void_empty" || node.left->op == "void_stmt")
                 ? self_fn(self_fn, *node.left)
                 : require_input(node.left->substitute(ctx, def, scopes.back(),
                                                       nullptr, f.self, &record,

@@ -20,6 +20,35 @@ export template <class T> struct Accumulator {
     count++;
     return total;
   }
+  constexpr void apply_step(T lo, T delta) {
+    if (total < lo)
+      total = lo;
+    else
+      total += delta;
+    ++count;
+  }
+  constexpr T add_abs_and_get(T x) {
+    if (x > 0) {
+      total += x;
+    } else {
+      total -= x;
+    }
+    ++count;
+    return total;
+  }
+  constexpr void skip_zero_add(T x) {
+    if (x == 0)
+      return;
+    total += x;
+    ++count;
+  }
+  constexpr void count_neg_only(T x) {
+    if (x < 0) {
+      ++count;
+      return;
+    }
+    total += x;
+  }
   constexpr T get() const { return total; }
   constexpr int steps() const { return count; }
 };

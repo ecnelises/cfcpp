@@ -704,6 +704,9 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
     } else if (kind == "void-empty") {
       require(in_if);
       node->op = "void_empty";
+    } else if (kind == "void-return") {
+      require(in_if);
+      node->op = "void_return";
     } else if (kind == "void-stmt") {
       require(in_if);
       node->op = "void_stmt";
