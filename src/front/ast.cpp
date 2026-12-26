@@ -123,6 +123,56 @@ Ty Function::type(TypeSystem &ts) const {
   return ts.signature(ts.function(result, types, variadic), false, false,
                       K::Void, no_throw);
 }
+void Context::check_c_name(Variable &v) {
+  if (v.storage != Storage::Global || v.owner || v.block_static)
+    return;
+  if (!v.c_link) {
+    if (c_objects.contains(v.name) || c_functions.contains(v.name))
+      fail(v.loc, "global variable conflicts with C name '" + v.name + "'",
+           "E.linkage.conflict");
+    return;
+  }
+  auto id = unqualified(v.name);
+  auto global = globals.find(id);
+  if (c_functions.contains(id) ||
+      (global != globals.end() && !global->second->c_link))
+    fail(v.loc, "conflicting declaration of C name '" + id + "'",
+         "E.linkage.conflict");
+  auto &prior = c_objects[id];
+  if (prior && prior != &v) {
+    auto t = prior->type;
+    bool compatible = t == v.type || (t->array() && v.type->array() &&
+                                      (!t->count || !v.type->count) &&
+                                      t->elem == v.type->elem);
+    if (!compatible || v.thread_storage != prior->thread_storage)
+      fail(v.loc, "conflicting declarations of C variable '" + id + "'",
+           "E.linkage.conflict");
+    if (!v.external && !prior->external)
+      fail(v.loc, "multiple definitions of C variable '" + id + "'",
+           "E.linkage.definition");
+  }
+  if (!prior || !v.external || (prior->external && prior->type->incomplete()))
+    prior = &v;
+}
+void Context::check_c_name(Function &f, bool defining, const Loc &where) {
+  if (!f.c_link)
+    return;
+  auto id = unqualified(f.name);
+  if (c_objects.contains(id) || globals.contains(id))
+    fail(where, "conflicting declaration of C name '" + id + "'",
+         "E.linkage.conflict");
+  auto &prior = c_functions[id];
+  if (prior && prior != &f) {
+    if (f.type(types) != prior->type(types))
+      fail(where, "conflicting declarations of C function '" + id + "'",
+           "E.linkage.conflict");
+    if (defining && prior->defined)
+      fail(where, "multiple definitions of C function '" + id + "'",
+           "E.linkage.definition");
+  }
+  if (!prior || defining)
+    prior = &f;
+}
 Variable *Record::field(string_view s) const {
   for (auto *v : fields) {
     if (v->name == s)
@@ -372,6 +422,8 @@ Variable *Node::bit_field() const {
 // Namespace objects in a named module carry the module domain in name.
 // Recompute this symbol for imported declarations as well.
 string Variable::object_symbol(const Context &ctx) const {
+  if (c_link)
+    return unqualified(name);
   if (ctx.opt.target.abi == Target::MSVC)
     if (auto decorated = msvc_symbol(ctx, *this))
       return *decorated;
@@ -381,6 +433,8 @@ string Variable::object_symbol(const Context &ctx) const {
 }
 Json Variable::json() const {
   Json obj{{"name", name}, {"type", type->name}, {"location", loc.json()}};
+  if (c_link)
+    obj["c_link"] = true;
   if (!symbol.empty())
     obj["symbol"] = symbol;
   if (owner)
@@ -454,6 +508,8 @@ Json Function::json() const {
     j["access"] = string(access_name(access));
   if (no_return)
     j["noreturn"] = true;
+  if (c_link)
+    j["c_link"] = true;
   if (explicit_specialization)
     j["explicit_specialization"] = true;
   if (instantiation != Instantiation::Implicit)

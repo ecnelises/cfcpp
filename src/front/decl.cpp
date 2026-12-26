@@ -434,7 +434,7 @@ void Parser::parse_static_assert() {
                    (reason.empty() ? "" : ": " + diagnostic_text(reason)),
                "E.static_assert");
 }
-void Parser::item() {
+void Parser::item(bool direct_linkage) {
   Depth guard(*this);
   DeclarationAttributes prefix;
   attributes(&prefix);
@@ -487,14 +487,16 @@ void Parser::item() {
     auto language = pop();
     if (!language.is("\"C\"") && !language.is("\"C++\""))
       diagnostic(language.loc, "unknown language linkage");
-    bool old = c_link;
+    bool old = c_link, enclosing = linkage_spec;
+    linkage_spec = true;
     c_link = language.is("\"C\"");
     if (take("{")) {
       while (!take("}"))
         item();
     } else
-      item();
+      item(true);
     c_link = old;
+    linkage_spec = enclosing;
     return;
   }
   if ((is("module") || is("import")) && !lookup_type(peek().text))
@@ -560,7 +562,7 @@ void Parser::item() {
     prefix.check();
     return;
   }
-  declaration(true, false, false, std::move(prefix));
+  declaration(true, false, false, std::move(prefix), direct_linkage);
 }
 bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
                                      size_t declaration_start,
@@ -575,6 +577,9 @@ bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
   }
   if (!abbreviated)
     return false;
+  if (c_link && !owner)
+    diagnostic(d.loc, "a template cannot have C language linkage",
+               "E.linkage.template");
 
   auto &def = ctx.templates.emplace_back();
   def.first_declaration = ++ctx.declarations.epoch;
@@ -643,7 +648,7 @@ void check_default_order(const Vars &params) {
 } // namespace
 
 Expr Parser::declaration(bool global, bool field, bool decision,
-                         DeclarationAttributes prefix) {
+                         DeclarationAttributes prefix, bool direct_linkage) {
   auto loc = peek().loc;
   poll(ctx.opt.cancel, "parse");
   size_t declaration_start = pos;
@@ -666,6 +671,15 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                            : nullptr;
     return specifiers(spec, true, true);
   }();
+  // [dcl.link] Only the single-declaration form supplies an implicit
+  // extern. The declarations in braces keep their own storage classes.
+  if (direct_linkage) {
+    if (spec.is_static || spec.external || spec.thread_storage ||
+        spec.mutable_field)
+      diagnostic(loc, "storage class in a direct linkage specification",
+                 "E.linkage.storage");
+    spec.external = true;
+  }
   auto check_access = [&](Record *context, Function *function = nullptr) {
     for (auto &use : accesses)
       if (!use.declaring->permits(use.access, context, function))
@@ -894,6 +908,13 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // arguments. Only a scope operator outside those arguments qualifies
     // the declarator itself.
     bool qualified = global && !scope_of(d.name).empty();
+    if (global && !field && spec.is_static) {
+      auto it = ctx.globals.find(name);
+      if (it != ctx.globals.end() && !it->second->is_static)
+        diagnostic(d.loc,
+                   "static follows an external declaration of '" + name + "'",
+                   "E.linkage.storage");
+    }
     if (!accesses.empty()) {
       auto data = ctx.globals.find(name);
       check_access(qualified && data != ctx.globals.end() ? data->second->owner
@@ -972,10 +993,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       v->declared_alignment.requested = spec.align;
     v->block_static = spec.is_static && !global;
     v->mutable_field = spec.mutable_field;
-    v->is_static = spec.is_static ||
-                   (spec.constant && global && !spec.inline_decl) ||
-                   (!field && !v->owner && global && d.type->is_const &&
-                    !spec.external && !spec.inline_decl);
+    v->is_static =
+        spec.is_static ||
+        (spec.constant && global && !spec.inline_decl && !spec.external) ||
+        (!field && !v->owner && global && d.type->is_const && !spec.external &&
+         !spec.inline_decl);
     if (module_scope && !field && global && !module_scope->private_fragment &&
         !ns.contains("__anonymous")) {
       if (exporting && ctx.globals.contains(name) &&
@@ -1003,8 +1025,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         v->is_static = true;
       } else if (v->inline_storage)
         v->is_static = false;
+      v->c_link = c_link && !v->owner && !v->is_static;
       v->symbol = global || block_extern
-                      ? (c_link ? unqualified(name) : v->object_symbol(ctx))
+                      ? v->object_symbol(ctx)
                       : ".Lcf.local." + to_string(ctx.unique++);
       if (v->block_static && v->inline_storage)
         v->symbol = "__cf_static_" + hex_bytes(fn->symbol) + "_" +
@@ -1110,6 +1133,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         bindings[d.name] = binding;
       } else
         declare(v);
+      ctx.check_c_name(*v);
     }
     if (delay_data) {
       Tokens source(tokens.begin() + declaration_start,
@@ -1456,7 +1480,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         (current.params.size() != 1 || current.variadic))
       since(23, d.loc, "non-unary subscripting");
   }
-  current.c_link = c_link && !owner;
+  current.c_link = c_link && !owner && !current.local;
   current.ctor = ctor;
   current.dtor = dtor;
   current.is_virtual = spec.is_virtual;
@@ -1873,6 +1897,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc,
                  "incompatible language linkage for '" + current.name + "'",
                  "E.allocation.scope");
+    if (!owner && linkage_spec && prev->c_link != current.c_link)
+      diagnostic(d.loc,
+                 "conflicting language linkage for '" + current.name + "'",
+                 "E.linkage.language");
+    if (!owner && spec.is_static && !prev->local)
+      diagnostic(d.loc,
+                 "static follows an external declaration of '" + current.name +
+                     "'",
+                 "E.linkage.storage");
     if (prev->no_throw != current.no_throw)
       diagnostic(d.loc,
                  "incompatible exception specification for '" + current.name +
@@ -1979,6 +2012,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "function cannot be overloaded");
     f = ctx.introduce_function(std::move(current));
   }
+  ctx.check_c_name(*f, defined, d.loc);
   if (pending)
     ctx.member_constraints.insert_or_assign(f, std::move(*pending));
   if (delayed_spec)

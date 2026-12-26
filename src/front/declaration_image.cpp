@@ -1923,6 +1923,8 @@ Json ModuleDeclarations::json() const {
              {"constexpr", v.constant},
              {"inline", v.inline_storage},
              {"thread_local", v.thread_storage}};
+    if (v.c_link)
+      row["c_link"] = true;
     if (!v.value.empty())
       row["value"] = hex_bytes(v.value);
     if (!v.addresses.empty())
@@ -2964,6 +2966,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                row.at("constexpr").boolean(),
                row.at("inline").boolean(),
                row.at("thread_local").boolean()};
+      v.c_link = !row.get("c_link").null() && row.at("c_link").boolean();
       require(row.get("symbol").null());
       if (!row.get("value").null()) {
         auto &text = row.at("value").str();

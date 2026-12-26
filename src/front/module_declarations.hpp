@@ -92,6 +92,7 @@ struct ModuleDeclarations {
     // initializers belong to the provider object file.
     string value;
     vector<Address> addresses;
+    bool c_link = false;
     static string representation(const Variable &v);
     static uint64_t scalar_bits(string_view value);
     static bool valid_value(Ty type, string_view bytes, size_t depth = 0);

@@ -768,6 +768,31 @@ int main() {
         code[13] = {"op": "div", "id": 9, "type": "i32", "args": [8, 4]}
         self.assertIn("division by zero", tool("vm", input=json.dumps(module), ok=False))
 
+    def test_language_linkage(self):
+        source = """
+namespace api {
+extern "C" int input, output;
+extern "C" const int level = 2;
+extern "C" int get();
+}
+int api::get() { return api::input * api::level; }
+extern "C" {
+int output;
+struct A { static int input; };
+int A::input = 5;
+}
+"""
+        for target in ("vm", "x86_64-linux", "x86_64-windows", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                module = json.loads(tool("fe", "--target=" + target, "-", input=source))
+                data = {d["name"]: d for d in module["data"]}
+                self.assertNotIn("input", data)
+                self.assertIn("output", data)
+                self.assertFalse(data["level"].get("local", False))
+                self.assertIn("get", {f["name"] for f in module["functions"]})
+                if target.endswith("msvc"):
+                    self.assertIn("?input@A@@2HA", data)
+
     def test_windows_abis(self):
         for triple, canonical in (("x86_64-windows-gnu", "x86_64-windows"),
                                   ("x86_64-w64-mingw32", "x86_64-windows"),

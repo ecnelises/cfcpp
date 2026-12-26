@@ -1462,6 +1462,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         ctx.globals.contains(f.name))
       fail(loc, "conflicting module declarations", "E.module.image");
     auto entry = ctx.introduce_function(std::move(f));
+    ctx.check_c_name(*entry, entry->defined, loc);
     if (comparison_owner && !entry->is_deleted)
       friend_comparisons.emplace_back(comparison_owner, entry);
     if (signature.exported)

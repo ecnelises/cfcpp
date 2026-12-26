@@ -279,6 +279,7 @@ struct Variable {
   // members are found by name in the enclosing scope.
   bool anonymous_union = false;
   bool block_static = false, inline_storage = false, thread_storage = false;
+  bool c_link = false;
   string thread_init;
   bool definition_requested = false;
   size_t declared_at = 0;
@@ -806,6 +807,12 @@ struct Context {
   std::deque<Template> templates;
   Map<Ty> names;
   Map<Variable *> globals;
+  // [dcl.link] A C name can be introduced in more than one namespace.
+  // Keep the bindings and default arguments in their respective scopes.
+  Map<Variable *> c_objects;
+  Map<Function *> c_functions;
+  void check_c_name(Variable &v);
+  void check_c_name(Function &f, bool defining, const Loc &where);
   // A block extern declaration participates in namespace redeclaration
   // checks without making the name visible for ordinary namespace lookup.
   Map<Variable *> block_externals;

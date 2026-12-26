@@ -5251,6 +5251,8 @@ export template<class T> struct Box {
             fns = {f["name"]: f for f in saved["units"][0]["declarations"]["functions"]}
             self.assertTrue(fns["c_add"].get("c_link"))
             self.assertTrue(fns["c_mul"].get("c_link"))
+            objects = saved["units"][0]["declarations"]["objects"]
+            self.assertTrue(next(v["c_link"] for v in objects if v["name"] == "c_count"))
             (self.path / "semantic_c_link.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_c_link.cfmi",
@@ -5269,7 +5271,9 @@ export template<class T> struct Box {
                 d["functions"][0]["c_link"] = "yes"
             def c_link_operator(d):
                 d["functions"][0]["name"] = "operator+"
-            for corrupt in (bad_flag, c_link_operator):
+            def bad_object(d):
+                d["objects"][0]["c_link"] = "yes"
+            for corrupt in (bad_flag, c_link_operator, bad_object):
                 with self.subTest(fn=corrupt.__name__):
                     image = copy.deepcopy(saved)
                     corrupt(image["units"][0]["declarations"])

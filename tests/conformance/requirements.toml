@@ -1,5 +1,41 @@
 # A review applies only to the stated behavior. Each fixture must cite
 # the clause in every listed edition. An observation never changes a review.
+[language-linkage-objects]
+clause = "dcl.link"
+claim = "Treat the single declaration following a language string as extern and permit definitions and storage classes inside braces."
+support = "implemented"
+positive = ["language/linkage-objects", "language/linkage-cxx", "language/linkage-array"]
+boundary = ["diagnostics/linkage-static", "diagnostics/linkage-extern", "diagnostics/linkage-thread", "diagnostics/linkage-storage-object", "diagnostics/linkage-storage-function"]
+
+[language-linkage-names]
+clause = "dcl.link"
+claim = "Track external C names across namespaces without sharing default arguments. Check variable types, function signatures, duplicate definitions and conflicts with global variables."
+support = "partial"
+positive = ["language/linkage-namespace", "language/linkage-qualified", "language/linkage-nested", "modules/semantic-c-link"]
+boundary = ["diagnostics/linkage-parameter", "diagnostics/linkage-result", "diagnostics/linkage-noexcept", "diagnostics/linkage-array-bound", "diagnostics/linkage-object-type", "diagnostics/linkage-object-function", "diagnostics/linkage-function-object", "diagnostics/linkage-global-first", "diagnostics/linkage-global-last", "diagnostics/linkage-function-def", "diagnostics/linkage-object-def"]
+
+[language-linkage-redeclarations]
+clause = "dcl.link"
+claim = "Inherit C linkage when a later declaration omits the language specification and diagnose explicit conflicting language specifications."
+support = "partial"
+positive = ["language/linkage-qualified", "language/linkage-members"]
+boundary = ["diagnostics/linkage-function-c", "diagnostics/linkage-function-cxx", "diagnostics/linkage-object-c", "diagnostics/linkage-object-cxx"]
+
+[language-linkage-templates]
+clause = "temp.pre"
+claim = "Reject C linkage on namespace-scope templates and explicit specializations. Respect a nested C++ linkage specification and class scope."
+support = "partial"
+positive = ["language/linkage-nested", "language/linkage-template-member"]
+boundary = ["diagnostics/linkage-template", "diagnostics/linkage-template-class", "diagnostics/linkage-template-special", "diagnostics/linkage-template-abbreviated"]
+
+[reflection-c-linkage]
+clause = "meta.reflection.queries"
+claim = "Identify external C function and object names in reflection queries, including declarations in different namespaces."
+support = "partial"
+years = [26]
+positive = ["library/linkage-reflect"]
+boundary = ["library/linkage-reflect-internal"]
+
 [cfloat-long-double]
 clause = "cfloat.syn"
 claim = "Expose the long double limits as long double constants and keep the decimal precision and subnormal macros usable in preprocessing conditions."

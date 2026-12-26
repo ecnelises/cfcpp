@@ -174,11 +174,17 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
         value.empty())
       unsupported(v.loc, "the initializer of '" + unqualified(id) + "'");
     objects.emplace(id.substr(prefix.size()),
-                    Object{v.loc, Type::capture(ctx, scope, v.type, v.loc),
+                    Object{v.loc,
+                           Type::capture(ctx, scope, v.type, v.loc),
                            v.declared_alignment.requested,
                            ctx.modules->exported_names.contains(id),
-                           !v.external, v.constant, v.inline_storage,
-                           v.thread_storage, std::move(value)});
+                           !v.external,
+                           v.constant,
+                           v.inline_storage,
+                           v.thread_storage,
+                           std::move(value),
+                           {},
+                           v.c_link});
   }
   capture_addresses(ctx, scope);
 }
@@ -217,6 +223,7 @@ void ModuleDeclarations::restore_objects(
     auto v = ctx.variable(id, type, loc, Storage::Global);
     v->declared_alignment.requested = align;
     v->alignment = std::max(align, 0);
+    v->c_link = entry.c_link;
     v->symbol = v->object_symbol(ctx);
     v->external = !entry.defined;
     v->constant = entry.constant;
@@ -238,6 +245,7 @@ void ModuleDeclarations::restore_objects(
     } else if (v->constant || v->inline_storage ||
                (type->ref() && entry.defined))
       invalid(loc, "missing object initializer");
+    ctx.check_c_name(*v);
     ctx.globals.emplace(id, v);
     ctx.declarations.bind(ctx.declarations.objects, id, loc);
     if (entry.exported)

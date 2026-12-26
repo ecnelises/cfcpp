@@ -746,6 +746,10 @@ void Parser::declare(Variable *v, bool injected) {
     if (v->storage == Storage::Global && !injected && !previous->binding &&
         previous->name == v->name && (prior == v->type || compatible_array) &&
         (previous->external || v->external)) {
+      if (linkage_spec && !v->owner && previous->c_link != v->c_link)
+        diagnostic(v->loc, "conflicting language linkage for '" + v->name + "'",
+                   "E.linkage.language");
+      v->c_link = previous->c_link;
       previous->declared_alignment.merge(
           v->declared_alignment.requested,
           prior->incomplete() ? 0 : prior->align(), !previous->external,

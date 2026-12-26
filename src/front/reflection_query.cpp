@@ -350,7 +350,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
     return (k == Entity::Variable || k == Binding) &&
            (v->storage == Storage::Local || v->storage == Storage::Parameter);
   if (name == "has_c_language_linkage")
-    return f && f->c_link;
+    return (f && f->c_link) || (v && v->c_link);
   if (name == "has_module_linkage")
     return f && f->symbol.starts_with("_ZW");
   if (name == "has_external_linkage" || name == "has_linkage" ||
@@ -398,7 +398,7 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
     return type(t->elem);
   }
   if (name == "has_parent" || name == "parent_of") {
-    auto p = (f && f->c_link) ? 0 : parent(r);
+    auto p = (f && f->c_link) || (v && v->c_link) ? 0 : parent(r);
     if (name == "has_parent")
       return p != 0;
     if (!p)

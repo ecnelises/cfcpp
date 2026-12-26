@@ -124,7 +124,7 @@ class Parser {
   };
   vector<TypeAccess> *specifier_access = nullptr;
   Variable *self = nullptr;
-  bool c_link = false, constrained = false;
+  bool c_link = false, linkage_spec = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
   string specialization;
   bool local_specialization = false;
@@ -380,7 +380,7 @@ class Parser {
   Expr base_cast(Expr e, Ty target, int offset);
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);
   Expr type_id_expression(Loc loc);
-  void item();
+  void item(bool direct_linkage = false);
   std::optional<string> namespace_target(const string &name,
                                          const Loc &use = {}) const;
   Ty resolve_qualifier(string &name, const Loc &loc) const;
@@ -389,7 +389,8 @@ class Parser {
   void import_enumerator(Variable *member, const Loc &loc);
   void parse_static_assert();
   Expr declaration(bool global, bool field = false, bool decision = false,
-                   DeclarationAttributes prefix = {});
+                   DeclarationAttributes prefix = {},
+                   bool direct_linkage = false);
   Tokens binding_names();
   enum class BindingInit { Copy, Direct, List };
   Expr decompose(const Tokens &names, Ty pattern, const Spec &spec, Expr init,

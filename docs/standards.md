@@ -107,6 +107,38 @@ with the installed headers agreed on 11. The ten differences fall into three gro
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^library/(cfloat-|limits-real|fenv-hold|stdfloat-limits|atomic-record-long-double)' --json build-win/float.json
 ~~~
 
+## Language linkage
+
+The single declaration after a language string has an implicit
+`extern` for linkage and definition purposes. In a braced group,
+[`int count;`](../tests/conformance/cases/language/linkage-objects.cpp)
+can instead define the object. The examples in
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/dcl.link),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.link) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/dcl.link)
+also distinguish C names from class members. Separate namespaces
+can introduce [the same C entity](../tests/conformance/cases/language/linkage-namespace.cpp).
+The default arguments at each call still come from its own scope.
+
+The comparison covered 33 sources and 99 edition checks. The VM passed
+all 99. MSVC 19.52.37032 matched 51. In each mode its translation check
+accepted 15 negative cases, including incompatible C declarations and
+definitions in different namespaces. It also reported C2894 for
+[a member template](../tests/conformance/cases/language/linkage-template-member.cpp).
+These checks use the pinned [template rules](https://timsong-cpp.github.io/cppwp/n5050/temp.pre).
+[CWG 1463](https://cplusplus.github.io/CWG/issues/1463.html) records
+the subsequent change to template language linkage.
+
+Two additional [reflection](../tests/conformance/cases/library/linkage-reflect.cpp)
+[tests](../tests/conformance/cases/library/linkage-reflect-internal.cpp)
+check C++26 variables, functions and parents. The compiler tracks C
+linkage on names. Distinct C and C++ function types with otherwise
+identical signatures remain outside this check.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:(?:diagnostics|language)/linkage-|modules/semantic-c-link$)' --json build-win/linkage.json
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

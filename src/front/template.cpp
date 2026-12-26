@@ -1741,6 +1741,9 @@ void Template::capture_lookup(unsigned epoch) {
 void Parser::template_decl(bool external) {
   auto prefix = pos;
   auto loc = need("template").loc;
+  if (c_link && !owner && is("<"))
+    diagnostic(loc, "a template cannot have C language linkage",
+               "E.linkage.template");
   auto action = Instantiation::Implicit;
   if (!is("<")) {
     if (owner || fn || exporting || is("["))
