@@ -29,3 +29,14 @@ export template <class T> struct MultiDtor {
   = default;
   ~MultiDtor() = default;
 };
+
+export template <class T> struct SubsumedAssign {
+  T value;
+  SubsumedAssign &operator=(const SubsumedAssign &)
+    requires VeryWide<T>
+  = default;
+  SubsumedAssign &operator=(const SubsumedAssign &)
+    requires Wide<T>
+  = delete;
+  SubsumedAssign &operator=(const SubsumedAssign &) = delete;
+};

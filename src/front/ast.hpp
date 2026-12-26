@@ -461,6 +461,7 @@ struct Record {
   vector<std::pair<size_t, Variable *>> padding;
   int unit_bytes = 0, used_bits = 0;
   Overloads methods, comparisons;
+  vector<std::pair<const Function *, const Function *>> subsumed_transfers;
   Variable *field(string_view name) const;
   Variable *anonymous_holder(string_view name) const;
   Json json() const;

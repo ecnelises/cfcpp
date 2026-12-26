@@ -107,6 +107,37 @@ void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
 // implicit specification depends on the bases and non-static data members.
 void Parser::complete_special_members(Record &r) {
   complete_copy_parameters(r);
+  {
+    Overloads transfers;
+    for (auto f : r.methods)
+      if (transfer_member(*f) && f->constrained &&
+          ctx.member_constraints.contains(f))
+        transfers.push_back(f);
+    if (transfers.size() > 1) {
+      r.subsumed_transfers.clear();
+      auto pattern = [&](Function *f) {
+        Template def;
+        const auto &clause = ctx.member_constraints.at(f).clause;
+        def.loc = f->loc;
+        def.scope = clause.ns;
+        def.owner = clause.owner;
+        def.trailing = clause.tokens;
+        return def;
+      };
+      for (auto *a : transfers) {
+        for (auto *b : transfers) {
+          if (a == b || a->ctor != b->ctor)
+            continue;
+          if (a->non_object_parameters().front()->type !=
+              b->non_object_parameters().front()->type)
+            continue;
+          if (more_constrained(pattern(a), pattern(b)) &&
+              !more_constrained(pattern(b), pattern(a)))
+            r.subsumed_transfers.push_back({a, b});
+        }
+      }
+    }
+  }
   auto &ctor = r.default_ctor;
   auto &dtor = r.destructor;
   bool virtual_dtor = false;

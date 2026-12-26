@@ -20,6 +20,10 @@ static_assert(std::is_trivially_destructible_v<MultiDtor<char>>);
 static_assert(std::is_trivially_destructible_v<MultiDtor<int>>);
 static_assert(!std::is_destructible_v<MultiDtor<double>>);
 
+static_assert(!std::is_copy_assignable_v<SubsumedAssign<char>>);
+static_assert(!std::is_copy_assignable_v<SubsumedAssign<int>>);
+static_assert(std::is_trivially_copy_assignable_v<SubsumedAssign<double>>);
+
 int main() {
   Cell<int> x{1}, y{2};
   bool eq_noex = noexcept(x = y);

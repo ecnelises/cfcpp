@@ -77,7 +77,18 @@ bool better_transfer(const Function &a, const Function &b) {
   }
   // Only the first parameter consumes a supplied argument. Trailing
   // defaults cannot make an otherwise identical binding better.
-  return arg > 0 || (first == second && a.constrained && !b.constrained);
+  if (arg > 0)
+    return true;
+  if (first == second) {
+    if (a.constrained != b.constrained)
+      return a.constrained;
+    if (a.constrained && a.owner) {
+      for (auto &[more, less] : a.owner->subsumed_transfers)
+        if (more == &a && less == &b)
+          return true;
+    }
+  }
+  return false;
 }
 
 struct TransferCandidates {
