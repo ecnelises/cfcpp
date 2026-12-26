@@ -863,7 +863,7 @@ bool needs_destruction(Ty t) {
 namespace {
 // Destructors are linked in actual order of completion. A destructor may
 // register another one, so unlink each node before calling its function.
-void thread_finalizers(ir::Module &m) {
+void thread_finalizers(ir::Module &m, bool process_detach) {
   m.data.push_back({"__cf_tls_top", string(8, 0), 8, false, false, {}, true});
   m.data.back().thread_storage = true;
   auto &f = m.functions.emplace_back();
@@ -890,15 +890,49 @@ void thread_finalizers(ir::Module &m) {
     callback.weak = true;
     ir::Builder c{callback};
     int reason = c.emit(ir::Arg, ir::U32, {}, 1);
-    int process = c.emit(ir::Eq, ir::Bool, {reason, c.literal(0, ir::U32)});
     int thread = c.emit(ir::Eq, ir::Bool, {reason, c.literal(3, ir::U32)});
+    // The loader also detaches the process after _Exit and quick_exit.
+    // Hosted programs run the main thread's cleanup through the CRT only.
+    if (process_detach) {
+      int process = c.emit(ir::Eq, ir::Bool, {reason, c.literal(0, ir::U32)});
+      thread = c.emit(ir::BitOr, ir::Bool, {process, thread});
+    }
     int detach = c.label(), leave = c.label();
-    c.branch(c.emit(ir::BitOr, ir::Bool, {process, thread}), detach, leave);
+    c.branch(thread, detach, leave);
     c.mark(detach);
     c.emit(ir::Call, ir::Void, {c.literal(0, ir::Ptr)}, 0, 0, "__cf_tls_fini");
     c.mark(leave);
     c.emit(ir::Ret);
   }
+}
+// The loader runs thread-detach callbacks for worker threads. The UCRT
+// must also drain the exiting thread before it starts static destruction.
+void windows_thread_exit(ir::Module &m) {
+  auto &callback = m.functions.emplace_back();
+  callback.name = ".Lcf.thread_exit";
+  callback.local = true;
+  callback.params = {ir::Ptr, ir::U32, ir::Ptr};
+  ir::Builder c{callback};
+  c.emit(ir::Call, ir::Void, {c.literal(0, ir::Ptr)}, 0, 0, "__cf_tls_fini");
+  c.emit(ir::Ret);
+  m.data.push_back(
+      {"__cf_tls_registered", string(1, 0), 1, false, false, {}, true});
+  auto &f = m.functions.emplace_back();
+  f.name = ".Lcf.register_thread_exit";
+  f.local = true;
+  f.startup = 1;
+  ir::Builder b{f};
+  int guard = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, "__cf_tls_registered");
+  int first = b.label(), done = b.label();
+  int ready = b.emit(ir::Load, ir::U8, {guard});
+  b.branch(b.emit(ir::Cast, ir::Bool, {ready}), done, first);
+  b.mark(first);
+  b.emit(ir::Store, ir::Void, {guard, b.literal(1, ir::U8)});
+  int fn = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.thread_exit");
+  b.emit(ir::Call, ir::Void, {fn}, 0, 0,
+         "_register_thread_local_exe_atexit_callback");
+  b.mark(done);
+  b.emit(ir::Ret);
 }
 void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
                    const Vars &end) {
@@ -940,7 +974,9 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
   }
   if (!end.empty() || (m.target.os == Target::Windows &&
                        std::ranges::any_of(m.data, &ir::Data::thread_storage)))
-    thread_finalizers(m);
+    thread_finalizers(m, !use_atexit(ctx.opt));
+  if (!end.empty() && m.target.os == Target::Windows && use_atexit(ctx.opt))
+    windows_thread_exit(m);
   for (auto v : end) {
     m.data.push_back({v->finalizer + ".link", string(16, 0), 8, true});
     m.data.back().thread_storage = true;
@@ -991,12 +1027,14 @@ ir::Module lower_unit(Context &ctx) {
   if (!begin.empty())
     Lower(ctx, module).globals(begin);
   if (!end.empty()) {
-    module.data.push_back({".Lcf.registered", string(8, 0), 8, true});
-    module.data.push_back(
-        {".Lcf.destructors", string(8 * end.size(), 0), 8, true});
     for (auto v : end)
       Lower(ctx, module).finalizer(*v);
-    Lower(ctx, module).finalize_all();
+    if (!use_atexit(ctx.opt)) {
+      module.data.push_back({".Lcf.registered", string(8, 0), 8, true});
+      module.data.push_back(
+          {".Lcf.destructors", string(8 * end.size(), 0), 8, true});
+      Lower(ctx, module).finalize_all();
+    }
   }
   for (auto &f : ctx.functions)
     if (f.body && !f.immediate && !f.imported &&

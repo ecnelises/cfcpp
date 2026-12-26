@@ -181,7 +181,18 @@ bytes and installs the initial thread pointer before running constructors.
 Darwin uses `_tlv_atexit` in hosted code. With `-ffreestanding`, the Darwin
 driver can still resolve the loader's TLV bootstrap through a
 [restricted text stub](../lib/runtime/darwin/tlv.tbd). Windows uses a
-loader callback for thread and process detach.
+loader callback for worker thread detach. Hosted programs register a
+separate UCRT callback to drain the exiting thread before static
+destruction. The loader still detaches the process after `quick_exit`
+or `_Exit`, so only freestanding programs run destructors at process
+detach.
+
+The [Windows entry point](../src/backend/startup.cpp) walks the
+[ordered CRT sections](https://learn.microsoft.com/en-us/cpp/c-runtime-library/crt-initialization)
+when linking without an SDK. A [multi-object test](../tests/windows.py)
+checks both object orders and optimization levels. Hosted destructors
+join the same termination stack as user callbacks when their objects
+finish construction.
 
 ## Exceptions
 

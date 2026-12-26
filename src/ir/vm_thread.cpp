@@ -46,11 +46,14 @@ void VM::enter(Thread &thread, const Function &f, vector<Value> args,
 VM::Value VM::invoke(const string &name, vector<Value> args) {
   if (!fns.contains(name))
     return builtin(name, args);
+  // An exit callback may run on a worker with suspended caller frames.
+  auto *caller = current;
+  size_t depth = caller->calls.size();
   enter(*current, *fns.at(name), std::move(args));
   for (;;) {
+    if (current == caller && current->calls.size() == depth)
+      return current->result;
     if (current->calls.empty()) {
-      if (current->id == 1)
-        return current->result;
       finish_thread();
       switch_reason = current->finished ? "finish" : "finalize";
       schedule();

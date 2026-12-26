@@ -109,6 +109,31 @@ void thread_mapping(Image &im) {
       sym.weak = true;
   }
 }
+// ELF supplies linker-defined bounds. In COFF the CRT contributions are
+// sorted by suffix, with null sentinels and possible padding between them.
+void walk(Builder &b, string first, string last, bool reverse,
+          bool coff = false) {
+  int start = b.emit(Addr, Ptr, {}, 0, 0, reverse ? last : first);
+  int end = b.emit(Addr, Ptr, {}, 0, 0, reverse ? first : last);
+  int slot = b.alloc(8, 8);
+  b.emit(Store, Void, {slot, start});
+  int test = b.label(), next = b.label(), done = b.label();
+  b.mark(test);
+  int pos = b.emit(Load, Ptr, {slot});
+  b.branch(b.emit(Ne, Bool, {pos, end}), next, done);
+  b.mark(next);
+  int adj = b.emit(Add, Ptr, {pos, b.literal(reverse ? -8 : 8, I64)});
+  int hook = b.emit(Load, Ptr, {reverse ? adj : pos});
+  b.emit(Store, Void, {slot, adj});
+  if (coff) {
+    int call = b.label();
+    b.branch(b.emit(Cast, Bool, {hook}), call, test);
+    b.mark(call);
+  }
+  b.emit(Indirect, Void, {hook});
+  b.jump(test);
+  b.mark(done);
+}
 // Keep the architecture-specific entry stub tiny. The portable part of the
 // freestanding CRT is built with the same CFIR encoders as the user program.
 Module dispatch(Target t, bool tls) {
@@ -122,28 +147,9 @@ Module dispatch(Target t, bool tls) {
   Builder b{f};
   int argc = b.emit(Arg, I32, {}, 0), argv = b.emit(Arg, Ptr, {}, 1),
       env = b.emit(Arg, Ptr, {}, 2);
-  auto walk = [&](bool reverse) {
-    string prefix = reverse ? "__fini_array_" : "__init_array_";
-    int start =
-        b.emit(Addr, Ptr, {}, 0, 0, prefix + (reverse ? "end" : "start"));
-    int end = b.emit(Addr, Ptr, {}, 0, 0, prefix + (reverse ? "start" : "end"));
-    int slot = b.alloc(8, 8);
-    b.emit(Store, Void, {slot, start});
-    int test = b.label(), next = b.label(), done = b.label();
-    b.mark(test);
-    int pos = b.emit(Load, Ptr, {slot});
-    b.branch(b.emit(Ne, Bool, {pos, end}), next, done);
-    b.mark(next);
-    int adj = b.emit(Add, Ptr, {pos, b.literal(reverse ? -8 : 8, I64)});
-    int hook = b.emit(Load, Ptr, {reverse ? adj : pos});
-    b.emit(Store, Void, {slot, adj});
-    b.emit(Indirect, Void, {hook});
-    b.jump(test);
-    b.mark(done);
-  };
   if (tls)
     initial_thread(b, t);
-  walk(false);
+  walk(b, "__init_array_start", "__init_array_end", false);
   int status = b.emit(Call, I32, {argc, argv, env}, 0, 0, "main");
   if (tls) {
     // An unresolved weak hook is zero in an absolute relocation.
@@ -157,11 +163,62 @@ Module dispatch(Target t, bool tls) {
     b.emit(Indirect, Void, {fini, b.literal(0, Ptr)});
     b.mark(done);
   }
-  walk(true);
+  walk(b, "__fini_array_start", "__fini_array_end", true);
   b.emit(Ret, Void, {status});
   return m;
 }
 } // namespace
+// The UCRT DLL initializes itself. Supply the executable's startup and
+// registration stubs when linking directly against its import library.
+Image windows_startup(Target t, bool hosted, bool arguments) {
+  Module m;
+  m.target = t;
+  auto &f = m.functions.emplace_back();
+  f.name = "__cf_start";
+  f.result = hosted ? Void : I32;
+  Builder b{f};
+  vector<int> args;
+  if (hosted && arguments) {
+    b.emit(Call, I32, {b.literal(1)}, 0, 0, "_configure_narrow_argv");
+    b.emit(Call, I32, {}, 0, 0, "_initialize_narrow_environment");
+    int argc = b.emit(Call, Ptr, {}, 0, 0, "__p___argc");
+    int argv = b.emit(Call, Ptr, {}, 0, 0, "__p___argv");
+    args = {b.emit(Load, I32, {argc}), b.emit(Load, Ptr, {argv})};
+  }
+  walk(b, "__xc_a", "__xc_z", false, true);
+  int status = b.emit(Call, I32, std::move(args), 0, 0, "main");
+  walk(b, "__xp_a", "__xp_z", true, true);
+  if (hosted) {
+    b.emit(Call, Void, {status}, 0, 0, "exit");
+    b.emit(Trap);
+    for (string name : {"atexit", "at_quick_exit"}) {
+      auto &stub = m.functions.emplace_back();
+      stub.name = name;
+      stub.result = I32;
+      stub.params = {Ptr};
+      Builder wrapper{stub};
+      int fn = wrapper.emit(Arg, Ptr, {}, 0);
+      int rc = wrapper.emit(Call, I32, {fn}, 0, 0, "_crt_" + name);
+      wrapper.emit(Ret, Void, {rc});
+    }
+  } else
+    b.emit(Ret, Void, {status});
+  Image im = generate(m);
+  auto marker = [&](string_view name, Section section) {
+    auto symbol = std::ranges::find(im.symbols, name, &Symbol::name);
+    if (symbol == im.symbols.end() || symbol->section != Undefined)
+      fail("missing COFF startup boundary");
+    symbol->section = section;
+    symbol->size = 8;
+    im.seg[section].u64(0);
+  };
+  marker("__xc_a", InitStart);
+  marker("__xc_z", InitEnd);
+  marker("__xp_a", FiniStart);
+  marker("__xp_z", FiniEnd);
+  im.finish();
+  return im;
+}
 Image startup(Target t, bool tls) {
   Image im = generate(dispatch(t, tls));
   if (tls)

@@ -10,6 +10,11 @@ void attach_stacktrace(const Context &ctx, ir::Module &module);
 ir::Op unary_operation(string_view op);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);
+inline bool use_atexit(const CompileRequest &opt) {
+  return opt.target.arch == Target::VM ||
+         (!opt.freestanding && !opt.nostdlib && !opt.cross_linux &&
+          opt.target.arch != Target::Wasm64);
+}
 bool const_object(Ty type);
 ir::Data static_storage(const Variable &var);
 bool has_mutable(Ty type);

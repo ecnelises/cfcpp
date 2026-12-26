@@ -15,6 +15,9 @@ EXPORTS
     __stdio_common_vsscanf
     _configure_narrow_argv
     _initialize_narrow_environment
+    _crt_atexit
+    _crt_at_quick_exit
+    _register_thread_local_exe_atexit_callback
     _errno
     _Exit
     abort

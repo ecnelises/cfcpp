@@ -252,6 +252,7 @@ class VM {
   std::unordered_map<string, const Function *> fns;
   std::unordered_map<string, uint64_t> addresses;
   std::unordered_map<uint64_t, const Function *> indirect;
+  vector<const Function *> exit_handlers, quick_exit_handlers;
   uint64_t bind_function(const Function &function);
   std::map<uint64_t, Region> memory;
   uint32_t rand_state = 1;

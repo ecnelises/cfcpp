@@ -9,6 +9,10 @@ namespace {
 struct ImmediateExit {
   uint32_t status;
 };
+struct RequestedExit {
+  uint32_t status;
+  bool quick;
+};
 
 // The virtual C runtime has no CFIR bodies. Keep signatures for address
 // formation and the same indirect argument checks used for guest code.
@@ -30,6 +34,10 @@ const Function *runtime_function(const string &name) {
       {"signal", Ptr, {I32, Ptr}},
       {"raise", I32, {I32}},
       {"_Exit", Void, {I32}},
+      {"exit", Void, {I32}},
+      {"quick_exit", Void, {I32}},
+      {"atexit", I32, {Ptr}},
+      {"at_quick_exit", I32, {Ptr}},
       {"malloc", Ptr, {U64}},
       {"calloc", Ptr, {U64, U64}},
       {"realloc", Ptr, {Ptr, U64}},
@@ -576,27 +584,47 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
     params.emplace_back(count);
     params.push_back(argv);
   }
-  if (!strict)
-    for (auto &f : mod.functions)
-      if (f.startup == 1)
-        invoke(f.name, {});
-  auto result = invoke(name, params);
-  if (result.state != Initialized)
-    uninitialized(result.state);
-  if (!strict && fns.contains("__cf_tls_fini"))
-    invoke("__cf_tls_fini", {Value{0}});
-  if (!strict)
-    for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
-      if (it->startup == -1)
-        invoke(it->name, {});
+  uint64_t status;
+  bool quick = false;
+  try {
+    if (!strict)
+      for (auto &f : mod.functions)
+        if (f.startup == 1)
+          invoke(f.name, {});
+    auto result = invoke(name, params);
+    if (result.state != Initialized)
+      uninitialized(result.state);
+    status = result.bits;
+  } catch (const RequestedExit &stop) {
+    // exit and quick_exit abandon the active frames without unwinding.
+    // Their storage remains accessible to the registered callbacks.
+    status = stop.status;
+    quick = stop.quick;
+  }
+  if (!strict) {
+    if (!quick && fns.contains("__cf_tls_fini"))
+      invoke("__cf_tls_fini", {Value{0}});
+    auto &handlers = quick ? quick_exit_handlers : exit_handlers;
+    while (!handlers.empty()) {
+      auto callback = handlers.back();
+      handlers.pop_back();
+      invoke(callback->name, {});
+    }
+    if (!quick)
+      for (auto it = mod.functions.rbegin(); it != mod.functions.rend(); ++it)
+        if (it->startup == -1)
+          invoke(it->name, {});
+  }
   if (strict)
     for (auto &[p, r] : memory)
       if (r.storage >= Heap)
         error("allocation was not released in constant evaluation");
-  return result.bits;
+  return status;
 } catch (const ImmediateExit &stop) {
   // _Exit leaves automatic and static objects untouched.
   return stop.status;
+} catch (const RequestedExit &) {
+  ub("termination", "recursive program termination");
 }
 // The synthesized initializer constructs the result in a caller-owned
 // region. Pointers must survive this evaluation. Export symbol + offset
@@ -1305,6 +1333,21 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (!strict) {
     if (name == "_Exit" && args.size() == 1)
       throw ImmediateExit{uint32_t(args.front().bits)};
+    if ((name == "exit" || name == "quick_exit") && args.size() == 1)
+      throw RequestedExit{uint32_t(args.front().bits), name == "quick_exit"};
+    if ((name == "atexit" || name == "at_quick_exit") && args.size() == 1) {
+      auto &arg = args.front();
+      auto fn = function_at(arg.bits);
+      if (!fn || (checked && arg.origin.owner != arg.bits))
+        ub("function-pointer", "invalid termination handler address");
+      if (fn->result != Void || fn->variadic || !fn->params.empty())
+        ub("call-type", "incompatible termination handler");
+      if (exit_handlers.size() + quick_exit_handlers.size() >= memory_limit / 8)
+        return 1;
+      auto &handlers = name == "atexit" ? exit_handlers : quick_exit_handlers;
+      handlers.push_back(fn);
+      return 0;
+    }
     if (name == "signal" && args.size() == 2)
       return install_handler(int(args[0].bits), args[1]);
     if (auto result = thread_call(name, args))

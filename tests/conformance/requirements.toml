@@ -1,5 +1,27 @@
 # A review applies only to the stated behavior. Each fixture must cite
 # the clause in every listed edition. An observation never changes a review.
+[termination-callbacks]
+clause = "support.start.term"
+claim = "Normal termination invokes registered callbacks after thread-local cleanup. Quick termination uses a separate stack and _Exit bypasses both."
+support = "implemented"
+positive = ["library/termination-return", "library/termination-exit"]
+boundary = ["library/termination-quick", "library/termination-immediate"]
+negative = ["vm/termination-null"]
+
+[static-exit-order]
+clause = "basic.start.term"
+claim = "Normal exit orders static object destruction and atexit calls by completion and registration, including function-local statics."
+support = "implemented"
+positive = ["library/termination-return"]
+boundary = ["library/termination-exit", "library/termination-register"]
+
+[termination-exceptions]
+clause = "except.terminate"
+claim = "An exception escaping a normal or quick termination handler reaches the active terminate handler."
+support = "implemented"
+positive = ["library/termination-throw"]
+boundary = ["library/termination-quick-throw"]
+
 [qualified-function-declarators]
 clause = "dcl.fct"
 claim = "An ordinary pointer or reference cannot target a cv/ref-qualified function. A pointer to member can."

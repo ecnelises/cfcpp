@@ -17,6 +17,49 @@ def run(*command, data=b"", expected=0, env=None):
     return p.stdout
 
 
+def check_startup(driver, exe, *flags):
+    # Neither the driver nor the linker sees the original IR here.
+    units = [b"""
+extern "C" int puts(const char *);
+int calls;
+int seed() { ++calls; return 41; }
+int value = seed();
+struct First {
+  const char *name;
+  ~First() { puts(name); }
+};
+First global{"global"};
+int get() {
+  static First local{"local"};
+  thread_local First per_thread{"thread 1"};
+  return calls + value;
+}
+""", b"""
+#include <cstdlib>
+#include <cstdio>
+int get();
+void before() { std::puts("before"); }
+void after() { std::puts("after"); }
+struct Second { ~Second() { std::puts("thread 2"); } };
+int main(int argc, char **argv) {
+  if (argc != 2 || argv[2] || std::atexit(before)) return 1;
+  int result = get();
+  thread_local Second other;
+  if (std::atexit(after)) return 2;
+  std::puts(argv[1]);
+  return result;
+}
+"""]
+    objects = ["first unit.obj", "second unit.obj"]
+    for opt in ("-O0", "-O2"):
+        for name, source in zip(objects, units):
+            run(driver, *flags, opt, "-c", "-", "-o", name, data=source)
+        for order in (objects, objects[::-1]):
+            run(driver, *flags, *order, "-o", exe)
+            assert run(exe, "two units", expected=42).splitlines() == [
+                b"two units", b"thread 2", b"thread 1", b"after", b"local", b"before", b"global"]
+
+
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
@@ -63,6 +106,13 @@ int main(int argc, char **argv) {
 """
         run(driver, "-O2", "-o", exe, "-", data=hosted)
         assert run(exe, "a b", expected=42).splitlines() == [b"a b", b"done"]
+        check_startup(driver, exe)
+        run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
+            data=b"int seed(){return 42;} int n=seed(); int value(){return n;}")
+        run(driver, "-ffreestanding", "-c", "-", "-o", "main.obj",
+            data=b"int value(); int main(){return value();}")
+        run(driver, "-ffreestanding", "value.obj", "main.obj", "-o", exe)
+        run(exe, expected=42)
         failure = run(driver, "--ld=missing-link-tool.exe", source, "-o", exe, expected=1)
         assert not failure
 

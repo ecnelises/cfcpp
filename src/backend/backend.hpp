@@ -51,6 +51,10 @@ enum Section {
   ThreadVars,
   ThreadStart,
   ThreadEnd,
+  InitStart,
+  InitEnd,
+  FiniStart,
+  FiniEnd,
   Undefined
 };
 enum Reloc {
@@ -111,6 +115,7 @@ struct Image {
 
 Image generate(const Module &m, bool listing = false);
 Image startup(Target t, bool tls);
+Image windows_startup(Target t, bool hosted, bool arguments);
 string elf(const Image &im);
 string coff(const Image &im);
 string macho(const Image &im);

@@ -30,7 +30,6 @@ extern "C" {
 [[noreturn]] void exit(int) noexcept;
 [[noreturn]] void _Exit(int) noexcept;
 [[noreturn]] void quick_exit(int) noexcept;
-int atexit(void (*)());
 void *malloc(size_t) noexcept;
 void *calloc(size_t, size_t) noexcept;
 void *aligned_alloc(size_t, size_t) noexcept;
@@ -86,10 +85,13 @@ constexpr ldiv_t ldiv(long a, long b) { return {a / b, a % b}; }
 constexpr lldiv_t lldiv(long long a, long long b) { return {a / b, a % b}; }
 } // namespace std
 
+#include <__cf/termination>
+
 using std::_Exit;
 using std::abort;
 using std::aligned_alloc;
 using std::atexit;
+using std::at_quick_exit;
 using std::atof;
 using std::atoi;
 using std::atol;

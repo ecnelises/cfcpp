@@ -299,8 +299,22 @@ def invoke(runtime, start, *args):
 def execute_report(path, target, stdin=b''):
     runtime, start = load_program(path, target, stdin)
     args = () if runtime.windows else (1, GLOBALS + 32)
-    runtime.status = invoke(runtime, start, *args)
-    return {"result": runtime.status, "stdout": runtime.stdout.decode(),
+    status = invoke(runtime, start, *args)
+    if not runtime.windows and runtime.status is None:
+        runtime.termination = "exit"
+    if runtime.termination in runtime.exit_callbacks:
+        callbacks = runtime.exit_callbacks[runtime.termination]
+        runtime.status = None
+        if runtime.termination == "exit" and runtime.exit_thread_callback:
+            invoke(runtime, runtime.exit_thread_callback, 0, 0, 0)
+        while callbacks and runtime.status is None:
+            invoke(runtime, callbacks.pop())
+        if runtime.status is not None:
+            status = runtime.status
+    elif runtime.status is None and runtime.thread_callback:
+        # Returning from a freestanding PE entry detaches the initial thread.
+        invoke(runtime, runtime.thread_callback, 0, 0, 0)
+    return {"result": status, "stdout": runtime.stdout.decode(),
             "stderr": runtime.stderr.decode(), "imports": sorted(set(runtime.functions.values()) | runtime.data_imports)}
 
 

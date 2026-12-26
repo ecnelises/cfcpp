@@ -1,0 +1,70 @@
+#pragma once
+#include <__cf/park>
+
+namespace std {
+namespace __cf {
+namespace raw {
+extern "C" int atexit(void (*)()) noexcept;
+extern "C" int at_quick_exit(void (*)()) noexcept;
+} // namespace raw
+
+// [support.start.term] An exception escaping a user handler must enter
+// terminate. Keep a noexcept C++ call boundary even when the CRT invokes
+// the callback. Register one trampoline per handler so CRT registrations
+// from static objects and other translation units stay interleaved.
+struct ExitStack {
+  using Handler = void (*)();
+  struct Node {
+    Handler function;
+    Node *next;
+  };
+  Node *top;
+  unsigned busy;
+
+  void lock() noexcept {
+    while (__builtin_cfcpp_atomic(exchange, &busy, 1u))
+      spin_wait();
+  }
+  void unlock() noexcept { __builtin_cfcpp_atomic(store, &busy, 0u); }
+  int add(Handler function, Handler invoke, bool quick) noexcept {
+    auto node = static_cast<Node *>(std::malloc(sizeof(Node)));
+    if (!node)
+      return 1;
+    lock();
+    int result = quick ? raw::at_quick_exit(invoke) : raw::atexit(invoke);
+    if (!result) {
+      node->function = function;
+      node->next = top;
+      top = node;
+    }
+    unlock();
+    if (result)
+      std::free(node);
+    return result;
+  }
+  void run() noexcept {
+    lock();
+    auto node = top;
+    top = node->next;
+    unlock();
+    auto function = node->function;
+    std::free(node);
+    function();
+  }
+};
+inline ExitStack normal_exit{}, quick_exit_callbacks{};
+inline void run_exit() noexcept { normal_exit.run(); }
+inline void run_quick_exit() noexcept { quick_exit_callbacks.run(); }
+} // namespace __cf
+
+inline int atexit(void (*f)()) noexcept {
+  if (!f)
+    return __cf::raw::atexit(f);
+  return __cf::normal_exit.add(f, __cf::run_exit, false);
+}
+inline int at_quick_exit(void (*f)()) noexcept {
+  if (!f)
+    return __cf::raw::at_quick_exit(f);
+  return __cf::quick_exit_callbacks.add(f, __cf::run_quick_exit, true);
+}
+} // namespace std

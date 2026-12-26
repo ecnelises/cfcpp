@@ -340,7 +340,17 @@ void Lower::global(Variable &v) {
   // in an order unrelated to their declarations, or never initialize at all.
   if (!v.finalizer.empty() && v.thread_storage)
     thread_exit(v);
-  else if (!v.finalizer.empty()) {
+  else if (!v.finalizer.empty() && use_atexit(ctx.opt)) {
+    // Share the CRT's registration order with other translation units,
+    // user callbacks and destructors for function-local statics.
+    int fn = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.finalizer);
+    int result = external("atexit", ir::I32, {fn});
+    int failed = b.label(), registered = b.label();
+    b.branch(cast(result, ir::I32, ir::Bool), failed, registered);
+    b.mark(failed);
+    b.emit(ir::Trap);
+    b.mark(registered);
+  } else if (!v.finalizer.empty()) {
     int count = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.registered");
     int stack = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, ".Lcf.destructors");
     // Distinct local statics may finish concurrently on different threads.

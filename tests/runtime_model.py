@@ -51,6 +51,9 @@ class Runtime:
         self.stdout = bytearray()
         self.stderr = bytearray()
         self.status = None
+        self.termination = None
+        self.exit_callbacks = {"exit": [], "quick_exit": []}
+        self.exit_thread_callback = 0
         self.allocations = {}
         self.next = HEAP
         self.end = HEAP
@@ -228,7 +231,15 @@ class Runtime:
         if name == "_tlv_atexit" and not self.windows:
             self.thread_finalizers.append((a, b))
             return 0
+        if self.windows and name == "_register_thread_local_exe_atexit_callback":
+            self.exit_thread_callback = a
+            return 0
+        if name in ("_crt_atexit", "_crt_at_quick_exit", "atexit", "at_quick_exit"):
+            key = "quick_exit" if "quick" in name else "exit"
+            self.exit_callbacks[key].append(a)
+            return 0
         if name in ("exit", "_Exit", "quick_exit"):
+            self.termination = name
             self.status = a & 0xffffffff
             m.emu_stop()
             return 0

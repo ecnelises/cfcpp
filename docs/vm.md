@@ -99,6 +99,23 @@ can occur in ordinary data, thread templates and the indirect symbol
 table. The model loads at the preferred address and supports the
 libSystem imports used by the tests.
 
+## Program termination
+
+The VM models [normal and quick termination](https://timsong-cpp.github.io/cppwp/n4950/support.start.term)
+with separate callback stacks. A return from `main` destroys automatic
+objects first. Calling `std::exit` leaves the active frames in place and
+starts cleanup on the calling guest thread. Its thread-local objects
+are destroyed before the VM runs the [interleaved static destructors
+and callbacks](../tests/conformance/cases/library/termination-return.cpp)
+in reverse registration order. Each callback leaves the stack before it
+runs so new registrations are visible to the next iteration.
+
+[`std::quick_exit`](../tests/conformance/cases/library/termination-quick.cpp)
+runs only its own handlers. [`std::_Exit`](../tests/conformance/cases/library/termination-immediate.cpp)
+returns the status to the caller without cleanup. The guest cannot
+terminate the host process. The VM checks handler pointers and signatures
+at registration.
+
 ## Guest threads
 
 The [interpreter](../src/ir/vm_thread.cpp) stores resumable call frames

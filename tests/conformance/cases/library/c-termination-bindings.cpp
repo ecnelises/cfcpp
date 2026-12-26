@@ -11,5 +11,8 @@ using namespace std;
 static_assert(requires {
   ::abort(); ::exit(1); ::_Exit(1); ::quick_exit(1); ::atexit(nullptr);
   abort(); exit(1); _Exit(1); quick_exit(1); atexit(nullptr);
+  ::at_quick_exit(nullptr); at_quick_exit(nullptr);
 });
+static_assert(noexcept(std::atexit(nullptr)));
+static_assert(noexcept(std::at_quick_exit(nullptr)));
 int main() { return 42; }

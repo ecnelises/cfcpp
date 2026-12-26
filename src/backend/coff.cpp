@@ -30,9 +30,10 @@ uint16_t kind(Target t, Reloc r) {
   }
   fail("unsupported COFF relocation");
 }
-constexpr string_view names[] = {".text",    ".rdata",   ".data",
-                                 ".CRT$XCU", ".CRT$XPU", ".tls$CF",
-                                 "",         ".tls",     ".tls$ZZZ"};
+constexpr string_view names[] = {
+    ".text", ".rdata",   ".data",    ".CRT$XCU", ".CRT$XPU", ".tls$CF", "",
+    ".tls",  ".tls$ZZZ", ".CRT$XCA", ".CRT$XCZ", ".CRT$XPA", ".CRT$XPZ"};
+static_assert(std::size(names) == Undefined);
 struct Part {
   Section section;
   Segment segment;
@@ -198,7 +199,8 @@ string coff(const Image &im) {
     uint32_t flags = part.section == Text     ? (0x60000020 | align_bits)
                      : part.section == RoData ? (0x40000040 | align_bits)
                                               : (0xc0000040 | align_bits);
-    if (part.section == InitArray || part.section == FiniArray)
+    if (part.section == InitArray || part.section == FiniArray ||
+        (part.section >= InitStart && part.section <= FiniEnd))
       flags = 0x40400040;
     if (part.comdat)
       flags |= 0x00001000;

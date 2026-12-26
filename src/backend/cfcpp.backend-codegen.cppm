@@ -10,5 +10,6 @@ export import :object;
 export namespace cf::backend {
 using ::cf::backend::generate;
 using ::cf::backend::startup;
+using ::cf::backend::windows_startup;
 using ::cf::backend::wasm;
 } // namespace cf::backend

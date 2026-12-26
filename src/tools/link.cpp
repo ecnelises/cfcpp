@@ -69,31 +69,6 @@ struct Temporary {
     });
   }
 };
-// The UCRT DLL performs its own process initialization. A no-SDK PE
-// entry point prepares argv if needed and exits through the CRT so that
-// buffered I/O and registered exit callbacks are processed.
-string ucrt_entry(Target t, bool arguments) {
-  using namespace ir;
-  Module module;
-  module.target = t;
-  auto &f = module.functions.emplace_back();
-  f.name = "__cf_start";
-  f.result = Void;
-  Builder b{f};
-  vector<int> args;
-  if (arguments) {
-    b.emit(Call, I32, {b.literal(1)}, 0, 0, "_configure_narrow_argv");
-    b.emit(Call, I32, {}, 0, 0, "_initialize_narrow_environment");
-    int argc = b.emit(Call, Ptr, {}, 0, 0, "__p___argc");
-    int argv = b.emit(Call, Ptr, {}, 0, 0, "__p___argv");
-    args = {b.emit(Load, I32, {argc}), b.emit(Load, Ptr, {argv})};
-  }
-  int status = b.emit(Call, I32, std::move(args), 0, 0, "main");
-  b.emit(Call, Void, {status}, 0, 0, "exit");
-  b.emit(Trap);
-  module.verify();
-  return backend::generate(module).object();
-}
 // Keep SDK discovery on the linker side. The frontend searches cfcpp's
 // own target headers unless the caller explicitly selects a sysroot.
 fs::path macos_sdk() {
@@ -189,11 +164,11 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   }
   bool hosted = !opt.freestanding && !opt.nostdlib;
   for (auto &module : modules) {
-    // Cross-target emulation enters main directly, bypassing dyld.
-    bool wrap = !hosted || (opt.sysroot.empty() &&
-                            (t.os == Target::Windows || t != Target::host()));
-    if (opt.action == Action::Link && opt.entry.empty() && wrap &&
-        (t.os == Target::Darwin || t.os == Target::Windows))
+    // Cross-target Mach-O emulation enters main directly, bypassing dyld.
+    bool direct = t.os == Target::Darwin
+                      ? !hosted || (opt.sysroot.empty() && t != Target::host())
+                      : t.os == Target::Windows && opt.nostdlib;
+    if (opt.action == Action::Link && opt.entry.empty() && direct)
       ir::wrap_main(module);
     if (t.os == Target::Darwin && hosted)
       darwin_termination(module);
@@ -362,7 +337,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       args.push_back("/entry:" + entry("mainCRTStartup"));
       args.push_back((lib / "crt2.o").string());
       tail = {"libmingw32.a", "libmingwex.a", "libucrt.a", "libkernel32.a"};
-    } else if (hosted) {
+    } else if (!opt.nostdlib) {
       args.push_back("/entry:" + entry("__cf_start"));
       if (opt.entry.empty()) {
         bool arguments = !objects.empty();
@@ -370,8 +345,9 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
           for (auto &f : module.functions)
             if (f.name == "main")
               arguments = !f.params.empty();
-        if (auto status =
-                tmp.add(inputs, "entry.obj", ucrt_entry(t, arguments));
+        if (auto status = tmp.add(
+                inputs, "entry.obj",
+                backend::windows_startup(t, hosted, arguments).object());
             !status)
           return std::unexpected(std::move(status).error());
       }
