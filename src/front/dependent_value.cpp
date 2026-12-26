@@ -87,6 +87,78 @@ std::optional<K> DependentValue::scalar_kind(string_view name) {
   return std::nullopt;
 }
 
+std::optional<K>
+DependentValue::parse_scalar_type(std::span<const Token> tokens) {
+  if (tokens.empty())
+    return std::nullopt;
+  if (tokens.size() == 1) {
+    const auto &s = tokens[0].text;
+    if (s == "bool")
+      return K::Bool;
+    if (s == "char")
+      return K::Char;
+    if (s == "char8_t")
+      return K::Char8;
+    if (s == "char16_t")
+      return K::Char16;
+    if (s == "char32_t")
+      return K::Char32;
+    if (s == "wchar_t")
+      return K::WChar;
+    if (s == "short")
+      return K::Short;
+    if (s == "int" || s == "signed")
+      return K::Int;
+    if (s == "unsigned")
+      return K::UInt;
+    if (s == "long")
+      return K::Long;
+    if (s == "float")
+      return K::Float;
+    if (s == "double")
+      return K::Double;
+    if (s == "__cf_float32")
+      return K::Float32;
+    if (s == "__cf_float64")
+      return K::Float64;
+    return std::nullopt;
+  }
+  string joined;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    if (!tokens[i].id())
+      return std::nullopt;
+    if (i)
+      joined += ' ';
+    joined += tokens[i].text;
+  }
+  if (joined == "signed char")
+    return K::SChar;
+  if (joined == "unsigned char")
+    return K::UChar;
+  if (joined == "signed short" || joined == "short int" ||
+      joined == "signed short int")
+    return K::Short;
+  if (joined == "unsigned short" || joined == "unsigned short int")
+    return K::UShort;
+  if (joined == "signed int")
+    return K::Int;
+  if (joined == "unsigned int")
+    return K::UInt;
+  if (joined == "signed long" || joined == "long int" ||
+      joined == "signed long int")
+    return K::Long;
+  if (joined == "unsigned long" || joined == "unsigned long int")
+    return K::ULong;
+  if (joined == "long long" || joined == "signed long long" ||
+      joined == "long long int" || joined == "signed long long int")
+    return K::LLong;
+  if (joined == "unsigned long long" || joined == "unsigned long long int")
+    return K::ULLong;
+  if (joined == "long double")
+    return K::LongDouble;
+  return std::nullopt;
+}
+
 bool DependentValue::signed_kind(K kind) {
   return kind == K::SChar || kind == K::Short || kind == K::Int ||
          kind == K::Long || kind == K::LLong;
@@ -155,6 +227,15 @@ Json DependentValue::json() const {
       result["value"] = signed_kind(literal_kind) ? to_string(int64_t(literal))
                                                   : to_string(literal);
     }
+  } else if (op == "cast" && left) {
+    result["kind"] = "cast";
+    if (cast_param)
+      result["index"] = int(*cast_param);
+    else if (cast_kind == K::Enum)
+      result["enum_type"] = enum_name;
+    else
+      result["type"] = scalar_name(*cast_kind);
+    result["value"] = left->json();
   } else if (op == "?:" && left && right && third) {
     result["kind"] = "conditional";
     result["condition"] = left->json();
@@ -242,6 +323,22 @@ Variable *DependentValue::lookup_enumerator(Context &ctx, const Template &def,
       v->type->plain->k != K::Enum || v->type->plain->unit_local)
     return nullptr;
   return v;
+}
+
+Ty DependentValue::lookup_enum_type(Context &ctx, const Template &def,
+                                    std::span<const Token> tokens,
+                                    const Loc &loc) {
+  try {
+    Parser parser(ctx, Tokens(tokens.begin(), tokens.end()));
+    parser.ns = def.scope;
+    auto name = parser.qualified_id();
+    auto t = parser.done() ? parser.lookup_type(name, false, &loc) : nullptr;
+    if (!t || t->plain->k != K::Enum || t->plain->unit_local)
+      return nullptr;
+    return t->plain;
+  } catch (const Error &) {
+    return nullptr;
+  }
 }
 
 Variable *DependentValue::lookup_object(Context &ctx, const Template &def,
@@ -374,74 +471,141 @@ struct ValueReader {
       if (std::ranges::find(fields, member.text) == fields.end())
         return {};
       node->field_name = member.text;
-    } else if (token.id()) {
-      auto mp = (input.empty() || !input.front().is("::"))
-                    ? std::ranges::find(method_params, token.text)
-                    : method_params.end();
-      if (mp != method_params.end()) {
-        node->method_param = size_t(mp - method_params.begin());
+    } else if (token.is("static_cast") && !input.empty() &&
+               input.front().is("<")) {
+      next();
+      size_t end = 0;
+      while (end < input.size() && !input[end].is(">")) {
+        if (input[end].is("<") || input[end].is("(") || input[end].is("{"))
+          return {};
+        ++end;
+      }
+      if (end == 0 || end >= input.size())
+        return {};
+      auto target_toks = input.first(end);
+      input = input.subspan(end + 1);
+      if (input.empty() || !next().is("("))
+        return {};
+      auto inner = conditional(depth + 1);
+      if (!inner || input.empty() || !next().is(")"))
+        return {};
+      auto tp = target_toks.size() == 1 && target_toks[0].id()
+                    ? std::ranges::find(def.params, target_toks[0].text,
+                                        &TemplateParam::name)
+                    : def.params.end();
+      node->op = "cast";
+      node->left = std::move(inner);
+      if (tp != def.params.end() && tp->type && !tp->pack) {
+        node->cast_param = size_t(tp - def.params.begin());
+      } else if (auto sk = DependentValue::parse_scalar_type(target_toks)) {
+        node->cast_kind = *sk;
       } else {
-        auto p =
-            std::ranges::find(def.params, token.text, &TemplateParam::name);
-        if (p != def.params.end() && !p->pack &&
-            DependentValue::supported(*p) &&
-            (input.empty() || !input.front().is("::"))) {
-          node->parameter = p - def.params.begin();
-        } else if ((input.empty() || !input.front().is("::")) &&
-                   std::ranges::find(fields, token.text) != fields.end()) {
-          node->field_name = token.text;
-        } else {
-          string spelling = token.text;
-          while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
+        auto t =
+            DependentValue::lookup_enum_type(ctx, def, target_toks, token.loc);
+        if (!t)
+          return {};
+        node->cast_kind = K::Enum;
+        node->enum_type = t;
+        node->enum_name = string(ModuleVisibility::relative(t->name));
+      }
+    } else if (token.id()) {
+      bool is_func_cast = false;
+      if (!input.empty() && input.front().is("(")) {
+        if (auto sk = DependentValue::parse_scalar_type(std::span(&token, 1))) {
+          is_func_cast = true;
+          next();
+          auto inner = conditional(depth + 1);
+          if (!inner || input.empty() || !next().is(")"))
+            return {};
+          node->op = "cast";
+          node->cast_kind = *sk;
+          node->left = std::move(inner);
+        } else if (std::ranges::find(method_params, token.text) ==
+                   method_params.end()) {
+          auto tp =
+              std::ranges::find(def.params, token.text, &TemplateParam::name);
+          if (tp != def.params.end() && tp->type && !tp->pack) {
+            is_func_cast = true;
             next();
-            spelling += "::" + next().text;
+            auto inner = conditional(depth + 1);
+            if (!inner || input.empty() || !next().is(")"))
+              return {};
+            node->op = "cast";
+            node->cast_param = size_t(tp - def.params.begin());
+            node->left = std::move(inner);
           }
-          auto module_prefix_of = [](string_view path) -> string_view {
-            if (!path.starts_with("__cf_module_"))
-              return {};
-            auto end = path.find("::");
-            return end == string_view::npos ? string_view{}
-                                            : path.substr(0, end);
-          };
-          auto mod_prefix = module_prefix_of(def.name);
-          if (!input.empty() && input.front().is("(") && !mod_prefix.empty()) {
-            next();
-            vector<ValuePattern> parsed_args;
-            if (!input.empty() && !input.front().is(")")) {
-              for (;;) {
-                if (parsed_args.size() >= 16)
-                  return {};
-                auto arg = conditional(depth + 1);
-                if (!arg)
-                  return {};
-                parsed_args.push_back(std::move(arg));
-                if (input.empty() || !input.front().is(","))
-                  break;
-                next();
-              }
-            }
-            if (input.empty() || !next().is(")"))
-              return {};
-            auto *callee = DependentValue::lookup_function(
-                ctx, def, mod_prefix, spelling, parsed_args.size());
-            if (!callee)
-              return {};
-            node->callee_name = callee->name.substr(mod_prefix.size() + 2);
-            node->call_args = std::move(parsed_args);
+        }
+      }
+      if (!is_func_cast) {
+        auto mp = (input.empty() || !input.front().is("::"))
+                      ? std::ranges::find(method_params, token.text)
+                      : method_params.end();
+        if (mp != method_params.end()) {
+          node->method_param = size_t(mp - method_params.begin());
+        } else {
+          auto p =
+              std::ranges::find(def.params, token.text, &TemplateParam::name);
+          if (p != def.params.end() && !p->pack &&
+              DependentValue::supported(*p) &&
+              (input.empty() || !input.front().is("::"))) {
+            node->parameter = p - def.params.begin();
+          } else if ((input.empty() || !input.front().is("::")) &&
+                     std::ranges::find(fields, token.text) != fields.end()) {
+            node->field_name = token.text;
           } else {
-            auto *v = DependentValue::lookup_enumerator(ctx, def, spelling,
-                                                        token.loc);
-            if (v) {
-              node->literal_kind = K::Enum;
-              node->enum_type = v->type->plain;
-              node->enum_name =
-                  string(ModuleVisibility::relative(v->type->plain->name));
-              node->literal = v->folded->bits;
-            } else if (auto *g = DependentValue::lookup_object(
-                           ctx, def, mod_prefix, spelling, token.loc)) {
-              node->object_name = g->name.substr(mod_prefix.size() + 2);
-            } else
-              return {};
+            string spelling = token.text;
+            while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
+              next();
+              spelling += "::" + next().text;
+            }
+            auto module_prefix_of = [](string_view path) -> string_view {
+              if (!path.starts_with("__cf_module_"))
+                return {};
+              auto end = path.find("::");
+              return end == string_view::npos ? string_view{}
+                                              : path.substr(0, end);
+            };
+            auto mod_prefix = module_prefix_of(def.name);
+            if (!input.empty() && input.front().is("(") &&
+                !mod_prefix.empty()) {
+              next();
+              vector<ValuePattern> parsed_args;
+              if (!input.empty() && !input.front().is(")")) {
+                for (;;) {
+                  if (parsed_args.size() >= 16)
+                    return {};
+                  auto arg = conditional(depth + 1);
+                  if (!arg)
+                    return {};
+                  parsed_args.push_back(std::move(arg));
+                  if (input.empty() || !input.front().is(","))
+                    break;
+                  next();
+                }
+              }
+              if (input.empty() || !next().is(")"))
+                return {};
+              auto *callee = DependentValue::lookup_function(
+                  ctx, def, mod_prefix, spelling, parsed_args.size());
+              if (!callee)
+                return {};
+              node->callee_name = callee->name.substr(mod_prefix.size() + 2);
+              node->call_args = std::move(parsed_args);
+            } else {
+              auto *v = DependentValue::lookup_enumerator(ctx, def, spelling,
+                                                          token.loc);
+              if (v) {
+                node->literal_kind = K::Enum;
+                node->enum_type = v->type->plain;
+                node->enum_name =
+                    string(ModuleVisibility::relative(v->type->plain->name));
+                node->literal = v->folded->bits;
+              } else if (auto *g = DependentValue::lookup_object(
+                             ctx, def, mod_prefix, spelling, token.loc)) {
+                node->object_name = g->name.substr(mod_prefix.size() + 2);
+              } else
+                return {};
+            }
           }
         }
       }
@@ -751,6 +915,48 @@ Result<Expr> DependentValue::substitute(
                            node.literal_kind != K::Null &&
                            !DependentValue::real_kind(node.literal_kind);
       return e;
+    }
+    if (node.op == "cast" && node.left) {
+      auto inner = self_fn(self_fn, *node.left);
+      if (!inner)
+        return inner;
+      Ty target = nullptr;
+      if (node.cast_param) {
+        auto index = *node.cast_param;
+        if (index >= def.params.size())
+          return failure("unbound type template parameter", "E.template",
+                         node.loc);
+        auto it = scope.names.find(def.params[index].name);
+        if (it == scope.names.end() || !it->second)
+          return failure("unbound type template parameter", "E.template",
+                         node.loc);
+        target = it->second;
+        try {
+          p.complete_class(target, node.loc);
+        } catch (const Error &e) {
+          return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                         node.loc);
+        }
+        if (target->incomplete() || target->ref() ||
+            (!target->scalar() && !target->object()))
+          return failure("invalid cast target type", "E.template", node.loc);
+      } else if (node.cast_kind == K::Enum) {
+        if (!node.enum_type)
+          return failure("unresolved enumeration type in cast", "E.template",
+                         node.loc);
+        target = node.enum_type;
+      } else if (node.cast_kind) {
+        target = ctx.types[*node.cast_kind];
+      } else {
+        return failure("invalid cast target type", "E.template", node.loc);
+      }
+      try {
+        return p.named_cast(Token{Kind::Id, "static_cast", node.loc}, *inner,
+                            target);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.cast.static" : e.code,
+                       node.loc);
+      }
     }
     if (node.op == "?:" && node.left && node.right && node.third) {
       auto cond = self_fn(self_fn, *node.left);

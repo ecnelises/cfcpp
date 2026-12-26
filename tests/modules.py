@@ -1216,6 +1216,48 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_casts(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_casts.cppm", "semantic-casts.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_casts.cppm",
+                        "--module-semantic-only", "-o", "semantic_casts.cfmi")
+            saved = json.loads((self.path / "semantic_casts.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"cast"',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_casts.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_casts.cfmi",
+                        "semantic-casts.cpp")
+            self.fixture("semantic_casts.cppm")
+            self.invoke("", "-c", "semantic_casts.cppm", "-o", "sc.o",
+                        "--module-semantic-only", "--module-output=sc.cfmi")
+            (self.path / "semantic_casts.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sc.cfmi",
+                        "semantic-casts.cpp", "sc.o", "-o", "sc-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sc-app"], timeout=15).returncode,
+                42)
+            self.write("use.cpp", "import semantic_casts;")
+            def bad_cast_index(d):
+                t = next(x for x in d["templates"] if x["name"] == "Caster")
+                m = next(x for x in t["record"]["methods"]
+                         if x["name"] == "from_n")
+                m["return_expr"]["index"] = 99
+            def bad_cast_type(d):
+                t = next(x for x in d["templates"]
+                         if x["name"] == "type_width_v")
+                t["variable"]["value"]["type"] = "bogus_t"
+            for corrupt in (bad_cast_index, bad_cast_type):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_methods(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_methods.cppm",

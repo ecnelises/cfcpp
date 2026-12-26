@@ -134,6 +134,8 @@ struct DependentValue {
   std::optional<size_t> method_param;
   std::optional<size_t> type_query_param;
   std::optional<size_t> pack_size_param;
+  std::optional<K> cast_kind;
+  std::optional<size_t> cast_param;
   uint64_t literal = 0;
   K literal_kind = K::Int;
   Ty enum_type = nullptr;
@@ -153,12 +155,15 @@ struct DependentValue {
   static std::optional<K> integral_kind(string_view name);
   static string_view scalar_name(K kind);
   static std::optional<K> scalar_kind(string_view name);
+  static std::optional<K> parse_scalar_type(std::span<const Token> tokens);
   static bool real_kind(K kind);
   static bool signed_kind(K kind);
   static bool operation(string_view op, bool unary);
   static bool supported(const TemplateParam &param);
   static Variable *lookup_enumerator(Context &ctx, const Template &def,
                                      const string &spelling, const Loc &loc);
+  static Ty lookup_enum_type(Context &ctx, const Template &def,
+                             std::span<const Token> tokens, const Loc &loc);
   static Variable *lookup_object(Context &ctx, const Template &def,
                                  string_view mod_prefix, const string &spelling,
                                  const Loc &loc);

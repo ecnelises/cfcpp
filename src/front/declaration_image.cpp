@@ -562,6 +562,24 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       require(i >= 0 && size_t(i) < visible.size() && visible[i].is_pack);
       node->op = kind;
       node->pack_size_param = size_t(i);
+    } else if (kind == "cast") {
+      node->op = "cast";
+      if (!part.get("index").null()) {
+        auto i = part.at("index").integer();
+        require(i >= 0 && size_t(i) < visible.size() && visible[i].is_type() &&
+                !visible[i].is_pack);
+        node->cast_param = size_t(i);
+      } else if (!part.get("enum_type").null()) {
+        const auto &ename = part.at("enum_type").str();
+        require(!ename.empty());
+        node->cast_kind = K::Enum;
+        node->enum_name = ename;
+      } else {
+        auto sk = DependentValue::scalar_kind(part.at("type").str());
+        require(sk.has_value() && *sk != K::Null);
+        node->cast_kind = *sk;
+      }
+      node->left = self(self, part.at("value"), depth + 1);
     } else if (kind == "conditional") {
       node->op = "?:";
       node->left = self(self, part.at("condition"), depth + 1);

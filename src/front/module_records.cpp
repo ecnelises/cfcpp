@@ -26,11 +26,32 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
   if (!e || depth >= 64)
     return {};
   if (e->kind == N::Cast && e->children.size() == 1 && e->type &&
-      e->type->scalar() && e->arg()->type && e->arg()->type->scalar() &&
-      (e->text.empty() ||
-       (e->text == "implicit" && e->type->plain == e->arg()->type->plain)))
-    return extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1,
-                              params);
+      e->type->scalar() && !e->type->ptr() && !e->type->member() &&
+      e->type->k != K::Null && e->arg()->type && e->arg()->type->scalar() &&
+      (e->text.empty() || e->text == "implicit" || e->text == "explicit" ||
+       e->text == "value")) {
+    if (e->type->plain == e->arg()->type->plain)
+      return extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
+                                depth + 1, params);
+    auto inner = extract_field_expr(ctx, scope, e->arg(), self, r, earlier,
+                                    depth + 1, params);
+    if (!inner)
+      return {};
+    auto target_kind = e->type->plain->k;
+    if (target_kind == K::Enum && e->type->plain->unit_local)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->op = "cast";
+    node->cast_kind = target_kind;
+    if (target_kind == K::Enum) {
+      node->enum_type = e->type->plain;
+      node->enum_name =
+          string(ModuleVisibility::relative(e->type->plain->name));
+    }
+    node->left = std::move(inner);
+    return node;
+  }
   if (e->kind == N::Init && e->type &&
       (e->type->array() || (e->type->object() && !e->type->record->is_union &&
                             e->type->record->aggregate()))) {
@@ -237,7 +258,8 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
   if (!pattern)
     return {};
   auto node = std::make_shared<DependentValue>(*pattern);
-  if (node->literal_kind == K::Enum && !node->enum_name.empty()) {
+  if ((node->literal_kind == K::Enum || node->cast_kind == K::Enum) &&
+      !node->enum_name.empty()) {
     auto found = ctx.names.find(scope.prefix + "::" + node->enum_name);
     if (found == ctx.names.end() || found->second->k != K::Enum)
       fail(loc, "invalid enumeration constant in module interface",

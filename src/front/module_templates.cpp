@@ -34,7 +34,8 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
   if (!pattern)
     return {};
   auto node = std::make_shared<DependentValue>(*pattern);
-  if (node->literal_kind == K::Enum && !node->enum_name.empty()) {
+  if ((node->literal_kind == K::Enum || node->cast_kind == K::Enum) &&
+      !node->enum_name.empty()) {
     auto found = ctx.names.find(scope.prefix + "::" + node->enum_name);
     if (found == ctx.names.end() || found->second->k != K::Enum)
       invalid(node->loc, "enumeration constant");
