@@ -457,10 +457,10 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 ValuePattern read_value(const Json &row, const Parameters &visible,
                         std::span<const string> fields = {},
                         bool allow_member_calls = false,
-                        size_t method_param_count = 0) {
+                        size_t method_param_count = 0, bool allow_if = false) {
   unsigned remaining = 512;
-  auto read = [&](auto &&self, const Json &part,
-                  unsigned depth) -> ValuePattern {
+  auto read = [&](auto &&self, const Json &part, unsigned depth,
+                  bool in_if = false) -> ValuePattern {
     require(depth < 64 && remaining != 0);
     --remaining;
     auto node = std::make_shared<DependentValue>();
@@ -612,6 +612,12 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->op = "[]";
       node->left = self(self, part.at("object"), depth + 1);
       node->right = self(self, part.at("index"), depth + 1);
+    } else if (kind == "if" || kind == "if-constexpr") {
+      require(in_if);
+      node->op = kind == "if-constexpr" ? "if_constexpr" : "if";
+      node->left = self(self, part.at("condition"), depth + 1, false);
+      node->right = self(self, part.at("then"), depth + 1, true);
+      node->third = self(self, part.at("else"), depth + 1, true);
     } else if (kind == "conditional") {
       node->op = "?:";
       node->left = self(self, part.at("condition"), depth + 1);
@@ -627,7 +633,7 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
     }
     return node;
   };
-  return read(read, row, 0);
+  return read(read, row, 0, allow_if);
 }
 
 Pattern read_pattern(const Json &row, const Parameters &visible,
@@ -1777,7 +1783,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                      (m.is_static || record.is_union)
                                          ? std::span<const string>{}
                                          : earlier_fields,
-                                     !record.is_union);
+                                     !record.is_union, 0, true);
         }
         if (!m.is_ctor && !m.is_dtor && !m.is_defaulted && !m.is_deleted)
           require(!(m.is_constexpr || m.is_consteval || m.is_inline) ||
@@ -2381,7 +2387,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tm.return_expr =
               read_value(mrow.at("return_expr"), entry.parameters,
                          is_static ? std::span<const string>{} : earlier_fields,
-                         !is_static, tm.params.size());
+                         !is_static, tm.params.size(), true);
           body.methods.push_back(std::move(tm));
         }
       }
@@ -2432,7 +2438,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                              std::move(dval)});
       }
       ft.return_expr = read_value(frow.at("return_expr"), entry.parameters, {},
-                                  false, ft.params.size());
+                                  false, ft.params.size(), true);
       ft.is_constexpr = is_constexpr;
       ft.is_consteval = is_consteval;
       ft.is_inline = is_inline;
@@ -2530,7 +2536,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     if (!row.get("return_expr").null()) {
       require(f.defined && !f.is_deleted && !f.is_defaulted && !f.variadic &&
               !f.c_link && (is_constexpr || is_consteval || is_inline));
-      f.return_expr = read_value(row.at("return_expr"), visible_params);
+      f.return_expr =
+          read_value(row.at("return_expr"), visible_params, {}, false, 0, true);
     }
     require(!(is_constexpr || is_consteval || is_inline) || f.is_defaulted ||
             bool(f.return_expr));

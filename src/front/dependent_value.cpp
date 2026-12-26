@@ -257,6 +257,11 @@ Json DependentValue::json() const {
     else
       result["type"] = scalar_name(*cast_kind);
     result["value"] = left->json();
+  } else if ((op == "if" || op == "if_constexpr") && left && right && third) {
+    result["kind"] = op == "if_constexpr" ? "if-constexpr" : "if";
+    result["condition"] = left->json();
+    result["then"] = right->json();
+    result["else"] = third->json();
   } else if (op == "?:" && left && right && third) {
     result["kind"] = "conditional";
     result["condition"] = left->json();
@@ -842,6 +847,138 @@ ValuePattern DependentValue::parse(Context &ctx, const Template &def,
                    ? reader.initializer(0)
                    : reader.conditional(0);
   return reader.input.empty() ? value : nullptr;
+}
+
+ValuePattern DependentValue::parse_return_body(
+    Context &ctx, const Template &def, std::span<const Token> body_tokens,
+    std::span<const string> fields, std::span<const string> method_params,
+    string_view self_name) {
+  auto find_match = [&](std::span<const Token> toks, size_t start,
+                        string_view open, string_view close) -> size_t {
+    int depth = 0;
+    for (size_t i = start; i < toks.size(); ++i) {
+      if (toks[i].is(open))
+        ++depth;
+      else if (toks[i].is(close)) {
+        if (--depth == 0)
+          return i;
+      }
+    }
+    return toks.size();
+  };
+  auto parse_stmt = [&](auto &&self_fn, std::span<const Token> toks,
+                        unsigned depth) -> ValuePattern {
+    if (toks.empty() || depth >= 16)
+      return {};
+    if (toks.front().is("return")) {
+      if (toks.size() < 3 || !toks.back().is(";"))
+        return {};
+      auto expr_toks = toks.subspan(1, toks.size() - 2);
+      int bdepth = 0;
+      for (auto &t : expr_toks) {
+        if (t.is("{"))
+          ++bdepth;
+        else if (t.is("}")) {
+          if (bdepth == 0)
+            return {};
+          --bdepth;
+        } else if (bdepth == 0 && t.is(";"))
+          return {};
+      }
+      if (bdepth != 0 || expr_toks.empty())
+        return {};
+      if (!self_name.empty() && expr_toks.size() >= 3 &&
+          expr_toks.front().is(self_name) && expr_toks[1].is("{") &&
+          expr_toks.back().is("}"))
+        expr_toks = expr_toks.subspan(1);
+      return DependentValue::parse(ctx, def, expr_toks, fields, true,
+                                   method_params);
+    }
+    if (toks.front().is("if")) {
+      auto if_loc = toks.front().loc;
+      size_t pos = 1;
+      bool is_ce = false;
+      if (pos < toks.size() && toks[pos].is("constexpr")) {
+        is_ce = true;
+        ++pos;
+      }
+      if (pos >= toks.size() || !toks[pos].is("("))
+        return {};
+      size_t close_p = find_match(toks, pos, "(", ")");
+      if (close_p >= toks.size() || close_p <= pos + 1)
+        return {};
+      auto cond_toks = toks.subspan(pos + 1, close_p - (pos + 1));
+      auto cond = DependentValue::parse(ctx, def, cond_toks, fields, false,
+                                        method_params);
+      if (!cond)
+        return {};
+      size_t arm_start = close_p + 1;
+      if (arm_start >= toks.size())
+        return {};
+      ValuePattern then_branch;
+      size_t after_then = arm_start;
+      if (toks[arm_start].is("{")) {
+        size_t close_b = find_match(toks, arm_start, "{", "}");
+        if (close_b >= toks.size())
+          return {};
+        auto inner = toks.subspan(arm_start + 1, close_b - (arm_start + 1));
+        then_branch = self_fn(self_fn, inner, depth + 1);
+        after_then = close_b + 1;
+      } else if (toks[arm_start].is("return")) {
+        int bdepth = 0;
+        size_t semi = arm_start + 1;
+        while (semi < toks.size()) {
+          if (toks[semi].is("{"))
+            ++bdepth;
+          else if (toks[semi].is("}")) {
+            if (bdepth == 0)
+              return {};
+            --bdepth;
+          } else if (bdepth == 0 && toks[semi].is(";"))
+            break;
+          ++semi;
+        }
+        if (semi >= toks.size())
+          return {};
+        auto inner = toks.subspan(arm_start, semi - arm_start + 1);
+        then_branch = self_fn(self_fn, inner, depth + 1);
+        after_then = semi + 1;
+      } else {
+        return {};
+      }
+      if (!then_branch || after_then >= toks.size())
+        return {};
+      auto rest = toks.subspan(after_then);
+      ValuePattern else_branch;
+      if (rest.front().is("else")) {
+        rest = rest.subspan(1);
+        if (rest.empty())
+          return {};
+        if (rest.front().is("{")) {
+          size_t close_b = find_match(rest, 0, "{", "}");
+          if (close_b + 1 != rest.size())
+            return {};
+          else_branch =
+              self_fn(self_fn, rest.subspan(1, close_b - 1), depth + 1);
+        } else {
+          else_branch = self_fn(self_fn, rest, depth + 1);
+        }
+      } else {
+        else_branch = self_fn(self_fn, rest, depth + 1);
+      }
+      if (!else_branch)
+        return {};
+      auto node = std::make_shared<DependentValue>();
+      node->loc = if_loc;
+      node->op = is_ce ? "if_constexpr" : "if";
+      node->left = std::move(cond);
+      node->right = std::move(then_branch);
+      node->third = std::move(else_branch);
+      return node;
+    }
+    return {};
+  };
+  return parse_stmt(parse_stmt, body_tokens, 0);
 }
 
 Result<Expr> DependentValue::substitute(

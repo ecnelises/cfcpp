@@ -1216,6 +1216,49 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_if_return(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_if_return.cppm", "semantic-if-return.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_if_return.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_if_return.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_if_return.cfmi").read_text())
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "if"', dumped)
+            self.assertIn('"kind": "if-constexpr"', dumped)
+            (self.path / "semantic_if_return.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_if_return.cfmi",
+                        "semantic-if-return.cpp")
+            self.fixture("semantic_if_return.cppm")
+            self.invoke("", "-c", "semantic_if_return.cppm", "-o", "sir.o",
+                        "--module-semantic-only", "--module-output=sir.cfmi")
+            (self.path / "semantic_if_return.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=sir.cfmi",
+                        "semantic-if-return.cpp", "sir.o", "-o", "sir-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sir-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_if_return;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "clamp_min")
+            cond = t["function"]["return_expr"]["condition"]
+            t["function"]["return_expr"]["condition"] = {
+                "kind": "if",
+                "location": cond["location"],
+                "condition": cond,
+                "then": cond,
+                "else": cond,
+            }
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_postfix_calls(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_postfix_calls.cppm",

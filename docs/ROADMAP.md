@@ -84,9 +84,12 @@ library requirement with a reproducible example.
    `inline constexpr` variable templates (including pointer/array types,
    braced aggregate/array initializers, and explicit specializations),
    conditional ternary expressions (`?:`), `static_cast`, single-token
-   scalar/template-parameter functional casts, member access (`.`),
-   arrow (`->`), and subscript (`[]`) in `DependentValue`,
-   simple return-expression `constexpr`, `consteval` and `inline` free and
+   scalar/template-parameter functional casts, dependent `T::member`
+   static constants and enumerators, member access (`.`),
+   arrow (`->`), subscript (`[]`), postfix member calls, and unary
+   `*`/`&` in `DependentValue`,
+   simple return-expression and `if`/`if constexpr` return `constexpr`,
+   `consteval` and `inline` free and
    non-virtual member functions (including `const` overloads, `static`
    methods, unambiguous same-class member calls, explicit specialization
    methods, class-template member functions, and free function templates

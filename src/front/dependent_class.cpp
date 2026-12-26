@@ -871,7 +871,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             ++tail;
           }
           if (tail + 3 < members.size() && members[tail].is("{") &&
-              members[tail + 1].is("return")) {
+              (members[tail + 1].is("return") || members[tail + 1].is("if"))) {
             int bdepth = 0;
             size_t close_b = tail;
             while (close_b < members.size()) {
@@ -883,21 +883,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
               }
               ++close_b;
             }
-            if (close_b >= members.size() || bdepth != 0 ||
-                close_b < tail + 4 || !members[close_b - 1].is(";"))
-              return {};
-            size_t ret_start = tail + 2;
-            size_t ret_end = close_b - 1;
-            int inner_b = 0;
-            for (size_t k = ret_start; k < ret_end; ++k) {
-              if (members[k].is("{"))
-                ++inner_b;
-              else if (members[k].is("}"))
-                --inner_b;
-              else if (inner_b == 0 && members[k].is(";"))
-                return {};
-            }
-            if (ret_end <= ret_start)
+            if (close_b >= members.size() || bdepth != 0 || close_b < tail + 4)
               return {};
             PendingMethod pm;
             pm.method.name = "";
@@ -911,8 +897,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
             pm.method.is_noexcept = is_noexcept;
             pm.method.is_conversion = true;
             pm.method.is_explicit = saw_explicit;
-            pm.ret_tokens.assign(members.begin() + ret_start,
-                                 members.begin() + ret_end);
+            pm.ret_tokens.assign(members.begin() + tail + 1,
+                                 members.begin() + close_b);
             pending_methods.push_back(std::move(pm));
             size_t next_pos = close_b + 1;
             if (next_pos < members.size() && members[next_pos].is(";"))
@@ -1028,7 +1014,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 ++tail;
               }
               if (tail + 3 < members.size() && members[tail].is("{") &&
-                  members[tail + 1].is("return")) {
+                  (members[tail + 1].is("return") ||
+                   members[tail + 1].is("if"))) {
                 int bdepth = 0;
                 size_t close_b = tail;
                 while (close_b < members.size()) {
@@ -1041,57 +1028,40 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   ++close_b;
                 }
                 if (close_b < members.size() && bdepth == 0 &&
-                    close_b >= tail + 4 && members[close_b - 1].is(";")) {
-                  // Ensure single return statement (no ';' at brace depth 0).
-                  size_t ret_start = tail + 2;
-                  size_t ret_end = close_b - 1;
-                  int inner_b = 0;
-                  bool single_stmt = true;
-                  for (size_t k = ret_start; k < ret_end; ++k) {
-                    if (members[k].is("{"))
-                      ++inner_b;
-                    else if (members[k].is("}"))
-                      --inner_b;
-                    else if (inner_b == 0 && members[k].is(";")) {
-                      single_stmt = false;
-                      break;
-                    }
-                  }
-                  if (single_stmt && ret_end > ret_start) {
-                    auto ret_type_toks = members.subspan(s, name_start - s);
-                    auto res_type = DependentType::parse(
-                        ctx, def, ret_type_toks, 0, body[1].text);
-                    if (!res_type ||
-                        (res_type->fixed && res_type->fixed->k == K::Void &&
-                         res_type->layers.empty()) ||
-                        std::ranges::any_of(res_type->layers, [](auto &l) {
-                          return l.kind == K::Ref || l.kind == K::RRef;
-                        }))
-                      return {};
-                    PendingMethod pm;
-                    pm.method.name = std::move(mname);
-                    pm.method.loc = mloc;
-                    pm.method.result = std::move(*res_type);
-                    pm.method.access = current_access;
-                    pm.method.is_static = saw_static;
-                    pm.method.is_const = is_const;
-                    pm.method.is_constexpr = saw_constexpr;
-                    pm.method.is_consteval = saw_consteval;
-                    pm.method.is_noexcept = is_noexcept;
-                    auto plist =
-                        members.subspan(open_p + 1, close_p - (open_p + 1));
-                    if (!parse_method_params(plist, pm.method.params,
-                                             pm.param_names))
-                      return {};
-                    pm.ret_tokens.assign(members.begin() + ret_start,
-                                         members.begin() + ret_end);
-                    pending_methods.push_back(std::move(pm));
-                    size_t next_pos = close_b + 1;
-                    if (next_pos < members.size() && members[next_pos].is(";"))
-                      ++next_pos;
-                    members = members.subspan(next_pos);
-                    continue;
-                  }
+                    close_b >= tail + 4) {
+                  auto ret_type_toks = members.subspan(s, name_start - s);
+                  auto res_type = DependentType::parse(ctx, def, ret_type_toks,
+                                                       0, body[1].text);
+                  if (!res_type ||
+                      (res_type->fixed && res_type->fixed->k == K::Void &&
+                       res_type->layers.empty()) ||
+                      std::ranges::any_of(res_type->layers, [](auto &l) {
+                        return l.kind == K::Ref || l.kind == K::RRef;
+                      }))
+                    return {};
+                  PendingMethod pm;
+                  pm.method.name = std::move(mname);
+                  pm.method.loc = mloc;
+                  pm.method.result = std::move(*res_type);
+                  pm.method.access = current_access;
+                  pm.method.is_static = saw_static;
+                  pm.method.is_const = is_const;
+                  pm.method.is_constexpr = saw_constexpr;
+                  pm.method.is_consteval = saw_consteval;
+                  pm.method.is_noexcept = is_noexcept;
+                  auto plist =
+                      members.subspan(open_p + 1, close_p - (open_p + 1));
+                  if (!parse_method_params(plist, pm.method.params,
+                                           pm.param_names))
+                    return {};
+                  pm.ret_tokens.assign(members.begin() + tail + 1,
+                                       members.begin() + close_b);
+                  pending_methods.push_back(std::move(pm));
+                  size_t next_pos = close_b + 1;
+                  if (next_pos < members.size() && members[next_pos].is(";"))
+                    ++next_pos;
+                  members = members.subspan(next_pos);
+                  continue;
                 }
               }
             }
@@ -1281,13 +1251,12 @@ DependentClass::parse(Context &ctx, const Template &def) {
     auto allowed_fields = pm.method.is_static
                               ? std::span<const string>{}
                               : std::span<const string>(earlier_fields);
-    std::span<const Token> ret_toks = pm.ret_tokens;
-    if (pm.method.result.self_type && pm.method.result.layers.empty() &&
-        ret_toks.size() >= 3 && ret_toks.front().is(body[1].text) &&
-        ret_toks[1].is("{") && ret_toks.back().is("}"))
-      ret_toks = ret_toks.subspan(1);
-    pm.method.return_expr = DependentValue::parse(
-        ctx, def, ret_toks, allowed_fields, true, pm.param_names);
+    string_view self_name =
+        pm.method.result.self_type && pm.method.result.layers.empty()
+            ? string_view(body[1].text)
+            : string_view{};
+    pm.method.return_expr = DependentValue::parse_return_body(
+        ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));
@@ -1772,10 +1741,29 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       f.self = ctx.variable("this",
                             ty.ptr(ty.qualify(record.type, f.is_const, false)),
                             tm.loc, Storage::Parameter);
-    Expr val = eval_init_expr(eval_init_expr, f.result, *tm.return_expr, f.self,
-                              param_bindings);
-    Expr ret = ctx.make(N::Return, tm.return_expr->loc, nullptr, {val});
-    f.body = ctx.make(N::Block, tm.loc, nullptr, {ret});
+    auto emit_ret_stmt = [&](auto &&self_fn,
+                             const DependentValue &node) -> Expr {
+      if (node.op == "if_constexpr" && node.left && node.right && node.third) {
+        Expr cond = require_input(
+            node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                  &record, &param_bindings));
+        bool taken = constant(ctx, boolean(cond)) != 0;
+        return self_fn(self_fn, taken ? *node.right : *node.third);
+      }
+      if (node.op == "if" && node.left && node.right && node.third) {
+        Expr cond = require_input(
+            node.left->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                  &record, &param_bindings));
+        Expr yes = self_fn(self_fn, *node.right);
+        Expr no = self_fn(self_fn, *node.third);
+        return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
+      }
+      Expr val = eval_init_expr(eval_init_expr, f.result, node, f.self,
+                                param_bindings);
+      return ctx.make(N::Return, node.loc, nullptr, {val});
+    };
+    f.body = ctx.make(N::Block, tm.loc, nullptr,
+                      {emit_ret_stmt(emit_ret_stmt, *tm.return_expr)});
     f.symbol = ctx.mangle(f);
     ctx.introduce_function(std::move(f));
   }
@@ -1902,7 +1890,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     ++tail;
   }
   if (tail + 3 >= body.size() || !body[tail].is("{") ||
-      !body[tail + 1].is("return"))
+      !(body[tail + 1].is("return") || body[tail + 1].is("if")))
     return {};
   int bdepth = 0;
   size_t close_b = tail;
@@ -1915,27 +1903,15 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     }
     ++close_b;
   }
-  if (close_b >= body.size() || bdepth != 0 || close_b < tail + 4 ||
-      !body[close_b - 1].is(";"))
+  if (close_b >= body.size() || bdepth != 0 || close_b < tail + 4)
     return {};
   size_t after = close_b + 1;
   if (after < body.size() && body[after].is(";"))
     ++after;
   if (after != body.size())
     return {};
-  size_t ret_start = tail + 2;
-  size_t ret_end = close_b - 1;
-  int inner_b = 0;
-  for (size_t k = ret_start; k < ret_end; ++k) {
-    if (body[k].is("{"))
-      ++inner_b;
-    else if (body[k].is("}"))
-      --inner_b;
-    else if (inner_b == 0 && body[k].is(";"))
-      return {};
-  }
-  if (ret_end <= ret_start)
-    return {};
+  size_t ret_start = tail + 1;
+  size_t ret_end = close_b;
   auto ret_type_toks = body.subspan(s, (scan - 1) - s);
   auto res_type = DependentType::parse(ctx, def, ret_type_toks);
   if (!res_type ||
@@ -2029,7 +2005,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   }
   auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
   fn->return_expr =
-      DependentValue::parse(ctx, def, ret_tokens, {}, true, param_names);
+      DependentValue::parse_return_body(ctx, def, ret_tokens, {}, param_names);
   if (!fn->return_expr)
     return {};
   return fn;

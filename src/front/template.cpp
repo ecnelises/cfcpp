@@ -2837,9 +2837,25 @@ void Parser::instantiate_semantic_function(const Template &def) {
     f.params.push_back(param);
     param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
   }
-  Expr val = eval_ret(eval_ret, f.result, *fp.return_expr);
-  Expr ret = ctx.make(N::Return, fp.return_expr->loc, nullptr, {val});
-  f.body = ctx.make(N::Block, fp.loc, nullptr, {ret});
+  auto emit_ret_stmt = [&](auto &&self_fn, const DependentValue &node) -> Expr {
+    if (node.op == "if_constexpr" && node.left && node.right && node.third) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      bool taken = constant(ctx, boolean(cond)) != 0;
+      return self_fn(self_fn, taken ? *node.right : *node.third);
+    }
+    if (node.op == "if" && node.left && node.right && node.third) {
+      Expr cond = require_input(node.left->substitute(
+          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr yes = self_fn(self_fn, *node.right);
+      Expr no = self_fn(self_fn, *node.third);
+      return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
+    }
+    Expr val = eval_ret(eval_ret, f.result, node);
+    return ctx.make(N::Return, node.loc, nullptr, {val});
+  };
+  f.body = ctx.make(N::Block, fp.loc, nullptr,
+                    {emit_ret_stmt(emit_ret_stmt, *fp.return_expr)});
   f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);
   auto *entry = ctx.introduce_function(std::move(f));
   ctx.instantiated[specialization] = entry;

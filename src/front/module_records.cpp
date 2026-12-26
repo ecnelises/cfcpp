@@ -438,10 +438,7 @@ ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
                                                      const Record *owner,
                                                      const FileSet *fields) {
   if (!f.defined || !f.body || f.body->kind != N::Block ||
-      f.body->children.size() != 1)
-    return {};
-  Expr stmt = f.body->children[0];
-  if (!stmt || stmt->kind != N::Return || stmt->children.size() != 1)
+      f.body->children.empty() || f.body->children.size() > 2)
     return {};
   if (!f.result || f.result->ref() || f.result->is_volatile ||
       f.result->incomplete() ||
@@ -449,17 +446,67 @@ ValuePattern ModuleDeclarations::capture_return_expr(const Context &ctx,
         (f.result->object() && !f.result->record->is_union &&
          f.result->record->aggregate())))
     return {};
-  Expr val = stmt->arg();
-  if (val->kind == N::Cast && val->text == "implicit" &&
-      val->children.size() == 1 && val->type && f.result->scalar() &&
-      val->type->plain == f.result->plain && val->arg()->type &&
-      val->arg()->type->scalar())
-    val = val->arg();
   const Record empty_record{"", {}};
   const FileSet empty_fields;
-  return extract_field_expr(ctx, scope, val, owner ? f.self : nullptr,
-                            owner ? *owner : empty_record,
-                            fields ? *fields : empty_fields, 0, &f.params);
+  auto extract_stmt = [&](auto &&self_fn, Expr stmt,
+                          unsigned depth) -> ValuePattern {
+    if (!stmt || depth >= 16)
+      return {};
+    while (stmt->kind == N::Block && stmt->children.size() == 1)
+      stmt = stmt->children[0];
+    if (stmt->kind == N::Return && stmt->children.size() == 1) {
+      Expr val = stmt->arg();
+      if (val->kind == N::Cast && val->text == "implicit" &&
+          val->children.size() == 1 && val->type && f.result->scalar() &&
+          val->type->plain == f.result->plain && val->arg()->type &&
+          val->arg()->type->scalar())
+        val = val->arg();
+      return extract_field_expr(ctx, scope, val, owner ? f.self : nullptr,
+                                owner ? *owner : empty_record,
+                                fields ? *fields : empty_fields, 0, &f.params);
+    }
+    if (stmt->kind == N::If && stmt->children.size() == 3 && stmt->arg(2)) {
+      auto cond =
+          extract_field_expr(ctx, scope, stmt->arg(0), owner ? f.self : nullptr,
+                             owner ? *owner : empty_record,
+                             fields ? *fields : empty_fields, 0, &f.params);
+      auto yes = self_fn(self_fn, stmt->arg(1), depth + 1);
+      auto no = self_fn(self_fn, stmt->arg(2), depth + 1);
+      if (!cond || !yes || !no)
+        return {};
+      auto node = std::make_shared<DependentValue>();
+      node->loc = stmt->loc;
+      node->op = "if";
+      node->left = std::move(cond);
+      node->right = std::move(yes);
+      node->third = std::move(no);
+      return node;
+    }
+    return {};
+  };
+  if (f.body->children.size() == 1)
+    return extract_stmt(extract_stmt, f.body->children[0], 0);
+  Expr first = f.body->children[0];
+  Expr second = f.body->children[1];
+  if (first && first->kind == N::If && first->children.size() == 3 &&
+      !first->arg(2)) {
+    auto cond =
+        extract_field_expr(ctx, scope, first->arg(0), owner ? f.self : nullptr,
+                           owner ? *owner : empty_record,
+                           fields ? *fields : empty_fields, 0, &f.params);
+    auto yes = extract_stmt(extract_stmt, first->arg(1), 1);
+    auto no = extract_stmt(extract_stmt, second, 1);
+    if (!cond || !yes || !no)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = first->loc;
+    node->op = "if";
+    node->left = std::move(cond);
+    node->right = std::move(yes);
+    node->third = std::move(no);
+    return node;
+  }
+  return {};
 }
 
 Expr ModuleDeclarations::reconstruct_field_init(
@@ -1972,11 +2019,23 @@ void ModuleDeclarations::restore_record_initializers(
         for (auto *p : f->params)
           param_bindings.push_back({nullptr, ctx.use(p, f->loc)});
         Record empty_record{scope.prefix + "::", f->loc};
-        Expr val = reconstruct_field_init(
-            ctx, parser, scope, f->result, sig.return_expr, nullptr,
-            empty_record, f->loc, 0, &param_bindings);
-        Expr ret = ctx.make(N::Return, sig.return_expr->loc, nullptr, {val});
-        f->body = ctx.make(N::Block, f->loc, nullptr, {ret});
+        auto emit_ret = [&](auto &&self_fn, const ValuePattern &expr) -> Expr {
+          if (expr->op == "if" && expr->left && expr->right && expr->third) {
+            Expr cond = reconstruct_field_init(
+                ctx, parser, scope, ctx.types[K::Bool], expr->left, nullptr,
+                empty_record, expr->loc, 0, &param_bindings);
+            Expr yes = self_fn(self_fn, expr->right);
+            Expr no = self_fn(self_fn, expr->third);
+            return ctx.make(N::If, expr->loc, nullptr,
+                            {parser.boolean(cond), yes, no});
+          }
+          Expr val = reconstruct_field_init(ctx, parser, scope, f->result, expr,
+                                            nullptr, empty_record, f->loc, 0,
+                                            &param_bindings);
+          return ctx.make(N::Return, expr->loc, nullptr, {val});
+        };
+        f->body = ctx.make(N::Block, f->loc, nullptr,
+                           {emit_ret(emit_ret, sig.return_expr)});
       }
       break;
     }
@@ -2009,11 +2068,23 @@ void ModuleDeclarations::restore_record_initializers(
         param_bindings.reserve(m->params.size());
         for (auto *p : m->params)
           param_bindings.push_back({nullptr, ctx.use(p, m->loc)});
-        Expr val = reconstruct_field_init(ctx, parser, scope, m->result,
-                                          msig.return_expr, m->self, r, m->loc,
-                                          0, &param_bindings);
-        Expr ret = ctx.make(N::Return, msig.return_expr->loc, nullptr, {val});
-        m->body = ctx.make(N::Block, m->loc, nullptr, {ret});
+        auto emit_ret = [&](auto &&self_fn, const ValuePattern &expr) -> Expr {
+          if (expr->op == "if" && expr->left && expr->right && expr->third) {
+            Expr cond = reconstruct_field_init(
+                ctx, parser, scope, ctx.types[K::Bool], expr->left, m->self, r,
+                expr->loc, 0, &param_bindings);
+            Expr yes = self_fn(self_fn, expr->right);
+            Expr no = self_fn(self_fn, expr->third);
+            return ctx.make(N::If, expr->loc, nullptr,
+                            {parser.boolean(cond), yes, no});
+          }
+          Expr val =
+              reconstruct_field_init(ctx, parser, scope, m->result, expr,
+                                     m->self, r, m->loc, 0, &param_bindings);
+          return ctx.make(N::Return, expr->loc, nullptr, {val});
+        };
+        m->body = ctx.make(N::Block, m->loc, nullptr,
+                           {emit_ret(emit_ret, msig.return_expr)});
       }
     }
   };

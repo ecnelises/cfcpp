@@ -345,17 +345,21 @@ and `inline` constructors with member and fixed or dependent
 self-references in constructor and method signatures, overloaded member
 operators (`operator[]`, `operator()`,
 arithmetic, bitwise, and comparison), explicit/implicit conversion
-operators, and simple return-expression `constexpr`, `consteval`, and
-`inline` member functions (including forward-referenced fields).
-Simple return-expression `constexpr`, `consteval`, and `inline` free
+operators, and simple return-expression or `if`/`if constexpr` return
+`constexpr`, `consteval`, and `inline` member functions (including
+forward-referenced fields).
+Simple return-expression and `if`/`if constexpr` return `constexpr`,
+`consteval`, and `inline` free
 function templates (with argument deduction, parameter and template
 default arguments, simple
 `requires`-clauses, trailing parameter packs, overloads, mixed
 non-template overloads, and braced aggregate returns), partial class
 and variable template specializations (with pointer, array-bound,
 repeated-parameter, and constrained patterns), and `static_cast`,
-single-token scalar/template-parameter functional casts, member access
-(`.`), arrow (`->`), and subscript (`[]`) in `DependentValue` follow the
+single-token scalar/template-parameter functional casts, dependent
+`T::member` static constants and enumerators, member access
+(`.`), arrow (`->`), subscript (`[]`), postfix member calls, and unary
+`*`/`&` in `DependentValue` follow the
 same representation.
 Each field has its own type pattern and may use an
 earlier alias or class template. Explicit class template specializations
