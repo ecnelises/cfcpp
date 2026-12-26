@@ -2029,7 +2029,28 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
 void Parser::skip_ctor_initializers() {
   if (take(":")) {
     do {
-      qualified_id();
+      if (is("decltype")) {
+        pop();
+        group("(", ")");
+        if (take("::")) {
+          take("template");
+          qualified_id();
+        }
+      } else if (is("[:") ||
+                 ((is("typename") || is("template")) && is("[:", 1)) ||
+                 (is("typename") && is("template", 1) && is("[:", 2))) {
+        take("typename");
+        take("template");
+        group("[:", ":]");
+        if (is("<"))
+          template_args();
+        if (take("::")) {
+          take("template");
+          qualified_id();
+        }
+      } else {
+        qualified_id();
+      }
       if (is("<"))
         template_args();
       if (is("{"))
@@ -2185,11 +2206,65 @@ void Parser::function_body(Function *f) {
     if (take(":")) {
       do {
         auto id = peek();
-        auto name = qualified_id();
-        auto field = lookup_field(f->owner, name, id.loc);
-        if (is("<") || !field) {
-          Ty selected =
-              is("<") ? template_type(name, id.loc) : lookup_type(name);
+        Ty selected = nullptr;
+        string name;
+        if (is("decltype")) {
+          Ty t = decltype_specifier();
+          complete_class(t, id.loc);
+          if (take("::")) {
+            if (!t->object() && t->k != K::Enum)
+              diagnostic(id.loc,
+                         "decltype does not name a class or enumeration",
+                         "E.type.decltype");
+            name = qualified_id(false, nullptr, nullptr, nullptr, 0,
+                                "::" + t->plain->name);
+          } else {
+            selected = t;
+            name = t->plain->name;
+          }
+        } else if (is("[:") ||
+                   ((is("typename") || is("template")) && is("[:", 1)) ||
+                   (is("typename") && is("template", 1) && is("[:", 2))) {
+          bool had_typename = take("typename");
+          bool had_template = take("template");
+          auto sid = splice();
+          auto &r = reflections(ctx).get(sid, id.loc);
+          if (r.kind == Entity::Template &&
+              (r.pattern->record || r.pattern->alias)) {
+            if (!is("<"))
+              diagnostic(id.loc, "splice does not designate a type",
+                         "E.splice.type");
+            selected = template_type("::" + r.name, id.loc);
+          } else if (r.represents_type()) {
+            if (had_template)
+              diagnostic(id.loc, "template splice requires a template",
+                         "E.splice.template");
+            selected = r.type;
+          } else if (r.kind == Entity::Namespace && !had_typename &&
+                     !had_template && is("::")) {
+            selected = nullptr;
+          } else {
+            diagnostic(id.loc, "splice does not designate a type",
+                       "E.splice.type");
+          }
+          if (selected && selected->object())
+            complete_class(selected, id.loc);
+          if (take("::")) {
+            string prefix = selected ? "::" + selected->plain->name
+                                     : (r.name.empty() ? "::" : "::" + r.name);
+            selected = nullptr;
+            name = qualified_id(false, nullptr, nullptr, nullptr, 0, prefix);
+          } else {
+            name = selected->plain->name;
+          }
+        } else {
+          name = qualified_id();
+        }
+        auto field = selected ? nullptr : lookup_field(f->owner, name, id.loc);
+        if (selected || is("<") || !field) {
+          if (!selected)
+            selected =
+                is("<") ? template_type(name, id.loc) : lookup_type(name);
           if (selected && selected->plain == f->owner->type) {
             // [class.base.init] A delegating constructor initializes the
             // complete object and cannot have other mem-initializers.
