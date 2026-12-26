@@ -157,12 +157,17 @@ std::span<const Token> split_param_declarator(const Template &def,
 } // namespace
 
 std::shared_ptr<const DependentClass>
-DependentClass::parse(Context &ctx, const Template &def) {
-  auto body = std::span(def.body);
-  if (def.forward || def.owner || def.params.empty() || body.size() < 5 ||
-      !body.back().is(";") || !body[body.size() - 2].is("}") ||
+DependentClass::parse(Context &ctx, const Template &def,
+                      std::span<const Token> override_body,
+                      unsigned nest_depth) {
+  auto body = override_body.empty() ? std::span(def.body) : override_body;
+  bool is_nested = !override_body.empty();
+  if ((is_nested ? false : (def.forward || def.owner)) || def.params.empty() ||
+      body.size() < 5 || !body.back().is(";") ||
+      !body[body.size() - 2].is("}") ||
       !(body[0].is("struct") || body[0].is("class") || body[0].is("union")) ||
-      !body[1].is(unqualified(def.name)))
+      (is_nested ? (!body[1].id() || keyword(body[1].text))
+                 : !body[1].is(unqualified(def.name))))
     return {};
   for (size_t pi = 0; pi < def.params.size(); ++pi) {
     const auto &param = def.params[pi];
@@ -431,6 +436,45 @@ DependentClass::parse(Context &ctx, const Template &def) {
                                                     : Access::Private;
       members = members.subspan(2);
       continue;
+    }
+    if (nest_depth < 8 && members.size() >= 5 &&
+        (members[0].is("struct") || members[0].is("class") ||
+         members[0].is("union")) &&
+        members[1].id() && !keyword(members[1].text) &&
+        (members[2].is("final") || members[2].is(":") || members[2].is("{"))) {
+      auto &nname = members[1].text;
+      if (std::ranges::find(def.params, nname, &TemplateParam::name) !=
+              def.params.end() ||
+          local.contains(nname))
+        return {};
+      size_t k = members[2].is("final") ? 3u : 2u;
+      while (k < members.size() && !members[k].is("{") && !members[k].is(";"))
+        ++k;
+      if (k < members.size() && members[k].is("{")) {
+        int bdepth = 0;
+        size_t close_b = k;
+        while (close_b < members.size()) {
+          if (members[close_b].is("{"))
+            ++bdepth;
+          else if (members[close_b].is("}")) {
+            if (--bdepth == 0)
+              break;
+          }
+          ++close_b;
+        }
+        if (close_b + 1 >= members.size() || bdepth != 0 ||
+            !members[close_b + 1].is(";"))
+          return {};
+        auto sub = DependentClass::parse(
+            ctx, def, members.subspan(0, close_b + 2), nest_depth + 1);
+        if (!sub)
+          return {};
+        local.insert(nname);
+        result->nested_classes.push_back(
+            {nname, members[1].loc, current_access, std::move(sub)});
+        members = members.subspan(close_b + 2);
+        continue;
+      }
     }
     if (members.size() >= 4 && members[0].is("enum")) {
       size_t k = 1;
@@ -2424,403 +2468,457 @@ DependentClass::parse(Context &ctx, const Template &def) {
 }
 
 void Parser::instantiate_fields(const Template &def, Record &record) {
-  auto &pattern = *def.class_pattern;
-  record.is_class = pattern.is_class;
-  record.is_union = pattern.is_union;
-  record.is_final = pattern.is_final;
-  if (!pattern.bases.empty()) {
-    if (record.is_union)
-      diagnostic(record.loc, "invalid base clause", "E.class.base");
-    for (auto &b : pattern.bases) {
-      auto t = require_input(b.type.substitute(ctx, def, scopes.back()));
-      complete_class(t, b.loc);
-      if (!t->object() || t->incomplete() || t->record->is_union)
-        diagnostic(b.loc, "base must be a complete non-union class",
-                   "E.class.base");
-      if (t->record->is_final)
-        diagnostic(b.loc, "cannot derive from final class '" + t->name + "'",
-                   "E.class.final");
-      for (auto *prev : record.bases)
-        if (prev->type->plain == t->plain)
-          diagnostic(b.loc, "duplicate direct base '" + t->name + "'",
+  auto instantiate = [&](auto &&self_inst, const DependentClass &pattern,
+                         Record &record) -> void {
+    record.is_class = pattern.is_class;
+    record.is_union = pattern.is_union;
+    record.is_final = pattern.is_final;
+    if (!pattern.bases.empty()) {
+      if (record.is_union)
+        diagnostic(record.loc, "invalid base clause", "E.class.base");
+      for (auto &b : pattern.bases) {
+        auto t = require_input(b.type.substitute(ctx, def, scopes.back()));
+        complete_class(t, b.loc);
+        if (!t->object() || t->incomplete() || t->record->is_union)
+          diagnostic(b.loc, "base must be a complete non-union class",
                      "E.class.base");
-      check_exposure(b.loc, t, false, &record);
-      auto base = ctx.variable(unqualified(t->name), t, b.loc, Storage::Field);
-      base->is_base = true;
-      base->dependent_base = !b.type.fixed;
-      base->owner = &record;
-      base->access = b.access;
-      base->is_virtual_base = b.is_virtual;
-      record.align = std::max(record.align, t->align());
-      record.bases.push_back(base);
-      if (!b.is_virtual) {
-        base->offset = int(align_up(record.size, t->align()));
-        auto bytes = t->record->base_size();
-        if (int64_t(base->offset) + bytes > INT_MAX / 2)
-          diagnostic(b.loc, "class size exceeds implementation limit");
-        record.size = base->offset + bytes;
-        record.fields.push_back(base);
+        if (t->record->is_final)
+          diagnostic(b.loc, "cannot derive from final class '" + t->name + "'",
+                     "E.class.final");
+        for (auto *prev : record.bases)
+          if (prev->type->plain == t->plain)
+            diagnostic(b.loc, "duplicate direct base '" + t->name + "'",
+                       "E.class.base");
+        check_exposure(b.loc, t, false, &record);
+        auto base =
+            ctx.variable(unqualified(t->name), t, b.loc, Storage::Field);
+        base->is_base = true;
+        base->dependent_base = !b.type.fixed;
+        base->owner = &record;
+        base->access = b.access;
+        base->is_virtual_base = b.is_virtual;
+        record.align = std::max(record.align, t->align());
+        record.bases.push_back(base);
+        if (!b.is_virtual) {
+          base->offset = int(align_up(record.size, t->align()));
+          auto bytes = t->record->base_size();
+          if (int64_t(base->offset) + bytes > INT_MAX / 2)
+            diagnostic(b.loc, "class size exceeds implementation limit");
+          record.size = base->offset + bytes;
+          record.fields.push_back(base);
+        }
       }
-    }
-    auto include_base = [&](Variable *edge) {
-      auto type = edge->type;
-      if (record.virtual_base(type->record))
-        return;
-      for (auto *direct : record.bases)
-        if (direct->is_virtual_base && direct->type == type) {
-          record.virtual_bases.push_back(direct);
+      auto include_base = [&](Variable *edge) {
+        auto type = edge->type;
+        if (record.virtual_base(type->record))
           return;
+        for (auto *direct : record.bases)
+          if (direct->is_virtual_base && direct->type == type) {
+            record.virtual_bases.push_back(direct);
+            return;
+          }
+        auto base = ctx.variable(edge->name, type, edge->loc, Storage::Field);
+        base->owner = &record;
+        base->is_base = base->is_virtual_base = true;
+        record.virtual_bases.push_back(base);
+      };
+      for (auto *direct : record.bases) {
+        for (auto *v : direct->type->record->virtual_bases)
+          include_base(v);
+        if (direct->is_virtual_base)
+          include_base(direct);
+      }
+      record.fields.insert(record.fields.begin(), record.virtual_bases.begin(),
+                           record.virtual_bases.end());
+    }
+    for (auto &ne : pattern.nested_enums) {
+      auto full = record.name + "::" + ne.name;
+      if (ctx.names.contains(full))
+        diagnostic(ne.loc, "conflicting nested enum '" + full + "'");
+      auto base = ctx.types[ne.underlying];
+      auto t = ctx.types.add({K::Enum, full, base->size(), base->align()});
+      t->elem = base;
+      t->scoped = ne.scoped;
+      t->fixed_base = ne.fixed_base;
+      ctx.names.emplace(full, t);
+      ctx.type_access[full] = {&record, ne.access};
+      record.declared_types.try_emplace(full, ++record.declaration_count);
+      if (ctx.opt.dialect.year >= 26)
+        reflections(ctx).enum_locations.try_emplace(t, ne.loc, nullptr);
+      auto &members = ctx.enumerators[t];
+      uint64_t next_bits = 0;
+      for (auto &e : ne.enumerators) {
+        uint64_t bits = next_bits;
+        if (e.value) {
+          Expr ev = require_input(e.value->substitute(ctx, def, scopes.back()));
+          bits = constant(ctx, ev);
         }
-      auto base = ctx.variable(edge->name, type, edge->loc, Storage::Field);
-      base->owner = &record;
-      base->is_base = base->is_virtual_base = true;
-      record.virtual_bases.push_back(base);
-    };
-    for (auto *direct : record.bases) {
-      for (auto *v : direct->type->record->virtual_bases)
-        include_base(v);
-      if (direct->is_virtual_base)
-        include_base(direct);
-    }
-    record.fields.insert(record.fields.begin(), record.virtual_bases.begin(),
-                         record.virtual_bases.end());
-  }
-  for (auto &ne : pattern.nested_enums) {
-    auto full = record.name + "::" + ne.name;
-    if (ctx.names.contains(full))
-      diagnostic(ne.loc, "conflicting nested enum '" + full + "'");
-    auto base = ctx.types[ne.underlying];
-    auto t = ctx.types.add({K::Enum, full, base->size(), base->align()});
-    t->elem = base;
-    t->scoped = ne.scoped;
-    t->fixed_base = ne.fixed_base;
-    ctx.names.emplace(full, t);
-    ctx.type_access[full] = {&record, ne.access};
-    record.declared_types.try_emplace(full, ++record.declaration_count);
-    if (ctx.opt.dialect.year >= 26)
-      reflections(ctx).enum_locations.try_emplace(t, ne.loc, nullptr);
-    auto &members = ctx.enumerators[t];
-    uint64_t next_bits = 0;
-    for (auto &e : ne.enumerators) {
-      uint64_t bits = next_bits;
-      if (e.value) {
-        Expr ev = require_input(e.value->substitute(ctx, def, scopes.back()));
-        bits = constant(ctx, ev);
-      }
-      next_bits = bits + 1;
-      auto v = ctx.variable(e.name, t, e.loc, Storage::Enumerator);
-      v->constant = true;
-      v->folded = ctx.literal(e.loc, t, bits);
-      if (!ctx.globals.emplace(full + "::" + e.name, v).second)
-        diagnostic(e.loc, "duplicate enumerator '" + e.name + "'");
-      members.push_back(v);
-      if (!ne.scoped) {
-        if (!ctx.globals.emplace(record.name + "::" + e.name, v).second)
-          diagnostic(e.loc, "conflicting enumerator '" + e.name + "'");
+        next_bits = bits + 1;
+        auto v = ctx.variable(e.name, t, e.loc, Storage::Enumerator);
+        v->constant = true;
+        v->folded = ctx.literal(e.loc, t, bits);
+        if (!ctx.globals.emplace(full + "::" + e.name, v).second)
+          diagnostic(e.loc, "duplicate enumerator '" + e.name + "'");
+        members.push_back(v);
+        if (!ne.scoped) {
+          if (!ctx.globals.emplace(record.name + "::" + e.name, v).second)
+            diagnostic(e.loc, "conflicting enumerator '" + e.name + "'");
+        }
       }
     }
-  }
-  for (auto &a : pattern.aliases) {
-    auto t = require_input(a.type.substitute(ctx, def, scopes.back()));
-    auto id = record.name + "::" + a.name;
-    if (ctx.names.contains(id) && ctx.names.at(id) != t)
-      diagnostic(a.loc, "conflicting type alias '" + id + "'");
-    ctx.names[id] = t;
-    ctx.type_access[id] = {&record, a.access};
-    record.declared_types.try_emplace(id, ++record.declaration_count);
-    if (ctx.opt.dialect.year >= 26 && (id != t->name || t->k == K::Info))
-      reflections(ctx).locations.try_emplace(id, a.loc);
-  }
-  for (auto &s : pattern.statics) {
-    Ty type = nullptr;
-    Expr expr = nullptr;
-    if (s.deduced_type) {
-      expr = require_input(s.value->substitute(ctx, def, scopes.back()));
-      if (!expr || !expr->type)
-        diagnostic(s.loc, "cannot deduce static data member type");
-      type =
-          ctx.types.qualify(expr->type->plain, true, expr->type->is_volatile);
-      if (type->k == K::Void || type->k == K::RRef)
-        diagnostic(s.loc, "invalid static data member type");
-      complete_class(type, s.loc);
-      if (type->incomplete())
-        diagnostic(s.loc, "incomplete object type '" + type->name + "'");
-      expr = convert(expr, type);
-    } else {
-      type = require_input(s.type.substitute(ctx, def, scopes.back()));
-      if (!type->ref())
-        type = ctx.types.qualify(type, true, type->is_volatile);
-      if (type->k == K::Void || type->k == K::RRef)
-        diagnostic(s.loc, "invalid static data member type");
-      complete_class(type, s.loc);
-      if (type->incomplete())
-        diagnostic(s.loc, "incomplete object type '" + type->name + "'");
-      expr = require_input(s.value->substitute(ctx, def, scopes.back()));
-      expr = convert(expr, type);
+    for (auto &nc : pattern.nested_classes) {
+      auto full = record.name + "::" + nc.name;
+      if (ctx.names.contains(full))
+        diagnostic(nc.loc, "conflicting nested class '" + full + "'");
+      auto &nr = ctx.new_record(full, nc.loc);
+      ctx.names[full] = nr.type;
+      nr.enclosing = &record;
+      nr.type->unit_local = record.type->unit_local;
+      ctx.type_access[full] = {&record, nc.access};
+      record.declared_types.try_emplace(full, ++record.declaration_count);
+      self_inst(self_inst, *nc.pattern, nr);
     }
-    auto id = record.name + "::" + s.name;
-    if (ctx.globals.contains(id))
-      diagnostic(s.loc, "redefinition of '" + id + "'", "E.decl.redefinition");
-    auto v = ctx.variable(id, type, s.loc, Storage::Global);
-    v->owner = &record;
-    v->access = s.access;
-    v->declared_at = ++record.declaration_count;
-    v->constant = true;
-    v->inline_storage = !record.type->unit_local;
-    v->is_static = record.type->unit_local;
-    v->symbol = v->object_symbol();
-    v->init = expr;
-    if (type->scalar() && !type->member_function()) {
-      if (auto c = try_constant(ctx, v->init, true); c && c->address.empty())
-        v->folded = ctx.literal(s.loc, type->plain, c->bits);
+    for (auto &a : pattern.aliases) {
+      auto t = require_input(a.type.substitute(ctx, def, scopes.back()));
+      auto id = record.name + "::" + a.name;
+      if (ctx.names.contains(id) && ctx.names.at(id) != t)
+        diagnostic(a.loc, "conflicting type alias '" + id + "'");
+      ctx.names[id] = t;
+      ctx.type_access[id] = {&record, a.access};
+      record.declared_types.try_emplace(id, ++record.declaration_count);
+      if (ctx.opt.dialect.year >= 26 && (id != t->name || t->k == K::Info))
+        reflections(ctx).locations.try_emplace(id, a.loc);
     }
-    static_initialize(ctx, *v, true);
-    ctx.globals.emplace(id, v);
-  }
-  for (auto &sa : pattern.static_asserts) {
-    auto expr =
-        require_input(sa.condition->substitute(ctx, def, scopes.back()));
-    if (!constant(ctx, boolean(expr)))
-      diagnostic(sa.loc,
-                 sa.message.empty() ? "static assertion failed"
-                                    : "static assertion failed: " + sa.message,
-                 "E.static_assert");
-  }
-  for (auto &ue : pattern.using_enums) {
-    for (auto *member : ctx.enumerators.at(ue.type)) {
-      auto [ins, added] =
-          ctx.globals.emplace(record.name + "::" + member->name, member);
-      if (!added && ins->second != member)
-        diagnostic(ue.loc, "conflicting using enum declaration",
-                   "E.enum.conflict");
-    }
-    record.using_enums.push_back({ue.type, ue.loc, ue.access});
-  }
-  for (auto &field : pattern.fields) {
-    auto type = require_input(field.type.substitute(ctx, def, scopes.back()));
-    auto &loc = field.loc;
-    if (field.mutable_field)
-      check_mutable(type, loc);
-    if (type->k == K::Void)
-      diagnostic(loc, "object cannot have type void");
-    complete_class(type, loc);
-    if (type->object() && type->record->abstract)
-      diagnostic(loc, "object of abstract class type '" + type->name + "'",
-                 "E.class.abstract");
-    if (type->incomplete())
-      diagnostic(loc, "incomplete object type '" + type->name + "'");
-    auto v = ctx.variable(field.name, type, loc, Storage::Field);
-    v->owner = &record;
-    v->declared_at = ++record.declaration_count;
-    v->mutable_field = field.mutable_field;
-    v->access = field.access;
-    v->no_unique_address = field.no_unique_address;
-    if (field.alignment_expr) {
-      auto expr = require_input(
-          field.alignment_expr->substitute(ctx, def, scopes.back()));
-      auto a = constant(ctx, expr);
-      if (a == 0 || a > 4096 || !std::has_single_bit(a) ||
-          int(a) < type->align())
-        diagnostic(loc, "invalid alignment specifier", "E.attr.alignas");
-      v->alignment = int(a);
-    }
-    if (field.bit_width) {
-      auto expr =
-          require_input(field.bit_width->substitute(ctx, def, scopes.back()));
-      auto w = constant(ctx, expr);
-      if (!type->integral() || w == 0 || int(w) > type->size() * 8 ||
-          field.no_unique_address || field.alignment_expr)
-        diagnostic(loc, "invalid bit-field width", "E.layout.bitfield");
-      v->bit_width = int(w);
-    }
-    if (field.has_initializer()) {
-      v->pending_default = true;
-      ctx.dependent_defaults.emplace(
-          v, Context::DependentDefault{
-                 &def, scopes.back(), &record, field.init_loc, field.value_init,
-                 field.brace_init, field.default_value, template_depth});
-    }
-    add_field(record, *v);
-  }
-  record.layout_dispatch();
-  place_empty_bases(record);
-  record.size = int(align_up(std::max(1, record.size), record.align));
-  record.complete = true;
-  for (auto &eq : pattern.defaulted_eqs) {
-    if (eq.constraint_expr) {
-      bool satisfied =
-          constant(ctx, boolean(require_input(eq.constraint_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      if (!satisfied)
-        continue;
-    }
-    Function f;
-    f.loc = eq.loc;
-    if (eq.is_spaceship) {
-      if (eq.ordering.empty()) {
-        f.result = ty[K::Auto];
+    for (auto &s : pattern.statics) {
+      Ty type = nullptr;
+      Expr expr = nullptr;
+      if (s.deduced_type) {
+        expr = require_input(s.value->substitute(ctx, def, scopes.back()));
+        if (!expr || !expr->type)
+          diagnostic(s.loc, "cannot deduce static data member type");
+        type =
+            ctx.types.qualify(expr->type->plain, true, expr->type->is_volatile);
+        if (type->k == K::Void || type->k == K::RRef)
+          diagnostic(s.loc, "invalid static data member type");
+        complete_class(type, s.loc);
+        if (type->incomplete())
+          diagnostic(s.loc, "incomplete object type '" + type->name + "'");
+        expr = convert(expr, type);
       } else {
-        auto it = ctx.names.find("std::" + eq.ordering);
-        if (it == ctx.names.end())
-          diagnostic(eq.loc, "defaulted three-way comparison needs <compare>",
-                     "E.compare.header");
-        f.result = it->second;
+        type = require_input(s.type.substitute(ctx, def, scopes.back()));
+        if (!type->ref())
+          type = ctx.types.qualify(type, true, type->is_volatile);
+        if (type->k == K::Void || type->k == K::RRef)
+          diagnostic(s.loc, "invalid static data member type");
+        complete_class(type, s.loc);
+        if (type->incomplete())
+          diagnostic(s.loc, "incomplete object type '" + type->name + "'");
+        expr = require_input(s.value->substitute(ctx, def, scopes.back()));
+        expr = convert(expr, type);
       }
-    } else {
-      f.result = ty[K::Bool];
+      auto id = record.name + "::" + s.name;
+      if (ctx.globals.contains(id))
+        diagnostic(s.loc, "redefinition of '" + id + "'",
+                   "E.decl.redefinition");
+      auto v = ctx.variable(id, type, s.loc, Storage::Global);
+      v->owner = &record;
+      v->access = s.access;
+      v->declared_at = ++record.declaration_count;
+      v->constant = true;
+      v->inline_storage = !record.type->unit_local;
+      v->is_static = record.type->unit_local;
+      v->symbol = v->object_symbol();
+      v->init = expr;
+      if (type->scalar() && !type->member_function()) {
+        if (auto c = try_constant(ctx, v->init, true); c && c->address.empty())
+          v->folded = ctx.literal(s.loc, type->plain, c->bits);
+      }
+      static_initialize(ctx, *v, true);
+      ctx.globals.emplace(id, v);
     }
-    f.constant = true;
-    f.defaulted = true;
-    f.constrained = bool(eq.constraint_expr);
-    f.inline_decl = true;
-    f.weak = true;
-    f.defined = true;
-    if (eq.noexcept_expr) {
-      f.no_throw =
-          constant(ctx, boolean(require_input(eq.noexcept_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      f.explicit_noexcept = true;
-    } else {
-      f.no_throw = eq.is_noexcept;
-      f.explicit_noexcept = eq.is_noexcept;
+    for (auto &sa : pattern.static_asserts) {
+      auto expr =
+          require_input(sa.condition->substitute(ctx, def, scopes.back()));
+      if (!constant(ctx, boolean(expr)))
+        diagnostic(sa.loc,
+                   sa.message.empty()
+                       ? "static assertion failed"
+                       : "static assertion failed: " + sa.message,
+                   "E.static_assert");
     }
-    string opname = eq.is_spaceship ? "operator<=>" : "operator==";
-    if (!eq.is_friend) {
-      f.owner = &record;
-      f.name = record.name + "::" + opname;
-      f.access = eq.access;
-      f.declared_at = ++record.declaration_count;
-      f.is_const = true;
-      Ty param_ty = ty.ref(ty.qualify(record.type, true));
-      f.params.push_back(
-          ctx.variable("", param_ty, eq.loc, Storage::Parameter));
-      f.self = ctx.variable("this", ty.ptr(ty.qualify(record.type, true)),
-                            eq.loc, Storage::Parameter);
-    } else {
-      f.name = (def.scope.empty() ? "" : def.scope + "::") + opname;
-      Ty param_ty =
-          eq.by_value ? record.type : ty.ref(ty.qualify(record.type, true));
-      f.params.push_back(
-          ctx.variable("", param_ty, eq.loc, Storage::Parameter));
-      f.params.push_back(
-          ctx.variable("", param_ty, eq.loc, Storage::Parameter));
-      f.hidden_in.push_back(&record);
+    for (auto &ue : pattern.using_enums) {
+      for (auto *member : ctx.enumerators.at(ue.type)) {
+        auto [ins, added] =
+            ctx.globals.emplace(record.name + "::" + member->name, member);
+        if (!added && ins->second != member)
+          diagnostic(ue.loc, "conflicting using enum declaration",
+                     "E.enum.conflict");
+      }
+      record.using_enums.push_back({ue.type, ue.loc, ue.access});
     }
-    f.symbol = ctx.mangle(f);
-    if (eq.constraint_expr)
-      f.symbol +=
-          "$Q" +
-          hex_bytes(render(eq.constraint_expr->canonical_tokens(def), true));
-    auto *entry = ctx.introduce_function(std::move(f));
-    if (eq.constraint_expr)
-      ctx.member_constraints.insert_or_assign(
-          entry, MemberConstraint{
-                     DelayedBody{eq.constraint_expr->canonical_tokens(def),
-                                 scopes, def.scope, &record, template_depth},
-                     entry->self, true});
-    if (eq.is_friend)
-      record.friend_functions.insert(entry);
-    record.comparisons.push_back(entry);
-  }
-  if (!record.comparisons.empty())
-    define_comparisons(record);
-  auto eval_init_expr =
-      [&](auto &&self_fn, Ty target, const DependentValue &node, Variable *self,
-          const vector<TemplateArgument> &param_bindings) -> Expr {
-    if (node.is_init) {
-      if (node.elements.empty())
-        return initialize(target, ctx.make(N::Init, node.loc), true);
-      bool is_arr = target->array();
-      bool is_agg = target->object() && !target->record->is_union &&
-                    target->record->aggregate();
-      if (!is_arr && !is_agg) {
-        if (target->object() && !target->record->is_union) {
-          Args items;
-          items.reserve(node.elements.size());
-          for (auto &el : node.elements)
-            items.push_back(
-                require_input(el->substitute(ctx, def, scopes.back(), nullptr,
-                                             self, &record, &param_bindings)));
-          auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
-          return initialize(target, list, true);
+    for (auto &field : pattern.fields) {
+      auto type = require_input(field.type.substitute(ctx, def, scopes.back()));
+      auto &loc = field.loc;
+      if (field.mutable_field)
+        check_mutable(type, loc);
+      if (type->k == K::Void)
+        diagnostic(loc, "object cannot have type void");
+      complete_class(type, loc);
+      if (type->object() && type->record->abstract)
+        diagnostic(loc, "object of abstract class type '" + type->name + "'",
+                   "E.class.abstract");
+      if (type->incomplete())
+        diagnostic(loc, "incomplete object type '" + type->name + "'");
+      auto v = ctx.variable(field.name, type, loc, Storage::Field);
+      v->owner = &record;
+      v->declared_at = ++record.declaration_count;
+      v->mutable_field = field.mutable_field;
+      v->access = field.access;
+      v->no_unique_address = field.no_unique_address;
+      if (field.alignment_expr) {
+        auto expr = require_input(
+            field.alignment_expr->substitute(ctx, def, scopes.back()));
+        auto a = constant(ctx, expr);
+        if (a == 0 || a > 4096 || !std::has_single_bit(a) ||
+            int(a) < type->align())
+          diagnostic(loc, "invalid alignment specifier", "E.attr.alignas");
+        v->alignment = int(a);
+      }
+      if (field.bit_width) {
+        auto expr =
+            require_input(field.bit_width->substitute(ctx, def, scopes.back()));
+        auto w = constant(ctx, expr);
+        if (!type->integral() || w == 0 || int(w) > type->size() * 8 ||
+            field.no_unique_address || field.alignment_expr)
+          diagnostic(loc, "invalid bit-field width", "E.layout.bitfield");
+        v->bit_width = int(w);
+      }
+      if (field.has_initializer()) {
+        v->pending_default = true;
+        ctx.dependent_defaults.emplace(
+            v, Context::DependentDefault{&def, scopes.back(), &record,
+                                         field.init_loc, field.value_init,
+                                         field.brace_init, field.default_value,
+                                         template_depth});
+      }
+      add_field(record, *v);
+    }
+    record.layout_dispatch();
+    place_empty_bases(record);
+    record.size = int(align_up(std::max(1, record.size), record.align));
+    record.complete = true;
+    for (auto &eq : pattern.defaulted_eqs) {
+      if (eq.constraint_expr) {
+        bool satisfied =
+            constant(ctx, boolean(require_input(eq.constraint_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        if (!satisfied)
+          continue;
+      }
+      Function f;
+      f.loc = eq.loc;
+      if (eq.is_spaceship) {
+        if (eq.ordering.empty()) {
+          f.result = ty[K::Auto];
+        } else {
+          auto it = ctx.names.find("std::" + eq.ordering);
+          if (it == ctx.names.end())
+            diagnostic(eq.loc, "defaulted three-way comparison needs <compare>",
+                       "E.compare.header");
+          f.result = it->second;
         }
-        diagnostic(node.loc, "invalid aggregate initializer");
+      } else {
+        f.result = ty[K::Bool];
       }
-      size_t max_count =
-          is_arr ? size_t(target->count) : target->record->fields.size();
-      if (node.elements.size() > max_count)
-        diagnostic(node.loc, "too many initializers");
-      Args items;
-      items.reserve(node.elements.size());
-      for (size_t i = 0; i < node.elements.size(); ++i) {
-        Ty elem_type = is_arr ? target->elem : target->record->fields[i]->type;
-        items.push_back(self_fn(self_fn, elem_type, *node.elements[i], self,
-                                param_bindings));
-      }
-      auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
-      return initialize(target, list, true);
-    }
-    auto sub = require_input(node.substitute(ctx, def, scopes.back(), nullptr,
-                                             self, &record, &param_bindings));
-    return initialize(target, sub);
-  };
-  struct DefinedCtor {
-    Function *fn;
-    const DependentClass::Ctor *tc;
-    vector<TemplateArgument> param_bindings;
-  };
-  vector<DefinedCtor> defined_ctors;
-  for (auto &tc : pattern.ctors) {
-    if (tc.constraint_expr) {
-      bool satisfied =
-          constant(ctx, boolean(require_input(tc.constraint_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      if (!satisfied)
-        continue;
-    }
-    Function f;
-    f.owner = &record;
-    f.name = record.name + "::" + unqualified(record.name);
-    f.loc = tc.loc;
-    f.access = tc.access;
-    f.declared_at = ++record.declaration_count;
-    f.ctor = true;
-    f.constrained = bool(tc.constraint_expr);
-    f.result = ty[K::Void];
-    f.explicit_ctor =
-        tc.explicit_expr
-            ? constant(ctx, boolean(require_input(tc.explicit_expr->substitute(
-                                ctx, def, scopes.back())))) != 0
-            : tc.is_explicit;
-    f.constant = tc.is_constexpr || tc.is_consteval;
-    f.immediate = tc.is_consteval;
-    if (tc.noexcept_expr) {
-      f.no_throw =
-          constant(ctx, boolean(require_input(tc.noexcept_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      f.explicit_noexcept = true;
-    } else {
-      f.no_throw = tc.is_noexcept;
-      f.explicit_noexcept = tc.is_noexcept;
-    }
-    f.self =
-        ctx.variable("this", ty.ptr(record.type), tc.loc, Storage::Parameter);
-    if (tc.is_deleted || (tc.is_defaulted && (tc.is_copy || tc.is_move))) {
-      if (tc.is_copy)
-        f.params.push_back(ctx.variable("",
-                                        ty.ref(ty.qualify(record.type, true)),
-                                        tc.loc, Storage::Parameter));
-      else if (tc.is_move)
-        f.params.push_back(ctx.variable("", ty.ref(record.type, true), tc.loc,
-                                        Storage::Parameter));
-      f.defaulted = tc.is_defaulted;
-      f.is_deleted = tc.is_deleted;
-      f.deletion_message = tc.deletion_message;
-      f.inline_decl = !tc.is_deleted;
+      f.constant = true;
+      f.defaulted = true;
+      f.constrained = bool(eq.constraint_expr);
+      f.inline_decl = true;
       f.weak = true;
       f.defined = true;
-      if (tc.is_defaulted)
-        f.body = ctx.make(N::Block, tc.loc, nullptr, {});
+      if (eq.noexcept_expr) {
+        f.no_throw =
+            constant(ctx, boolean(require_input(eq.noexcept_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        f.explicit_noexcept = true;
+      } else {
+        f.no_throw = eq.is_noexcept;
+        f.explicit_noexcept = eq.is_noexcept;
+      }
+      string opname = eq.is_spaceship ? "operator<=>" : "operator==";
+      if (!eq.is_friend) {
+        f.owner = &record;
+        f.name = record.name + "::" + opname;
+        f.access = eq.access;
+        f.declared_at = ++record.declaration_count;
+        f.is_const = true;
+        Ty param_ty = ty.ref(ty.qualify(record.type, true));
+        f.params.push_back(
+            ctx.variable("", param_ty, eq.loc, Storage::Parameter));
+        f.self = ctx.variable("this", ty.ptr(ty.qualify(record.type, true)),
+                              eq.loc, Storage::Parameter);
+      } else {
+        f.name = (def.scope.empty() ? "" : def.scope + "::") + opname;
+        Ty param_ty =
+            eq.by_value ? record.type : ty.ref(ty.qualify(record.type, true));
+        f.params.push_back(
+            ctx.variable("", param_ty, eq.loc, Storage::Parameter));
+        f.params.push_back(
+            ctx.variable("", param_ty, eq.loc, Storage::Parameter));
+        f.hidden_in.push_back(&record);
+      }
+      f.symbol = ctx.mangle(f);
+      if (eq.constraint_expr)
+        f.symbol +=
+            "$Q" +
+            hex_bytes(render(eq.constraint_expr->canonical_tokens(def), true));
+      auto *entry = ctx.introduce_function(std::move(f));
+      if (eq.constraint_expr)
+        ctx.member_constraints.insert_or_assign(
+            entry, MemberConstraint{
+                       DelayedBody{eq.constraint_expr->canonical_tokens(def),
+                                   scopes, def.scope, &record, template_depth},
+                       entry->self, true});
+      if (eq.is_friend)
+        record.friend_functions.insert(entry);
+      record.comparisons.push_back(entry);
+    }
+    if (!record.comparisons.empty())
+      define_comparisons(record);
+    auto eval_init_expr =
+        [&](auto &&self_fn, Ty target, const DependentValue &node,
+            Variable *self,
+            const vector<TemplateArgument> &param_bindings) -> Expr {
+      if (node.is_init) {
+        if (node.elements.empty())
+          return initialize(target, ctx.make(N::Init, node.loc), true);
+        bool is_arr = target->array();
+        bool is_agg = target->object() && !target->record->is_union &&
+                      target->record->aggregate();
+        if (!is_arr && !is_agg) {
+          if (target->object() && !target->record->is_union) {
+            Args items;
+            items.reserve(node.elements.size());
+            for (auto &el : node.elements)
+              items.push_back(require_input(
+                  el->substitute(ctx, def, scopes.back(), nullptr, self,
+                                 &record, &param_bindings)));
+            auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+            return initialize(target, list, true);
+          }
+          diagnostic(node.loc, "invalid aggregate initializer");
+        }
+        size_t max_count =
+            is_arr ? size_t(target->count) : target->record->fields.size();
+        if (node.elements.size() > max_count)
+          diagnostic(node.loc, "too many initializers");
+        Args items;
+        items.reserve(node.elements.size());
+        for (size_t i = 0; i < node.elements.size(); ++i) {
+          Ty elem_type =
+              is_arr ? target->elem : target->record->fields[i]->type;
+          items.push_back(self_fn(self_fn, elem_type, *node.elements[i], self,
+                                  param_bindings));
+        }
+        auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+        return initialize(target, list, true);
+      }
+      auto sub = require_input(node.substitute(ctx, def, scopes.back(), nullptr,
+                                               self, &record, &param_bindings));
+      return initialize(target, sub);
+    };
+    struct DefinedCtor {
+      Function *fn;
+      const DependentClass::Ctor *tc;
+      vector<TemplateArgument> param_bindings;
+    };
+    vector<DefinedCtor> defined_ctors;
+    for (auto &tc : pattern.ctors) {
+      if (tc.constraint_expr) {
+        bool satisfied =
+            constant(ctx, boolean(require_input(tc.constraint_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        if (!satisfied)
+          continue;
+      }
+      Function f;
+      f.owner = &record;
+      f.name = record.name + "::" + unqualified(record.name);
+      f.loc = tc.loc;
+      f.access = tc.access;
+      f.declared_at = ++record.declaration_count;
+      f.ctor = true;
+      f.constrained = bool(tc.constraint_expr);
+      f.result = ty[K::Void];
+      f.explicit_ctor =
+          tc.explicit_expr
+              ? constant(ctx,
+                         boolean(require_input(tc.explicit_expr->substitute(
+                             ctx, def, scopes.back())))) != 0
+              : tc.is_explicit;
+      f.constant = tc.is_constexpr || tc.is_consteval;
+      f.immediate = tc.is_consteval;
+      if (tc.noexcept_expr) {
+        f.no_throw =
+            constant(ctx, boolean(require_input(tc.noexcept_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        f.explicit_noexcept = true;
+      } else {
+        f.no_throw = tc.is_noexcept;
+        f.explicit_noexcept = tc.is_noexcept;
+      }
+      f.self =
+          ctx.variable("this", ty.ptr(record.type), tc.loc, Storage::Parameter);
+      if (tc.is_deleted || (tc.is_defaulted && (tc.is_copy || tc.is_move))) {
+        if (tc.is_copy)
+          f.params.push_back(ctx.variable("",
+                                          ty.ref(ty.qualify(record.type, true)),
+                                          tc.loc, Storage::Parameter));
+        else if (tc.is_move)
+          f.params.push_back(ctx.variable("", ty.ref(record.type, true), tc.loc,
+                                          Storage::Parameter));
+        f.defaulted = tc.is_defaulted;
+        f.is_deleted = tc.is_deleted;
+        f.deletion_message = tc.deletion_message;
+        f.inline_decl = !tc.is_deleted;
+        f.weak = true;
+        f.defined = true;
+        if (tc.is_defaulted)
+          f.body = ctx.make(N::Block, tc.loc, nullptr, {});
+        f.symbol = ctx.mangle(f);
+        if (tc.constraint_expr)
+          f.symbol +=
+              "$Q" + hex_bytes(render(tc.constraint_expr->canonical_tokens(def),
+                                      true));
+        Function *introduced = ctx.introduce_function(std::move(f));
+        if (tc.constraint_expr)
+          ctx.member_constraints.insert_or_assign(
+              introduced,
+              MemberConstraint{
+                  DelayedBody{tc.constraint_expr->canonical_tokens(def), scopes,
+                              def.scope, &record, template_depth},
+                  introduced->self, true});
+        continue;
+      }
+      f.defaulted = tc.is_defaulted;
+      vector<TemplateArgument> param_bindings;
+      param_bindings.reserve(tc.params.size());
+      for (auto &tp : tc.params) {
+        auto pt = require_input(
+            tp.type.substitute(ctx, def, scopes.back(), record.type));
+        complete_class(pt, tp.loc);
+        if (!pt || pt->k == K::Void || pt->array())
+          diagnostic(tp.loc, "invalid parameter type in template constructor");
+        auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+        if (tp.default_value)
+          param->init = eval_init_expr(eval_init_expr, pt, *tp.default_value,
+                                       nullptr, {});
+        f.params.push_back(param);
+        param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+      }
+      f.inline_decl = true;
+      f.weak = true;
+      f.defined = true;
       f.symbol = ctx.mangle(f);
       if (tc.constraint_expr)
         f.symbol +=
@@ -2834,531 +2932,503 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                 DelayedBody{tc.constraint_expr->canonical_tokens(def), scopes,
                             def.scope, &record, template_depth},
                 introduced->self, true});
-      continue;
+      defined_ctors.push_back({introduced, &tc, std::move(param_bindings)});
     }
-    f.defaulted = tc.is_defaulted;
-    vector<TemplateArgument> param_bindings;
-    param_bindings.reserve(tc.params.size());
-    for (auto &tp : tc.params) {
-      auto pt = require_input(
-          tp.type.substitute(ctx, def, scopes.back(), record.type));
-      complete_class(pt, tp.loc);
-      if (!pt || pt->k == K::Void || pt->array())
-        diagnostic(tp.loc, "invalid parameter type in template constructor");
-      auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
-      if (tp.default_value)
-        param->init =
-            eval_init_expr(eval_init_expr, pt, *tp.default_value, nullptr, {});
-      f.params.push_back(param);
-      param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+    for (auto &mt : pattern.member_templates) {
+      auto &t = ctx.templates.emplace_back();
+      t.name = record.name + "::" + mt.name;
+      t.scope = def.scope;
+      t.loc = mt.loc;
+      t.owner = &record;
+      t.access = mt.access;
+      t.declared_at = ++record.declaration_count;
+      t.first_declaration = ++ctx.declarations.epoch;
+      t.params = mt.template_params;
+      t.environment = {scopes.back()};
+      auto fp = std::make_shared<DependentFunction>();
+      fp->loc = mt.loc;
+      fp->outer_params = def.params;
+      fp->result = mt.result;
+      fp->deduced_result = mt.deduced_result;
+      fp->params = mt.params;
+      fp->return_expr = mt.return_expr;
+      fp->is_static = mt.is_static;
+      fp->is_const = mt.is_const;
+      fp->ref_qualifier = mt.ref_qualifier;
+      fp->is_constexpr = mt.is_constexpr;
+      fp->is_consteval = mt.is_consteval;
+      fp->is_inline = true;
+      fp->is_noexcept = mt.is_noexcept;
+      fp->noexcept_expr = mt.noexcept_expr;
+      Template combined = t;
+      combined.params = def.params;
+      combined.params.insert(combined.params.end(), t.params.begin(),
+                             t.params.end());
+      t.body = fp->canonical_signature(combined);
+      if (mt.constraint_expr)
+        t.constraint = mt.constraint_expr->canonical_tokens(combined);
+      t.func_pattern = std::move(fp);
+      ctx.generic[t.name].push_back(&t);
     }
-    f.inline_decl = true;
-    f.weak = true;
-    f.defined = true;
-    f.symbol = ctx.mangle(f);
-    if (tc.constraint_expr)
-      f.symbol +=
-          "$Q" +
-          hex_bytes(render(tc.constraint_expr->canonical_tokens(def), true));
-    Function *introduced = ctx.introduce_function(std::move(f));
-    if (tc.constraint_expr)
-      ctx.member_constraints.insert_or_assign(
-          introduced,
-          MemberConstraint{
-              DelayedBody{tc.constraint_expr->canonical_tokens(def), scopes,
-                          def.scope, &record, template_depth},
-              introduced->self, true});
-    defined_ctors.push_back({introduced, &tc, std::move(param_bindings)});
-  }
-  for (auto &mt : pattern.member_templates) {
-    auto &t = ctx.templates.emplace_back();
-    t.name = record.name + "::" + mt.name;
-    t.scope = def.scope;
-    t.loc = mt.loc;
-    t.owner = &record;
-    t.access = mt.access;
-    t.declared_at = ++record.declaration_count;
-    t.first_declaration = ++ctx.declarations.epoch;
-    t.params = mt.template_params;
-    t.environment = {scopes.back()};
-    auto fp = std::make_shared<DependentFunction>();
-    fp->loc = mt.loc;
-    fp->outer_params = def.params;
-    fp->result = mt.result;
-    fp->deduced_result = mt.deduced_result;
-    fp->params = mt.params;
-    fp->return_expr = mt.return_expr;
-    fp->is_static = mt.is_static;
-    fp->is_const = mt.is_const;
-    fp->ref_qualifier = mt.ref_qualifier;
-    fp->is_constexpr = mt.is_constexpr;
-    fp->is_consteval = mt.is_consteval;
-    fp->is_inline = true;
-    fp->is_noexcept = mt.is_noexcept;
-    fp->noexcept_expr = mt.noexcept_expr;
-    Template combined = t;
-    combined.params = def.params;
-    combined.params.insert(combined.params.end(), t.params.begin(),
-                           t.params.end());
-    t.body = fp->canonical_signature(combined);
-    if (mt.constraint_expr)
-      t.constraint = mt.constraint_expr->canonical_tokens(combined);
-    t.func_pattern = std::move(fp);
-    ctx.generic[t.name].push_back(&t);
-  }
-  {
-    auto saved_owner = owner;
-    auto saved_fn = fn;
-    auto saved_self = self;
-    for (auto &entry : defined_ctors) {
-      Function &f = *entry.fn;
-      const auto &tc = *entry.tc;
-      auto &param_bindings = entry.param_bindings;
-      owner = &record;
-      fn = &f;
-      self = f.self;
-      if (tc.inits.size() == 1 && tc.inits[0].delegating) {
-        const auto &ci = tc.inits[0];
-        Expr delegate = nullptr;
-        if (ci.value_init) {
-          delegate = default_initialize(record.type, ci.loc, true);
-        } else {
-          Args ctor_args;
-          ctor_args.reserve(ci.args.size());
-          for (auto &a : ci.args)
-            ctor_args.push_back(
-                require_input(a->substitute(ctx, def, scopes.back(), nullptr,
-                                            f.self, &record, &param_bindings)));
-          delegate = construct(record.type, ctor_args, ci.loc);
-        }
-        auto *target = delegate->fn;
-        while (target) {
-          if (target == &f)
-            diagnostic(ci.loc, "cyclic constructor delegation",
-                       "E.class.delegate_cycle");
-          auto *body = target->body;
-          if (!body || body->children.empty() ||
-              body->arg()->kind != N::Delegate)
-            break;
-          target = body->arg()->arg()->fn;
-        }
-        require_destructor(record.type, tc.loc);
-        f.body = ctx.make(N::Block, tc.loc, nullptr,
-                          {ctx.make(N::Delegate, ci.loc, nullptr, {delegate})});
-        continue;
-      }
-      Args stmts;
-      bool set_dynamic = record.polymorphic();
-      for (auto *field : record.fields) {
-        if (set_dynamic && !field->is_base) {
-          stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
-          set_dynamic = false;
-        }
-        const DependentClass::CtorInit *matched = nullptr;
-        if (field->is_base) {
-          std::optional<size_t> bi;
-          for (size_t i = 0; i < record.bases.size(); ++i)
-            if (record.bases[i] == field) {
-              bi = i;
+    {
+      auto saved_owner = owner;
+      auto saved_fn = fn;
+      auto saved_self = self;
+      for (auto &entry : defined_ctors) {
+        Function &f = *entry.fn;
+        const auto &tc = *entry.tc;
+        auto &param_bindings = entry.param_bindings;
+        owner = &record;
+        fn = &f;
+        self = f.self;
+        if (tc.inits.size() == 1 && tc.inits[0].delegating) {
+          const auto &ci = tc.inits[0];
+          Expr delegate = nullptr;
+          if (ci.value_init) {
+            delegate = default_initialize(record.type, ci.loc, true);
+          } else {
+            Args ctor_args;
+            ctor_args.reserve(ci.args.size());
+            for (auto &a : ci.args)
+              ctor_args.push_back(require_input(
+                  a->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                &record, &param_bindings)));
+            delegate = construct(record.type, ctor_args, ci.loc);
+          }
+          auto *target = delegate->fn;
+          while (target) {
+            if (target == &f)
+              diagnostic(ci.loc, "cyclic constructor delegation",
+                         "E.class.delegate_cycle");
+            auto *body = target->body;
+            if (!body || body->children.empty() ||
+                body->arg()->kind != N::Delegate)
               break;
+            target = body->arg()->arg()->fn;
+          }
+          require_destructor(record.type, tc.loc);
+          f.body =
+              ctx.make(N::Block, tc.loc, nullptr,
+                       {ctx.make(N::Delegate, ci.loc, nullptr, {delegate})});
+          continue;
+        }
+        Args stmts;
+        bool set_dynamic = record.polymorphic();
+        for (auto *field : record.fields) {
+          if (set_dynamic && !field->is_base) {
+            stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
+            set_dynamic = false;
+          }
+          const DependentClass::CtorInit *matched = nullptr;
+          if (field->is_base) {
+            std::optional<size_t> bi;
+            for (size_t i = 0; i < record.bases.size(); ++i)
+              if (record.bases[i] == field) {
+                bi = i;
+                break;
+              }
+            if (bi) {
+              for (auto &ci : tc.inits)
+                if (ci.base_index == bi) {
+                  matched = &ci;
+                  break;
+                }
             }
-          if (bi) {
+          } else {
             for (auto &ci : tc.inits)
-              if (ci.base_index == bi) {
+              if (!ci.base_index && ci.target == field->name) {
                 matched = &ci;
                 break;
               }
           }
-        } else {
-          for (auto &ci : tc.inits)
-            if (!ci.base_index && ci.target == field->name) {
-              matched = &ci;
-              break;
-            }
-        }
-        Expr val = nullptr;
-        auto saved_base = initializing_base;
-        if (field->is_base)
-          initializing_base = field->type->record;
-        if (matched) {
-          if (matched->value_init) {
-            val = default_initialize(field->type, matched->loc, true);
-          } else if (field->is_base ||
-                     (field->type->object() && (matched->args.size() > 1 ||
-                                                !matched->args[0]->is_init))) {
-            if (matched->args.size() == 1 && matched->args[0]->is_init) {
+          Expr val = nullptr;
+          auto saved_base = initializing_base;
+          if (field->is_base)
+            initializing_base = field->type->record;
+          if (matched) {
+            if (matched->value_init) {
+              val = default_initialize(field->type, matched->loc, true);
+            } else if (field->is_base || (field->type->object() &&
+                                          (matched->args.size() > 1 ||
+                                           !matched->args[0]->is_init))) {
+              if (matched->args.size() == 1 && matched->args[0]->is_init) {
+                val = eval_init_expr(eval_init_expr, field->type,
+                                     *matched->args[0], f.self, param_bindings);
+              } else {
+                Args ctor_args;
+                ctor_args.reserve(matched->args.size());
+                for (auto &a : matched->args)
+                  ctor_args.push_back(require_input(
+                      a->substitute(ctx, def, scopes.back(), nullptr, f.self,
+                                    &record, &param_bindings)));
+                val = construct(field->type, ctor_args, matched->loc);
+              }
+            } else {
+              if (matched->args.size() != 1)
+                diagnostic(matched->loc, "invalid member initializer");
               val = eval_init_expr(eval_init_expr, field->type,
                                    *matched->args[0], f.self, param_bindings);
-            } else {
-              Args ctor_args;
-              ctor_args.reserve(matched->args.size());
-              for (auto &a : matched->args)
-                ctor_args.push_back(require_input(
-                    a->substitute(ctx, def, scopes.back(), nullptr, f.self,
-                                  &record, &param_bindings)));
-              val = construct(field->type, ctor_args, matched->loc);
             }
           } else {
-            if (matched->args.size() != 1)
-              diagnostic(matched->loc, "invalid member initializer");
-            val = eval_init_expr(eval_init_expr, field->type, *matched->args[0],
-                                 f.self, param_bindings);
+            val = member_default(field, tc.loc);
+            if (!val && (field->is_base || field->type->aggregate()))
+              val = default_initialize(field->type, field->loc);
+            if (!val && field->type->ref())
+              diagnostic(tc.loc, "uninitialized reference member");
           }
-        } else {
-          val = member_default(field, tc.loc);
-          if (!val && (field->is_base || field->type->aggregate()))
-            val = default_initialize(field->type, field->loc);
-          if (!val && field->type->ref())
-            diagnostic(tc.loc, "uninitialized reference member");
+          initializing_base = saved_base;
+          if (val) {
+            auto n = ctx.make(N::Decl, val->loc, nullptr, {val});
+            n->var = field;
+            stmts.push_back(n);
+          }
         }
-        initializing_base = saved_base;
-        if (val) {
-          auto n = ctx.make(N::Decl, val->loc, nullptr, {val});
-          n->var = field;
-          stmts.push_back(n);
+        if (set_dynamic)
+          stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
+        f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
+      }
+      owner = saved_owner;
+      fn = saved_fn;
+      self = saved_self;
+    }
+    for (auto &ta : pattern.assigns) {
+      if (ta.constraint_expr) {
+        bool satisfied =
+            constant(ctx, boolean(require_input(ta.constraint_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        if (!satisfied)
+          continue;
+      }
+      Function f;
+      f.owner = &record;
+      f.name = record.name + "::operator=";
+      f.loc = ta.loc;
+      f.access = ta.access;
+      f.declared_at = ++record.declaration_count;
+      f.result = ty.ref(record.type);
+      f.constant = ta.is_constexpr;
+      f.constrained = bool(ta.constraint_expr);
+      if (ta.noexcept_expr) {
+        f.no_throw =
+            constant(ctx, boolean(require_input(ta.noexcept_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        f.explicit_noexcept = true;
+      } else {
+        f.no_throw = ta.is_noexcept;
+        f.explicit_noexcept = ta.is_noexcept;
+      }
+      f.defaulted = ta.is_defaulted;
+      f.is_deleted = ta.is_deleted;
+      f.deletion_message = ta.deletion_message;
+      f.inline_decl = !ta.is_deleted;
+      f.weak = true;
+      f.defined = true;
+      Ty ptype = ta.is_move ? ty.ref(record.type, true)
+                            : ty.ref(ty.qualify(record.type, true));
+      f.params.push_back(ctx.variable("", ptype, ta.loc, Storage::Parameter));
+      f.self =
+          ctx.variable("this", ty.ptr(record.type), ta.loc, Storage::Parameter);
+      if (ta.is_defaulted)
+        f.body = ctx.make(N::Block, ta.loc, nullptr, {});
+      f.symbol = ctx.mangle(f);
+      if (ta.constraint_expr)
+        f.symbol +=
+            "$Q" +
+            hex_bytes(render(ta.constraint_expr->canonical_tokens(def), true));
+      Function *introduced = ctx.introduce_function(std::move(f));
+      if (ta.constraint_expr)
+        ctx.member_constraints.insert_or_assign(
+            introduced,
+            MemberConstraint{
+                DelayedBody{ta.constraint_expr->canonical_tokens(def), scopes,
+                            def.scope, &record, template_depth},
+                introduced->self, true});
+    }
+    struct DefinedDtor {
+      Function *fn;
+      const DependentClass::SpecialDtor *td;
+    };
+    vector<DefinedDtor> defined_dtors;
+    for (auto &td : pattern.dtors) {
+      if (td.constraint_expr) {
+        bool satisfied =
+            constant(ctx, boolean(require_input(td.constraint_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        if (!satisfied)
+          continue;
+      }
+      Function f;
+      f.owner = &record;
+      f.name = record.name + "::~" + unqualified(record.name);
+      f.loc = td.loc;
+      f.access = td.access;
+      f.declared_at = ++record.declaration_count;
+      f.dtor = true;
+      f.result = ty[K::Void];
+      f.constant = td.is_constexpr;
+      f.constrained = bool(td.constraint_expr);
+      if (td.noexcept_expr) {
+        f.no_throw =
+            constant(ctx, boolean(require_input(td.noexcept_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        f.explicit_noexcept = true;
+      } else {
+        f.no_throw = td.is_noexcept;
+        f.explicit_noexcept = td.is_noexcept;
+      }
+      f.defaulted = td.is_defaulted;
+      f.is_deleted = td.is_deleted;
+      f.deletion_message = td.deletion_message;
+      f.inline_decl = !td.is_deleted;
+      f.weak = true;
+      f.defined = true;
+      f.self =
+          ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
+      if (td.is_defaulted)
+        f.body = ctx.make(N::Block, td.loc, nullptr, {});
+      f.symbol = ctx.mangle(f);
+      if (td.constraint_expr)
+        f.symbol +=
+            "$Q" +
+            hex_bytes(render(td.constraint_expr->canonical_tokens(def), true));
+      Function *introduced = ctx.introduce_function(std::move(f));
+      if (td.constraint_expr)
+        ctx.member_constraints.insert_or_assign(
+            introduced,
+            MemberConstraint{
+                DelayedBody{td.constraint_expr->canonical_tokens(def), scopes,
+                            def.scope, &record, template_depth},
+                introduced->self, true});
+      if (td.body)
+        defined_dtors.push_back({introduced, &td});
+    }
+    for (auto &tm : pattern.methods) {
+      if (tm.constraint_expr) {
+        bool satisfied =
+            constant(ctx, boolean(require_input(tm.constraint_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        if (!satisfied)
+          continue;
+      }
+      Ty res = nullptr;
+      if (tm.deduced_result != DeducedReturn::None) {
+        res = tm.deduced_result == DeducedReturn::DecltypeAuto
+                  ? ty.decltype_auto
+                  : ty[K::Auto];
+      } else {
+        res = require_input(
+            tm.result.substitute(ctx, def, scopes.back(), record.type));
+        complete_class(res, tm.loc);
+        if (!res || res->is_volatile ||
+            (!res->ref() && res->k != K::Void && res->incomplete()) ||
+            (tm.is_conversion && res->k == K::Void))
+          diagnostic(tm.loc, "invalid return type in template member function");
+      }
+      Function f;
+      f.owner = &record;
+      f.name = tm.is_conversion ? record.name + "::operator " + res->name
+                                : record.name + "::" + tm.name;
+      f.constrained = bool(tm.constraint_expr);
+      f.explicit_ctor =
+          tm.is_conversion &&
+          (tm.explicit_expr
+               ? constant(ctx,
+                          boolean(require_input(tm.explicit_expr->substitute(
+                              ctx, def, scopes.back())))) != 0
+               : tm.is_explicit);
+      f.loc = tm.loc;
+      f.access = tm.access;
+      f.declared_at = ++record.declaration_count;
+      f.result = res;
+      if (tm.deduced_result != DeducedReturn::None)
+        f.return_pattern = res;
+      f.is_static = tm.is_static;
+      f.is_const = tm.is_const;
+      f.ref_qualifier = tm.ref_qualifier;
+      f.constant = tm.is_constexpr || tm.is_consteval;
+      f.immediate = tm.is_consteval;
+      f.is_deleted = tm.is_deleted;
+      f.deletion_message = tm.deletion_message;
+      f.inline_decl = !tm.is_deleted;
+      f.weak = true;
+      f.defined = true;
+      if (tm.noexcept_expr) {
+        f.no_throw =
+            constant(ctx, boolean(require_input(tm.noexcept_expr->substitute(
+                              ctx, def, scopes.back())))) != 0;
+        f.explicit_noexcept = true;
+      } else {
+        f.no_throw = tm.is_noexcept;
+        f.explicit_noexcept = tm.is_noexcept;
+      }
+      vector<TemplateArgument> param_bindings;
+      param_bindings.reserve(tm.params.size());
+      for (auto &tp : tm.params) {
+        auto pt = require_input(
+            tp.type.substitute(ctx, def, scopes.back(), record.type));
+        complete_class(pt, tp.loc);
+        if (!pt || pt->k == K::Void || pt->array())
+          diagnostic(tp.loc,
+                     "invalid parameter type in template member function");
+        auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
+        param->object_parameter = tp.is_object_param;
+        if (tp.default_value)
+          param->init = eval_init_expr(eval_init_expr, pt, *tp.default_value,
+                                       nullptr, {});
+        f.params.push_back(param);
+        param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
+      }
+      if (!f.is_static && (f.params.empty() || !f.params[0]->object_parameter))
+        f.self = ctx.variable(
+            "this", ty.ptr(ty.qualify(record.type, f.is_const, false)), tm.loc,
+            Storage::Parameter);
+      f.instantiated = true;
+      f.pattern = &def;
+      f.symbol = ctx.mangle(f);
+      if (tm.constraint_expr)
+        f.symbol +=
+            "$Q" +
+            hex_bytes(render(tm.constraint_expr->canonical_tokens(def), true));
+      Function *mf = ctx.introduce_function(std::move(f));
+      if (tm.constraint_expr)
+        ctx.member_constraints.insert_or_assign(
+            mf, MemberConstraint{
+                    DelayedBody{tm.constraint_expr->canonical_tokens(def),
+                                scopes, def.scope, &record, template_depth},
+                    mf->self, true});
+      if (!tm.is_deleted) {
+        DelayedBody db{{}, {scopes.back()}, def.scope, &record, template_depth};
+        db.semantic_def = &def;
+        db.semantic_body = tm.return_expr;
+        ctx.delayed.emplace(mf, std::move(db));
+      }
+    }
+    for (auto &mt : pattern.member_templates) {
+      auto &t = ctx.templates.emplace_back();
+      t.name = record.name + "::" + mt.name;
+      t.scope = def.scope;
+      t.loc = mt.loc;
+      t.owner = &record;
+      t.access = mt.access;
+      t.declared_at = ++record.declaration_count;
+      t.first_declaration = ++ctx.declarations.epoch;
+      t.params = mt.template_params;
+      t.environment = {scopes.back()};
+      auto fp = std::make_shared<DependentFunction>();
+      fp->loc = mt.loc;
+      fp->outer_params = def.params;
+      fp->result = mt.result;
+      fp->deduced_result = mt.deduced_result;
+      fp->params = mt.params;
+      fp->return_expr = mt.return_expr;
+      fp->is_static = mt.is_static;
+      fp->is_const = mt.is_const;
+      fp->ref_qualifier = mt.ref_qualifier;
+      fp->is_constexpr = mt.is_constexpr;
+      fp->is_consteval = mt.is_consteval;
+      fp->is_inline = true;
+      fp->is_noexcept = mt.is_noexcept;
+      fp->noexcept_expr = mt.noexcept_expr;
+      Template combined = t;
+      combined.params = def.params;
+      combined.params.insert(combined.params.end(), t.params.begin(),
+                             t.params.end());
+      t.body = fp->canonical_signature(combined);
+      if (mt.constraint_expr)
+        t.constraint = mt.constraint_expr->canonical_tokens(combined);
+      t.func_pattern = std::move(fp);
+      ctx.generic[t.name].push_back(&t);
+    }
+    {
+      auto saved_owner = owner;
+      auto saved_fn = fn;
+      auto saved_self = self;
+      for (auto &entry : defined_ctors) {
+        if (!entry.tc->body)
+          continue;
+        owner = &record;
+        fn = entry.fn;
+        self = entry.fn->self;
+        auto prev_body = std::move(entry.fn->body);
+        instantiate_semantic_method(entry.fn, def, *entry.tc->body);
+        prev_body->children.push_back(entry.fn->body);
+        entry.fn->body = std::move(prev_body);
+      }
+      for (auto &entry : defined_dtors) {
+        owner = &record;
+        fn = entry.fn;
+        self = entry.fn->self;
+        instantiate_semantic_method(entry.fn, def, *entry.td->body);
+      }
+      owner = saved_owner;
+      fn = saved_fn;
+      self = saved_self;
+    }
+    for (auto &mu : pattern.member_usings) {
+      auto bt = require_input(mu.base.substitute(ctx, def, scopes.back()));
+      if (!bt || !bt->object())
+        diagnostic(mu.loc, "invalid base in using-declaration");
+      complete_class(bt, mu.loc);
+      Record *declaring = bt->record;
+      if (record.offset_to(declaring, false) < 0)
+        diagnostic(mu.loc, "using-declaration names a non-base class");
+      auto injected = unqualified(declaring->primary_template
+                                      ? declaring->primary_template->name
+                                      : declaring->name);
+      if (mu.name == injected) {
+        auto it = std::ranges::find_if(record.bases, [&](auto *b) {
+          return b->type->plain == declaring->type->plain;
+        });
+        if (it == record.bases.end())
+          diagnostic(mu.loc, "inherited constructor names a non-direct base");
+        if (std::ranges::find(record.inherited_bases, *it) ==
+            record.inherited_bases.end()) {
+          record.inherited_bases.push_back(*it);
+          ctx.inheriting[record.name + "::" + unqualified(record.name)] =
+              &record;
+        }
+      } else {
+        record.imports[mu.name].push_back({declaring, mu.access});
+        auto source = declaring->name + "::" + mu.name;
+        auto dest = record.name + "::" + mu.name;
+        if (auto found = ctx.overloads.find(source);
+            found != ctx.overloads.end()) {
+          auto &set = ctx.overloads[dest];
+          for (auto *method : found->second) {
+            auto hides = [&](Function *decl) {
+              if (method == decl)
+                return true;
+              return decl->owner == &record &&
+                     method->is_const == decl->is_const &&
+                     method->is_volatile == decl->is_volatile &&
+                     method->variadic == decl->variadic &&
+                     method->ref_qualifier == decl->ref_qualifier &&
+                     std::ranges::equal(
+                         method->params, decl->params, [](auto a, auto b) {
+                           return a->type->plain == b->type->plain;
+                         });
+            };
+            if (std::ranges::none_of(set, hides))
+              set.push_back(method);
+          }
+        }
+        if (auto tit = ctx.names.find(source);
+            tit != ctx.names.end() && !ctx.names.contains(dest)) {
+          ctx.names[dest] = tit->second;
+          ctx.type_access[dest] = {&record, mu.access};
         }
       }
-      if (set_dynamic)
-        stmts.push_back(ctx.make(N::SetDynamic, tc.loc));
-      f.body = ctx.make(N::Block, tc.loc, nullptr, std::move(stmts));
     }
-    owner = saved_owner;
-    fn = saved_fn;
-    self = saved_self;
-  }
-  for (auto &ta : pattern.assigns) {
-    if (ta.constraint_expr) {
-      bool satisfied =
-          constant(ctx, boolean(require_input(ta.constraint_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      if (!satisfied)
-        continue;
+    observe_layout(ctx, record, "definition");
+    complete_special_members(record);
+    if (record.virtual_destructor && !record.abstract) {
+      record.deallocation =
+          select_deallocation(record.type, record.loc, false, false);
+      if (!record.destructor.deleted)
+        request_destruction(record, record.loc, true);
     }
-    Function f;
-    f.owner = &record;
-    f.name = record.name + "::operator=";
-    f.loc = ta.loc;
-    f.access = ta.access;
-    f.declared_at = ++record.declaration_count;
-    f.result = ty.ref(record.type);
-    f.constant = ta.is_constexpr;
-    f.constrained = bool(ta.constraint_expr);
-    if (ta.noexcept_expr) {
-      f.no_throw =
-          constant(ctx, boolean(require_input(ta.noexcept_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      f.explicit_noexcept = true;
-    } else {
-      f.no_throw = ta.is_noexcept;
-      f.explicit_noexcept = ta.is_noexcept;
-    }
-    f.defaulted = ta.is_defaulted;
-    f.is_deleted = ta.is_deleted;
-    f.deletion_message = ta.deletion_message;
-    f.inline_decl = !ta.is_deleted;
-    f.weak = true;
-    f.defined = true;
-    Ty ptype = ta.is_move ? ty.ref(record.type, true)
-                          : ty.ref(ty.qualify(record.type, true));
-    f.params.push_back(ctx.variable("", ptype, ta.loc, Storage::Parameter));
-    f.self =
-        ctx.variable("this", ty.ptr(record.type), ta.loc, Storage::Parameter);
-    if (ta.is_defaulted)
-      f.body = ctx.make(N::Block, ta.loc, nullptr, {});
-    f.symbol = ctx.mangle(f);
-    if (ta.constraint_expr)
-      f.symbol +=
-          "$Q" +
-          hex_bytes(render(ta.constraint_expr->canonical_tokens(def), true));
-    Function *introduced = ctx.introduce_function(std::move(f));
-    if (ta.constraint_expr)
-      ctx.member_constraints.insert_or_assign(
-          introduced,
-          MemberConstraint{
-              DelayedBody{ta.constraint_expr->canonical_tokens(def), scopes,
-                          def.scope, &record, template_depth},
-              introduced->self, true});
-  }
-  struct DefinedDtor {
-    Function *fn;
-    const DependentClass::SpecialDtor *td;
   };
-  vector<DefinedDtor> defined_dtors;
-  for (auto &td : pattern.dtors) {
-    if (td.constraint_expr) {
-      bool satisfied =
-          constant(ctx, boolean(require_input(td.constraint_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      if (!satisfied)
-        continue;
-    }
-    Function f;
-    f.owner = &record;
-    f.name = record.name + "::~" + unqualified(record.name);
-    f.loc = td.loc;
-    f.access = td.access;
-    f.declared_at = ++record.declaration_count;
-    f.dtor = true;
-    f.result = ty[K::Void];
-    f.constant = td.is_constexpr;
-    f.constrained = bool(td.constraint_expr);
-    if (td.noexcept_expr) {
-      f.no_throw =
-          constant(ctx, boolean(require_input(td.noexcept_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      f.explicit_noexcept = true;
-    } else {
-      f.no_throw = td.is_noexcept;
-      f.explicit_noexcept = td.is_noexcept;
-    }
-    f.defaulted = td.is_defaulted;
-    f.is_deleted = td.is_deleted;
-    f.deletion_message = td.deletion_message;
-    f.inline_decl = !td.is_deleted;
-    f.weak = true;
-    f.defined = true;
-    f.self =
-        ctx.variable("this", ty.ptr(record.type), td.loc, Storage::Parameter);
-    if (td.is_defaulted)
-      f.body = ctx.make(N::Block, td.loc, nullptr, {});
-    f.symbol = ctx.mangle(f);
-    if (td.constraint_expr)
-      f.symbol +=
-          "$Q" +
-          hex_bytes(render(td.constraint_expr->canonical_tokens(def), true));
-    Function *introduced = ctx.introduce_function(std::move(f));
-    if (td.constraint_expr)
-      ctx.member_constraints.insert_or_assign(
-          introduced,
-          MemberConstraint{
-              DelayedBody{td.constraint_expr->canonical_tokens(def), scopes,
-                          def.scope, &record, template_depth},
-              introduced->self, true});
-    if (td.body)
-      defined_dtors.push_back({introduced, &td});
-  }
-  for (auto &tm : pattern.methods) {
-    if (tm.constraint_expr) {
-      bool satisfied =
-          constant(ctx, boolean(require_input(tm.constraint_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      if (!satisfied)
-        continue;
-    }
-    Ty res = nullptr;
-    if (tm.deduced_result != DeducedReturn::None) {
-      res = tm.deduced_result == DeducedReturn::DecltypeAuto ? ty.decltype_auto
-                                                             : ty[K::Auto];
-    } else {
-      res = require_input(
-          tm.result.substitute(ctx, def, scopes.back(), record.type));
-      complete_class(res, tm.loc);
-      if (!res || res->is_volatile ||
-          (!res->ref() && res->k != K::Void && res->incomplete()) ||
-          (tm.is_conversion && res->k == K::Void))
-        diagnostic(tm.loc, "invalid return type in template member function");
-    }
-    Function f;
-    f.owner = &record;
-    f.name = tm.is_conversion ? record.name + "::operator " + res->name
-                              : record.name + "::" + tm.name;
-    f.constrained = bool(tm.constraint_expr);
-    f.explicit_ctor =
-        tm.is_conversion &&
-        (tm.explicit_expr
-             ? constant(ctx, boolean(require_input(tm.explicit_expr->substitute(
-                                 ctx, def, scopes.back())))) != 0
-             : tm.is_explicit);
-    f.loc = tm.loc;
-    f.access = tm.access;
-    f.declared_at = ++record.declaration_count;
-    f.result = res;
-    if (tm.deduced_result != DeducedReturn::None)
-      f.return_pattern = res;
-    f.is_static = tm.is_static;
-    f.is_const = tm.is_const;
-    f.ref_qualifier = tm.ref_qualifier;
-    f.constant = tm.is_constexpr || tm.is_consteval;
-    f.immediate = tm.is_consteval;
-    f.is_deleted = tm.is_deleted;
-    f.deletion_message = tm.deletion_message;
-    f.inline_decl = !tm.is_deleted;
-    f.weak = true;
-    f.defined = true;
-    if (tm.noexcept_expr) {
-      f.no_throw =
-          constant(ctx, boolean(require_input(tm.noexcept_expr->substitute(
-                            ctx, def, scopes.back())))) != 0;
-      f.explicit_noexcept = true;
-    } else {
-      f.no_throw = tm.is_noexcept;
-      f.explicit_noexcept = tm.is_noexcept;
-    }
-    vector<TemplateArgument> param_bindings;
-    param_bindings.reserve(tm.params.size());
-    for (auto &tp : tm.params) {
-      auto pt = require_input(
-          tp.type.substitute(ctx, def, scopes.back(), record.type));
-      complete_class(pt, tp.loc);
-      if (!pt || pt->k == K::Void || pt->array())
-        diagnostic(tp.loc,
-                   "invalid parameter type in template member function");
-      auto *param = ctx.variable(tp.name, pt, tp.loc, Storage::Parameter);
-      param->object_parameter = tp.is_object_param;
-      if (tp.default_value)
-        param->init =
-            eval_init_expr(eval_init_expr, pt, *tp.default_value, nullptr, {});
-      f.params.push_back(param);
-      param_bindings.push_back({nullptr, ctx.use(param, tp.loc)});
-    }
-    if (!f.is_static && (f.params.empty() || !f.params[0]->object_parameter))
-      f.self = ctx.variable("this",
-                            ty.ptr(ty.qualify(record.type, f.is_const, false)),
-                            tm.loc, Storage::Parameter);
-    f.instantiated = true;
-    f.pattern = &def;
-    f.symbol = ctx.mangle(f);
-    if (tm.constraint_expr)
-      f.symbol +=
-          "$Q" +
-          hex_bytes(render(tm.constraint_expr->canonical_tokens(def), true));
-    Function *mf = ctx.introduce_function(std::move(f));
-    if (tm.constraint_expr)
-      ctx.member_constraints.insert_or_assign(
-          mf, MemberConstraint{
-                  DelayedBody{tm.constraint_expr->canonical_tokens(def), scopes,
-                              def.scope, &record, template_depth},
-                  mf->self, true});
-    if (!tm.is_deleted) {
-      DelayedBody db{{}, {scopes.back()}, def.scope, &record, template_depth};
-      db.semantic_def = &def;
-      db.semantic_body = tm.return_expr;
-      ctx.delayed.emplace(mf, std::move(db));
-    }
-  }
-  for (auto &mt : pattern.member_templates) {
-    auto &t = ctx.templates.emplace_back();
-    t.name = record.name + "::" + mt.name;
-    t.scope = def.scope;
-    t.loc = mt.loc;
-    t.owner = &record;
-    t.access = mt.access;
-    t.declared_at = ++record.declaration_count;
-    t.first_declaration = ++ctx.declarations.epoch;
-    t.params = mt.template_params;
-    t.environment = {scopes.back()};
-    auto fp = std::make_shared<DependentFunction>();
-    fp->loc = mt.loc;
-    fp->outer_params = def.params;
-    fp->result = mt.result;
-    fp->deduced_result = mt.deduced_result;
-    fp->params = mt.params;
-    fp->return_expr = mt.return_expr;
-    fp->is_static = mt.is_static;
-    fp->is_const = mt.is_const;
-    fp->ref_qualifier = mt.ref_qualifier;
-    fp->is_constexpr = mt.is_constexpr;
-    fp->is_consteval = mt.is_consteval;
-    fp->is_inline = true;
-    fp->is_noexcept = mt.is_noexcept;
-    fp->noexcept_expr = mt.noexcept_expr;
-    Template combined = t;
-    combined.params = def.params;
-    combined.params.insert(combined.params.end(), t.params.begin(),
-                           t.params.end());
-    t.body = fp->canonical_signature(combined);
-    if (mt.constraint_expr)
-      t.constraint = mt.constraint_expr->canonical_tokens(combined);
-    t.func_pattern = std::move(fp);
-    ctx.generic[t.name].push_back(&t);
-  }
-  {
-    auto saved_owner = owner;
-    auto saved_fn = fn;
-    auto saved_self = self;
-    for (auto &entry : defined_ctors) {
-      if (!entry.tc->body)
-        continue;
-      owner = &record;
-      fn = entry.fn;
-      self = entry.fn->self;
-      auto prev_body = std::move(entry.fn->body);
-      instantiate_semantic_method(entry.fn, def, *entry.tc->body);
-      prev_body->children.push_back(entry.fn->body);
-      entry.fn->body = std::move(prev_body);
-    }
-    for (auto &entry : defined_dtors) {
-      owner = &record;
-      fn = entry.fn;
-      self = entry.fn->self;
-      instantiate_semantic_method(entry.fn, def, *entry.td->body);
-    }
-    owner = saved_owner;
-    fn = saved_fn;
-    self = saved_self;
-  }
-  for (auto &mu : pattern.member_usings) {
-    auto bt = require_input(mu.base.substitute(ctx, def, scopes.back()));
-    if (!bt || !bt->object())
-      diagnostic(mu.loc, "invalid base in using-declaration");
-    complete_class(bt, mu.loc);
-    Record *declaring = bt->record;
-    if (record.offset_to(declaring, false) < 0)
-      diagnostic(mu.loc, "using-declaration names a non-base class");
-    auto injected = unqualified(declaring->primary_template
-                                    ? declaring->primary_template->name
-                                    : declaring->name);
-    if (mu.name == injected) {
-      auto it = std::ranges::find_if(record.bases, [&](auto *b) {
-        return b->type->plain == declaring->type->plain;
-      });
-      if (it == record.bases.end())
-        diagnostic(mu.loc, "inherited constructor names a non-direct base");
-      if (std::ranges::find(record.inherited_bases, *it) ==
-          record.inherited_bases.end()) {
-        record.inherited_bases.push_back(*it);
-        ctx.inheriting[record.name + "::" + unqualified(record.name)] = &record;
-      }
-    } else {
-      record.imports[mu.name].push_back({declaring, mu.access});
-      auto source = declaring->name + "::" + mu.name;
-      auto dest = record.name + "::" + mu.name;
-      if (auto found = ctx.overloads.find(source);
-          found != ctx.overloads.end()) {
-        auto &set = ctx.overloads[dest];
-        for (auto *method : found->second) {
-          auto hides = [&](Function *decl) {
-            if (method == decl)
-              return true;
-            return decl->owner == &record &&
-                   method->is_const == decl->is_const &&
-                   method->is_volatile == decl->is_volatile &&
-                   method->variadic == decl->variadic &&
-                   method->ref_qualifier == decl->ref_qualifier &&
-                   std::ranges::equal(method->params, decl->params,
-                                      [](auto a, auto b) {
-                                        return a->type->plain == b->type->plain;
-                                      });
-          };
-          if (std::ranges::none_of(set, hides))
-            set.push_back(method);
-        }
-      }
-      if (auto tit = ctx.names.find(source);
-          tit != ctx.names.end() && !ctx.names.contains(dest)) {
-        ctx.names[dest] = tit->second;
-        ctx.type_access[dest] = {&record, mu.access};
-      }
-    }
-  }
-  observe_layout(ctx, record, "definition");
-  complete_special_members(record);
-  if (record.virtual_destructor && !record.abstract) {
-    record.deallocation =
-        select_deallocation(record.type, record.loc, false, false);
-    if (!record.destructor.deleted)
-      request_destruction(record, record.loc, true);
-  }
+  instantiate(instantiate, *def.class_pattern, record);
 }
 
 void Parser::instantiate_semantic_method(Function *f, const Template &def,

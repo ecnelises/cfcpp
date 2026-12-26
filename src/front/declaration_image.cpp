@@ -1710,375 +1710,392 @@ Json ModuleDeclarations::json() const {
       row["partial_arguments"] = std::move(pargs);
     }
     if (def.record) {
-      auto &r = *def.record;
-      Json::Array fields;
-      for (auto &f : r.fields) {
-        Json item{{"name", f.name},
-                  {"location", site(f.location)},
-                  {"mutable", f.mutable_field},
-                  {"type", describe(f.type)}};
-        if (f.access != Access::Public)
-          item["access"] = access_name(f.access);
-        if (f.no_unique_address)
-          item["no_unique_address"] = true;
-        if (f.bit_width)
-          item["bit_width"] = f.bit_width->json();
-        if (f.alignment_expr)
-          item["alignment"] = f.alignment_expr->json();
-        if (f.has_initializer()) {
-          Json init{{"location", site(f.init_location)},
-                    {"brace", f.brace_init}};
-          if (f.value_init)
-            init["value_init"] = true;
-          else
-            init["expression"] = f.default_value->json();
-          item["initializer"] = std::move(init);
-        }
-        fields.push_back(std::move(item));
-      }
-      Json rec{{"key", r.is_union   ? "union"
-                       : r.is_class ? "class"
-                                    : "struct"},
-               {"final", r.is_final},
-               {"fields", std::move(fields)}};
-      if (!r.bases.empty()) {
-        Json::Array bases;
-        for (auto &b : r.bases) {
-          Json brow{{"type", describe(b.type)}, {"location", site(b.location)}};
-          if (b.access != Access::Public)
-            brow["access"] = access_name(b.access);
-          if (b.is_virtual)
-            brow["virtual"] = true;
-          bases.push_back(std::move(brow));
-        }
-        rec["bases"] = std::move(bases);
-      }
-      if (!r.nested_enums.empty()) {
-        Json::Array nes;
-        for (auto &ne : r.nested_enums) {
-          Json::Array items;
-          for (auto &e : ne.enumerators) {
-            Json erow{{"name", e.name}, {"location", site(e.location)}};
-            if (e.value)
-              erow["value"] = e.value->json();
-            items.push_back(std::move(erow));
-          }
-          Json nrow{{"name", ne.name},
-                    {"location", site(ne.location)},
-                    {"scoped", ne.scoped},
-                    {"fixed_base", ne.fixed_base},
-                    {"underlying", ne.underlying},
-                    {"enumerators", std::move(items)}};
-          if (ne.access != Access::Public)
-            nrow["access"] = access_name(ne.access);
-          nes.push_back(std::move(nrow));
-        }
-        rec["nested_enums"] = std::move(nes);
-      }
-      if (!r.aliases.empty()) {
-        Json::Array aliases;
-        for (auto &a : r.aliases) {
-          Json arow{{"name", a.name},
-                    {"location", site(a.location)},
-                    {"type", describe(a.type)}};
-          if (a.access != Access::Public)
-            arow["access"] = access_name(a.access);
-          aliases.push_back(std::move(arow));
-        }
-        rec["aliases"] = std::move(aliases);
-      }
-      if (!r.statics.empty()) {
-        Json::Array statics;
-        for (auto &s : r.statics) {
-          Json srow{{"name", s.name},
-                    {"location", site(s.location)},
-                    {"value", s.value->json()}};
-          if (s.deduced_type)
-            srow["deduced"] = true;
-          else
-            srow["type"] = describe(s.type);
-          if (s.access != Access::Public)
-            srow["access"] = access_name(s.access);
-          statics.push_back(std::move(srow));
-        }
-        rec["statics"] = std::move(statics);
-      }
-      if (!r.static_asserts.empty()) {
-        Json::Array sas;
-        for (auto &sa : r.static_asserts) {
-          Json sarow{{"location", site(sa.location)},
-                     {"condition", sa.condition->json()}};
-          if (!sa.message.empty())
-            sarow["message"] = sa.message;
-          sas.push_back(std::move(sarow));
-        }
-        rec["static_asserts"] = std::move(sas);
-      }
-      if (!r.using_enums.empty()) {
-        Json::Array ues;
-        for (auto &ue : r.using_enums) {
-          Json urow{{"enum", ue.enum_name}, {"location", site(ue.location)}};
-          if (ue.access != Access::Public)
-            urow["access"] = access_name(ue.access);
-          ues.push_back(std::move(urow));
-        }
-        rec["using_enums"] = std::move(ues);
-      }
-      if (!r.member_usings.empty()) {
-        Json::Array mus;
-        for (auto &mu : r.member_usings) {
-          Json mrow{{"base", describe(mu.base)},
-                    {"name", mu.name},
-                    {"location", site(mu.location)}};
-          if (mu.access != Access::Public)
-            mrow["access"] = access_name(mu.access);
-          mus.push_back(std::move(mrow));
-        }
-        rec["member_usings"] = std::move(mus);
-      }
-      if (!r.defaulted_eqs.empty()) {
-        Json::Array eqs;
-        for (auto &eq : r.defaulted_eqs) {
-          Json eqrow{{"location", site(eq.location)},
-                     {"friend", eq.is_friend},
-                     {"by_value", eq.by_value},
-                     {"noexcept", eq.is_noexcept}};
-          if (eq.is_spaceship)
-            eqrow["spaceship"] = true;
-          if (!eq.ordering.empty())
-            eqrow["ordering"] = eq.ordering;
-          if (eq.noexcept_expr)
-            eqrow["noexcept_expr"] = eq.noexcept_expr->json();
-          if (eq.constraint_expr)
-            eqrow["constraint_expr"] = eq.constraint_expr->json();
-          if (eq.access != Access::Public)
-            eqrow["access"] = access_name(eq.access);
-          eqs.push_back(std::move(eqrow));
-        }
-        rec["defaulted_eqs"] = std::move(eqs);
-      }
-      if (!r.ctors.empty()) {
-        Json::Array cs;
-        for (auto &c : r.ctors) {
-          Json::Array ps;
-          for (auto &p : c.params) {
-            Json prow{{"name", p.name},
-                      {"location", site(p.location)},
-                      {"type", describe(p.type)}};
-            if (p.default_value)
-              prow["default"] = p.default_value->json();
-            ps.push_back(std::move(prow));
-          }
-          Json::Array inits;
-          for (auto &ci : c.inits) {
-            Json::Array args;
-            for (auto &a : ci.args)
-              args.push_back(a->json());
-            Json irow{{"location", site(ci.location)},
-                      {"value_init", ci.value_init},
-                      {"arguments", std::move(args)}};
-            if (ci.delegating)
-              irow["delegating"] = true;
-            else if (ci.base_index)
-              irow["base_index"] = int(*ci.base_index);
+      auto write_class = [&](auto &&self_wc, const ClassTemplate &r) -> Json {
+        Json::Array fields;
+        for (auto &f : r.fields) {
+          Json item{{"name", f.name},
+                    {"location", site(f.location)},
+                    {"mutable", f.mutable_field},
+                    {"type", describe(f.type)}};
+          if (f.access != Access::Public)
+            item["access"] = access_name(f.access);
+          if (f.no_unique_address)
+            item["no_unique_address"] = true;
+          if (f.bit_width)
+            item["bit_width"] = f.bit_width->json();
+          if (f.alignment_expr)
+            item["alignment"] = f.alignment_expr->json();
+          if (f.has_initializer()) {
+            Json init{{"location", site(f.init_location)},
+                      {"brace", f.brace_init}};
+            if (f.value_init)
+              init["value_init"] = true;
             else
-              irow["target"] = ci.target;
-            inits.push_back(std::move(irow));
+              init["expression"] = f.default_value->json();
+            item["initializer"] = std::move(init);
           }
-          Json crow{{"location", site(c.location)},
-                    {"parameters", std::move(ps)},
-                    {"initializers", std::move(inits)},
-                    {"explicit", c.is_explicit},
-                    {"constexpr", c.is_constexpr},
-                    {"consteval", c.is_consteval},
-                    {"noexcept", c.is_noexcept},
-                    {"defaulted", c.is_defaulted},
-                    {"deleted", c.is_deleted},
-                    {"copy", c.is_copy},
-                    {"move", c.is_move}};
-          if (c.body)
-            crow["body"] = c.body->json();
-          if (!c.deletion_message.empty())
-            crow["deletion_message"] = c.deletion_message;
-          if (c.explicit_expr)
-            crow["explicit_expr"] = c.explicit_expr->json();
-          if (c.noexcept_expr)
-            crow["noexcept_expr"] = c.noexcept_expr->json();
-          if (c.constraint_expr)
-            crow["constraint_expr"] = c.constraint_expr->json();
-          if (c.access != Access::Public)
-            crow["access"] = access_name(c.access);
-          cs.push_back(std::move(crow));
+          fields.push_back(std::move(item));
         }
-        rec["constructors"] = std::move(cs);
-      }
-      if (!r.assigns.empty()) {
-        Json::Array as;
-        for (auto &a : r.assigns) {
-          Json arow{{"location", site(a.location)}, {"move", a.is_move},
-                    {"constexpr", a.is_constexpr},  {"noexcept", a.is_noexcept},
-                    {"defaulted", a.is_defaulted},  {"deleted", a.is_deleted}};
-          if (a.noexcept_expr)
-            arow["noexcept_expr"] = a.noexcept_expr->json();
-          if (!a.deletion_message.empty())
-            arow["deletion_message"] = a.deletion_message;
-          if (a.constraint_expr)
-            arow["constraint_expr"] = a.constraint_expr->json();
-          if (a.access != Access::Public)
-            arow["access"] = access_name(a.access);
-          as.push_back(std::move(arow));
-        }
-        rec["assignments"] = std::move(as);
-      }
-      if (!r.dtors.empty()) {
-        Json::Array ds;
-        for (auto &d : r.dtors) {
-          Json drow{{"location", site(d.location)},
-                    {"constexpr", d.is_constexpr},
-                    {"noexcept", d.is_noexcept},
-                    {"defaulted", d.is_defaulted},
-                    {"deleted", d.is_deleted}};
-          if (d.noexcept_expr)
-            drow["noexcept_expr"] = d.noexcept_expr->json();
-          if (d.constraint_expr)
-            drow["constraint_expr"] = d.constraint_expr->json();
-          if (d.body)
-            drow["body"] = d.body->json();
-          if (!d.deletion_message.empty())
-            drow["deletion_message"] = d.deletion_message;
-          if (d.access != Access::Public)
-            drow["access"] = access_name(d.access);
-          ds.push_back(std::move(drow));
-        }
-        rec["destructors"] = std::move(ds);
-      }
-      if (!r.methods.empty()) {
-        Json::Array ms;
-        for (auto &m : r.methods) {
-          Json::Array ps;
-          for (auto &p : m.params) {
-            Json prow{{"name", p.name},
-                      {"location", site(p.location)},
-                      {"type", describe(p.type)}};
-            if (p.is_object_param)
-              prow["object"] = true;
-            if (p.default_value)
-              prow["default"] = p.default_value->json();
-            ps.push_back(std::move(prow));
+        Json rec{{"key", r.is_union   ? "union"
+                         : r.is_class ? "class"
+                                      : "struct"},
+                 {"final", r.is_final},
+                 {"fields", std::move(fields)}};
+        if (!r.bases.empty()) {
+          Json::Array bases;
+          for (auto &b : r.bases) {
+            Json brow{{"type", describe(b.type)},
+                      {"location", site(b.location)}};
+            if (b.access != Access::Public)
+              brow["access"] = access_name(b.access);
+            if (b.is_virtual)
+              brow["virtual"] = true;
+            bases.push_back(std::move(brow));
           }
-          Json mrow{{"name", m.name},
-                    {"location", site(m.location)},
-                    {"parameters", std::move(ps)},
-                    {"static", m.is_static},
-                    {"const", m.is_const},
-                    {"constexpr", m.is_constexpr},
-                    {"consteval", m.is_consteval},
-                    {"noexcept", m.is_noexcept}};
-          if (m.is_deleted)
-            mrow["deleted"] = true;
-          else
-            mrow["return_expr"] = m.return_expr->json();
-          if (!m.deletion_message.empty())
-            mrow["deletion_message"] = m.deletion_message;
-          if (m.deduced_result != DeducedReturn::None)
-            mrow["deduced_result"] =
-                m.deduced_result == DeducedReturn::DecltypeAuto
-                    ? "decltype(auto)"
-                    : "auto";
-          else
-            mrow["result"] = describe(m.result);
-          if (m.ref_qualifier != K::Void)
-            mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
-          if (m.is_conversion)
-            mrow["conversion"] = true;
-          if (m.is_explicit)
-            mrow["explicit"] = true;
-          if (m.explicit_expr)
-            mrow["explicit_expr"] = m.explicit_expr->json();
-          if (m.noexcept_expr)
-            mrow["noexcept_expr"] = m.noexcept_expr->json();
-          if (m.constraint_expr)
-            mrow["constraint_expr"] = m.constraint_expr->json();
-          if (m.access != Access::Public)
-            mrow["access"] = access_name(m.access);
-          ms.push_back(std::move(mrow));
+          rec["bases"] = std::move(bases);
         }
-        rec["methods"] = std::move(ms);
-      }
-      if (!r.member_templates.empty()) {
-        Json::Array mts;
-        for (auto &mt : r.member_templates) {
-          Json::Array tparams;
-          for (auto &param : mt.template_params) {
-            Json item{{"name", param.name}};
-            if (param.is_pack)
-              item["pack"] = true;
-            if (param.is_template) {
-              item["kind"] = "template";
-              Json::Array tps;
-              for (const auto &sub : param.template_params) {
-                Json srow{{"name", sub.name}};
-                if (!sub.is_type())
-                  srow["value_type"] = sub.value_type;
-                tps.push_back(std::move(srow));
-              }
-              item["parameters"] = std::move(tps);
-            } else if (!param.is_type()) {
-              if (param.value_type_desc)
-                item["type_desc"] = describe(*param.value_type_desc);
-              else {
-                item["value_type"] = param.value_type;
-                if (param.enum_value_type)
-                  item["enum_value_type"] = true;
-              }
+        if (!r.nested_enums.empty()) {
+          Json::Array nes;
+          for (auto &ne : r.nested_enums) {
+            Json::Array items;
+            for (auto &e : ne.enumerators) {
+              Json erow{{"name", e.name}, {"location", site(e.location)}};
+              if (e.value)
+                erow["value"] = e.value->json();
+              items.push_back(std::move(erow));
             }
-            if (param.default_value)
-              item["default_value"] = param.default_value->json();
-            if (param.fallback)
-              item["default_type"] = describe(*param.fallback);
-            tparams.push_back(std::move(item));
+            Json nrow{{"name", ne.name},
+                      {"location", site(ne.location)},
+                      {"scoped", ne.scoped},
+                      {"fixed_base", ne.fixed_base},
+                      {"underlying", ne.underlying},
+                      {"enumerators", std::move(items)}};
+            if (ne.access != Access::Public)
+              nrow["access"] = access_name(ne.access);
+            nes.push_back(std::move(nrow));
           }
-          Json::Array ps;
-          for (auto &p : mt.params) {
-            Json prow{{"name", p.name},
-                      {"location", site(p.location)},
-                      {"type", describe(p.type)}};
-            if (p.is_pack)
-              prow["pack"] = true;
-            if (p.default_value)
-              prow["default"] = p.default_value->json();
-            ps.push_back(std::move(prow));
-          }
-          Json mtrow{{"name", mt.name},
-                     {"location", site(mt.location)},
-                     {"template_parameters", std::move(tparams)},
-                     {"parameters", std::move(ps)},
-                     {"return_expr", mt.return_expr->json()},
-                     {"static", mt.is_static},
-                     {"const", mt.is_const},
-                     {"constexpr", mt.is_constexpr},
-                     {"consteval", mt.is_consteval},
-                     {"noexcept", mt.is_noexcept}};
-          if (mt.deduced_result != DeducedReturn::None)
-            mtrow["deduced_result"] =
-                mt.deduced_result == DeducedReturn::DecltypeAuto
-                    ? "decltype(auto)"
-                    : "auto";
-          else
-            mtrow["result"] = describe(mt.result);
-          if (mt.ref_qualifier != K::Void)
-            mtrow["ref"] = mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
-          if (mt.noexcept_expr)
-            mtrow["noexcept_expr"] = mt.noexcept_expr->json();
-          if (mt.constraint_expr)
-            mtrow["constraint_expr"] = mt.constraint_expr->json();
-          if (mt.access != Access::Public)
-            mtrow["access"] = access_name(mt.access);
-          mts.push_back(std::move(mtrow));
+          rec["nested_enums"] = std::move(nes);
         }
-        rec["member_templates"] = std::move(mts);
-      }
-      row["record"] = std::move(rec);
+        if (!r.aliases.empty()) {
+          Json::Array aliases;
+          for (auto &a : r.aliases) {
+            Json arow{{"name", a.name},
+                      {"location", site(a.location)},
+                      {"type", describe(a.type)}};
+            if (a.access != Access::Public)
+              arow["access"] = access_name(a.access);
+            aliases.push_back(std::move(arow));
+          }
+          rec["aliases"] = std::move(aliases);
+        }
+        if (!r.statics.empty()) {
+          Json::Array statics;
+          for (auto &s : r.statics) {
+            Json srow{{"name", s.name},
+                      {"location", site(s.location)},
+                      {"value", s.value->json()}};
+            if (s.deduced_type)
+              srow["deduced"] = true;
+            else
+              srow["type"] = describe(s.type);
+            if (s.access != Access::Public)
+              srow["access"] = access_name(s.access);
+            statics.push_back(std::move(srow));
+          }
+          rec["statics"] = std::move(statics);
+        }
+        if (!r.static_asserts.empty()) {
+          Json::Array sas;
+          for (auto &sa : r.static_asserts) {
+            Json sarow{{"location", site(sa.location)},
+                       {"condition", sa.condition->json()}};
+            if (!sa.message.empty())
+              sarow["message"] = sa.message;
+            sas.push_back(std::move(sarow));
+          }
+          rec["static_asserts"] = std::move(sas);
+        }
+        if (!r.using_enums.empty()) {
+          Json::Array ues;
+          for (auto &ue : r.using_enums) {
+            Json urow{{"enum", ue.enum_name}, {"location", site(ue.location)}};
+            if (ue.access != Access::Public)
+              urow["access"] = access_name(ue.access);
+            ues.push_back(std::move(urow));
+          }
+          rec["using_enums"] = std::move(ues);
+        }
+        if (!r.member_usings.empty()) {
+          Json::Array mus;
+          for (auto &mu : r.member_usings) {
+            Json mrow{{"base", describe(mu.base)},
+                      {"name", mu.name},
+                      {"location", site(mu.location)}};
+            if (mu.access != Access::Public)
+              mrow["access"] = access_name(mu.access);
+            mus.push_back(std::move(mrow));
+          }
+          rec["member_usings"] = std::move(mus);
+        }
+        if (!r.defaulted_eqs.empty()) {
+          Json::Array eqs;
+          for (auto &eq : r.defaulted_eqs) {
+            Json eqrow{{"location", site(eq.location)},
+                       {"friend", eq.is_friend},
+                       {"by_value", eq.by_value},
+                       {"noexcept", eq.is_noexcept}};
+            if (eq.is_spaceship)
+              eqrow["spaceship"] = true;
+            if (!eq.ordering.empty())
+              eqrow["ordering"] = eq.ordering;
+            if (eq.noexcept_expr)
+              eqrow["noexcept_expr"] = eq.noexcept_expr->json();
+            if (eq.constraint_expr)
+              eqrow["constraint_expr"] = eq.constraint_expr->json();
+            if (eq.access != Access::Public)
+              eqrow["access"] = access_name(eq.access);
+            eqs.push_back(std::move(eqrow));
+          }
+          rec["defaulted_eqs"] = std::move(eqs);
+        }
+        if (!r.ctors.empty()) {
+          Json::Array cs;
+          for (auto &c : r.ctors) {
+            Json::Array ps;
+            for (auto &p : c.params) {
+              Json prow{{"name", p.name},
+                        {"location", site(p.location)},
+                        {"type", describe(p.type)}};
+              if (p.default_value)
+                prow["default"] = p.default_value->json();
+              ps.push_back(std::move(prow));
+            }
+            Json::Array inits;
+            for (auto &ci : c.inits) {
+              Json::Array args;
+              for (auto &a : ci.args)
+                args.push_back(a->json());
+              Json irow{{"location", site(ci.location)},
+                        {"value_init", ci.value_init},
+                        {"arguments", std::move(args)}};
+              if (ci.delegating)
+                irow["delegating"] = true;
+              else if (ci.base_index)
+                irow["base_index"] = int(*ci.base_index);
+              else
+                irow["target"] = ci.target;
+              inits.push_back(std::move(irow));
+            }
+            Json crow{{"location", site(c.location)},
+                      {"parameters", std::move(ps)},
+                      {"initializers", std::move(inits)},
+                      {"explicit", c.is_explicit},
+                      {"constexpr", c.is_constexpr},
+                      {"consteval", c.is_consteval},
+                      {"noexcept", c.is_noexcept},
+                      {"defaulted", c.is_defaulted},
+                      {"deleted", c.is_deleted},
+                      {"copy", c.is_copy},
+                      {"move", c.is_move}};
+            if (c.body)
+              crow["body"] = c.body->json();
+            if (!c.deletion_message.empty())
+              crow["deletion_message"] = c.deletion_message;
+            if (c.explicit_expr)
+              crow["explicit_expr"] = c.explicit_expr->json();
+            if (c.noexcept_expr)
+              crow["noexcept_expr"] = c.noexcept_expr->json();
+            if (c.constraint_expr)
+              crow["constraint_expr"] = c.constraint_expr->json();
+            if (c.access != Access::Public)
+              crow["access"] = access_name(c.access);
+            cs.push_back(std::move(crow));
+          }
+          rec["constructors"] = std::move(cs);
+        }
+        if (!r.assigns.empty()) {
+          Json::Array as;
+          for (auto &a : r.assigns) {
+            Json arow{
+                {"location", site(a.location)}, {"move", a.is_move},
+                {"constexpr", a.is_constexpr},  {"noexcept", a.is_noexcept},
+                {"defaulted", a.is_defaulted},  {"deleted", a.is_deleted}};
+            if (a.noexcept_expr)
+              arow["noexcept_expr"] = a.noexcept_expr->json();
+            if (!a.deletion_message.empty())
+              arow["deletion_message"] = a.deletion_message;
+            if (a.constraint_expr)
+              arow["constraint_expr"] = a.constraint_expr->json();
+            if (a.access != Access::Public)
+              arow["access"] = access_name(a.access);
+            as.push_back(std::move(arow));
+          }
+          rec["assignments"] = std::move(as);
+        }
+        if (!r.dtors.empty()) {
+          Json::Array ds;
+          for (auto &d : r.dtors) {
+            Json drow{{"location", site(d.location)},
+                      {"constexpr", d.is_constexpr},
+                      {"noexcept", d.is_noexcept},
+                      {"defaulted", d.is_defaulted},
+                      {"deleted", d.is_deleted}};
+            if (d.noexcept_expr)
+              drow["noexcept_expr"] = d.noexcept_expr->json();
+            if (d.constraint_expr)
+              drow["constraint_expr"] = d.constraint_expr->json();
+            if (d.body)
+              drow["body"] = d.body->json();
+            if (!d.deletion_message.empty())
+              drow["deletion_message"] = d.deletion_message;
+            if (d.access != Access::Public)
+              drow["access"] = access_name(d.access);
+            ds.push_back(std::move(drow));
+          }
+          rec["destructors"] = std::move(ds);
+        }
+        if (!r.methods.empty()) {
+          Json::Array ms;
+          for (auto &m : r.methods) {
+            Json::Array ps;
+            for (auto &p : m.params) {
+              Json prow{{"name", p.name},
+                        {"location", site(p.location)},
+                        {"type", describe(p.type)}};
+              if (p.is_object_param)
+                prow["object"] = true;
+              if (p.default_value)
+                prow["default"] = p.default_value->json();
+              ps.push_back(std::move(prow));
+            }
+            Json mrow{{"name", m.name},
+                      {"location", site(m.location)},
+                      {"parameters", std::move(ps)},
+                      {"static", m.is_static},
+                      {"const", m.is_const},
+                      {"constexpr", m.is_constexpr},
+                      {"consteval", m.is_consteval},
+                      {"noexcept", m.is_noexcept}};
+            if (m.is_deleted)
+              mrow["deleted"] = true;
+            else
+              mrow["return_expr"] = m.return_expr->json();
+            if (!m.deletion_message.empty())
+              mrow["deletion_message"] = m.deletion_message;
+            if (m.deduced_result != DeducedReturn::None)
+              mrow["deduced_result"] =
+                  m.deduced_result == DeducedReturn::DecltypeAuto
+                      ? "decltype(auto)"
+                      : "auto";
+            else
+              mrow["result"] = describe(m.result);
+            if (m.ref_qualifier != K::Void)
+              mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+            if (m.is_conversion)
+              mrow["conversion"] = true;
+            if (m.is_explicit)
+              mrow["explicit"] = true;
+            if (m.explicit_expr)
+              mrow["explicit_expr"] = m.explicit_expr->json();
+            if (m.noexcept_expr)
+              mrow["noexcept_expr"] = m.noexcept_expr->json();
+            if (m.constraint_expr)
+              mrow["constraint_expr"] = m.constraint_expr->json();
+            if (m.access != Access::Public)
+              mrow["access"] = access_name(m.access);
+            ms.push_back(std::move(mrow));
+          }
+          rec["methods"] = std::move(ms);
+        }
+        if (!r.member_templates.empty()) {
+          Json::Array mts;
+          for (auto &mt : r.member_templates) {
+            Json::Array tparams;
+            for (auto &param : mt.template_params) {
+              Json item{{"name", param.name}};
+              if (param.is_pack)
+                item["pack"] = true;
+              if (param.is_template) {
+                item["kind"] = "template";
+                Json::Array tps;
+                for (const auto &sub : param.template_params) {
+                  Json srow{{"name", sub.name}};
+                  if (!sub.is_type())
+                    srow["value_type"] = sub.value_type;
+                  tps.push_back(std::move(srow));
+                }
+                item["parameters"] = std::move(tps);
+              } else if (!param.is_type()) {
+                if (param.value_type_desc)
+                  item["type_desc"] = describe(*param.value_type_desc);
+                else {
+                  item["value_type"] = param.value_type;
+                  if (param.enum_value_type)
+                    item["enum_value_type"] = true;
+                }
+              }
+              if (param.default_value)
+                item["default_value"] = param.default_value->json();
+              if (param.fallback)
+                item["default_type"] = describe(*param.fallback);
+              tparams.push_back(std::move(item));
+            }
+            Json::Array ps;
+            for (auto &p : mt.params) {
+              Json prow{{"name", p.name},
+                        {"location", site(p.location)},
+                        {"type", describe(p.type)}};
+              if (p.is_pack)
+                prow["pack"] = true;
+              if (p.default_value)
+                prow["default"] = p.default_value->json();
+              ps.push_back(std::move(prow));
+            }
+            Json mtrow{{"name", mt.name},
+                       {"location", site(mt.location)},
+                       {"template_parameters", std::move(tparams)},
+                       {"parameters", std::move(ps)},
+                       {"return_expr", mt.return_expr->json()},
+                       {"static", mt.is_static},
+                       {"const", mt.is_const},
+                       {"constexpr", mt.is_constexpr},
+                       {"consteval", mt.is_consteval},
+                       {"noexcept", mt.is_noexcept}};
+            if (mt.deduced_result != DeducedReturn::None)
+              mtrow["deduced_result"] =
+                  mt.deduced_result == DeducedReturn::DecltypeAuto
+                      ? "decltype(auto)"
+                      : "auto";
+            else
+              mtrow["result"] = describe(mt.result);
+            if (mt.ref_qualifier != K::Void)
+              mtrow["ref"] = mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+            if (mt.noexcept_expr)
+              mtrow["noexcept_expr"] = mt.noexcept_expr->json();
+            if (mt.constraint_expr)
+              mtrow["constraint_expr"] = mt.constraint_expr->json();
+            if (mt.access != Access::Public)
+              mtrow["access"] = access_name(mt.access);
+            mts.push_back(std::move(mtrow));
+          }
+          rec["member_templates"] = std::move(mts);
+        }
+        if (!r.nested_classes.empty()) {
+          Json::Array ncs;
+          for (auto &nc : r.nested_classes) {
+            Json nrow{{"name", nc.name},
+                      {"location", site(nc.location)},
+                      {"record_location", site(nc.record_loc)},
+                      {"record", self_wc(self_wc, *nc.body)}};
+            if (nc.access != Access::Public)
+              nrow["access"] = access_name(nc.access);
+            ncs.push_back(std::move(nrow));
+          }
+          rec["nested_classes"] = std::move(ncs);
+        }
+        return rec;
+      };
+      row["record"] = write_class(write_class, *def.record);
     } else if (def.variable) {
       auto &vp = *def.variable;
       Json vrow{{"inline", vp.is_inline}, {"value", vp.value->json()}};
@@ -2901,629 +2918,657 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     }
     if (!row.get("record").null()) {
       require(row.get("target").null() && row.get("concept").null());
-      auto &record = row.at("record");
-      auto &key = record.at("key").str();
-      require(key == "struct" || key == "class" || key == "union");
-      ClassTemplate body{key == "class", key == "union",
-                         record.at("final").boolean()};
-      if (!record.get("bases").null()) {
-        require(!body.is_union);
-        for (auto &b : record.at("bases").array()) {
-          auto btype = read_pattern(b.at("type"), entry.parameters);
-          require(btype.layers.empty() && !btype.cv.constant && !btype.cv.vol);
-          bool is_virtual =
-              !b.get("virtual").null() && b.at("virtual").boolean();
-          body.bases.push_back(
-              {std::move(btype), site(b), read_access(b), is_virtual});
-        }
-      }
-      FileSet fields;
-      if (!record.get("nested_enums").null()) {
-        for (auto &nrow : record.at("nested_enums").array()) {
-          auto &nname = nrow.at("name").str();
-          require(!nname.empty());
-          auto &und = nrow.at("underlying").str();
-          require(DependentValue::integral_kind(und).has_value());
-          ClassTemplate::TemplateNestedEnum ne;
-          ne.name = nname;
-          ne.location = site(nrow);
-          ne.scoped = nrow.at("scoped").boolean();
-          ne.fixed_base = nrow.at("fixed_base").boolean();
-          ne.underlying = und;
-          ne.access = read_access(nrow);
-          FileSet eseen;
-          for (auto &erow : nrow.at("enumerators").array()) {
-            auto &en = erow.at("name").str();
-            identifier(en, dialect);
-            require(eseen.insert(en).second);
-            ValuePattern ev;
-            if (!erow.get("value").null())
-              ev = read_value(erow.at("value"), entry.parameters);
-            ne.enumerators.push_back({en, site(erow), std::move(ev)});
-          }
-          body.nested_enums.push_back(std::move(ne));
-        }
-      }
-      if (!record.get("aliases").null()) {
-        for (auto &a : record.at("aliases").array()) {
-          auto &id = a.at("name").str();
-          identifier(id, dialect);
-          require(!seen.contains(id) && fields.insert(id).second);
-          body.aliases.push_back({id, site(a),
-                                  read_pattern(a.at("type"), entry.parameters),
-                                  read_access(a)});
-        }
-      }
-      if (!record.get("statics").null()) {
-        for (auto &s : record.at("statics").array()) {
-          auto &id = s.at("name").str();
-          identifier(id, dialect);
-          require(!seen.contains(id) && fields.insert(id).second);
-          bool deduced_type =
-              !s.get("deduced").null() && s.at("deduced").boolean();
-          Pattern st;
-          if (deduced_type) {
-            require(s.get("type").null());
-          } else {
-            st = read_pattern(s.at("type"), entry.parameters);
-            require(st.layers.empty());
-          }
-          body.statics.push_back({id, site(s), std::move(st),
-                                  read_value(s.at("value"), entry.parameters),
-                                  read_access(s), deduced_type});
-        }
-      }
-      if (!record.get("static_asserts").null()) {
-        for (auto &sarow : record.at("static_asserts").array()) {
-          string msg;
-          if (!sarow.get("message").null())
-            msg = sarow.at("message").str();
-          body.static_asserts.push_back(
-              {site(sarow), read_value(sarow.at("condition"), entry.parameters),
-               std::move(msg)});
-        }
-      }
-      if (!record.get("using_enums").null()) {
-        for (auto &ue : record.at("using_enums").array()) {
-          auto &ename = ue.at("enum").str();
-          require(!ename.empty());
-          body.using_enums.push_back({ename, site(ue), read_access(ue)});
-        }
-      }
-      if (!record.get("member_usings").null()) {
-        require(!body.is_union);
-        for (auto &mrow : record.at("member_usings").array()) {
-          auto btype = read_pattern(mrow.at("base"), entry.parameters);
-          require(btype.layers.empty() && !btype.cv.constant && !btype.cv.vol);
-          auto &name = mrow.at("name").str();
-          identifier(name, dialect);
-          body.member_usings.push_back(
-              {std::move(btype), name, site(mrow), read_access(mrow)});
-        }
-      }
-      if (!record.get("defaulted_eqs").null()) {
-        require(!body.is_union);
-        for (auto &eq : record.at("defaulted_eqs").array()) {
-          bool is_friend = eq.at("friend").boolean();
-          bool by_value = eq.at("by_value").boolean();
-          bool is_noexcept = eq.at("noexcept").boolean();
-          ValuePattern noexcept_expr;
-          if (!eq.get("noexcept_expr").null()) {
-            require(!is_noexcept);
-            noexcept_expr =
-                read_value(eq.at("noexcept_expr"), entry.parameters);
-          }
-          ValuePattern constraint_expr;
-          if (!eq.get("constraint_expr").null())
-            constraint_expr =
-                read_value(eq.at("constraint_expr"), entry.parameters);
-          bool is_spaceship =
-              !eq.get("spaceship").null() && eq.at("spaceship").boolean();
-          string ordering;
-          if (!eq.get("ordering").null())
-            ordering = eq.at("ordering").str();
-          require(!by_value || is_friend);
-          require(ordering.empty() ||
-                  (is_spaceship && (ordering == "strong_ordering" ||
-                                    ordering == "weak_ordering" ||
-                                    ordering == "partial_ordering")));
-          body.defaulted_eqs.push_back(
-              {site(eq), read_access(eq), is_friend, by_value, is_noexcept,
-               is_spaceship, std::move(ordering), std::move(noexcept_expr),
-               std::move(constraint_expr)});
-        }
-      }
-      vector<string> earlier_fields;
-      size_t initialized = 0;
-      for (auto &field : record.at("fields").array()) {
-        auto &id = field.at("name").str();
-        identifier(id, dialect);
-        require(!seen.contains(id) && ((id == "_" && dialect.year >= 26) ||
-                                       fields.insert(id).second));
-        ClassTemplate::Member item{
-            id, site(field), field.at("mutable").boolean(),
-            read_pattern(field.at("type"), entry.parameters)};
-        item.access = read_access(field);
-        if (!field.get("no_unique_address").null())
-          item.no_unique_address = field.at("no_unique_address").boolean();
-        if (!field.get("bit_width").null())
-          item.bit_width = read_value(field.at("bit_width"), entry.parameters);
-        if (!field.get("alignment").null())
-          item.alignment_expr =
-              read_value(field.at("alignment"), entry.parameters);
-        require(!item.bit_width ||
-                (!item.no_unique_address && !item.alignment_expr));
-        if (!field.get("initializer").null()) {
-          require(!body.is_union || ++initialized <= 1);
-          auto &init = field.at("initializer");
-          item.init_location = site(init);
-          item.brace_init = init.at("brace").boolean();
-          if (!init.get("value_init").null()) {
-            item.value_init = init.at("value_init").boolean();
-            require(item.value_init && init.get("expression").null());
-          } else {
-            item.default_value = read_value(
-                init.at("expression"), entry.parameters,
-                body.is_union ? std::span<const string>{} : earlier_fields);
-            if (body.is_union)
-              require(!item.default_value->is_init);
+      auto read_class = [&](auto &&self_rc, const Json &record,
+                            unsigned depth) -> ClassTemplate {
+        require(depth <= 8);
+        auto &key = record.at("key").str();
+        require(key == "struct" || key == "class" || key == "union");
+        ClassTemplate body{key == "class", key == "union",
+                           record.at("final").boolean()};
+        if (!record.get("bases").null()) {
+          require(!body.is_union);
+          for (auto &b : record.at("bases").array()) {
+            auto btype = read_pattern(b.at("type"), entry.parameters);
+            require(btype.layers.empty() && !btype.cv.constant &&
+                    !btype.cv.vol);
+            bool is_virtual =
+                !b.get("virtual").null() && b.at("virtual").boolean();
+            body.bases.push_back(
+                {std::move(btype), site(b), read_access(b), is_virtual});
           }
         }
-        if (!body.is_union)
-          earlier_fields.push_back(id);
-        body.fields.push_back(std::move(item));
-      }
-      if (!record.get("constructors").null()) {
-        require(!body.is_union);
-        for (auto &crow : record.at("constructors").array()) {
-          bool is_explicit = crow.at("explicit").boolean();
-          bool is_constexpr = crow.at("constexpr").boolean();
-          bool is_consteval = crow.at("consteval").boolean();
-          bool is_noexcept = crow.at("noexcept").boolean();
-          bool is_defaulted = crow.at("defaulted").boolean();
-          bool is_deleted = crow.at("deleted").boolean();
-          bool is_copy = crow.at("copy").boolean();
-          bool is_move = crow.at("move").boolean();
-          require(!(is_constexpr && is_consteval) &&
-                  !(is_defaulted && is_deleted) && !(is_copy && is_move));
-          ClassTemplate::TemplateCtor tc;
-          tc.location = site(crow);
-          tc.access = read_access(crow);
-          tc.is_explicit = is_explicit;
-          tc.is_constexpr = is_constexpr;
-          tc.is_consteval = is_consteval;
-          tc.is_noexcept = is_noexcept;
-          tc.is_defaulted = is_defaulted;
-          tc.is_deleted = is_deleted;
-          if (!crow.get("deletion_message").null()) {
-            tc.deletion_message = crow.at("deletion_message").str();
-            require(is_deleted && dialect.year >= 26);
-          }
-          tc.is_copy = is_copy;
-          tc.is_move = is_move;
-          if (!crow.get("explicit_expr").null()) {
-            require(!is_explicit);
-            tc.explicit_expr =
-                read_value(crow.at("explicit_expr"), entry.parameters);
-          }
-          if (!crow.get("noexcept_expr").null()) {
-            require(!is_noexcept);
-            tc.noexcept_expr =
-                read_value(crow.at("noexcept_expr"), entry.parameters);
-          }
-          if (!crow.get("constraint_expr").null())
-            tc.constraint_expr =
-                read_value(crow.at("constraint_expr"), entry.parameters);
-          FileSet pseen;
-          bool saw_default = false;
-          for (auto &p : crow.at("parameters").array()) {
-            auto &pid = p.at("name").str();
-            if (!pid.empty()) {
-              identifier(pid, dialect);
-              require(pseen.insert(pid).second);
+        FileSet fields;
+        if (!record.get("nested_enums").null()) {
+          for (auto &nrow : record.at("nested_enums").array()) {
+            auto &nname = nrow.at("name").str();
+            require(!nname.empty());
+            auto &und = nrow.at("underlying").str();
+            require(DependentValue::integral_kind(und).has_value());
+            ClassTemplate::TemplateNestedEnum ne;
+            ne.name = nname;
+            ne.location = site(nrow);
+            ne.scoped = nrow.at("scoped").boolean();
+            ne.fixed_base = nrow.at("fixed_base").boolean();
+            ne.underlying = und;
+            ne.access = read_access(nrow);
+            FileSet eseen;
+            for (auto &erow : nrow.at("enumerators").array()) {
+              auto &en = erow.at("name").str();
+              identifier(en, dialect);
+              require(eseen.insert(en).second);
+              ValuePattern ev;
+              if (!erow.get("value").null())
+                ev = read_value(erow.at("value"), entry.parameters);
+              ne.enumerators.push_back({en, site(erow), std::move(ev)});
             }
-            ValuePattern dval;
-            if (!p.get("default").null()) {
-              saw_default = true;
-              dval = read_value(p.at("default"), entry.parameters);
-            } else {
-              require(!saw_default);
-            }
-            tc.params.push_back(
-                {pid, site(p),
-                 read_pattern(p.at("type"), entry.parameters, 0, true),
-                 std::move(dval)});
+            body.nested_enums.push_back(std::move(ne));
           }
-          FileSet seen_fields;
-          vector<bool> seen_bases(body.bases.size(), false);
-          auto &init_rows = crow.at("initializers").array();
-          for (auto &irow : init_rows) {
-            ClassTemplate::TemplateCtorInit ci;
-            ci.location = site(irow);
-            ci.value_init = irow.at("value_init").boolean();
-            bool is_delegating = !irow.get("delegating").null() &&
-                                 irow.at("delegating").boolean();
-            if (is_delegating) {
-              require(init_rows.size() == 1 && irow.get("base_index").null() &&
-                      irow.get("target").null());
-              ci.delegating = true;
-            } else if (!irow.get("base_index").null()) {
-              auto bi = irow.at("base_index").integer();
-              require(bi >= 0 && size_t(bi) < body.bases.size() &&
-                      !seen_bases[size_t(bi)]);
-              seen_bases[size_t(bi)] = true;
-              ci.base_index = size_t(bi);
-            } else {
-              auto &target = irow.at("target").str();
-              identifier(target, dialect);
-              require(std::ranges::find(earlier_fields, target) !=
-                          earlier_fields.end() &&
-                      seen_fields.insert(target).second);
-              ci.target = target;
-            }
-            for (auto &a : irow.at("arguments").array())
-              ci.args.push_back(read_value(a, entry.parameters, earlier_fields,
-                                           false, tc.params.size(), false,
-                                           false, !body.bases.empty()));
-            require(ci.value_init == ci.args.empty());
-            tc.inits.push_back(std::move(ci));
-          }
-          if (is_defaulted || is_deleted)
-            require(tc.params.empty() && tc.inits.empty());
-          if (!crow.get("body").null()) {
-            require(!is_defaulted && !is_deleted);
-            tc.body = read_value(crow.at("body"), entry.parameters,
-                                 earlier_fields, true, tc.params.size(), true,
-                                 false, !body.bases.empty(), true, true);
-          }
-          body.ctors.push_back(std::move(tc));
         }
-      }
-      if (!record.get("assignments").null()) {
-        require(!body.is_union);
-        for (auto &arow : record.at("assignments").array()) {
-          bool is_defaulted = arow.at("defaulted").boolean();
-          bool is_deleted = arow.at("deleted").boolean();
-          bool is_noexcept = arow.at("noexcept").boolean();
-          ValuePattern noexcept_expr;
-          if (!arow.get("noexcept_expr").null()) {
-            require(!is_noexcept);
-            noexcept_expr =
-                read_value(arow.at("noexcept_expr"), entry.parameters);
-          }
-          ValuePattern constraint_expr;
-          if (!arow.get("constraint_expr").null())
-            constraint_expr =
-                read_value(arow.at("constraint_expr"), entry.parameters);
-          string del_msg;
-          if (!arow.get("deletion_message").null()) {
-            del_msg = arow.at("deletion_message").str();
-            require(is_deleted && dialect.year >= 26);
-          }
-          require(is_defaulted != is_deleted);
-          body.assigns.push_back(
-              {site(arow), read_access(arow), arow.at("move").boolean(),
-               arow.at("constexpr").boolean(), is_noexcept, is_defaulted,
-               is_deleted, std::move(del_msg), std::move(noexcept_expr),
-               std::move(constraint_expr)});
-        }
-      }
-      if (!record.get("destructors").null()) {
-        require(!body.is_union);
-        for (auto &drow : record.at("destructors").array()) {
-          bool is_defaulted = drow.at("defaulted").boolean();
-          bool is_deleted = drow.at("deleted").boolean();
-          bool is_noexcept = drow.at("noexcept").boolean();
-          ValuePattern noexcept_expr;
-          if (!drow.get("noexcept_expr").null()) {
-            require(!is_noexcept);
-            noexcept_expr =
-                read_value(drow.at("noexcept_expr"), entry.parameters);
-          }
-          ValuePattern constraint_expr;
-          if (!drow.get("constraint_expr").null())
-            constraint_expr =
-                read_value(drow.at("constraint_expr"), entry.parameters);
-          ValuePattern body_val;
-          if (!drow.get("body").null()) {
-            require(!is_defaulted && !is_deleted);
-            body_val = read_value(drow.at("body"), entry.parameters,
-                                  earlier_fields, true, 0, true, false,
-                                  !body.bases.empty(), true, true);
-          } else {
-            require(is_defaulted != is_deleted);
-          }
-          string del_msg;
-          if (!drow.get("deletion_message").null()) {
-            del_msg = drow.at("deletion_message").str();
-            require(is_deleted && dialect.year >= 26);
-          }
-          body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
-              site(drow), read_access(drow), drow.at("constexpr").boolean(),
-              is_noexcept, is_defaulted, is_deleted, std::move(del_msg),
-              std::move(noexcept_expr), std::move(constraint_expr),
-              std::move(body_val)});
-        }
-      }
-      if (!record.get("methods").null()) {
-        require(!body.is_union);
-        for (auto &mrow : record.at("methods").array()) {
-          auto &mname = mrow.at("name").str();
-          bool is_conversion =
-              !mrow.get("conversion").null() && mrow.at("conversion").boolean();
-          bool is_explicit =
-              !mrow.get("explicit").null() && mrow.at("explicit").boolean();
-          bool is_deleted =
-              !mrow.get("deleted").null() && mrow.at("deleted").boolean();
-          string del_msg;
-          if (!mrow.get("deletion_message").null()) {
-            del_msg = mrow.at("deletion_message").str();
-            require(is_deleted && dialect.year >= 26);
-          }
-          ValuePattern explicit_expr;
-          if (!mrow.get("explicit_expr").null()) {
-            require(!is_explicit);
-            explicit_expr =
-                read_value(mrow.at("explicit_expr"), entry.parameters);
-          }
-          bool is_static = mrow.at("static").boolean();
-          bool is_const = mrow.at("const").boolean();
-          bool is_constexpr = mrow.at("constexpr").boolean();
-          bool is_consteval = mrow.at("consteval").boolean();
-          bool is_noexcept = mrow.at("noexcept").boolean();
-          ValuePattern noexcept_expr;
-          if (!mrow.get("noexcept_expr").null()) {
-            require(!is_noexcept);
-            noexcept_expr =
-                read_value(mrow.at("noexcept_expr"), entry.parameters);
-          }
-          ValuePattern constraint_expr;
-          if (!mrow.get("constraint_expr").null())
-            constraint_expr =
-                read_value(mrow.at("constraint_expr"), entry.parameters);
-          K ref_qualifier = K::Void;
-          if (!mrow.get("ref").null()) {
-            auto &rk = mrow.at("ref").str();
-            require(!is_static && (rk == "lvalue" || rk == "rvalue"));
-            ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
-          }
-          if (is_conversion)
-            require(mname.empty() && !is_static);
-          else {
-            identifier(mname, dialect, true);
-            require(!is_explicit && !explicit_expr &&
-                    !(is_static && mname.starts_with("operator") &&
-                      !(dialect.year >= 23 &&
-                        (mname == "operator()" || mname == "operator[]"))));
-          }
-          require(!(is_static && is_const) && !(is_constexpr && is_consteval));
-          DeducedReturn deduced_result = DeducedReturn::None;
-          Pattern mresult;
-          if (!mrow.get("deduced_result").null()) {
-            require(mrow.get("result").null() && !is_conversion);
-            auto &dk = mrow.at("deduced_result").str();
-            require(dk == "auto" || dk == "decltype(auto)");
-            deduced_result = dk == "decltype(auto)"
-                                 ? DeducedReturn::DecltypeAuto
-                                 : DeducedReturn::Auto;
-          } else {
-            mresult = read_pattern(mrow.at("result"), entry.parameters, 0,
-                                   !is_conversion);
-          }
-          ClassTemplate::TemplateMethod tm{mname,
-                                           site(mrow),
-                                           std::move(mresult),
-                                           {},
-                                           {},
-                                           read_access(mrow),
-                                           is_static,
-                                           is_const,
-                                           is_constexpr,
-                                           is_consteval,
-                                           is_noexcept,
-                                           is_conversion,
-                                           is_explicit,
-                                           is_deleted,
-                                           std::move(del_msg),
-                                           ref_qualifier,
-                                           deduced_result,
-                                           std::move(explicit_expr),
-                                           std::move(noexcept_expr),
-                                           std::move(constraint_expr)};
-          FileSet pseen;
-          bool saw_default = false;
-          auto &mparams = mrow.at("parameters").array();
-          for (size_t pi = 0; pi < mparams.size(); ++pi) {
-            auto &p = mparams[pi];
-            auto &pid = p.at("name").str();
-            if (!pid.empty()) {
-              identifier(pid, dialect);
-              require(pseen.insert(pid).second);
-            }
-            bool is_object_param =
-                !p.get("object").null() && p.at("object").boolean();
-            ValuePattern dval;
-            if (!p.get("default").null()) {
-              saw_default = true;
-              dval = read_value(p.at("default"), entry.parameters);
-            } else {
-              require(!saw_default);
-            }
-            if (is_object_param)
-              require(dialect.year >= 23 && pi == 0 && !is_static &&
-                      !is_const && ref_qualifier == K::Void && !is_conversion &&
-                      !dval);
-            tm.params.push_back(
-                {pid, site(p),
-                 read_pattern(p.at("type"), entry.parameters, 0, true),
-                 std::move(dval), is_object_param});
-          }
-          if (is_conversion)
-            require(tm.params.empty());
-          bool has_object_param =
-              !tm.params.empty() && tm.params[0].is_object_param;
-          bool implicit_obj = !is_static && !has_object_param;
-          if (is_deleted) {
-            require(mrow.get("return_expr").null());
-          } else {
-            tm.return_expr = read_value(
-                mrow.at("return_expr"), entry.parameters,
-                implicit_obj ? earlier_fields : std::span<const string>{}, true,
-                tm.params.size(), true, false,
-                implicit_obj && !body.bases.empty(), implicit_obj, true);
-          }
-          body.methods.push_back(std::move(tm));
-        }
-      }
-      if (!record.get("member_templates").null()) {
-        require(!body.is_union);
-        for (auto &mtrow : record.at("member_templates").array()) {
-          auto &mtname = mtrow.at("name").str();
-          identifier(mtname, dialect);
-          bool is_static = mtrow.at("static").boolean();
-          bool is_const = mtrow.at("const").boolean();
-          bool is_constexpr = mtrow.at("constexpr").boolean();
-          bool is_consteval = mtrow.at("consteval").boolean();
-          bool is_noexcept = mtrow.at("noexcept").boolean();
-          require(!(is_static && is_const) && !(is_constexpr && is_consteval));
-          K ref_qualifier = K::Void;
-          if (!mtrow.get("ref").null()) {
-            auto &rk = mtrow.at("ref").str();
-            require(!is_static && (rk == "lvalue" || rk == "rvalue"));
-            ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
-          }
-          ClassTemplate::TemplateMemberTemplate mt;
-          mt.name = mtname;
-          mt.location = site(mtrow);
-          mt.access = read_access(mtrow);
-          mt.is_static = is_static;
-          mt.is_const = is_const;
-          mt.is_constexpr = is_constexpr;
-          mt.is_consteval = is_consteval;
-          mt.is_noexcept = is_noexcept;
-          mt.ref_qualifier = ref_qualifier;
-          auto &tparams = mtrow.at("template_parameters").array();
-          require(!tparams.empty());
-          FileSet tseen;
-          bool tdefaults = false;
-          for (size_t pi = 0; pi < tparams.size(); ++pi) {
-            auto &p = tparams[pi];
-            auto &id = p.at("name").str();
+        if (!record.get("aliases").null()) {
+          for (auto &a : record.at("aliases").array()) {
+            auto &id = a.at("name").str();
             identifier(id, dialect);
-            require(tseen.insert(id).second);
-            TemplateParameter item{id};
-            if (!p.get("pack").null())
-              item.is_pack = p.at("pack").boolean();
-            if (!p.get("kind").null() && p.at("kind").str() == "template") {
-              require(!item.is_pack && p.get("type_desc").null() &&
-                      p.get("value_type").null());
-              item.is_template = true;
-              auto &tps = p.at("parameters").array();
-              require(!tps.empty());
-              for (const auto &sub : tps) {
-                auto &sn = sub.at("name").str();
-                identifier(sn, dialect);
-                TemplateParameter tp{sn};
-                if (!sub.get("value_type").null())
-                  tp.value_type = sub.at("value_type").str();
-                item.template_params.push_back(std::move(tp));
-              }
-            } else if (!p.get("type_desc").null()) {
-              require(p.get("value_type").null());
-              item.value_type_desc = type(p.at("type_desc"));
-            } else if (!p.get("value_type").null()) {
-              auto &vname = p.at("value_type").str();
-              bool is_enum_val = !p.get("enum_value_type").null() &&
-                                 p.at("enum_value_type").boolean();
-              if (is_enum_val) {
-                require(!vname.empty());
-                item.enum_value_type = true;
-              } else {
-                require(vname == "auto" ||
-                        DependentValue::scalar_kind(vname).has_value());
-              }
-              item.value_type = vname;
-            }
-            vector<TemplateParameter> cur_combined = entry.parameters;
-            cur_combined.insert(cur_combined.end(), mt.template_params.begin(),
-                                mt.template_params.end());
-            if (!p.get("default_type").null()) {
-              require(item.is_type());
-              item.fallback = read_pattern(p.at("default_type"), cur_combined);
-            }
-            if (!p.get("default_value").null()) {
-              require(!item.is_type());
-              item.default_value =
-                  read_value(p.at("default_value"), cur_combined);
-            }
-            require(!item.is_pack || (pi + 1 == tparams.size() &&
-                                      !item.fallback && !item.default_value));
-            if (item.fallback || item.default_value)
-              tdefaults = true;
-            else
-              require(!tdefaults);
-            mt.template_params.push_back(std::move(item));
+            require(!seen.contains(id) && fields.insert(id).second);
+            body.aliases.push_back(
+                {id, site(a), read_pattern(a.at("type"), entry.parameters),
+                 read_access(a)});
           }
-          vector<TemplateParameter> combined_params = entry.parameters;
-          combined_params.insert(combined_params.end(),
-                                 mt.template_params.begin(),
-                                 mt.template_params.end());
-          if (!mtrow.get("deduced_result").null()) {
-            require(mtrow.get("result").null());
-            auto &dk = mtrow.at("deduced_result").str();
-            require(dk == "auto" || dk == "decltype(auto)");
-            mt.deduced_result = dk == "decltype(auto)"
-                                    ? DeducedReturn::DecltypeAuto
-                                    : DeducedReturn::Auto;
-          } else {
-            mt.result =
-                read_pattern(mtrow.at("result"), combined_params, 0, true);
-          }
-          if (!mtrow.get("noexcept_expr").null()) {
-            require(!is_noexcept);
-            mt.noexcept_expr =
-                read_value(mtrow.at("noexcept_expr"), combined_params);
-          }
-          if (!mtrow.get("constraint_expr").null())
-            mt.constraint_expr =
-                read_value(mtrow.at("constraint_expr"), combined_params);
-          FileSet pseen;
-          bool saw_default = false;
-          std::optional<size_t> cur_method_pack;
-          auto &mparams = mtrow.at("parameters").array();
-          for (size_t pi = 0; pi < mparams.size(); ++pi) {
-            auto &p = mparams[pi];
-            auto &pid = p.at("name").str();
-            if (!pid.empty()) {
-              identifier(pid, dialect);
-              require(pseen.insert(pid).second);
-            }
-            bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
-            if (is_pack) {
-              require(pi + 1 == mparams.size() && p.get("default").null());
-              cur_method_pack = pi;
-            }
-            ValuePattern dval;
-            if (!p.get("default").null()) {
-              saw_default = true;
-              dval = read_value(p.at("default"), combined_params);
-            } else {
-              require(!saw_default);
-            }
-            mt.params.push_back(
-                {pid, site(p),
-                 read_pattern(p.at("type"), combined_params, 0, true),
-                 std::move(dval), false, is_pack});
-          }
-          mt.return_expr = read_value(
-              mtrow.at("return_expr"), combined_params,
-              !is_static ? earlier_fields : std::span<const string>{}, true,
-              mt.params.size(), true, false, !is_static && !body.bases.empty(),
-              !is_static, true, cur_method_pack);
-          body.member_templates.push_back(std::move(mt));
         }
-      }
-      entry.record = std::move(body);
+        if (!record.get("statics").null()) {
+          for (auto &s : record.at("statics").array()) {
+            auto &id = s.at("name").str();
+            identifier(id, dialect);
+            require(!seen.contains(id) && fields.insert(id).second);
+            bool deduced_type =
+                !s.get("deduced").null() && s.at("deduced").boolean();
+            Pattern st;
+            if (deduced_type) {
+              require(s.get("type").null());
+            } else {
+              st = read_pattern(s.at("type"), entry.parameters);
+              require(st.layers.empty());
+            }
+            body.statics.push_back({id, site(s), std::move(st),
+                                    read_value(s.at("value"), entry.parameters),
+                                    read_access(s), deduced_type});
+          }
+        }
+        if (!record.get("static_asserts").null()) {
+          for (auto &sarow : record.at("static_asserts").array()) {
+            string msg;
+            if (!sarow.get("message").null())
+              msg = sarow.at("message").str();
+            body.static_asserts.push_back(
+                {site(sarow),
+                 read_value(sarow.at("condition"), entry.parameters),
+                 std::move(msg)});
+          }
+        }
+        if (!record.get("using_enums").null()) {
+          for (auto &ue : record.at("using_enums").array()) {
+            auto &ename = ue.at("enum").str();
+            require(!ename.empty());
+            body.using_enums.push_back({ename, site(ue), read_access(ue)});
+          }
+        }
+        if (!record.get("member_usings").null()) {
+          require(!body.is_union);
+          for (auto &mrow : record.at("member_usings").array()) {
+            auto btype = read_pattern(mrow.at("base"), entry.parameters);
+            require(btype.layers.empty() && !btype.cv.constant &&
+                    !btype.cv.vol);
+            auto &name = mrow.at("name").str();
+            identifier(name, dialect);
+            body.member_usings.push_back(
+                {std::move(btype), name, site(mrow), read_access(mrow)});
+          }
+        }
+        if (!record.get("defaulted_eqs").null()) {
+          require(!body.is_union);
+          for (auto &eq : record.at("defaulted_eqs").array()) {
+            bool is_friend = eq.at("friend").boolean();
+            bool by_value = eq.at("by_value").boolean();
+            bool is_noexcept = eq.at("noexcept").boolean();
+            ValuePattern noexcept_expr;
+            if (!eq.get("noexcept_expr").null()) {
+              require(!is_noexcept);
+              noexcept_expr =
+                  read_value(eq.at("noexcept_expr"), entry.parameters);
+            }
+            ValuePattern constraint_expr;
+            if (!eq.get("constraint_expr").null())
+              constraint_expr =
+                  read_value(eq.at("constraint_expr"), entry.parameters);
+            bool is_spaceship =
+                !eq.get("spaceship").null() && eq.at("spaceship").boolean();
+            string ordering;
+            if (!eq.get("ordering").null())
+              ordering = eq.at("ordering").str();
+            require(!by_value || is_friend);
+            require(ordering.empty() ||
+                    (is_spaceship && (ordering == "strong_ordering" ||
+                                      ordering == "weak_ordering" ||
+                                      ordering == "partial_ordering")));
+            body.defaulted_eqs.push_back(
+                {site(eq), read_access(eq), is_friend, by_value, is_noexcept,
+                 is_spaceship, std::move(ordering), std::move(noexcept_expr),
+                 std::move(constraint_expr)});
+          }
+        }
+        vector<string> earlier_fields;
+        size_t initialized = 0;
+        for (auto &field : record.at("fields").array()) {
+          auto &id = field.at("name").str();
+          identifier(id, dialect);
+          require(!seen.contains(id) && ((id == "_" && dialect.year >= 26) ||
+                                         fields.insert(id).second));
+          ClassTemplate::Member item{
+              id, site(field), field.at("mutable").boolean(),
+              read_pattern(field.at("type"), entry.parameters)};
+          item.access = read_access(field);
+          if (!field.get("no_unique_address").null())
+            item.no_unique_address = field.at("no_unique_address").boolean();
+          if (!field.get("bit_width").null())
+            item.bit_width =
+                read_value(field.at("bit_width"), entry.parameters);
+          if (!field.get("alignment").null())
+            item.alignment_expr =
+                read_value(field.at("alignment"), entry.parameters);
+          require(!item.bit_width ||
+                  (!item.no_unique_address && !item.alignment_expr));
+          if (!field.get("initializer").null()) {
+            require(!body.is_union || ++initialized <= 1);
+            auto &init = field.at("initializer");
+            item.init_location = site(init);
+            item.brace_init = init.at("brace").boolean();
+            if (!init.get("value_init").null()) {
+              item.value_init = init.at("value_init").boolean();
+              require(item.value_init && init.get("expression").null());
+            } else {
+              item.default_value = read_value(
+                  init.at("expression"), entry.parameters,
+                  body.is_union ? std::span<const string>{} : earlier_fields);
+              if (body.is_union)
+                require(!item.default_value->is_init);
+            }
+          }
+          if (!body.is_union)
+            earlier_fields.push_back(id);
+          body.fields.push_back(std::move(item));
+        }
+        if (!record.get("constructors").null()) {
+          require(!body.is_union);
+          for (auto &crow : record.at("constructors").array()) {
+            bool is_explicit = crow.at("explicit").boolean();
+            bool is_constexpr = crow.at("constexpr").boolean();
+            bool is_consteval = crow.at("consteval").boolean();
+            bool is_noexcept = crow.at("noexcept").boolean();
+            bool is_defaulted = crow.at("defaulted").boolean();
+            bool is_deleted = crow.at("deleted").boolean();
+            bool is_copy = crow.at("copy").boolean();
+            bool is_move = crow.at("move").boolean();
+            require(!(is_constexpr && is_consteval) &&
+                    !(is_defaulted && is_deleted) && !(is_copy && is_move));
+            ClassTemplate::TemplateCtor tc;
+            tc.location = site(crow);
+            tc.access = read_access(crow);
+            tc.is_explicit = is_explicit;
+            tc.is_constexpr = is_constexpr;
+            tc.is_consteval = is_consteval;
+            tc.is_noexcept = is_noexcept;
+            tc.is_defaulted = is_defaulted;
+            tc.is_deleted = is_deleted;
+            if (!crow.get("deletion_message").null()) {
+              tc.deletion_message = crow.at("deletion_message").str();
+              require(is_deleted && dialect.year >= 26);
+            }
+            tc.is_copy = is_copy;
+            tc.is_move = is_move;
+            if (!crow.get("explicit_expr").null()) {
+              require(!is_explicit);
+              tc.explicit_expr =
+                  read_value(crow.at("explicit_expr"), entry.parameters);
+            }
+            if (!crow.get("noexcept_expr").null()) {
+              require(!is_noexcept);
+              tc.noexcept_expr =
+                  read_value(crow.at("noexcept_expr"), entry.parameters);
+            }
+            if (!crow.get("constraint_expr").null())
+              tc.constraint_expr =
+                  read_value(crow.at("constraint_expr"), entry.parameters);
+            FileSet pseen;
+            bool saw_default = false;
+            for (auto &p : crow.at("parameters").array()) {
+              auto &pid = p.at("name").str();
+              if (!pid.empty()) {
+                identifier(pid, dialect);
+                require(pseen.insert(pid).second);
+              }
+              ValuePattern dval;
+              if (!p.get("default").null()) {
+                saw_default = true;
+                dval = read_value(p.at("default"), entry.parameters);
+              } else {
+                require(!saw_default);
+              }
+              tc.params.push_back(
+                  {pid, site(p),
+                   read_pattern(p.at("type"), entry.parameters, 0, true),
+                   std::move(dval)});
+            }
+            FileSet seen_fields;
+            vector<bool> seen_bases(body.bases.size(), false);
+            auto &init_rows = crow.at("initializers").array();
+            for (auto &irow : init_rows) {
+              ClassTemplate::TemplateCtorInit ci;
+              ci.location = site(irow);
+              ci.value_init = irow.at("value_init").boolean();
+              bool is_delegating = !irow.get("delegating").null() &&
+                                   irow.at("delegating").boolean();
+              if (is_delegating) {
+                require(init_rows.size() == 1 &&
+                        irow.get("base_index").null() &&
+                        irow.get("target").null());
+                ci.delegating = true;
+              } else if (!irow.get("base_index").null()) {
+                auto bi = irow.at("base_index").integer();
+                require(bi >= 0 && size_t(bi) < body.bases.size() &&
+                        !seen_bases[size_t(bi)]);
+                seen_bases[size_t(bi)] = true;
+                ci.base_index = size_t(bi);
+              } else {
+                auto &target = irow.at("target").str();
+                identifier(target, dialect);
+                require(std::ranges::find(earlier_fields, target) !=
+                            earlier_fields.end() &&
+                        seen_fields.insert(target).second);
+                ci.target = target;
+              }
+              for (auto &a : irow.at("arguments").array())
+                ci.args.push_back(read_value(
+                    a, entry.parameters, earlier_fields, false,
+                    tc.params.size(), false, false, !body.bases.empty()));
+              require(ci.value_init == ci.args.empty());
+              tc.inits.push_back(std::move(ci));
+            }
+            if (is_defaulted || is_deleted)
+              require(tc.params.empty() && tc.inits.empty());
+            if (!crow.get("body").null()) {
+              require(!is_defaulted && !is_deleted);
+              tc.body = read_value(crow.at("body"), entry.parameters,
+                                   earlier_fields, true, tc.params.size(), true,
+                                   false, !body.bases.empty(), true, true);
+            }
+            body.ctors.push_back(std::move(tc));
+          }
+        }
+        if (!record.get("assignments").null()) {
+          require(!body.is_union);
+          for (auto &arow : record.at("assignments").array()) {
+            bool is_defaulted = arow.at("defaulted").boolean();
+            bool is_deleted = arow.at("deleted").boolean();
+            bool is_noexcept = arow.at("noexcept").boolean();
+            ValuePattern noexcept_expr;
+            if (!arow.get("noexcept_expr").null()) {
+              require(!is_noexcept);
+              noexcept_expr =
+                  read_value(arow.at("noexcept_expr"), entry.parameters);
+            }
+            ValuePattern constraint_expr;
+            if (!arow.get("constraint_expr").null())
+              constraint_expr =
+                  read_value(arow.at("constraint_expr"), entry.parameters);
+            string del_msg;
+            if (!arow.get("deletion_message").null()) {
+              del_msg = arow.at("deletion_message").str();
+              require(is_deleted && dialect.year >= 26);
+            }
+            require(is_defaulted != is_deleted);
+            body.assigns.push_back(
+                {site(arow), read_access(arow), arow.at("move").boolean(),
+                 arow.at("constexpr").boolean(), is_noexcept, is_defaulted,
+                 is_deleted, std::move(del_msg), std::move(noexcept_expr),
+                 std::move(constraint_expr)});
+          }
+        }
+        if (!record.get("destructors").null()) {
+          require(!body.is_union);
+          for (auto &drow : record.at("destructors").array()) {
+            bool is_defaulted = drow.at("defaulted").boolean();
+            bool is_deleted = drow.at("deleted").boolean();
+            bool is_noexcept = drow.at("noexcept").boolean();
+            ValuePattern noexcept_expr;
+            if (!drow.get("noexcept_expr").null()) {
+              require(!is_noexcept);
+              noexcept_expr =
+                  read_value(drow.at("noexcept_expr"), entry.parameters);
+            }
+            ValuePattern constraint_expr;
+            if (!drow.get("constraint_expr").null())
+              constraint_expr =
+                  read_value(drow.at("constraint_expr"), entry.parameters);
+            ValuePattern body_val;
+            if (!drow.get("body").null()) {
+              require(!is_defaulted && !is_deleted);
+              body_val = read_value(drow.at("body"), entry.parameters,
+                                    earlier_fields, true, 0, true, false,
+                                    !body.bases.empty(), true, true);
+            } else {
+              require(is_defaulted != is_deleted);
+            }
+            string del_msg;
+            if (!drow.get("deletion_message").null()) {
+              del_msg = drow.at("deletion_message").str();
+              require(is_deleted && dialect.year >= 26);
+            }
+            body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
+                site(drow), read_access(drow), drow.at("constexpr").boolean(),
+                is_noexcept, is_defaulted, is_deleted, std::move(del_msg),
+                std::move(noexcept_expr), std::move(constraint_expr),
+                std::move(body_val)});
+          }
+        }
+        if (!record.get("methods").null()) {
+          require(!body.is_union);
+          for (auto &mrow : record.at("methods").array()) {
+            auto &mname = mrow.at("name").str();
+            bool is_conversion = !mrow.get("conversion").null() &&
+                                 mrow.at("conversion").boolean();
+            bool is_explicit =
+                !mrow.get("explicit").null() && mrow.at("explicit").boolean();
+            bool is_deleted =
+                !mrow.get("deleted").null() && mrow.at("deleted").boolean();
+            string del_msg;
+            if (!mrow.get("deletion_message").null()) {
+              del_msg = mrow.at("deletion_message").str();
+              require(is_deleted && dialect.year >= 26);
+            }
+            ValuePattern explicit_expr;
+            if (!mrow.get("explicit_expr").null()) {
+              require(!is_explicit);
+              explicit_expr =
+                  read_value(mrow.at("explicit_expr"), entry.parameters);
+            }
+            bool is_static = mrow.at("static").boolean();
+            bool is_const = mrow.at("const").boolean();
+            bool is_constexpr = mrow.at("constexpr").boolean();
+            bool is_consteval = mrow.at("consteval").boolean();
+            bool is_noexcept = mrow.at("noexcept").boolean();
+            ValuePattern noexcept_expr;
+            if (!mrow.get("noexcept_expr").null()) {
+              require(!is_noexcept);
+              noexcept_expr =
+                  read_value(mrow.at("noexcept_expr"), entry.parameters);
+            }
+            ValuePattern constraint_expr;
+            if (!mrow.get("constraint_expr").null())
+              constraint_expr =
+                  read_value(mrow.at("constraint_expr"), entry.parameters);
+            K ref_qualifier = K::Void;
+            if (!mrow.get("ref").null()) {
+              auto &rk = mrow.at("ref").str();
+              require(!is_static && (rk == "lvalue" || rk == "rvalue"));
+              ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
+            }
+            if (is_conversion)
+              require(mname.empty() && !is_static);
+            else {
+              identifier(mname, dialect, true);
+              require(!is_explicit && !explicit_expr &&
+                      !(is_static && mname.starts_with("operator") &&
+                        !(dialect.year >= 23 &&
+                          (mname == "operator()" || mname == "operator[]"))));
+            }
+            require(!(is_static && is_const) &&
+                    !(is_constexpr && is_consteval));
+            DeducedReturn deduced_result = DeducedReturn::None;
+            Pattern mresult;
+            if (!mrow.get("deduced_result").null()) {
+              require(mrow.get("result").null() && !is_conversion);
+              auto &dk = mrow.at("deduced_result").str();
+              require(dk == "auto" || dk == "decltype(auto)");
+              deduced_result = dk == "decltype(auto)"
+                                   ? DeducedReturn::DecltypeAuto
+                                   : DeducedReturn::Auto;
+            } else {
+              mresult = read_pattern(mrow.at("result"), entry.parameters, 0,
+                                     !is_conversion);
+            }
+            ClassTemplate::TemplateMethod tm{mname,
+                                             site(mrow),
+                                             std::move(mresult),
+                                             {},
+                                             {},
+                                             read_access(mrow),
+                                             is_static,
+                                             is_const,
+                                             is_constexpr,
+                                             is_consteval,
+                                             is_noexcept,
+                                             is_conversion,
+                                             is_explicit,
+                                             is_deleted,
+                                             std::move(del_msg),
+                                             ref_qualifier,
+                                             deduced_result,
+                                             std::move(explicit_expr),
+                                             std::move(noexcept_expr),
+                                             std::move(constraint_expr)};
+            FileSet pseen;
+            bool saw_default = false;
+            auto &mparams = mrow.at("parameters").array();
+            for (size_t pi = 0; pi < mparams.size(); ++pi) {
+              auto &p = mparams[pi];
+              auto &pid = p.at("name").str();
+              if (!pid.empty()) {
+                identifier(pid, dialect);
+                require(pseen.insert(pid).second);
+              }
+              bool is_object_param =
+                  !p.get("object").null() && p.at("object").boolean();
+              ValuePattern dval;
+              if (!p.get("default").null()) {
+                saw_default = true;
+                dval = read_value(p.at("default"), entry.parameters);
+              } else {
+                require(!saw_default);
+              }
+              if (is_object_param)
+                require(dialect.year >= 23 && pi == 0 && !is_static &&
+                        !is_const && ref_qualifier == K::Void &&
+                        !is_conversion && !dval);
+              tm.params.push_back(
+                  {pid, site(p),
+                   read_pattern(p.at("type"), entry.parameters, 0, true),
+                   std::move(dval), is_object_param});
+            }
+            if (is_conversion)
+              require(tm.params.empty());
+            bool has_object_param =
+                !tm.params.empty() && tm.params[0].is_object_param;
+            bool implicit_obj = !is_static && !has_object_param;
+            if (is_deleted) {
+              require(mrow.get("return_expr").null());
+            } else {
+              tm.return_expr = read_value(
+                  mrow.at("return_expr"), entry.parameters,
+                  implicit_obj ? earlier_fields : std::span<const string>{},
+                  true, tm.params.size(), true, false,
+                  implicit_obj && !body.bases.empty(), implicit_obj, true);
+            }
+            body.methods.push_back(std::move(tm));
+          }
+        }
+        if (!record.get("member_templates").null()) {
+          require(!body.is_union);
+          for (auto &mtrow : record.at("member_templates").array()) {
+            auto &mtname = mtrow.at("name").str();
+            identifier(mtname, dialect);
+            bool is_static = mtrow.at("static").boolean();
+            bool is_const = mtrow.at("const").boolean();
+            bool is_constexpr = mtrow.at("constexpr").boolean();
+            bool is_consteval = mtrow.at("consteval").boolean();
+            bool is_noexcept = mtrow.at("noexcept").boolean();
+            require(!(is_static && is_const) &&
+                    !(is_constexpr && is_consteval));
+            K ref_qualifier = K::Void;
+            if (!mtrow.get("ref").null()) {
+              auto &rk = mtrow.at("ref").str();
+              require(!is_static && (rk == "lvalue" || rk == "rvalue"));
+              ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
+            }
+            ClassTemplate::TemplateMemberTemplate mt;
+            mt.name = mtname;
+            mt.location = site(mtrow);
+            mt.access = read_access(mtrow);
+            mt.is_static = is_static;
+            mt.is_const = is_const;
+            mt.is_constexpr = is_constexpr;
+            mt.is_consteval = is_consteval;
+            mt.is_noexcept = is_noexcept;
+            mt.ref_qualifier = ref_qualifier;
+            auto &tparams = mtrow.at("template_parameters").array();
+            require(!tparams.empty());
+            FileSet tseen;
+            bool tdefaults = false;
+            for (size_t pi = 0; pi < tparams.size(); ++pi) {
+              auto &p = tparams[pi];
+              auto &id = p.at("name").str();
+              identifier(id, dialect);
+              require(tseen.insert(id).second);
+              TemplateParameter item{id};
+              if (!p.get("pack").null())
+                item.is_pack = p.at("pack").boolean();
+              if (!p.get("kind").null() && p.at("kind").str() == "template") {
+                require(!item.is_pack && p.get("type_desc").null() &&
+                        p.get("value_type").null());
+                item.is_template = true;
+                auto &tps = p.at("parameters").array();
+                require(!tps.empty());
+                for (const auto &sub : tps) {
+                  auto &sn = sub.at("name").str();
+                  identifier(sn, dialect);
+                  TemplateParameter tp{sn};
+                  if (!sub.get("value_type").null())
+                    tp.value_type = sub.at("value_type").str();
+                  item.template_params.push_back(std::move(tp));
+                }
+              } else if (!p.get("type_desc").null()) {
+                require(p.get("value_type").null());
+                item.value_type_desc = type(p.at("type_desc"));
+              } else if (!p.get("value_type").null()) {
+                auto &vname = p.at("value_type").str();
+                bool is_enum_val = !p.get("enum_value_type").null() &&
+                                   p.at("enum_value_type").boolean();
+                if (is_enum_val) {
+                  require(!vname.empty());
+                  item.enum_value_type = true;
+                } else {
+                  require(vname == "auto" ||
+                          DependentValue::scalar_kind(vname).has_value());
+                }
+                item.value_type = vname;
+              }
+              vector<TemplateParameter> cur_combined = entry.parameters;
+              cur_combined.insert(cur_combined.end(),
+                                  mt.template_params.begin(),
+                                  mt.template_params.end());
+              if (!p.get("default_type").null()) {
+                require(item.is_type());
+                item.fallback =
+                    read_pattern(p.at("default_type"), cur_combined);
+              }
+              if (!p.get("default_value").null()) {
+                require(!item.is_type());
+                item.default_value =
+                    read_value(p.at("default_value"), cur_combined);
+              }
+              require(!item.is_pack || (pi + 1 == tparams.size() &&
+                                        !item.fallback && !item.default_value));
+              if (item.fallback || item.default_value)
+                tdefaults = true;
+              else
+                require(!tdefaults);
+              mt.template_params.push_back(std::move(item));
+            }
+            vector<TemplateParameter> combined_params = entry.parameters;
+            combined_params.insert(combined_params.end(),
+                                   mt.template_params.begin(),
+                                   mt.template_params.end());
+            if (!mtrow.get("deduced_result").null()) {
+              require(mtrow.get("result").null());
+              auto &dk = mtrow.at("deduced_result").str();
+              require(dk == "auto" || dk == "decltype(auto)");
+              mt.deduced_result = dk == "decltype(auto)"
+                                      ? DeducedReturn::DecltypeAuto
+                                      : DeducedReturn::Auto;
+            } else {
+              mt.result =
+                  read_pattern(mtrow.at("result"), combined_params, 0, true);
+            }
+            if (!mtrow.get("noexcept_expr").null()) {
+              require(!is_noexcept);
+              mt.noexcept_expr =
+                  read_value(mtrow.at("noexcept_expr"), combined_params);
+            }
+            if (!mtrow.get("constraint_expr").null())
+              mt.constraint_expr =
+                  read_value(mtrow.at("constraint_expr"), combined_params);
+            FileSet pseen;
+            bool saw_default = false;
+            std::optional<size_t> cur_method_pack;
+            auto &mparams = mtrow.at("parameters").array();
+            for (size_t pi = 0; pi < mparams.size(); ++pi) {
+              auto &p = mparams[pi];
+              auto &pid = p.at("name").str();
+              if (!pid.empty()) {
+                identifier(pid, dialect);
+                require(pseen.insert(pid).second);
+              }
+              bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
+              if (is_pack) {
+                require(pi + 1 == mparams.size() && p.get("default").null());
+                cur_method_pack = pi;
+              }
+              ValuePattern dval;
+              if (!p.get("default").null()) {
+                saw_default = true;
+                dval = read_value(p.at("default"), combined_params);
+              } else {
+                require(!saw_default);
+              }
+              mt.params.push_back(
+                  {pid, site(p),
+                   read_pattern(p.at("type"), combined_params, 0, true),
+                   std::move(dval), false, is_pack});
+            }
+            mt.return_expr = read_value(
+                mtrow.at("return_expr"), combined_params,
+                !is_static ? earlier_fields : std::span<const string>{}, true,
+                mt.params.size(), true, false,
+                !is_static && !body.bases.empty(), !is_static, true,
+                cur_method_pack);
+            body.member_templates.push_back(std::move(mt));
+          }
+        }
+        if (!record.get("nested_classes").null()) {
+          for (auto &nrow : record.at("nested_classes").array()) {
+            auto &nname = nrow.at("name").str();
+            identifier(nname, dialect);
+            body.nested_classes.push_back(
+                {nname, site(nrow),
+                 nrow.get("record_location").null()
+                     ? site(nrow)
+                     : site(nrow, "record_location"),
+                 read_access(nrow),
+                 std::make_shared<ClassTemplate>(
+                     self_rc(self_rc, nrow.at("record"), depth + 1))});
+          }
+        }
+        return body;
+      };
+      entry.record = read_class(read_class, row.at("record"), 0);
     } else if (!row.get("variable").null()) {
       require(row.get("target").null() && row.get("concept").null());
       auto &vrow = row.at("variable");

@@ -53,6 +53,12 @@ struct DependentClass {
     Access access = Access::Public;
     bool is_virtual = false;
   };
+  struct NestedClass {
+    string name;
+    Loc loc;
+    Access access = Access::Public;
+    std::shared_ptr<const DependentClass> pattern;
+  };
   struct Alias {
     string name;
     Loc loc;
@@ -226,6 +232,7 @@ struct DependentClass {
   bool is_class = false, is_union = false, is_final = false;
   vector<Base> bases;
   vector<NestedEnum> nested_enums;
+  vector<NestedClass> nested_classes;
   vector<Alias> aliases;
   vector<StaticConst> statics;
   vector<StaticAssert> static_asserts;
@@ -239,8 +246,9 @@ struct DependentClass {
   vector<MemberTemplate> member_templates;
   vector<Field> fields;
 
-  static std::shared_ptr<const DependentClass> parse(Context &ctx,
-                                                     const Template &def);
+  static std::shared_ptr<const DependentClass>
+  parse(Context &ctx, const Template &def,
+        std::span<const Token> override_body = {}, unsigned nest_depth = 0);
 };
 
 struct DependentVariable {

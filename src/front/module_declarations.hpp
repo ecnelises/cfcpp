@@ -287,6 +287,13 @@ struct ModuleDeclarations {
       Access access = Access::Public;
       bool is_virtual = false;
     };
+    struct TemplateNestedClass {
+      string name;
+      Loc location;
+      Loc record_loc;
+      Access access = Access::Public;
+      std::shared_ptr<ClassTemplate> body;
+    };
     struct TemplateAlias {
       string name;
       Loc location;
@@ -454,6 +461,7 @@ struct ModuleDeclarations {
     bool is_class, is_union, is_final;
     vector<TemplateBase> bases;
     vector<TemplateNestedEnum> nested_enums;
+    vector<TemplateNestedClass> nested_classes;
     vector<TemplateAlias> aliases;
     vector<TemplateStatic> statics;
     vector<TemplateStaticAssert> static_asserts;

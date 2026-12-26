@@ -293,365 +293,382 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
           pattern["function"] = std::move(frow);
         }
         if (t->class_pattern && (semantic || t->body.empty())) {
-          auto &r = *t->class_pattern;
-          Json::Array fields;
-          for (auto &f : r.fields) {
-            Json item{{"name", f.name},
-                      {"location", location(f.loc)},
-                      {"mutable", f.mutable_field},
-                      {"type", type_pattern(f.type, domains)}};
-            if (f.access != Access::Public)
-              item["access"] =
-                  f.access == Access::Private ? "private" : "protected";
-            if (f.no_unique_address)
-              item["no_unique_address"] = true;
-            if (f.bit_width)
-              item["bit_width"] = f.bit_width->json();
-            if (f.alignment_expr)
-              item["alignment"] = f.alignment_expr->json();
-            if (f.has_initializer()) {
-              Json init{{"brace", f.brace_init}};
-              if (f.value_init)
-                init["value_init"] = true;
-              else
-                init["expression"] = f.default_value->json();
-              item["initializer"] = std::move(init);
-            }
-            fields.push_back(std::move(item));
-          }
-          Json rec{{"key", r.is_union   ? "union"
-                           : r.is_class ? "class"
-                                        : "struct"},
-                   {"location", location(r.loc)},
-                   {"final", r.is_final},
-                   {"fields", std::move(fields)}};
-          if (!r.bases.empty()) {
-            Json::Array bases;
-            for (auto &b : r.bases) {
-              Json brow{{"type", type_pattern(b.type, domains)},
-                        {"location", location(b.loc)}};
-              if (b.access != Access::Public)
-                brow["access"] =
-                    b.access == Access::Private ? "private" : "protected";
-              if (b.is_virtual)
-                brow["virtual"] = true;
-              bases.push_back(std::move(brow));
-            }
-            rec["bases"] = std::move(bases);
-          }
-          if (!r.nested_enums.empty()) {
-            Json::Array nes;
-            for (auto &ne : r.nested_enums) {
-              Json::Array items;
-              for (auto &e : ne.enumerators) {
-                Json erow{{"name", e.name}, {"location", location(e.loc)}};
-                if (e.value)
-                  erow["value"] = e.value->json();
-                items.push_back(std::move(erow));
-              }
-              Json nrow{{"name", ne.name},
-                        {"location", location(ne.loc)},
-                        {"scoped", ne.scoped},
-                        {"fixed_base", ne.fixed_base},
-                        {"underlying",
-                         string(DependentValue::integral_name(ne.underlying))},
-                        {"enumerators", std::move(items)}};
-              if (ne.access != Access::Public)
-                nrow["access"] =
-                    ne.access == Access::Private ? "private" : "protected";
-              nes.push_back(std::move(nrow));
-            }
-            rec["nested_enums"] = std::move(nes);
-          }
-          if (!r.aliases.empty()) {
-            Json::Array aliases;
-            for (auto &a : r.aliases) {
-              Json arow{{"name", a.name},
-                        {"location", location(a.loc)},
-                        {"type", type_pattern(a.type, domains)}};
-              if (a.access != Access::Public)
-                arow["access"] =
-                    a.access == Access::Private ? "private" : "protected";
-              aliases.push_back(std::move(arow));
-            }
-            rec["aliases"] = std::move(aliases);
-          }
-          if (!r.statics.empty()) {
-            Json::Array statics;
-            for (auto &s : r.statics) {
-              Json srow{{"name", s.name},
-                        {"location", location(s.loc)},
-                        {"value", s.value->json()}};
-              if (s.deduced_type)
-                srow["deduced"] = true;
-              else
-                srow["type"] = type_pattern(s.type, domains);
-              if (s.access != Access::Public)
-                srow["access"] =
-                    s.access == Access::Private ? "private" : "protected";
-              statics.push_back(std::move(srow));
-            }
-            rec["statics"] = std::move(statics);
-          }
-          if (!r.static_asserts.empty()) {
-            Json::Array sas;
-            for (auto &sa : r.static_asserts) {
-              Json sarow{{"location", location(sa.loc)},
-                         {"condition", sa.condition->json()}};
-              if (!sa.message.empty())
-                sarow["message"] = sa.message;
-              sas.push_back(std::move(sarow));
-            }
-            rec["static_asserts"] = std::move(sas);
-          }
-          if (!r.using_enums.empty()) {
-            Json::Array ues;
-            for (auto &ue : r.using_enums) {
-              Json urow{
-                  {"enum", string(ModuleVisibility::relative(ue.type->name))},
-                  {"location", location(ue.loc)}};
-              if (ue.access != Access::Public)
-                urow["access"] =
-                    ue.access == Access::Private ? "private" : "protected";
-              ues.push_back(std::move(urow));
-            }
-            rec["using_enums"] = std::move(ues);
-          }
-          if (!r.member_usings.empty()) {
-            Json::Array mus;
-            for (auto &mu : r.member_usings) {
-              Json mrow{{"base", type_pattern(mu.base, domains)},
-                        {"name", mu.name},
-                        {"location", location(mu.loc)}};
-              if (mu.access != Access::Public)
-                mrow["access"] =
-                    mu.access == Access::Private ? "private" : "protected";
-              mus.push_back(std::move(mrow));
-            }
-            rec["member_usings"] = std::move(mus);
-          }
-          if (!r.defaulted_eqs.empty()) {
-            Json::Array eqs;
-            for (auto &eq : r.defaulted_eqs) {
-              Json eqrow{{"location", location(eq.loc)},
-                         {"friend", eq.is_friend},
-                         {"by_value", eq.by_value},
-                         {"noexcept", eq.is_noexcept}};
-              if (eq.is_spaceship)
-                eqrow["spaceship"] = true;
-              if (!eq.ordering.empty())
-                eqrow["ordering"] = eq.ordering;
-              if (eq.noexcept_expr)
-                eqrow["noexcept_expr"] = eq.noexcept_expr->json();
-              if (eq.constraint_expr)
-                eqrow["constraint_expr"] = eq.constraint_expr->json();
-              if (eq.access != Access::Public)
-                eqrow["access"] =
-                    eq.access == Access::Private ? "private" : "protected";
-              eqs.push_back(std::move(eqrow));
-            }
-            rec["defaulted_eqs"] = std::move(eqs);
-          }
-          if (!r.ctors.empty()) {
-            Json::Array cs;
-            for (auto &c : r.ctors) {
-              Json::Array ps;
-              for (auto &p : c.params) {
-                Json prow{{"name", p.name},
-                          {"location", location(p.loc)},
-                          {"type", type_pattern(p.type, domains)}};
-                if (p.default_value)
-                  prow["default"] = p.default_value->json();
-                ps.push_back(std::move(prow));
-              }
-              Json::Array inits;
-              for (auto &ci : c.inits) {
-                Json::Array args;
-                for (auto &a : ci.args)
-                  args.push_back(a->json());
-                Json irow{{"location", location(ci.loc)},
-                          {"value_init", ci.value_init},
-                          {"arguments", std::move(args)}};
-                if (ci.delegating)
-                  irow["delegating"] = true;
-                else if (ci.base_index)
-                  irow["base_index"] = int(*ci.base_index);
+          auto export_class = [&](auto &&self_ec,
+                                  const DependentClass &r) -> Json {
+            Json::Array fields;
+            for (auto &f : r.fields) {
+              Json item{{"name", f.name},
+                        {"location", location(f.loc)},
+                        {"mutable", f.mutable_field},
+                        {"type", type_pattern(f.type, domains)}};
+              if (f.access != Access::Public)
+                item["access"] =
+                    f.access == Access::Private ? "private" : "protected";
+              if (f.no_unique_address)
+                item["no_unique_address"] = true;
+              if (f.bit_width)
+                item["bit_width"] = f.bit_width->json();
+              if (f.alignment_expr)
+                item["alignment"] = f.alignment_expr->json();
+              if (f.has_initializer()) {
+                Json init{{"brace", f.brace_init}};
+                if (f.value_init)
+                  init["value_init"] = true;
                 else
-                  irow["target"] = ci.target;
-                inits.push_back(std::move(irow));
+                  init["expression"] = f.default_value->json();
+                item["initializer"] = std::move(init);
               }
-              Json crow{{"location", location(c.loc)},
-                        {"parameters", std::move(ps)},
-                        {"initializers", std::move(inits)},
-                        {"explicit", c.is_explicit},
-                        {"constexpr", c.is_constexpr},
-                        {"consteval", c.is_consteval},
-                        {"noexcept", c.is_noexcept},
-                        {"defaulted", c.is_defaulted},
-                        {"deleted", c.is_deleted},
-                        {"copy", c.is_copy},
-                        {"move", c.is_move}};
-              if (c.body)
-                crow["body"] = c.body->json();
-              if (!c.deletion_message.empty())
-                crow["deletion_message"] = c.deletion_message;
-              if (c.explicit_expr)
-                crow["explicit_expr"] = c.explicit_expr->json();
-              if (c.noexcept_expr)
-                crow["noexcept_expr"] = c.noexcept_expr->json();
-              if (c.constraint_expr)
-                crow["constraint_expr"] = c.constraint_expr->json();
-              if (c.access != Access::Public)
-                crow["access"] =
-                    c.access == Access::Private ? "private" : "protected";
-              cs.push_back(std::move(crow));
+              fields.push_back(std::move(item));
             }
-            rec["constructors"] = std::move(cs);
-          }
-          if (!r.assigns.empty()) {
-            Json::Array as;
-            for (auto &a : r.assigns) {
-              Json arow{
-                  {"location", location(a.loc)}, {"move", a.is_move},
-                  {"constexpr", a.is_constexpr}, {"noexcept", a.is_noexcept},
-                  {"defaulted", a.is_defaulted}, {"deleted", a.is_deleted}};
-              if (a.noexcept_expr)
-                arow["noexcept_expr"] = a.noexcept_expr->json();
-              if (!a.deletion_message.empty())
-                arow["deletion_message"] = a.deletion_message;
-              if (a.constraint_expr)
-                arow["constraint_expr"] = a.constraint_expr->json();
-              if (a.access != Access::Public)
-                arow["access"] =
-                    a.access == Access::Private ? "private" : "protected";
-              as.push_back(std::move(arow));
-            }
-            rec["assignments"] = std::move(as);
-          }
-          if (!r.dtors.empty()) {
-            Json::Array ds;
-            for (auto &d : r.dtors) {
-              Json drow{{"location", location(d.loc)},
-                        {"constexpr", d.is_constexpr},
-                        {"noexcept", d.is_noexcept},
-                        {"defaulted", d.is_defaulted},
-                        {"deleted", d.is_deleted}};
-              if (d.noexcept_expr)
-                drow["noexcept_expr"] = d.noexcept_expr->json();
-              if (d.constraint_expr)
-                drow["constraint_expr"] = d.constraint_expr->json();
-              if (d.body)
-                drow["body"] = d.body->json();
-              if (!d.deletion_message.empty())
-                drow["deletion_message"] = d.deletion_message;
-              if (d.access != Access::Public)
-                drow["access"] =
-                    d.access == Access::Private ? "private" : "protected";
-              ds.push_back(std::move(drow));
-            }
-            rec["destructors"] = std::move(ds);
-          }
-          if (!r.methods.empty()) {
-            Json::Array ms;
-            for (auto &m : r.methods) {
-              Json::Array ps;
-              for (auto &p : m.params) {
-                Json prow{{"name", p.name},
-                          {"location", location(p.loc)},
-                          {"type", type_pattern(p.type, domains)}};
-                if (p.is_object_param)
-                  prow["object"] = true;
-                if (p.default_value)
-                  prow["default"] = p.default_value->json();
-                ps.push_back(std::move(prow));
+            Json rec{{"key", r.is_union   ? "union"
+                             : r.is_class ? "class"
+                                          : "struct"},
+                     {"location", location(r.loc)},
+                     {"final", r.is_final},
+                     {"fields", std::move(fields)}};
+            if (!r.bases.empty()) {
+              Json::Array bases;
+              for (auto &b : r.bases) {
+                Json brow{{"type", type_pattern(b.type, domains)},
+                          {"location", location(b.loc)}};
+                if (b.access != Access::Public)
+                  brow["access"] =
+                      b.access == Access::Private ? "private" : "protected";
+                if (b.is_virtual)
+                  brow["virtual"] = true;
+                bases.push_back(std::move(brow));
               }
-              Json mrow{{"name", m.name},
-                        {"location", location(m.loc)},
-                        {"parameters", std::move(ps)},
-                        {"static", m.is_static},
-                        {"const", m.is_const},
-                        {"constexpr", m.is_constexpr},
-                        {"consteval", m.is_consteval},
-                        {"noexcept", m.is_noexcept}};
-              if (m.is_deleted)
-                mrow["deleted"] = true;
-              else
-                mrow["return_expr"] = m.return_expr->json();
-              if (!m.deletion_message.empty())
-                mrow["deletion_message"] = m.deletion_message;
-              if (m.deduced_result != DeducedReturn::None)
-                mrow["deduced_result"] =
-                    m.deduced_result == DeducedReturn::DecltypeAuto
-                        ? "decltype(auto)"
-                        : "auto";
-              else
-                mrow["result"] = type_pattern(m.result, domains);
-              if (m.ref_qualifier != K::Void)
-                mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
-              if (m.is_conversion)
-                mrow["conversion"] = true;
-              if (m.is_explicit)
-                mrow["explicit"] = true;
-              if (m.explicit_expr)
-                mrow["explicit_expr"] = m.explicit_expr->json();
-              if (m.noexcept_expr)
-                mrow["noexcept_expr"] = m.noexcept_expr->json();
-              if (m.constraint_expr)
-                mrow["constraint_expr"] = m.constraint_expr->json();
-              if (m.access != Access::Public)
-                mrow["access"] =
-                    m.access == Access::Private ? "private" : "protected";
-              ms.push_back(std::move(mrow));
+              rec["bases"] = std::move(bases);
             }
-            rec["methods"] = std::move(ms);
-          }
-          if (!r.member_templates.empty()) {
-            Json::Array mts;
-            for (auto &mt : r.member_templates) {
-              Json::Array ps;
-              for (auto &p : mt.params) {
-                Json prow{{"name", p.name},
-                          {"location", location(p.loc)},
-                          {"type", type_pattern(p.type, domains)}};
-                if (p.is_pack)
-                  prow["pack"] = true;
-                if (p.default_value)
-                  prow["default"] = p.default_value->json();
-                ps.push_back(std::move(prow));
+            if (!r.nested_enums.empty()) {
+              Json::Array nes;
+              for (auto &ne : r.nested_enums) {
+                Json::Array items;
+                for (auto &e : ne.enumerators) {
+                  Json erow{{"name", e.name}, {"location", location(e.loc)}};
+                  if (e.value)
+                    erow["value"] = e.value->json();
+                  items.push_back(std::move(erow));
+                }
+                Json nrow{{"name", ne.name},
+                          {"location", location(ne.loc)},
+                          {"scoped", ne.scoped},
+                          {"fixed_base", ne.fixed_base},
+                          {"underlying", string(DependentValue::integral_name(
+                                             ne.underlying))},
+                          {"enumerators", std::move(items)}};
+                if (ne.access != Access::Public)
+                  nrow["access"] =
+                      ne.access == Access::Private ? "private" : "protected";
+                nes.push_back(std::move(nrow));
               }
-              Json mtrow{{"name", mt.name},
-                         {"location", location(mt.loc)},
-                         {"template_parameters",
-                          parameters(mt.template_params, domains, semantic)},
-                         {"parameters", std::move(ps)},
-                         {"return_expr", mt.return_expr->json()},
-                         {"static", mt.is_static},
-                         {"const", mt.is_const},
-                         {"constexpr", mt.is_constexpr},
-                         {"consteval", mt.is_consteval},
-                         {"noexcept", mt.is_noexcept}};
-              if (mt.deduced_result != DeducedReturn::None)
-                mtrow["deduced_result"] =
-                    mt.deduced_result == DeducedReturn::DecltypeAuto
-                        ? "decltype(auto)"
-                        : "auto";
-              else
-                mtrow["result"] = type_pattern(mt.result, domains);
-              if (mt.ref_qualifier != K::Void)
-                mtrow["ref"] =
-                    mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
-              if (mt.noexcept_expr)
-                mtrow["noexcept_expr"] = mt.noexcept_expr->json();
-              if (mt.constraint_expr)
-                mtrow["constraint_expr"] = mt.constraint_expr->json();
-              if (mt.access != Access::Public)
-                mtrow["access"] =
-                    mt.access == Access::Private ? "private" : "protected";
-              mts.push_back(std::move(mtrow));
+              rec["nested_enums"] = std::move(nes);
             }
-            rec["member_templates"] = std::move(mts);
-          }
-          pattern["record"] = std::move(rec);
+            if (!r.aliases.empty()) {
+              Json::Array aliases;
+              for (auto &a : r.aliases) {
+                Json arow{{"name", a.name},
+                          {"location", location(a.loc)},
+                          {"type", type_pattern(a.type, domains)}};
+                if (a.access != Access::Public)
+                  arow["access"] =
+                      a.access == Access::Private ? "private" : "protected";
+                aliases.push_back(std::move(arow));
+              }
+              rec["aliases"] = std::move(aliases);
+            }
+            if (!r.statics.empty()) {
+              Json::Array statics;
+              for (auto &s : r.statics) {
+                Json srow{{"name", s.name},
+                          {"location", location(s.loc)},
+                          {"value", s.value->json()}};
+                if (s.deduced_type)
+                  srow["deduced"] = true;
+                else
+                  srow["type"] = type_pattern(s.type, domains);
+                if (s.access != Access::Public)
+                  srow["access"] =
+                      s.access == Access::Private ? "private" : "protected";
+                statics.push_back(std::move(srow));
+              }
+              rec["statics"] = std::move(statics);
+            }
+            if (!r.static_asserts.empty()) {
+              Json::Array sas;
+              for (auto &sa : r.static_asserts) {
+                Json sarow{{"location", location(sa.loc)},
+                           {"condition", sa.condition->json()}};
+                if (!sa.message.empty())
+                  sarow["message"] = sa.message;
+                sas.push_back(std::move(sarow));
+              }
+              rec["static_asserts"] = std::move(sas);
+            }
+            if (!r.using_enums.empty()) {
+              Json::Array ues;
+              for (auto &ue : r.using_enums) {
+                Json urow{
+                    {"enum", string(ModuleVisibility::relative(ue.type->name))},
+                    {"location", location(ue.loc)}};
+                if (ue.access != Access::Public)
+                  urow["access"] =
+                      ue.access == Access::Private ? "private" : "protected";
+                ues.push_back(std::move(urow));
+              }
+              rec["using_enums"] = std::move(ues);
+            }
+            if (!r.member_usings.empty()) {
+              Json::Array mus;
+              for (auto &mu : r.member_usings) {
+                Json mrow{{"base", type_pattern(mu.base, domains)},
+                          {"name", mu.name},
+                          {"location", location(mu.loc)}};
+                if (mu.access != Access::Public)
+                  mrow["access"] =
+                      mu.access == Access::Private ? "private" : "protected";
+                mus.push_back(std::move(mrow));
+              }
+              rec["member_usings"] = std::move(mus);
+            }
+            if (!r.defaulted_eqs.empty()) {
+              Json::Array eqs;
+              for (auto &eq : r.defaulted_eqs) {
+                Json eqrow{{"location", location(eq.loc)},
+                           {"friend", eq.is_friend},
+                           {"by_value", eq.by_value},
+                           {"noexcept", eq.is_noexcept}};
+                if (eq.is_spaceship)
+                  eqrow["spaceship"] = true;
+                if (!eq.ordering.empty())
+                  eqrow["ordering"] = eq.ordering;
+                if (eq.noexcept_expr)
+                  eqrow["noexcept_expr"] = eq.noexcept_expr->json();
+                if (eq.constraint_expr)
+                  eqrow["constraint_expr"] = eq.constraint_expr->json();
+                if (eq.access != Access::Public)
+                  eqrow["access"] =
+                      eq.access == Access::Private ? "private" : "protected";
+                eqs.push_back(std::move(eqrow));
+              }
+              rec["defaulted_eqs"] = std::move(eqs);
+            }
+            if (!r.ctors.empty()) {
+              Json::Array cs;
+              for (auto &c : r.ctors) {
+                Json::Array ps;
+                for (auto &p : c.params) {
+                  Json prow{{"name", p.name},
+                            {"location", location(p.loc)},
+                            {"type", type_pattern(p.type, domains)}};
+                  if (p.default_value)
+                    prow["default"] = p.default_value->json();
+                  ps.push_back(std::move(prow));
+                }
+                Json::Array inits;
+                for (auto &ci : c.inits) {
+                  Json::Array args;
+                  for (auto &a : ci.args)
+                    args.push_back(a->json());
+                  Json irow{{"location", location(ci.loc)},
+                            {"value_init", ci.value_init},
+                            {"arguments", std::move(args)}};
+                  if (ci.delegating)
+                    irow["delegating"] = true;
+                  else if (ci.base_index)
+                    irow["base_index"] = int(*ci.base_index);
+                  else
+                    irow["target"] = ci.target;
+                  inits.push_back(std::move(irow));
+                }
+                Json crow{{"location", location(c.loc)},
+                          {"parameters", std::move(ps)},
+                          {"initializers", std::move(inits)},
+                          {"explicit", c.is_explicit},
+                          {"constexpr", c.is_constexpr},
+                          {"consteval", c.is_consteval},
+                          {"noexcept", c.is_noexcept},
+                          {"defaulted", c.is_defaulted},
+                          {"deleted", c.is_deleted},
+                          {"copy", c.is_copy},
+                          {"move", c.is_move}};
+                if (c.body)
+                  crow["body"] = c.body->json();
+                if (!c.deletion_message.empty())
+                  crow["deletion_message"] = c.deletion_message;
+                if (c.explicit_expr)
+                  crow["explicit_expr"] = c.explicit_expr->json();
+                if (c.noexcept_expr)
+                  crow["noexcept_expr"] = c.noexcept_expr->json();
+                if (c.constraint_expr)
+                  crow["constraint_expr"] = c.constraint_expr->json();
+                if (c.access != Access::Public)
+                  crow["access"] =
+                      c.access == Access::Private ? "private" : "protected";
+                cs.push_back(std::move(crow));
+              }
+              rec["constructors"] = std::move(cs);
+            }
+            if (!r.assigns.empty()) {
+              Json::Array as;
+              for (auto &a : r.assigns) {
+                Json arow{
+                    {"location", location(a.loc)}, {"move", a.is_move},
+                    {"constexpr", a.is_constexpr}, {"noexcept", a.is_noexcept},
+                    {"defaulted", a.is_defaulted}, {"deleted", a.is_deleted}};
+                if (a.noexcept_expr)
+                  arow["noexcept_expr"] = a.noexcept_expr->json();
+                if (!a.deletion_message.empty())
+                  arow["deletion_message"] = a.deletion_message;
+                if (a.constraint_expr)
+                  arow["constraint_expr"] = a.constraint_expr->json();
+                if (a.access != Access::Public)
+                  arow["access"] =
+                      a.access == Access::Private ? "private" : "protected";
+                as.push_back(std::move(arow));
+              }
+              rec["assignments"] = std::move(as);
+            }
+            if (!r.dtors.empty()) {
+              Json::Array ds;
+              for (auto &d : r.dtors) {
+                Json drow{{"location", location(d.loc)},
+                          {"constexpr", d.is_constexpr},
+                          {"noexcept", d.is_noexcept},
+                          {"defaulted", d.is_defaulted},
+                          {"deleted", d.is_deleted}};
+                if (d.noexcept_expr)
+                  drow["noexcept_expr"] = d.noexcept_expr->json();
+                if (d.constraint_expr)
+                  drow["constraint_expr"] = d.constraint_expr->json();
+                if (d.body)
+                  drow["body"] = d.body->json();
+                if (!d.deletion_message.empty())
+                  drow["deletion_message"] = d.deletion_message;
+                if (d.access != Access::Public)
+                  drow["access"] =
+                      d.access == Access::Private ? "private" : "protected";
+                ds.push_back(std::move(drow));
+              }
+              rec["destructors"] = std::move(ds);
+            }
+            if (!r.methods.empty()) {
+              Json::Array ms;
+              for (auto &m : r.methods) {
+                Json::Array ps;
+                for (auto &p : m.params) {
+                  Json prow{{"name", p.name},
+                            {"location", location(p.loc)},
+                            {"type", type_pattern(p.type, domains)}};
+                  if (p.is_object_param)
+                    prow["object"] = true;
+                  if (p.default_value)
+                    prow["default"] = p.default_value->json();
+                  ps.push_back(std::move(prow));
+                }
+                Json mrow{{"name", m.name},
+                          {"location", location(m.loc)},
+                          {"parameters", std::move(ps)},
+                          {"static", m.is_static},
+                          {"const", m.is_const},
+                          {"constexpr", m.is_constexpr},
+                          {"consteval", m.is_consteval},
+                          {"noexcept", m.is_noexcept}};
+                if (m.is_deleted)
+                  mrow["deleted"] = true;
+                else
+                  mrow["return_expr"] = m.return_expr->json();
+                if (!m.deletion_message.empty())
+                  mrow["deletion_message"] = m.deletion_message;
+                if (m.deduced_result != DeducedReturn::None)
+                  mrow["deduced_result"] =
+                      m.deduced_result == DeducedReturn::DecltypeAuto
+                          ? "decltype(auto)"
+                          : "auto";
+                else
+                  mrow["result"] = type_pattern(m.result, domains);
+                if (m.ref_qualifier != K::Void)
+                  mrow["ref"] =
+                      m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+                if (m.is_conversion)
+                  mrow["conversion"] = true;
+                if (m.is_explicit)
+                  mrow["explicit"] = true;
+                if (m.explicit_expr)
+                  mrow["explicit_expr"] = m.explicit_expr->json();
+                if (m.noexcept_expr)
+                  mrow["noexcept_expr"] = m.noexcept_expr->json();
+                if (m.constraint_expr)
+                  mrow["constraint_expr"] = m.constraint_expr->json();
+                if (m.access != Access::Public)
+                  mrow["access"] =
+                      m.access == Access::Private ? "private" : "protected";
+                ms.push_back(std::move(mrow));
+              }
+              rec["methods"] = std::move(ms);
+            }
+            if (!r.member_templates.empty()) {
+              Json::Array mts;
+              for (auto &mt : r.member_templates) {
+                Json::Array ps;
+                for (auto &p : mt.params) {
+                  Json prow{{"name", p.name},
+                            {"location", location(p.loc)},
+                            {"type", type_pattern(p.type, domains)}};
+                  if (p.is_pack)
+                    prow["pack"] = true;
+                  if (p.default_value)
+                    prow["default"] = p.default_value->json();
+                  ps.push_back(std::move(prow));
+                }
+                Json mtrow{{"name", mt.name},
+                           {"location", location(mt.loc)},
+                           {"template_parameters",
+                            parameters(mt.template_params, domains, semantic)},
+                           {"parameters", std::move(ps)},
+                           {"return_expr", mt.return_expr->json()},
+                           {"static", mt.is_static},
+                           {"const", mt.is_const},
+                           {"constexpr", mt.is_constexpr},
+                           {"consteval", mt.is_consteval},
+                           {"noexcept", mt.is_noexcept}};
+                if (mt.deduced_result != DeducedReturn::None)
+                  mtrow["deduced_result"] =
+                      mt.deduced_result == DeducedReturn::DecltypeAuto
+                          ? "decltype(auto)"
+                          : "auto";
+                else
+                  mtrow["result"] = type_pattern(mt.result, domains);
+                if (mt.ref_qualifier != K::Void)
+                  mtrow["ref"] =
+                      mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+                if (mt.noexcept_expr)
+                  mtrow["noexcept_expr"] = mt.noexcept_expr->json();
+                if (mt.constraint_expr)
+                  mtrow["constraint_expr"] = mt.constraint_expr->json();
+                if (mt.access != Access::Public)
+                  mtrow["access"] =
+                      mt.access == Access::Private ? "private" : "protected";
+                mts.push_back(std::move(mtrow));
+              }
+              rec["member_templates"] = std::move(mts);
+            }
+            if (!r.nested_classes.empty()) {
+              Json::Array ncs;
+              for (auto &nc : r.nested_classes) {
+                Json nrow{{"name", nc.name},
+                          {"location", location(nc.loc)},
+                          {"record", self_ec(self_ec, *nc.pattern)}};
+                if (nc.access != Access::Public)
+                  nrow["access"] =
+                      nc.access == Access::Private ? "private" : "protected";
+                ncs.push_back(std::move(nrow));
+              }
+              rec["nested_classes"] = std::move(ncs);
+            }
+            return rec;
+          };
+          pattern["record"] = export_class(export_class, *t->class_pattern);
         }
         if (t->constraint_expr && (semantic || t->constraint.empty()))
           pattern["constraint_expr"] = t->constraint_expr->json();
