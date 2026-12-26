@@ -1,6 +1,6 @@
 /* cf-test
-purpose = "Support bare type-splice local declarations in Parser::decl_start()"
-clauses = ["basic.splice", "stmt.ambig"]
+purpose = "Support typename-prefixed type-splice local declarations (including pack indexing and CTAD)"
+clauses = ["basic.splice", "dcl.type.simple"]
 mode = "run"
 result = 0
 years = [26]
@@ -18,7 +18,7 @@ template <class T> struct Box {
 };
 
 template <std::meta::info... Rs> constexpr int pick_first() {
-  [:Rs...[0]:] v = 7;
+  typename [:Rs...[0]:] v = 7;
   return v;
 }
 
@@ -30,12 +30,12 @@ constexpr int bump(int &x) {
 int g = 1;
 
 constexpr int test_local_decls() {
-  [:^^int:] x = 5;
-  [:^^int:] *p = &x;
-  [:^^int:] &r = x;
-  [:^^int:] arr[2] = {1, 2};
-  [:^^int:] const c = 9;
-  [:^^Box:] b{42};
+  typename [:^^int:] x = 5;
+  typename [:^^int:] *p = &x;
+  typename [:^^int:] &r = x;
+  typename [:^^int:] arr[2] = {1, 2};
+  typename [:^^int:] const c = 9;
+  typename [:^^Box:] b{42};
   [:^^bump:](r);
   [:^^Pair:]{1, 2};
   (void)[:^^Pair:]{3, 4};
@@ -45,12 +45,12 @@ constexpr int test_local_decls() {
 static_assert(test_local_decls() == 8 + 1 + 2 + 9 + 42 + 7);
 
 int main() {
-  [:^^int:] x = 5;
-  [:^^int:] *p = &x;
-  [:^^int:] &r = x;
-  [:^^int:] arr[2] = {1, 2};
-  [:^^int:] const c = 9;
-  [:^^Box:] b{42};
+  typename [:^^int:] x = 5;
+  typename [:^^int:] *p = &x;
+  typename [:^^int:] &r = x;
+  typename [:^^int:] arr[2] = {1, 2};
+  typename [:^^int:] const c = 9;
+  typename [:^^Box:] b{42};
   [:^^bump:](r);
   [:^^g:] = 10;
   [:^^g:] * 2;
