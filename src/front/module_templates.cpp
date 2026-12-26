@@ -410,7 +410,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       def.class_pattern = std::move(pattern);
     } else if (entry.variable) {
       auto vt = entry.variable->type.intern(ctx, scope);
-      if (!vt.layers.empty())
+      if (std::ranges::any_of(vt.layers, [](const auto &l) {
+            return l.kind == K::Ref || l.kind == K::RRef;
+          }))
         invalid(entry.declaration, "variable template type");
       def.var_pattern = std::make_shared<DependentVariable>(
           DependentVariable{entry.declaration, std::move(vt),

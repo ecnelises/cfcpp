@@ -2002,7 +2002,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(row.get("target").null() && row.get("concept").null());
       auto &vrow = row.at("variable");
       auto vt = read_pattern(vrow.at("type"), entry.parameters);
-      require(vt.layers.empty());
+      for (auto &layer : vt.layers)
+        require(layer.kind != K::Ref && layer.kind != K::RRef);
       entry.variable = VariableTemplate{
           std::move(vt), read_value(vrow.at("value"), entry.parameters),
           vrow.at("inline").boolean()};

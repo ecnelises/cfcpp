@@ -1285,7 +1285,12 @@ int main(){return first + *second;}""")
             def duplicate_spec(d):
                 d["var_specializations"].append(
                     copy.deepcopy(d["var_specializations"][0]))
-            for corrupt in (unknown_primary, duplicate_spec):
+            def ref_layer_var(d):
+                t = next(x for x in d["templates"] if x["name"] == "kind_v")
+                t["variable"]["type"]["layers"].append(
+                    {"kind": "lvalue-reference", "const": False,
+                     "volatile": False})
+            for corrupt in (unknown_primary, duplicate_spec, ref_layer_var):
                 with self.subTest(fn=corrupt.__name__):
                     image = copy.deepcopy(saved)
                     corrupt(image["units"][0]["declarations"])

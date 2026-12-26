@@ -2505,9 +2505,33 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         p.complete_class(type, vp.loc);
         if (type->incomplete())
           p.diagnostic(vp.loc, "incomplete object type '" + type->name + "'");
-        auto expr =
-            require_input(vp.value->substitute(ctx, selected, p.scopes.back()));
-        expr = p.convert(expr, type);
+        auto eval_init = [&](auto &&self, Ty target,
+                             const DependentValue &node) -> Expr {
+          if (node.is_init) {
+            bool is_arr = target->array();
+            bool is_agg = target->object() && !target->record->is_union &&
+                          target->record->aggregate();
+            if (!is_arr && !is_agg)
+              p.diagnostic(node.loc, "invalid aggregate initializer");
+            size_t max_count =
+                is_arr ? size_t(target->count) : target->record->fields.size();
+            if (node.elements.size() > max_count)
+              p.diagnostic(node.loc, "too many initializers");
+            Args items;
+            items.reserve(node.elements.size());
+            for (size_t i = 0; i < node.elements.size(); ++i) {
+              Ty elem_type =
+                  is_arr ? target->elem : target->record->fields[i]->type;
+              items.push_back(self(self, elem_type, *node.elements[i]));
+            }
+            auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+            return p.initialize(target, list, true);
+          }
+          auto sub =
+              require_input(node.substitute(ctx, selected, p.scopes.back()));
+          return p.initialize(target, sub);
+        };
+        auto expr = eval_init(eval_init, type, *vp.value);
         auto v = ctx.variable(key, type, vp.loc, Storage::Global);
         bool unit_local =
             selected.scope.contains("__anonymous") || p.local_specialization;

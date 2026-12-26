@@ -714,17 +714,23 @@ DependentVariable::parse(Context &ctx, const Template &def) {
   auto eq = std::find_if(spec_end, end, [](auto &w) { return w.is("="); });
   if (eq == end || eq - spec_end < 2 || eq + 1 == end)
     return {};
-  if (std::any_of(spec_end, eq, [](auto &w) { return w.is("(") || w.is("["); }))
+  auto bracket = std::find_if(spec_end, eq, [](auto &w) { return w.is("["); });
+  if (bracket == spec_end ||
+      std::any_of(spec_end, bracket, [](auto &w) { return w.is("("); }))
     return {};
-  auto &name_tok = *(eq - 1);
+  auto &name_tok = *(bracket - 1);
   if (!name_tok.id() || !name_tok.is(unqualified(def.name)))
     return {};
-  auto type_toks = std::span(&*spec_end, size_t((eq - 1) - spec_end));
+  Tokens type_toks;
+  type_toks.assign(spec_end, bracket - 1);
+  type_toks.insert(type_toks.end(), bracket, eq);
   auto pattern = DependentType::parse(ctx, def, type_toks);
-  if (!pattern || !pattern->layers.empty())
+  if (!pattern || std::ranges::any_of(pattern->layers, [](const auto &l) {
+        return l.kind == K::Ref || l.kind == K::RRef;
+      }))
     return {};
   auto init_toks = std::span(&*(eq + 1), size_t(end - (eq + 1)));
-  auto val = DependentValue::parse(ctx, def, init_toks);
+  auto val = DependentValue::parse(ctx, def, init_toks, {}, true);
   if (!val)
     return {};
   return std::make_shared<DependentVariable>(DependentVariable{
