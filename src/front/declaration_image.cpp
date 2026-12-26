@@ -1091,6 +1091,8 @@ Json ModuleDeclarations::json() const {
       row["variable"] = Json{{"inline", vp.is_inline},
                              {"type", describe(vp.type)},
                              {"value", vp.value->json()}};
+    } else if (def.is_concept) {
+      row["concept"] = true;
     } else
       row["target"] = describe(*def.target);
     patterns.push_back(std::move(row));
@@ -1786,7 +1788,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     if (!row.get("constraint").null())
       entry.constraint = read_value(row.at("constraint"), entry.parameters);
     if (!row.get("record").null()) {
-      require(row.get("target").null());
+      require(row.get("target").null() && row.get("concept").null());
       auto &record = row.at("record");
       auto &key = record.at("key").str();
       require(key == "struct" || key == "class" || key == "union");
@@ -1875,13 +1877,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
       entry.record = std::move(body);
     } else if (!row.get("variable").null()) {
-      require(row.get("target").null());
+      require(row.get("target").null() && row.get("concept").null());
       auto &vrow = row.at("variable");
       auto vt = read_pattern(vrow.at("type"), entry.parameters);
       require(vt.layers.empty());
       entry.variable = VariableTemplate{
           std::move(vt), read_value(vrow.at("value"), entry.parameters),
           vrow.at("inline").boolean()};
+    } else if (!row.get("concept").null() && row.at("concept").boolean()) {
+      require(row.get("target").null() && row.get("record").null() &&
+              row.get("variable").null() && entry.constraint);
+      entry.is_concept = true;
     } else
       entry.target = read_pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));

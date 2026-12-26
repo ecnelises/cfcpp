@@ -1216,6 +1216,60 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_concepts(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_concepts.cppm", "semantic-concepts.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_concepts.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_concepts.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_concepts.cfmi").read_text())
+            self.assertIn("declarations", saved["units"][0])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"concept": true',
+                          json.dumps(saved["units"][0]["declarations"]))
+            (self.path / "semantic_concepts.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_concepts.cfmi",
+                        "semantic-concepts.cpp")
+            self.write("bad_placeholder.cpp",
+                       "import semantic_concepts;\n"
+                       "int f() { Wide auto bad = 'a'; return bad; }\n")
+            self.diagnostic("E.constraint.placeholder", *flags, "-fsyntax-only",
+                            "--module-file=semantic_concepts.cfmi",
+                            "bad_placeholder.cpp")
+            self.write("bad_constraint.cpp",
+                       "import semantic_concepts;\n"
+                       "template <Wide T> int f(T x) { return x; }\n"
+                       "int g() { return f('a'); }\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_concepts.cfmi",
+                            "bad_constraint.cpp")
+            self.fixture("semantic_concepts.cppm")
+            self.invoke("", "-c", "semantic_concepts.cppm", "-o", "scon.o",
+                        "--module-semantic-only", "--module-output=scon.cfmi")
+            (self.path / "semantic_concepts.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=scon.cfmi",
+                        "semantic-concepts.cpp", "scon.o", "-o", "scon-app")
+            self.assertEqual(
+                subprocess.run([self.path / "scon-app"],
+                               timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_concepts;")
+            def concept_missing_constraint(d):
+                t = next(x for x in d["templates"] if x["name"] == "Wide")
+                del t["constraint"]
+            def concept_bad_param(d):
+                t = next(x for x in d["templates"] if x["name"] == "Wide")
+                t["constraint"]["left"]["index"] = 99
+            for corrupt in (concept_missing_constraint, concept_bad_param):
+                with self.subTest(fn=corrupt.__name__):
+                    image = copy.deepcopy(saved)
+                    corrupt(image["units"][0]["declarations"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_statics(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_statics.cppm",
@@ -3578,6 +3632,7 @@ int detail(int x);
                          "export template<class T> struct A { T f(); };",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
                          "export template<class T> requires requires(T x) { x + 1; } using A = T;",
+                         "export template<class T> concept Addable = requires(T a) { a + a; };",
                          "export constexpr int g(){return 7;}",
                          "inline int g(){return 7;}"):
                 with self.subTest(decl=decl):

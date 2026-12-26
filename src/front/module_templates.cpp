@@ -96,7 +96,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           def->partial && !def->owner && !def->unit_local)
         continue;
       if (def->name != id ||
-          (!def->alias_type && !def->class_pattern && !def->var_pattern) ||
+          (!def->alias_type && !def->class_pattern && !def->var_pattern &&
+           !(def->is_concept && def->constraint_expr)) ||
           def->owner || def->unit_local || def->partial ||
           def->params.empty() ||
           (!def->constraint.empty() && !def->constraint_expr) ||
@@ -131,6 +132,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       entry.declaration = vp.loc;
       entry.variable = VariableTemplate{Pattern::capture(ctx, scope, vp.type),
                                         vp.value, vp.is_inline};
+    } else if (def->is_concept) {
+      entry.declaration = def->loc;
+      entry.is_concept = true;
     } else {
       auto &pattern = *def->class_pattern;
       entry.declaration = pattern.loc;
@@ -289,8 +293,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.name = id;
     def.scope = scope_of(id);
     def.first_declaration = ++ctx.declarations.epoch;
+    def.is_concept = entry.is_concept;
     def.record = entry.record.has_value();
-    def.variable = entry.variable.has_value();
+    def.variable = entry.variable.has_value() || entry.is_concept;
     def.alias = !def.record && !def.variable;
     def.constraint_expr = rebind_enums(entry.constraint, ctx, scope);
     for (size_t pi = 0; pi < entry.parameters.size(); ++pi) {
@@ -395,6 +400,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           DependentVariable{entry.declaration, std::move(vt),
                             rebind_enums(entry.variable->value, ctx, scope),
                             entry.variable->is_inline});
+    } else if (entry.is_concept) {
+      if (!def.constraint_expr)
+        invalid(entry.location, "concept constraint");
     } else {
       def.alias_location = entry.declaration;
       def.alias_type =

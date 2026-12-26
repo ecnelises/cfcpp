@@ -1913,6 +1913,9 @@ void Parser::template_decl(bool external) {
     def.class_pattern = DependentClass::parse(ctx, def);
   if (def.variable && !def.is_concept)
     def.var_pattern = DependentVariable::parse(ctx, def);
+  if (def.is_concept && !def.owner && !def.partial && !def.params.empty() &&
+      def.constraint.empty() && def.trailing.empty())
+    def.constraint_expr = DependentValue::parse(ctx, def, def.body);
   // Keep the written body for deduction and unsupported type-id forms.
   // Attributes and more complex heads still use declaration replay.
   if (def.alias && !def.owner && def.body.size() >= 5 &&
@@ -2399,7 +2402,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
   if (variadic && !def.record)
     expand_signature(def);
   key += ">";
-  if (!def.constraint.empty() || def.constraint_expr) {
+  if (!def.is_concept && (!def.constraint.empty() || def.constraint_expr)) {
     if (!satisfies(def, key)) {
       if (state)
         state->rejection = "constraints";
@@ -2458,7 +2461,9 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     p.scopes.push_back(std::move(binding));
     p.ns = def.scope;
     p.owner = def.owner;
-    bool value = p.check_constraint(&def, key);
+    bool value = (def.body.empty() && def.constraint_expr)
+                     ? p.satisfies(def, key)
+                     : p.check_constraint(&def, key);
     ctx.concept_values.emplace(key, value);
     remember();
     return literal(loc, query.satisfied(value), K::Bool);

@@ -313,6 +313,7 @@ struct ModuleDeclarations {
     string name;
     Loc location, declaration;
     bool exported;
+    bool is_concept = false;
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;
     std::optional<VariableTemplate> variable;
