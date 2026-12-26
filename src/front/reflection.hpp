@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include <unordered_set>
 
 namespace cf::ir {
 class VM;
@@ -97,6 +98,8 @@ struct ReflectionStore {
   std::unordered_map<uint64_t, TemplateInstance> arguments;
   std::unordered_map<Record *, Handles> implicit;
   std::deque<Function> implicit_functions;
+  std::unordered_set<const Function *> implicit_set;
+  std::unordered_map<const Function *, Function *> implicit_materialized;
   Map<string> static_data;
 
   const Reflection &get(uint64_t id, const Loc &loc) const;
@@ -121,6 +124,9 @@ struct ReflectionStore {
   Handles list(const EvaluationContext &evaluation, string_view name,
                uint64_t id, uint64_t context, Loc loc, uint64_t via = 0);
   const Handles &implicit_members(Record *record);
+  Function *materialize_implicit(Function *f, ir::VM *vm = nullptr);
+  Function *materialized_implicit(const Function *f) const;
+  void publish_function(ir::VM &vm, Function &f);
   uint64_t trait(const EvaluationContext &evaluation, string_view name,
                  Operands args, Loc loc);
   uint64_t query(EvaluationContext &evaluation, ir::VM &vm, string_view name,

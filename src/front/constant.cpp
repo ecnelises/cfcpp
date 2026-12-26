@@ -396,7 +396,8 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
   // declaration without a call or relocation in the source expression.
   if (ctx.reflections && ctx.reflections->active)
     for (auto &entry : ctx.reflections->entries)
-      if (entry.kind == Entity::Function && entry.fn->body)
+      if (entry.kind == Entity::Function &&
+          (entry.fn->body || ctx.reflections->materialized_implicit(entry.fn)))
         request(entry.fn->symbol);
   size_t next_function = 0, next_data = 0;
   for (;;) {

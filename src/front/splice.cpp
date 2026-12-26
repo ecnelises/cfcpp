@@ -150,7 +150,7 @@ Expr Parser::reflected_expression(const Reflection &r, const Loc &loc,
     return finish(e);
   }
   if (r.kind == Entity::Function && !r.fn->ctor && !r.fn->dtor) {
-    auto f = r.fn;
+    auto f = reflections(ctx).materialize_implicit(r.fn);
     if (!object && address_of && f->implicit_object()) {
       if (f->is_deleted)
         diagnostic(loc, f->deleted_diagnostic(r.name), "E.member.address");

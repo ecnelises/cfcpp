@@ -480,6 +480,15 @@ uint64_t VM::publish(const Data &d) {
   relocate(image, base);
   return base;
 }
+void VM::publish(Function f) {
+  if (!strict || f.name.empty())
+    error("invalid constant function definition");
+  if (fns.contains(f.name))
+    return;
+  auto &stored = published_functions.emplace_back(std::move(f));
+  fns[stored.name] = &stored;
+  bind_function(stored);
+}
 VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes,
        const GuestServices &services)
     : mod(m), services(services), strict(constexpr_mode),

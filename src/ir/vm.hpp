@@ -217,6 +217,7 @@ class VM {
   uint64_t time_offset = 0;
   uint64_t template_data(const Data &d);
   std::deque<Data> published;
+  std::deque<Function> published_functions;
   string export_object(Value object, Data &dest);
   void relocate(const Data &d, uint64_t address);
   void enter(Thread &thread, const Function &function, vector<Value> args,
@@ -425,6 +426,7 @@ public:
   std::function<uint64_t(string_view, std::span<const uint64_t>, const Loc &)>
       constant_call;
   uint64_t publish(const Data &data);
+  void publish(Function function);
   std::pair<string, int64_t> symbol_at(uint64_t address) const;
   std::optional<string> snapshot(uint64_t address, Data &dest);
   uint64_t local_address(uint64_t id) const;

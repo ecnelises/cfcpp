@@ -1,5 +1,7 @@
+#include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
+#include "ir/vm.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -105,6 +107,7 @@ const Handles &ReflectionStore::implicit_members(Record *r) {
       f.params.push_back(
           ctx.variable("", parameter, f.loc, Storage::Parameter));
     f.symbol = ctx.mangle(f);
+    implicit_set.insert(&f);
     result.push_back(function(&f));
   };
   if (!ctor)
@@ -365,5 +368,78 @@ Handles ReflectionStore::list(const EvaluationContext &evaluation,
     for (auto item : implicit_members(record))
       accept(item);
   return result;
+}
+
+Function *ReflectionStore::materialized_implicit(const Function *f) const {
+  auto it = implicit_materialized.find(f);
+  return it != implicit_materialized.end() ? it->second : nullptr;
+}
+
+void ReflectionStore::publish_function(ir::VM &vm, Function &root) {
+  ir::Module scratch;
+  scratch.target = {Target::VM, Target::Virtual};
+  scratch.dialect = ctx.opt.dialect;
+  std::unordered_map<string_view, Function *> available;
+  for (auto &fn : ctx.functions)
+    if (fn.body || !fn.symbol.starts_with("__cf_meta_"))
+      available.emplace(fn.symbol, &fn);
+  vector<Function *> pending{&root};
+  available.erase(root.symbol);
+  size_t next_function = 0;
+  for (;;) {
+    while (!pending.empty()) {
+      auto *fn = pending.back();
+      pending.pop_back();
+      Lower(ctx, scratch, true).function(*fn);
+      if (fn->ctor && !fn->owner->virtual_bases.empty())
+        Lower(ctx, scratch, true).function(*fn, true);
+      if (fn->dtor && fn->constant && fn->body && fn->has_postconditions())
+        Lower(ctx, scratch, true).destructor_post(*fn);
+    }
+    while (next_function < scratch.functions.size()) {
+      for (auto &inst : scratch.functions[next_function++].code) {
+        if (inst.symbol.empty())
+          continue;
+        auto key = string_view(inst.symbol);
+        if (key.ends_with(".base"))
+          key.remove_suffix(5);
+        if (key.ends_with(".post"))
+          key.remove_suffix(5);
+        auto it = available.find(key);
+        if (it != available.end()) {
+          pending.push_back(it->second);
+          available.erase(it);
+        }
+      }
+    }
+    if (pending.empty())
+      break;
+  }
+  scratch.verify();
+  for (auto &lf : scratch.functions)
+    vm.publish(std::move(lf));
+}
+
+Function *ReflectionStore::materialize_implicit(Function *f, ir::VM *vm) {
+  if (!f || !implicit_set.contains(f))
+    return f;
+  if (f->is_deleted || f->ctor || f->dtor || !transfer_member(*f))
+    return f;
+  auto [it, fresh] = implicit_materialized.try_emplace(f, nullptr);
+  if (fresh) {
+    auto &out = ctx.functions.emplace_back(*f);
+    out.self = ctx.variable("this", ctx.types.ptr(f->owner->type), f->loc,
+                            Storage::Parameter);
+    out.body = ctx.make(N::Block, f->loc, nullptr, {});
+    out.defined = true;
+    out.inline_decl = true;
+    out.weak = true;
+    out.constant = true;
+    it->second = &out;
+  }
+  Function *mat = it->second;
+  if (vm)
+    publish_function(*vm, *mat);
+  return mat;
 }
 } // namespace cf::front

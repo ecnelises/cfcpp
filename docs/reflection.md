@@ -212,5 +212,6 @@ handles multi-level qualification conversions, base-to-derived
 data/member-function pointer adjustments, `noexcept` function-pointer
 drops, and captureless lambda-to-function-pointer conversions, and
 `template [:r:]` pins function template splices to the reflected
-overload. Gaps include reachability of implicit special members and
-non-template overload sets in splices.
+overload. Reflected implicit special members (copy and move assignment)
+are materialized on splice, address-of, and `std::meta::extract`.
+Remaining gaps include non-template overload sets in splices.

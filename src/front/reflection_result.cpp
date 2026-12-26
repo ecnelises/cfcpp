@@ -223,6 +223,11 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
   }
   if (r.kind == Entity::Function) {
     auto f = r.fn;
+    if (f->ctor || f->dtor)
+      return error("cannot extract constructor or destructor");
+    if (f->is_deleted)
+      return error("cannot extract deleted function");
+    f = materialize_implicit(f, &vm);
     bool member = f->implicit_object();
     int64_t base_delta = 0;
     if (member) {
@@ -289,6 +294,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
       auto res = p.invoke(invoker, std::move(call_args), dummy, loc);
       stub.body = ctx.make(N::Return, loc, nullptr, {res});
       invoker->conversion = &stub;
+      publish_function(vm, stub);
     }
     auto *target = invoker->method() ? invoker->conversion : invoker;
     if (!target)
