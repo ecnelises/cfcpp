@@ -1,7 +1,6 @@
 #include <atomic>
-using thread_t = unsigned long;
-extern "C" int pthread_create(thread_t*, const void*, void* (*)(void*), void*);
-extern "C" int pthread_join(thread_t, void**);
+#include <thread>
+
 std::atomic<int> counter{0};
 std::atomic<int> constructions{0};
 int build() {
@@ -19,10 +18,10 @@ void* worker(void*) {
     return nullptr;
 }
 int main() {
-    thread_t threads[8];
+    std::thread threads[8];
     for (int i = 0; i < 8; ++i)
-        if (pthread_create(&threads[i], nullptr, worker, nullptr)) return 1;
+        threads[i] = std::thread(worker, nullptr);
     for (int i = 0; i < 8; ++i)
-        if (pthread_join(threads[i], nullptr)) return 2;
+        threads[i].join();
     return constructions.load() == 1 && counter.load() == 400000 ? 0 : 3;
 }

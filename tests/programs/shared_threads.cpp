@@ -1,9 +1,6 @@
 #include <atomic>
 #include <memory>
-
-using ThreadId = unsigned long;
-extern "C" int pthread_create(ThreadId *, const void *, void *(*)(void *), void *);
-extern "C" int pthread_join(ThreadId, void **);
+#include <thread>
 
 struct Payload {
     int value = 42;
@@ -50,14 +47,14 @@ int main() {
     State state;
     auto strong = std::make_shared<Payload>(&deaths);
     state.observer = strong;
-    ThreadId threads[8];
+    std::thread threads[8];
     for (int i = 0; i < 8; ++i)
-        if (pthread_create(&threads[i], nullptr, race, &state)) return 1;
+        threads[i] = std::thread(race, &state);
     while (state.ready.load() != 8) {}
     strong.reset();
     state.start.store(1);
     for (int i = 0; i < 8; ++i)
-        if (pthread_join(threads[i], nullptr)) return 2;
+        threads[i].join();
     if (!state.observer.expired() || state.observer.lock()) return 3;
     return deaths.load() == 1 && state.errors.load() == 0 ? 0 : 4;
 }

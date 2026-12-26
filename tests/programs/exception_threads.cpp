@@ -1,14 +1,7 @@
 #include <atomic>
 #include <exception>
+#include <thread>
 
-using thread_t = unsigned long;
-#if defined(__CFCPP__)
-extern "C" int pthread_create(thread_t *, const void *, void *(*)(void *),
-                              void *);
-extern "C" int pthread_join(thread_t, void **);
-#else
-#include <pthread.h>
-#endif
 std::atomic<int> live;
 struct Value {
   int id;
@@ -30,6 +23,10 @@ struct Work {
 };
 void *run(void *arg) {
   auto &job = *static_cast<Work *>(arg);
+#if defined(_MSC_VER) && !defined(__CFCPP__)
+  // The MSVC CRT keeps a per-thread terminate handler.
+  std::set_terminate(stop);
+#endif
   if (std::get_terminate() != stop || std::current_exception())
     return arg;
   bool ok = true;
@@ -46,11 +43,21 @@ void *run(void *arg) {
       try {
         std::rethrow_exception(job.incoming);
       } catch (const Value &shared) {
-        if (shared.id != 42 || std::current_exception() != job.incoming)
+        if (shared.id != 42 || !std::current_exception())
           return arg;
+#ifdef __CFCPP__
+        // [propagation] permits copies. cfcpp retains the original.
+        if (std::current_exception() != job.incoming)
+          return arg;
+#endif
       }
-      if (std::current_exception() != mine)
+      auto restored = std::current_exception();
+      if (!restored || restored == job.incoming)
         return arg;
+#ifdef __CFCPP__
+      if (restored != mine)
+        return arg;
+#endif
       job.outgoing = mine;
     }
     if (std::current_exception() || std::uncaught_exceptions())
@@ -62,17 +69,18 @@ int main() {
   auto previous = std::set_terminate(stop);
   {
     Work jobs[4]{};
-    thread_t handles[4];
+    std::thread handles[4];
+    void *results[4]{};
     auto shared = std::make_exception_ptr(Value(42));
     for (int i = 0; i < 4; ++i) {
       jobs[i].incoming = shared;
       jobs[i].id = i;
-      if (pthread_create(&handles[i], nullptr, run, &jobs[i]))
-        return 1;
+      handles[i] = std::thread([&, i] { results[i] = run(&jobs[i]); });
     }
+    for (auto &handle : handles)
+      handle.join();
     for (int i = 0; i < 4; ++i) {
-      void *status;
-      if (pthread_join(handles[i], &status) || status)
+      if (results[i])
         return 2;
       if (!jobs[i].outgoing)
         return 3;

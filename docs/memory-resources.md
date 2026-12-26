@@ -24,6 +24,6 @@ python3 tests/conformance/run.py --filter 'pmr-|memory-align-|generator-alloc-|s
 python3 tests/run.py build/bin -k synchronized_pool
 ~~~
 
-[The eight-thread stress test](../tests/programs/pool_threads.cpp)relies on the Linux pthread interface and is executed locally with both `-O0` and `-O2`. Each run performs 32768 pairs of allocations and deallocations while alternately setting the default resource. The VM only verifies the single-threaded execution path. Cross-target CPU emulation tests also do not prove the correctness of system thread synchronization.
+[The eight-thread stress test](../tests/programs/pool_threads.cpp) runs locally with both `-O0` and `-O2`. Each run performs 32768 pairs of allocations and deallocations while alternately setting the default resource. The VM only verifies the single-threaded execution path. Cross-target CPU emulation tests also do not prove the correctness of system thread synchronization.
 
 The default resource allocation invokes the replaceable global `operator new` and the size-aware `operator delete`. When the default alignment is exceeded, the same `std::align_val_t` is passed to both. Upon allocation failure, the default implementation reads the current `new_handler`, and retries after the handler returns normally. Thread isolation for oversized allocations, natively over-aligned class objects, and exceptional states remains to be refined.

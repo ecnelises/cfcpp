@@ -1,9 +1,6 @@
 // Each worker retains a separate initial image, dynamic initializer, reference,
 // local guard and destructor chain. The caller owns the reports through join.
-using thread_t = unsigned long;
-extern "C" int pthread_create(thread_t *, const void *, void *(*)(void *),
-                              void *);
-extern "C" int pthread_join(thread_t, void **);
+#include <thread>
 
 struct Report {
   int input, value, destroyed;
@@ -51,16 +48,17 @@ int main() {
   number = 40;
   for (int pass = 0; pass < 4; ++pass) {
     Report outputs[4]{};
-    thread_t threads[4];
+    std::thread threads[4];
+    void *results[4]{};
     for (int i = 0; i < 4; ++i) {
       outputs[i].input = pass * 10 + i;
       outputs[i].main_slot = &number;
-      if (pthread_create(&threads[i], nullptr, worker, &outputs[i]))
-        return 2;
+      threads[i] = std::thread([&, i] { results[i] = worker(&outputs[i]); });
     }
+    for (auto &thread : threads)
+      thread.join();
     for (int i = 0; i < 4; ++i) {
-      void *result;
-      if (pthread_join(threads[i], &result) || result)
+      if (results[i])
         return 3;
       if (outputs[i].value != outputs[i].input + 11)
         return 4;

@@ -2,15 +2,8 @@
 // transfer ownership before another writer can retire the previous table.
 #include <atomic>
 #include <locale>
-#if __has_include(<pthread.h>)
-#include <pthread.h>
-using Thread = pthread_t;
-#else
-using Thread = unsigned long;
-extern "C" int pthread_create(Thread *, const void *, void *(*)(void *),
-                              void *);
-extern "C" int pthread_join(Thread, void **);
-#endif
+#include <thread>
+
 constexpr int workers = 6;
 constexpr int rounds = 320;
 std::atomic<int> live{0};
@@ -49,13 +42,11 @@ void *switch_table(void *) {
 int main() {
   std::locale initial;
   std::locale::global(std::locale(initial, new Tag(0)));
-  Thread group[workers];
+  std::thread group[workers];
   for (int i = 0; i < workers; ++i)
-    if (pthread_create(&group[i], nullptr, switch_table, nullptr))
-      return 1;
+    group[i] = std::thread(switch_table, nullptr);
   for (auto &id : group)
-    if (pthread_join(id, nullptr))
-      return 2;
+    id.join();
   std::locale::global(initial);
   if (errors.load() != 0 || std::locale() != initial)
     return 3;

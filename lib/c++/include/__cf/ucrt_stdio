@@ -14,21 +14,26 @@ int __stdio_common_vfscanf(unsigned long long, FILE *, const char *, void *,
 int __stdio_common_vsscanf(unsigned long long, const char *, size_t,
                            const char *, void *, va_list);
 
+// _CRT_INTERNAL_PRINTF_STANDARD_ROUNDING selects IEEE ties-to-even and
+// honors the active rounding mode for the UCRT printf family.
+inline constexpr unsigned long long __cf_printf_rounding = 1ULL << 5;
 inline int vfprintf(FILE *stream, const char *format, va_list args) {
   __cf::byte_stream(stream);
-  return __stdio_common_vfprintf(0, stream, format, nullptr, args);
+  return __stdio_common_vfprintf(__cf_printf_rounding, stream, format, nullptr,
+                                 args);
 }
 inline int vprintf(const char *format, va_list args) {
   return vfprintf(stdout, format, args);
 }
 inline int vsnprintf(char *out, size_t size, const char *format, va_list args) {
   // _CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR
-  int n = __stdio_common_vsprintf(2, out, size, format, nullptr, args);
+  int n = __stdio_common_vsprintf(__cf_printf_rounding | 2, out, size, format,
+                                  nullptr, args);
   return n < 0 ? -1 : n;
 }
 inline int vsprintf(char *out, const char *format, va_list args) {
-  return __stdio_common_vsprintf(0, out, static_cast<size_t>(-1), format,
-                                 nullptr, args);
+  return __stdio_common_vsprintf(__cf_printf_rounding, out, static_cast<size_t>(-1),
+                                 format, nullptr, args);
 }
 inline int vfscanf(FILE *stream, const char *format, va_list args) {
   __cf::byte_stream(stream);

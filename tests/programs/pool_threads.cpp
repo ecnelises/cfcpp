@@ -1,15 +1,6 @@
 #include <atomic>
 #include <memory_resource>
-
-#ifdef __CFCPP__
-using ThreadId = unsigned long;
-extern "C" int pthread_create(ThreadId *, const void *, void *(*)(void *),
-                              void *);
-extern "C" int pthread_join(ThreadId, void **);
-#else
-#include <pthread.h>
-using ThreadId = pthread_t;
-#endif
+#include <thread>
 
 struct Work {
   std::pmr::synchronized_pool_resource *pool;
@@ -52,16 +43,14 @@ int main() {
   std::atomic<int> ready{0};
   auto old = std::pmr::set_default_resource(&pool);
   Work jobs[8]{};
-  ThreadId threads[8];
+  std::thread threads[8];
   for (int i = 0; i < 8; ++i) {
     jobs[i] = Work{&pool, &ready, i, 0};
-    if (pthread_create(&threads[i], nullptr, worker, &jobs[i]))
-      return 1;
+    threads[i] = std::thread(worker, &jobs[i]);
   }
   int errors = 0;
   for (int i = 0; i < 8; ++i) {
-    if (pthread_join(threads[i], nullptr))
-      return 2;
+    threads[i].join();
     errors += jobs[i].errors;
   }
   std::pmr::set_default_resource(old);

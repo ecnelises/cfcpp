@@ -1,17 +1,8 @@
-// Native Linux test of [syncstream.syncbuf.members]. The sink uses
+// Native test of [syncstream.syncbuf.members]. The sink uses
 // disjoint slots even on overlap so a broken lock can be diagnosed.
 #include <atomic>
 #include <syncstream>
-
-#if __has_include(<pthread.h>)
-#include <pthread.h>
-using Thread = pthread_t;
-#else
-using Thread = unsigned long;
-extern "C" int pthread_create(Thread *, const void *, void *(*)(void *),
-                              void *);
-extern "C" int pthread_join(Thread, void **);
-#endif
+#include <thread>
 
 constexpr int workers = 8, rounds = 512, width = 48;
 constexpr int total = workers * rounds * width;
@@ -60,16 +51,14 @@ void *write_frames(void *p) {
 }
 
 int main() {
-  Thread group[workers];
+  std::thread group[workers];
   char tags[workers];
   for (int i = 0; i < workers; ++i) {
     tags[i] = static_cast<char>('a' + i);
-    if (pthread_create(&group[i], nullptr, write_frames, &tags[i]))
-      return 1;
+    group[i] = std::thread(write_frames, &tags[i]);
   }
   for (int i = 0; i < workers; ++i)
-    if (pthread_join(group[i], nullptr))
-      return 2;
+    group[i].join();
   if (sink.errors.load() || sink.cursor.load() != total ||
       sink.flushes.load() != workers * rounds)
     return 3;

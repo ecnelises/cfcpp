@@ -224,7 +224,7 @@ overlapping thread identities, argument transfer and publication by
 thread-local destructors in eight successive batches. The
 [VM capacity test](../tests/programs/thread_limit.cpp) fills every slot,
 checks cleanup after a failed start, joins the workers and starts a
-replacement. The [native pthread test](../tests/programs/local_threads.cpp) checks
+replacement. The [native thread test](../tests/programs/local_threads.cpp) checks
 independent initialization, references, repeated calls, thread reuse and
 the destruction order of arrays and enclosing objects. The
 [object tests](../tests/backend.py) compile separately and link in both

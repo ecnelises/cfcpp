@@ -534,21 +534,25 @@ int main(int argc, char **argv) {
   return x;
 }
 """
-            with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 src = root / "stream.cpp"
                 path = root / "input.bin"
                 path.write_bytes(b"host content")
                 src.write_text(source)
                 for opt in ("-O0", "-O2"):
-                    args = ["--input=42:rest", "--", path, root]
-                    result = json.loads(tool("", "--run", "--json", opt, src, *args))
+                    # Use the same path relative to the host and guest working
+                    # directories, including on hosts with drive letters.
+                    args = ["--input=42:rest", "--", f"{root.name}/input.bin", root.name]
+                    result = json.loads(tool("", "--run", "--json", opt, src,
+                                             *args, cwd=root.parent))
                     self.assertEqual(result["result"], 42)
                     self.assertEqual(result["stdout"], "")
                     self.assertEqual(result["stderr"], "open: No such file or directory\n")
                     self.assertEqual(path.read_bytes(), b"host content")
                     tool("", "--target=vm", opt, src, "-o", root / "stream.vm")
-                    self.assertEqual(json.loads(tool("vm", root / "stream.vm", *args)), result)
+                    saved = tool("vm", root / "stream.vm", *args, cwd=root.parent)
+                    self.assertEqual(json.loads(saved), result)
                     self.assertEqual(path.read_bytes(), b"host content")
 
         def test_jump_storage(self):
@@ -1188,7 +1192,7 @@ inline int chosen() { return A{}.get(); }
                     self.assertEqual(diag["location"]["line"], 2)
                 # A presumed path or a macro defined in a target header must
                 # not change the checking of an unused function in user code.
-                for text in [f'#line 7 "{path}"\ninline int user() {{ return missing; }}\n',
+                for text in [f'#line 7 "{path.as_posix()}"\ninline int user() {{ return missing; }}\n',
                              "#include <fixture>\nDEFINE_USER\n"]:
                     diag = json.loads(tool("check", option, "--json", "-", input=text, ok=False))
                     self.assertEqual(diag["code"], "E.lookup.name")
