@@ -293,6 +293,20 @@ struct ModuleDeclarations {
       Pattern type;
       Access access = Access::Public;
     };
+    struct TemplateNestedEnum {
+      struct Enumerator {
+        string name;
+        Loc location;
+        ValuePattern value;
+      };
+      string name;
+      Loc location;
+      bool scoped = false;
+      bool fixed_base = false;
+      string underlying;
+      Access access = Access::Public;
+      vector<Enumerator> enumerators;
+    };
     struct TemplateStatic {
       string name;
       Loc location;
@@ -439,6 +453,7 @@ struct ModuleDeclarations {
     };
     bool is_class, is_union, is_final;
     vector<TemplateBase> bases;
+    vector<TemplateNestedEnum> nested_enums;
     vector<TemplateAlias> aliases;
     vector<TemplateStatic> statics;
     vector<TemplateStaticAssert> static_asserts;

@@ -59,6 +59,20 @@ struct DependentClass {
     DependentType type;
     Access access = Access::Public;
   };
+  struct NestedEnum {
+    struct Enumerator {
+      string name;
+      Loc loc;
+      ValuePattern value;
+    };
+    string name;
+    Loc loc;
+    bool scoped = false;
+    bool fixed_base = false;
+    K underlying = K::Int;
+    Access access = Access::Public;
+    vector<Enumerator> enumerators;
+  };
   struct StaticConst {
     string name;
     Loc loc;
@@ -211,6 +225,7 @@ struct DependentClass {
   Loc loc;
   bool is_class = false, is_union = false, is_final = false;
   vector<Base> bases;
+  vector<NestedEnum> nested_enums;
   vector<Alias> aliases;
   vector<StaticConst> statics;
   vector<StaticAssert> static_asserts;

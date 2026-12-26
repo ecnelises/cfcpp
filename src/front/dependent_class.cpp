@@ -432,6 +432,129 @@ DependentClass::parse(Context &ctx, const Template &def) {
       members = members.subspan(2);
       continue;
     }
+    if (members.size() >= 4 && members[0].is("enum")) {
+      size_t k = 1;
+      bool scoped = false;
+      if (k < members.size() &&
+          (members[k].is("class") || members[k].is("struct"))) {
+        scoped = true;
+        ++k;
+      }
+      string ename;
+      Loc eloc = members[0].loc;
+      bool anonymous = false;
+      if (k < members.size() && members[k].id() && !keyword(members[k].text)) {
+        ename = members[k].text;
+        eloc = members[k].loc;
+        if (std::ranges::find(def.params, ename, &TemplateParam::name) !=
+                def.params.end() ||
+            local.contains(ename))
+          return {};
+        ++k;
+      } else if (!scoped) {
+        anonymous = true;
+        ename = ".enum." + to_string(result->nested_enums.size());
+      } else {
+        return {};
+      }
+      bool fixed_base = false;
+      K underlying = K::Int;
+      if (k < members.size() && members[k].is(":")) {
+        ++k;
+        size_t bstart = k;
+        while (k < members.size() && !members[k].is("{") && !members[k].is(";"))
+          ++k;
+        if (k == bstart || k >= members.size() || !members[k].is("{"))
+          return {};
+        auto bk = DependentValue::parse_scalar_type(
+            members.subspan(bstart, k - bstart));
+        if (!bk || !ctx.types[*bk]->integral())
+          return {};
+        underlying = *bk;
+        fixed_base = true;
+      }
+      if (k >= members.size() || !members[k].is("{"))
+        return {};
+      int bdepth = 0;
+      size_t close_b = k;
+      while (close_b < members.size()) {
+        if (members[close_b].is("{"))
+          ++bdepth;
+        else if (members[close_b].is("}")) {
+          if (--bdepth == 0)
+            break;
+        }
+        ++close_b;
+      }
+      if (close_b + 1 >= members.size() || bdepth != 0 ||
+          !members[close_b + 1].is(";"))
+        return {};
+      NestedEnum ne;
+      ne.name = std::move(ename);
+      ne.loc = eloc;
+      ne.scoped = scoped;
+      ne.fixed_base = fixed_base;
+      ne.underlying = underlying;
+      ne.access = current_access;
+      auto elist = members.subspan(k + 1, close_b - (k + 1));
+      FileSet eseen;
+      while (!elist.empty()) {
+        int ang = 0, par = 0, brk = 0, brc = 0;
+        size_t comma = 0;
+        while (comma < elist.size()) {
+          auto &tok = elist[comma];
+          if (!ang && !par && !brk && !brc && tok.is(","))
+            break;
+          if (tok.is("("))
+            ++par;
+          else if (tok.is(")") && par > 0)
+            --par;
+          else if (tok.is("["))
+            ++brk;
+          else if (tok.is("]") && brk > 0)
+            --brk;
+          else if (tok.is("{"))
+            ++brc;
+          else if (tok.is("}") && brc > 0)
+            --brc;
+          else if (!par && !brk && !brc && tok.is("<"))
+            ++ang;
+          else if (!par && !brk && !brc && tok.is(">") && ang > 0)
+            --ang;
+          else if (!par && !brk && !brc && tok.is(">>") && ang > 0)
+            ang = ang >= 2 ? ang - 2 : 0;
+          ++comma;
+        }
+        auto part = elist.first(comma);
+        if (part.empty()) {
+          if (comma == elist.size())
+            break;
+          return {};
+        }
+        if (!part[0].id() || keyword(part[0].text) ||
+            !eseen.insert(part[0].text).second)
+          return {};
+        ValuePattern eval;
+        if (part.size() > 1) {
+          if (!part[1].is("=") || part.size() == 2)
+            return {};
+          eval = DependentValue::parse(ctx, def, part.subspan(2));
+          if (!eval)
+            return {};
+        }
+        ne.enumerators.push_back({part[0].text, part[0].loc, std::move(eval)});
+        if (!scoped)
+          local.insert(part[0].text);
+        if (comma == elist.size())
+          break;
+        elist = elist.subspan(comma + 1);
+      }
+      if (!anonymous)
+        local.insert(ne.name);
+      result->nested_enums.push_back(std::move(ne));
+      members = members.subspan(close_b + 2);
+      continue;
+    }
     if (members.size() >= 5 && members[0].is("using") && members[1].id() &&
         members[2].is("=")) {
       auto end = std::ranges::find(members, ";", &Token::text);
@@ -2361,6 +2484,41 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     record.fields.insert(record.fields.begin(), record.virtual_bases.begin(),
                          record.virtual_bases.end());
+  }
+  for (auto &ne : pattern.nested_enums) {
+    auto full = record.name + "::" + ne.name;
+    if (ctx.names.contains(full))
+      diagnostic(ne.loc, "conflicting nested enum '" + full + "'");
+    auto base = ctx.types[ne.underlying];
+    auto t = ctx.types.add({K::Enum, full, base->size(), base->align()});
+    t->elem = base;
+    t->scoped = ne.scoped;
+    t->fixed_base = ne.fixed_base;
+    ctx.names.emplace(full, t);
+    ctx.type_access[full] = {&record, ne.access};
+    record.declared_types.try_emplace(full, ++record.declaration_count);
+    if (ctx.opt.dialect.year >= 26)
+      reflections(ctx).enum_locations.try_emplace(t, ne.loc, nullptr);
+    auto &members = ctx.enumerators[t];
+    uint64_t next_bits = 0;
+    for (auto &e : ne.enumerators) {
+      uint64_t bits = next_bits;
+      if (e.value) {
+        Expr ev = require_input(e.value->substitute(ctx, def, scopes.back()));
+        bits = constant(ctx, ev);
+      }
+      next_bits = bits + 1;
+      auto v = ctx.variable(e.name, t, e.loc, Storage::Enumerator);
+      v->constant = true;
+      v->folded = ctx.literal(e.loc, t, bits);
+      if (!ctx.globals.emplace(full + "::" + e.name, v).second)
+        diagnostic(e.loc, "duplicate enumerator '" + e.name + "'");
+      members.push_back(v);
+      if (!ne.scoped) {
+        if (!ctx.globals.emplace(record.name + "::" + e.name, v).second)
+          diagnostic(e.loc, "conflicting enumerator '" + e.name + "'");
+      }
+    }
   }
   for (auto &a : pattern.aliases) {
     auto t = require_input(a.type.substitute(ctx, def, scopes.back()));

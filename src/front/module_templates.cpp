@@ -233,6 +233,20 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         body.bases.push_back({Pattern::capture(ctx, scope, b.type), b.loc,
                               b.access, b.is_virtual});
       FileSet seen;
+      for (auto &ne : pattern.nested_enums) {
+        if (!seen.insert(ne.name).second)
+          unsupported(ne.loc, "duplicate template nested enum");
+        ClassTemplate::TemplateNestedEnum out;
+        out.name = ne.name;
+        out.location = ne.loc;
+        out.scoped = ne.scoped;
+        out.fixed_base = ne.fixed_base;
+        out.underlying = string(DependentValue::integral_name(ne.underlying));
+        out.access = ne.access;
+        for (auto &e : ne.enumerators)
+          out.enumerators.push_back({e.name, e.loc, e.value});
+        body.nested_enums.push_back(std::move(out));
+      }
       for (auto &a : pattern.aliases) {
         if (!seen.insert(a.name).second)
           unsupported(a.loc, "duplicate template nested alias");
@@ -742,6 +756,22 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           invalid(b.location, "base class type");
         pattern->bases.push_back(
             {std::move(bt), b.location, b.access, b.is_virtual});
+      }
+      for (auto &ne : body.nested_enums) {
+        auto bk = DependentValue::integral_kind(ne.underlying);
+        if (!bk || !ctx.types[*bk]->integral())
+          invalid(ne.location, "nested enum underlying type");
+        DependentClass::NestedEnum out;
+        out.name = ne.name;
+        out.loc = ne.location;
+        out.scoped = ne.scoped;
+        out.fixed_base = ne.fixed_base;
+        out.underlying = *bk;
+        out.access = ne.access;
+        for (auto &e : ne.enumerators)
+          out.enumerators.push_back(
+              {e.name, e.location, rebind_enums(e.value, ctx, scope)});
+        pattern->nested_enums.push_back(std::move(out));
       }
       for (auto &a : body.aliases)
         pattern->aliases.push_back(

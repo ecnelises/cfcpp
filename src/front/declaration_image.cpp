@@ -1753,6 +1753,28 @@ Json ModuleDeclarations::json() const {
         }
         rec["bases"] = std::move(bases);
       }
+      if (!r.nested_enums.empty()) {
+        Json::Array nes;
+        for (auto &ne : r.nested_enums) {
+          Json::Array items;
+          for (auto &e : ne.enumerators) {
+            Json erow{{"name", e.name}, {"location", site(e.location)}};
+            if (e.value)
+              erow["value"] = e.value->json();
+            items.push_back(std::move(erow));
+          }
+          Json nrow{{"name", ne.name},
+                    {"location", site(ne.location)},
+                    {"scoped", ne.scoped},
+                    {"fixed_base", ne.fixed_base},
+                    {"underlying", ne.underlying},
+                    {"enumerators", std::move(items)}};
+          if (ne.access != Access::Public)
+            nrow["access"] = access_name(ne.access);
+          nes.push_back(std::move(nrow));
+        }
+        rec["nested_enums"] = std::move(nes);
+      }
       if (!r.aliases.empty()) {
         Json::Array aliases;
         for (auto &a : r.aliases) {
@@ -2896,6 +2918,32 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         }
       }
       FileSet fields;
+      if (!record.get("nested_enums").null()) {
+        for (auto &nrow : record.at("nested_enums").array()) {
+          auto &nname = nrow.at("name").str();
+          require(!nname.empty());
+          auto &und = nrow.at("underlying").str();
+          require(DependentValue::integral_kind(und).has_value());
+          ClassTemplate::TemplateNestedEnum ne;
+          ne.name = nname;
+          ne.location = site(nrow);
+          ne.scoped = nrow.at("scoped").boolean();
+          ne.fixed_base = nrow.at("fixed_base").boolean();
+          ne.underlying = und;
+          ne.access = read_access(nrow);
+          FileSet eseen;
+          for (auto &erow : nrow.at("enumerators").array()) {
+            auto &en = erow.at("name").str();
+            identifier(en, dialect);
+            require(eseen.insert(en).second);
+            ValuePattern ev;
+            if (!erow.get("value").null())
+              ev = read_value(erow.at("value"), entry.parameters);
+            ne.enumerators.push_back({en, site(erow), std::move(ev)});
+          }
+          body.nested_enums.push_back(std::move(ne));
+        }
+      }
       if (!record.get("aliases").null()) {
         for (auto &a : record.at("aliases").array()) {
           auto &id = a.at("name").str();

@@ -1863,6 +1863,37 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_template_enum(self):
+            flags = ("--target=vm", "-std=c++23")
+            for name in ("semantic_template_enum.cppm",
+                         "semantic-template-enum.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_template_enum.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_template_enum.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_template_enum.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"nested_enums"', dumped)
+            (self.path / "semantic_template_enum.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_template_enum.cfmi",
+                        "semantic-template-enum.cpp")
+            self.fixture("semantic_template_enum.cppm")
+            self.invoke("", "-std=c++23", "-c",
+                        "semantic_template_enum.cppm", "-o", "ste.o",
+                        "--module-semantic-only", "--module-output=ste.cfmi")
+            (self.path / "semantic_template_enum.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2", "--module-file=ste.cfmi",
+                        "semantic-template-enum.cpp", "ste.o", "-o",
+                        "ste-app")
+            self.assertEqual(
+                subprocess.run([self.path / "ste-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_member_templates(self):
             flags = ("--target=vm", "-std=c++23")
             for name in ("semantic_member_templates.cppm",

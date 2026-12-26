@@ -339,6 +339,30 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["bases"] = std::move(bases);
           }
+          if (!r.nested_enums.empty()) {
+            Json::Array nes;
+            for (auto &ne : r.nested_enums) {
+              Json::Array items;
+              for (auto &e : ne.enumerators) {
+                Json erow{{"name", e.name}, {"location", location(e.loc)}};
+                if (e.value)
+                  erow["value"] = e.value->json();
+                items.push_back(std::move(erow));
+              }
+              Json nrow{{"name", ne.name},
+                        {"location", location(ne.loc)},
+                        {"scoped", ne.scoped},
+                        {"fixed_base", ne.fixed_base},
+                        {"underlying",
+                         string(DependentValue::integral_name(ne.underlying))},
+                        {"enumerators", std::move(items)}};
+              if (ne.access != Access::Public)
+                nrow["access"] =
+                    ne.access == Access::Private ? "private" : "protected";
+              nes.push_back(std::move(nrow));
+            }
+            rec["nested_enums"] = std::move(nes);
+          }
           if (!r.aliases.empty()) {
             Json::Array aliases;
             for (auto &a : r.aliases) {
