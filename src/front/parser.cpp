@@ -951,12 +951,28 @@ bool Parser::decl_start() const {
         --depth;
       ++i;
     }
-    if (!is("::", i))
-      return false;
-    template_scope = true;
-    ++i;
-    if (is("template", i))
+    if (!is("::", i)) {
+      Parser probe(ctx, Tokens(tokens.begin() + pos, tokens.begin() + pos + i));
+      probe.scopes = scopes;
+      probe.owner = owner;
+      probe.ns = ns;
+      probe.template_depth = template_depth;
+      probe.unevaluated = 1;
+      try {
+        auto id = probe.splice();
+        auto &r = reflections(ctx).get(id, peek().loc);
+        if (!r.represents_type() && !(r.kind == Entity::Template &&
+                                      (r.pattern->record || r.pattern->alias)))
+          return false;
+      } catch (const Error &) {
+        return false;
+      }
+    } else {
+      template_scope = true;
       ++i;
+      if (is("template", i))
+        ++i;
+    }
   }
   if (!saw_splice || template_scope)
     while (peek(i).id()) {
