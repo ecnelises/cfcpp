@@ -464,6 +464,7 @@ Result<int> run(const Options &opt) {
                       {"long_bytes", t.long_size()},
                       {"abi", t.arch == Target::Wasm64  ? "freestanding-lp64"
                               : t.os == Target::Virtual ? "checked-lp64"
+                              : t.abi == Target::MSVC   ? "msvc-ucrt"
                               : t.os == Target::Windows ? "mingw-ucrt"
                               : t.os == Target::Darwin  ? "darwin"
                                                         : "sysv"}});

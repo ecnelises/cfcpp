@@ -157,7 +157,15 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   if (t.os == Target::Windows) {
     add("_WIN32");
     add("_WIN64");
-    add("__MINGW64__");
+    if (t.abi == Target::MSVC) {
+      add("__CFCPP_MSVC_ABI__");
+      add("_M_X64", "100");
+      add("_M_AMD64", "100");
+      add("_MSVC_LANG", to_string(opt.dialect.macro()) + "L");
+    } else {
+      add("__MINGW32__");
+      add("__MINGW64__");
+    }
   }
   if (t.os == Target::Linux) {
     add("__linux__");

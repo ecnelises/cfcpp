@@ -985,9 +985,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         v->is_static = true;
       } else if (v->inline_storage)
         v->is_static = false;
-      v->symbol = global || block_extern
-                      ? (c_link ? unqualified(name) : v->object_symbol())
-                      : ".Lcf.local." + to_string(ctx.unique++);
+      v->symbol =
+          global || block_extern
+              ? (c_link ? unqualified(name) : v->object_symbol(ctx.opt.target))
+              : ".Lcf.local." + to_string(ctx.unique++);
       if (v->block_static && v->inline_storage)
         v->symbol = "__cf_static_" + hex_bytes(fn->symbol) + "_" +
                     to_string(local_static_index++);
@@ -1815,6 +1816,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     else
       current.literal_max = prev->literal_max;
     if (current.owner && current.owner->complete && d.name.contains("::")) {
+      // The declaration supplies the access, storage and virtual
+      // specifiers encoded in a Microsoft member function name.
+      current.symbol = prev->symbol;
       current.access = prev->access;
       current.is_static = prev->is_static;
       current.is_virtual = prev->is_virtual;

@@ -163,8 +163,12 @@ def compare(case, status, out, err, phase="execute", *, windows_text=False):
     return Verdict("PASS", phase)
 
 
+def runs_natively(host, target):
+    return target == host or (host == "x86_64-windows" and target == "x86_64-windows-msvc")
+
+
 def native_command(host, target, program, sysroot, models):
-    if target == host:
+    if runs_natively(host, target):
         return [program], ""
     if target.endswith("-linux"):
         emulator = "qemu-" + target.split("-")[0]
@@ -191,14 +195,15 @@ def runtime_dir(tmp):
 
 
 def native(job, exe, host, tmp, timeout, models):
+    local = runs_natively(host, job.target)
     cmd, why = native_command(host, job.target, exe, job.sysroot, models)
     if why:
         return Verdict("SKIP", "execute", why)
     proc = invoke(cmd, runtime_dir(tmp), timeout, job.case.input_bytes)
     if proc.returncode < 0:
         return replace(terminated("execute", proc.returncode, proc.stderr),
-                       engine="native" if job.target == host else "emulator")
-    if job.target != host and job.target.endswith(("-windows", "-darwin")):
+                       engine="native" if local else "emulator")
+    if not local and not job.target.endswith("-linux"):
         if proc.returncode != 0 or proc.stderr:
             return error("emulate", excerpt(proc.stderr))
         report = json.loads(proc.stdout)
@@ -208,8 +213,8 @@ def native(job, exe, host, tmp, timeout, models):
         return replace(result, engine="unicorn-c-abi-model" if imports else "unicorn",
                        imports=imports)
     return replace(compare(job.case, proc.returncode, proc.stdout, proc.stderr,
-                           windows_text=job.target == host and os.name == "nt"),
-                   engine="native" if job.target == host else "qemu-user")
+                           windows_text=local and os.name == "nt"),
+                   engine="native" if local else "qemu-user")
 
 
 GNU_ERROR = re.compile(rb"^(.+?):(\d+):(?:\d+:)? (?:fatal )?error:", re.MULTILINE)
@@ -428,9 +433,11 @@ def run_one(job, binary, host, timeout, translation=None):
                     return error(phase, "refusing native execution of checked-only case")
                 if case.hosted and target.endswith("-linux") and target != host and not job.sysroot:
                     return Verdict("SKIP", phase, "hosted cross runtime unavailable")
-                if target != host:
-                    ld = ("ld64.lld" if target.endswith("-darwin") else "lld-link"
-                          if target.endswith("-windows") else "ld.lld")
+                if not runs_natively(host, target):
+                    if "-windows" in target:
+                        ld = "link.exe" if "-windows" in host else "lld-link"
+                    else:
+                        ld = "ld64.lld" if target.endswith("-darwin") else "ld.lld"
                     if not shutil.which(ld):
                         return Verdict("SKIP", phase, f"missing linker {ld}")
             exe = tmp / ("test.cfvm" if target == "vm" else "test")

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from backend import TARGETS, host_target, linker_for
+from backend import TARGETS, host_target, linker_for, runs_natively
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -761,7 +761,7 @@ int main() {
                         with self.subTest(year=year, target=target):
                             exe = Path(tmp) / target
                             tool("", "--target=" + target, *flags, "-o", exe)
-                            if target == host:
+                            if runs_natively(host, target):
                                 self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42)
 
         def test_freestanding_heap(self):
@@ -787,11 +787,11 @@ int main() {
                         if not shutil.which(linker):
                             self.skipTest(linker)
                         tool("", *options, src, "-o", exe)
-                        if target == host or target.endswith("linux"):
+                        if runs_natively(host, target) or target.endswith("linux"):
                             emu = "qemu-" + target.split("-")[0]
-                            if target != host and not shutil.which(emu):
+                            if not runs_natively(host, target) and not shutil.which(emu):
                                 self.skipTest(emu)
-                            cmd = [exe] if target == host else [emu, exe]
+                            cmd = [exe] if runs_natively(host, target) else [emu, exe]
                             self.assertEqual(subprocess.run(cmd, timeout=3).returncode, 37)
                         elif __import__("importlib.util").util.find_spec("unicorn"):
                             from emulate import execute
@@ -808,11 +808,11 @@ int main() {
                         exe = Path(tmp) / "startup"
                         tool("", "-ffreestanding", "-O2", "--target=" + target,
                              ROOT / "tests/programs/startup.cpp", "-o", exe)
-                        if target == host or target.endswith("linux"):
+                        if runs_natively(host, target) or target.endswith("linux"):
                             emu = "qemu-" + target.split("-")[0]
-                            if target != host and not shutil.which(emu):
+                            if not runs_natively(host, target) and not shutil.which(emu):
                                 continue
-                            cmd = [exe] if target == host else [emu, exe]
+                            cmd = [exe] if runs_natively(host, target) else [emu, exe]
                             self.assertEqual(subprocess.run(cmd, timeout=3).returncode, 42)
                         elif __import__("importlib.util").util.find_spec("unicorn"):
                             from emulate import execute

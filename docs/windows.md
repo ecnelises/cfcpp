@@ -1,0 +1,66 @@
+# Windows on x64
+
+The host build and the target ABI can be selected independently. An MSVC
+build of the compiler still defaults to the existing `x86_64-windows`
+target. Both profiles use LLP64, two-byte `wchar_t`, native COFF objects
+and PE32+ executables.
+
+| Target | Accepted spellings | ABI in `--list-targets --json` |
+| --- | --- | --- |
+| `x86_64-windows` | `x86_64-w64-mingw32`, `x86_64-windows-gnu`, `x86_64-pc-windows-gnu` | `mingw-ucrt` |
+| `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` | `msvc-ucrt` |
+
+Both define `_WIN32` and `_WIN64`. The first defines `__MINGW32__` and
+`__MINGW64__`. The second defines `__CFCPP_MSVC_ABI__`, `_M_X64`,
+`_M_AMD64` and `_MSVC_LANG`. The compiler identifies itself with
+`__CFCPP__` and leaves `_MSC_VER` undefined. Select the same target
+for each translation unit and the link.
+
+## Linking
+
+In an x64 Developer PowerShell with the Windows SDK installed, follow the
+[build instructions](../README.md) and try the two-compiler test directly.
+
+```powershell
+cl /nologo /std:c++20 /permissive- /MD /c tests/abi/msvc.cpp /Fobuild-win/peer.obj
+build-win/bin/cfcpp --target=x86_64-windows-msvc -std=c++20 tests/abi/msvc.cpp build-win/peer.obj -o build-win/mixed.exe
+build-win/mixed.exe
+$LASTEXITCODE  # 42
+```
+
+The hosted MSVC target uses the SDK console startup and dynamic CRT
+libraries on Windows. CMake records the linker and the x64 library paths
+from the toolchain environment so the driver can also run in a regular
+PowerShell session. Use `--ld=path` to change the linker. The driver maps
+`-Ldir -lpeer` to a library search for `peer.lib`. For a separate SDK
+tree, `--sysroot=dir` searches `lib`, `lib/x64`, `lib/ucrt/x64` and
+`lib/um/x64` below the root. Target headers still come from cfcpp.
+
+The default profile accepts a MinGW sysroot and searches for `libpeer.a`.
+Without one, it uses cfcpp's startup and import definitions for UCRT,
+Kernel32 and synchronization. Cross-linking the MSVC profile on a
+non-Windows host without a sysroot also uses these definitions.
+Freestanding executables use the built-in startup without the SDK CRT.
+
+## Interoperability checks
+
+The [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+and [decorated names](https://learn.microsoft.com/en-us/cpp/build/reference/decorated-names)
+affect separate stages. The [mixed C++ test](../tests/abi/msvc.cpp)
+calls functions in both directions across the object boundary. It covers
+namespace and class members, constructors, destructors, overloads,
+operators, arrays, references, enum values, function pointers and mixed
+integer and floating-point arguments. CTest runs the object and static
+library variants at both optimization levels. The [variadic test](../tests/abi/varargs.cpp)
+also passes partially consumed argument lists across that boundary.
+
+```powershell
+ctest --test-dir build-win -R 'windows|msvc' --output-on-failure
+python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets x86_64-windows x86_64-windows-msvc
+```
+
+The Microsoft name encoder falls back to cfcpp's internal names for
+unsupported signatures, including function templates. Keep template
+instantiations, member pointers, virtual dispatch, RTTI, exceptions and
+standard library objects on one side of the compiler boundary. Neither
+profile promises general binary compatibility with another C++ library.

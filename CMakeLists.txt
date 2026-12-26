@@ -48,6 +48,20 @@ file(GLOB CFCPP_BACKEND_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/backe
 file(GLOB CFCPP_TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/tools/*.cpp")
 
 if(MSVC)
+  if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    # cl can write UTF-8 even when CMake decoded its probe using the ANSI
+    # code page. Ninja must match the bytes of the localized prefix exactly.
+    set(_probe_dir "${CMAKE_BINARY_DIR}/CMakeFiles/cfcpp-includes")
+    file(MAKE_DIRECTORY "${_probe_dir}")
+    file(WRITE "${_probe_dir}/probe.h" "\n")
+    file(WRITE "${_probe_dir}/probe.cpp" "#include \"probe.h\"\n")
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /nologo /showIncludes /Zs /utf-8 probe.cpp
+      WORKING_DIRECTORY "${_probe_dir}" OUTPUT_VARIABLE _includes
+      RESULT_VARIABLE _probe_status ENCODING NONE)
+    if(_probe_status EQUAL 0 AND _includes MATCHES "([^\r\n]+[ \t])([A-Za-z]:[/\\\\][^\r\n]*probe[.]h)")
+      set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_1}")
+    endif()
+  endif()
   set(CFCPP_WARNINGS /W3 /utf-8 /bigobj /permissive- /Zc:preprocessor /Zc:__cplusplus)
   set(CFCPP_ROUNDING /fp:strict)
   set(CFCPP_REVISION_OPTION "/FI${CFCPP_REVISION_HEADER}")
@@ -57,6 +71,16 @@ if(MSVC)
   # Retain the selected toolchain even outside a Developer Command Prompt.
   set_source_files_properties(src/tools/link.cpp PROPERTIES
     COMPILE_DEFINITIONS "CFCPP_WINDOWS_LINKER=\"${CMAKE_LINKER}\"")
+  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+    foreach(_lib msvcrt ucrt kernel32)
+      string(TOUPPER "${_lib}" _upper)
+      find_path(CFCPP_${_upper}_DIR "${_lib}.lib" PATHS ENV LIB NO_DEFAULT_PATH)
+      if(CFCPP_${_upper}_DIR)
+        set_property(SOURCE src/tools/link.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+          "CFCPP_${_upper}_DIR=\"${CFCPP_${_upper}_DIR}\"")
+      endif()
+    endforeach()
+  endif()
 else()
   set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
   set(CFCPP_ROUNDING -frounding-math)
@@ -318,6 +342,13 @@ if(Python3_Interpreter_FOUND)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/windows.py"
         --bin "$<TARGET_FILE_DIR:cfcpp>"
     )
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+      add_test(
+        NAME msvc
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/msvc.py"
+          --compiler "$<TARGET_FILE:cfcpp>" --reference "${CMAKE_CXX_COMPILER}" --lib "${CMAKE_AR}"
+      )
+    endif()
   endif()
   add_test(
     NAME providers

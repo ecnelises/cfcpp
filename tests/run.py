@@ -768,9 +768,44 @@ int main() {
         code[13] = {"op": "div", "id": 9, "type": "i32", "args": [8, 4]}
         self.assertIn("division by zero", tool("vm", input=json.dumps(module), ok=False))
 
+    def test_windows_abis(self):
+        for triple, canonical in (("x86_64-windows-gnu", "x86_64-windows"),
+                                  ("x86_64-w64-mingw32", "x86_64-windows"),
+                                  ("x86_64-pc-windows-gnu", "x86_64-windows"),
+                                  ("x86_64-pc-windows-msvc", "x86_64-windows-msvc")):
+            for year in (20, 23, 26):
+                with self.subTest(triple=triple, year=year):
+                    source = """
+#if !defined(_WIN32) || !defined(_WIN64) || defined(__LP64__)
+#error wrong platform
+#endif
+static_assert(sizeof(long) == 4 && sizeof(void*) == 8 && sizeof(wchar_t) == 2);
+"""
+                    if canonical.endswith("msvc"):
+                        source += """
+#if !defined(__CFCPP_MSVC_ABI__) || defined(__MINGW32__) || defined(__MINGW64__) || defined(_MSC_VER)
+#error wrong ABI
+#endif
+static_assert(_M_X64 == 100 && _M_AMD64 == 100 && _MSVC_LANG == __cplusplus);
+"""
+                    else:
+                        source += """
+#if defined(__CFCPP_MSVC_ABI__) || !defined(__MINGW32__) || !defined(__MINGW64__) || defined(_M_X64)
+#error wrong ABI
+#endif
+"""
+                    module = json.loads(tool("fe", "--target=" + triple, f"-std=c++{year}", "-",
+                                             input=source + "int f(int x){return x;}"))
+                    self.assertEqual(module["target"], canonical)
+                    self.assertEqual(module["functions"][0]["name"],
+                                     "?f@@YAHH@Z" if canonical.endswith("msvc") else "_Z1fi")
+
     def test_target_list(self):
         listing = json.loads(tool("", "--list-targets", "--json"))
-        self.assertEqual(len(listing), 8)
+        self.assertEqual(len(listing), 9)
+        abi = {item["target"]: item["abi"] for item in listing}
+        self.assertEqual(abi["x86_64-windows"], "mingw-ucrt")
+        self.assertEqual(abi["x86_64-windows-msvc"], "msvc-ucrt")
         self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o", "wasm", "cfcpp.vm/1"})
 
 

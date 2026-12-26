@@ -107,6 +107,8 @@ int main(int argc, char **argv) {
         run(driver, "-O2", "-o", exe, "-", data=hosted)
         assert run(exe, "a b", expected=42).splitlines() == [b"a b", b"done"]
         check_startup(driver, exe)
+        if host == "x86_64-windows":
+            check_startup(driver, exe, "--target=x86_64-windows-msvc")
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
             data=b"int seed(){return 42;} int n=seed(); int value(){return n;}")
         run(driver, "-ffreestanding", "-c", "-", "-o", "main.obj",

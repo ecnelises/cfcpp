@@ -9,19 +9,26 @@ import unittest
 import importlib.util
 
 TARGETS = {"x86_64-linux": 62, "aarch64-linux": 183, "riscv64-linux": 243,
-           "x86_64-windows": 0x8664, "aarch64-windows": 0xaa64, "aarch64-darwin": 0x100000c}
+           "x86_64-windows": 0x8664, "x86_64-windows-msvc": 0x8664,
+           "aarch64-windows": 0xaa64, "aarch64-darwin": 0x100000c}
 
 
 def host_target(tool):
     return json.loads(tool("", "--version", "--json"))["host"]
 
 
+def runs_natively(host, target):
+    return target == host or (host == "x86_64-windows" and target == "x86_64-windows-msvc")
+
+
 def linker_for(target, host):
+    if "-windows" in target:
+        return "link.exe" if "-windows" in host else "lld-link"
     if target == host:
-        return "link.exe" if target.endswith("windows") else "ld"
+        return "ld"
     if target.endswith("linux"):
         return "ld.lld"
-    return "lld-link" if target.endswith("windows") else "ld64.lld"
+    return "ld64.lld"
 
 
 def exercise():
@@ -92,7 +99,7 @@ def make_suite(tool, loop):
                         if name.endswith("linux"):
                             self.assertEqual(binary[:6], b"\x7fELF\x02\x01")
                             self.assertEqual(struct.unpack_from("<H", binary, 18)[0], machine)
-                        elif name.endswith("windows"):
+                        elif "-windows" in name:
                             self.assertEqual(struct.unpack_from("<H", binary)[0], machine)
                         else:
                             self.assertEqual(struct.unpack_from("<II", binary), (0xfeedfacf, machine))
@@ -174,9 +181,9 @@ extern "C" int worker() { return ++status.counter; }
                     exe = root / ("joined-" + target)
                     for order in ([objects, objects[::-1]] if both_orders else [objects]):
                         tool("", "--target=" + target, "-ffreestanding", *order, "-o", exe)
-                        if target == host or target.endswith("linux"):
+                        if runs_natively(host, target) or target.endswith("linux"):
                             command = [exe]
-                            if target != host:
+                            if not runs_natively(host, target):
                                 emulator = "qemu-" + target.split("-")[0]
                                 if not shutil.which(emulator):
                                     self.skipTest(f"{emulator} unavailable")
@@ -197,19 +204,19 @@ extern "C" int worker() { return ++status.counter; }
                         for module in [exercise(), json.loads(loop.read_text())]:
                             module["target"] = name
                             text = json.dumps(module)
-                            mask = 0xffffffff if name.endswith("windows") else 255
+                            mask = 0xffffffff if "-windows" in name else 255
                             expected = json.loads(tool("vm", input=text))["result"] & mask
                             for opt in ["-O0", "-O2"]:
                                 exe = Path(tmp) / "out"
                                 tool("codegen", "--link", "-ffreestanding", opt, "-o", exe, input=text)
                                 self.assertTrue(exe.stat().st_size)
-                                if name != host and not name.endswith("linux"):
+                                if not runs_natively(host, name) and not name.endswith("linux"):
                                     if importlib.util.find_spec("unicorn"):
                                         from emulate import execute
                                         self.assertEqual(execute(exe, name), json.loads(tool("vm", input=text))["result"] & 0xffffffff)
                                     continue
                                 prefix = []
-                                if name != host:
+                                if not runs_natively(host, name):
                                     emulator = "qemu-" + name.split("-")[0]
                                     if not shutil.which(emulator):
                                         self.skipTest(f"{emulator} unavailable")

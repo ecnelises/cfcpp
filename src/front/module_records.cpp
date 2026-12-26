@@ -909,7 +909,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   for (auto *v : ordered_statics) {
     if (v->binding || v->block_static || v->anonymous_union ||
         v->indeterminate || v->no_unique_address || v->type->k == K::RRef ||
-        v->symbol != v->object_symbol() ||
+        v->symbol != v->object_symbol(ctx.opt.target) ||
         v->name != r.name + "::" + unqualified(v->name))
       unsupported(v->loc, "static member '" + unqualified(v->name) + "'");
     auto value = Object::representation(*v);

@@ -2763,7 +2763,7 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         v->constant = true;
         v->inline_storage = vp.is_inline && !unit_local;
         v->is_static = !v->inline_storage;
-        v->symbol = v->object_symbol();
+        v->symbol = v->object_symbol(ctx.opt.target);
         p.initialize_constant(*v, init,
                               vp.value->direct_init && !vp.type.deduced());
         ctx.globals.emplace(key, v);

@@ -222,9 +222,9 @@ TOP, END = 0x9000000, 0xa000000
 def load_program(path, target, stdin=b''):
     x64 = target.startswith("x86")
     u = Uc(UC_ARCH_X86, UC_MODE_64) if x64 else Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-    runtime = Runtime(u, x64, target.endswith("windows"))
+    runtime = Runtime(u, x64, "-windows" in target)
     runtime.stdio.stdin.data.extend(stdin)
-    loader = load_pe if target.endswith("windows") else load_macho
+    loader = load_pe if runtime.windows else load_macho
     start = loader(path.read_bytes(), runtime)
     u.mem_map(TOP - 0x400000, 0x400000)
     u.mem_map(END, 0x1000)

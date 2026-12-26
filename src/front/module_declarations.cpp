@@ -980,7 +980,7 @@ void ModuleDeclarations::restore_var_specializations(Context &ctx,
     v->imported = false;
     v->external = false;
     v->thread_storage = obj.thread_storage;
-    v->symbol = v->object_symbol();
+    v->symbol = v->object_symbol(ctx.opt.target);
     v->image = static_storage(*v);
     v->image->bytes = obj.value;
     if (!obj.addresses.empty())

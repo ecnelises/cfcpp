@@ -167,7 +167,7 @@ void Parser::instantiate_fields(const Template &def,
     v->constant = true;
     v->inline_storage = !record.type->unit_local;
     v->is_static = record.type->unit_local;
-    v->symbol = v->object_symbol();
+    v->symbol = v->object_symbol(ctx.opt.target);
     ctx.globals.emplace(id, v);
     if (expr) {
       initialize_constant(*v, expr, false);

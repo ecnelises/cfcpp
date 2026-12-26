@@ -61,6 +61,7 @@ uint64_t align_up(uint64_t value, uint64_t align);
 struct Target {
   enum Arch { X64, ARM64, RV64, VM, Wasm64 } arch;
   enum OS { Linux, Darwin, Windows, Virtual, Bare } os;
+  enum ABI { Default, MSVC } abi = Default;
   string name() const;
   string symbol(string_view s) const;
   string format() const;
@@ -82,10 +83,15 @@ struct Target {
   bool operator==(const Target &) const = default;
 };
 inline constexpr Target targets[] = {
-    {Target::X64, Target::Linux},   {Target::ARM64, Target::Linux},
-    {Target::RV64, Target::Linux},  {Target::ARM64, Target::Darwin},
-    {Target::X64, Target::Windows}, {Target::ARM64, Target::Windows},
-    {Target::VM, Target::Virtual},  {Target::Wasm64, Target::Bare}};
+    {Target::X64, Target::Linux},
+    {Target::ARM64, Target::Linux},
+    {Target::RV64, Target::Linux},
+    {Target::ARM64, Target::Darwin},
+    {Target::X64, Target::Windows},
+    {Target::ARM64, Target::Windows},
+    {Target::X64, Target::Windows, Target::MSVC},
+    {Target::VM, Target::Virtual},
+    {Target::Wasm64, Target::Bare}};
 struct Dialect {
   int year = 23;
   bool future = false;

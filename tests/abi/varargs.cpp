@@ -1,16 +1,22 @@
 // Compile this file twice. The two compilers exchange direct calls and
-// partially consumed va_lists. The reference side needs no target headers.
+// partially consumed va_lists.
 #ifdef __CFCPP__
 #include <cstdarg>
 using Args = std::va_list;
 #define OWN(name) cf_##name
 #define PEER(name) ref_##name
 #else
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <cstdarg>
+using Args = std::va_list;
+extern "C" int _fltused = 1; // no CRT in the freestanding image
+#else
 using Args = __builtin_va_list;
 #define va_start(a, n) __builtin_va_start(a, n)
 #define va_arg(a, t) __builtin_va_arg(a, t)
 #define va_copy(to, from) __builtin_va_copy(to, from)
 #define va_end(a) __builtin_va_end(a)
+#endif
 #define OWN(name) ref_##name
 #define PEER(name) cf_##name
 #endif

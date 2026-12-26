@@ -103,7 +103,8 @@ Run `cfcpp --run -std=c++23 examples/generator.cpp` for an [in-order binary tree
 | `x86_64-linux` | ELF64 | Native GNU ld and glibc |
 | `aarch64-linux`, `riscv64-linux` | ELF64 | ld.lld, QEMU user mode, and target glibc |
 | `aarch64-darwin` | Mach-O | Native Apple ld and libSystem on Apple Silicon. Cross-host tests use ld64.lld and Unicorn. |
-| `x86_64-windows`, `aarch64-windows` | COFF and PE32+ | lld-link, MinGW-w64/UCRT-oriented imports, Unicorn, and a partial C interface model |
+| `x86_64-windows`, `aarch64-windows` | COFF and PE32+ | link.exe or lld-link, MinGW-w64/UCRT-oriented imports, native x64 execution and Unicorn |
+| `x86_64-windows-msvc` | COFF and PE32+ | [Microsoft x64 ABI subset](docs/windows.md), MSVC and Windows SDK libraries, native mixed-object tests |
 | `wasm64` | WebAssembly Memory64 | [Experimental freestanding modules](docs/wasm.md), single-threaded |
 | `vm` | Verified VM image | cfcpp-vm. See [VM semantics and limitations](docs/vm.md) |
 

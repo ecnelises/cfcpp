@@ -16,12 +16,13 @@ TRIPLES = {
     "riscv64-linux": "riscv64-linux-gnu",
     "aarch64-darwin": "arm64-apple-macos11",
     "x86_64-windows": "x86_64-w64-windows-gnu",
+    "x86_64-windows-msvc": "x86_64-pc-windows-msvc",
     "aarch64-windows": "aarch64-w64-windows-gnu",
 }
 
 
 def run(*command, expected=0):
-    test = subprocess.run(command, text=True, capture_output=True, timeout=60)
+    test = subprocess.run(command, text=True, errors="replace", capture_output=True, timeout=60)
     if test.returncode != expected:
         raise RuntimeError(f"{test.args!r} exited {test.returncode}, expected {expected}\n"
                            f"{test.stdout[:1000]}\n{test.stderr[:2000]}")
@@ -29,6 +30,11 @@ def run(*command, expected=0):
 
 
 def execute(program, target):
+    if platform.system() == "Windows" and "-windows" in target:
+        native = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower())
+        if native and target.startswith(native + "-"):
+            run(program, expected=42)
+            return "native"
     if target == "aarch64-darwin" and platform.system() == "Darwin" and platform.machine() == "arm64":
         run(program, expected=42)
         return "native"
@@ -47,16 +53,32 @@ def execute(program, target):
 
 def compare(args):
     records = []
-    for target in args.targets:
+    cl = Path(args.reference).stem.lower() == "cl"
+    if cl:
+        targets = args.targets or ["x86_64-windows-msvc"]
+        if set(targets) - {"x86_64-windows", "x86_64-windows-msvc"}:
+            raise ValueError("use the x64 cl toolchain and an x64 Windows target")
+        info = subprocess.run([args.reference], capture_output=True, text=True,
+                              errors="replace", timeout=10)
+        reference = info.stderr.splitlines()[0]
+    else:
+        targets = args.targets or list(TRIPLES)
+        reference = run(args.reference, "--version").splitlines()[0]
+    for target in targets:
         with tempfile.TemporaryDirectory() as tmp:
             ref = Path(tmp) / "peer.o"
-            program = Path(tmp) / "program"
+            program = Path(tmp) / ("program.exe" if "-windows" in target else "program")
             source = ROOT / "abi" / "varargs.cpp"
             flags = ["-std=c++23", "-ffreestanding"]
-            for ref_level, level in itertools.product(("-O0", "-O2"), repeat=2):
+            ref_levels = ["/Od", "/O2"] if cl else ["-O0", "-O2"]
+            for ref_level, level in itertools.product(ref_levels, ("-O0", "-O2")):
                 if level == "-O0":
-                    run(args.reference, "--target=" + TRIPLES[target], *flags, ref_level,
-                        "-fno-exceptions", "-fno-stack-protector", "-c", source, "-o", ref)
+                    if cl:
+                        run(args.reference, "/nologo", "/std:c++20", "/Zl", "/GS-", "/c",
+                            ref_level, source, "/Fo" + str(ref))
+                    else:
+                        run(args.reference, "--target=" + TRIPLES[target], *flags, ref_level,
+                            "-fno-exceptions", "-fno-stack-protector", "-c", source, "-o", ref)
                 for ld in args.ld or [None]:
                     linker = ["--ld=" + ld] if ld else []
                     run(args.compiler, "--target=" + target, *flags, *linker, level, source, ref, "-o", program)
@@ -64,7 +86,7 @@ def compare(args):
                     records.append({"target": target, "reference": ref_level, "level": level,
                                     "linker": ld or "default", "engine": engine, "result": 42})
     return {"compiler": run(args.compiler, "--version").splitlines()[0],
-            "reference": run(args.reference, "--version").splitlines()[0],
+            "reference": reference,
             "case": "variadic-calls", "checks": records}
 
 
@@ -72,7 +94,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", default="build/bin/cfcpp")
     parser.add_argument("--reference", default="clang++")
-    parser.add_argument("--targets", nargs="+", choices=TRIPLES, default=list(TRIPLES))
+    parser.add_argument("--targets", nargs="+", choices=TRIPLES)
     parser.add_argument("--ld", action="append", help="linker to test, repeat for multiple linkers")
     parser.add_argument("--json", type=Path)
     options = parser.parse_args()

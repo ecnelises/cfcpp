@@ -64,6 +64,8 @@ string Target::name() const {
     return "wasm64";
   if (arch == VM)
     return "vm";
+  if (abi == MSVC)
+    return "x86_64-windows-msvc";
   return string(arch == X64     ? "x86_64"
                 : arch == ARM64 ? "aarch64"
                                 : "riscv64") +
@@ -97,7 +99,9 @@ Result<Target> Target::parse(string name) {
     if (target.os == Linux &&
         (name == n + "-gnu" || name == a + "-unknown-linux-gnu"))
       return target;
-    if (target.os == Windows &&
+    if (target.abi == MSVC && name == a + "-pc-windows-msvc")
+      return target;
+    if (target.os == Windows && target.abi == Default &&
         (name == n + "-gnu" || name == a + "-w64-mingw32" ||
          name == a + "-pc-windows-gnu"))
       return target;

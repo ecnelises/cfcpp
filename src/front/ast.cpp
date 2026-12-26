@@ -1,4 +1,5 @@
 #include "front/ast.hpp"
+#include "front/msvc.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -318,6 +319,9 @@ string Context::mangle(const Function &f) const {
       return "_Z" + path(name, false, false, false, K::Void, false, false);
     return name;
   }
+  if (opt.target.abi == Target::MSVC)
+    if (auto symbol = msvc_symbol(f))
+      return *symbol;
   string s = "_Z" + path(f.name, f.is_const, f.ctor, f.dtor, f.ref_qualifier,
                          f.explicit_object(), f.is_volatile);
   if (f.params.empty() && !f.variadic)
@@ -360,7 +364,10 @@ Variable *Node::bit_field() const {
 }
 // Namespace objects in a named module carry the module domain in name.
 // Recompute this symbol for imported declarations as well.
-string Variable::object_symbol() const {
+string Variable::object_symbol(Target target) const {
+  if (target.abi == Target::MSVC)
+    if (auto decorated = msvc_symbol(*this))
+      return *decorated;
   if (name.contains("::") || name.contains("<"))
     return "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
   return name;

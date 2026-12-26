@@ -164,7 +164,7 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
     if (v.storage != Storage::Global || v.owner || v.name != id || v.binding ||
         v.block_static || v.is_static || v.anonymous_union || v.indeterminate ||
         v.no_unique_address || v.type->k == K::RRef ||
-        v.symbol != v.object_symbol() || ctx.names.contains(id) ||
+        v.symbol != v.object_symbol(ctx.opt.target) || ctx.names.contains(id) ||
         ctx.namespaces.contains(id) || ctx.overloads.contains(id) ||
         ctx.generic.contains(id))
       unsupported(v.loc, "object '" + unqualified(id) + "'");
@@ -217,7 +217,7 @@ void ModuleDeclarations::restore_objects(
     auto v = ctx.variable(id, type, loc, Storage::Global);
     v->declared_alignment.requested = align;
     v->alignment = std::max(align, 0);
-    v->symbol = v->object_symbol();
+    v->symbol = v->object_symbol(ctx.opt.target);
     v->external = !entry.defined;
     v->constant = entry.constant;
     v->thread_storage = entry.thread_storage;
@@ -280,7 +280,7 @@ void ModuleDeclarations::restore_objects(
       v->declared_at = ++r.declaration_count;
       v->declared_alignment.requested = align;
       v->alignment = std::max(align, 0);
-      v->symbol = v->object_symbol();
+      v->symbol = v->object_symbol(ctx.opt.target);
       v->external = !sf.defined;
       v->constant = sf.constant;
       v->thread_storage = sf.thread_storage;

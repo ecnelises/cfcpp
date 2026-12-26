@@ -323,15 +323,44 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     // Folding byte-identical COMDATs also merges the observable addresses
     // of distinct template specializations. Keep their C++ identities.
     auto pe_linker = linker(windows_linker());
+    bool msvc = t.abi == Target::MSVC && hosted &&
+                (!opt.sysroot.empty() || Target::host().os == Target::Windows);
     args = {pe_linker,
             "/nologo",
             "/opt:noicf",
-            "/nodefaultlib",
             "/subsystem:console",
             fs::path(pe_linker).stem() == "link" ? "/Brepro" : "/timestamp:0",
             t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
             "/out:" + path};
-    if (hosted && !opt.sysroot.empty()) {
+    if (!msvc)
+      args.push_back("/nodefaultlib");
+    if (msvc) {
+      // Let the SDK select the console entry point and consume .drectve
+      // from cl objects. Search an explicit target sysroot first.
+      if (!opt.sysroot.empty()) {
+        auto lib = opt.sysroot / "lib";
+        for (auto subdir : {"", "x64", "ucrt/x64", "um/x64"})
+          args.push_back("/libpath:" + (lib / subdir).string());
+      } else {
+#ifdef CFCPP_MSVCRT_DIR
+        args.push_back("/libpath:" CFCPP_MSVCRT_DIR);
+#endif
+#ifdef CFCPP_UCRT_DIR
+        args.push_back("/libpath:" CFCPP_UCRT_DIR);
+#endif
+#ifdef CFCPP_KERNEL32_DIR
+        args.push_back("/libpath:" CFCPP_KERNEL32_DIR);
+#endif
+      }
+      if (!opt.entry.empty())
+        args.push_back("/entry:" + opt.entry);
+      tail = {"/defaultlib:msvcrt",
+              "/defaultlib:vcruntime",
+              "/defaultlib:ucrt",
+              "/defaultlib:kernel32",
+              "/defaultlib:synchronization",
+              "/defaultlib:oldnames"};
+    } else if (hosted && !opt.sysroot.empty()) {
       auto lib = opt.sysroot / "lib";
       args.push_back("/libpath:" + lib.string());
       args.push_back("/entry:" + entry("mainCRTStartup"));
@@ -353,7 +382,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       }
     } else
       args.push_back("/entry:" + entry("main"));
-    if (hosted) {
+    if (hosted && !msvc) {
       for (string library : {"ucrtbase", "kernel32", "synchronization"}) {
         if (!opt.sysroot.empty() && library != "synchronization")
           continue;
@@ -373,8 +402,9 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   args.insert(args.end(), inputs.begin(), inputs.end());
   for (auto &flag : opt.link) {
     if (t.os == Target::Windows)
-      args.push_back(flag.starts_with("-L") ? "/libpath:" + flag.substr(2)
-                                            : "lib" + flag.substr(2) + ".a");
+      args.push_back(flag.starts_with("-L")  ? "/libpath:" + flag.substr(2)
+                     : t.abi == Target::MSVC ? flag.substr(2) + ".lib"
+                                             : "lib" + flag.substr(2) + ".a");
     else
       args.push_back(flag);
   }
