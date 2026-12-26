@@ -1012,7 +1012,10 @@ DependentClass::parse(Context &ctx, const Template &def) {
                    op == "%" || op == "^" || op == "&" || op == "|" ||
                    op == "~" || op == "!" || op == "<" || op == ">" ||
                    op == "<=" || op == ">=" || op == "==" || op == "!=" ||
-                   op == "<<" || op == ">>";
+                   op == "<<" || op == ">>" || op == "+=" || op == "-=" ||
+                   op == "*=" || op == "/=" || op == "%=" || op == "&=" ||
+                   op == "|=" || op == "^=" || op == "<<=" || op == ">>=" ||
+                   op == "++" || op == "--" || op == "->" || op == "<=>";
           };
           if (scan + 2 < members.size() && members[scan - 1].is("operator") &&
               members[scan + 1].is(")") && members[scan + 2].is("(")) {
@@ -1021,7 +1024,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             name_start = scan - 1;
             open_p = scan + 2;
             is_op = true;
-            valid_name = !saw_static;
+            valid_name = !saw_static || ctx.opt.dialect.year >= 23;
           } else if (scan >= s + 4 && members[scan - 3].is("operator") &&
                      members[scan - 2].is("[") && members[scan - 1].is("]")) {
             mname = "operator[]";
@@ -1029,7 +1032,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
             name_start = scan - 3;
             open_p = scan;
             is_op = true;
-            valid_name = !saw_static;
+            valid_name = !saw_static || ctx.opt.dialect.year >= 23;
           } else if (scan >= s + 3 && members[scan - 2].is("operator") &&
                      members[scan - 1].kind == Kind::Punct &&
                      supported_mem_op(members[scan - 1].text)) {
@@ -1092,10 +1095,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
                   auto ret_type_toks = members.subspan(s, name_start - s);
                   auto res_type = DependentType::parse(ctx, def, ret_type_toks,
                                                        0, body[1].text);
-                  if (!res_type ||
-                      std::ranges::any_of(res_type->layers, [](auto &l) {
-                        return l.kind == K::Ref || l.kind == K::RRef;
-                      }))
+                  if (!res_type)
                     return {};
                   PendingMethod pm;
                   pm.method.name = std::move(mname);
@@ -1364,7 +1364,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
     if (!pc.body_tokens.empty()) {
       pc.ctor.body = DependentValue::parse_return_body(
           ctx, def, pc.body_tokens, method_fields, pc.param_names, {},
-          has_bases, true, member_methods);
+          has_bases, true, member_methods, true);
       if (!pc.ctor.body)
         return {};
     }
@@ -1386,7 +1386,8 @@ DependentClass::parse(Context &ctx, const Template &def) {
                    pm.method.result.layers.empty();
     pm.method.return_expr = DependentValue::parse_return_body(
         ctx, def, pm.ret_tokens, allowed_fields, pm.param_names, self_name,
-        !pm.method.is_static && has_bases, is_void, allowed_methods);
+        !pm.method.is_static && has_bases, is_void, allowed_methods,
+        !pm.method.is_static);
     if (!pm.method.return_expr)
       return {};
     result->methods.push_back(std::move(pm.method));
@@ -1898,8 +1899,8 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     auto res = require_input(
         tm.result.substitute(ctx, def, scopes.back(), record.type));
     complete_class(res, tm.loc);
-    if (!res || res->ref() || res->is_volatile ||
-        (res->k != K::Void && res->incomplete()) ||
+    if (!res || res->is_volatile ||
+        (!res->ref() && res->k != K::Void && res->incomplete()) ||
         (tm.is_conversion && res->k == K::Void))
       diagnostic(tm.loc, "invalid return type in template member function");
     Function f;
@@ -2324,9 +2325,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   size_t ret_end = close_b;
   auto ret_type_toks = body.subspan(s, (scan - 1) - s);
   auto res_type = DependentType::parse(ctx, def, ret_type_toks);
-  if (!res_type || std::ranges::any_of(res_type->layers, [](auto &l) {
-        return l.kind == K::Ref || l.kind == K::RRef;
-      }))
+  if (!res_type)
     return {};
   auto fn = std::make_shared<DependentFunction>();
   fn->loc = fname_tok.loc;

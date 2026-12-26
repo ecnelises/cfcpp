@@ -2779,8 +2779,8 @@ void Parser::instantiate_semantic_function(const Template &def) {
   auto &fp = *def.func_pattern;
   auto res = require_input(fp.result.substitute(ctx, def, scopes.back()));
   complete_class(res, fp.loc);
-  if (!res || res->ref() || res->is_volatile ||
-      (res->k != K::Void && res->incomplete()))
+  if (!res || res->is_volatile ||
+      (!res->ref() && res->k != K::Void && res->incomplete()))
     diagnostic(fp.loc, "invalid return type in semantic function template");
   Function f;
   f.name = def.name;

@@ -262,6 +262,8 @@ Json DependentValue::json() const {
       result["template_args"] = std::move(targs);
     }
     result["arguments"] = std::move(args);
+  } else if (op == "this") {
+    result["kind"] = "this";
   } else if (op == "void_empty") {
     result["kind"] = "void-empty";
   } else if (op == "void_return") {
@@ -647,6 +649,7 @@ struct ValueReader {
   bool allow_this_fields = false;
   bool allow_assign = false;
   std::span<const string> methods;
+  bool allow_this = false;
   size_t count = 0;
   size_t nodes = 0;
 
@@ -739,6 +742,8 @@ struct ValueReader {
           return {};
         node->field_name = member.text;
       }
+    } else if (token.is("this") && allow_this) {
+      node->op = "this";
     } else if (token.is("static_cast") && !input.empty() &&
                input.front().is("<")) {
       next();
@@ -935,9 +940,9 @@ struct ValueReader {
                       ok = false;
                       break;
                     } else {
-                      auto val = DependentValue::parse(ctx, def, as, fields,
-                                                       false, method_params,
-                                                       false, false, methods);
+                      auto val = DependentValue::parse(
+                          ctx, def, as, fields, false, method_params, false,
+                          false, methods, allow_this);
                       if (!val) {
                         ok = false;
                         break;
@@ -981,9 +986,9 @@ struct ValueReader {
                         parsed_targs.push_back({std::nullopt, *sk, nullptr});
                         continue;
                       }
-                      auto val = DependentValue::parse(ctx, def, as, fields,
-                                                       false, method_params,
-                                                       false, false, methods);
+                      auto val = DependentValue::parse(
+                          ctx, def, as, fields, false, method_params, false,
+                          false, methods, allow_this);
                       if (!val) {
                         ok = false;
                         break;
@@ -1282,16 +1287,14 @@ struct ValueReader {
 };
 } // namespace
 
-ValuePattern DependentValue::parse(Context &ctx, const Template &def,
-                                   std::span<const Token> tokens,
-                                   std::span<const string> fields,
-                                   bool allow_init,
-                                   std::span<const string> method_params,
-                                   bool allow_this_fields, bool allow_assign,
-                                   std::span<const string> methods) {
+ValuePattern DependentValue::parse(
+    Context &ctx, const Template &def, std::span<const Token> tokens,
+    std::span<const string> fields, bool allow_init,
+    std::span<const string> method_params, bool allow_this_fields,
+    bool allow_assign, std::span<const string> methods, bool allow_this) {
   ValueReader reader{ctx,          def,           tokens,
                      fields,       method_params, allow_this_fields,
-                     allow_assign, methods};
+                     allow_assign, methods,       allow_this};
   auto value =
       allow_init && !tokens.empty() && tokens.front().is("{")
           ? reader.initializer(0)
@@ -1303,7 +1306,7 @@ ValuePattern DependentValue::parse_return_body(
     Context &ctx, const Template &def, std::span<const Token> body_tokens,
     std::span<const string> fields, std::span<const string> method_params,
     string_view self_name, bool allow_this_fields, bool allow_void,
-    std::span<const string> methods) {
+    std::span<const string> methods, bool allow_this) {
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
     int depth = 0;
@@ -1421,7 +1424,7 @@ ValuePattern DependentValue::parse_return_body(
     auto init_toks = decl_toks.subspan(eq + 1);
     node->left =
         DependentValue::parse(ctx, def, init_toks, fields, false, cur_params,
-                              allow_this_fields, false, methods);
+                              allow_this_fields, false, methods, allow_this);
     return node->left ? node : nullptr;
   };
   auto parse_stmt = [&](auto &&self_fn, std::span<const Token> toks,
@@ -1486,7 +1489,7 @@ ValuePattern DependentValue::parse_return_body(
         expr_toks = expr_toks.subspan(1);
       return DependentValue::parse(ctx, def, expr_toks, fields, true,
                                    cur_params, allow_this_fields, false,
-                                   methods);
+                                   methods, allow_this);
     }
     auto parse_if =
         [&](auto &&self_if, std::span<const Token> if_toks, unsigned if_depth,
@@ -1510,7 +1513,7 @@ ValuePattern DependentValue::parse_return_body(
       auto cond_toks = if_toks.subspan(pos + 1, close_p - (pos + 1));
       auto cond =
           DependentValue::parse(ctx, def, cond_toks, fields, false, params,
-                                allow_this_fields, false, methods);
+                                allow_this_fields, false, methods, allow_this);
       if (!cond)
         return {{}, 0};
       size_t arm_start = close_p + 1;
@@ -1691,7 +1694,8 @@ ValuePattern DependentValue::parse_return_body(
         return {};
       auto cond = DependentValue::parse(
           ctx, def, toks.subspan(after_body + 2, close_p - (after_body + 2)),
-          fields, false, cur_params, allow_this_fields, false, methods);
+          fields, false, cur_params, allow_this_fields, false, methods,
+          allow_this);
       if (!cond)
         return {};
       auto node = std::make_shared<DependentValue>();
@@ -1716,9 +1720,9 @@ ValuePattern DependentValue::parse_return_body(
       if (close_p >= toks.size() || close_p <= 2 ||
           close_p + 1 >= toks.size() || !toks[close_p + 1].is("{"))
         return {};
-      auto cond = DependentValue::parse(ctx, def, toks.subspan(2, close_p - 2),
-                                        fields, false, cur_params,
-                                        allow_this_fields, false, methods);
+      auto cond = DependentValue::parse(
+          ctx, def, toks.subspan(2, close_p - 2), fields, false, cur_params,
+          allow_this_fields, false, methods, allow_this);
       if (!cond)
         return {};
       size_t close_b = find_match(toks, close_p + 1, "{", "}");
@@ -1765,7 +1769,7 @@ ValuePattern DependentValue::parse_return_body(
             return {};
           case_val = DependentValue::parse(
               ctx, def, sw_toks.subspan(idx + 1, colon - (idx + 1)), fields,
-              false, cur_params, allow_this_fields, false, methods);
+              false, cur_params, allow_this_fields, false, methods, allow_this);
           if (!case_val)
             return {};
           idx = colon + 1;
@@ -1838,9 +1842,9 @@ ValuePattern DependentValue::parse_return_body(
       size_t close_p = find_match(toks, 1, "(", ")");
       if (close_p >= toks.size() || close_p <= 2)
         return {};
-      auto cond = DependentValue::parse(ctx, def, toks.subspan(2, close_p - 2),
-                                        fields, false, cur_params,
-                                        allow_this_fields, false, methods);
+      auto cond = DependentValue::parse(
+          ctx, def, toks.subspan(2, close_p - 2), fields, false, cur_params,
+          allow_this_fields, false, methods, allow_this);
       if (!cond)
         return {};
       auto [loop_body, after_loop] = parse_loop_body(close_p + 1);
@@ -1902,7 +1906,7 @@ ValuePattern DependentValue::parse_return_body(
         } else {
           init_expr = DependentValue::parse(ctx, def, init_toks, fields, false,
                                             cur_params, allow_this_fields, true,
-                                            methods);
+                                            methods, allow_this);
           if (!init_expr)
             return {};
         }
@@ -1911,7 +1915,7 @@ ValuePattern DependentValue::parse_return_body(
       if (!cond_toks.empty()) {
         cond = DependentValue::parse(ctx, def, cond_toks, fields, false,
                                      cur_params, allow_this_fields, false,
-                                     methods);
+                                     methods, allow_this);
         if (!cond) {
           if (pushed_local)
             cur_params.pop_back();
@@ -1919,9 +1923,9 @@ ValuePattern DependentValue::parse_return_body(
         }
       }
       if (!step_toks.empty()) {
-        step =
-            DependentValue::parse(ctx, def, step_toks, fields, false,
-                                  cur_params, allow_this_fields, true, methods);
+        step = DependentValue::parse(ctx, def, step_toks, fields, false,
+                                     cur_params, allow_this_fields, true,
+                                     methods, allow_this);
         if (!step) {
           if (pushed_local)
             cur_params.pop_back();
@@ -1975,7 +1979,7 @@ ValuePattern DependentValue::parse_return_body(
     auto stmt_toks = toks.subspan(0, esemi);
     auto stmt_expr =
         DependentValue::parse(ctx, def, stmt_toks, fields, false, cur_params,
-                              allow_this_fields, true, methods);
+                              allow_this_fields, true, methods, allow_this);
     if (!stmt_expr)
       return {};
     if (esemi + 1 == toks.size()) {
@@ -2185,6 +2189,13 @@ Result<Expr> DependentValue::substitute(
         return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
                        node.loc);
       }
+    }
+    if (node.op == "this") {
+      if (!self)
+        return failure(
+            "invalid use of 'this' outside a non-static member function",
+            "E.sema", node.loc);
+      return ctx.use(self, node.loc);
     }
     if (!node.field_name.empty()) {
       if (!self || !owner)

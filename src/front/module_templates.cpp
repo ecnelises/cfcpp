@@ -617,7 +617,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
             (m.is_conversion && (m.is_static || !m.params.empty())) ||
             (!m.is_conversion &&
              (m.is_explicit ||
-              (m.is_static && m.name.starts_with("operator")))))
+              (m.is_static && m.name.starts_with("operator") &&
+               !(ctx.opt.dialect.year >= 23 &&
+                 (m.name == "operator()" || m.name == "operator[]"))))))
           invalid(m.location, "invalid member function in template");
         DependentClass::Method dm{m.name,
                                   m.location,

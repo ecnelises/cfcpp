@@ -465,7 +465,8 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
                         bool allow_member_calls = false,
                         size_t method_param_count = 0, bool allow_if = false,
                         bool ordinary_params = false,
-                        bool allow_inherited_fields = false) {
+                        bool allow_inherited_fields = false,
+                        bool allow_this = false) {
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
@@ -764,6 +765,9 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
                            can_continue, false);
       node->third =
           self(self, part.at("body"), depth + 1, true, true, true, false);
+    } else if (kind == "this") {
+      require(allow_this);
+      node->op = "this";
     } else if (kind == "void-stmt") {
       require(in_if);
       node->op = "void_stmt";
@@ -2522,7 +2526,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(!is_defaulted && !is_deleted);
             tc.body = read_value(crow.at("body"), entry.parameters,
                                  earlier_fields, true, tc.params.size(), true,
-                                 false, !body.bases.empty());
+                                 false, !body.bases.empty(), true);
           }
           body.ctors.push_back(std::move(tc));
         }
@@ -2571,7 +2575,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           else {
             identifier(mname, dialect, true);
             require(!is_explicit &&
-                    !(is_static && mname.starts_with("operator")));
+                    !(is_static && mname.starts_with("operator") &&
+                      !(dialect.year >= 23 &&
+                        (mname == "operator()" || mname == "operator[]"))));
           }
           require(!(is_static && is_const) && !(is_constexpr && is_consteval));
           ClassTemplate::TemplateMethod tm{mname,
@@ -2611,10 +2617,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           }
           if (is_conversion)
             require(tm.params.empty());
-          tm.return_expr = read_value(
-              mrow.at("return_expr"), entry.parameters,
-              is_static ? std::span<const string>{} : earlier_fields, true,
-              tm.params.size(), true, false, !is_static && !body.bases.empty());
+          tm.return_expr =
+              read_value(mrow.at("return_expr"), entry.parameters,
+                         is_static ? std::span<const string>{} : earlier_fields,
+                         true, tm.params.size(), true, false,
+                         !is_static && !body.bases.empty(), !is_static);
           body.methods.push_back(std::move(tm));
         }
       }
