@@ -946,12 +946,12 @@ bool Parser::decl_start() const {
         --depth;
       ++i;
     }
-    if (is("::", i)) {
-      template_scope = true;
+    if (!is("::", i))
+      return false;
+    template_scope = true;
+    ++i;
+    if (is("template", i))
       ++i;
-      if (is("template", i))
-        ++i;
-    }
   }
   if (!saw_splice || template_scope)
     while (peek(i).id()) {
