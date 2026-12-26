@@ -1983,6 +1983,79 @@ Json ModuleDeclarations::json() const {
         }
         rec["methods"] = std::move(ms);
       }
+      if (!r.member_templates.empty()) {
+        Json::Array mts;
+        for (auto &mt : r.member_templates) {
+          Json::Array tparams;
+          for (auto &param : mt.template_params) {
+            Json item{{"name", param.name}};
+            if (param.is_pack)
+              item["pack"] = true;
+            if (param.is_template) {
+              item["kind"] = "template";
+              Json::Array tps;
+              for (const auto &sub : param.template_params) {
+                Json srow{{"name", sub.name}};
+                if (!sub.is_type())
+                  srow["value_type"] = sub.value_type;
+                tps.push_back(std::move(srow));
+              }
+              item["parameters"] = std::move(tps);
+            } else if (!param.is_type()) {
+              if (param.value_type_desc)
+                item["type_desc"] = describe(*param.value_type_desc);
+              else {
+                item["value_type"] = param.value_type;
+                if (param.enum_value_type)
+                  item["enum_value_type"] = true;
+              }
+            }
+            if (param.default_value)
+              item["default_value"] = param.default_value->json();
+            if (param.fallback)
+              item["default_type"] = describe(*param.fallback);
+            tparams.push_back(std::move(item));
+          }
+          Json::Array ps;
+          for (auto &p : mt.params) {
+            Json prow{{"name", p.name},
+                      {"location", site(p.location)},
+                      {"type", describe(p.type)}};
+            if (p.is_pack)
+              prow["pack"] = true;
+            if (p.default_value)
+              prow["default"] = p.default_value->json();
+            ps.push_back(std::move(prow));
+          }
+          Json mtrow{{"name", mt.name},
+                     {"location", site(mt.location)},
+                     {"template_parameters", std::move(tparams)},
+                     {"parameters", std::move(ps)},
+                     {"return_expr", mt.return_expr->json()},
+                     {"static", mt.is_static},
+                     {"const", mt.is_const},
+                     {"constexpr", mt.is_constexpr},
+                     {"consteval", mt.is_consteval},
+                     {"noexcept", mt.is_noexcept}};
+          if (mt.deduced_result != DeducedReturn::None)
+            mtrow["deduced_result"] =
+                mt.deduced_result == DeducedReturn::DecltypeAuto
+                    ? "decltype(auto)"
+                    : "auto";
+          else
+            mtrow["result"] = describe(mt.result);
+          if (mt.ref_qualifier != K::Void)
+            mtrow["ref"] = mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+          if (mt.noexcept_expr)
+            mtrow["noexcept_expr"] = mt.noexcept_expr->json();
+          if (mt.constraint_expr)
+            mtrow["constraint_expr"] = mt.constraint_expr->json();
+          if (mt.access != Access::Public)
+            mtrow["access"] = access_name(mt.access);
+          mts.push_back(std::move(mtrow));
+        }
+        rec["member_templates"] = std::move(mts);
+      }
       row["record"] = std::move(rec);
     } else if (def.variable) {
       auto &vp = *def.variable;
@@ -3252,6 +3325,154 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 implicit_obj && !body.bases.empty(), implicit_obj, true);
           }
           body.methods.push_back(std::move(tm));
+        }
+      }
+      if (!record.get("member_templates").null()) {
+        require(!body.is_union);
+        for (auto &mtrow : record.at("member_templates").array()) {
+          auto &mtname = mtrow.at("name").str();
+          identifier(mtname, dialect);
+          bool is_static = mtrow.at("static").boolean();
+          bool is_const = mtrow.at("const").boolean();
+          bool is_constexpr = mtrow.at("constexpr").boolean();
+          bool is_consteval = mtrow.at("consteval").boolean();
+          bool is_noexcept = mtrow.at("noexcept").boolean();
+          require(!(is_static && is_const) && !(is_constexpr && is_consteval));
+          K ref_qualifier = K::Void;
+          if (!mtrow.get("ref").null()) {
+            auto &rk = mtrow.at("ref").str();
+            require(!is_static && (rk == "lvalue" || rk == "rvalue"));
+            ref_qualifier = rk == "rvalue" ? K::RRef : K::Ref;
+          }
+          ClassTemplate::TemplateMemberTemplate mt;
+          mt.name = mtname;
+          mt.location = site(mtrow);
+          mt.access = read_access(mtrow);
+          mt.is_static = is_static;
+          mt.is_const = is_const;
+          mt.is_constexpr = is_constexpr;
+          mt.is_consteval = is_consteval;
+          mt.is_noexcept = is_noexcept;
+          mt.ref_qualifier = ref_qualifier;
+          auto &tparams = mtrow.at("template_parameters").array();
+          require(!tparams.empty());
+          FileSet tseen;
+          bool tdefaults = false;
+          for (size_t pi = 0; pi < tparams.size(); ++pi) {
+            auto &p = tparams[pi];
+            auto &id = p.at("name").str();
+            identifier(id, dialect);
+            require(tseen.insert(id).second);
+            TemplateParameter item{id};
+            if (!p.get("pack").null())
+              item.is_pack = p.at("pack").boolean();
+            if (!p.get("kind").null() && p.at("kind").str() == "template") {
+              require(!item.is_pack && p.get("type_desc").null() &&
+                      p.get("value_type").null());
+              item.is_template = true;
+              auto &tps = p.at("parameters").array();
+              require(!tps.empty());
+              for (const auto &sub : tps) {
+                auto &sn = sub.at("name").str();
+                identifier(sn, dialect);
+                TemplateParameter tp{sn};
+                if (!sub.get("value_type").null())
+                  tp.value_type = sub.at("value_type").str();
+                item.template_params.push_back(std::move(tp));
+              }
+            } else if (!p.get("type_desc").null()) {
+              require(p.get("value_type").null());
+              item.value_type_desc = type(p.at("type_desc"));
+            } else if (!p.get("value_type").null()) {
+              auto &vname = p.at("value_type").str();
+              bool is_enum_val = !p.get("enum_value_type").null() &&
+                                 p.at("enum_value_type").boolean();
+              if (is_enum_val) {
+                require(!vname.empty());
+                item.enum_value_type = true;
+              } else {
+                require(vname == "auto" ||
+                        DependentValue::scalar_kind(vname).has_value());
+              }
+              item.value_type = vname;
+            }
+            vector<TemplateParameter> cur_combined = entry.parameters;
+            cur_combined.insert(cur_combined.end(), mt.template_params.begin(),
+                                mt.template_params.end());
+            if (!p.get("default_type").null()) {
+              require(item.is_type());
+              item.fallback = read_pattern(p.at("default_type"), cur_combined);
+            }
+            if (!p.get("default_value").null()) {
+              require(!item.is_type());
+              item.default_value =
+                  read_value(p.at("default_value"), cur_combined);
+            }
+            require(!item.is_pack || (pi + 1 == tparams.size() &&
+                                      !item.fallback && !item.default_value));
+            if (item.fallback || item.default_value)
+              tdefaults = true;
+            else
+              require(!tdefaults);
+            mt.template_params.push_back(std::move(item));
+          }
+          vector<TemplateParameter> combined_params = entry.parameters;
+          combined_params.insert(combined_params.end(),
+                                 mt.template_params.begin(),
+                                 mt.template_params.end());
+          if (!mtrow.get("deduced_result").null()) {
+            require(mtrow.get("result").null());
+            auto &dk = mtrow.at("deduced_result").str();
+            require(dk == "auto" || dk == "decltype(auto)");
+            mt.deduced_result = dk == "decltype(auto)"
+                                    ? DeducedReturn::DecltypeAuto
+                                    : DeducedReturn::Auto;
+          } else {
+            mt.result =
+                read_pattern(mtrow.at("result"), combined_params, 0, true);
+          }
+          if (!mtrow.get("noexcept_expr").null()) {
+            require(!is_noexcept);
+            mt.noexcept_expr =
+                read_value(mtrow.at("noexcept_expr"), combined_params);
+          }
+          if (!mtrow.get("constraint_expr").null())
+            mt.constraint_expr =
+                read_value(mtrow.at("constraint_expr"), combined_params);
+          FileSet pseen;
+          bool saw_default = false;
+          std::optional<size_t> cur_method_pack;
+          auto &mparams = mtrow.at("parameters").array();
+          for (size_t pi = 0; pi < mparams.size(); ++pi) {
+            auto &p = mparams[pi];
+            auto &pid = p.at("name").str();
+            if (!pid.empty()) {
+              identifier(pid, dialect);
+              require(pseen.insert(pid).second);
+            }
+            bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
+            if (is_pack) {
+              require(pi + 1 == mparams.size() && p.get("default").null());
+              cur_method_pack = pi;
+            }
+            ValuePattern dval;
+            if (!p.get("default").null()) {
+              saw_default = true;
+              dval = read_value(p.at("default"), combined_params);
+            } else {
+              require(!saw_default);
+            }
+            mt.params.push_back(
+                {pid, site(p),
+                 read_pattern(p.at("type"), combined_params, 0, true),
+                 std::move(dval), false, is_pack});
+          }
+          mt.return_expr = read_value(
+              mtrow.at("return_expr"), combined_params,
+              !is_static ? earlier_fields : std::span<const string>{}, true,
+              mt.params.size(), true, false, !is_static && !body.bases.empty(),
+              !is_static, true, cur_method_pack);
+          body.member_templates.push_back(std::move(mt));
         }
       }
       entry.record = std::move(body);

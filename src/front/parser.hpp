@@ -619,6 +619,9 @@ class Parser {
                        ReflectedFunctions *reflected = nullptr);
 
 public:
+  static bool parse_template_head(Context &ctx, const Template &def,
+                                  std::span<const Token> tokens,
+                                  Template &inner_def, size_t &consumed);
   Parser(Context &c, Tokens tokens);
   void translation_unit();
   Tokens normalize_template_type(const Template &def, Tokens tokens,

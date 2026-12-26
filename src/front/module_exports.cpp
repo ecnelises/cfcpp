@@ -581,6 +581,52 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             }
             rec["methods"] = std::move(ms);
           }
+          if (!r.member_templates.empty()) {
+            Json::Array mts;
+            for (auto &mt : r.member_templates) {
+              Json::Array ps;
+              for (auto &p : mt.params) {
+                Json prow{{"name", p.name},
+                          {"location", location(p.loc)},
+                          {"type", type_pattern(p.type, domains)}};
+                if (p.is_pack)
+                  prow["pack"] = true;
+                if (p.default_value)
+                  prow["default"] = p.default_value->json();
+                ps.push_back(std::move(prow));
+              }
+              Json mtrow{{"name", mt.name},
+                         {"location", location(mt.loc)},
+                         {"template_parameters",
+                          parameters(mt.template_params, domains, semantic)},
+                         {"parameters", std::move(ps)},
+                         {"return_expr", mt.return_expr->json()},
+                         {"static", mt.is_static},
+                         {"const", mt.is_const},
+                         {"constexpr", mt.is_constexpr},
+                         {"consteval", mt.is_consteval},
+                         {"noexcept", mt.is_noexcept}};
+              if (mt.deduced_result != DeducedReturn::None)
+                mtrow["deduced_result"] =
+                    mt.deduced_result == DeducedReturn::DecltypeAuto
+                        ? "decltype(auto)"
+                        : "auto";
+              else
+                mtrow["result"] = type_pattern(mt.result, domains);
+              if (mt.ref_qualifier != K::Void)
+                mtrow["ref"] =
+                    mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
+              if (mt.noexcept_expr)
+                mtrow["noexcept_expr"] = mt.noexcept_expr->json();
+              if (mt.constraint_expr)
+                mtrow["constraint_expr"] = mt.constraint_expr->json();
+              if (mt.access != Access::Public)
+                mtrow["access"] =
+                    mt.access == Access::Private ? "private" : "protected";
+              mts.push_back(std::move(mtrow));
+            }
+            rec["member_templates"] = std::move(mts);
+          }
           pattern["record"] = std::move(rec);
         }
         if (t->constraint_expr && (semantic || t->constraint.empty()))

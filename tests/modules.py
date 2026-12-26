@@ -1863,6 +1863,43 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_member_templates(self):
+            flags = ("--target=vm", "-std=c++23")
+            for name in ("semantic_member_templates.cppm",
+                         "semantic-member-templates.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_member_templates.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_member_templates.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_member_templates.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"member_templates"', dumped)
+            (self.path / "semantic_member_templates.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_member_templates.cfmi",
+                        "semantic-member-templates.cpp")
+            self.write("bad_mt.cpp",
+                       "import semantic_member_templates;\n"
+                       "int main() { return Box<int>{1}.add_wide(short{2}); }\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_member_templates.cfmi",
+                            "bad_mt.cpp")
+            self.fixture("semantic_member_templates.cppm")
+            self.invoke("", "-std=c++23", "-c",
+                        "semantic_member_templates.cppm", "-o", "smt.o",
+                        "--module-semantic-only", "--module-output=smt.cfmi")
+            (self.path / "semantic_member_templates.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2", "--module-file=smt.cfmi",
+                        "semantic-member-templates.cpp", "smt.o", "-o",
+                        "smt-app")
+            self.assertEqual(
+                subprocess.run([self.path / "smt-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_delete_decay(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_delete_decay.cppm",

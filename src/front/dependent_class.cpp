@@ -291,6 +291,14 @@ DependentClass::parse(Context &ctx, const Template &def) {
     Tokens ret_tokens;
   };
   vector<PendingMethod> pending_methods;
+  struct PendingMemberTemplate {
+    MemberTemplate mt;
+    Template combined_def;
+    vector<string> param_names;
+    std::optional<size_t> method_pack;
+    Tokens ret_tokens;
+  };
+  vector<PendingMemberTemplate> pending_member_templates;
   auto parse_delete_tail = [&](size_t start, string &reason,
                                size_t &next_pos) -> bool {
     if (start + 2 >= members.size() || !members[start].is("=") ||
@@ -809,6 +817,322 @@ DependentClass::parse(Context &ctx, const Template &def) {
         if (is_friend)
           return {};
       }
+    }
+    if (!result->is_union && members.size() >= 8 && members[0].is("template") &&
+        members[1].is("<")) {
+      Template inner_def;
+      size_t s = 0;
+      if (!Parser::parse_template_head(ctx, def, members, inner_def, s))
+        return {};
+      for (size_t pi = 0; pi < inner_def.params.size(); ++pi) {
+        const auto &param = inner_def.params[pi];
+        bool pack_ok = param.pack && pi + 1 == inner_def.params.size() &&
+                       !param.has_default();
+        bool ttp_ok = param.template_params && !param.pack &&
+                      !param.template_params->empty() &&
+                      param.template_constraint.empty() &&
+                      std::ranges::all_of(
+                          *param.template_params, [](const TemplateParam &tp) {
+                            return !tp.pack && !tp.template_params &&
+                                   (tp.type || DependentValue::supported(tp));
+                          });
+        if ((param.pack && !pack_ok) || (param.template_params && !ttp_ok) ||
+            (!param.type && !DependentValue::supported(param)))
+          return {};
+      }
+      if (s >= members.size())
+        return {};
+      Template combined_def = def;
+      combined_def.params.insert(combined_def.params.end(),
+                                 inner_def.params.begin(),
+                                 inner_def.params.end());
+      for (size_t pi = 0; pi < inner_def.params.size(); ++pi) {
+        auto &param = inner_def.params[pi];
+        if (!param.has_default())
+          continue;
+        if (param.type) {
+          auto dt = DependentType::parse(ctx, combined_def, param.fallback, 0,
+                                         body[1].text);
+          if (!dt)
+            return {};
+          param.default_type = std::make_shared<DependentType>(std::move(*dt));
+        } else {
+          auto dv = DependentValue::parse(ctx, combined_def, param.fallback);
+          if (!dv)
+            return {};
+          param.default_value = std::move(dv);
+        }
+      }
+      bool saw_static = false, saw_constexpr = false, saw_consteval = false,
+           saw_inline = false;
+      while (s < members.size() &&
+             (members[s].is("static") || members[s].is("constexpr") ||
+              members[s].is("consteval") || members[s].is("inline"))) {
+        bool &flag = members[s].is("static")      ? saw_static
+                     : members[s].is("constexpr") ? saw_constexpr
+                     : members[s].is("consteval") ? saw_consteval
+                                                  : saw_inline;
+        if (flag)
+          return {};
+        flag = true;
+        ++s;
+      }
+      if (saw_constexpr && saw_consteval)
+        return {};
+      auto scan = s;
+      while (scan < members.size() && !members[scan].is(";") &&
+             !members[scan].is("=") && !members[scan].is("{") &&
+             !members[scan].is("(")) {
+        if (members[scan].is("decltype") && scan + 1 < members.size() &&
+            members[scan + 1].is("(")) {
+          int pd = 1;
+          scan += 2;
+          while (scan < members.size() && pd > 0) {
+            if (members[scan].is("("))
+              ++pd;
+            else if (members[scan].is(")"))
+              --pd;
+            ++scan;
+          }
+          continue;
+        }
+        ++scan;
+      }
+      if (scan >= members.size() || !members[scan].is("(") || scan < s + 2)
+        return {};
+      auto &mname_tok = members[scan - 1];
+      if (!mname_tok.id() || keyword(mname_tok.text) ||
+          mname_tok.text == body[1].text || mname_tok.text == "operator" ||
+          std::ranges::find(combined_def.params, mname_tok.text,
+                            &TemplateParam::name) != combined_def.params.end())
+        return {};
+      size_t open_p = scan;
+      int pdepth = 0;
+      size_t close_p = open_p;
+      while (close_p < members.size()) {
+        if (members[close_p].is("("))
+          ++pdepth;
+        else if (members[close_p].is(")")) {
+          if (--pdepth == 0)
+            break;
+        }
+        ++close_p;
+      }
+      if (close_p >= members.size() || pdepth != 0)
+        return {};
+      size_t tail = close_p + 1;
+      bool is_const = false, is_noexcept = false;
+      ValuePattern noexcept_expr;
+      K ref_qualifier = K::Void;
+      if (!saw_static && tail < members.size() && members[tail].is("const")) {
+        is_const = true;
+        ++tail;
+      }
+      if (!saw_static && tail < members.size() &&
+          (members[tail].is("&") || members[tail].is("&&"))) {
+        ref_qualifier = members[tail].is("&&") ? K::RRef : K::Ref;
+        ++tail;
+      }
+      if (tail < members.size() && members[tail].is("noexcept")) {
+        ++tail;
+        if (tail < members.size() && members[tail].is("(")) {
+          if (!parse_paren_value(ctx, combined_def, members, tail,
+                                 noexcept_expr))
+            return {};
+        } else {
+          is_noexcept = true;
+        }
+      }
+      bool has_trailing_ret = false;
+      size_t tr_start = 0, tr_end = 0;
+      if (tail < members.size() && members[tail].is("->")) {
+        if ((scan - 1) - s != 1 || !members[s].is("auto"))
+          return {};
+        if (!parse_trailing_ret(members, tail, tr_start, tr_end))
+          return {};
+        has_trailing_ret = true;
+      }
+      ValuePattern constraint_expr;
+      if (!inner_def.constraint.empty()) {
+        constraint_expr =
+            DependentValue::parse(ctx, combined_def, inner_def.constraint);
+        if (!constraint_expr)
+          return {};
+      }
+      if (tail < members.size() && members[tail].is("requires")) {
+        ValuePattern extra;
+        if (!parse_requires_expr(ctx, combined_def, members, tail, extra,
+                                 false))
+          return {};
+        if (constraint_expr) {
+          auto both = std::make_shared<DependentValue>();
+          both->loc = constraint_expr->loc;
+          both->op = "&&";
+          both->left = std::move(constraint_expr);
+          both->right = std::move(extra);
+          constraint_expr = std::move(both);
+        } else {
+          constraint_expr = std::move(extra);
+        }
+      }
+      if (tail + 1 >= members.size() || !members[tail].is("{"))
+        return {};
+      int bdepth = 0;
+      size_t close_b = tail;
+      while (close_b < members.size()) {
+        if (members[close_b].is("{"))
+          ++bdepth;
+        else if (members[close_b].is("}")) {
+          if (--bdepth == 0)
+            break;
+        }
+        ++close_b;
+      }
+      if (close_b >= members.size() || bdepth != 0)
+        return {};
+      auto ret_type_toks = has_trailing_ret
+                               ? members.subspan(tr_start, tr_end - tr_start)
+                               : members.subspan(s, (scan - 1) - s);
+      DeducedReturn deduced_result = DeducedReturn::None;
+      DependentType parsed_res;
+      if (!has_trailing_ret && ret_type_toks.size() == 1 &&
+          ret_type_toks[0].is("auto")) {
+        deduced_result = DeducedReturn::Auto;
+      } else if (!has_trailing_ret && ret_type_toks.size() == 4 &&
+                 ret_type_toks[0].is("decltype") && ret_type_toks[1].is("(") &&
+                 ret_type_toks[2].is("auto") && ret_type_toks[3].is(")")) {
+        deduced_result = DeducedReturn::DecltypeAuto;
+      } else {
+        auto res_type = DependentType::parse(ctx, combined_def, ret_type_toks,
+                                             0, body[1].text);
+        if (!res_type)
+          return {};
+        parsed_res = std::move(*res_type);
+      }
+      PendingMemberTemplate pmt;
+      pmt.mt.name = mname_tok.text;
+      pmt.mt.loc = mname_tok.loc;
+      pmt.mt.template_params = std::move(inner_def.params);
+      pmt.mt.result = std::move(parsed_res);
+      pmt.mt.deduced_result = deduced_result;
+      pmt.mt.constraint_expr = std::move(constraint_expr);
+      pmt.mt.access = current_access;
+      pmt.mt.is_static = saw_static;
+      pmt.mt.is_const = is_const;
+      pmt.mt.is_constexpr = saw_constexpr;
+      pmt.mt.is_consteval = saw_consteval;
+      pmt.mt.is_noexcept = is_noexcept;
+      pmt.mt.ref_qualifier = ref_qualifier;
+      pmt.mt.noexcept_expr = std::move(noexcept_expr);
+      pmt.combined_def = std::move(combined_def);
+      auto plist = members.subspan(open_p + 1, close_p - (open_p + 1));
+      FileSet pseen;
+      bool saw_default = false;
+      while (!plist.empty()) {
+        int angle = 0, paren = 0, bracket = 0, brace = 0;
+        size_t comma = 0;
+        size_t eq = size_t(-1);
+        while (comma < plist.size()) {
+          auto &tok = plist[comma];
+          if (!angle && !paren && !bracket && !brace) {
+            if (tok.is(","))
+              break;
+            if (tok.is("=") && eq == size_t(-1))
+              eq = comma;
+          }
+          if (tok.is("("))
+            ++paren;
+          else if (tok.is(")") && paren > 0)
+            --paren;
+          else if (tok.is("["))
+            ++bracket;
+          else if (tok.is("]") && bracket > 0)
+            --bracket;
+          else if (tok.is("{"))
+            ++brace;
+          else if (tok.is("}") && brace > 0)
+            --brace;
+          else if (!paren && !bracket && !brace && tok.is("<"))
+            ++angle;
+          else if (!paren && !bracket && !brace && tok.is(">") && angle > 0)
+            --angle;
+          else if (!paren && !bracket && !brace && tok.is(">>") && angle > 0)
+            angle = angle >= 2 ? angle - 2 : 0;
+          ++comma;
+        }
+        auto part = plist.first(comma);
+        if (part.empty())
+          return {};
+        size_t dots_count = 0;
+        size_t dots_pos = size_t(-1);
+        for (size_t i = 0; i < part.size(); ++i) {
+          if (part[i].is("...") &&
+              (i + 1 >= part.size() || !part[i + 1].is("["))) {
+            ++dots_count;
+            dots_pos = i;
+          }
+        }
+        bool is_pack = false;
+        Tokens pack_decl_buf;
+        std::span<const Token> decl_part = part;
+        if (dots_count > 0) {
+          if (dots_count > 1 || comma != plist.size() || eq != size_t(-1))
+            return {};
+          if (dots_pos + 1 != part.size() &&
+              !(dots_pos + 2 == part.size() && part.back().id() &&
+                !keyword(part.back().text)))
+            return {};
+          pack_decl_buf.assign(part.begin(), part.end());
+          pack_decl_buf.erase(pack_decl_buf.begin() + dots_pos);
+          decl_part = pack_decl_buf;
+          is_pack = true;
+        }
+        ValuePattern dval;
+        if (eq != size_t(-1)) {
+          if (eq == 0 || eq + 1 >= part.size())
+            return {};
+          saw_default = true;
+          dval = DependentValue::parse(ctx, pmt.combined_def,
+                                       part.subspan(eq + 1), {}, true);
+          if (!dval)
+            return {};
+          decl_part = part.first(eq);
+        } else if (saw_default) {
+          return {};
+        }
+        string pname;
+        Loc ploc;
+        Tokens ptype_buf;
+        auto ptype_span = split_param_declarator(pmt.combined_def, decl_part,
+                                                 pname, ploc, ptype_buf);
+        if (!pname.empty() && !pseen.insert(pname).second)
+          return {};
+        auto ptype = DependentType::parse(ctx, pmt.combined_def, ptype_span, 0,
+                                          body[1].text, is_pack);
+        if (!ptype)
+          return {};
+        if (is_pack && (!ptype->parameter ||
+                        !pmt.combined_def.params[*ptype->parameter].pack ||
+                        ptype->pack_index))
+          return {};
+        if (is_pack)
+          pmt.method_pack = pmt.mt.params.size();
+        MethodParam mp{pname, ploc, std::move(*ptype), std::move(dval)};
+        mp.is_pack = is_pack;
+        pmt.mt.params.push_back(std::move(mp));
+        pmt.param_names.push_back(std::move(pname));
+        if (comma == plist.size())
+          break;
+        plist = plist.subspan(comma + 1);
+      }
+      pmt.ret_tokens.assign(members.begin() + tail + 1,
+                            members.begin() + close_b);
+      pending_member_templates.push_back(std::move(pmt));
+      size_t next_pos = close_b + 1;
+      if (next_pos < members.size() && members[next_pos].is(";"))
+        ++next_pos;
+      members = members.subspan(next_pos);
+      continue;
     }
     if (!result->is_union && !members.empty() && !members[0].is("[") &&
         !members[0].is("alignas") && !members[0].is("mutable") &&
@@ -1950,6 +2274,29 @@ DependentClass::parse(Context &ctx, const Template &def) {
       return {};
     result->methods.push_back(std::move(pm.method));
   }
+  for (auto &pmt : pending_member_templates) {
+    bool implicit_obj = !pmt.mt.is_static;
+    auto allowed_fields = implicit_obj ? std::span<const string>(method_fields)
+                                       : std::span<const string>{};
+    auto allowed_methods = implicit_obj
+                               ? std::span<const string>(member_methods)
+                               : std::span<const string>(static_methods);
+    string_view self_name =
+        pmt.mt.result.self_type && pmt.mt.result.layers.empty()
+            ? string_view(body[1].text)
+            : string_view{};
+    bool is_deduced = pmt.mt.deduced_result != DeducedReturn::None;
+    bool is_void = !is_deduced && pmt.mt.result.fixed &&
+                   pmt.mt.result.fixed->k == K::Void &&
+                   pmt.mt.result.layers.empty();
+    pmt.mt.return_expr = DependentValue::parse_return_body(
+        ctx, pmt.combined_def, pmt.ret_tokens, allowed_fields, pmt.param_names,
+        self_name, implicit_obj && has_bases, is_void, allowed_methods,
+        implicit_obj, body[1].text, is_deduced, pmt.method_pack);
+    if (!pmt.mt.return_expr)
+      return {};
+    result->member_templates.push_back(std::move(pmt.mt));
+  }
   return result;
 }
 
@@ -2365,6 +2712,42 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
               introduced->self, true});
     defined_ctors.push_back({introduced, &tc, std::move(param_bindings)});
   }
+  for (auto &mt : pattern.member_templates) {
+    auto &t = ctx.templates.emplace_back();
+    t.name = record.name + "::" + mt.name;
+    t.scope = def.scope;
+    t.loc = mt.loc;
+    t.owner = &record;
+    t.access = mt.access;
+    t.declared_at = ++record.declaration_count;
+    t.first_declaration = ++ctx.declarations.epoch;
+    t.params = mt.template_params;
+    t.environment = {scopes.back()};
+    auto fp = std::make_shared<DependentFunction>();
+    fp->loc = mt.loc;
+    fp->outer_params = def.params;
+    fp->result = mt.result;
+    fp->deduced_result = mt.deduced_result;
+    fp->params = mt.params;
+    fp->return_expr = mt.return_expr;
+    fp->is_static = mt.is_static;
+    fp->is_const = mt.is_const;
+    fp->ref_qualifier = mt.ref_qualifier;
+    fp->is_constexpr = mt.is_constexpr;
+    fp->is_consteval = mt.is_consteval;
+    fp->is_inline = true;
+    fp->is_noexcept = mt.is_noexcept;
+    fp->noexcept_expr = mt.noexcept_expr;
+    Template combined = t;
+    combined.params = def.params;
+    combined.params.insert(combined.params.end(), t.params.begin(),
+                           t.params.end());
+    t.body = fp->canonical_signature(combined);
+    if (mt.constraint_expr)
+      t.constraint = mt.constraint_expr->canonical_tokens(combined);
+    t.func_pattern = std::move(fp);
+    ctx.generic[t.name].push_back(&t);
+  }
   {
     auto saved_owner = owner;
     auto saved_fn = fn;
@@ -2694,6 +3077,42 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       db.semantic_body = tm.return_expr;
       ctx.delayed.emplace(mf, std::move(db));
     }
+  }
+  for (auto &mt : pattern.member_templates) {
+    auto &t = ctx.templates.emplace_back();
+    t.name = record.name + "::" + mt.name;
+    t.scope = def.scope;
+    t.loc = mt.loc;
+    t.owner = &record;
+    t.access = mt.access;
+    t.declared_at = ++record.declaration_count;
+    t.first_declaration = ++ctx.declarations.epoch;
+    t.params = mt.template_params;
+    t.environment = {scopes.back()};
+    auto fp = std::make_shared<DependentFunction>();
+    fp->loc = mt.loc;
+    fp->outer_params = def.params;
+    fp->result = mt.result;
+    fp->deduced_result = mt.deduced_result;
+    fp->params = mt.params;
+    fp->return_expr = mt.return_expr;
+    fp->is_static = mt.is_static;
+    fp->is_const = mt.is_const;
+    fp->ref_qualifier = mt.ref_qualifier;
+    fp->is_constexpr = mt.is_constexpr;
+    fp->is_consteval = mt.is_consteval;
+    fp->is_inline = true;
+    fp->is_noexcept = mt.is_noexcept;
+    fp->noexcept_expr = mt.noexcept_expr;
+    Template combined = t;
+    combined.params = def.params;
+    combined.params.insert(combined.params.end(), t.params.begin(),
+                           t.params.end());
+    t.body = fp->canonical_signature(combined);
+    if (mt.constraint_expr)
+      t.constraint = mt.constraint_expr->canonical_tokens(combined);
+    t.func_pattern = std::move(fp);
+    ctx.generic[t.name].push_back(&t);
   }
   {
     auto saved_owner = owner;
@@ -3978,6 +4397,8 @@ Tokens DependentType::canonical_tokens(const Template &def) const {
 
 Tokens DependentFunction::canonical_signature(const Template &def) const {
   Tokens out;
+  if (is_static)
+    emit_canonical_id(out, "static", loc);
   if (is_constexpr)
     emit_canonical_id(out, "constexpr", loc);
   if (is_consteval)
@@ -4014,6 +4435,12 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
     }
   }
   out.push_back({Kind::Punct, ")", loc});
+  if (is_const)
+    emit_canonical_id(out, "const", loc);
+  if (ref_qualifier == K::Ref)
+    out.push_back({Kind::Punct, "&", loc});
+  else if (ref_qualifier == K::RRef)
+    out.push_back({Kind::Punct, "&&", loc});
   if (noexcept_expr) {
     emit_canonical_id(out, "noexcept", loc);
     out.push_back({Kind::Punct, "(", loc});

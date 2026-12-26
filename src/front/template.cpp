@@ -2894,14 +2894,56 @@ void Parser::instantiate_function(const Template &def) {
     translation_unit();
 }
 
+bool Parser::parse_template_head(Context &ctx, const Template &def,
+                                 std::span<const Token> tokens,
+                                 Template &inner_def, size_t &consumed) {
+  Parser tp_parser(ctx, Tokens(tokens.begin(), tokens.end()));
+  tp_parser.ns = def.scope;
+  if (!def.environment.empty())
+    tp_parser.scopes = def.environment;
+  inner_def.scope = def.scope;
+  inner_def.loc = tokens.front().loc;
+  try {
+    tp_parser.need("template");
+    tp_parser.template_parameters(inner_def);
+    if (tp_parser.is("requires"))
+      tp_parser.add_constraint(inner_def, tp_parser.requires_clause());
+    consumed = tp_parser.pos;
+    return !inner_def.params.empty();
+  } catch (const Error &) {
+    return false;
+  }
+}
+
 void Parser::instantiate_semantic_function(const Template &def) {
   auto &fp = *def.func_pattern;
+  Template combined = def;
+  Scope combined_scope = scopes.back();
+  if (def.owner && !fp.outer_params.empty()) {
+    combined.params = fp.outer_params;
+    combined.params.insert(combined.params.end(), def.params.begin(),
+                           def.params.end());
+    if (!def.environment.empty()) {
+      const auto &outer_scope = def.environment.back();
+      for (const auto &[k, v] : outer_scope.names)
+        combined_scope.names.try_emplace(k, v);
+      for (const auto &[k, v] : outer_scope.vars)
+        combined_scope.vars.try_emplace(k, v);
+      for (const auto &[k, v] : outer_scope.packs)
+        combined_scope.packs.try_emplace(k, v);
+      for (const auto &[k, v] : outer_scope.template_heads)
+        combined_scope.template_heads.try_emplace(k, v);
+    }
+  }
+  const Template &sdef = combined;
+  const Scope &sscope = combined_scope;
+  Ty self_ty = def.owner ? def.owner->type : nullptr;
   Ty res = nullptr;
   if (fp.deduced_result != DeducedReturn::None) {
     res = fp.deduced_result == DeducedReturn::DecltypeAuto ? ty.decltype_auto
                                                            : ty[K::Auto];
   } else {
-    res = require_input(fp.result.substitute(ctx, def, scopes.back()));
+    res = require_input(fp.result.substitute(ctx, sdef, sscope, self_ty));
     complete_class(res, fp.loc);
     if (!res || res->is_volatile ||
         (!res->ref() && res->k != K::Void && res->incomplete()))
@@ -2913,6 +2955,18 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.result = res;
   if (fp.deduced_result != DeducedReturn::None)
     f.return_pattern = res;
+  if (def.owner) {
+    f.owner = def.owner;
+    f.access = def.access;
+    f.declared_at = def.declared_at;
+    f.is_static = fp.is_static;
+    f.is_const = fp.is_const;
+    f.ref_qualifier = fp.ref_qualifier;
+    if (!f.is_static)
+      f.self = ctx.variable(
+          "this", ty.ptr(ty.qualify(def.owner->type, f.is_const, false)),
+          fp.loc, Storage::Parameter);
+  }
   f.constant = fp.is_constexpr || fp.is_consteval;
   f.immediate = fp.is_consteval;
   f.inline_decl = true;
@@ -2923,8 +2977,8 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.constrained = constrained || bool(fp.trailing_constraint);
   f.template_order = template_order;
   if (fp.noexcept_expr) {
-    Expr nv =
-        require_input(fp.noexcept_expr->substitute(ctx, def, scopes.back()));
+    Expr nv = require_input(fp.noexcept_expr->substitute(
+        ctx, sdef, sscope, nullptr, f.self, f.owner));
     f.no_throw = constant(ctx, boolean(nv)) != 0;
     f.explicit_noexcept = true;
   } else {
@@ -2948,9 +3002,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
           Args items;
           items.reserve(node.elements.size());
           for (auto &el : node.elements)
-            items.push_back(require_input(el->substitute(
-                ctx, def, scopes.back(), nullptr, nullptr, nullptr,
-                &param_bindings, &method_pack_bindings)));
+            items.push_back(require_input(
+                el->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                               &param_bindings, &method_pack_bindings)));
           auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
           return initialize(target, list, true);
         }
@@ -2969,22 +3023,23 @@ void Parser::instantiate_semantic_function(const Template &def) {
       auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
       return initialize(target, list, true);
     }
-    auto sub = require_input(node.substitute(ctx, def, scopes.back(), nullptr,
-                                             nullptr, nullptr, &param_bindings,
+    auto sub = require_input(node.substitute(ctx, sdef, sscope, nullptr, f.self,
+                                             f.owner, &param_bindings,
                                              &method_pack_bindings));
     return initialize(target, sub);
   };
   for (auto &tp : fp.params) {
     if (tp.is_pack) {
       auto t_idx = *tp.type.parameter;
-      auto pit = scopes.back().packs.find(def.params[t_idx].name);
-      if (pit == scopes.back().packs.end())
+      auto pit = sscope.packs.find(sdef.params[t_idx].name);
+      if (pit == sscope.packs.end())
         diagnostic(tp.loc, "unbound parameter pack in function template");
       for (size_t ei = 0; ei < pit->second.names.size(); ++ei) {
-        Scope elem_scope = scopes.back();
-        elem_scope.names[def.params[t_idx].name] =
-            scopes.back().names.at(pit->second.names[ei]);
-        auto pt = require_input(tp.type.substitute(ctx, def, elem_scope));
+        Scope elem_scope = sscope;
+        elem_scope.names[sdef.params[t_idx].name] =
+            sscope.names.at(pit->second.names[ei]);
+        auto pt =
+            require_input(tp.type.substitute(ctx, sdef, elem_scope, self_ty));
         complete_class(pt, tp.loc);
         if (!pt || pt->k == K::Void || pt->array())
           diagnostic(tp.loc,
@@ -2998,7 +3053,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
       param_bindings.push_back({nullptr, nullptr});
       continue;
     }
-    auto pt = require_input(tp.type.substitute(ctx, def, scopes.back()));
+    auto pt = require_input(tp.type.substitute(ctx, sdef, sscope, self_ty));
     complete_class(pt, tp.loc);
     if (!pt || pt->k == K::Void || pt->array())
       diagnostic(tp.loc,
@@ -3011,7 +3066,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
   }
   if (fp.trailing_constraint) {
     auto cond = fp.trailing_constraint->substitute(
-        ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings,
+        ctx, sdef, sscope, nullptr, f.self, f.owner, &param_bindings,
         &method_pack_bindings);
     if (!cond)
       return;
@@ -3022,8 +3077,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
   auto emit_ret_stmt = [&](auto &&self_fn, const DependentValue &node) -> Expr {
     if ((node.op == "bind" || node.op == "bind_constexpr") && node.left &&
         node.right && !node.bind_names.empty()) {
-      Expr init_expr = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr init_expr = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       Ty pat = ty[K::Auto];
       if (node.let_const)
         pat = ty.qualify(pat, true);
@@ -3049,16 +3105,19 @@ void Parser::instantiate_semantic_function(const Template &def) {
     }
     if ((node.op == "let" || node.op == "let_constexpr") && node.left &&
         node.right && !node.field_name.empty()) {
-      Expr init_expr = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
-      if (node.let_self)
+      Expr init_expr = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
+      if (node.let_self && !f.owner)
         diagnostic(node.loc, "invalid class-local type in free function");
       bool is_ce = node.op == "let_constexpr";
-      bool is_auto = !node.cast_param && !node.cast_kind;
+      bool is_auto = !node.cast_param && !node.cast_kind && !node.let_self;
       Ty var_type = init_expr->type->plain;
-      if (node.cast_param) {
-        auto it = scopes.back().names.find(def.params[*node.cast_param].name);
-        if (it == scopes.back().names.end() || !it->second)
+      if (node.let_self) {
+        var_type = f.owner->type;
+      } else if (node.cast_param) {
+        auto it = sscope.names.find(sdef.params[*node.cast_param].name);
+        if (it == sscope.names.end() || !it->second)
           diagnostic(node.loc, "unbound type template parameter");
         var_type = it->second;
       } else if (node.cast_kind) {
@@ -3129,26 +3188,30 @@ void Parser::instantiate_semantic_function(const Template &def) {
     if (node.op == "continue")
       return ctx.make(N::Continue, node.loc);
     if (node.op == "while" && node.left && node.right) {
-      Expr cond = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr cond = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       Expr body = self_fn(self_fn, *node.right);
       return ctx.make(N::While, node.loc, nullptr, {boolean(cond), body});
     }
     if (node.op == "do_while" && node.left && node.right) {
-      Expr cond = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr cond = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       Expr body = self_fn(self_fn, *node.right);
       return ctx.make(N::Do, node.loc, nullptr, {boolean(cond), body});
     }
     if (node.op == "switch" && node.left && node.right) {
-      Expr cond = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr cond = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       Expr body = self_fn(self_fn, *node.right);
       return ctx.make(N::Switch, node.loc, nullptr, {cond, body});
     }
     if (node.op == "case" && node.left) {
-      Expr val = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr val = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       uint64_t bits = constant(ctx, val);
       Expr child = node.right ? self_fn(self_fn, *node.right)
                               : ctx.make(N::Empty, node.loc);
@@ -3163,10 +3226,11 @@ void Parser::instantiate_semantic_function(const Template &def) {
     }
     if (node.op == "range_for" && node.left && node.right &&
         (!node.field_name.empty() || !node.bind_names.empty())) {
-      if (node.let_self)
+      if (node.let_self && !f.owner)
         diagnostic(node.loc, "invalid class-local type in free function");
-      Expr source = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr source = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       auto type = source->type;
       if (type && type->object())
         complete_class(type, node.loc);
@@ -3238,11 +3302,13 @@ void Parser::instantiate_semantic_function(const Template &def) {
         return ctx.make(N::For, node.loc, nullptr,
                         {init, cond, step, loop_body});
       }
-      bool is_auto = !node.cast_param && !node.cast_kind;
+      bool is_auto = !node.cast_param && !node.cast_kind && !node.let_self;
       Ty var_type = element->type->plain;
-      if (node.cast_param) {
-        auto it = scopes.back().names.find(def.params[*node.cast_param].name);
-        if (it == scopes.back().names.end() || !it->second)
+      if (node.let_self) {
+        var_type = f.owner->type;
+      } else if (node.cast_param) {
+        auto it = sscope.names.find(sdef.params[*node.cast_param].name);
+        if (it == sscope.names.end() || !it->second)
           diagnostic(node.loc, "unbound type template parameter");
         var_type = it->second;
       } else if (node.cast_kind) {
@@ -3277,19 +3343,20 @@ void Parser::instantiate_semantic_function(const Template &def) {
     }
     if (node.op == "for" && node.third) {
       Expr cond = node.left ? boolean(require_input(node.left->substitute(
-                                  ctx, def, scopes.back(), nullptr, nullptr,
-                                  nullptr, &param_bindings)))
+                                  ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                  &param_bindings, &method_pack_bindings)))
                             : nullptr;
       Expr step = node.right ? require_input(node.right->substitute(
-                                   ctx, def, scopes.back(), nullptr, nullptr,
-                                   nullptr, &param_bindings))
+                                   ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                   &param_bindings, &method_pack_bindings))
                              : nullptr;
       Expr body = self_fn(self_fn, *node.third);
       return ctx.make(N::For, node.loc, nullptr, {nullptr, cond, step, body});
     }
     if (node.op == "void_stmt" && node.left)
-      return require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      return require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
     if (node.op == "seq" && node.left && node.right) {
       Expr first =
           (node.left->op == "if" || node.left->op == "if_constexpr" ||
@@ -3304,15 +3371,16 @@ void Parser::instantiate_semantic_function(const Template &def) {
            node.left->op == "for" || node.left->op == "range_for" ||
            node.left->op == "break" || node.left->op == "continue")
               ? self_fn(self_fn, *node.left)
-              : require_input(node.left->substitute(ctx, def, scopes.back(),
-                                                    nullptr, nullptr, nullptr,
-                                                    &param_bindings));
+              : require_input(node.left->substitute(
+                    ctx, sdef, sscope, nullptr, f.self, f.owner,
+                    &param_bindings, &method_pack_bindings));
       Expr rest = self_fn(self_fn, *node.right);
       return ctx.make(N::Block, node.loc, nullptr, {first, rest});
     }
     if (node.op == "if_constexpr" && node.left && node.right) {
-      Expr cond = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr cond = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       bool taken = constant(ctx, boolean(cond)) != 0;
       if (!node.third)
         return taken ? self_fn(self_fn, *node.right)
@@ -3333,8 +3401,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
       return if_node;
     }
     if (node.op == "if" && node.left && node.right) {
-      Expr cond = require_input(node.left->substitute(
-          ctx, def, scopes.back(), nullptr, nullptr, nullptr, &param_bindings));
+      Expr cond = require_input(
+          node.left->substitute(ctx, sdef, sscope, nullptr, f.self, f.owner,
+                                &param_bindings, &method_pack_bindings));
       Expr yes = self_fn(self_fn, *node.right);
       Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
       return ctx.make(N::If, node.loc, nullptr, {boolean(cond), yes, no});
@@ -3343,9 +3412,9 @@ void Parser::instantiate_semantic_function(const Template &def) {
       if (node.is_init)
         diagnostic(node.loc, "cannot deduce a return type from a braced list",
                    "E.deduction.return");
-      Expr sub = require_input(
-          node.substitute(ctx, def, scopes.back(), nullptr, nullptr, nullptr,
-                          &param_bindings, &method_pack_bindings));
+      Expr sub = require_input(node.substitute(ctx, sdef, sscope, nullptr,
+                                               f.self, f.owner, &param_bindings,
+                                               &method_pack_bindings));
       if (ctx.opt.dialect.year >= 23)
         sub = move_operand(sub);
       bool empty_ret = !sub || (sub->type && sub->type->k == K::Void);
@@ -3371,10 +3440,18 @@ void Parser::instantiate_semantic_function(const Template &def) {
     return ctx.make(N::Return, node.loc, nullptr, {val});
   };
   auto saved_fn = fn;
+  auto saved_owner = owner;
+  auto saved_self = self;
   fn = &f;
+  if (f.owner) {
+    owner = f.owner;
+    self = f.self;
+  }
   f.body = ctx.make(N::Block, fp.loc, nullptr,
                     {emit_ret_stmt(emit_ret_stmt, *fp.return_expr)});
   fn = saved_fn;
+  owner = saved_owner;
+  self = saved_self;
   if (f.return_pattern && f.result->placeholder())
     f.result = ty[K::Void];
   f.symbol = ctx.mangle(f) + "$I" + hex_bytes(specialization);

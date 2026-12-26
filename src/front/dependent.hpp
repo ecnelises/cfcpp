@@ -175,6 +175,24 @@ struct DependentClass {
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
   };
+  struct MemberTemplate {
+    string name;
+    Loc loc;
+    vector<TemplateParam> template_params;
+    DependentType result;
+    DeducedReturn deduced_result = DeducedReturn::None;
+    vector<MethodParam> params;
+    ValuePattern return_expr;
+    ValuePattern constraint_expr;
+    Access access = Access::Public;
+    bool is_static = false;
+    bool is_const = false;
+    bool is_constexpr = false;
+    bool is_consteval = false;
+    bool is_noexcept = false;
+    K ref_qualifier = K::Void;
+    ValuePattern noexcept_expr;
+  };
   struct Field {
     string name;
     Loc loc;
@@ -203,6 +221,7 @@ struct DependentClass {
   vector<SpecialDtor> dtors;
   vector<Ctor> ctors;
   vector<Method> methods;
+  vector<MemberTemplate> member_templates;
   vector<Field> fields;
 
   static std::shared_ptr<const DependentClass> parse(Context &ctx,
@@ -222,11 +241,15 @@ struct DependentVariable {
 
 struct DependentFunction {
   Loc loc;
+  vector<TemplateParam> outer_params;
   DependentType result;
   DeducedReturn deduced_result = DeducedReturn::None;
   vector<DependentClass::MethodParam> params;
   ValuePattern return_expr;
   ValuePattern trailing_constraint;
+  bool is_static = false;
+  bool is_const = false;
+  K ref_qualifier = K::Void;
   bool is_constexpr = false;
   bool is_consteval = false;
   bool is_inline = false;

@@ -404,6 +404,24 @@ struct ModuleDeclarations {
       ValuePattern noexcept_expr;
       ValuePattern constraint_expr;
     };
+    struct TemplateMemberTemplate {
+      string name;
+      Loc location;
+      vector<TemplateParameter> template_params;
+      Pattern result;
+      DeducedReturn deduced_result = DeducedReturn::None;
+      vector<TemplateMethodParam> params;
+      ValuePattern return_expr;
+      ValuePattern constraint_expr;
+      Access access = Access::Public;
+      bool is_static = false;
+      bool is_const = false;
+      bool is_constexpr = false;
+      bool is_consteval = false;
+      bool is_noexcept = false;
+      K ref_qualifier = K::Void;
+      ValuePattern noexcept_expr;
+    };
     struct Member {
       string name;
       Loc location;
@@ -431,6 +449,7 @@ struct ModuleDeclarations {
     vector<TemplateSpecialDtor> dtors;
     vector<TemplateCtor> ctors;
     vector<TemplateMethod> methods;
+    vector<TemplateMemberTemplate> member_templates;
     vector<Member> fields;
   };
   struct VariableTemplate {

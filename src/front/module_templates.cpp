@@ -331,6 +331,113 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                                     p.default_value, p.is_object_param});
         body.methods.push_back(std::move(entry_m));
       }
+      auto capture_tparams = [&](const vector<TemplateParam> &src,
+                                 const Loc &dloc) {
+        vector<TemplateParameter> out;
+        for (size_t pi = 0; pi < src.size(); ++pi) {
+          auto &param = src[pi];
+          bool pack_ok =
+              param.pack && pi + 1 == src.size() && !param.has_default();
+          bool ttp_ok =
+              param.template_params && !param.pack &&
+              !param.template_params->empty() &&
+              param.template_constraint.empty() && !param.has_default() &&
+              std::ranges::all_of(
+                  *param.template_params, [](const TemplateParam &tp) {
+                    return !tp.pack && !tp.template_params &&
+                           (tp.type || DependentValue::supported(tp));
+                  });
+          if ((param.pack && !pack_ok) || (param.template_params && !ttp_ok) ||
+              (!param.type && !DependentValue::supported(param)) ||
+              (param.has_default() && !param.default_type &&
+               !param.default_value))
+            unsupported(dloc, "a type template parameter or default");
+          TemplateParameter item;
+          item.name = param.name;
+          item.is_pack = param.pack;
+          if (param.template_params) {
+            item.is_template = true;
+            for (const auto &tp : *param.template_params) {
+              TemplateParameter sub;
+              sub.name = tp.name;
+              if (!tp.type) {
+                if (!tp.value_type || tp.value_type->plain->k == K::Auto)
+                  sub.value_type = "auto";
+                else {
+                  auto sname =
+                      DependentValue::scalar_name(tp.value_type->plain->k);
+                  if (sname.empty())
+                    unsupported(dloc, "a template template value parameter");
+                  sub.value_type = string(sname);
+                }
+              }
+              item.template_params.push_back(std::move(sub));
+            }
+          } else if (!param.type) {
+            if (!param.value_type || param.value_type->plain->k == K::Auto) {
+              if (param.declared.size() != 1 || !param.declared[0].is("auto") ||
+                  !param.template_constraint.empty())
+                unsupported(dloc, "a constrained or complex auto parameter");
+              item.value_type = "auto";
+            } else {
+              auto vplain = param.value_type->plain;
+              if (vplain->k == K::Ptr || vplain->k == K::Ref) {
+                if (param.default_value &&
+                    (vplain->k != K::Ptr || param.default_value->left ||
+                     param.default_value->parameter ||
+                     param.default_value->literal_kind != K::Null))
+                  unsupported(dloc, "a pointer or reference parameter default");
+                item.value_type_desc = Type::capture(ctx, scope, vplain, dloc);
+              } else if (vplain->object()) {
+                if (param.default_value)
+                  unsupported(dloc, "a structural class parameter default");
+                item.value_type_desc = Type::capture(ctx, scope, vplain, dloc);
+              } else if (vplain->k == K::Enum) {
+                auto rel = ModuleVisibility::relative(vplain->name);
+                auto it = ctx.names.find(scope.prefix + "::" + string(rel));
+                if (it == ctx.names.end() || it->second != vplain)
+                  unsupported(dloc, "an unbound enumeration parameter type");
+                item.value_type = string(rel);
+                item.enum_value_type = true;
+              } else {
+                auto sname = DependentValue::scalar_name(vplain->k);
+                if (sname.empty())
+                  unsupported(dloc, "a type template parameter or default");
+                item.value_type = string(sname);
+              }
+            }
+          }
+          item.default_value = param.default_value;
+          if (param.default_type)
+            item.fallback = Pattern::capture(ctx, scope, *param.default_type);
+          out.push_back(std::move(item));
+        }
+        return out;
+      };
+      for (auto &mt : pattern.member_templates) {
+        ClassTemplate::TemplateMemberTemplate entry_mt;
+        entry_mt.name = mt.name;
+        entry_mt.location = mt.loc;
+        entry_mt.template_params = capture_tparams(mt.template_params, mt.loc);
+        entry_mt.deduced_result = mt.deduced_result;
+        if (mt.deduced_result == DeducedReturn::None)
+          entry_mt.result = Pattern::capture(ctx, scope, mt.result);
+        for (auto &p : mt.params)
+          entry_mt.params.push_back({p.name, p.loc,
+                                     Pattern::capture(ctx, scope, p.type),
+                                     p.default_value, false, p.is_pack});
+        entry_mt.return_expr = mt.return_expr;
+        entry_mt.constraint_expr = mt.constraint_expr;
+        entry_mt.access = mt.access;
+        entry_mt.is_static = mt.is_static;
+        entry_mt.is_const = mt.is_const;
+        entry_mt.is_constexpr = mt.is_constexpr;
+        entry_mt.is_consteval = mt.is_consteval;
+        entry_mt.is_noexcept = mt.is_noexcept;
+        entry_mt.ref_qualifier = mt.ref_qualifier;
+        entry_mt.noexcept_expr = mt.noexcept_expr;
+        body.member_templates.push_back(std::move(entry_mt));
+      }
       for (auto &field : pattern.fields) {
         if (!seen.insert(field.name).second &&
             (ctx.opt.dialect.year < 26 || field.name != "_"))
@@ -828,6 +935,111 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                p.is_object_param});
         }
         pattern->methods.push_back(std::move(dm));
+      }
+      auto restore_tparams = [&](const vector<TemplateParameter> &src,
+                                 const Loc &dloc) {
+        vector<TemplateParam> out;
+        for (size_t pi = 0; pi < src.size(); ++pi) {
+          auto &item = src[pi];
+          if (item.is_pack &&
+              (pi + 1 != src.size() || item.fallback || item.default_value))
+            invalid(dloc, "invalid template parameter pack");
+          auto &param = out.emplace_back();
+          param.name = item.name;
+          param.type = item.is_type() || item.is_template;
+          param.pack = item.is_pack;
+          if (item.is_template) {
+            if (item.is_pack || item.template_params.empty() || item.fallback ||
+                item.default_value)
+              invalid(dloc, "invalid template template parameter");
+            vector<TemplateParam> tps;
+            for (const auto &sub : item.template_params) {
+              TemplateParam tp;
+              tp.name = sub.name;
+              tp.type = sub.is_type();
+              if (!tp.type) {
+                if (sub.value_type == "auto") {
+                  tp.value_type = nullptr;
+                  tp.declared = {Token{Kind::Id, "auto", dloc}};
+                } else {
+                  auto found = ctx.types.builtins.find(sub.value_type);
+                  if (found == ctx.types.builtins.end() ||
+                      (!found->second->integral() && !found->second->real() &&
+                       found->second->k != K::Null))
+                    invalid(dloc, "template template value parameter");
+                  tp.value_type = found->second->plain;
+                }
+              }
+              tps.push_back(std::move(tp));
+            }
+            param.template_params = std::move(tps);
+          } else if (!item.is_type()) {
+            if (item.value_type_desc) {
+              auto t = item.value_type_desc->intern(ctx, scope, dloc);
+              param.value_type = t;
+            } else if (item.enum_value_type) {
+              auto found =
+                  ctx.names.find(scope.prefix + "::" + item.value_type);
+              if (found == ctx.names.end() || found->second->k != K::Enum)
+                invalid(dloc, "template enumeration parameter type");
+              param.value_type = found->second->plain;
+            } else if (item.value_type == "auto") {
+              param.value_type = nullptr;
+              param.declared = {Token{Kind::Id, "auto", dloc}};
+            } else {
+              auto found = ctx.types.builtins.find(item.value_type);
+              if (found == ctx.types.builtins.end() ||
+                  (!found->second->integral() && !found->second->real() &&
+                   found->second->k != K::Null))
+                invalid(dloc, "template value parameter type");
+              param.value_type = found->second->plain;
+            }
+          }
+          param.default_value = rebind_enums(item.default_value, ctx, scope);
+          if (item.fallback)
+            param.default_type = std::make_shared<DependentType>(
+                item.fallback->intern(ctx, scope));
+        }
+        return out;
+      };
+      for (auto &mt : body.member_templates) {
+        if (body.is_union || !mt.return_expr || mt.template_params.empty() ||
+            (mt.is_static && mt.is_const) ||
+            (mt.is_constexpr && mt.is_consteval) ||
+            (mt.is_noexcept && mt.noexcept_expr) ||
+            (mt.ref_qualifier != K::Void &&
+             (mt.is_static ||
+              (mt.ref_qualifier != K::Ref && mt.ref_qualifier != K::RRef))))
+          invalid(mt.location, "invalid member function template");
+        DependentClass::MemberTemplate dmt;
+        dmt.name = mt.name;
+        dmt.loc = mt.location;
+        dmt.template_params = restore_tparams(mt.template_params, mt.location);
+        dmt.deduced_result = mt.deduced_result;
+        if (mt.deduced_result == DeducedReturn::None)
+          dmt.result = mt.result.intern(ctx, scope);
+        bool saw_default = false;
+        for (auto &p : mt.params) {
+          if (p.default_value)
+            saw_default = true;
+          else if (saw_default)
+            invalid(p.location,
+                    "missing default argument in member function template");
+          dmt.params.push_back({p.name, p.location, p.type.intern(ctx, scope),
+                                rebind_enums(p.default_value, ctx, scope),
+                                false, p.is_pack});
+        }
+        dmt.return_expr = rebind_enums(mt.return_expr, ctx, scope);
+        dmt.constraint_expr = rebind_enums(mt.constraint_expr, ctx, scope);
+        dmt.access = mt.access;
+        dmt.is_static = mt.is_static;
+        dmt.is_const = mt.is_const;
+        dmt.is_constexpr = mt.is_constexpr;
+        dmt.is_consteval = mt.is_consteval;
+        dmt.is_noexcept = mt.is_noexcept;
+        dmt.ref_qualifier = mt.ref_qualifier;
+        dmt.noexcept_expr = rebind_enums(mt.noexcept_expr, ctx, scope);
+        pattern->member_templates.push_back(std::move(dmt));
       }
       for (auto &field : body.fields)
         pattern->fields.push_back(
