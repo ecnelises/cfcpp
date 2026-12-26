@@ -911,9 +911,9 @@ bool Parser::decl_start() const {
     if (is("<", i)) {
       int nesting = 1, group = 0;
       while (++i + pos < tokens.size()) {
-        if (is("(", i) || is("[", i) || is("{", i))
+        if (is("(", i) || is("[", i) || is("{", i) || is("[:", i))
           ++group;
-        else if (is(")", i) || is("]", i) || is("}", i))
+        else if (is(")", i) || is("]", i) || is("}", i) || is(":]", i))
           --group;
         else if (!group) {
           if (is("<", i) && template_opener(std::span(tokens).first(pos + i)))
@@ -975,9 +975,9 @@ bool Parser::decl_start() const {
       if (is("<", i)) {
         int nesting = 1, group = 0;
         while (++i + pos < tokens.size()) {
-          if (is("(", i) || is("[", i) || is("{", i))
+          if (is("(", i) || is("[", i) || is("{", i) || is("[:", i))
             ++group;
-          else if (is(")", i) || is("]", i) || is("}", i))
+          else if (is(")", i) || is("]", i) || is("}", i) || is(":]", i))
             --group;
           else if (!group) {
             if (is("<", i) && template_opener(std::span(tokens).first(pos + i)))

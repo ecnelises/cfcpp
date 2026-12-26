@@ -9,6 +9,18 @@ inline bool template_opener(std::span<const Token> prefix) {
   if (prefix.empty())
     return false;
   auto &last = prefix.back();
+  if (last.is(":]")) {
+    int depth = 1;
+    for (size_t i = prefix.size() - 1; i > 0; --i) {
+      if (prefix[i - 1].is(":]"))
+        ++depth;
+      else if (prefix[i - 1].is("[:")) {
+        if (--depth == 0)
+          return i >= 2 && prefix[i - 2].is("template");
+      }
+    }
+    return false;
+  }
   return (last.id() && !last.is("operator")) || last.is("]") ||
          (last.is(")") && prefix.size() >= 3 &&
           prefix[prefix.size() - 3].is("operator"));
