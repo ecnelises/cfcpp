@@ -1148,11 +1148,24 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
       [&](auto &&self_fn, Ty target, const DependentValue &node, Variable *self,
           const vector<TemplateArgument> &param_bindings) -> Expr {
     if (node.is_init) {
+      if (node.elements.empty())
+        return initialize(target, ctx.make(N::Init, node.loc), true);
       bool is_arr = target->array();
       bool is_agg = target->object() && !target->record->is_union &&
                     target->record->aggregate();
-      if (!is_arr && !is_agg)
+      if (!is_arr && !is_agg) {
+        if (target->object() && !target->record->is_union) {
+          Args items;
+          items.reserve(node.elements.size());
+          for (auto &el : node.elements)
+            items.push_back(
+                require_input(el->substitute(ctx, def, scopes.back(), nullptr,
+                                             self, &record, &param_bindings)));
+          auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+          return initialize(target, list, true);
+        }
         diagnostic(node.loc, "invalid aggregate initializer");
+      }
       size_t max_count =
           is_arr ? size_t(target->count) : target->record->fields.size();
       if (node.elements.size() > max_count)

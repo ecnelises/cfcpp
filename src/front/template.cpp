@@ -2557,11 +2557,24 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         auto eval_init = [&](auto &&self, Ty target,
                              const DependentValue &node) -> Expr {
           if (node.is_init) {
+            if (node.elements.empty())
+              return p.initialize(target, ctx.make(N::Init, node.loc), true);
             bool is_arr = target->array();
             bool is_agg = target->object() && !target->record->is_union &&
                           target->record->aggregate();
-            if (!is_arr && !is_agg)
+            if (!is_arr && !is_agg) {
+              if (target->object() && !target->record->is_union) {
+                Args items;
+                items.reserve(node.elements.size());
+                for (auto &el : node.elements)
+                  items.push_back(require_input(
+                      el->substitute(ctx, selected, p.scopes.back())));
+                auto list =
+                    ctx.make(N::Init, node.loc, nullptr, std::move(items));
+                return p.initialize(target, list, true);
+              }
               p.diagnostic(node.loc, "invalid aggregate initializer");
+            }
             size_t max_count =
                 is_arr ? size_t(target->count) : target->record->fields.size();
             if (node.elements.size() > max_count)
@@ -2786,11 +2799,24 @@ void Parser::instantiate_semantic_function(const Template &def) {
   auto eval_ret = [&](auto &&self_fn, Ty target,
                       const DependentValue &node) -> Expr {
     if (node.is_init) {
+      if (node.elements.empty())
+        return initialize(target, ctx.make(N::Init, node.loc), true);
       bool is_arr = target->array();
       bool is_agg = target->object() && !target->record->is_union &&
                     target->record->aggregate();
-      if (!is_arr && !is_agg)
+      if (!is_arr && !is_agg) {
+        if (target->object() && !target->record->is_union) {
+          Args items;
+          items.reserve(node.elements.size());
+          for (auto &el : node.elements)
+            items.push_back(require_input(
+                el->substitute(ctx, def, scopes.back(), nullptr, nullptr,
+                               nullptr, &param_bindings)));
+          auto list = ctx.make(N::Init, node.loc, nullptr, std::move(items));
+          return initialize(target, list, true);
+        }
         diagnostic(node.loc, "invalid aggregate return initializer");
+      }
       size_t max_count =
           is_arr ? size_t(target->count) : target->record->fields.size();
       if (node.elements.size() > max_count)
