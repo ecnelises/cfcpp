@@ -507,11 +507,14 @@ VM::VM(const Module &m, bool constexpr_mode, uint64_t memory_bytes,
     relocate(d, address(d.name));
 }
 uint64_t VM::template_data(const Data &d) {
-  auto p =
-      alloc(d.bytes.size(), Static, true, !d.readonly, size_t(d.align)).bits;
+  auto p = alloc(d.bytes.size(), Static, !d.unknown_binding, !d.readonly,
+                 size_t(d.align))
+               .bits;
   auto &region = memory.at(p);
   region.bytes = d.bytes;
   region.mutable_bits = d.mutable_bits;
+  region.unknown_binding = d.unknown_binding;
+  region.unknown_bound = d.unknown_bound;
   for (size_t i = 0; i < d.inactive.size(); ++i)
     if (d.inactive[i])
       region.initialized[i] = d.inactive[i] == 1 ? Inactive : InactiveMember;
@@ -665,6 +668,9 @@ string VM::export_object(Value out, Data &dest) {
           return d.thread_storage && d.name == name;
         }))
       error("constant initializer refers to thread storage");
+    if (auto it = memory.find(owner);
+        it != memory.end() && it->second.unknown_binding)
+      error("constant initializer refers to an unknown reference binding");
     auto bounds = pointer(owner).origin;
     Fixup fix{int(off), name, int64_t(bits - owner)};
     if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {

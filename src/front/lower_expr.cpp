@@ -122,7 +122,7 @@ int Lower::variable(Variable *v) {
   if (auto it = locals.find(v); it != locals.end())
     return it->second;
   bool global = v->storage == Storage::Global;
-  bool unknown_ref = eval && !source && ctx.opt.dialect.year >= 23 &&
+  bool unknown_ref = eval && !source && !global && ctx.opt.dialect.year >= 23 &&
                      v->type->ref() && !v->image && !v->constant;
   if (global && !unknown_ref) {
     if (!eval && !v->thread_init.empty())

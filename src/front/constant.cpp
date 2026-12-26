@@ -6,6 +6,7 @@
 #include "front/union.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
+#include <unordered_set>
 
 namespace cf::front {
 namespace {
@@ -175,6 +176,44 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
   module.data = ctx.strings;
   emit_exceptions(ctx, module, !complete);
   emit_tables(ctx, module, !complete);
+  std::unordered_set<string> emitted;
+  if (!complete) {
+    for (auto &d : module.data)
+      if (!d.name.empty())
+        emitted.insert(d.name);
+  }
+  auto emit_unknown_ref = [&](const Variable &v) {
+    Ty target = v.type->elem;
+    int target_size = 0;
+    int target_align = 1;
+    bool is_unknown_bound = false;
+    if (target->array() && !target->count && target->elem &&
+        !target->elem->incomplete() && target->elem->size() > 0 &&
+        target->elem->size() <= (1 << 20)) {
+      target_size = target->elem->size();
+      target_align = target->elem->align();
+      is_unknown_bound = true;
+    } else if (!target->incomplete() && target->k != K::Fn &&
+               target->size() > 0 && target->size() <= (1 << 20)) {
+      target_size = target->size();
+      target_align = target->align();
+    } else if (target->object() && target->incomplete()) {
+      target_size = 1;
+      target_align = 1;
+    } else {
+      return false;
+    }
+    ir::Data target_data{".Lcf.unknown." + v.symbol, string(target_size, '\0'),
+                         target_align, true, true};
+    target_data.unknown_binding = true;
+    target_data.unknown_bound = is_unknown_bound;
+    ir::Data ref_data{v.symbol, string(8, '\0'), 8, v.is_static, true};
+    ref_data.thread_storage = v.thread_storage;
+    ref_data.fixups.push_back({0, target_data.name, 0});
+    module.data.push_back(std::move(target_data));
+    module.data.push_back(std::move(ref_data));
+    return true;
+  };
   auto describe = [&](const vector<ir::UnionState> &states) {
     for (auto &state : states) {
       if (module.unions.contains(state.type))
@@ -215,16 +254,53 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
         else if (!mask.empty() || needs_destruction(v.type))
           d.readonly = false;
       }
+      if (!complete && !d.name.empty())
+        emitted.insert(d.name);
     } else if (complete) {
       auto &d = module.data.emplace_back(static_storage(v));
       if (v.init) {
         d.readonly = false;
       }
+    } else if (ctx.opt.dialect.year >= 23 && v.type && v.type->ref() &&
+               !v.image && !v.constant && !v.symbol.empty() &&
+               emit_unknown_ref(v)) {
+      emitted.insert(v.symbol);
     } else if (v.type && !v.type->incomplete() && v.type->size() <= 1 << 20 &&
                !v.symbol.empty()) {
       // Addresses of static objects may participate in constant expressions
       // even when their values are not usable in constant expressions.
       module.data.emplace_back(static_storage(v)).readonly = false;
+      emitted.insert(v.symbol);
+    }
+  }
+  if (!complete) {
+    for (auto &v : ctx.variables) {
+      if (v.storage != Storage::Global || !v.external || v.binding ||
+          v.symbol.empty() || emitted.contains(v.symbol))
+        continue;
+      emitted.insert(v.symbol);
+      if (v.type && v.type->ref()) {
+        if (ctx.opt.dialect.year >= 23 && emit_unknown_ref(v))
+          continue;
+        module.data.emplace_back(static_storage(v)).readonly = false;
+      } else if (v.type && !v.type->incomplete() &&
+                 v.type->size() <= (1 << 20)) {
+        module.data.emplace_back(static_storage(v)).readonly = false;
+      } else if (v.type && v.type->array() && !v.type->count && v.type->elem &&
+                 !v.type->elem->incomplete() && v.type->elem->size() > 0 &&
+                 v.type->elem->size() <= (1 << 20)) {
+        ir::Data d{v.symbol, string(v.type->elem->size(), '\0'),
+                   std::max(v.type->elem->align(), v.alignment), v.is_static,
+                   false};
+        d.thread_storage = v.thread_storage;
+        d.unknown_bound = true;
+        module.data.push_back(std::move(d));
+      } else if (v.type && v.type->object() && v.type->incomplete()) {
+        ir::Data d{v.symbol, string(1, '\0'), std::max(1, v.alignment),
+                   v.is_static, false};
+        d.thread_storage = v.thread_storage;
+        module.data.push_back(std::move(d));
+      }
     }
   }
 }
@@ -551,7 +627,8 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
     if (e->type->ptr() && value) {
       auto [name, offset] = vm.symbol_at(value);
       if (!name.empty() && !std::ranges::any_of(m.data, [&](const auto &data) {
-            return data.thread_storage && data.name == name;
+            return (data.thread_storage || data.unknown_binding) &&
+                   data.name == name;
           })) {
         Constant address{0, std::move(name), offset};
         evaluated(event, address);

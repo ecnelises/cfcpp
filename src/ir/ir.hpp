@@ -235,6 +235,8 @@ struct Data {
   // zero-initialized storage across a constant image round trip.
   string inactive;
   bool thread_storage = false;
+  bool unknown_binding = false;
+  bool unknown_bound = false;
 };
 struct Module {
   Target target{Target::VM, Target::Virtual};
