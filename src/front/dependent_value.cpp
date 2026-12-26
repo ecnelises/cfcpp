@@ -321,6 +321,12 @@ Json DependentValue::json() const {
     if (right)
       result["step"] = right->json();
     result["body"] = third->json();
+  } else if ((op == "if_consteval" || op == "if_not_consteval") && right) {
+    result["kind"] =
+        op == "if_not_consteval" ? "if-not-consteval" : "if-consteval";
+    result["then"] = right->json();
+    if (third)
+      result["else"] = third->json();
   } else if (!left) {
     if (literal_kind == K::Bool) {
       result["kind"] = "bool";
@@ -1428,12 +1434,12 @@ ValuePattern DependentValue::parse_return_body(
     return toks.size();
   };
   const bool func_is_void = allow_void;
-  auto make_if_node = [](const Loc &loc, bool is_ce, ValuePattern cond,
+  auto make_if_node = [](const Loc &loc, string_view if_op, ValuePattern cond,
                          ValuePattern then_branch,
                          ValuePattern else_branch = nullptr) -> ValuePattern {
     auto node = std::make_shared<DependentValue>();
     node->loc = loc;
-    node->op = is_ce ? "if_constexpr" : "if";
+    node->op = string(if_op);
     node->left = std::move(cond);
     node->right = std::move(then_branch);
     node->third = std::move(else_branch);
@@ -1606,25 +1612,47 @@ ValuePattern DependentValue::parse_return_body(
         return {{}, 0};
       auto if_loc = if_toks.front().loc;
       size_t pos = 1;
-      bool is_ce = false;
+      string_view if_op = "if";
+      bool is_consteval_if = false;
+      ValuePattern cond;
+      size_t arm_start = 0;
       if (pos < if_toks.size() && if_toks[pos].is("constexpr")) {
-        is_ce = true;
+        if_op = "if_constexpr";
+        ++pos;
+      } else if (pos < if_toks.size() && if_toks[pos].is("!") &&
+                 pos + 1 < if_toks.size() && if_toks[pos + 1].is("consteval")) {
+        if (ctx.opt.dialect.year < 23)
+          return {{}, 0};
+        if_op = "if_not_consteval";
+        is_consteval_if = true;
+        pos += 2;
+      } else if (pos < if_toks.size() && if_toks[pos].is("consteval")) {
+        if (ctx.opt.dialect.year < 23)
+          return {{}, 0};
+        if_op = "if_consteval";
+        is_consteval_if = true;
         ++pos;
       }
-      if (pos >= if_toks.size() || !if_toks[pos].is("("))
-        return {{}, 0};
-      size_t close_p = find_match(if_toks, pos, "(", ")");
-      if (close_p >= if_toks.size() || close_p <= pos + 1)
-        return {{}, 0};
-      auto cond_toks = if_toks.subspan(pos + 1, close_p - (pos + 1));
-      auto cond =
-          DependentValue::parse(ctx, def, cond_toks, fields, false, params,
-                                allow_this_fields, false, methods, allow_this);
-      if (!cond)
-        return {{}, 0};
-      size_t arm_start = close_p + 1;
-      if (arm_start >= if_toks.size())
-        return {{}, 0};
+      if (is_consteval_if) {
+        arm_start = pos;
+        if (arm_start >= if_toks.size() || !if_toks[arm_start].is("{"))
+          return {{}, 0};
+      } else {
+        if (pos >= if_toks.size() || !if_toks[pos].is("("))
+          return {{}, 0};
+        size_t close_p = find_match(if_toks, pos, "(", ")");
+        if (close_p >= if_toks.size() || close_p <= pos + 1)
+          return {{}, 0};
+        auto cond_toks = if_toks.subspan(pos + 1, close_p - (pos + 1));
+        cond = DependentValue::parse(ctx, def, cond_toks, fields, false, params,
+                                     allow_this_fields, false, methods,
+                                     allow_this);
+        if (!cond)
+          return {{}, 0};
+        arm_start = close_p + 1;
+        if (arm_start >= if_toks.size())
+          return {{}, 0};
+      }
       std::span<const Token> then_toks;
       size_t after_then = arm_start;
       if (if_toks[arm_start].is("{")) {
@@ -1669,10 +1697,12 @@ ValuePattern DependentValue::parse_return_body(
               if_can_continue);
           if (!then_branch || !else_branch)
             return {{}, 0};
-          return {make_if_node(if_loc, is_ce, std::move(cond),
+          return {make_if_node(if_loc, if_op, std::move(cond),
                                std::move(then_branch), std::move(else_branch)),
                   after_else};
         }
+        if (is_consteval_if)
+          return {{}, 0};
         if (if_toks[else_start].is("if")) {
           auto [else_branch, else_consumed] =
               self_if(self_if, if_toks.subspan(else_start), if_depth + 1,
@@ -1689,7 +1719,7 @@ ValuePattern DependentValue::parse_return_body(
                       if_can_break, if_can_continue);
           if (!then_branch)
             return {{}, 0};
-          return {make_if_node(if_loc, is_ce, std::move(cond),
+          return {make_if_node(if_loc, if_op, std::move(cond),
                                std::move(then_branch), std::move(else_branch)),
                   after_else};
         }
@@ -1710,7 +1740,7 @@ ValuePattern DependentValue::parse_return_body(
                     if_can_continue);
         if (!then_branch || !else_branch)
           return {{}, 0};
-        return {make_if_node(if_loc, is_ce, std::move(cond),
+        return {make_if_node(if_loc, if_op, std::move(cond),
                              std::move(then_branch), std::move(else_branch)),
                 after_else};
       }
@@ -1721,7 +1751,7 @@ ValuePattern DependentValue::parse_return_body(
                                    false, if_can_break, if_can_continue);
         if (!then_branch)
           return {{}, 0};
-        return {make_if_node(if_loc, is_ce, std::move(cond),
+        return {make_if_node(if_loc, if_op, std::move(cond),
                              std::move(then_branch)),
                 after_then};
       }
@@ -1734,7 +1764,7 @@ ValuePattern DependentValue::parse_return_body(
                     if_must_return, if_can_break, if_can_continue);
         if (!then_branch || !else_branch)
           return {{}, 0};
-        return {make_if_node(if_loc, is_ce, std::move(cond),
+        return {make_if_node(if_loc, if_op, std::move(cond),
                              std::move(then_branch), std::move(else_branch)),
                 if_toks.size()};
       }
@@ -1743,7 +1773,7 @@ ValuePattern DependentValue::parse_return_body(
       if (!then_branch)
         return {{}, 0};
       return {
-          make_if_node(if_loc, is_ce, std::move(cond), std::move(then_branch)),
+          make_if_node(if_loc, if_op, std::move(cond), std::move(then_branch)),
           after_then};
     };
     auto parse_loop_body =

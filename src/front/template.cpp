@@ -3097,14 +3097,15 @@ void Parser::instantiate_semantic_function(const Template &def) {
     if (node.op == "seq" && node.left && node.right) {
       Expr first =
           (node.left->op == "if" || node.left->op == "if_constexpr" ||
-           node.left->op == "let" || node.left->op == "let_constexpr" ||
-           node.left->op == "seq" || node.left->op == "void_return" ||
-           node.left->op == "void_empty" || node.left->op == "void_stmt" ||
-           node.left->op == "while" || node.left->op == "do_while" ||
-           node.left->op == "switch" || node.left->op == "case" ||
-           node.left->op == "default" || node.left->op == "for" ||
-           node.left->op == "range_for" || node.left->op == "break" ||
-           node.left->op == "continue")
+           node.left->op == "if_consteval" ||
+           node.left->op == "if_not_consteval" || node.left->op == "let" ||
+           node.left->op == "let_constexpr" || node.left->op == "seq" ||
+           node.left->op == "void_return" || node.left->op == "void_empty" ||
+           node.left->op == "void_stmt" || node.left->op == "while" ||
+           node.left->op == "do_while" || node.left->op == "switch" ||
+           node.left->op == "case" || node.left->op == "default" ||
+           node.left->op == "for" || node.left->op == "range_for" ||
+           node.left->op == "break" || node.left->op == "continue")
               ? self_fn(self_fn, *node.left)
               : require_input(node.left->substitute(ctx, def, scopes.back(),
                                                     nullptr, nullptr, nullptr,
@@ -3120,6 +3121,19 @@ void Parser::instantiate_semantic_function(const Template &def) {
         return taken ? self_fn(self_fn, *node.right)
                      : ctx.make(N::Block, node.loc, nullptr, {});
       return self_fn(self_fn, taken ? *node.right : *node.third);
+    }
+    if ((node.op == "if_consteval" || node.op == "if_not_consteval") &&
+        node.right) {
+      bool reverse = node.op == "if_not_consteval";
+      Expr cond = ctx.make(N::IsConstant, node.loc, ty[K::Bool]);
+      if (reverse)
+        cond = unary("!", cond, node.loc);
+      Expr yes = self_fn(self_fn, *node.right);
+      Expr no = node.third ? self_fn(self_fn, *node.third) : nullptr;
+      auto if_node = ctx.make(N::If, node.loc, nullptr, {cond, yes, no});
+      if_node->text = "consteval";
+      if_node->bits = reverse;
+      return if_node;
     }
     if (node.op == "if" && node.left && node.right) {
       Expr cond = require_input(node.left->substitute(

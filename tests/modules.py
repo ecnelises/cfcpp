@@ -1576,6 +1576,62 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_if_consteval(self):
+            flags = ("--target=vm", "-std=c++23")
+            for name in ("semantic_if_consteval.cppm", "semantic-if-consteval.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile", "semantic_if_consteval.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_if_consteval.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_if_consteval.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"kind": "if-consteval"', dumped)
+            self.assertIn('"kind": "if-not-consteval"', dumped)
+            (self.path / "semantic_if_consteval.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_if_consteval.cfmi",
+                        "semantic-if-consteval.cpp")
+            self.fixture("semantic_if_consteval.cppm")
+            self.invoke("", "-std=c++23", "-c", "semantic_if_consteval.cppm",
+                        "-o", "sic.o", "--module-semantic-only",
+                        "--module-output=sic.cfmi")
+            (self.path / "semantic_if_consteval.cppm").unlink()
+            self.invoke("", "-std=c++23", "-O2", "--module-file=sic.cfmi",
+                        "semantic-if-consteval.cpp", "sic.o", "-o", "sic-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sic-app"],
+                               timeout=15).returncode, 0)
+            # Tamper 1: missing "then" on if-consteval
+            self.write("use.cpp", "import semantic_if_consteval;")
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "eval_kind")
+            del t["function"]["return_expr"]["then"]
+            self.write("bad1.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad1.cfmi", "use.cpp")
+            # Tamper 2: if-consteval in an expression (non-statement) slot
+            image = copy.deepcopy(saved)
+            t = next(x for x in image["units"][0]["declarations"]["templates"]
+                     if x["name"] == "eval_kind")
+            t["function"]["return_expr"] = {
+                "kind": "binary",
+                "operator": "+",
+                "location": {"file": "semantic_if_consteval.cppm", "line": 6, "column": 3},
+                "left": {"kind": "if-consteval",
+                         "location": {"file": "semantic_if_consteval.cppm", "line": 6, "column": 3},
+                         "then": {"kind": "integer", "value": 1,
+                                  "location": {"file": "semantic_if_consteval.cppm", "line": 6, "column": 3}}},
+                "right": {"kind": "integer", "value": 2,
+                          "location": {"file": "semantic_if_consteval.cppm", "line": 6, "column": 3}},
+            }
+            self.write("bad2.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad2.cfmi", "use.cpp")
+
         def test_semantic_cross_templates(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_cross_base.cppm",

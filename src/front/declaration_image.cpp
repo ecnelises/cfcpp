@@ -869,6 +869,15 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       if (!part.get("else").null())
         node->third = self(self, part.at("else"), depth + 1, true, can_break,
                            can_continue, false);
+    } else if (kind == "if-consteval" || kind == "if-not-consteval") {
+      require(in_if);
+      node->op =
+          kind == "if-not-consteval" ? "if_not_consteval" : "if_consteval";
+      node->right = self(self, part.at("then"), depth + 1, true, can_break,
+                         can_continue, false);
+      if (!part.get("else").null())
+        node->third = self(self, part.at("else"), depth + 1, true, can_break,
+                           can_continue, false);
     } else if (kind == "conditional") {
       node->op = "?:";
       node->left = self(self, part.at("condition"), depth + 1);
