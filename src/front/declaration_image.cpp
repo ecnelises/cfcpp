@@ -453,7 +453,8 @@ using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 // just the operators admitted by the source binder. The source grammar
 // limits an expression to 64 primaries and at most 63 binary operators.
 ValuePattern read_value(const Json &row, const Parameters &visible,
-                        std::span<const string> fields = {}) {
+                        std::span<const string> fields = {},
+                        bool allow_member_calls = false) {
   unsigned remaining = 512;
   auto read = [&](auto &&self, const Json &part,
                   unsigned depth) -> ValuePattern {
@@ -522,6 +523,16 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
       node->is_init = true;
       for (auto &el : elems)
         node->elements.push_back(self(self, el, depth + 1));
+    } else if (kind == "member-call") {
+      require(allow_member_calls);
+      auto &cname = part.at("callee").str();
+      require(!cname.empty());
+      node->is_member_call = true;
+      node->callee_name = cname;
+      auto &args = part.at("arguments").array();
+      require(args.size() <= 16);
+      for (auto &a : args)
+        node->call_args.push_back(self(self, a, depth + 1));
     } else if (kind == "call") {
       auto &cname = part.at("callee").str();
       require(!cname.empty());
@@ -1554,7 +1565,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           m.return_expr = read_value(mrow.at("return_expr"), visible_params,
                                      (m.is_static || record.is_union)
                                          ? std::span<const string>{}
-                                         : earlier_fields);
+                                         : earlier_fields,
+                                     !record.is_union);
         }
         if (!m.is_ctor && !m.is_dtor && !m.is_defaulted && !m.is_deleted)
           require(!(m.is_constexpr || m.is_consteval || m.is_inline) ||

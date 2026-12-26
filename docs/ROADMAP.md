@@ -81,9 +81,12 @@ library requirement with a reproducible example.
    defaults), lvalue-reference and structural aggregate class
    parameters, trailing parameter packs and `sizeof...(P)`, simple
    `requires`-clauses, simple `DependentValue` concepts, `constexpr` and
-   `inline constexpr` variable templates, simple return-expression
-   `constexpr`, `consteval` and `inline` free and non-virtual member
-   functions (including `const` overloads, `static` methods, and explicit
+   `inline constexpr` variable templates (including explicit
+   specializations for scalar, NTTP, enum, and floating-point values),
+   conditional ternary expressions (`?:`) in `DependentValue`,
+   simple return-expression `constexpr`, `consteval` and `inline` free and
+   non-virtual member functions (including `const` overloads, `static`
+   methods, unambiguous same-class member calls, and explicit
    specialization methods), member access specifiers, `alignas`, bit-fields,
    `[[no_unique_address]]`, base classes (including dependent, multiple,
    private and virtual bases), nested type aliases, `static constexpr`

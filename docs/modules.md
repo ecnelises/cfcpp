@@ -281,7 +281,8 @@ virtual and pure virtual
 methods (including `override`, `final`, and defaulted virtual destructors),
 defaulted assignment operators, simple return-expression `constexpr`,
 `consteval`, and `inline` non-virtual member functions (including `const`
-overloads, `static` methods, and explicit specialization methods), and
+overloads, `static` methods, unambiguous same-class member calls, and
+explicit specialization methods), and
 non-inline member functions. The [importer](../src/front/module_records.cpp)
 resolves mutually recursive pointers and recomputes field offsets and
 implicit special members. The table preserves array bounds, including
@@ -306,7 +307,7 @@ trailing parameter packs and `sizeof...(P)` in alias and class templates,
 simple `requires`-clauses representable as `DependentValue` trees,
 `true`/`false`, standard integer literals (decimal, octal, hex, binary
 with suffixes and digit separators) and built-in arithmetic, bitwise,
-comparison and logical operators.
+comparison, logical, and conditional ternary (`?:`) operators.
 For example, a provider can publish both of these declarations.
 
 ```cpp
@@ -323,7 +324,8 @@ alias without adding `Ptr` to the consumer's lookup scope.
 
 A class template can use the same parameter, constraint, pack and default forms.
 Simple `constexpr` variable templates (including `inline constexpr`,
-dependent types, packs, defaults, and `requires`-clauses) and simple
+dependent types, packs, defaults, `requires`-clauses, and explicit
+specializations for scalar, NTTP, enum, and floating-point values) and simple
 concepts whose definitions are representable as `DependentValue` trees
 (including `sizeof`, `alignof`, `sizeof...`, NTTP comparisons, `&&`/`||`,
 defaults, and `using`-declarations) follow the same representation. The

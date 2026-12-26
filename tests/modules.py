@@ -1315,6 +1315,8 @@ int main(){return first + *second;}""")
             self.assertNotIn("tokens", saved["units"][0])
             self.assertIn('"return_expr"',
                           json.dumps(saved["units"][0]["declarations"]))
+            self.assertIn('"member-call"',
+                          json.dumps(saved["units"][0]["declarations"]))
             (self.path / "semantic_constexpr_methods.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_constexpr_methods.cfmi",
@@ -1344,8 +1346,18 @@ int main(){return first + *second;}""")
                 rec = next(x for x in d["records"] if x["name"] == "Vec2")
                 m = next(x for x in rec["methods"] if x["name"] == "tag")
                 m["constexpr"] = False
+            def unknown_member_call(d):
+                rec = next(x for x in d["records"] if x["name"] == "Rect")
+                m = next(x for x in rec["methods"] if x["name"] == "twice_area")
+                m["return_expr"]["left"]["callee"] = "no_such_method"
+            def static_calls_nonstatic(d):
+                rec = next(x for x in d["records"] if x["name"] == "Rect")
+                m = next(x for x in rec["methods"] if x["name"] == "double_bonus")
+                m["return_expr"]["left"]["callee"] = "area"
+                m["return_expr"]["left"]["arguments"] = []
             for corrupt in (bad_field, field_in_static,
-                            consteval_without_constexpr):
+                            consteval_without_constexpr, unknown_member_call,
+                            static_calls_nonstatic):
                 with self.subTest(fn=corrupt.__name__):
                     image = copy.deepcopy(saved)
                     corrupt(image["units"][0]["declarations"])
@@ -1400,8 +1412,13 @@ int main(){return first + *second;}""")
                 f = next(x for x in d["functions"]
                          if x["name"] == "compile_only")
                 f["constexpr"] = False
+            def member_call_in_free_fn(d):
+                f = next(x for x in d["functions"] if x["name"] == "add")
+                f["return_expr"] = {"kind": "member-call", "callee": "foo",
+                                    "arguments": [], "location": f["location"]}
             for corrupt in (bad_param_index, constexpr_missing_expr,
-                            consteval_without_constexpr):
+                            consteval_without_constexpr,
+                            member_call_in_free_fn):
                 with self.subTest(fn=corrupt.__name__):
                     image = copy.deepcopy(saved)
                     corrupt(image["units"][0]["declarations"])

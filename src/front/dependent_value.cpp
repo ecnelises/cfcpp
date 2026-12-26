@@ -121,7 +121,7 @@ Json DependentValue::json() const {
     Json::Array args;
     for (auto &a : call_args)
       args.push_back(a->json());
-    result["kind"] = "call";
+    result["kind"] = is_member_call ? "member-call" : "call";
     result["callee"] = callee_name;
     result["arguments"] = std::move(args);
   } else if (!left) {
@@ -593,6 +593,43 @@ DependentValue::substitute(Context &ctx, const Template &def,
         return failure("unresolved module object '" + node.object_name + "'",
                        "E.init.member", node.loc);
       return ctx.use(it->second, node.loc);
+    }
+    if (!node.callee_name.empty() && node.is_member_call) {
+      if (!owner)
+        return failure("member call '" + node.callee_name +
+                           "' requires a class owner",
+                       "E.init.member", node.loc);
+      auto full = owner->name + "::" + node.callee_name;
+      auto it = ctx.overloads.find(full);
+      if (it == ctx.overloads.end() || it->second.size() != 1)
+        return failure("unresolved member function '" + node.callee_name + "'",
+                       "E.init.member", node.loc);
+      auto *f = it->second.front();
+      if (f->owner != owner || f->local || f->variadic || f->is_deleted ||
+          f->is_virtual || f->ctor || f->dtor || (!f->is_static && !self))
+        return failure("invalid member function '" + node.callee_name + "'",
+                       "E.init.member", node.loc);
+      Args eval_args;
+      eval_args.reserve(node.call_args.size());
+      for (auto &a : node.call_args) {
+        auto formed_arg = self_fn(self_fn, *a);
+        if (!formed_arg)
+          return formed_arg;
+        eval_args.push_back(*formed_arg);
+      }
+      if (f->params.size() != eval_args.size())
+        return failure("argument count mismatch calling '" + node.callee_name +
+                           "'",
+                       "E.init.member", node.loc);
+      try {
+        Expr obj = f->is_static
+                       ? nullptr
+                       : p.unary("*", ctx.use(self, node.loc), node.loc);
+        return p.invoke(f, std::move(eval_args), obj, node.loc);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
+                       node.loc);
+      }
     }
     if (!node.callee_name.empty()) {
       if (mod_prefix.empty())

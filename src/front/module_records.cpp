@@ -114,6 +114,48 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
       return node;
     }
   }
+  if (e->kind == N::Call && e->fn && e->fn->owner == &r && !e->fn->local &&
+      !e->fn->variadic && !e->fn->is_deleted && !e->fn->is_virtual &&
+      !e->fn->ctor && !e->fn->dtor && e->fn->result &&
+      e->fn->result->scalar() && !r.is_union) {
+    auto it = ctx.overloads.find(e->fn->name);
+    if (it != ctx.overloads.end() && it->second.size() == 1) {
+      size_t arg_start = 0;
+      bool recv_ok = false;
+      if (e->fn->is_static) {
+        recv_ok = e->children.size() == e->fn->params.size();
+      } else if (e->fn->implicit_object() && self &&
+                 e->children.size() == 1 + e->fn->params.size()) {
+        auto base = e->arg(0);
+        recv_ok = (base->kind == N::Name && base->var == self) ||
+                  (base->kind == N::Deref && base->children.size() == 1 &&
+                   base->arg()->kind == N::Name && base->arg()->var == self);
+        arg_start = 1;
+      }
+      if (recv_ok) {
+        vector<ValuePattern> args;
+        args.reserve(e->children.size() - arg_start);
+        bool ok = true;
+        for (size_t i = arg_start; i < e->children.size(); ++i) {
+          auto parsed = extract_field_expr(ctx, scope, e->children[i], self, r,
+                                           earlier, depth + 1, params);
+          if (!parsed) {
+            ok = false;
+            break;
+          }
+          args.push_back(std::move(parsed));
+        }
+        if (ok) {
+          auto node = std::make_shared<DependentValue>();
+          node->loc = e->loc;
+          node->is_member_call = true;
+          node->callee_name = string(unqualified(e->fn->name));
+          node->call_args = std::move(args);
+          return node;
+        }
+      }
+    }
+  }
   if (e->kind == N::Field && e->var && e->var->owner == &r &&
       earlier.contains(e->var->name) && e->children.size() == 1) {
     auto base = e->arg();
@@ -210,7 +252,7 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
       fail(loc, "unknown module object in member initializer",
            "E.module.image");
   }
-  if (!node->callee_name.empty()) {
+  if (!node->callee_name.empty() && !node->is_member_call) {
     auto found = ctx.overloads.find(scope.prefix + "::" + node->callee_name);
     if (found == ctx.overloads.end() || found->second.size() != 1)
       fail(loc, "unknown module function in member initializer",
@@ -1722,6 +1764,9 @@ void ModuleDeclarations::restore_record_initializers(
         fail(loc, "unknown module object in template member initializer",
              "E.module.image");
     }
+    if (pattern->is_member_call)
+      fail(loc, "member call is not allowed in template member initializer",
+           "E.module.image");
     if (!pattern->callee_name.empty()) {
       auto found =
           ctx.overloads.find(scope.prefix + "::" + pattern->callee_name);

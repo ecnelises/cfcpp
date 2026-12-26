@@ -113,6 +113,7 @@ struct DependentValue {
   string field_name;
   string object_name;
   string callee_name;
+  bool is_member_call = false;
   vector<ValuePattern> call_args;
   bool is_init = false;
   vector<ValuePattern> elements;

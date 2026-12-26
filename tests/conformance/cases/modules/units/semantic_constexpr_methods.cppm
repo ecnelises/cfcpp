@@ -19,6 +19,16 @@ export struct Box {
 
 int Box::value() { return v + 1; }
 
+export struct Rect {
+  int w;
+  int h;
+  constexpr int area() const { return w * h; }
+  constexpr int twice_area() const { return area() * 2; }
+  constexpr int padded(int p) const { return this->area() + bonus(p); }
+  static constexpr int bonus(int p) { return p * 2; }
+  static constexpr int double_bonus(int p) { return bonus(p) * 2; }
+};
+
 export template <class T> struct Wrap {
   T v;
 };
