@@ -29,3 +29,13 @@ export template <class T> struct DeducedBox {
     }
   }
 };
+
+export template <class T> concept Wide = sizeof(T) >= 4;
+
+export constexpr auto abbrev_add(auto a, auto b) { return a + b; }
+
+export constexpr int abbrev_wide(Wide auto x) {
+  return static_cast<int>(x) + 1;
+}
+
+export constexpr decltype(auto) abbrev_ref(auto &x) { return x; }

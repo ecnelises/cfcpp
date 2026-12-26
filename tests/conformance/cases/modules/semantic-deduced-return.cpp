@@ -32,14 +32,29 @@ constexpr int test_constexpr() {
 }
 static_assert(test_constexpr() == 42);
 
+static_assert(abbrev_add(1, 2.5) == 3.5);
+static_assert(abbrev_wide(41) == 42);
+template <class T>
+constexpr bool can_call_wide = requires(T x) { abbrev_wide(x); };
+static_assert(can_call_wide<int>);
+static_assert(!can_call_wide<short>);
+
+constexpr int test_abbrev() {
+  int x = 1;
+  abbrev_ref(x) = 42;
+  return x;
+}
+static_assert(test_abbrev() == 42);
+
 int main() {
   int x = 5;
   noop_auto(x);
   fwd_ref(x) += 15;
+  abbrev_ref(x) = 21;
   DeducedBox<int> b{x};
   b.ref() = 21;
   return (b.doubled() == 42 && pick_auto(short(1), 42) == 42 &&
-          b.scaled(2) == 42)
+          b.scaled(2) == 42 && abbrev_wide(41) == 42)
              ? 0
              : 1;
 }

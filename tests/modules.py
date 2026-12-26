@@ -1879,10 +1879,24 @@ int main(){return first + *second;}""")
             self.assertNotIn("tokens", saved["units"][0])
             self.assertIn('"deduced_result": "auto"', dumped)
             self.assertIn('"deduced_result": "decltype(auto)"', dumped)
+            templates = {
+                t["name"]: t
+                for t in saved["units"][0]["declarations"]["templates"]
+            }
+            for fn_name in ("abbrev_add", "abbrev_wide", "abbrev_ref"):
+                self.assertIn(fn_name, templates)
+                self.assertIn("function", templates[fn_name])
+            self.assertIn("constraint", templates["abbrev_wide"])
             (self.path / "semantic_deduced_return.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_deduced_return.cfmi",
                         "semantic-deduced-return.cpp")
+            self.write("bad_abbrev.cpp",
+                       "import semantic_deduced_return;\n"
+                       "int x = abbrev_wide(short{1});\n")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            "--module-file=semantic_deduced_return.cfmi",
+                            "bad_abbrev.cpp")
             self.fixture("semantic_deduced_return.cppm")
             self.invoke("", "-std=c++20", "-c", "semantic_deduced_return.cppm",
                         "-o", "sdr.o", "--module-semantic-only",

@@ -603,6 +603,13 @@ bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
     }
   }
   invent_parameters(def);
+  if (!def.owner && !def.partial && !def.friend_class && !def.params.empty() &&
+      def.conversion_type.empty()) {
+    def.func_pattern = DependentFunction::parse(ctx, def);
+    if (def.func_pattern && !def.constraint.empty() &&
+        (def.trailing.empty() || def.func_pattern->trailing_constraint))
+      def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
+  }
   def.capture_lookup(ctx.declarations.epoch);
   if (def.params.empty())
     diagnostic(d.loc, "unsupported abbreviated template", "E.template");
