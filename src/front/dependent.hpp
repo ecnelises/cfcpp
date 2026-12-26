@@ -31,6 +31,7 @@ struct DependentType {
   std::optional<DependentType> projection(Context &ctx, const Template &def,
                                           size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;
+  Tokens canonical_tokens(const Template &def) const;
 };
 
 // A simple aggregate definition owns the bound type of each field.
@@ -218,8 +219,13 @@ struct DependentValue {
              const vector<TemplateArgument> *bindings = nullptr,
              Variable *self = nullptr, Record *owner = nullptr,
              const vector<TemplateArgument> *method_bindings = nullptr) const;
+  Tokens canonical_tokens(const Template &def) const;
 };
 using DependentArgument = std::variant<DependentType, ValuePattern>;
+
+struct DependentPartial {
+  vector<DependentArgument> arguments;
+};
 
 // Retain the entity selected by definition-time lookup even if deduction
 // only sees the type to which an alias expands.

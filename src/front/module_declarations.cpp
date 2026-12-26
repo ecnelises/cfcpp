@@ -1297,15 +1297,16 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   restore_nested_aliases(ctx, scope, spec_records);
   for (auto &entry : templates) {
     auto id = path(entry.name);
-    auto &def = *ctx.generic.at(id).front();
-    for (auto &param : def.params) {
-      if (!param.type && param.value_type &&
-          param.value_type->plain->object()) {
-        auto t = param.value_type->plain;
-        if (!t->record->complete || !structural(t))
-          fail(entry.location,
-               "invalid structural parameter type in module type template",
-               "E.module.image");
+    for (auto *def : ctx.generic.at(id)) {
+      for (auto &param : def->params) {
+        if (!param.type && param.value_type &&
+            param.value_type->plain->object()) {
+          auto t = param.value_type->plain;
+          if (!t->record->complete || !structural(t))
+            fail(entry.location,
+                 "invalid structural parameter type in module type template",
+                 "E.module.image");
+        }
       }
     }
   }

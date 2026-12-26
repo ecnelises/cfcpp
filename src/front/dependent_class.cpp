@@ -11,9 +11,8 @@ namespace cf::front {
 std::shared_ptr<const DependentClass>
 DependentClass::parse(Context &ctx, const Template &def) {
   auto body = std::span(def.body);
-  if (def.forward || def.partial || def.owner || def.params.empty() ||
-      body.size() < 5 || !body.back().is(";") ||
-      !body[body.size() - 2].is("}") ||
+  if (def.forward || def.owner || def.params.empty() || body.size() < 5 ||
+      !body.back().is(";") || !body[body.size() - 2].is("}") ||
       !(body[0].is("struct") || body[0].is("class") || body[0].is("union")) ||
       !body[1].is(unqualified(def.name)))
     return {};
@@ -1576,190 +1575,207 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   return fn;
 }
 
-Tokens DependentFunction::canonical_signature(const Template &def) const {
-  Tokens out;
-  auto emit_id = [&](const string &s, const Loc &l, bool is_param = false) {
-    Token tok{Kind::Id, s, l};
-    tok.template_parameter = is_param;
-    out.push_back(std::move(tok));
-  };
-  auto emit_punct = [&](const string &s, const Loc &l) {
-    out.push_back({Kind::Punct, s, l});
-  };
-  auto emit_qualified = [&](const string &full, const Loc &l) {
-    if (full.contains(' ')) {
-      size_t pos = 0;
-      while (pos < full.size()) {
-        while (pos < full.size() && full[pos] == ' ')
-          ++pos;
-        if (pos >= full.size())
-          break;
-        size_t start = pos;
-        while (pos < full.size() && full[pos] != ' ')
-          ++pos;
-        emit_id(full.substr(start, pos - start), l);
-      }
-      return;
-    }
-    if (full.contains("::"))
-      emit_punct("::", l);
+namespace {
+void emit_canonical_id(Tokens &out, const string &s, const Loc &l,
+                       bool is_param = false) {
+  Token tok{Kind::Id, s, l};
+  tok.template_parameter = is_param;
+  out.push_back(std::move(tok));
+}
+
+void emit_canonical_qualified(Tokens &out, const string &full, const Loc &l) {
+  if (full.contains(' ')) {
     size_t pos = 0;
     while (pos < full.size()) {
-      auto next = full.find("::", pos);
-      if (next == string::npos) {
-        emit_id(full.substr(pos), l);
+      while (pos < full.size() && full[pos] == ' ')
+        ++pos;
+      if (pos >= full.size())
         break;
-      }
-      if (next > pos)
-        emit_id(full.substr(pos, next - pos), l);
-      emit_punct("::", l);
-      pos = next + 2;
+      size_t start = pos;
+      while (pos < full.size() && full[pos] != ' ')
+        ++pos;
+      emit_canonical_id(out, full.substr(start, pos - start), l);
     }
-  };
-  auto emit_value = [&](auto &&self, const DependentValue &v) -> void {
-    if (v.parameter) {
-      emit_id(def.params[*v.parameter].name, v.loc, true);
-    } else if (v.pack_size_param) {
-      emit_id("sizeof", v.loc);
-      emit_punct("...", v.loc);
-      emit_punct("(", v.loc);
-      emit_id(def.params[*v.pack_size_param].name, v.loc, true);
-      emit_punct(")", v.loc);
-    } else if (v.type_query_param) {
-      emit_id(v.op, v.loc);
-      emit_punct("(", v.loc);
-      emit_id(def.params[*v.type_query_param].name, v.loc, true);
-      emit_punct(")", v.loc);
-    } else if (v.op == "cast" && v.left) {
-      emit_id("static_cast", v.loc);
-      emit_punct("<", v.loc);
-      if (v.cast_param)
-        emit_id(def.params[*v.cast_param].name, v.loc, true);
-      else if (v.cast_kind == K::Enum && v.enum_type)
-        emit_qualified(v.enum_type->name, v.loc);
-      else if (v.cast_kind)
-        emit_qualified(string(DependentValue::scalar_name(*v.cast_kind)),
-                       v.loc);
-      emit_punct(">", v.loc);
-      emit_punct("(", v.loc);
-      self(self, *v.left);
-      emit_punct(")", v.loc);
-    } else if ((v.op == "." || v.op == "->") && v.left &&
-               !v.field_name.empty()) {
-      self(self, *v.left);
-      emit_punct(v.op, v.loc);
-      emit_id(v.field_name, v.loc);
-    } else if (v.op == "[]" && v.left && v.right) {
-      self(self, *v.left);
-      emit_punct("[", v.loc);
-      self(self, *v.right);
-      emit_punct("]", v.loc);
-    } else if (v.op == "?:" && v.left && v.right && v.third) {
-      emit_punct("(", v.loc);
-      self(self, *v.left);
-      emit_punct("?", v.loc);
-      self(self, *v.right);
-      emit_punct(":", v.loc);
-      self(self, *v.third);
-      emit_punct(")", v.loc);
-    } else if (v.left && !v.right) {
-      emit_punct(v.op, v.loc);
-      emit_punct("(", v.loc);
-      self(self, *v.left);
-      emit_punct(")", v.loc);
-    } else if (v.left && v.right) {
-      emit_punct("(", v.loc);
-      self(self, *v.left);
-      emit_punct(v.op, v.loc);
-      self(self, *v.right);
-      emit_punct(")", v.loc);
-    } else if (v.literal_kind == K::Bool) {
-      emit_id(v.literal ? "true" : "false", v.loc);
-    } else if (v.literal_kind == K::Null) {
-      emit_id("nullptr", v.loc);
-    } else {
-      string lit = DependentValue::signed_kind(v.literal_kind)
-                       ? to_string(int64_t(v.literal))
-                       : to_string(v.literal);
-      out.push_back({Kind::Number, lit, v.loc});
+    return;
+  }
+  if (full.contains("::"))
+    out.push_back({Kind::Punct, "::", l});
+  size_t pos = 0;
+  while (pos < full.size()) {
+    auto next = full.find("::", pos);
+    if (next == string::npos) {
+      emit_canonical_id(out, full.substr(pos), l);
+      break;
     }
-  };
-  auto emit_type = [&](auto &&self, const DependentType &dt) -> void {
-    if (dt.cv.constant)
-      emit_id("const", dt.loc);
-    if (dt.cv.vol)
-      emit_id("volatile", dt.loc);
-    if (dt.parameter) {
-      emit_id(def.params[*dt.parameter].name, dt.loc, true);
-    } else if (dt.fixed) {
-      emit_qualified(dt.fixed->name, dt.loc);
-    } else if (dt.nested) {
-      emit_qualified(dt.nested->pattern->name, dt.loc);
-      emit_punct("<", dt.loc);
-      for (size_t i = 0; i < dt.nested->arguments.size(); ++i) {
-        if (i)
-          emit_punct(",", dt.loc);
-        if (auto *t = std::get_if<DependentType>(&dt.nested->arguments[i]))
-          self(self, *t);
-        else
-          emit_value(emit_value,
-                     *std::get<ValuePattern>(dt.nested->arguments[i]));
-      }
-      emit_punct(">", dt.loc);
+    if (next > pos)
+      emit_canonical_id(out, full.substr(pos, next - pos), l);
+    out.push_back({Kind::Punct, "::", l});
+    pos = next + 2;
+  }
+}
+
+void emit_canonical_value(Tokens &out, const Template &def,
+                          const DependentValue &v) {
+  if (v.parameter) {
+    emit_canonical_id(out, def.params[*v.parameter].name, v.loc, true);
+  } else if (v.pack_size_param) {
+    emit_canonical_id(out, "sizeof", v.loc);
+    out.push_back({Kind::Punct, "...", v.loc});
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_id(out, def.params[*v.pack_size_param].name, v.loc, true);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.type_query_param) {
+    emit_canonical_id(out, v.op, v.loc);
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.op == "cast" && v.left) {
+    emit_canonical_id(out, "static_cast", v.loc);
+    out.push_back({Kind::Punct, "<", v.loc});
+    if (v.cast_param)
+      emit_canonical_id(out, def.params[*v.cast_param].name, v.loc, true);
+    else if (v.cast_kind == K::Enum && v.enum_type)
+      emit_canonical_qualified(out, v.enum_type->name, v.loc);
+    else if (v.cast_kind)
+      emit_canonical_qualified(
+          out, string(DependentValue::scalar_name(*v.cast_kind)), v.loc);
+    out.push_back({Kind::Punct, ">", v.loc});
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if ((v.op == "." || v.op == "->") && v.left && !v.field_name.empty()) {
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, v.op, v.loc});
+    emit_canonical_id(out, v.field_name, v.loc);
+  } else if (v.op == "[]" && v.left && v.right) {
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, "[", v.loc});
+    emit_canonical_value(out, def, *v.right);
+    out.push_back({Kind::Punct, "]", v.loc});
+  } else if (v.op == "?:" && v.left && v.right && v.third) {
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, "?", v.loc});
+    emit_canonical_value(out, def, *v.right);
+    out.push_back({Kind::Punct, ":", v.loc});
+    emit_canonical_value(out, def, *v.third);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.left && !v.right) {
+    out.push_back({Kind::Punct, v.op, v.loc});
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.left && v.right) {
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, v.op, v.loc});
+    emit_canonical_value(out, def, *v.right);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.literal_kind == K::Bool) {
+    emit_canonical_id(out, v.literal ? "true" : "false", v.loc);
+  } else if (v.literal_kind == K::Null) {
+    emit_canonical_id(out, "nullptr", v.loc);
+  } else {
+    string lit = DependentValue::signed_kind(v.literal_kind)
+                     ? to_string(int64_t(v.literal))
+                     : to_string(v.literal);
+    out.push_back({Kind::Number, lit, v.loc});
+  }
+}
+
+void emit_canonical_type(Tokens &out, const Template &def,
+                         const DependentType &dt) {
+  if (dt.cv.constant)
+    emit_canonical_id(out, "const", dt.loc);
+  if (dt.cv.vol)
+    emit_canonical_id(out, "volatile", dt.loc);
+  if (dt.parameter) {
+    emit_canonical_id(out, def.params[*dt.parameter].name, dt.loc, true);
+  } else if (dt.fixed) {
+    emit_canonical_qualified(out, dt.fixed->name, dt.loc);
+  } else if (dt.nested) {
+    emit_canonical_qualified(out, dt.nested->pattern->name, dt.loc);
+    out.push_back({Kind::Punct, "<", dt.loc});
+    for (size_t i = 0; i < dt.nested->arguments.size(); ++i) {
+      if (i)
+        out.push_back({Kind::Punct, ",", dt.loc});
+      if (auto *t = std::get_if<DependentType>(&dt.nested->arguments[i]))
+        emit_canonical_type(out, def, *t);
+      else
+        emit_canonical_value(out, def,
+                             *std::get<ValuePattern>(dt.nested->arguments[i]));
     }
-    size_t first_arr = dt.layers.size();
-    for (size_t i = 0; i < dt.layers.size(); ++i) {
-      if (dt.layers[i].kind == K::Array) {
-        first_arr = i;
-        break;
-      }
+    out.push_back({Kind::Punct, ">", dt.loc});
+  }
+  size_t first_arr = dt.layers.size();
+  for (size_t i = 0; i < dt.layers.size(); ++i) {
+    if (dt.layers[i].kind == K::Array) {
+      first_arr = i;
+      break;
     }
-    bool wrap_ptr = first_arr > 0 && first_arr < dt.layers.size();
-    if (wrap_ptr)
-      emit_punct("(", dt.loc);
-    for (size_t i = 0; i < first_arr; ++i) {
-      const auto &l = dt.layers[i];
-      if (l.kind == K::Ptr) {
-        emit_punct("*", l.loc);
-        if (l.cv.constant)
-          emit_id("const", l.loc);
-        if (l.cv.vol)
-          emit_id("volatile", l.loc);
-      } else if (l.kind == K::Ref)
-        emit_punct("&", l.loc);
-      else if (l.kind == K::RRef)
-        emit_punct("&&", l.loc);
-    }
-    if (wrap_ptr)
-      emit_punct(")", dt.loc);
-    for (size_t i = dt.layers.size(); i > first_arr; --i) {
-      const auto &l = dt.layers[i - 1];
-      emit_punct("[", l.loc);
-      if (l.bound)
-        emit_value(emit_value, *l.bound);
-      emit_punct("]", l.loc);
-    }
-  };
+  }
+  bool wrap_ptr = first_arr > 0 && first_arr < dt.layers.size();
+  if (wrap_ptr)
+    out.push_back({Kind::Punct, "(", dt.loc});
+  for (size_t i = 0; i < first_arr; ++i) {
+    const auto &l = dt.layers[i];
+    if (l.kind == K::Ptr) {
+      out.push_back({Kind::Punct, "*", l.loc});
+      if (l.cv.constant)
+        emit_canonical_id(out, "const", l.loc);
+      if (l.cv.vol)
+        emit_canonical_id(out, "volatile", l.loc);
+    } else if (l.kind == K::Ref)
+      out.push_back({Kind::Punct, "&", l.loc});
+    else if (l.kind == K::RRef)
+      out.push_back({Kind::Punct, "&&", l.loc});
+  }
+  if (wrap_ptr)
+    out.push_back({Kind::Punct, ")", dt.loc});
+  for (size_t i = dt.layers.size(); i > first_arr; --i) {
+    const auto &l = dt.layers[i - 1];
+    out.push_back({Kind::Punct, "[", l.loc});
+    if (l.bound)
+      emit_canonical_value(out, def, *l.bound);
+    out.push_back({Kind::Punct, "]", l.loc});
+  }
+}
+} // namespace
+
+Tokens DependentValue::canonical_tokens(const Template &def) const {
+  Tokens out;
+  emit_canonical_value(out, def, *this);
+  return out;
+}
+
+Tokens DependentType::canonical_tokens(const Template &def) const {
+  Tokens out;
+  emit_canonical_type(out, def, *this);
+  return out;
+}
+
+Tokens DependentFunction::canonical_signature(const Template &def) const {
+  Tokens out;
   if (is_constexpr)
-    emit_id("constexpr", loc);
+    emit_canonical_id(out, "constexpr", loc);
   if (is_consteval)
-    emit_id("consteval", loc);
+    emit_canonical_id(out, "consteval", loc);
   if (is_inline)
-    emit_id("inline", loc);
-  emit_type(emit_type, result);
-  emit_id(string(unqualified(def.name)), loc);
-  emit_punct("(", loc);
+    emit_canonical_id(out, "inline", loc);
+  emit_canonical_type(out, def, result);
+  emit_canonical_id(out, string(unqualified(def.name)), loc);
+  out.push_back({Kind::Punct, "(", loc});
   for (size_t i = 0; i < params.size(); ++i) {
     if (i)
-      emit_punct(",", loc);
-    emit_type(emit_type, params[i].type);
+      out.push_back({Kind::Punct, ",", loc});
+    emit_canonical_type(out, def, params[i].type);
     if (!params[i].name.empty())
-      emit_id(params[i].name, params[i].loc);
+      emit_canonical_id(out, params[i].name, params[i].loc);
   }
-  emit_punct(")", loc);
+  out.push_back({Kind::Punct, ")", loc});
   if (is_noexcept)
-    emit_id("noexcept", loc);
-  emit_punct(";", loc);
+    emit_canonical_id(out, "noexcept", loc);
+  out.push_back({Kind::Punct, ";", loc});
   return out;
 }
 } // namespace cf::front

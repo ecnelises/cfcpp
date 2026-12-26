@@ -379,6 +379,8 @@ struct ModuleDeclarations {
     Loc location, declaration;
     bool exported;
     bool is_concept = false;
+    bool is_partial = false;
+    vector<Pattern> partial_arguments;
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;
     std::optional<VariableTemplate> variable;

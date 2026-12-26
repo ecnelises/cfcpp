@@ -218,6 +218,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                      {"location", location(t->loc)},
                      {"forward", t->forward},
                      {"parameters", parameters(t->params, domains, semantic)}};
+        if (t->partial)
+          pattern["partial"] = true;
         if (t->alias_type)
           pattern["target"] = type_pattern(*t->alias_type, domains);
         if (t->var_pattern && (semantic || t->body.empty())) {

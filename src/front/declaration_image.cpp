@@ -1088,6 +1088,17 @@ Json ModuleDeclarations::json() const {
              {"parameters", std::move(params)}};
     if (def.constraint)
       row["constraint"] = def.constraint->json();
+    if (def.is_partial) {
+      row["partial"] = true;
+      Json::Array pargs;
+      for (auto &arg : def.partial_arguments)
+        if (arg.value)
+          pargs.emplace_back(
+              Json{{"kind", "value"}, {"expression", arg.value->json()}});
+        else
+          pargs.push_back(describe(arg));
+      row["partial_arguments"] = std::move(pargs);
+    }
     if (def.record) {
       auto &r = *def.record;
       Json::Array fields;
@@ -2008,6 +2019,19 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     }
     if (!row.get("constraint").null())
       entry.constraint = read_value(row.at("constraint"), entry.parameters);
+    if (!row.get("partial").null() && row.at("partial").boolean()) {
+      require(!entry.exported && !row.get("record").null());
+      entry.is_partial = true;
+      auto &pargs = row.at("partial_arguments").array();
+      require(!pargs.empty());
+      for (auto &arg : pargs)
+        if (arg.at("kind").str() == "value")
+          entry.partial_arguments.emplace_back().value =
+              read_value(arg.at("expression"), entry.parameters);
+        else
+          entry.partial_arguments.push_back(
+              read_pattern(arg, entry.parameters));
+    }
     if (!row.get("record").null()) {
       require(row.get("target").null() && row.get("concept").null());
       auto &record = row.at("record");

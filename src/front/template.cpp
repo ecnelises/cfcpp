@@ -1909,8 +1909,52 @@ void Parser::template_decl(bool external) {
         param.default_value = DependentValue::parse(ctx, def, param.fallback);
     }
   }
-  if (def.record)
+  if (def.record) {
     def.class_pattern = DependentClass::parse(ctx, def);
+    if (def.partial && def.class_pattern && !def.owner && !def.params.empty() &&
+        !def.pattern.empty()) {
+      auto it = ctx.generic.find(def.name);
+      const Template *primary = nullptr;
+      if (it != ctx.generic.end()) {
+        for (auto *cand : it->second) {
+          if (cand->record && !cand->partial && !cand->owner &&
+              !cand->params.empty()) {
+            primary = primary ? nullptr : cand;
+            if (!primary)
+              break;
+          }
+        }
+      }
+      if (primary && def.pattern.size() <= primary->params.size()) {
+        bool ok = true;
+        for (size_t i = def.pattern.size(); i < primary->params.size(); ++i)
+          if (!primary->params[i].has_default())
+            ok = false;
+        auto pp = std::make_shared<DependentPartial>();
+        for (size_t i = 0; ok && i < def.pattern.size(); ++i) {
+          if (primary->params[i].pack || primary->params[i].template_params) {
+            ok = false;
+            break;
+          }
+          if (primary->params[i].type) {
+            auto dt = DependentType::parse(ctx, def, def.pattern[i]);
+            if (!dt)
+              ok = false;
+            else
+              pp->arguments.emplace_back(std::move(*dt));
+          } else {
+            auto dv = DependentValue::parse(ctx, def, def.pattern[i]);
+            if (!dv)
+              ok = false;
+            else
+              pp->arguments.emplace_back(std::move(dv));
+          }
+        }
+        if (ok)
+          def.partial_pattern = std::move(pp);
+      }
+    }
+  }
   if (def.variable && !def.is_concept)
     def.var_pattern = DependentVariable::parse(ctx, def);
   if (!def.record && !def.alias && !def.variable && !def.guide &&
@@ -1935,8 +1979,8 @@ void Parser::template_decl(bool external) {
   }
   if ((def.class_pattern || def.alias_type || def.var_pattern ||
        def.func_pattern) &&
-      !def.owner && !def.partial && !def.constraint.empty() &&
-      def.trailing.empty())
+      !def.owner && (!def.partial || def.partial_pattern) &&
+      !def.constraint.empty() && def.trailing.empty())
     def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
   if (def.partial && def.name == "std::type_order" &&
       ctx.opt.dialect.year >= 26)

@@ -101,11 +101,15 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           def->params.empty() && def->partial && !def->owner &&
           !def->unit_local)
         continue;
+      bool semantic_partial = def->partial && def->record &&
+                              def->class_pattern && def->partial_pattern &&
+                              !def->owner && !def->unit_local &&
+                              !def->params.empty();
       if (def->name != id ||
           (!def->alias_type && !def->class_pattern && !def->var_pattern &&
            !def->func_pattern && !(def->is_concept && def->constraint_expr)) ||
-          def->owner || def->unit_local || def->partial ||
-          def->params.empty() ||
+          def->owner || def->unit_local ||
+          (def->partial && !semantic_partial) || def->params.empty() ||
           (!def->constraint.empty() && !def->constraint_expr) ||
           !def->trailing.empty())
         unsupported(
@@ -115,8 +119,10 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto *other : items)
         if (other != def && other->name == id &&
             !(def->func_pattern && other->func_pattern) &&
-            !(other->record && other->params.empty() && other->partial &&
-              !other->owner && !other->unit_local) &&
+            !(def->record && other->record &&
+              ((def->partial && !other->partial) ||
+               (other->partial && !other->owner && !other->unit_local &&
+                (other->params.empty() || other->partial_pattern)))) &&
             !(other->variable && !other->is_concept && other->params.empty() &&
               other->partial && !other->owner && !other->unit_local))
           extra_primary = true;
@@ -128,12 +134,24 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     }
   }
   std::ranges::sort(ordered, [](auto a, auto b) {
+    if (a->partial != b->partial)
+      return !a->partial;
     return a->first_declaration < b->first_declaration;
   });
   for (auto def : ordered) {
     TypeTemplate entry{def->name.substr(prefix.size()), def->loc,
-                       def->alias_location, def->exported};
+                       def->alias_location, def->exported && !def->partial};
     entry.constraint = def->constraint_expr;
+    if (def->partial && def->partial_pattern) {
+      entry.is_partial = true;
+      for (auto &arg : def->partial_pattern->arguments) {
+        if (auto *t = std::get_if<DependentType>(&arg))
+          entry.partial_arguments.push_back(Pattern::capture(ctx, scope, *t));
+        else
+          entry.partial_arguments.emplace_back().value =
+              std::get<ValuePattern>(arg);
+      }
+    }
     if (def->alias_type)
       entry.target = Pattern::capture(ctx, scope, *def->alias_type);
     else if (def->var_pattern) {
@@ -349,8 +367,25 @@ void ModuleDeclarations::restore_templates(Context &ctx,
   for (auto &entry : templates) {
     auto id = scope.prefix + "::" + entry.name;
     bool fn_template = entry.function.has_value();
+    const Template *partial_primary = nullptr;
+    if (entry.is_partial) {
+      if (!entry.record || entry.partial_arguments.empty() || entry.exported ||
+          !ctx.generic.contains(id))
+        invalid(entry.location, "partial specialization");
+      for (auto *cand : ctx.generic.at(id))
+        if (cand->record && !cand->partial && !cand->owner &&
+            !cand->params.empty())
+          partial_primary = cand;
+      if (!partial_primary ||
+          entry.partial_arguments.size() > partial_primary->params.size())
+        invalid(entry.location, "partial specialization primary");
+      for (size_t i = entry.partial_arguments.size();
+           i < partial_primary->params.size(); ++i)
+        if (!partial_primary->params[i].has_default())
+          invalid(entry.location, "partial specialization arity");
+    }
     bool generic_ok =
-        !ctx.generic.contains(id) ||
+        !ctx.generic.contains(id) || entry.is_partial ||
         (fn_template &&
          std::ranges::all_of(ctx.generic.at(id), [](const Template *e) {
            return !e->record && !e->alias && !e->variable;
@@ -365,6 +400,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.scope = scope_of(id);
     def.first_declaration = ++ctx.declarations.epoch;
     def.is_concept = entry.is_concept;
+    def.partial = entry.is_partial;
     def.record = entry.record.has_value();
     def.variable = entry.variable.has_value() || entry.is_concept;
     def.alias = !def.record && !def.variable && !fn_template;
@@ -557,8 +593,27 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       def.alias_type =
           std::make_shared<DependentType>(entry.target->intern(ctx, scope));
     }
+    if (entry.is_partial) {
+      auto pp = std::make_shared<DependentPartial>();
+      for (size_t i = 0; i < entry.partial_arguments.size(); ++i) {
+        auto &arg = entry.partial_arguments[i];
+        auto &p = partial_primary->params[i];
+        if (p.pack || p.template_params || p.type == bool(arg.value))
+          invalid(entry.location, "partial specialization argument kind");
+        if (arg.value) {
+          auto val = rebind_enums(arg.value, ctx, scope);
+          def.pattern.push_back(val->canonical_tokens(def));
+          pp->arguments.emplace_back(std::move(val));
+        } else {
+          auto dt = arg.intern(ctx, scope);
+          def.pattern.push_back(dt.canonical_tokens(def));
+          pp->arguments.emplace_back(std::move(dt));
+        }
+      }
+      def.partial_pattern = std::move(pp);
+    }
     ctx.generic[id].push_back(&def);
-    if (entry.exported)
+    if (entry.exported && !entry.is_partial)
       scope.publish_template(ctx, id, def);
   }
 }

@@ -344,9 +344,12 @@ initializers, and simple return-expression `constexpr`, `consteval`, and
 Simple return-expression `constexpr`, `consteval`, and `inline` free
 function templates (with argument deduction, default arguments, simple
 `requires`-clauses, trailing parameter packs, overloads, mixed
-non-template overloads, and braced aggregate returns) and `static_cast` /
-single-token scalar and template-parameter functional casts in
-`DependentValue` follow the same representation.
+non-template overloads, and braced aggregate returns), partial class
+template specializations (with pointer, array-bound, repeated-parameter,
+and constrained patterns), and `static_cast`,
+single-token scalar/template-parameter functional casts, member access
+(`.`), arrow (`->`), and subscript (`[]`) in `DependentValue` follow the
+same representation.
 Each field has its own type pattern and may use an
 earlier alias or class template. Explicit class template specializations
 (with custom layouts, bases, constructors, methods, defaulted equality,
