@@ -83,8 +83,11 @@ library requirement with a reproducible example.
    (`Ts...[I]`, `Ns...[I]`), and deduced `constexpr auto` variable templates
    and static data members, constrained
    template parameters (`template <Concept T>` and `template <Concept auto N>`),
+   template-template parameters (`template <template <...> class C>`),
    deduced `auto`/`decltype(auto)` return types, C++20 abbreviated function
-   templates, `decltype(expr)` type patterns, dependent qualified
+   templates (including variadic packs and folds), `decltype(expr)` type patterns,
+   `requires`-expressions in semantic concepts and templates, C++23 `auto(x)`/`auto{x}`
+   decay-copy, C++26 `= delete("reason")` on class template members, dependent qualified
    member types (`typename T::member`, nested chains,
    `typename Template<T>::member`, and `typename Self::member`), simple
    `requires`-clauses, simple `DependentValue` concepts, `constexpr` and

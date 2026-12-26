@@ -268,11 +268,13 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       for (auto &a : pattern.assigns)
         body.assigns.push_back({a.loc, a.access, a.is_move, a.is_constexpr,
                                 a.is_noexcept, a.is_defaulted, a.is_deleted,
-                                a.noexcept_expr, a.constraint_expr});
+                                a.deletion_message, a.noexcept_expr,
+                                a.constraint_expr});
       for (auto &d : pattern.dtors)
         body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
             d.loc, d.access, d.is_constexpr, d.is_noexcept, d.is_defaulted,
-            d.is_deleted, d.noexcept_expr, d.constraint_expr, d.body});
+            d.is_deleted, d.deletion_message, d.noexcept_expr,
+            d.constraint_expr, d.body});
       for (auto &c : pattern.ctors) {
         ClassTemplate::TemplateCtor entry_c;
         entry_c.location = c.loc;
@@ -283,6 +285,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         entry_c.is_noexcept = c.is_noexcept;
         entry_c.is_defaulted = c.is_defaulted;
         entry_c.is_deleted = c.is_deleted;
+        entry_c.deletion_message = c.deletion_message;
         entry_c.is_copy = c.is_copy;
         entry_c.is_move = c.is_move;
         entry_c.explicit_expr = c.explicit_expr;
@@ -315,6 +318,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
             m.is_noexcept,
             m.is_conversion,
             m.is_explicit,
+            m.is_deleted,
+            m.deletion_message,
             m.ref_qualifier,
             m.deduced_result,
             m.explicit_expr,
@@ -689,9 +694,12 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         if (body.is_union || (a.is_noexcept && a.noexcept_expr) ||
             a.is_defaulted == a.is_deleted)
           invalid(a.location, "invalid defaulted assignment in template");
+        if (!a.deletion_message.empty() &&
+            (!a.is_deleted || ctx.opt.dialect.year < 26))
+          invalid(a.location, "invalid deletion message in template assign");
         pattern->assigns.push_back(
             {a.location, a.access, a.is_move, a.is_constexpr, a.is_noexcept,
-             a.is_defaulted, a.is_deleted,
+             a.is_defaulted, a.is_deleted, a.deletion_message,
              rebind_enums(a.noexcept_expr, ctx, scope),
              rebind_enums(a.constraint_expr, ctx, scope)});
       }
@@ -699,11 +707,15 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         bool valid_kind = (d.is_defaulted && !d.is_deleted && !d.body) ||
                           (!d.is_defaulted && d.is_deleted && !d.body) ||
                           (!d.is_defaulted && !d.is_deleted && bool(d.body));
-        if (body.is_union || (d.is_noexcept && d.noexcept_expr) || !valid_kind)
+        if (body.is_union || (d.is_noexcept && d.noexcept_expr) ||
+            !valid_kind ||
+            (!d.deletion_message.empty() &&
+             (!d.is_deleted || ctx.opt.dialect.year < 26)))
           invalid(d.location, "invalid destructor in template");
         pattern->dtors.push_back(DependentClass::SpecialDtor{
             d.location, d.access, d.is_constexpr, d.is_noexcept, d.is_defaulted,
-            d.is_deleted, rebind_enums(d.noexcept_expr, ctx, scope),
+            d.is_deleted, d.deletion_message,
+            rebind_enums(d.noexcept_expr, ctx, scope),
             rebind_enums(d.constraint_expr, ctx, scope),
             rebind_enums(d.body, ctx, scope)});
       }
@@ -712,6 +724,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
             (c.is_noexcept && c.noexcept_expr) ||
             (c.is_defaulted && c.is_deleted) ||
             (c.is_constexpr && c.is_consteval) || (c.is_copy && c.is_move) ||
+            (!c.deletion_message.empty() &&
+             (!c.is_deleted || ctx.opt.dialect.year < 26)) ||
             ((c.is_defaulted || c.is_deleted) &&
              (!c.params.empty() || !c.inits.empty() || c.body)))
           invalid(c.location, "invalid constructor in template");
@@ -724,6 +738,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         dc.is_noexcept = c.is_noexcept;
         dc.is_defaulted = c.is_defaulted;
         dc.is_deleted = c.is_deleted;
+        dc.deletion_message = c.deletion_message;
         dc.is_copy = c.is_copy;
         dc.is_move = c.is_move;
         dc.explicit_expr = rebind_enums(c.explicit_expr, ctx, scope);
@@ -756,8 +771,11 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->ctors.push_back(std::move(dc));
       }
       for (auto &m : body.methods) {
-        if (body.is_union || !m.return_expr || (m.is_static && m.is_const) ||
-            (m.is_constexpr && m.is_consteval) ||
+        if (body.is_union || (!m.is_deleted && !m.return_expr) ||
+            (m.is_deleted && m.return_expr) ||
+            (!m.deletion_message.empty() &&
+             (!m.is_deleted || ctx.opt.dialect.year < 26)) ||
+            (m.is_static && m.is_const) || (m.is_constexpr && m.is_consteval) ||
             (m.is_explicit && m.explicit_expr) ||
             (m.is_noexcept && m.noexcept_expr) ||
             (m.is_conversion && (m.is_static || !m.params.empty())) ||
@@ -785,6 +803,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                                   m.is_noexcept,
                                   m.is_conversion,
                                   m.is_explicit,
+                                  m.is_deleted,
+                                  m.deletion_message,
                                   m.ref_qualifier,
                                   m.deduced_result,
                                   rebind_enums(m.explicit_expr, ctx, scope),

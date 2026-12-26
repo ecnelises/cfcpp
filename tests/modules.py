@@ -1863,6 +1863,54 @@ int main(){return first + *second;}""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad3.cfmi", "use.cpp")
 
+        def test_semantic_delete_decay(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("semantic_delete_decay.cppm",
+                         "semantic-delete-decay.cpp"):
+                self.fixture(name)
+            self.invoke("", *flags, "--precompile",
+                        "semantic_delete_decay.cppm",
+                        "--module-semantic-only", "-o",
+                        "semantic_delete_decay.cfmi")
+            saved = json.loads(
+                (self.path / "semantic_delete_decay.cfmi").read_text())
+            self.assertEqual(saved["format"], "cfcpp.semantic/1")
+            dumped = json.dumps(saved["units"][0]["declarations"])
+            self.assertNotIn("tokens", saved["units"][0])
+            self.assertIn('"deletion_message": "no copy"', dumped)
+            self.assertIn('"deletion_message": "no assign"', dumped)
+            self.assertIn('"deletion_message": "not allowed"', dumped)
+            self.assertIn('"kind": "decay-copy"', dumped)
+            (self.path / "semantic_delete_decay.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_delete_decay.cfmi",
+                        "semantic-delete-decay.cpp")
+            for snippet, code, msg in (
+                ("Guarded<int> a{1}; Guarded<int> b{a};",
+                 "E.copy.deleted", "no copy"),
+                ("Guarded<int> a{1}; Guarded<int> b{2}; b = a;",
+                 "E.overload.deleted", "no assign"),
+                ("Guarded<int> a{1}; a.forbidden();",
+                 "E.overload.deleted", "not allowed"),
+            ):
+                self.write("bad.cpp",
+                           "import semantic_delete_decay;\n"
+                           f"int main() {{ {snippet} }}\n")
+                err = self.diagnostic(
+                    code, *flags, "-fsyntax-only",
+                    "--module-file=semantic_delete_decay.cfmi", "bad.cpp")
+                self.assertIn(msg, err["message"])
+            self.fixture("semantic_delete_decay.cppm")
+            self.invoke("", "-std=c++26", "-c", "semantic_delete_decay.cppm",
+                        "-o", "sdd.o", "--module-semantic-only",
+                        "--module-output=sdd.cfmi")
+            (self.path / "semantic_delete_decay.cppm").unlink()
+            self.invoke("", "-std=c++26", "-O2", "--module-file=sdd.cfmi",
+                        "semantic-delete-decay.cpp", "sdd.o", "-o", "sdd-app")
+            self.assertEqual(
+                subprocess.run([self.path / "sdd-app"],
+                               timeout=15).returncode, 0)
+
         def test_semantic_ttp(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_ttp.cppm", "semantic-ttp.cpp"):

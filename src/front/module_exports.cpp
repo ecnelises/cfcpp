@@ -469,6 +469,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                         {"move", c.is_move}};
               if (c.body)
                 crow["body"] = c.body->json();
+              if (!c.deletion_message.empty())
+                crow["deletion_message"] = c.deletion_message;
               if (c.explicit_expr)
                 crow["explicit_expr"] = c.explicit_expr->json();
               if (c.noexcept_expr)
@@ -491,6 +493,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                   {"defaulted", a.is_defaulted}, {"deleted", a.is_deleted}};
               if (a.noexcept_expr)
                 arow["noexcept_expr"] = a.noexcept_expr->json();
+              if (!a.deletion_message.empty())
+                arow["deletion_message"] = a.deletion_message;
               if (a.constraint_expr)
                 arow["constraint_expr"] = a.constraint_expr->json();
               if (a.access != Access::Public)
@@ -514,6 +518,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 drow["constraint_expr"] = d.constraint_expr->json();
               if (d.body)
                 drow["body"] = d.body->json();
+              if (!d.deletion_message.empty())
+                drow["deletion_message"] = d.deletion_message;
               if (d.access != Access::Public)
                 drow["access"] =
                     d.access == Access::Private ? "private" : "protected";
@@ -538,12 +544,17 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
               Json mrow{{"name", m.name},
                         {"location", location(m.loc)},
                         {"parameters", std::move(ps)},
-                        {"return_expr", m.return_expr->json()},
                         {"static", m.is_static},
                         {"const", m.is_const},
                         {"constexpr", m.is_constexpr},
                         {"consteval", m.is_consteval},
                         {"noexcept", m.is_noexcept}};
+              if (m.is_deleted)
+                mrow["deleted"] = true;
+              else
+                mrow["return_expr"] = m.return_expr->json();
+              if (!m.deletion_message.empty())
+                mrow["deletion_message"] = m.deletion_message;
               if (m.deduced_result != DeducedReturn::None)
                 mrow["deduced_result"] =
                     m.deduced_result == DeducedReturn::DecltypeAuto

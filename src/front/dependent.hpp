@@ -102,6 +102,7 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_defaulted = false;
     bool is_deleted = false;
+    string deletion_message;
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
   };
@@ -112,6 +113,7 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_defaulted = false;
     bool is_deleted = false;
+    string deletion_message;
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
     ValuePattern body;
@@ -144,6 +146,7 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_defaulted = false;
     bool is_deleted = false;
+    string deletion_message;
     bool is_copy = false;
     bool is_move = false;
     ValuePattern explicit_expr;
@@ -164,6 +167,8 @@ struct DependentClass {
     bool is_noexcept = false;
     bool is_conversion = false;
     bool is_explicit = false;
+    bool is_deleted = false;
+    string deletion_message;
     K ref_qualifier = K::Void;
     DeducedReturn deduced_result = DeducedReturn::None;
     ValuePattern explicit_expr;

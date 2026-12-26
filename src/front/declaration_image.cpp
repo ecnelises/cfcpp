@@ -829,6 +829,9 @@ ValuePattern read_value(const Json &row, const Parameters &visible,
           active_fold_pack = saved2;
         }
       }
+    } else if (kind == "decay-copy") {
+      node->op = "decay_copy";
+      node->left = self(self, part.at("value"), depth + 1);
     } else if (kind == "cast") {
       node->op = "cast";
       if (!part.get("index").null()) {
@@ -1873,6 +1876,8 @@ Json ModuleDeclarations::json() const {
                     {"move", c.is_move}};
           if (c.body)
             crow["body"] = c.body->json();
+          if (!c.deletion_message.empty())
+            crow["deletion_message"] = c.deletion_message;
           if (c.explicit_expr)
             crow["explicit_expr"] = c.explicit_expr->json();
           if (c.noexcept_expr)
@@ -1893,6 +1898,8 @@ Json ModuleDeclarations::json() const {
                     {"defaulted", a.is_defaulted},  {"deleted", a.is_deleted}};
           if (a.noexcept_expr)
             arow["noexcept_expr"] = a.noexcept_expr->json();
+          if (!a.deletion_message.empty())
+            arow["deletion_message"] = a.deletion_message;
           if (a.constraint_expr)
             arow["constraint_expr"] = a.constraint_expr->json();
           if (a.access != Access::Public)
@@ -1915,6 +1922,8 @@ Json ModuleDeclarations::json() const {
             drow["constraint_expr"] = d.constraint_expr->json();
           if (d.body)
             drow["body"] = d.body->json();
+          if (!d.deletion_message.empty())
+            drow["deletion_message"] = d.deletion_message;
           if (d.access != Access::Public)
             drow["access"] = access_name(d.access);
           ds.push_back(std::move(drow));
@@ -1938,12 +1947,17 @@ Json ModuleDeclarations::json() const {
           Json mrow{{"name", m.name},
                     {"location", site(m.location)},
                     {"parameters", std::move(ps)},
-                    {"return_expr", m.return_expr->json()},
                     {"static", m.is_static},
                     {"const", m.is_const},
                     {"constexpr", m.is_constexpr},
                     {"consteval", m.is_consteval},
                     {"noexcept", m.is_noexcept}};
+          if (m.is_deleted)
+            mrow["deleted"] = true;
+          else
+            mrow["return_expr"] = m.return_expr->json();
+          if (!m.deletion_message.empty())
+            mrow["deletion_message"] = m.deletion_message;
           if (m.deduced_result != DeducedReturn::None)
             mrow["deduced_result"] =
                 m.deduced_result == DeducedReturn::DecltypeAuto
@@ -2960,6 +2974,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           tc.is_noexcept = is_noexcept;
           tc.is_defaulted = is_defaulted;
           tc.is_deleted = is_deleted;
+          if (!crow.get("deletion_message").null()) {
+            tc.deletion_message = crow.at("deletion_message").str();
+            require(is_deleted && dialect.year >= 26);
+          }
           tc.is_copy = is_copy;
           tc.is_move = is_move;
           if (!crow.get("explicit_expr").null()) {
@@ -3056,11 +3074,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           if (!arow.get("constraint_expr").null())
             constraint_expr =
                 read_value(arow.at("constraint_expr"), entry.parameters);
+          string del_msg;
+          if (!arow.get("deletion_message").null()) {
+            del_msg = arow.at("deletion_message").str();
+            require(is_deleted && dialect.year >= 26);
+          }
           require(is_defaulted != is_deleted);
           body.assigns.push_back(
               {site(arow), read_access(arow), arow.at("move").boolean(),
                arow.at("constexpr").boolean(), is_noexcept, is_defaulted,
-               is_deleted, std::move(noexcept_expr),
+               is_deleted, std::move(del_msg), std::move(noexcept_expr),
                std::move(constraint_expr)});
         }
       }
@@ -3089,10 +3112,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           } else {
             require(is_defaulted != is_deleted);
           }
+          string del_msg;
+          if (!drow.get("deletion_message").null()) {
+            del_msg = drow.at("deletion_message").str();
+            require(is_deleted && dialect.year >= 26);
+          }
           body.dtors.push_back(ClassTemplate::TemplateSpecialDtor{
               site(drow), read_access(drow), drow.at("constexpr").boolean(),
-              is_noexcept, is_defaulted, is_deleted, std::move(noexcept_expr),
-              std::move(constraint_expr), std::move(body_val)});
+              is_noexcept, is_defaulted, is_deleted, std::move(del_msg),
+              std::move(noexcept_expr), std::move(constraint_expr),
+              std::move(body_val)});
         }
       }
       if (!record.get("methods").null()) {
@@ -3103,6 +3132,13 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               !mrow.get("conversion").null() && mrow.at("conversion").boolean();
           bool is_explicit =
               !mrow.get("explicit").null() && mrow.at("explicit").boolean();
+          bool is_deleted =
+              !mrow.get("deleted").null() && mrow.at("deleted").boolean();
+          string del_msg;
+          if (!mrow.get("deletion_message").null()) {
+            del_msg = mrow.at("deletion_message").str();
+            require(is_deleted && dialect.year >= 26);
+          }
           ValuePattern explicit_expr;
           if (!mrow.get("explicit_expr").null()) {
             require(!is_explicit);
@@ -3166,6 +3202,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                            is_noexcept,
                                            is_conversion,
                                            is_explicit,
+                                           is_deleted,
+                                           std::move(del_msg),
                                            ref_qualifier,
                                            deduced_result,
                                            std::move(explicit_expr),
@@ -3204,11 +3242,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           bool has_object_param =
               !tm.params.empty() && tm.params[0].is_object_param;
           bool implicit_obj = !is_static && !has_object_param;
-          tm.return_expr = read_value(
-              mrow.at("return_expr"), entry.parameters,
-              implicit_obj ? earlier_fields : std::span<const string>{}, true,
-              tm.params.size(), true, false,
-              implicit_obj && !body.bases.empty(), implicit_obj, true);
+          if (is_deleted) {
+            require(mrow.get("return_expr").null());
+          } else {
+            tm.return_expr = read_value(
+                mrow.at("return_expr"), entry.parameters,
+                implicit_obj ? earlier_fields : std::span<const string>{}, true,
+                tm.params.size(), true, false,
+                implicit_obj && !body.bases.empty(), implicit_obj, true);
+          }
           body.methods.push_back(std::move(tm));
         }
       }

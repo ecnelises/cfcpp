@@ -291,6 +291,40 @@ DependentClass::parse(Context &ctx, const Template &def) {
     Tokens ret_tokens;
   };
   vector<PendingMethod> pending_methods;
+  auto parse_delete_tail = [&](size_t start, string &reason,
+                               size_t &next_pos) -> bool {
+    if (start + 2 >= members.size() || !members[start].is("=") ||
+        !members[start + 1].is("delete"))
+      return false;
+    size_t k = start + 2;
+    reason.clear();
+    if (k < members.size() && members[k].is("(")) {
+      if (ctx.opt.dialect.year < 26)
+        return false;
+      ++k;
+      if (k >= members.size() || members[k].kind != Kind::String)
+        return false;
+      while (k < members.size() && members[k].kind == Kind::String) {
+        try {
+          auto text = decode(members[k], ctx.opt.dialect);
+          if (!text.suffix.empty() || !text.prefix.empty() ||
+              text.numeric_escape)
+            return false;
+          reason += text.bytes;
+        } catch (const Error &) {
+          return false;
+        }
+        ++k;
+      }
+      if (k >= members.size() || !members[k].is(")"))
+        return false;
+      ++k;
+    }
+    if (k >= members.size() || !members[k].is(";"))
+      return false;
+    next_pos = k + 1;
+    return true;
+  };
   auto parse_method_params =
       [&](std::span<const Token> plist, vector<MethodParam> &out_params,
           vector<string> &out_names, bool allow_object_param = false) -> bool {
@@ -849,27 +883,41 @@ DependentClass::parse(Context &ctx, const Template &def) {
           if (close_b >= members.size() || bdepth != 0)
             return {};
           Tokens btoks(members.begin() + tail + 1, members.begin() + close_b);
-          pending_dtors.push_back(
-              {SpecialDtor{members[s].loc, current_access, saw_constexpr,
-                           is_noexcept, false, false, std::move(noexcept_expr),
-                           std::move(constraint_expr), nullptr},
-               std::move(btoks)});
+          pending_dtors.push_back({SpecialDtor{members[s].loc,
+                                               current_access,
+                                               saw_constexpr,
+                                               is_noexcept,
+                                               false,
+                                               false,
+                                               {},
+                                               std::move(noexcept_expr),
+                                               std::move(constraint_expr),
+                                               nullptr},
+                                   std::move(btoks)});
           size_t next = close_b + 1;
           if (next < members.size() && members[next].is(";"))
             ++next;
           members = members.subspan(next);
           continue;
         }
-        if (tail + 2 >= members.size() || !members[tail].is("=") ||
-            !(members[tail + 1].is("default") ||
-              members[tail + 1].is("delete")) ||
-            !members[tail + 2].is(";"))
+        string del_reason;
+        size_t del_next = 0;
+        bool is_del = parse_delete_tail(tail, del_reason, del_next);
+        if (!is_del &&
+            (tail + 2 >= members.size() || !members[tail].is("=") ||
+             !members[tail + 1].is("default") || !members[tail + 2].is(";")))
           return {};
-        result->dtors.push_back(SpecialDtor{
-            members[s].loc, current_access, saw_constexpr, is_noexcept,
-            members[tail + 1].is("default"), members[tail + 1].is("delete"),
-            std::move(noexcept_expr), std::move(constraint_expr)});
-        members = members.subspan(tail + 3);
+        SpecialDtor sd{members[s].loc,
+                       current_access,
+                       saw_constexpr,
+                       is_noexcept,
+                       !is_del,
+                       is_del,
+                       std::move(del_reason),
+                       std::move(noexcept_expr),
+                       std::move(constraint_expr)};
+        result->dtors.push_back(std::move(sd));
+        members = members.subspan(is_del ? del_next : tail + 3);
         continue;
       }
       if (!dup_spec && !(saw_constexpr && saw_consteval) && !saw_explicit &&
@@ -923,17 +971,25 @@ DependentClass::parse(Context &ctx, const Template &def) {
                                    false))
             return {};
         }
-        if (tail + 2 >= members.size() || !members[tail].is("=") ||
-            !(members[tail + 1].is("default") ||
-              members[tail + 1].is("delete")) ||
-            !members[tail + 2].is(";"))
+        string del_reason;
+        size_t del_next = 0;
+        bool is_del = parse_delete_tail(tail, del_reason, del_next);
+        if (!is_del &&
+            (tail + 2 >= members.size() || !members[tail].is("=") ||
+             !members[tail + 1].is("default") || !members[tail + 2].is(";")))
           return {};
-        result->assigns.push_back(
-            {members[s].loc, current_access, is_move, saw_constexpr,
-             is_noexcept, members[tail + 1].is("default"),
-             members[tail + 1].is("delete"), std::move(noexcept_expr),
-             std::move(constraint_expr)});
-        members = members.subspan(tail + 3);
+        SpecialAssign sa{members[s].loc,
+                         current_access,
+                         is_move,
+                         saw_constexpr,
+                         is_noexcept,
+                         !is_del,
+                         is_del,
+                         std::move(del_reason),
+                         std::move(noexcept_expr),
+                         std::move(constraint_expr)};
+        result->assigns.push_back(std::move(sa));
+        members = members.subspan(is_del ? del_next : tail + 3);
         continue;
       }
       if (!dup_spec && !(saw_constexpr && saw_consteval) &&
@@ -972,10 +1028,13 @@ DependentClass::parse(Context &ctx, const Template &def) {
                                    true))
             return {};
         }
-        if (tail + 2 < members.size() && members[tail].is("=") &&
-            (members[tail + 1].is("default") ||
-             members[tail + 1].is("delete")) &&
-            members[tail + 2].is(";")) {
+        string del_reason;
+        size_t del_next = 0;
+        bool is_del = parse_delete_tail(tail, del_reason, del_next);
+        bool is_def =
+            !is_del && tail + 2 < members.size() && members[tail].is("=") &&
+            members[tail + 1].is("default") && members[tail + 2].is(";");
+        if (is_del || is_def) {
           Ctor ctor;
           ctor.loc = members[s].loc;
           ctor.access = current_access;
@@ -986,8 +1045,9 @@ DependentClass::parse(Context &ctx, const Template &def) {
           ctor.explicit_expr = std::move(explicit_expr);
           ctor.noexcept_expr = std::move(noexcept_expr);
           ctor.constraint_expr = std::move(constraint_expr);
-          ctor.is_defaulted = members[tail + 1].is("default");
-          ctor.is_deleted = members[tail + 1].is("delete");
+          ctor.is_defaulted = is_def;
+          ctor.is_deleted = is_del;
+          ctor.deletion_message = std::move(del_reason);
           if (plist.empty()) {
             ctor.is_copy = false;
             ctor.is_move = false;
@@ -1006,7 +1066,7 @@ DependentClass::parse(Context &ctx, const Template &def) {
           } else
             return {};
           result->ctors.push_back(std::move(ctor));
-          members = members.subspan(tail + 3);
+          members = members.subspan(is_del ? del_next : tail + 3);
           continue;
         }
         if (tail < members.size() &&
@@ -1483,6 +1543,46 @@ DependentClass::parse(Context &ctx, const Template &def) {
                 if (!parse_requires_expr(ctx, def, members, tail,
                                          constraint_expr, false))
                   return {};
+              }
+              string del_reason;
+              size_t del_next = 0;
+              if (tail < members.size() &&
+                  parse_delete_tail(tail, del_reason, del_next)) {
+                auto ret_type_toks =
+                    has_trailing_ret
+                        ? members.subspan(tr_start, tr_end - tr_start)
+                        : members.subspan(s, name_start - s);
+                auto res_type = DependentType::parse(ctx, def, ret_type_toks, 0,
+                                                     body[1].text);
+                if (!res_type)
+                  return {};
+                Method dm;
+                dm.name = std::move(mname);
+                dm.loc = mloc;
+                dm.result = std::move(*res_type);
+                dm.access = current_access;
+                dm.is_static = saw_static;
+                dm.is_const = is_const;
+                dm.is_constexpr = saw_constexpr;
+                dm.is_consteval = saw_consteval;
+                dm.is_noexcept = is_noexcept;
+                dm.is_deleted = true;
+                dm.deletion_message = std::move(del_reason);
+                dm.ref_qualifier = ref_qualifier;
+                dm.noexcept_expr = std::move(noexcept_expr);
+                dm.constraint_expr = std::move(constraint_expr);
+                auto plist =
+                    members.subspan(open_p + 1, close_p - (open_p + 1));
+                vector<string> dummy_names;
+                bool allow_obj = !saw_static && !is_const &&
+                                 ref_qualifier == K::Void &&
+                                 ctx.opt.dialect.year >= 23;
+                if (!parse_method_params(plist, dm.params, dummy_names,
+                                         allow_obj))
+                  return {};
+                result->methods.push_back(std::move(dm));
+                members = members.subspan(del_next);
+                continue;
               }
               if (tail + 1 < members.size() && members[tail].is("{")) {
                 int bdepth = 0;
@@ -2210,6 +2310,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                                         Storage::Parameter));
       f.defaulted = tc.is_defaulted;
       f.is_deleted = tc.is_deleted;
+      f.deletion_message = tc.deletion_message;
       f.inline_decl = !tc.is_deleted;
       f.weak = true;
       f.defined = true;
@@ -2412,6 +2513,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     f.defaulted = ta.is_defaulted;
     f.is_deleted = ta.is_deleted;
+    f.deletion_message = ta.deletion_message;
     f.inline_decl = !ta.is_deleted;
     f.weak = true;
     f.defined = true;
@@ -2470,6 +2572,7 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     }
     f.defaulted = td.is_defaulted;
     f.is_deleted = td.is_deleted;
+    f.deletion_message = td.deletion_message;
     f.inline_decl = !td.is_deleted;
     f.weak = true;
     f.defined = true;
@@ -2536,7 +2639,9 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
     f.ref_qualifier = tm.ref_qualifier;
     f.constant = tm.is_constexpr || tm.is_consteval;
     f.immediate = tm.is_consteval;
-    f.inline_decl = true;
+    f.is_deleted = tm.is_deleted;
+    f.deletion_message = tm.deletion_message;
+    f.inline_decl = !tm.is_deleted;
     f.weak = true;
     f.defined = true;
     if (tm.noexcept_expr) {
@@ -2583,10 +2688,12 @@ void Parser::instantiate_fields(const Template &def, Record &record) {
                   DelayedBody{tm.constraint_expr->canonical_tokens(def), scopes,
                               def.scope, &record, template_depth},
                   mf->self, true});
-    DelayedBody db{{}, {scopes.back()}, def.scope, &record, template_depth};
-    db.semantic_def = &def;
-    db.semantic_body = tm.return_expr;
-    ctx.delayed.emplace(mf, std::move(db));
+    if (!tm.is_deleted) {
+      DelayedBody db{{}, {scopes.back()}, def.scope, &record, template_depth};
+      db.semantic_def = &def;
+      db.semantic_body = tm.return_expr;
+      ctx.delayed.emplace(mf, std::move(db));
+    }
   }
   {
     auto saved_owner = owner;
@@ -3659,6 +3766,11 @@ void emit_canonical_value(Tokens &out, const Template &def,
     emit_canonical_id(out, v.op, v.loc);
     out.push_back({Kind::Punct, "(", v.loc});
     emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.op == "decay_copy" && v.left) {
+    emit_canonical_id(out, "auto", v.loc);
+    out.push_back({Kind::Punct, "(", v.loc});
+    emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.op == "cast" && v.left) {
     emit_canonical_id(out, "static_cast", v.loc);

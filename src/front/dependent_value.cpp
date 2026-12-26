@@ -477,6 +477,9 @@ Json DependentValue::json() const {
       result["value"] = signed_kind(literal_kind) ? to_string(int64_t(literal))
                                                   : to_string(literal);
     }
+  } else if (op == "decay_copy" && left) {
+    result["kind"] = "decay-copy";
+    result["value"] = left->json();
   } else if (op == "cast" && left) {
     result["kind"] = "cast";
     if (cast_param)
@@ -1350,6 +1353,31 @@ struct ValueReader {
         return {};
       node->op = "requires";
       input = after_req;
+      return node;
+    } else if (ctx.opt.dialect.year >= 23 && token.is("auto") &&
+               !input.empty() &&
+               (input.front().is("(") || input.front().is("{"))) {
+      bool brace = input.front().is("{");
+      string_view open_d = brace ? "{" : "(";
+      string_view close_d = brace ? "}" : ")";
+      int d = 1;
+      size_t close = 1;
+      while (close < input.size() && d > 0) {
+        if (input[close].is(open_d))
+          ++d;
+        else if (input[close].is(close_d))
+          --d;
+        if (d > 0)
+          ++close;
+      }
+      if (d != 0 || close <= 1)
+        return {};
+      auto inner = parse_sub(input.subspan(1, close - 1), depth);
+      if (!inner)
+        return {};
+      input = input.subspan(close + 1);
+      node->op = "decay_copy";
+      node->left = std::move(inner);
       return node;
     } else if (token.is("nullptr")) {
       node->literal_kind = K::Null;
@@ -3951,6 +3979,18 @@ Result<Expr> DependentValue::substitute(
                            node.literal_kind != K::Null &&
                            !DependentValue::real_kind(node.literal_kind);
       return e;
+    }
+    if (node.op == "decay_copy" && node.left) {
+      auto inner = self_fn(self_fn, *node.left);
+      if (!inner)
+        return inner;
+      try {
+        Ty target = ctx.types.decay((*inner)->type);
+        return p.initialize(target, *inner);
+      } catch (const Error &e) {
+        return failure(e.what(), e.code.empty() ? "E.template" : e.code,
+                       node.loc);
+      }
     }
     if (node.op == "cast" && node.left) {
       auto inner = self_fn(self_fn, *node.left);

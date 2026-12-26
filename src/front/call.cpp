@@ -1240,11 +1240,14 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
   auto plan = transfer_for(type, assignment, rvalue, const_source);
   if (plan.ambiguous)
     diagnostic(loc, "ambiguous special member call", "E.overload.ambiguous");
-  if (plan.deleted)
-    diagnostic(loc,
-               assignment ? "use of deleted assignment operator"
-                          : "use of deleted copy or move constructor",
+  if (plan.deleted) {
+    string msg = assignment ? "use of deleted assignment operator"
+                            : "use of deleted copy or move constructor";
+    if (plan.selected && !plan.selected->deletion_message.empty())
+      msg += ": " + plan.selected->deletion_message;
+    diagnostic(loc, std::move(msg),
                assignment ? "E.assign.deleted" : "E.copy.deleted");
+  }
   if (plan.selected)
     require_access(*plan.selected, loc, type->record);
   if (!unevaluated && use && !assignment && !plan.method &&
@@ -1385,9 +1388,12 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       if (plan.ambiguous)
         diagnostic(loc, "ambiguous copy or move constructor",
                    "E.overload.ambiguous");
-      if (plan.deleted)
-        diagnostic(loc, "use of deleted copy or move constructor",
-                   "E.copy.deleted");
+      if (plan.deleted) {
+        string msg = "use of deleted copy or move constructor";
+        if (plan.selected && !plan.selected->deletion_message.empty())
+          msg += ": " + plan.selected->deletion_message;
+        diagnostic(loc, std::move(msg), "E.copy.deleted");
+      }
       if (!plan.method) {
         auto init = ctx.make(N::Construct, loc, t, {arg}, "memberwise");
         prepare_transfer(t, false, arg->xvalue, arg->type->is_const, loc, arg);

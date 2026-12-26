@@ -341,11 +341,14 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
                     source->owner && source->owner->type == type->plain;
   auto plan = definition ? declared_transfer(*source)
                          : transfer_for(type, assignment, rvalue, const_source);
-  if (plan.deleted)
-    fail(b.loc,
-         assignment ? "use of deleted assignment operator"
-                    : "use of deleted copy or move constructor",
+  if (plan.deleted) {
+    string msg = assignment ? "use of deleted assignment operator"
+                            : "use of deleted copy or move constructor";
+    if (plan.selected && !plan.selected->deletion_message.empty())
+      msg += ": " + plan.selected->deletion_message;
+    fail(b.loc, std::move(msg),
          assignment ? "E.assign.deleted" : "E.copy.deleted");
+  }
   auto method = plan.method;
   if (!method && plan.selected &&
       (plan.selected->defaulted_late || plan.selected->contracts) &&
