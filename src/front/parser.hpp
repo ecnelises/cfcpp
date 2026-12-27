@@ -539,6 +539,7 @@ class Parser {
   Expr decay(Expr value);
   enum class Conversion {
     Implicit,
+    ConvertedConstant,
     Explicit,
     StaticCast,
     Condition,
@@ -549,6 +550,7 @@ class Parser {
   Expr construct(Ty type, Args args, Loc loc,
                  Conversion mode = Conversion::Direct);
   void check_narrowing(Ty type, Expr value);
+  Expr constant_argument(Ty type, Expr value);
   struct ConversionEvent;
   Expr convert(Expr value, Ty to, Conversion mode = Conversion::Implicit);
   Expr apply_conversion(Expr value, Ty to, Conversion mode,

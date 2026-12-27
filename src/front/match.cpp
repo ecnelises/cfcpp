@@ -406,7 +406,7 @@ Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
 }
 
 Expr TemplateMatch::convert_value(Context &ctx, Ty type, Expr value) {
-  return Parser(ctx, {}).initialize(type, value, true);
+  return Parser(ctx, {}).constant_argument(type, value);
 }
 
 void Scope::bind_type(const TemplateParam &param, const string &id, Ty type) {

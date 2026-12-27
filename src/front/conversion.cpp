@@ -8,6 +8,43 @@ string_view category(Expr expr) {
     return expr->kind == N::Init ? "list" : "overload-set";
   return expr->lvalue ? "lvalue" : expr->xvalue ? "xvalue" : "prvalue";
 }
+
+// [expr.const.const] A converted constant expression permits a subset
+// of standard conversions. Inspect the actual operand after overload
+// selection, user-defined conversion and array or function decay.
+bool constant_conversion(Context &ctx, Expr value, Ty to) {
+  auto from = value->type;
+  if (from->plain == to->plain)
+    return true;
+  if (from->real() || to->real()) {
+    if (!from->real() || !to->real() || ctx.opt.dialect.year < 26)
+      return false;
+    if (from->ir_type() == to->ir_type())
+      return true;
+    auto c = try_constant(ctx, value);
+    if (!c)
+      return false;
+    auto converted =
+        ir::evaluate(ir::Cast, from->ir_type(), to->ir_type(), c->bits);
+    if (!converted)
+      return false;
+    auto back =
+        ir::evaluate(ir::Cast, to->ir_type(), from->ir_type(), *converted);
+    return back && *back == c->bits;
+  }
+  if (to->ptr() || to->member() || to->k == K::Null) {
+    if (from->k == K::Null || similar_types(from, to))
+      return true;
+    // Ordinary conversion still verifies the function signature and
+    // exception specification. A member pointer cannot change its owner.
+    if (to->ptr() && to->elem->k == K::Fn)
+      return (from->ptr() && from->elem->k == K::Fn) ||
+             (from->object() && from->record->captureless);
+    return to->member_function() && from->member_function() &&
+           from->record == to->record;
+  }
+  return true;
+}
 } // namespace
 
 // A conversion can decay an operand, select a function, recursively
@@ -117,7 +154,9 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                               ConversionEvent &trace) {
   bool named = mode == Conversion::StaticCast;
   bool explicit_cast = named || mode == Conversion::Explicit;
-  bool direct = mode != Conversion::Implicit && mode != Conversion::CopyList;
+  bool converted = mode == Conversion::ConvertedConstant;
+  bool direct = !converted && mode != Conversion::Implicit &&
+                mode != Conversion::CopyList;
   bool list = mode == Conversion::DirectList || mode == Conversion::CopyList;
   if (e->kind == N::Init && !e->type) {
     trace.step("list-initialization", "dcl.init.list");
@@ -157,7 +196,9 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
       }
       trace.step("conversion-function", "class.conv.fct", f);
       return convert(invoke(f, {}, e, loc), to,
-                     list ? Conversion::CopyList : Conversion::Implicit);
+                     converted ? mode
+                     : list    ? Conversion::CopyList
+                               : Conversion::Implicit);
     }
     if (!to->object()) {
       if (auto f = result.error().deleted)
@@ -167,7 +208,7 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                    "E.overload.ambiguous");
     }
   }
-  if (list)
+  if (list || converted)
     check_narrowing(to, e);
   if (to->ref()) {
     Ty t = to->elem;
@@ -233,6 +274,11 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     }
   }
   Ty from = e->type;
+  if (converted && !constant_conversion(ctx, e, to))
+    diagnostic(loc,
+               "conversion from '" + from->name + "' to '" + to->name +
+                   "' is not permitted in a converted constant expression",
+               "E.type.constant-conversion");
   bool pointer_pair = to->ptr() && from->ptr();
   Ty src = pointer_pair ? from->elem : from;
   Ty dst = pointer_pair ? to->elem : to;

@@ -4147,3 +4147,19 @@ support = "partial"
 positive = ["templates/deduce-default-reference", "templates/deduce-default-conversion"]
 negative = ["diagnostics/deduce-default-reference"]
 boundary = ["modules/semantic-deduce-default"]
+
+[constant-argument-conversions]
+clause = "temp.arg.nontype"
+claim = "Constrain the standard conversions of a scalar constant template argument, including the result of a user-defined conversion and the C++26 exact floating-point case."
+support = "partial"
+positive = ["templates/value-converted-constant", "templates/value-converted-substitution"]
+negative = ["diagnostics/value-integer-floating", "diagnostics/value-floating-loss", "diagnostics/value-zero-pointer", "diagnostics/value-zero-member", "diagnostics/value-member-owner", "diagnostics/value-pointer-void"]
+difference = ["templates/value-floating-exact"]
+
+[constant-argument-floating]
+clause = "expr.const.const"
+years = [26]
+claim = "For modeled binary32 and binary64 values, check exact representability before converting a floating-point constant argument to another floating-point type."
+support = "partial"
+positive = ["templates/value-floating-exact"]
+boundary = ["templates/value-floating-round-trip"]

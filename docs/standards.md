@@ -186,6 +186,28 @@ They do not establish complete checking of dependent bodies.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(templates|diagnostics)/template-shadow-' --json build-win/template-scope.json
 ~~~
 
+## Converted constant template arguments
+
+For a scalar constant template parameter, [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.const)
+and [N4950](https://timsong-cpp.github.io/cppwp/n4950/expr.const) exclude
+implicit conversions between different floating-point types from the
+converted constant expression rules. [N5050](https://timsong-cpp.github.io/cppwp/n5050/expr.const.const)
+permits floating-point promotions and exact floating-point conversions.
+The [edition test](../tests/conformance/cases/templates/value-floating-exact.cpp)
+uses both directions. The [round-trip test](../tests/conformance/cases/templates/value-floating-round-trip.cpp)
+also checks subnormal values and a precision loss that is valid in
+list-initialization. This comparison covers the compiler's binary32 and
+binary64 representations. Other floating formats and NaN payloads need
+additional checks.
+
+The [conversion pass](../src/front/conversion.cpp) applies this restriction
+after overload selection and [conversion functions](../tests/conformance/cases/templates/value-converted-substitution.cpp).
+An implicit integer-to-floating conversion remains invalid in all three
+editions. A [null pointer template argument](../tests/conformance/cases/templates/value-converted-constant.cpp)
+can use `nullptr`. The implicit conversion from an [integer zero](../tests/conformance/cases/diagnostics/value-zero-pointer.cpp)
+is outside the permitted set. Class parameters and braced arguments use
+the separate initialization rules in [temp.arg.nontype](https://timsong-cpp.github.io/cppwp/n5050/temp.arg.nontype).
+
 ## Floating-point limits on Windows
 
 The [C++20](https://timsong-cpp.github.io/cppwp/n4861/cfloat.syn) and

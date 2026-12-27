@@ -2566,6 +2566,15 @@ size_t nondeduced_width(const TemplateMatch &match, const Tokens &form,
 }
 } // namespace
 
+// [temp.arg.nontype] Scalar expressions use the converted constant
+// expression rules. A class parameter or a braced argument follows
+// the initialization of the invented declaration instead.
+Expr Parser::constant_argument(Ty type, Expr value) {
+  if (type->scalar() && !(value->kind == N::Init && !value->type))
+    return convert(value, type, Conversion::ConvertedConstant);
+  return initialize(type, value, true);
+}
+
 // [temp.arg.nontype] Use the same conversion and identity for ordinary
 // specializations and non-dependent arguments of a constraint mapping.
 bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
@@ -2600,7 +2609,7 @@ bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
       declared = type.deduce(declared, expr, loc);
     if (declared->k == K::Fn || declared->array())
       declared = ty.decay(declared);
-    expr = type.initialize(declared, expr, true);
+    expr = type.constant_argument(declared, expr);
   } else
     expr = parser.decay(expr);
   bool reference = declared && declared->ref();
