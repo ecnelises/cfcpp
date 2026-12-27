@@ -101,6 +101,8 @@ struct TemplateMatch {
   bool template_id(const vector<Tokens> &forms,
                    const TemplateInstance &instance, bool exact = false);
   bool capture(const TemplateParam &param, TemplateArgument arg);
+  bool bind_value(const TemplateParam &param, const string &name, Expr expr,
+                  const Loc &loc, string &key) const;
   bool default_arguments(const Template &primary,
                          const vector<TemplateArgument> &args, size_t count);
   bool bind_partial(Scope &binding, const Loc &loc,

@@ -3983,3 +3983,11 @@ claim = "Wait, exchange, assign and compare trivially copyable records through a
 support = "partial"
 positive = ["library/atomic-ref-noncopyable"]
 boundary = ["library/atomic-ref-pointer-copy", "library/atomic-record-pointer"]
+
+[constraint-constant-mapping]
+clause = "temp.constr.atomic"
+claim = "Compare non-dependent concept arguments after conversion, compose arithmetic defaults and distinguish each parameter mapping target in overload ordering."
+support = "partial"
+positive = ["templates/constraint-value-default", "templates/constraint-value-pack", "templates/constraint-value-literals", "templates/constraint-value-record", "templates/constraint-value-referent"]
+negative = ["diagnostics/constraint-value-address", "diagnostics/constraint-value-boundaries", "diagnostics/constraint-value-placeholder", "diagnostics/constraint-value-dependence"]
+boundary = ["modules/semantic-value-mapping"]

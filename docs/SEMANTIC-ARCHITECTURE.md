@@ -438,6 +438,17 @@ omitted arguments can be projected from bound defaults in the
 declaring head without loading the original source. More complex
 dependent declarators and arbitrary expression equivalence remain open.
 
+For [constant arguments](../tests/conformance/cases/templates/constraint-value-default.cpp)
+with a known parameter type or a plain `auto` placeholder, the ordering
+pass uses the [specialization binder](../src/front/template.cpp) in the
+declaring scope. A later concept argument or default can use the converted
+value of an earlier parameter. Identity retains the deduced type of an
+`auto` argument, the referent of a pointer or reference and the components
+of a structural value. The pass keeps unresolved parameters symbolic.
+It compares each target of an atomic mapping separately so that
+[two different argument lists](../tests/conformance/cases/diagnostics/constraint-value-boundaries.cpp)
+cannot coincide just because their substitutions print the same tokens.
+
 The [alias matcher](../src/front/alias_pattern.cpp) supplies a useful
 migration boundary. Deduction against the expansion of `void_t<T&>`
 alone loses the requirement to form `T&`. The [matcher](../src/front/match.cpp)

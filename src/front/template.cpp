@@ -2566,6 +2566,71 @@ size_t nondeduced_width(const TemplateMatch &match, const Tokens &form,
 }
 } // namespace
 
+// [temp.arg.nontype] Use the same conversion and identity for ordinary
+// specializations and non-dependent arguments of a constraint mapping.
+bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
+                               Expr expr, const Loc &loc, string &key) const {
+  auto &ctx = parser.ctx;
+  auto &ty = parser.ty;
+  auto &scopes = parser.scopes;
+  bool deduced_type = std::ranges::any_of(
+      param.declared, [](const Token &token) { return token.is("auto"); });
+  Ty declared = param.value_type;
+  if (declared || (!param.declared.empty() &&
+                   !(param.declared.size() == 1 && deduced_type))) {
+    Parser type(ctx, declared ? Tokens{} : param.declared);
+    type.ns = def.scope;
+    type.owner = def.friend_class ? def.friend_class : def.owner;
+    type.scopes = def.environment;
+    type.scopes.push_back(scopes.back());
+    type.template_depth = parser.template_depth;
+    // A template parameter following a deduced pack may expand it
+    // in its type, independently of any expansion in the signature.
+    if (!declared) {
+      if (!scopes.back().packs.empty())
+        type.expand_packs();
+      declared = type.type_id();
+    }
+    // [temp.arg.nontype] A placeholder for a deduced class type uses
+    // deduction guides before the invented declaration is initialized.
+    // The deduced type participates in specialization identity even for
+    // values with identical object representations.
+    deduced_type |= declared->k == K::Deduced;
+    if (deduced_type)
+      declared = type.deduce(declared, expr, loc);
+    if (declared->k == K::Fn || declared->array())
+      declared = ty.decay(declared);
+    expr = type.initialize(declared, expr, true);
+  } else
+    expr = parser.decay(expr);
+  bool reference = declared && declared->ref();
+  if (reference && !expr->lvalue)
+    parser.diagnostic(
+        expr->loc, "template reference requires an lvalue with static storage",
+        "E.template.address");
+  auto argument =
+      template_value(ctx, reference ? parser.address(expr, expr->loc) : expr);
+  if (reference) {
+    argument.expression->type = ty.ptr(declared->elem);
+    argument.expression = parser.deref(argument.expression, expr->loc);
+  }
+  auto v = ctx.variable(name, reference ? declared : argument.expression->type,
+                        loc, Storage::Enumerator);
+  v->constant = true;
+  v->folded = argument.expression;
+  // A declared constant parameter of known type is value-dependent
+  // without being type-dependent. Placeholder types need substitution.
+  v->folded->type_dependence = param.value_type && !deduced_type && !param.pack
+                                   ? TypeDependence::Independent
+                                   : TypeDependence::Dependent;
+  scopes.back().local_arguments |= v->type->unit_local || argument.unit_local;
+  scopes.back().vars[name] = v;
+  if (deduced_type)
+    key += v->type->plain->name + "=";
+  key += argument.key;
+  return v->type->unit_local || argument.unit_local;
+}
+
 string Parser::bind(const Template &def, TemplateArguments args,
                     const Args &arguments, Loc loc, const Parser &use,
                     Ty address_target, FunctionDeduction *state) {
@@ -2759,67 +2824,6 @@ string Parser::bind(const Template &def, TemplateArguments args,
     template_order = 2 * deduction.order - int(expanding);
   }
   string key = def.name + "<";
-  auto bind_value = [&](const TemplateParam &param, const string &name,
-                        Expr expr) {
-    bool deduced_type = std::ranges::any_of(
-        param.declared, [](const Token &token) { return token.is("auto"); });
-    Ty declared = param.value_type;
-    if (declared || (!param.declared.empty() &&
-                     !(param.declared.size() == 1 && deduced_type))) {
-      Parser type(ctx, declared ? Tokens{} : param.declared);
-      type.ns = def.scope;
-      type.owner = def.friend_class ? def.friend_class : def.owner;
-      type.scopes = def.environment;
-      type.scopes.push_back(scopes.back());
-      type.template_depth = template_depth;
-      // A template parameter following a deduced pack may expand it
-      // in its type, independently of any expansion in the signature.
-      if (!declared) {
-        if (!scopes.back().packs.empty())
-          type.expand_packs();
-        declared = type.type_id();
-      }
-      // [temp.arg.nontype] A placeholder for a deduced class type uses
-      // deduction guides before the invented declaration is initialized.
-      // The deduced type participates in specialization identity even for
-      // values with identical object representations.
-      deduced_type |= declared->k == K::Deduced;
-      if (deduced_type)
-        declared = type.deduce(declared, expr, loc);
-      if (declared->k == K::Fn || declared->array())
-        declared = ty.decay(declared);
-      expr = type.initialize(declared, expr, true);
-    } else
-      expr = decay(expr);
-    bool reference = declared && declared->ref();
-    if (reference && !expr->lvalue)
-      diagnostic(expr->loc,
-                 "template reference requires an lvalue with static storage",
-                 "E.template.address");
-    auto argument =
-        template_value(ctx, reference ? address(expr, expr->loc) : expr);
-    if (reference) {
-      argument.expression->type = ty.ptr(declared->elem);
-      argument.expression = deref(argument.expression, expr->loc);
-    }
-    auto v =
-        ctx.variable(name, reference ? declared : argument.expression->type,
-                     loc, Storage::Enumerator);
-    v->constant = true;
-    v->folded = argument.expression;
-    // A declared constant parameter of known type is value-dependent
-    // without being type-dependent. Placeholder types need substitution.
-    v->folded->type_dependence =
-        param.value_type && !deduced_type && !param.pack
-            ? TypeDependence::Independent
-            : TypeDependence::Dependent;
-    scopes.back().local_arguments |= v->type->unit_local || argument.unit_local;
-    scopes.back().vars[name] = v;
-    if (deduced_type)
-      key += v->type->plain->name + "=";
-    key += argument.key;
-    return v->type->unit_local || argument.unit_local;
-  };
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
     if (param.pack) {
@@ -2859,7 +2863,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
         } else {
           if (!argument.value)
             return {};
-          bind_value(param, name, argument.value);
+          deduction.bind_value(param, name, argument.value, loc, key);
         }
       }
       if (state && state->trace)
@@ -2923,7 +2927,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
       } else {
         if (!argument.value)
           return {};
-        auto local = bind_value(param, param.name, argument.value);
+        auto local =
+            deduction.bind_value(param, param.name, argument.value, loc, key);
         bound(nullptr, argument.value, local);
       }
       continue;
@@ -2990,7 +2995,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
         expression = value.expression();
       if (!expression)
         return {};
-      auto local = bind_value(param, param.name, expression);
+      auto local =
+          deduction.bind_value(param, param.name, expression, loc, key);
       bound(nullptr, expression, local);
     }
   }
