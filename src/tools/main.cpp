@@ -49,6 +49,7 @@ string usage() {
   -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
   -shared [--implib=path]  build a Windows x64 DLL and import library
+  --windows-manifest=path  --stack-reserve=bytes  Windows executable options
   --list-proposals  --proposal=PnnnnRn  --resolution=CWGnnnn-YYYYMMDD
                     (selections require -std=future)
   --list-targets  --version  --json  --pretty  --help
@@ -241,6 +242,18 @@ Result<void> Options::parse(int argc, char **argv) {
       implib = value();
       if (implib.empty())
         return failure("expected an import library path", "E.driver.shared");
+    } else if (a.starts_with("--windows-manifest=")) {
+      windows_manifest = value();
+      if (windows_manifest.empty() || windows_manifest == "-")
+        return failure("expected a Windows manifest path", "E.driver.pe");
+    } else if (a.starts_with("--stack-reserve=")) {
+      auto text = value();
+      auto end = text.data() + text.size();
+      auto r = std::from_chars(text.data(), end, stack_reserve);
+      if (r.ec != std::errc{} || r.ptr != end || !stack_reserve ||
+          stack_reserve > INT64_MAX)
+        return failure("expected a positive stack reserve in bytes",
+                       "E.driver.pe");
     } else if (a == "-nostdinc" || a == "-nostdinc++")
       nostdinc = true;
     else if (a.starts_with("--sysroot="))
@@ -317,6 +330,10 @@ Result<void> Options::parse(int argc, char **argv) {
     return failure("-shared requires linking", "E.driver.shared");
   if (!shared && !implib.empty())
     return failure("--implib requires -shared", "E.driver.shared");
+  if ((stack_reserve || !windows_manifest.empty()) &&
+      (action != Action::Link || shared || target.os != Target::Windows))
+    return failure("manifest and stack reserve require a Windows executable",
+                   "E.driver.pe");
   if (vm_input && vm_input_file)
     return failure("choose either --stdin or --input");
   if (vm_batch && action != Action::Help && action != Action::Version) {

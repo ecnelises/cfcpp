@@ -18,7 +18,7 @@ import tomllib
 from types import SimpleNamespace
 import hashlib
 from runner import audit, bootstrap, edg, limits, links, msvc
-from runner.snapshot import TOOLS, alias_tool, snapshot, tool_name, verify_snapshot
+from runner.snapshot import TOOLS, alias_tool, digest, snapshot, tool_name, verify_snapshot
 from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
@@ -925,6 +925,39 @@ class TestHarness(unittest.TestCase):
                     path.write_bytes(data)
                     self.assertEqual(audit.native_header(path, target, executable=False), obj)
                     self.assertEqual(audit.native_header(path, target, executable=True), exe)
+
+                work = root / target
+                (work / "lib/cfcpp").mkdir(parents=True)
+                rows = [{"status": "PASS", "object": "file", "object_sha256": digest(path)}]
+
+                def invoke(args, cwd, opts, **kwargs):
+                    self.assertEqual(cwd, stage)
+                    if args[0] == root / "cfcpp":
+                        self.assertIn("--stack-reserve=33554432", args)
+                        self.assertIn("--windows-manifest=" + str(work / "src/tools/cfcpp.manifest"), args)
+                        self.assertIn("bcrypt.lib", args)
+                        self.assertEqual(args[-1], stage / "bin/cfcpp.exe")
+                        args[-1].write_bytes(image())
+                        return 0, b"", b""
+                    if args[0] == stage / "smoke.exe":
+                        return 42, b"", b""
+                    self.assertEqual(args[0], stage / "bin/cfcpp.exe")
+                    source = next(a for a in args[1:] if str(a).endswith(".cpp"))
+                    self.assertFalse(source.isascii())
+                    self.assertEqual((stage / source).read_text(), bootstrap.SMOKE)
+                    self.assertFalse(any(str(a).startswith(("--stack-reserve=", "--windows-manifest="))
+                                         for a in args))
+                    if "--target=vm" in args:
+                        return 0, b'{"standard":"c++23","result":42,"stdout":"","stderr":""}', b""
+                    self.assertEqual(args[-1], stage / "smoke.exe")
+                    args[-1].write_bytes(image())
+                    return 0, b"", b""
+
+                with (patch.object(bootstrap, "native_host", return_value=True),
+                      patch.object(bootstrap, "invoke", invoke)):
+                    result = bootstrap.link_stage(root, work, stage, rows, options)
+                    self.assertEqual(result["status"], "PASS")
+                    self.assertEqual(result["native_exit"], 42)
 
     def test_bootstrap_relative_paths(self):
         with TemporaryDirectory() as directory:

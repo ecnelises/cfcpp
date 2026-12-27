@@ -98,15 +98,22 @@ def link_stage(binary, work, stage, rows, options):
     flags = ["--target=" + target]
     if options.sysroot is not None:
         flags.append("--sysroot=" + str(options.sysroot))
-    libraries = ["bcrypt.lib"] if target in WINDOWS else []
-    commands = [("link", [binary / "cfcpp", *flags, *objects, *libraries, "-o", output])]
+    link_args = []
+    source = "smoke.cpp"
+    if target in WINDOWS:
+        # Match the CMake build of the compiler, including its UTF-8 argv.
+        # These options belong to the driver, not to the program it builds.
+        manifest = work / "src/tools/cfcpp.manifest"
+        link_args = ["--stack-reserve=33554432", f"--windows-manifest={manifest}", "bcrypt.lib"]
+        source = "smoke \u6e90-\U0001f6a2.cpp"
+    commands = [("link", [binary / "cfcpp", *flags, *objects, *link_args, "-o", output])]
     native = native_host(options)
     if native:
-        (stage / "smoke.cpp").write_text(SMOKE)
+        (stage / source).write_text(SMOKE)
         commands.extend([
-            ("smoke", [output, "--target=vm", "--run", "--json", "smoke.cpp"]),
+            ("smoke", [output, "--target=vm", "--run", "--json", source]),
             ("native-build", [output, *flags, "-std=c++23",
-                              "smoke.cpp", "-o", smoke]),
+                              source, "-o", smoke]),
             ("native-run", [smoke]),
         ])
     result = {}
@@ -141,7 +148,7 @@ def link_stage(binary, work, stage, rows, options):
                 return dict(result, status="ERROR", detail="invalid native smoke executable")
             result["native_sha256"] = digest(smoke)
         elif phase == "smoke":
-            result["smoke_sha256"] = digest(stage / "smoke.cpp")
+            result["smoke_sha256"] = digest(stage / source)
             try:
                 run = json.loads(out)
                 if (run["standard"] != "c++23" or type(run["result"]) is not int or

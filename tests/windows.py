@@ -203,6 +203,37 @@ int main() {
         assert actual == expected, (target, opt, expected, actual)
 
 
+def check_executable_options(driver, exe, target):
+    manifest = Path("driver settings.manifest")
+    original = (Path(__file__).resolve().parents[1] / "src/tools/cfcpp.manifest").read_bytes()
+    manifest.write_bytes(original)
+    embed = "--windows-manifest=" + str(manifest)
+    source = b"""
+extern "C" int puts(const char *);
+int main(int argc, char **argv) {
+  if (argc != 2) return 1;
+  puts(argv[1]);
+  return 42;
+}
+"""
+    run(driver, target, embed, "--stack-reserve=33554432", "-o", exe, "-", data=source)
+    image = exe.read_bytes()
+    pe, = struct.unpack_from("<I", image, 60)
+    # SizeOfStackReserve is at byte 72 of the PE32+ optional header.
+    assert struct.unpack_from("<Q", image, pe + 24 + 72) == (33554432,)
+    word = "源 files \U0001f6a2 é"
+    assert run(exe, word, expected=42).splitlines() == [word.encode("utf-8")]
+
+    for args in ((embed, "-o", manifest), ("--windows-manifest=missing.manifest",),
+                 ("--windows-manifest=",), (embed, "-c"), ("--stack-reserve=1", "-shared"),
+                 ("--stack-reserve=0",), ("--stack-reserve=100K",),
+                 ("--stack-reserve=18446744073709551616",),
+                 ("--stack-reserve=1024", "--target=vm")):
+        error = run(driver, target, "--json", *args, "-", data=source, expected=1, stderr=True)
+        assert json.loads(error)["code"] == "E.driver.pe", (args, error)
+    assert manifest.read_bytes() == original
+
+
 def check_bootstrap_services(driver, exe, target):
     include = Path(__file__).resolve().parents[1] / "lib/runtime/windows/bootstrap"
     run(driver, target, "-o", "child process.exe", "-", data=b"int main(){return 42;}")
@@ -299,6 +330,7 @@ int main(int argc, char **argv) {
         if host == "x86_64-windows":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                check_executable_options(driver, exe, "--target=" + target)
                 check_bootstrap_services(driver, exe, "--target=" + target)
                 check_function_try(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)

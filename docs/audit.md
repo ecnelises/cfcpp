@@ -428,5 +428,7 @@ CFIR and normally 64 MiB for individual probe files. The native link
 has a 512 MiB file limit. On macOS `sampled-group-memory` means that
 the parent [samples the process group](../tests/conformance/runner/darwin_memory.py)
 roughly every 20 ms. It sums the greater of resident size and physical
-footprint for each member. Brief peaks can escape sampling. Other supported
-hosts use the per-process address-space limit `rlimit-as`.
+footprint for each member. Brief peaks can escape sampling. Windows
+uses [job memory limits](../tests/conformance/runner/windows_job.py)
+for the process tree, including compiler children. Linux uses the
+per-process address-space limit `rlimit-as`.

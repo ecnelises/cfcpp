@@ -36,6 +36,24 @@ and both VM and native execution of a small template program by a linked
 compiler. A failed translation prevents linking. An object count alone
 does not establish self-hosting.
 
+The Windows stage links the same [application manifest](../src/tools/cfcpp.manifest)
+and reserves the same 32 MiB stack as the CMake driver. The smoke source
+name includes a space and characters outside the local ANSI code page.
+For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
+in place of the shorter limits above. Each invocation compiles one
+translation unit at a time and compares both objects and executables.
+
+For Windows executables, `--stack-reserve=bytes` passes a positive decimal
+size to [LINK /STACK](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations).
+`--windows-manifest=path` embeds an application manifest using
+[/MANIFESTINPUT](https://learn.microsoft.com/en-us/cpp/build/reference/manifestinput-specify-manifest-input).
+Use the compiler manifest to request UTF-8 narrow arguments on systems
+supporting [activeCodePage](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page).
+Both options are explicit. Ordinary programs keep the linker's stack and
+code page defaults. The [driver test](../tests/windows.py) reads the
+PE32+ stack reserve, round-trips a Unicode argument and rejects a
+manifest that aliases the output.
+
 ## Windows declarations
 
 Both x64 targets accept the Microsoft

@@ -192,6 +192,10 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                         const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
   auto path = native_output(opt, t);
+  if (t.os != Target::Windows &&
+      (opt.stack_reserve || !opt.windows_manifest.empty()))
+    return failure("manifest and stack reserve require a Windows executable",
+                   "E.driver.pe");
   if (opt.shared && !t.windows_x64())
     return failure("-shared requires a Windows x64 target", "E.driver.shared");
   if (t.arch == Target::Wasm64) {
@@ -393,6 +397,13 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
             fs::path(pe_linker).stem() == "link" ? "/Brepro" : "/timestamp:0",
             t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
             "/out:" + path};
+    if (opt.stack_reserve)
+      args.push_back("/stack:" + to_string(opt.stack_reserve));
+    if (!opt.windows_manifest.empty()) {
+      args.push_back("/manifest:embed");
+      args.push_back("/manifestinput:" +
+                     fs::absolute(opt.windows_manifest).string());
+    }
     if (opt.shared) {
       auto archive = import_library(opt, t);
       if (!archive)

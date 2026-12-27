@@ -7,6 +7,15 @@ Result<int> compile(const Options &opt) {
   using enum Action;
   if (opt.inputs.empty())
     return failure("expected a C++ source file");
+  if (!opt.windows_manifest.empty()) {
+    if (!opt.project.contains(opt.windows_manifest))
+      return failure("cannot open manifest '" + opt.windows_manifest + "'",
+                     "E.driver.pe");
+    if (same_path(opt.project, opt.windows_manifest,
+                  native_output(opt, opt.target)) ||
+        same_path(opt.project, opt.windows_manifest, opt.module_output))
+      return failure("use distinct manifest and output paths", "E.driver.pe");
+  }
   if (opt.inputs.size() != 1 && opt.action != Link && opt.action != Check &&
       opt.action != Vm && opt.action != EmitIR && opt.action != Analyze)
     return failure("expected one source for this output mode");

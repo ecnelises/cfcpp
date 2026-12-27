@@ -51,6 +51,8 @@ struct Options : CompileRequest {
   vector<string> link;
   string linker;
   fs::path windows_imports;
+  string windows_manifest;
+  uint64_t stack_reserve = 0;
   bool shared = false;
   string implib;
   string scan_format = "p1689";
