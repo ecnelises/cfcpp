@@ -3972,17 +3972,41 @@ negative = ["diagnostics/guide-distinct-conversions"]
 
 [deque-batch-rollback]
 clause = "deque.modifiers"
-claim = "Preserve original references, iterators and endpoints on allocation or converting-constructor failure during multi-block growth at either end."
+claim = "Preserve references, iterators and endpoints on allocation failure during multi-block growth or on failure constructing a new endpoint."
 support = "partial"
-positive = ["library/deque-end-throw", "library/deque-range-rollback"]
-boundary = ["library/deque-allocation-failure", "library/deque-constexpr-rollback"]
+positive = ["library/deque-end-throw"]
+boundary = ["library/deque-allocation-failure"]
+
+[deque-range-rollback]
+clause = "deque.modifiers"
+claim = "Restore the original deque and its iterators after a throwing conversion in append_range or prepend_range spanning multiple blocks."
+years = [23, 26]
+support = "partial"
+positive = ["library/deque-range-rollback"]
+boundary = ["library/deque-allocation-failure"]
+
+[deque-constexpr-rollback]
+clause = "deque.modifiers"
+claim = "Retain the original iterator after a caught exception during constant evaluation of deque growth."
+years = [26]
+support = "partial"
+positive = ["library/deque-constexpr-rollback"]
+boundary = ["library/deque-range-rollback"]
 
 [atomic-reference-value-transfer]
 clause = "atomics.ref.ops"
-claim = "Wait, exchange, assign and compare trivially copyable records through atomic_ref when copy and move construction are deleted. Retain pointer provenance in C++26 constant evaluation."
+claim = "Wait, exchange, assign and compare trivially copyable records through atomic_ref when copy and move construction are deleted."
 support = "partial"
 positive = ["library/atomic-ref-noncopyable"]
-boundary = ["library/atomic-ref-pointer-copy", "library/atomic-record-pointer"]
+boundary = ["library/atomic-record-pointer"]
+
+[atomic-reference-constexpr-value-transfer]
+clause = "atomics.ref.ops"
+claim = "Retain pointer provenance in a non-copy-constructible atomic_ref value during constant evaluation."
+years = [26]
+support = "partial"
+positive = ["library/atomic-ref-pointer-copy"]
+boundary = ["library/atomic-record-pointer"]
 
 [constraint-constant-mapping]
 clause = "temp.constr.atomic"
