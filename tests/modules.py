@@ -148,6 +148,43 @@ int main() {
                                     "m.cfodr", "a.cfodr", "b.cfodr")
             self.assertIn("local", error["message"])
 
+        def test_definition_layout(self):
+            flags = ("--target=vm", "-std=c++23", "-fsyntax-only")
+            for case in ("size", "align", "offset", "template"):
+                with self.subTest(case=case):
+                    base = self.sources.parent / "diagnostics"
+                    self.write("a.cpp", (base / "units" / f"odr-layout-{case}.cc").read_text())
+                    self.write("b.cpp", (base / f"odr-layout-{case}.cpp").read_text())
+                    direct = self.diagnostic("E.odr.layout", *flags, "a.cpp", "b.cpp")
+                    if case == "offset":
+                        self.assertIn("subobject 2 at byte 2", direct["message"])
+                    for name in ("a", "b"):
+                        self.invoke("", *flags, name + ".cpp", "--odr-output=" + name + ".cfodr")
+                    (self.path / "a.cpp").unlink()
+                    mixed = self.diagnostic("E.odr.layout", *flags, "a.cfodr", "b.cpp")
+                    (self.path / "b.cpp").unlink()
+                    saved = self.diagnostic("E.odr.layout", *flags, "a.cfodr", "b.cfodr")
+                    self.assertEqual(direct, mixed)
+                    self.assertEqual(direct, saved)
+
+            self.write("a.cpp", "struct A { char tag; int n; };")
+            self.invoke("", *flags, "a.cpp", "--odr-output=a.cfodr")
+            image = json.loads((self.path / "a.cfodr").read_text())
+            row = image["definitions"]["type:A"]
+            layout = row.pop("layout")
+            self.assertEqual(layout["fields"][1][0], 4)
+            self.write("old.cfodr", json.dumps(image))
+            self.invoke("", *flags, "old.cfodr", "a.cfodr")
+            self.write("b.cpp", "#pragma pack(1)\nstruct A { char tag; int n; };")
+            self.diagnostic("E.odr.layout", *flags, "old.cfodr", "a.cfodr", "b.cpp")
+            for patch in (dict(size=0), dict(alignment=3), dict(base_size=99),
+                          dict(fields=[[1]]), dict(fields=[[8, 0, 0, 0]]),
+                          dict(fields=[[0, 64, 1, 0]]), dict(fields=[[0, 0, 0, 3]])):
+                with self.subTest(patch=patch):
+                    row["layout"] = {**layout, **patch}
+                    self.write("bad.cfodr", json.dumps(image))
+                    self.diagnostic("E.odr.image", *flags, "bad.cfodr")
+
         def test_definition_output_aliases(self):
             self.write("a.cpp", "inline int id(){return 42;}")
             self.write("out.cfodr", "preserve")

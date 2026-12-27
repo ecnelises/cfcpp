@@ -29,6 +29,16 @@ class DefinitionIndex {
     string binding;
     bool local = false;
   };
+  struct Layout {
+    struct Field {
+      int offset, shift, width, link;
+      bool operator==(const Field &) const = default;
+    };
+    int size = 0, alignment = 0, base_size = 0;
+    vector<Field> fields;
+    void observe(const Record &r);
+    bool operator==(const Layout &) const = default;
+  };
   struct Definition {
     Loc loc;
     string tokens, type;
@@ -38,6 +48,7 @@ class DefinitionIndex {
     DefaultSyntax::Sites sites;
     std::map<unsigned, vector<DefaultUse>> arguments;
     string name;
+    Layout layout;
   };
   Map<Definition> definitions;
   Map<Selection> selections;

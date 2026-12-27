@@ -1192,6 +1192,14 @@ positive = ["language/odr-equal-tokens"]
 negative = ["diagnostics/odr-different-macro", "diagnostics/odr-different-class", "diagnostics/odr-different-body"]
 boundary = ["language/odr-internal"]
 
+[pragma-pack-layout]
+clause = "cpp.pragma"
+claim = "Check agreement of class layouts across translation units under the implementation-defined pack directive, including completed template specializations."
+support = "partial"
+positive = ["language/odr-layout-same"]
+negative = ["diagnostics/odr-layout-size", "diagnostics/odr-layout-align", "diagnostics/odr-layout-offset", "diagnostics/odr-layout-template"]
+boundary = ["language/odr-layout-disjoint", "language/odr-layout-incomplete"]
+
 [odr-module-attachment]
 clause = "basic.def.odr"
 claim = "Attachment to a named module excludes the usual allowance for identical inline definitions in separate translation units."

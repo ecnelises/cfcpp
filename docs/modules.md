@@ -98,6 +98,20 @@ mode when checking the indexes. `E.odr.image` reports malformed evidence,
 `E.odr.target` a target mismatch and `E.odr.dialect` a configuration
 mismatch.
 
+A [packing directive](windows.md#structure-packing) outside a definition
+can change its ABI while leaving the token sequence intact. The index
+also records size, alignment, base size and member positions, including
+bit-fields and virtual base links. Different settings that give the same
+layout pass. The driver reports `E.odr.layout` at a conflicting definition
+and shows the earlier layout in a note. This implementation check is
+separate from the standard's no-diagnostic-required cases.
+
+The comparison covers ordinary externally linked class definitions
+and corresponding [completed class template specializations](../tests/conformance/cases/diagnostics/odr-layout-template.cpp).
+Naming a pointer to an incomplete specialization does not force it to
+be instantiated. An older index without layout information can still
+supply evidence for the other checks.
+
 The [JSON format](../src/front/odr_image.cpp) `cfcpp.odr/1` is a local
 build artifact. It contains source fragments and paths. Keep each index
 with the object from the same compilation and regenerate both when

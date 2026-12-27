@@ -63,6 +63,16 @@ class TestHarness(unittest.TestCase):
         self.record["notes"][0]["location"]["file"] = "unrelated.cc"
         self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
 
+    def test_odr_layout(self):
+        self.case = replace(self.case, code="E.odr.layout", clauses=("basic.def.odr",),
+                            units=(("other.cc", "a" * 64),))
+        self.assertFalse(self.case.ifndr)
+        self.assertIn("layout", reference_skip(self.case, {"__cplusplus": 202002}))
+        self.record.update(code=self.case.code)
+        self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
+        self.record["notes"] = [{"location": {"file": "other.cc", "line": 2}}]
+        self.assertEqual(self.verdict(json.dumps(self.record).encode()), "PASS")
+
     def test_filesystem_privileges(self):
         with patch.object(Path, "symlink_to") as sym, patch.object(Path, "hardlink_to") as hard:
             self.assertEqual(links.denied_links(), ())

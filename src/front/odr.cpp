@@ -63,6 +63,18 @@ bool comparable(Ty type) {
 }
 } // namespace
 
+// A pragma can change the ABI without changing any token in the class
+// definition. Compare the actual layout, not the active packing limit.
+void DefinitionIndex::Layout::observe(const Record &r) {
+  size = r.size;
+  alignment = r.align;
+  base_size = r.base_size();
+  fields.reserve(r.fields.size());
+  for (auto field : r.fields)
+    fields.push_back({field->offset, field->bit_shift,
+                      std::max(0, field->bit_width), field->link_offset});
+}
+
 void DefinitionIndex::type_use(Definition &definition, Ty type,
                                const Loc &loc) {
   if (comparable(type))
@@ -252,7 +264,7 @@ void DefinitionIndex::merge(string key, Definition current) {
       definitions.try_emplace(std::move(key), std::move(current));
   if (inserted)
     return;
-  const auto &prior = it->second;
+  auto &prior = it->second;
   const auto &name = current.name;
   if (prior.attached || current.attached)
     conflict(current.loc, prior.loc, name,
@@ -338,9 +350,9 @@ void DefinitionIndex::merge(string key, Definition current) {
 
   // A different set of analyzed expressions can result from delayed
   // instantiation. Only compare corresponding observations.
-  if (prior.uses.size() != current.uses.size())
-    return;
-  for (size_t i = 0; i < current.uses.size(); ++i) {
+  size_t uses =
+      prior.uses.size() == current.uses.size() ? current.uses.size() : 0;
+  for (size_t i = 0; i < uses; ++i) {
     auto &a = prior.uses[i];
     auto &b = current.uses[i];
     if (a.kind != b.kind || a.identity.empty() || b.identity.empty())
@@ -356,6 +368,44 @@ void DefinitionIndex::merge(string key, Definition current) {
                "lookup");
     }
   }
+
+  // Older indexes have no layout evidence. Retain the first available
+  // layout so an older file cannot hide a later conflict.
+  auto &a = prior.layout;
+  auto &b = current.layout;
+  if (!a.size) {
+    a = std::move(b);
+    return;
+  }
+  if (!b.size || a == b)
+    return;
+  auto describe = [](const Layout &value) {
+    return "size " + to_string(value.size) + ", alignment " +
+           to_string(value.alignment) + ", base size " +
+           to_string(value.base_size);
+  };
+  string detail = describe(b), previous = describe(a);
+  auto [i, j] = std::ranges::mismatch(a.fields, b.fields);
+  if (i != a.fields.end() && j != b.fields.end()) {
+    auto position = ", subobject " + to_string(i - a.fields.begin() + 1);
+    auto field = [&](const Layout::Field &f) {
+      auto at = position + " at byte " + to_string(f.offset);
+      if (f.width)
+        at += " bit " + to_string(f.shift) + " width " + to_string(f.width);
+      if (f.link)
+        at += " with virtual base link at byte " + to_string(f.link);
+      return at;
+    };
+    detail += field(*j);
+    previous += field(*i);
+  } else if (a.fields.size() != b.fields.size()) {
+    detail += ", " + to_string(b.fields.size()) + " subobjects";
+    previous += ", " + to_string(a.fields.size()) + " subobjects";
+  }
+  Error error(current.loc, "conflicting layouts of '" + name + "': " + detail,
+              "E.odr.layout");
+  error.notes.emplace_back(prior.loc, "previous layout has " + previous);
+  throw error;
 }
 
 void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
@@ -501,6 +551,17 @@ void DefinitionIndex::implicit_default(Expr init) {
 }
 
 void DefinitionIndex::finish_unit(const Context &ctx) {
+  // Only compare class specializations actually completed in both
+  // units. Merely naming a specialization must not instantiate it.
+  for (const auto &r : ctx.records) {
+    if (!r.complete || !r.primary_template || !compare_subobjects(r) ||
+        !ctx.instances.contains(r.type))
+      continue;
+    Definition d{r.loc, {}};
+    d.name = r.name;
+    d.layout.observe(r);
+    merge("layout:" + r.name, std::move(d));
+  }
   // A definition can be identical while a dependent call selects a
   // different entity at a point of instantiation. Compare only bodies
   // actually required in both units. Do not instantiate extra templates.
@@ -643,6 +704,7 @@ void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
   Definition definition{loc, sequence(tokens)};
   definition.attached = attached;
   occurrences(definition.sites, tokens);
+  definition.layout.observe(r);
   for (auto field : r.fields) {
     type_use(definition, field->type, field->loc);
     collect(ctx, field->init, field->type, definition);

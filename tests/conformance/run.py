@@ -98,6 +98,8 @@ def reference_mode(year, features):
 def reference_skip(case, features, allow_draft=False):
     if case.ifndr:
         return "cross-unit ODR check, no diagnostic required"
+    if case.code == "E.odr.layout":
+        return "implementation-defined cross-unit layout check"
     mode = reference_mode(case.year, features)
     if mode == "unavailable" or (mode == "draft" and not allow_draft):
         return "compiler does not advertise the selected edition"

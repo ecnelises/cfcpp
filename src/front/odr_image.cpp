@@ -1,4 +1,5 @@
 #include "front/odr.hpp"
+#include <bit>
 #include <climits>
 
 namespace cf::front {
@@ -62,15 +63,25 @@ Json DefinitionIndex::image(const CompileRequest &request) const {
                              {"name", use.name},
                              {"identity", use.identity},
                              {"local", use.local}});
-    records.emplace(key, Json{{"name", d.name},
-                              {"location", location(d.loc)},
-                              {"tokens", d.tokens},
-                              {"type", d.type},
-                              {"attached", d.attached},
-                              {"uses", std::move(uses)},
-                              {"defaults", defaults(d.defaults)},
-                              {"sites", sites(d.sites)},
-                              {"arguments", std::move(arguments)}});
+    Json row{{"name", d.name},
+             {"location", location(d.loc)},
+             {"tokens", d.tokens},
+             {"type", d.type},
+             {"attached", d.attached},
+             {"uses", std::move(uses)},
+             {"defaults", defaults(d.defaults)},
+             {"sites", sites(d.sites)},
+             {"arguments", std::move(arguments)}};
+    if (d.layout.size) {
+      Json::Array fields;
+      for (const auto &f : d.layout.fields)
+        fields.emplace_back(Json::Array{f.offset, f.shift, f.width, f.link});
+      row["layout"] = Json{{"size", d.layout.size},
+                           {"alignment", d.layout.alignment},
+                           {"base_size", d.layout.base_size},
+                           {"fields", std::move(fields)}};
+    }
+    records.emplace(key, std::move(row));
   }
   for (const auto &[key, s] : selections)
     choices.emplace(key, Json{{"use", location(s.use)},
@@ -116,6 +127,28 @@ void DefinitionIndex::read(const CompileRequest &request, const string &path) {
       d.tokens = value.at("tokens").str();
       d.type = value.at("type").str();
       d.attached = value.at("attached").boolean();
+      if (auto &layout = value.get("layout"); !layout.null()) {
+        auto &r = d.layout;
+        r.size = natural(layout.at("size"));
+        r.alignment = natural(layout.at("alignment"));
+        r.base_size = natural(layout.at("base_size"));
+        if ((!key.starts_with("type:") && !key.starts_with("layout:")) ||
+            !r.size || !r.base_size || r.base_size > r.size ||
+            r.alignment > 4096 || !std::has_single_bit(unsigned(r.alignment)))
+          fail(loc, "invalid record layout in index", "E.odr.image");
+        for (auto &entry : layout.at("fields").array()) {
+          auto &f = entry.array();
+          if (f.size() != 4)
+            fail(loc, "invalid field layout in index", "E.odr.image");
+          auto &field = r.fields.emplace_back(natural(f[0]), natural(f[1]),
+                                              natural(f[2]), natural(f[3]));
+          if (field.offset >= r.size || field.shift > 63 ||
+              (!field.width && field.shift) ||
+              (field.link && field.link > r.size - 8))
+            fail(loc, "invalid field position in index", "E.odr.image");
+        }
+      } else if (key.starts_with("layout:"))
+        fail(loc, "missing record layout in index", "E.odr.image");
       if (key.empty() || d.name.empty())
         fail(loc, "unnamed definition in index", "E.odr.image");
       for (const auto &use : value.at("uses").array()) {
