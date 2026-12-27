@@ -722,9 +722,13 @@ std::optional<string> template_identity(const Template &def) {
 }
 
 Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
-                                       unsigned depth) const {
-  if (depth >= 16 || tokens.empty())
+                                       unsigned depth,
+                                       const Map<Tokens> *bindings) const {
+  if (depth >= 16 || tokens.empty()) {
+    if (bindings)
+      replace_tokens(tokens, *bindings);
     return tokens;
+  }
   Parser lexical(ctx, std::move(tokens));
   lexical.scopes = def.environment;
   lexical.ns = def.scope;
@@ -732,6 +736,13 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
   Tokens out;
   auto emit_id = [&](const string &id, const Loc &loc) {
     size_t p = 0;
+    if (bindings) {
+      auto head = id.substr(0, id.find("::"));
+      if (auto it = bindings->find(head); it != bindings->end()) {
+        out.insert(out.end(), it->second.begin(), it->second.end());
+        p = head.size();
+      }
+    }
     while (p < id.size()) {
       if (id.substr(p, 2) == "::") {
         out.push_back({Kind::Punct, "::", loc});
@@ -790,6 +801,19 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
     bool is_param = !id.contains("::") &&
                     std::ranges::find(def.params, id, &TemplateParam::name) !=
                         def.params.end();
+    // Qualify the mapped type as a whole. For example, if P denotes T*,
+    // const P is T* const. Plain token replacement would give const T*.
+    if (bindings && is_param && bindings->contains(id)) {
+      while (lexical.is("const") || lexical.is("volatile")) {
+        if (lexical.take("const"))
+          pending_c = true;
+        else if (lexical.take("volatile"))
+          pending_v = true;
+      }
+      auto mapped = apply_cv(bindings->at(id), pending_c, pending_v, start_loc);
+      out.insert(out.end(), mapped.begin(), mapped.end());
+      continue;
+    }
     if (lexical.is("<")) {
       auto actual = lexical.template_args();
       const Template *alias_def = nullptr;
@@ -818,12 +842,11 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
           Tokens value;
           if (index < actual.size())
             value = normalize_template_type(def, std::move(actual[index++]),
-                                            depth + 1);
-          else if (!param.fallback.empty()) {
-            value = param.fallback;
-            replace_tokens(value, replacements);
-            value = normalize_template_type(*alias_def, std::move(value),
-                                            depth + 1);
+                                            depth + 1, bindings);
+          else if (param.has_default()) {
+            value = normalize_template_type(*alias_def,
+                                            param.default_tokens(*alias_def),
+                                            depth + 1, &replacements);
           } else {
             ok = false;
             break;
@@ -845,9 +868,8 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
           } else
             ok = false;
           if (ok) {
-            replace_tokens(rhs, replacements);
-            rhs =
-                normalize_template_type(*alias_def, std::move(rhs), depth + 1);
+            rhs = normalize_template_type(*alias_def, std::move(rhs), depth + 1,
+                                          &replacements);
             bool trail_c = false, trail_v = false;
             while (lexical.is("const") || lexical.is("volatile")) {
               if (lexical.take("const"))
@@ -868,8 +890,8 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
       for (size_t ai = 0; ai < actual.size(); ++ai) {
         if (ai)
           out.push_back({Kind::Punct, ",", start_loc});
-        auto part =
-            normalize_template_type(def, std::move(actual[ai]), depth + 1);
+        auto part = normalize_template_type(def, std::move(actual[ai]),
+                                            depth + 1, bindings);
         out.insert(out.end(), part.begin(), part.end());
       }
       out.push_back({Kind::Punct, ">", start_loc});

@@ -425,6 +425,19 @@ replay for syntax outside the supported grammar.
 
 ## Substitute a dependent type
 
+During [constraint ordering](../src/front/order.cpp) each template
+parameter first maps to its own position. Concept substitution composes
+these mappings through [aliases and defaults](../tests/conformance/cases/templates/constraint-mapping-alias.cpp).
+The [type normalizer](../src/front/redeclaration.cpp) qualifies the
+substituted type as a whole, so `const P` for `P = T*` denotes a
+constant pointer. It also collapses references. The original atomic
+expression still determines identity. Two different parameters remain
+distinct even when both happen to bind to `int` for the current call.
+For [standalone imports](../tests/conformance/cases/modules/semantic-alias-mapping.cpp),
+omitted arguments can be projected from bound defaults in the
+declaring head without loading the original source. More complex
+dependent declarators and arbitrary expression equivalence remain open.
+
 The [alias matcher](../src/front/alias_pattern.cpp) supplies a useful
 migration boundary. Deduction against the expansion of `void_t<T&>`
 alone loses the requirement to form `T&`. The [matcher](../src/front/match.cpp)

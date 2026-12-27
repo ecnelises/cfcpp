@@ -38,6 +38,17 @@ const Loc &TemplateParam::default_site() const {
   return default_type ? default_type->loc : default_value->loc;
 }
 
+Tokens TemplateParam::default_tokens(const Template &def) const {
+  // A standalone declaration image retains bound defaults without the
+  // original token stream. Project them against their declaring head.
+  if (!fallback.empty())
+    return fallback;
+  const auto &head = default_context ? *default_context : def;
+  if (default_type)
+    return default_type->canonical_tokens(head);
+  return default_value ? default_value->canonical_tokens(head) : Tokens{};
+}
+
 // Bind a non-dependent class name before the importing context can
 // introduce a different declaration with that spelling. An unbound or
 // dependent nested-name-specifier still requires the full type parser.

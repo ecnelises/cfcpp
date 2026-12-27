@@ -669,6 +669,7 @@ struct TemplateParam {
     return default_type || default_value || !fallback.empty();
   }
   const Loc &default_site() const;
+  Tokens default_tokens(const Template &def) const;
   bool accepts(Ty type) const;
 };
 struct Template {

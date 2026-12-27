@@ -3138,6 +3138,17 @@ export template<class T> struct Box {
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_alias_mapping(self):
+            unit = "semantic_alias_mapping.cppm"
+            user = "semantic-alias-mapping.cpp"
+            self.fixture(unit)
+            self.fixture(user)
+            flags = ("--target=vm", "-std=c++20")
+            self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                        "-o", "aliases.cfmi")
+            (self.path / unit).unlink()
+            self.check_result(*flags, "--module-file=aliases.cfmi", user)
+
         def test_semantic_concept_id(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_concept_id.cppm",

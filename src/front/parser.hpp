@@ -720,6 +720,7 @@ public:
   Parser(Context &c, Tokens tokens);
   void translation_unit();
   Tokens normalize_template_type(const Template &def, Tokens tokens,
-                                 unsigned depth = 0) const;
+                                 unsigned depth = 0,
+                                 const Map<Tokens> *bindings = nullptr) const;
 };
 } // namespace cf::front

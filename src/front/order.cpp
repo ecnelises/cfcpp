@@ -6,16 +6,30 @@
 
 namespace cf::front {
 namespace {
-using Mapping = Map<string>;
+using Mapping = Map<Tokens>;
 using View = std::span<const Token>;
 
-string substitute(View expression, const Mapping &arguments) {
+string spelling(View expression) {
   string result;
   for (auto &token : expression) {
     if (!result.empty())
       result += ' ';
+    result += token.text;
+  }
+  return result;
+}
+
+Tokens substitute(View expression, const Mapping &arguments) {
+  Tokens result;
+  bool qualified = false;
+  for (auto &token : expression) {
     auto it = arguments.find(token.text);
-    result += it == arguments.end() ? token.text : it->second;
+    if (qualified || it == arguments.end())
+      result.push_back(token);
+    else
+      result.insert(result.end(), it->second.begin(), it->second.end());
+    qualified = token.is("::") || token.is(".") || token.is("->") ||
+                (qualified && token.is("template"));
   }
   return result;
 }
@@ -136,7 +150,7 @@ bool Parser::more_constrained(const Template &a, const Template &b,
           for (size_t i = 0; i < body.size(); ++i)
             if (body[i].text == param.name && !pack_query(body, i)) {
               if (auto it = arguments.find(param.name); it != arguments.end())
-                names.push_back(it->second);
+                names.push_back(spelling(it->second));
               break;
             }
         }
@@ -185,20 +199,29 @@ bool Parser::more_constrained(const Template &a, const Template &b,
         Mapping mapped;
         size_t i = 0;
         for (auto &param : target.params) {
+          // [temp.constr.atomic] Compare the template arguments named by
+          // the composed mapping, expanding aliases in their own lexical
+          // context. Do not substitute the concrete call arguments here.
+          auto project = [&](const Template &head, const Tokens &tokens,
+                             const Mapping &bindings) {
+            if (param.type && !param.template_params)
+              return normalize_template_type(head, tokens, 0, &bindings);
+            return substitute(tokens, bindings);
+          };
           auto &value = mapped[param.name];
           if (param.pack) {
             for (; i < args.size(); ++i) {
               if (!value.empty())
-                value += ',';
-              auto item = substitute(args[i], arguments);
-              if (item.ends_with(" ..."))
-                item.resize(item.size() - 4);
-              value += item;
+                value.push_back({Kind::Punct, ",", target.loc});
+              auto item = project(def, args[i], arguments);
+              if (!item.empty() && item.back().is("..."))
+                item.pop_back();
+              value.insert(value.end(), item.begin(), item.end());
             }
           } else if (i < args.size())
-            value = substitute(args[i++], arguments);
+            value = project(def, args[i++], arguments);
           else
-            value = substitute(param.fallback, mapped);
+            value = project(target, param.default_tokens(target), mapped);
         }
         const Tokens *tbody = &target.body;
         if (tbody->empty() && target.constraint_expr) {
@@ -211,12 +234,14 @@ bool Parser::more_constrained(const Template &a, const Template &b,
                      depth + 1);
       }
     }
-    return {Normal::Atom, source.data(), substitute(source, arguments)};
+    return {Normal::Atom, source.data(),
+            spelling(substitute(source, arguments))};
   };
   auto normalized = [&](const Template &def) {
     Mapping parameters;
     for (size_t i = 0; i < def.params.size(); ++i)
-      parameters[def.params[i].name] = "$" + to_string(i);
+      parameters[def.params[i].name] = {
+          {Kind::Id, "$" + to_string(i), def.loc}};
     Normal result{Normal::All};
     for (const Tokens *part : {&def.constraint, &def.trailing})
       if (!part->empty())

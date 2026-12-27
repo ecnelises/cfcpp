@@ -3933,3 +3933,11 @@ claim = "After putback following an EOF probe, positioning and synchronizing inp
 support = "partial"
 positive = ["library/fstream-putback", "library/fstream-lookahead"]
 boundary = ["library/fstream-putback-eof", "library/fstream-wide-putback-eof"]
+
+[constraint-alias-mapping]
+clause = "temp.constr.atomic"
+claim = "Compose mappings for type arguments through alias templates, dependent defaults, cv-qualification and reference collapsing without confusing distinct template parameters."
+support = "partial"
+positive = ["templates/constraint-mapping-alias", "templates/constraint-mapping-cv"]
+boundary = ["modules/semantic-alias-mapping"]
+negative = ["diagnostics/constraint-mapping-pointee", "diagnostics/constraint-mapping-distinct"]
