@@ -38,8 +38,6 @@ consteval info __cf_meta_pack_member_spec(info, bool, const char *, size_t,
 consteval info __cf_meta_pack_define_aggregate(info, const info *, size_t);
 }
 consteval info data_member_spec(info type, data_member_options options) {
-  for (auto &a : options.annotations)
-    a = constant_of(a);
   constexpr auto absent = 1ULL << 40;
   return __detail::checked(__cf_meta_pack_member_spec(
       type, options.name.has_value(),

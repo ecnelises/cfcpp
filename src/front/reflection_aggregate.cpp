@@ -1,6 +1,8 @@
+#include "base/utf8.hpp"
 #include "front/layout.hpp"
 #include "front/match.hpp"
 #include "front/reflection.hpp"
+#include "front/unicode.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
 #include <bit>
@@ -8,12 +10,21 @@
 
 namespace cf::front {
 namespace {
-bool identifier(Context &ctx, const string &name, Loc loc) {
-  if (name.empty() || name.contains('\\') || name.contains('\0') ||
-      keyword(name) || name == "contract_assert")
+// [meta.reflection.define.aggregate] A name is already encoded text.
+// Applying source translation phases here would interpret escapes and
+// turn malformed text into a lexer error outside the reflection query.
+bool identifier(Context &ctx, const string &name) {
+  if (name.empty() || keyword(name) || name == "contract_assert" ||
+      alternative(name) != name)
     return false;
-  auto tokens = lex(name, loc.file, ctx.opt.dialect);
-  return !tokens.empty() && tokens.front().id() && tokens.front().text == name;
+  vector<uint32_t> units;
+  for (size_t i = 0; i < name.size();) {
+    auto cp = read_utf8(name, i);
+    if (!cp || !unicode::identifier(*cp, units.empty(), ctx.opt.dialect.year))
+      return false;
+    units.push_back(*cp);
+  }
+  return unicode::normalized(units);
 }
 } // namespace
 
@@ -31,7 +42,7 @@ uint64_t ReflectionStore::member_spec(ir::VM &vm, Operands args, Loc loc) {
     if (!args[3] || args[3] > vm.memory_limit)
       invalid("invalid identifier length");
     name = vm.read(args[2], args[3]);
-    if (!identifier(ctx, name, loc))
+    if (!identifier(ctx, name))
       invalid("invalid member identifier");
   }
   MemberOptions options;
@@ -59,13 +70,17 @@ uint64_t ReflectionStore::member_spec(ir::VM &vm, Operands args, Loc loc) {
   spec.key = hex_bytes(t->name) + ":" + hex_bytes(name) + ":" +
              to_string(options.alignment) + ":" + to_string(options.width) +
              ":" + to_string(options.no_unique_address);
+  // Validate the original reflection before constant_of can erase a
+  // reference type. Description identity uses the resulting constants.
   for (auto a : args.subspan(7)) {
-    auto &value = get(a, loc);
-    if ((value.kind != Entity::Value && value.kind != Entity::Object) ||
-        value.type->array())
+    auto &source = get(a, loc);
+    auto type = source.type;
+    if (!type || source.represents_type() || source.kind == Entity::Binding ||
+        type->ref() || type->array() || type->k == K::Fn || type->k == K::Void)
       invalid("invalid annotation value");
-    options.values.push_back(a);
-    spec.key += ":" + hex_bytes(value.key);
+    auto constant = operation(vm, "constant_of", {&a, 1}, loc);
+    options.values.push_back(constant);
+    spec.key += ":" + hex_bytes(get(constant, loc).key);
   }
   auto id = intern(std::move(spec));
   descriptions.try_emplace(id, std::move(options));

@@ -112,7 +112,15 @@ pass it to `define_aggregate`. The [example](../tests/conformance/cases/library/
 copies the names and types of two fields into a forward-declared class.
 The [definition](../src/front/reflection_aggregate.cpp) uses the target
 layout rules, checks member names and bit-field widths, and completes
-special members. The supported alignment limit is 16 bytes.
+special members. Member descriptions accept power-of-two alignments up to
+4096 bytes subject to natural alignment. This check alone does not establish
+support for every over-aligned object in each native storage class.
+`data_member_spec` checks [encoded identifiers](../tests/conformance/cases/library/reflect-member-name-validation.cpp)
+as UTF-8 text, including NFC and the identifier character rules. Invalid
+text raises `std::meta::exception`. The query checks the [original type of
+each annotation](../tests/conformance/cases/library/reflect-member-annotation-type.cpp)
+before calling `constant_of`. Its result participates in the identity of
+the member description.
 `no_unique_address` is recorded in a member description. The layout
 currently assigns distinct storage to potentially overlapping members.
 

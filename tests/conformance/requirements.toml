@@ -3890,6 +3890,14 @@ support = "partial"
 years = [26]
 negative = ["diagnostics/reflect-abstract-array"]
 
+[reflection-member-inputs]
+clause = "meta.reflection.define.aggregate"
+claim = "Validate encoded identifiers and original annotation types before interning member descriptions by their constant annotation values."
+support = "partial"
+years = [26]
+positive = ["library/reflect-aggregate-annotations", "library/reflect-aggregate-utf8"]
+boundary = ["library/reflect-member-name-validation", "library/reflect-member-annotation-type"]
+
 [derived-constructor-selection]
 clause = "over.match.ctor"
 claim = "Rank implicit copy and move constructors with declared constructors when initializing a base from a derived argument."
