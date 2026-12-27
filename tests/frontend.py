@@ -780,9 +780,41 @@ int main() {
                             from emulate import execute
                             self.assertEqual(execute(exe, target), 37)
 
+        def check_linux_atexit(self, root):
+            main = root / "entry.cpp"
+            main.write_text("""
+extern "C" {
+extern void *__dso_handle;
+int atexit(void (*)());
+int putchar(int);
+}
+void early() { putchar('A'); }
+void late() { putchar('B'); }
+int main() {
+  if (atexit(early) || atexit(late)) return 1;
+  return __dso_handle ? *static_cast<int *>(__dso_handle) : 42;
+}
+""", encoding="utf-8")
+            crt = root / "crt.cpp"
+            crt.write_text("""
+int marker = 43;
+extern "C" { void *__dso_handle = &marker; }
+""", encoding="utf-8")
+            exe, entry, override = root / "exe", root / "entry.o", root / "crt.o"
+            tool("", "-c", crt, "-o", override)
+            for opt in ("-O0", "-O2"):
+                tool("", opt, "-c", main, "-o", entry)
+                for inputs, status in (((main,), 42), ((entry,), 42), ((entry, override), 43)):
+                    with self.subTest(opt=opt, inputs=inputs):
+                        tool("", opt, *inputs, "-o", exe)
+                        p = subprocess.run([exe], capture_output=True, timeout=5)
+                        self.assertEqual((p.returncode, p.stdout, p.stderr), (status, b"BA", b""))
+
         def test_cross_startup(self):
             host = host_target(tool)
             with tempfile.TemporaryDirectory() as tmp:
+                if host.endswith("-linux"):
+                    self.check_linux_atexit(Path(tmp))
                 for target in TARGETS:
                     with self.subTest(target=target):
                         linker = linker_for(target, host)

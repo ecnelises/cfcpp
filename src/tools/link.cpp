@@ -151,6 +151,17 @@ string windows_dll_support(Target t) {
   b.emit(ir::Ret, ir::Void, {b.literal(1, ir::Bool)});
   return backend::generate(support).object();
 }
+// The hosted ELF driver links glibc's startup files directly, without
+// GCC's crtbegin.o. libc_nonshared.a can reference the main executable's
+// null DSO handle from atexit(). Supply pointer storage, not an absolute
+// zero symbol. A caller-provided CRT definition takes precedence.
+string linux_executable_support(Target t) {
+  ir::Module support;
+  support.target = t;
+  support.data.push_back(
+      {"__dso_handle", string(8, 0), 8, false, false, {}, true});
+  return backend::generate(support).object();
+}
 string triple(Target t) {
   auto arch = t.name().substr(0, t.name().find('-'));
   return arch + "-linux-gnu";
@@ -323,6 +334,10 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                           : "/lib/ld-linux-riscv64-lp64d.so.1";
       args.insert(args.end(), {"-dynamic-linker", loader, crt.at("crt1.o"),
                                crt.at("crti.o")});
+      if (auto status =
+              tmp.add(inputs, "exe-support.o", linux_executable_support(t));
+          !status)
+        return std::unexpected(std::move(status).error());
       for (auto &dir : dirs)
         if (fs::is_directory(dir))
           args.push_back("-L" + dir.string());

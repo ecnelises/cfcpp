@@ -175,7 +175,13 @@ to a static object or function.
 | x86-64 and AArch64 Windows | [PE TLS directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-tls-section), `_tls_index`, a section-relative offset and the thread environment block via `GS` or `X18` |
 | Checked VM | [Guest threads](vm.md#guest-threads) with independent data regions, saved call frames and lifetime checks |
 
-Hosted Linux executables use glibc's thread-exit mechanism. The
+Hosted Linux executables use glibc's thread-exit mechanism. When linking
+with libc startup files directly, the driver also supplies a weak,
+null-valued `__dso_handle` pointer for
+[glibc's `atexit`](https://codebrowser.dev/glibc/glibc/stdlib/atexit.c.html).
+This is the main-program case of the
+[termination ABI](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#dso-dtor).
+An explicit CRT object can provide its own definition. The
 [standalone Linux CRT](../src/backend/startup.cpp) reads the executable's
 `PT_TLS` program header, creates a zero-filled mapping, copies initialized
 bytes and installs the initial thread pointer before running constructors.
