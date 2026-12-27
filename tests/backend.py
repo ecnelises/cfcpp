@@ -104,6 +104,36 @@ def make_suite(tool, loop):
                         else:
                             self.assertEqual(struct.unpack_from("<II", binary), (0xfeedfacf, machine))
 
+        def test_ir_label_width(self):
+            # Remap all three loop labels to the upper end of the int
+            # range, including both directions of the conditional edge.
+            module = json.loads(loop.read_text())
+            code = module["functions"][0]["code"]
+            for inst in code:
+                if inst["op"] in ("label", "jump", "branch"):
+                    inst["imm"] = (1 << 31) - inst["imm"]
+                if inst["op"] == "branch":
+                    inst["extra"] = (1 << 31) - inst["extra"]
+            self.assertEqual(json.loads(tool("vm", input=json.dumps(module)))["result"], 45)
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "loop.o"
+                for name in (*TARGETS, "wasm64"):
+                    with self.subTest(name=name):
+                        tool("codegen", "-o", obj, input=json.dumps(module | dict(target=name)))
+                        self.assertGreater(obj.stat().st_size, 0)
+
+            # Reject out-of-range immediates even when their low bits
+            # match an existing label.
+            for op in ("label", "jump", "branch"):
+                inst = next(i for i in code if i["op"] == op)
+                original = inst["imm"]
+                for high in (-1, 1):
+                    with self.subTest(op=op, high=high):
+                        inst["imm"] = original + (high << 32)
+                        error = tool("opt", "--verify", input=json.dumps(module), ok=False)
+                        self.assertIn("invalid label", error)
+                inst["imm"] = original
+
         def test_windows_x64_dll(self):
             source = """
 extern "C" {

@@ -39,6 +39,18 @@ PLUS()
             self.assertEqual(tokens[3]["spelling"], "0x1'a")
             self.assertEqual(tokens[-1]["spelling"], 'R"T(hi\\\nthere)T"')
 
+        def test_line_number_bounds(self):
+            source = '#line 2147483646\n__LINE__\n__LINE__\n'
+            self.assertEqual(tool("", "-E", "-", input=source).split(),
+                             ["2147483646", "2147483647"])
+            error = tool("", "-E", "-", input=source + "__LINE__\n", ok=False)
+            self.assertIn("line number overflow", error)
+            for number in (0, 2147483648):
+                error = tool("", "-E", "-", input=f"#line {number}\n", ok=False)
+                self.assertIn("invalid #line number", error)
+            source = '#line 2147483647\n#line 1\n__LINE__\n'
+            self.assertEqual(tool("", "-E", "-", input=source).strip(), "1")
+
         def test_version_and_embedding(self):
             with tempfile.TemporaryDirectory() as d:
                 (Path(d) / "data").write_bytes(bytes([0, 33, 255]))

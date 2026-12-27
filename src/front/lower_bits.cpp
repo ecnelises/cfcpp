@@ -30,7 +30,9 @@ unsigned Lower::bit_tag(Variable *field) {
   // Equal widths and shifts may designate different memory locations
   // in the two arms of a glvalue conditional. Give each declaration a
   // stable local number, including through nested conditionals.
-  return bit_tags.try_emplace(field, bit_tags.size() + 1).first->second;
+  // The register limit bounds the number of fields in a function.
+  auto tag = unsigned(bit_tags.size()) + 1;
+  return bit_tags.try_emplace(field, tag).first->second;
 }
 
 void Lower::remember_bits(BitChoice &choice, int address, Variable *field) {

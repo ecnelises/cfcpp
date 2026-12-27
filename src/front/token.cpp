@@ -395,7 +395,7 @@ Tokens lex(string_view source, string path, Dialect d, SourceMap *sites,
         "++",   "--",  "<<",  ">>",  "<=",  ">=",  "==", "!=", "&&",
         "||",   "*=",  "/=",  "%=",  "+=",  "-=",  "&=", "^=", "|=",
         "##",   "<:",  ":>",  "<%",  "%>",  "%:"};
-    int n = 1;
+    size_t n = 1;
     if (d.year >= 26 && (tail.starts_with("^^") || tail.starts_with(":]") ||
                          (tail.starts_with("[:") && at(p + 2) != '>' &&
                           (at(p + 2) != ':' || at(p + 3) == ':'))))

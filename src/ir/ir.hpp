@@ -141,6 +141,10 @@ struct Inst {
   // [intro.memory] Distance from the addressed allocation unit to the
   // start of the bit-field group, and its full extent in bytes.
   uint32_t bit_group_back = 0, bit_group_bytes = 0;
+
+  // Labels occupy a positive int in every consumer. Do not let a
+  // malformed 64-bit immediate alias an existing label by truncation.
+  int label() const { return std::in_range<int>(imm) ? int(imm) : 0; }
 };
 struct Function {
   string name;

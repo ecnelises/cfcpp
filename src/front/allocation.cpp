@@ -364,7 +364,7 @@ int Lower::new_expression(Expr e) {
   return p;
 }
 
-void Lower::init_elements(int address, Ty type, int count, Expr repeated,
+void Lower::init_elements(int address, Ty type, uint64_t count, Expr repeated,
                           Expr binding) {
   // Use a counted loop even for a large constant bound. During unwinding
   // the cursor identifies exactly the prefix of completed elements.

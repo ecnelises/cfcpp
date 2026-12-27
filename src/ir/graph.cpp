@@ -25,8 +25,8 @@ Graph::Graph(const Function &fn) {
       blocks[to].pred.push_back(i);
     };
     if (last.op == Jump || last.op == Branch)
-      edge(which[labels.at(last.imm)]);
-    if (last.op == Branch && last.imm != last.extra)
+      edge(which[labels.at(last.label())]);
+    if (last.op == Branch && last.label() != last.extra)
       edge(which[labels.at(last.extra)]);
     if (!terminal(last.op) && i + 1 < n)
       edge(i + 1);
@@ -316,7 +316,7 @@ void Module::verify() const {
       if (x.dst)
         defs_at[x.dst] = i;
       if (x.op == Label || x.op == Jump || x.op == Branch) {
-        if (x.imm < 1 || x.imm > INT_MAX || !labels.contains(x.imm))
+        if (x.label() < 1 || !labels.contains(x.label()))
           bad("invalid label");
         if (x.op == Label)
           ++label_count;
@@ -624,7 +624,7 @@ Json analyze(const Module &m) {
       Json::Array succ, back;
       for (int j : b.succ) {
         succ.emplace_back(j);
-        if (b.live && g.dominates(j, i))
+        if (b.live && g.dominates(j, int(i)))
           back.emplace_back(j);
       }
       blocks.push_back({{"id", int(i)},

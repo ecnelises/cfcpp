@@ -7,7 +7,7 @@ namespace {
 constexpr int state_offset = 8, final_offset = 12, promise_offset = 16;
 struct FrameLayout {
   uint64_t bytes = promise_offset;
-  int reserve(int size, int alignment) {
+  int reserve(int64_t size, int alignment) {
     auto offset = align_up(bytes, alignment);
     bytes = offset + size;
     if (size <= 0 || alignment > 4096 || bytes > INT_MAX / 2)

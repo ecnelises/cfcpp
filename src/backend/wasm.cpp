@@ -26,7 +26,7 @@ struct Buffer {
   }
   void s(int64_t n) {
     for (;;) {
-      auto low = n & 127;
+      auto low = uint8_t(n & 127);
       n >>= 7;
       if (n == (low & 64 ? -1 : 0)) {
         byte(low);
@@ -51,7 +51,7 @@ struct Buffer {
     if (floating(type)) {
       byte(type == F32 ? 0x43 : 0x44);
       for (int n = 0; n < size(type); ++n)
-        byte(value >> (8 * n));
+        byte(uint8_t(value >> (8 * n)));
     } else {
       byte(size(type) == 8 ? 0x42 : 0x41);
       s(size(type) == 8 ? int64_t(value) : int32_t(value));
@@ -74,7 +74,7 @@ struct Writer {
     key.u(result != Void);
     if (result != Void)
       key.byte(lane(result));
-    auto [it, added] = types.emplace(key.bytes, types.size());
+    auto [it, added] = types.emplace(key.bytes, uint32_t(types.size()));
     if (added)
       signatures.bytes += key.bytes;
     return it->second;
@@ -103,7 +103,7 @@ struct Body : Buffer {
 
   Body(Writer &writer, const Function &fn)
       : writer(writer), fn(fn), types(fn.types()), graph(fn),
-        labels(fn.labels()), pc(fn.params.size()), base(pc + 1) {}
+        labels(fn.labels()), pc(int(fn.params.size())), base(pc + 1) {}
   int reg(int id) const { return base + id; }
   void get(int id) { indexed(0x20, reg(id)); }
   void set(int id) { indexed(0x21, reg(id)); }
@@ -200,7 +200,7 @@ struct Body : Buffer {
       case AtomicFence:
         return;
       case Arg:
-        indexed(0x20, x.imm);
+        indexed(0x20, uint32_t(x.imm));
         break;
       case Const:
         literal(t, x.imm);
@@ -285,7 +285,7 @@ struct Body : Buffer {
         int pad = std::max(0, 32 - 8 * size(t));
         operands();
         if (x.op == Ctz && pad) {
-          literal(I32, 1 << (32 - pad));
+          literal(I32, 1ull << (32 - pad));
           byte(0x72);
         }
         byte((size(t) == 8 ? 0x79 : 0x67) + x.op - Clz);
@@ -371,21 +371,21 @@ struct Body : Buffer {
     }
     // Dispatch arbitrary CFIR edges through nested blocks. A branch exits
     // its numbered block and reaches the associated straight-line code.
-    auto count = graph.blocks.size();
+    auto count = uint32_t(graph.blocks.size());
     byte(0x03);
     byte(0x40); // loop
-    for (size_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; ++i) {
       byte(0x02);
       byte(0x40);
     }
     indexed(0x20, pc);
     indexed(0x0e, count);
-    for (size_t i = 0; i <= count; ++i)
+    for (uint32_t i = 0; i <= count; ++i)
       u(i);
     auto target = [&](int label) {
       literal(I32, graph.which[labels.at(label)]);
     };
-    for (size_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; ++i) {
       byte(0x0b);
       auto &block = graph.blocks[i];
       if (!block.live) {
@@ -395,7 +395,7 @@ struct Body : Buffer {
       for (int j = block.begin; j < block.end; ++j) {
         auto &x = fn.code[j];
         if (x.op == Jump || x.op == Branch) {
-          target(x.imm);
+          target(x.label());
           if (x.op == Branch) {
             target(x.extra);
             get(x.args[0]);

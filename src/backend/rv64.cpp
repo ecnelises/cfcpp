@@ -443,7 +443,7 @@ struct RV64 : Encoder {
       case Nop:
         break;
       case Label:
-        labels[x.imm] = out.pos();
+        labels[x.label()] = out.pos();
         break;
       case Const:
         literal(a, normalize(x.imm, x.type));
@@ -542,12 +542,12 @@ struct RV64 : Encoder {
         call(x);
         break;
       case Jump:
-        jump(x.imm);
+        jump(x.label());
         break;
       case Branch:
         get(x.args[0]);
         cond(a, zero, 12);
-        jump(x.imm);
+        jump(x.label());
         jump(x.extra);
         break;
       case Breakpoint:

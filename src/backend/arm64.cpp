@@ -14,10 +14,11 @@ struct Arm64 : Encoder {
     bool inverted = std::popcount(v) > 32;
     if (inverted)
       v = ~v;
-    word((inverted ? 0x92800000 : 0xd2800000) | ((v & 65535) << 5) | rd);
+    word((inverted ? 0x92800000 : 0xd2800000) | (uint32_t(uint16_t(v)) << 5) |
+         rd);
     for (int i = 1; i < 4; ++i)
       if (uint16_t(v >> (16 * i))) {
-        uint16_t part = (inverted ? ~v : v) >> (16 * i);
+        auto part = uint16_t((inverted ? ~v : v) >> (16 * i));
         word(0xf2800000 | (i << 21) | (part << 5) | rd);
       }
   }
@@ -111,7 +112,7 @@ struct Arm64 : Encoder {
       pointer(0, 29, 16 + in.gp * 8 + in.stack);
       return;
     }
-    pointer(0, 29, 16 + align_up(in.stack, 8));
+    pointer(0, 29, 16 + int(align_up(in.stack, 8)));
     if (target.os == Target::Darwin)
       return;
     // AAPCS64. Offsets are negative relative to the ends of each area.
@@ -373,7 +374,7 @@ struct Arm64 : Encoder {
       case Nop:
         break;
       case Label:
-        labels[x.imm] = out.pos();
+        labels[x.label()] = out.pos();
         break;
       case Const:
         literal(normalize(x.imm, x.type));
@@ -497,12 +498,12 @@ struct Arm64 : Encoder {
         call(x);
         break;
       case Jump:
-        jump(x.imm);
+        jump(x.label());
         break;
       case Branch:
         get(x.args[0]);
         word(0xb4000049);
-        jump(x.imm);
+        jump(x.label());
         jump(x.extra);
         break;
       case Breakpoint:

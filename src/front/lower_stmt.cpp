@@ -911,7 +911,7 @@ void Lower::bind_parameters(Function &f) {
   CallingConvention abi{module.target};
   auto result = abi.result(f);
   auto argument = [&](ir::Type t) {
-    int number = out.params.size();
+    int number = int(out.params.size());
     out.params.push_back(t);
     return b.emit(ir::Arg, t, {}, number);
   };

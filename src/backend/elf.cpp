@@ -75,7 +75,7 @@ string elf(const Image &im) {
       parts.push_back({i == InitArray ? ".init_array" : ".fini_array",
                        i == InitArray ? 14u : 15u, 3, 8, 0, 0, 8});
     }
-  uint32_t count = parts.size() - 1, symbols = count * 2 + 1,
+  uint32_t count = uint32_t(parts.size() - 1), symbols = count * 2 + 1,
            strings = symbols + 1, sections = symbols + 2;
   for (uint32_t n = 1; n <= count; ++n)
     parts.push_back({".rela" + parts[n].name, 4, 0x40, 8, symbols, n, 24});
@@ -143,7 +143,7 @@ string elf(const Image &im) {
   out.u16(0);
   out.u16(0);
   out.u16(64);
-  out.u16(std::size(parts));
+  out.u16(uint16_t(parts.size()));
   out.u16(sections);
   Bytes table;
   table.pad(64);

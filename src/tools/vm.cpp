@@ -164,6 +164,6 @@ Result<int> execute_vm(const Options &opt, const ir::Module &m, string entry,
   }
   std::cout << result->output;
   std::cerr << result->errors;
-  return *result->value & 255;
+  return int(*result->value & 255);
 }
 } // namespace cf

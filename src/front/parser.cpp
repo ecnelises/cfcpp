@@ -8,7 +8,10 @@ Parser::Parser(Context &c, Tokens ts)
     : ctx(c), ty(c.types), tokens(std::move(ts)) {
   if (!tokens.empty()) {
     eof.loc = tokens.back().loc;
-    eof.loc.column += tokens.back().text.size();
+    auto column = eof.loc.column + tokens.back().text.size();
+    if (!std::in_range<int>(column))
+      diagnostic(eof.loc, "column number overflow");
+    eof.loc.column = int(column);
   }
   eof.text = "<eof>";
   push();

@@ -32,13 +32,16 @@ uint32_t flags(Reloc r) {
 }
 } // namespace
 string macho(const Image &im) {
+  // Relocations reserve the top byte for the type and flags.
+  if (im.symbols.size() > (1u << 24))
+    fail("Mach-O symbol index exceeds 24 bits");
   Bytes out, symbols, strings;
   int count = im.section_count();
   uint32_t segment = 72 + count * 80, commands = segment + 24 + 24 + 80;
   uint32_t max_sec_align = 16;
   for (int i = 0; i < count; ++i)
     max_sec_align = std::max(max_sec_align, im.seg[i].max_align);
-  uint32_t fileoff = align_up(32 + commands, max_sec_align);
+  auto fileoff = uint32_t(align_up(32 + commands, max_sec_align));
   out.u32(0xfeedfacf);
   out.u32(0x0100000c);
   out.u32(0);
@@ -112,7 +115,7 @@ string macho(const Image &im) {
     uint32_t p2 = std::countr_zero(std::max<uint32_t>(16, im.seg[i].max_align));
     c.u32(i == InitArray || i == FiniArray || i == ThreadVars ? 3 : p2);
     c.u32(reloc[i]);
-    c.u32(im.seg[i].refs.size());
+    c.u32(uint32_t(im.seg[i].refs.size()));
     c.u32(i == Text         ? 0x80000400
           : i == InitArray  ? 9
           : i == FiniArray  ? 10
@@ -130,7 +133,7 @@ string macho(const Image &im) {
   c.u32(2);
   c.u32(24);
   c.u32(out.pos());
-  c.u32(im.symbols.size());
+  c.u32(uint32_t(im.symbols.size()));
   out.data += symbols.data;
   strings.align(8);
   c.u32(out.pos());

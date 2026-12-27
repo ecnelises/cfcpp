@@ -317,12 +317,13 @@ void Preprocessor::file(const fs::path &path, string_view source) {
     size_t end = begin;
     while (end < ts.size() && ts[end].kind != Kind::Newline)
       ++end;
-    int next = end < ts.size() ? ts[end].loc.line + 1 : ts[begin].loc.line + 1;
+    int64_t next = int64_t(ts[end < ts.size() ? end : begin].loc.line) + 1;
     for (size_t i = begin; i < std::min(ts.size(), end + 1); ++i) {
       ts[i].loc.file = presumed;
-      if (ts[i].loc.line + adjust > 2147483647)
+      auto line = ts[i].loc.line + adjust;
+      if (!std::in_range<int>(line))
         bad(ts[i].loc, "line number overflow");
-      ts[i].loc.line += adjust;
+      ts[i].loc.line = int(line);
     }
     bool active = groups.empty() || groups.back().active;
     size_t stop = std::min(ts.size(), end + 1);

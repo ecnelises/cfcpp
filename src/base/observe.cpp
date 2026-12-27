@@ -3,8 +3,16 @@
 #include <algorithm>
 
 namespace cf {
+namespace {
+// Site IDs and file indices share the width of Loc::site.
+unsigned source_id(size_t n) {
+  if (!std::in_range<unsigned>(n))
+    fail("source map exceeds the 32-bit ID limit");
+  return unsigned(n);
+}
+} // namespace
 unsigned SourceMap::file(const string &path, string_view bytes) {
-  auto [it, added] = ids.emplace(path, files.size());
+  auto [it, added] = ids.emplace(path, source_id(files.size()));
   if (added) {
     size_t bom = bytes.starts_with("\xef\xbb\xbf") ? 3 : 0;
     auto &file = files.emplace_back(File{path, string(bytes), {bom}});
@@ -19,7 +27,7 @@ unsigned SourceMap::file(const string &path, string_view bytes) {
 }
 unsigned SourceMap::token(unsigned id, size_t begin, size_t end) {
   sites.push_back({id, begin, end});
-  return sites.size();
+  return source_id(sites.size());
 }
 unsigned SourceMap::expansion(unsigned call, unsigned spelling) {
   if (!call || !spelling)
@@ -28,12 +36,12 @@ unsigned SourceMap::expansion(unsigned call, unsigned spelling) {
   site.parent = call;
   site.spelling = spelling;
   sites.push_back(site);
-  return sites.size();
+  return source_id(sites.size());
 }
 Json SourceMap::File::position(size_t offset) const {
   auto row =
       std::upper_bound(lines.begin(), lines.end(), offset) - lines.begin() - 1;
-  int character = 0;
+  int64_t character = 0;
   for (size_t p = lines[row]; p < offset;) {
     auto scalar = read_utf8(bytes, p);
     character += scalar && *scalar > 0xffff ? 2 : 1;
@@ -43,7 +51,7 @@ Json SourceMap::File::position(size_t offset) const {
 Json SourceMap::span(unsigned id) const {
   auto &site = sites.at(id - 1);
   auto &file = files.at(site.file);
-  return {{"file_id", site.file + 1},
+  return {{"file_id", int64_t(site.file) + 1},
           {"file", file.path},
           {"begin", int64_t(site.begin)},
           {"end", int64_t(site.end)},

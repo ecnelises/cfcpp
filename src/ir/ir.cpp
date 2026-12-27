@@ -153,9 +153,9 @@ vector<Type> Function::types() const {
 }
 std::unordered_map<int, int> Function::labels() const {
   std::unordered_map<int, int> out;
-  for (size_t i = 0; i < code.size(); ++i)
+  for (int i = 0; i < int(code.size()); ++i)
     if (code[i].op == Label)
-      out.emplace(code[i].imm, i);
+      out.emplace(code[i].label(), i);
   return out;
 }
 int Builder::emit(Op op, Type t, vector<int> args, int64_t n, int e, string s) {

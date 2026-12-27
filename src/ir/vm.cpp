@@ -2086,10 +2086,10 @@ void VM::execute_frame() {
       break;
     }
     case Jump:
-      pc = labels.at(x.imm);
+      pc = labels.at(x.label());
       continue;
     case Branch:
-      pc = labels.at(a.bits ? x.imm : x.extra);
+      pc = labels.at(a.bits ? x.label() : x.extra);
       continue;
     case Ret: {
       int destination = frame.destination;

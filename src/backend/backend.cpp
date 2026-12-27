@@ -91,7 +91,7 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic) {
     if (p.reg == -1) {
       if (apple && !unnamed)
         p.width = size(type);
-      stack = align_up(stack, p.width);
+      stack = int(align_up(stack, p.width));
       p.stack = stack;
       stack += p.width;
     }
@@ -107,10 +107,12 @@ Frame::Frame(const Function &f, Target t)
     : fn(f), target(t),
       incoming(t, f.params, f.variadic ? int(f.params.size()) + 1 : 0),
       types(f.types()), value(types.size(), -1), object(types.size(), -1) {
+  // Module::verify bounds allocations, alignment padding and value slots
+  // together to half the signed displacement range.
   for (auto &x : f.code)
     if (x.op == Call || x.op == Indirect)
       bytes = std::max(bytes, call(x).stack);
-  bytes = align_up(bytes, 16);
+  bytes = int(align_up(bytes, 16));
   if (std::ranges::any_of(f.code,
                           [](const Inst &x) { return x.op == VaStart; })) {
     // On SysV and AAPCS64 the va_list has separate register cursors.
@@ -126,16 +128,16 @@ Frame::Frame(const Function &f, Target t)
   for (auto &x : f.code)
     if (x.op == Alloc) {
       if (x.extra > 16) {
-        bytes = align_up(bytes, 16);
+        bytes = int(align_up(bytes, 16));
         object[x.dst] = bytes;
         bytes += int(x.imm) + x.extra - 16;
       } else {
-        bytes = align_up(bytes, x.extra);
+        bytes = int(align_up(bytes, x.extra));
         object[x.dst] = bytes;
         bytes += int(x.imm);
       }
     }
-  bytes = align_up(bytes, 8);
+  bytes = int(align_up(bytes, 8));
   // Keep incoming arguments and values crossing a block boundary in dedicated
   // slots. Recycle block-local temporaries only after their last read.
   Graph g(f);
@@ -183,7 +185,7 @@ Frame::Frame(const Function &f, Target t)
         pool.push_back(value[x.dst]);
     }
   }
-  bytes = align_up(bytes, 16);
+  bytes = int(align_up(bytes, 16));
 }
 void Encoder::note(const Inst &x) {
   if (!image.listing)

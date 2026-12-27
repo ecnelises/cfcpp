@@ -48,12 +48,12 @@ struct X64 : Encoder {
     if (v <= UINT32_MAX) {
       rex(false, 0, reg);
       out.u8(0xb8 + (reg & 7));
-      out.u32(v);
+      out.u32(uint32_t(v));
     } else if (uint64_t(int64_t(int32_t(v))) == v) {
       rex(true, 0, reg);
       out.u8(0xc7);
       modrm(3, 0, reg);
-      out.u32(v);
+      out.u32(uint32_t(v));
     } else {
       rex(true, 0, reg);
       out.u8(0xb8 + (reg & 7));
@@ -548,7 +548,7 @@ struct X64 : Encoder {
     bool small = target.os == Target::Windows && frame.bytes < 128;
     bytes({0x48, small ? 0x83u : 0x81u, release ? 0xc4u : 0xecu});
     if (small)
-      out.u8(frame.bytes);
+      out.u8(uint8_t(frame.bytes));
     else
       out.u32(frame.bytes);
   }
@@ -568,7 +568,7 @@ struct X64 : Encoder {
       case Arg:
         break;
       case Label:
-        labels[x.imm] = out.pos();
+        labels[x.label()] = out.pos();
         break;
       case Const:
         literal(normalize(x.imm, x.type));
@@ -670,12 +670,12 @@ struct X64 : Encoder {
         copy(x);
         break;
       case Jump:
-        branch(x.imm);
+        branch(x.label());
         break;
       case Branch:
         get(x.args[0]);
         bytes({0x48, 0x85, 0xc0});
-        branch(x.imm, true);
+        branch(x.label(), true);
         branch(x.extra);
         break;
       case Breakpoint:

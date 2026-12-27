@@ -19,16 +19,16 @@ struct Bytes {
   uint32_t pos() const;
   void u8(uint8_t x) { data += char(x); }
   void u16(uint16_t x) {
-    u8(x);
-    u8(x >> 8);
+    u8(uint8_t(x));
+    u8(uint8_t(x >> 8));
   }
   void u32(uint32_t x) {
-    u16(x);
-    u16(x >> 16);
+    u16(uint16_t(x));
+    u16(uint16_t(x >> 16));
   }
   void u64(uint64_t x) {
-    u32(x);
-    u32(x >> 32);
+    u32(uint32_t(x));
+    u32(uint32_t(x >> 32));
   }
   void pad(size_t count) { data.append(count, '\0'); }
   void align(size_t n) { pad(align_up(pos(), n) - pos()); }
