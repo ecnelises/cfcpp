@@ -1459,6 +1459,9 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       diagnostic(loc, "class '" + t->name + "' is not an aggregate",
                  "E.init.aggregate");
   }
-  return initialize(t, ctx.make(N::Init, loc, nullptr, std::move(args)), false);
+  return initialize(t,
+                    ctx.make(N::Init, loc, nullptr, std::move(args),
+                             t->object() ? "direct" : ""),
+                    false);
 }
 } // namespace cf::front

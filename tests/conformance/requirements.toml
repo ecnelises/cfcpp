@@ -4073,3 +4073,18 @@ claim = "Check conversion, transfer and destruction of constructor parameters an
 support = "partial"
 positive = ["library/trait-ctor-omitted", "templates/trait-ctor-argument"]
 boundary = ["library/trait-ctor-parameter", "library/trait-ctor-conversion", "library/trait-convert-result", "language/defaulted-except-argument"]
+
+[parenthesized-aggregate]
+clause = "dcl.init"
+claim = "Distinguish parenthesized aggregate and array initialization from braced lists for elision, narrowing, omitted elements, element-wise construction traits and reference lifetimes."
+support = "partial"
+positive = ["initialization/paren-aggregate-order", "initialization/paren-aggregate-default"]
+negative = ["diagnostics/paren-aggregate-elision", "diagnostics/paren-array-elision", "diagnostics/paren-aggregate-copy-list", "diagnostics/paren-aggregate-narrow"]
+boundary = ["initialization/aggregate-paren-temporary", "initialization/aggregate-nested-temporary", "library/trait-aggregate-elements", "library/trait-array-elements"]
+
+[aggregate-element-copy-list]
+clause = "dcl.init.list"
+claim = "Apply the explicit-constructor restriction to nested copy-list-initialization of aggregate, array and initializer_list elements."
+support = "partial"
+positive = ["initialization/paren-aggregate-order"]
+negative = ["diagnostics/aggregate-omitted-explicit", "diagnostics/array-nested-explicit", "diagnostics/list-nested-explicit", "diagnostics/paren-aggregate-copy-list"]

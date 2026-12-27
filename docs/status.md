@@ -242,6 +242,50 @@ the selected path determines both field offsets and implicit receiver
 adjustments. Explicit qualification suppresses virtual dispatch,
 including in an [explicit destructor call](../tests/conformance/cases/language/member-qualifier-destructor.cpp).
 
+## Class and reference initialization
+
+During [class copy-initialization](../tests/conformance/cases/initialization/copy-competition.cpp),
+the frontend compares the first argument of a converting constructor
+with the object argument of a conversion function. It rejects a second
+user-defined conversion in this step. A deleted or inaccessible winner
+still prevents initialization. When a conversion function returns a
+glvalue, its [result directly initializes the destination](../tests/conformance/cases/initialization/copy-conversion-result.cpp).
+For a reference, the compiler first looks for a [compatible lvalue](../tests/conformance/cases/initialization/reference-lvalue-priority.cpp)
+before considering a converted temporary.
+
+The [construction and conversion traits](../src/front/traits.cpp)
+probe the selected constructor in an unrelated context. They check
+access, deleted copies and by-value parameter destruction. A
+[default argument](../tests/conformance/cases/templates/trait-ctor-argument.cpp)
+can make a call potentially throwing even if the function is declared
+`noexcept`. The C++23 reference-from-temporary traits model a prvalue
+for a non-reference source. The constructibility traits instead use
+the value category of `declval`.
+
+These checks cover a subset of overload resolution. Cases involving
+several conversion templates, access through ambiguous base paths and
+errors outside the immediate context of a trait still need separate
+diagnostic and execution checks.
+
+## Parenthesized aggregate initialization
+
+Since C++20, a parenthesized initializer can supply one expression per
+aggregate element. [Narrowing and element order](../tests/conformance/cases/initialization/paren-aggregate-order.cpp)
+and [value-initialization of omitted elements](../tests/conformance/cases/initialization/paren-aggregate-default.cpp)
+are tested separately. Only a braced list permits brace elision. A
+nested braced argument still uses copy-list-initialization and can reject
+an explicit constructor. The [array](../tests/conformance/cases/library/trait-array-elements.cpp)
+and [aggregate](../tests/conformance/cases/library/trait-aggregate-elements.cpp)
+construction traits inspect the same initialization expressions.
+
+The lowering pass follows reference members through [nested braced aggregates
+and arrays](../tests/conformance/cases/initialization/aggregate-nested-temporary.cpp).
+A temporary bound directly to a [reference member by parentheses](../tests/conformance/cases/initialization/aggregate-paren-temporary.cpp)
+is destroyed at the end of the full-expression. The test observes
+destruction without reading the dangling reference. Static storage,
+anonymous unions and multiple levels of mixed braced and parenthesized
+initialization need additional lifetime checks.
+
 ## Inherited constructors
 
 [Constructor using-declarations](../src/front/inherited.cpp) record direct

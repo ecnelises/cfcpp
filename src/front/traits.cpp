@@ -17,6 +17,50 @@ bool aggregate(Ty t) {
     return true;
   return t->object() && t->record->aggregate();
 }
+
+// Parenthesized aggregate construction can hide transfers behind glvalues
+// and calls inside default member initializers. Inspect the initialized
+// elements, not just the selected outer constructor.
+bool trivial_initialization(Expr expr, Ty dest = nullptr) {
+  if (!expr)
+    return true;
+  if (expr->kind == N::Call || expr->kind == N::Indirect ||
+      expr->kind == N::New || expr->kind == N::Delete)
+    return false;
+  bool glvalue = expr->lvalue || expr->xvalue;
+  if (glvalue && dest && dest->object() &&
+      !transfer_for(dest, false, expr->xvalue, expr->type->is_const).trivial)
+    return false;
+  auto type = expr->type;
+  if (type && type->object() && !glvalue && !destruction_of(type).trivial)
+    return false;
+  if (expr->kind == N::Construct) {
+    if (expr->fn && !expr->fn->defaulted_first())
+      return false;
+    if (expr->children.empty())
+      return default_construction_of(type).trivial;
+    if (expr->fn || expr->text == "memberwise")
+      return trivial_initialization(expr->arg(), type);
+  }
+  if (expr->kind == N::Init && type && type->aggregate() &&
+      expr->text != "initializer_list") {
+    if ((expr->text == "default" || expr->text == "value") &&
+        !default_construction_of(type).trivial)
+      return false;
+    for (size_t i = 0; i < expr->children.size(); ++i) {
+      auto element = type->array() ? type->elem
+                     : expr->var   ? expr->var->type
+                                   : type->record->fields.at(i)->type;
+      if (!trivial_initialization(expr->arg(i), element))
+        return false;
+    }
+    return true;
+  }
+  for (auto child : expr->children)
+    if (!trivial_initialization(child))
+      return false;
+  return true;
+}
 } // namespace
 
 // [class.prop] Test eligible special members, independently of the
@@ -340,6 +384,30 @@ Expr Parser::trait() {
                                 nonthrowing);
     return !nonthrowing || is_noexcept(selected);
   };
+  // [dcl.init.general] Probe the actual element initializations. Merely
+  // ranking the supplied arguments misses omitted references and deleted
+  // constructors, conversions and default member initializers.
+  auto aggregate_initialization = [&](Ty dest, const Args &args) {
+    if (!aggregate(dest))
+      return false;
+    Parser probe(ctx, {});
+    probe.unevaluated = 1;
+    probe.template_depth = template_depth;
+    probe.unrelated_access = true;
+    try {
+      auto init = probe.initialize(
+          dest, ctx.make(N::Init, loc, nullptr, args, "direct"));
+      if (op == "is_trivially_constructible")
+        return trivial_initialization(init, dest);
+      if (op == "is_nothrow_constructible")
+        return !probe.can_throw(init);
+      return true;
+    } catch (const Error &e) {
+      if (!e.notes.empty())
+        throw;
+      return false;
+    }
+  };
   auto test = [&]() -> bool {
     if (op == "is_from_primary") {
       // [iterator.assoc.types] Selecting an iterator_traits specialization
@@ -581,16 +649,18 @@ Expr Parser::trait() {
       }
       if (rest.empty() && t->array())
         t = elem;
-      if (!t->object())
+      if (!t->object() && !t->array())
         return rest.empty() ? !t->ref()
                             : rest.size() == 1 && rank(arg(rest[0]), t) < 99;
       if (rest.size() == 1)
         if (auto result = from_derived(t, arg(rest.front()), false))
           return *result;
-      auto name = t->record->name + "::" + unqualified(t->record->name);
       Args args;
       for (auto type : rest)
         args.push_back(arg(type));
+      if (t->array())
+        return aggregate_initialization(t, args);
+      auto name = t->record->name + "::" + unqualified(t->record->name);
       auto set = functions(name, args, loc);
       if (auto method = direct_conversion(t, args, set))
         return op != "is_trivially_constructible" &&
@@ -603,12 +673,7 @@ Expr Parser::trait() {
                (op != "is_trivially_constructible" ||
                 (*match)->defaulted_first());
       }
-      if (!t->record->aggregate() || rest.size() > t->record->fields.size())
-        return false;
-      for (size_t i = 0; i < rest.size(); ++i)
-        if (rank(arg(rest[i]), t->record->fields[i]->type) >= 99)
-          return false;
-      return true;
+      return aggregate_initialization(t, args);
     }
     if (op == "is_assignable" || op == "is_nothrow_assignable" ||
         op == "is_trivially_assignable") {

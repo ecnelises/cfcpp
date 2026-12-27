@@ -301,6 +301,14 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   complete_class(type, loc);
   if (value->kind == N::Init && !value->type) {
     auto &args = value->children;
+    bool parens = value->text == "direct";
+    // Aggregate elements use copy-initialization. A nested braced list
+    // still rejects an explicit constructor inside a parenthesized list.
+    auto element_init = [&](Ty element, Expr clause) {
+      if (clause->kind == N::Init && !clause->type)
+        return convert(clause, element);
+      return initialize(element, clause, list_init);
+    };
     if (type->ref()) {
       auto target = type->elem;
       if (args.size() == 1 && value->text != "designated") {
@@ -400,7 +408,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         }
         Args items;
         for (auto child : args)
-          items.push_back(initialize(element, child, true));
+          items.push_back(element_init(element, child));
         return ctx.make(N::Init, loc, type, std::move(items),
                         "initializer_list");
       }
@@ -454,7 +462,11 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       Args members;
       for (size_t i = 0; i < max; ++i) {
         auto f = r.fields[i];
-        Expr init = aggregate_clause(f->type, args, consumed);
+        // [dcl.init.general] Parentheses have one expression per element.
+        // Only braced lists appertain to subobjects through brace elision.
+        Expr init = parens
+                        ? (consumed < args.size() ? args[consumed++] : nullptr)
+                        : aggregate_clause(f->type, args, consumed);
         if (!init && f->has_initializer()) {
           members.push_back(member_default(f, loc));
           continue;
@@ -462,13 +474,18 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         if (!init && f->type->ref())
           diagnostic(loc, "missing initializer for reference member '" +
                               f->name + "'");
+        if (!init && parens) {
+          members.push_back(default_initialize(f->type, loc, true));
+          continue;
+        }
         if (!init)
           init = ctx.make(N::Init, loc);
-        members.push_back(initialize(f->type, init, list_init));
+        members.push_back(element_init(f->type, init));
       }
       if (consumed < args.size())
         diagnostic(loc, "too many initializers for '" + type->name + "'");
-      return ctx.make(N::Init, loc, type, std::move(members));
+      return ctx.make(N::Init, loc, type, std::move(members),
+                      parens ? "direct" : "");
     }
     if (type->array()) {
       type = array_bound(type, value, loc);
@@ -479,15 +496,15 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       for (size_t used = 0; used < args.size();) {
         if (elements.size() == size_t(type->count))
           diagnostic(loc, "too many array elements");
-        auto arg = value->text == "direct"
-                       ? args[used++]
-                       : aggregate_clause(type->elem, args, used);
-        elements.push_back(initialize(type->elem, arg, list_init));
+        auto arg =
+            parens ? args[used++] : aggregate_clause(type->elem, args, used);
+        elements.push_back(element_init(type->elem, arg));
       }
       auto missing = type->count - int(elements.size());
       auto result = ctx.make(N::Init, loc, type, std::move(elements));
       if (missing && type->elem->aggregate()) {
-        auto tail = initialize(type->elem, ctx.make(N::Init, loc), true);
+        auto tail = parens ? default_initialize(type->elem, loc, true)
+                           : convert(ctx.make(N::Init, loc), type->elem);
         result->children.push_back(tail);
         result->bits = missing;
       }

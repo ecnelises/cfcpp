@@ -561,11 +561,22 @@ void Lower::extend(Expr e, size_t start) {
     return extend(e->arg(1), start);
   if (e->kind == N::Construct && !e->fn && e->text == "temporary")
     extend(e->arg(), start);
-  if (e->kind == N::Init && e->type->object() &&
+  if (e->kind == N::Init && e->type->aggregate() &&
       e->text != "initializer_list") {
-    for (size_t i = 0; i < e->children.size(); ++i)
-      if (e->type->record->fields[i]->type->ref())
-        extend(e->arg(i), start);
+    // [class.temporary] Follow nested aggregate elements, including
+    // arrays. Only a reference element bound by parentheses ends its
+    // temporary's lifetime at the end of this full-expression.
+    for (size_t i = 0; i < e->children.size(); ++i) {
+      auto child = e->arg(i);
+      if (!child)
+        continue;
+      auto type = e->type->array() ? e->type->elem
+                  : e->var         ? e->var->type
+                                   : e->type->record->fields.at(i)->type;
+      if ((type->ref() && e->text != "direct") ||
+          (type->aggregate() && child->kind == N::Init))
+        extend(child, start);
+    }
   }
   for (auto it = temps.begin() + start; it != temps.end();) {
     if (it->origin == e) {

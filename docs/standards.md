@@ -30,6 +30,30 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Class initialization on Windows x64
+
+These focused runs covered the VM, `x86_64-windows` and
+`x86_64-windows-msvc` across the three editions. Each passing total
+includes translation checks as well as execution at both optimization
+levels. The sources and configurations overlap.
+
+| Focus | Sources | Passing observations |
+| --- | ---: | ---: |
+| Class copy-initialization and overloads | 242 | 3,576 |
+| Direct reference binding and converted temporaries | 231 | 2,874 |
+| Constructor arguments and special members | 189 | 2,757 |
+| Parenthesized aggregates, arrays and list elements | 108 | 1,680 |
+
+One [exception specification case](../tests/conformance/cases/language/defaulted-except-argument.cpp)
+tests a base or member whose constructor is declared `noexcept` but
+whose omitted argument calls a potentially throwing function. The
+[draft rule](https://timsong-cpp.github.io/cppwp/n5050/except.spec)
+includes that subexpression in the enclosing implicit constructor's
+exception specification. MSVC 19.52, GCC 14.2 and Clang 19 rejected
+at least one assertion in this case in C++20 mode. Keep the reference
+outcomes separate from the target checks. The matching call with an
+explicitly supplied integer argument remains non-throwing.
+
 ## Imported template packs and injected names
 
 The Apple Silicon check based on `e0bafc3a` exercised

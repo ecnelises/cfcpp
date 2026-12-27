@@ -25,7 +25,10 @@ library requirement with a reproducible example.
 * [x] Add [self-compilation](audit.md#rebuild-the-compiler) by translation
   unit, native stage linking, VM and native smoke tests and repeated
   rebuilds with object and executable comparisons. The native harness
-  supports x86-64 Linux and arm64 macOS with a local SDK.
+  supports x86-64 Linux, arm64 macOS with a local SDK and
+  [both Windows x64 profiles](windows.md#bootstrap-audit) with MSVC and
+  the Windows SDK. Record translation, stage linking, execution and
+  byte-for-byte reproducibility separately.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
@@ -46,10 +49,14 @@ library requirement with a reproducible example.
    namespace names and calls with strictly non-dependent arguments.
    [Mixed fixed parameters and literals](../tests/conformance/cases/templates/lookup-literal-adl.cpp)
    retain the definition-time ADL candidates, including built-in
-   arithmetic on fixed operands. Extend this to dependent casts and
-   names whose dependence is lost during folding. Conversion ranking
-   now covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp).
-   Check competing user-defined sequences and list conversions next.
+   arithmetic on fixed operands. Casts, queries and expanded function
+   arguments retain type dependence across folding. Check additional
+   dependent operators and qualified lookup in nested instantiations.
+   Conversion ranking covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp),
+   [competing constructors and conversion functions](status.md#class-and-reference-initialization)
+   and the worst element of a list. Extend ordering checks to
+   heterogeneous lists with several equally ranked conversions and
+   alternative conversion templates with different constraints.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed
