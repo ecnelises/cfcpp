@@ -511,7 +511,7 @@ int Lower::binary(Expr e) {
   int lhs = value(a), rhs = value(c);
   b.loc = e->loc;
   if (a->type->member_function() && (op == "==" || op == "!="))
-    return member_equal(lhs, rhs, op == "!=");
+    return member_equal(lhs, rhs, a->type, op == "!=");
   if (a->type->member() && a->type->record->is_union &&
       (op == "==" || op == "!=")) {
     // [expr.eq] Two non-null data member pointers to the same union
@@ -864,9 +864,9 @@ int Lower::value(Expr e) {
                         {v});
     }
     if (e->text == "member-adjust")
-      return member_adjust(v, e->type, int64_t(e->bits));
+      return member_adjust(v, e->arg()->type, e->type, int64_t(e->bits));
     if (e->text == "member-bool" && e->arg()->type->member_function())
-      return member_present(v);
+      return member_present(v, e->arg()->type);
     if (e->text == "base")
       return base_conversion(e, v);
     if (checked && t == ir::U8 && !transfer_byte(e->type) &&

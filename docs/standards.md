@@ -270,6 +270,35 @@ rethrows caught within the same constant evaluation.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(language|diagnostics)/[cd]tor-try-'
 ~~~
 
+## Member function pointers on Windows
+
+The [base conversion](https://timsong-cpp.github.io/cppwp/n4861/conv.mem)
+preserves the designated member or a null value. An ambiguous,
+inaccessible or virtual base prevents the conversion. The
+[reverse conversion](https://timsong-cpp.github.io/cppwp/n4950/expr.static.cast)
+can recover the original pointer. A
+[function pointer conversion](https://timsong-cpp.github.io/cppwp/n5050/conv.fctptr)
+can also discard `noexcept`.
+
+All 36 VM observations passed. On MSVC 19.52, 30 of 36 matched across
+C++20, C++23 and the latest draft mode. Each mode accepted a
+[conversion through a virtual base](../tests/conformance/cases/diagnostics/member-method-virtual.cpp).
+Compiling a [constant call](../tests/conformance/cases/language/member-method-constant.cpp)
+with a pointer converted from the second base gave C1001 at the first
+assertion. Removing both assertions and calling through the constant
+pointer at runtime returned 4. The same call through an ordinary local or
+global variable returned 42. The two bases store 2 and 40 respectively.
+
+The [Microsoft profile](windows.md) currently rejects reinterpretations
+between different member function pointer representations. This is a
+limit on the [round trip](https://timsong-cpp.github.io/cppwp/n5050/expr.reinterpret.cast)
+required by the three drafts. The VM and MinGW profiles use the general
+representation throughout.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(language|diagnostics)/member-method-'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

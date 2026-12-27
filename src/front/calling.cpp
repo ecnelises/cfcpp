@@ -45,6 +45,8 @@ bool register_result(const Record &r) {
 ir::Type CallingConvention::parameter(Ty type) const {
   if (microsoft() && type->object())
     return record_parameter(type);
+  if (microsoft() && type->member_function() && type->size() == 8)
+    return ir::U64;
   return type->ir_type();
 }
 
@@ -54,6 +56,13 @@ CallResult CallingConvention::result(Ty type, bool member,
     return {ir::Ptr};
   if (!type->indirect_value())
     return {type->ir_type()};
+  if (microsoft() && type->ms_member) {
+    if (type->size() == 8)
+      return {ir::U64};
+    // PMFs use the first argument register for the result pointer,
+    // including on non-static member calls. The object follows in RDX.
+    return {ir::Ptr, true};
+  }
   if (!microsoft() || !type->object())
     return {ir::Void, true};
   // Non-static members take the result pointer after this, even for a

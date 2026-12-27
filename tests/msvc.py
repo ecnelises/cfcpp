@@ -146,10 +146,10 @@ def check_error_conditions(compiler, reference):
                     raise AssertionError((target, opt, actual.items() ^ expected.items()))
 
 
-def check_templates(compiler, reference):
-    source = Path(__file__).resolve().parent / "abi" / "msvc_templates.cpp"
-    with tempfile.TemporaryDirectory(prefix="cfcpp templates ") as tmp, chdir(tmp):
-        exe = Path("templates.exe").resolve()
+def check_objects(compiler, reference, name):
+    source = Path(__file__).resolve().parent / "abi" / name
+    with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
+        exe = Path("client.exe").resolve()
         target = "--target=x86_64-windows-msvc"
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             for provider in (False, True):
@@ -213,8 +213,10 @@ if __name__ == "__main__":
     print("8 mixed x64 C++ executions passed")
     check_bigobj(args.compiler.resolve(), args.reference)
     print("5 mixed x64 large COFF executions passed")
-    check_templates(args.compiler.resolve(), args.reference)
+    check_objects(args.compiler.resolve(), args.reference, "msvc_templates.cpp")
     print("8 mixed x64 template executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_methods.cpp")
+    print("8 mixed x64 member function pointer executions passed")
     check_unwind(args.compiler.resolve(), args.reference)
     print("8 Windows x64 stack walks passed")
     check_dll(args.compiler.resolve(), args.reference)

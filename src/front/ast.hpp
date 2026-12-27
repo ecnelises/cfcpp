@@ -93,6 +93,9 @@ struct Type {
   // of the top-level cv on a pointer to that function.
   bool function_const = false, function_volatile = false, no_throw = false;
   K function_ref = K::Void;
+  // The Microsoft nonvirtual member pointer model is selected when
+  // the type is first formed. Later declarations reuse that layout.
+  bool ms_member = false;
 
   bool integral() const { return k >= K::Bool && k <= K::ULLong; }
   bool real() const { return k >= K::Float && k <= K::Float64; }

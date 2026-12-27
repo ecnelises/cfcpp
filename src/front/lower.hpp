@@ -162,9 +162,9 @@ struct Lower {
   void discard(Expr e);
   int value(Expr e);
   int member_value(Expr e);
-  int member_adjust(int value, Ty type, int64_t delta);
-  int member_present(int value);
-  int member_equal(int lhs, int rhs, bool negate);
+  int member_adjust(int value, Ty from, Ty type, int64_t delta);
+  int member_present(int value, Ty type);
+  int member_equal(int lhs, int rhs, Ty type, bool negate);
   int member_place(Expr e);
   std::pair<int, int> member_callee(Expr e);
   int place(Expr e);

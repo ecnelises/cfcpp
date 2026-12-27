@@ -2506,6 +2506,29 @@ positive = ["language/init-scalar-explicit"]
 negative = ["diagnostics/init-scalar-explicit-copy", "diagnostics/init-scalar-explicit-other"]
 boundary = ["language/init-scalar-conversion", "diagnostics/init-scalar-narrow-pointer", "diagnostics/init-scalar-narrow-real"]
 
+[member-method-base]
+clause = "conv.mem"
+claim = "Converting a pointer to a base member function adjusts the implicit object, including through multiple levels of nonvirtual bases."
+support = "partial"
+positive = ["language/member-method-widen", "language/member-method-chain"]
+negative = ["diagnostics/member-method-virtual", "diagnostics/member-method-ambiguous", "diagnostics/member-method-private"]
+boundary = ["language/member-method-null", "language/member-method-array"]
+
+[member-method-noexcept]
+clause = "conv.fctptr"
+claim = "A conversion to a potentially throwing member function pointer may also convert the class of the pointer."
+support = "partial"
+positive = ["language/member-method-noexcept"]
+negative = ["diagnostics/member-method-add-noexcept"]
+boundary = ["language/member-method-conditional"]
+
+[member-method-reverse]
+clause = "expr.static.cast"
+claim = "Casting a converted member function pointer back to the original base preserves the member and null values."
+support = "partial"
+positive = ["language/member-method-restore"]
+boundary = ["language/member-method-constant"]
+
 [member-null-evaluation]
 clause = "conv.mem"
 claim = "Evaluate a nullptr_t expression exactly once when converting it to a null data or function member pointer, including during constant evaluation."

@@ -167,9 +167,12 @@ struct Representation {
     int left = b.emit(ir::Load, t, {lhs});
     int right = b.emit(ir::Load, t, {rhs});
     compare(left, right);
-    if (type->member_function()) {
-      left = b.emit(ir::Load, ir::U64, {lower.offset(lhs, 8)});
-      right = b.emit(ir::Load, ir::U64, {lower.offset(rhs, 8)});
+    if (type->member_function() && type->size() > 8) {
+      // The final four bytes are padding under multiple inheritance
+      // on Microsoft x64. They do not participate in value comparison.
+      auto tail = type->ms_member ? ir::U32 : ir::U64;
+      left = b.emit(ir::Load, tail, {lower.offset(lhs, 8)});
+      right = b.emit(ir::Load, tail, {lower.offset(rhs, 8)});
       compare(left, right);
     }
   }

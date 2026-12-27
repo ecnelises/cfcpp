@@ -854,6 +854,44 @@ int main() { Item obj; return int(obj.get({42.0f}).n); }
             result = tool("vm", level, input=json.dumps(module))
             self.assertEqual(json.loads(result)["result"], 42)
 
+    def test_microsoft_method_pointers(self):
+        # A single-inheritance member function pointer fits in a register.
+        # Multiple inheritance adds an adjustment and a hidden result.
+        src = ROOT / "tests/abi/msvc_methods.cpp"
+        target = "--target=x86_64-windows-msvc"
+        for year in (20, 23, 26):
+            with self.subTest(year=year):
+                flags = (target, f"-std=c++{year}")
+                m = json.loads(tool("fe", *flags, "-DPROVIDER", src))
+                signatures = {f["name"]: (f["return"], f["params"]) for f in m["functions"]}
+                self.assertEqual(signatures["?choose@methods@@YAP8Left@1@EBAHH@ZP821@EBAHH@Z0@Z"],
+                                 ("u64", ["u64", "u64"]))
+                self.assertEqual(signatures["?extend@methods@@YAP8Both@1@EBAHH@ZP8Right@1@EBAHH@_E@Z"],
+                                 ("ptr", ["ptr", "u64"]))
+                self.assertEqual(signatures["?select@Picker@methods@@QEBAP8Both@2@EBAHH@ZP832@EBAHH@Z0@Z"],
+                                 ("ptr", ["ptr"] * 4))
+                self.assertEqual(signatures["?edit@methods@@YAHAEAULeft@1@P821@EGAAHH@ZH@Z"],
+                                 ("i32", ["ptr", "u64", "i32"]))
+                data = {d["name"] for d in m["data"]}
+                self.assertIn("?global@methods@@3P8Left@1@EBAHH@ZEQ21@", data)
+                self.assertIn("?adjusted@methods@@3P8Both@1@EBAHH@ZEQ21@", data)
+                client = json.loads(tool("fe", *flags, src))
+                self.assertTrue(data.issubset({i.get("symbol") for f in client["functions"]
+                                              for i in f["code"] if i["op"] == "addr"}))
+
+        head = """
+struct A { int x; };
+struct B { int y; };
+struct C : A, B {};
+using P = void (A::*)();
+using Q = void (C::*)();
+"""
+        for src, dst in (("P", "Q"), ("Q", "P")):
+            source = head + f"{dst} f({src} p) {{ return reinterpret_cast<{dst}>(p); }}"
+            error = tool("fe", target, "-", input=source, ok=False)
+            self.assertIn("E.cast.reinterpret", error)
+            tool("fe", "--target=x86_64-windows", "-", input=source)
+
     def test_microsoft_templates(self):
         # These are the 22 functions in the x64 cl /DPROVIDER object.
         # Check both directions even on hosts without the SDK linker.

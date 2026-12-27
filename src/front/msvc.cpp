@@ -85,6 +85,13 @@ struct Decoration {
 
   static int cv(Ty t) { return int(t->is_const) + 2 * int(t->is_volatile); }
 
+  void this_type(bool is_const, bool is_volatile, K ref) {
+    out += 'E';
+    if (ref != K::Void)
+      out += ref == K::Ref ? 'G' : 'H';
+    out += char('A' + int(is_const) + 2 * int(is_volatile));
+  }
+
   void type(Ty t) {
     if (!t || !valid) {
       valid = false;
@@ -113,6 +120,21 @@ struct Decoration {
       out += "W4";
       scope(t->plain->name);
       return;
+    case K::Member: {
+      if (!t->ms_member) {
+        valid = false;
+        return;
+      }
+      out += char('P' + cv(t));
+      auto fn = t->elem;
+      out += '8';
+      scope(t->record->name);
+      this_type(fn->function_const, fn->function_volatile, fn->function_ref);
+      out += 'A';
+      result(fn->elem);
+      arguments(fn->params, fn->variadic, fn->no_throw);
+      return;
+    }
     case K::Ptr:
     case K::Ref:
     case K::RRef:
@@ -160,7 +182,7 @@ struct Decoration {
 
   void result(Ty t) {
     if (t && (t->object() || t->k == K::Enum || t->k == K::Auto ||
-              (cv(t) && !t->ptr()))) {
+              (cv(t) && !t->ptr() && !t->member()))) {
       out += '?';
       out += char('A' + cv(t));
     }
@@ -172,7 +194,7 @@ struct Decoration {
       out += 'X';
     else {
       for (auto t : types) {
-        if (!t->ptr())
+        if (!t->ptr() && !t->member())
           t = t->plain;
         auto pos = std::ranges::find(parameters, t);
         if (pos != parameters.end()) {
@@ -214,7 +236,7 @@ struct Decoration {
     }
     if (t->array())
       out += "$$B";
-    else if (cv(t) && !t->ptr()) {
+    else if (cv(t) && !t->ptr() && !t->member()) {
       out += "$$C";
       out += char('A' + cv(t));
     }
@@ -343,12 +365,8 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
                   : f.access == Access::Protected ? 'I'
                                                   : 'A';
     d.out += char(access + (f.is_static ? 2 : f.is_virtual ? 4 : 0));
-    if (!f.is_static) {
-      d.out += 'E';
-      if (f.ref_qualifier != K::Void)
-        d.out += f.ref_qualifier == K::Ref ? 'G' : 'H';
-      d.out += char('A' + int(f.is_const) + 2 * int(f.is_volatile));
-    }
+    if (!f.is_static)
+      d.this_type(f.is_const, f.is_volatile, f.ref_qualifier);
   }
   d.out += 'A';
   // Only a function template spells a deduced return pattern in the
@@ -388,7 +406,11 @@ std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
       t = t->elem;
     }
   }
-  d.out += char('A' + d.cv(t));
+  if (v.type->ms_member) {
+    d.out += "EQ";
+    d.scope(v.type->record->name);
+  } else
+    d.out += char('A' + d.cv(t));
   if (!d.valid)
     return std::nullopt;
   return std::move(d.out);

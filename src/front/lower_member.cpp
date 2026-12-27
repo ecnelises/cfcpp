@@ -1,12 +1,12 @@
 #include "front/lower.hpp"
 #include "front/union.hpp"
+#include <algorithm>
 
 namespace cf::front {
-// A member function pointer is a 16-byte value. The first word holds
-// the entry address for a nonvirtual call. The next two 32-bit fields
-// hold a signed this adjustment and a one-based virtual slot number.
-// All-zero bits are null. Keep code pointers as pointers throughout IR
-// so constant evaluation and relocatable objects retain their identity.
+// The general representation holds a code pointer, a signed this
+// adjustment and a one-based virtual slot. Microsoft nonvirtual classes
+// omit the slot. A single inheritance chain also omits the adjustment.
+// Keep the code pointer intact for constant evaluation and relocations.
 namespace {
 constexpr int adjustment = 8;
 constexpr int virtual_index = 12;
@@ -22,32 +22,49 @@ int Lower::member_value(Expr e) {
   else if (e->fn)
     code = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->fn->symbol);
   b.emit(ir::Store, ir::Void, {storage, code ? code : b.literal(0, ir::Ptr)});
-  b.emit(ir::Store, ir::Void, {offset(storage, adjustment), b.literal(0)});
-  b.emit(ir::Store, ir::Void,
-         {offset(storage, virtual_index), b.literal(slot)});
+  if (e->type->size() > 8) {
+    b.emit(ir::Store, ir::Void, {offset(storage, adjustment), b.literal(0)});
+    b.emit(ir::Store, ir::Void,
+           {offset(storage, virtual_index), b.literal(slot)});
+  }
   temps.push_back({storage, e->type, e});
   return storage;
 }
 
-int Lower::member_present(int p) {
+int Lower::member_present(int p, Ty type) {
   auto code = b.emit(ir::Load, ir::Ptr, {p});
+  if (type->ms_member)
+    return cast(code, ir::Ptr, ir::Bool);
   auto slot = b.emit(ir::Load, ir::I32, {offset(p, virtual_index)});
   return b.emit(ir::BitOr, ir::Bool,
                 {cast(code, ir::Ptr, ir::Bool), cast(slot, ir::I32, ir::Bool)});
 }
 
-int Lower::member_equal(int lhs, int rhs, bool negate) {
+int Lower::member_equal(int lhs, int rhs, Ty type, bool negate) {
   auto compare = [&](int at, ir::Type kind) {
     auto left = b.emit(ir::Load, kind, {offset(lhs, at)});
     auto right = b.emit(ir::Load, kind, {offset(rhs, at)});
     return b.emit(negate ? ir::Ne : ir::Eq, ir::Bool, {left, right});
   };
-  return b.emit(negate ? ir::BitOr : ir::BitAnd, ir::Bool,
-                {compare(0, ir::Ptr), compare(adjustment, ir::I64)});
+  auto code = compare(0, ir::Ptr);
+  if (type->size() == 8)
+    return code;
+  auto tail = compare(adjustment, type->ms_member ? ir::I32 : ir::I64);
+  if (type->ms_member) {
+    // A null member function pointer has no meaningful adjustment.
+    auto present = member_present(lhs, type);
+    tail = negate ? b.emit(ir::BitAnd, ir::Bool, {present, tail})
+                  : b.emit(ir::BitOr, ir::Bool,
+                           {b.emit(ir::Eq, ir::Bool,
+                                   {present, b.literal(0, ir::Bool)}),
+                            tail});
+  }
+  return b.emit(negate ? ir::BitOr : ir::BitAnd, ir::Bool, {code, tail});
 }
 
-int Lower::member_adjust(int p, Ty type, int64_t delta) {
-  if (!delta)
+int Lower::member_adjust(int p, Ty from, Ty type, int64_t delta) {
+  if (!delta && type->size() == from->size() &&
+      type->ms_member == from->ms_member)
     return p;
   // A conversion of null must yield null even for a secondary base.
   if (!type->member_function()) {
@@ -57,13 +74,21 @@ int Lower::member_adjust(int p, Ty type, int64_t delta) {
     return b.emit(ir::Add, ir::I64, {p, amount});
   }
   int result = allocate(type);
-  b.emit(ir::Copy, ir::Void, {result, p}, type->size());
-  auto present = cast(member_present(p), ir::Bool, ir::I32);
-  auto amount = b.emit(ir::Mul, ir::I32, {present, b.literal(delta)});
-  auto address = offset(result, adjustment);
-  auto current = b.emit(ir::Load, ir::I32, {address});
-  auto adjusted = b.emit(ir::Add, ir::I32, {current, amount});
-  b.emit(ir::Store, ir::Void, {address, adjusted});
+  // Even a zero adjustment can widen a single-inheritance pointer.
+  b.emit(ir::Copy, ir::Void, {result, p}, std::min(type->size(), from->size()));
+  if (type->size() > from->size())
+    b.emit(ir::Store, ir::Void,
+           {offset(result, adjustment), b.literal(0, ir::I64)});
+  else if (from->ms_member && !type->ms_member)
+    b.emit(ir::Store, ir::Void, {offset(result, virtual_index), b.literal(0)});
+  if (delta && type->size() > 8) {
+    auto present = cast(member_present(p, from), ir::Bool, ir::I32);
+    auto amount = b.emit(ir::Mul, ir::I32, {present, b.literal(delta)});
+    auto address = offset(result, adjustment);
+    auto current = b.emit(ir::Load, ir::I32, {address});
+    auto adjusted = b.emit(ir::Add, ir::I32, {current, amount});
+    b.emit(ir::Store, ir::Void, {address, adjusted});
+  }
   temps.push_back({result, type});
   return result;
 }
@@ -137,12 +162,17 @@ int Lower::member_place(Expr e) {
 std::pair<int, int> Lower::member_callee(Expr e) {
   int base = place(e->arg());
   int representation = value(e->arg(1));
+  auto type = e->arg(1)->type;
   b.loc = e->loc;
   if (checked)
-    b.emit(ir::Guard, ir::Void, {member_present(representation)}, 6);
+    b.emit(ir::Guard, ir::Void, {member_present(representation, type)}, 6);
   int code = b.emit(ir::Load, ir::Ptr, {representation});
+  if (type->size() == 8)
+    return {code, base};
   int delta = b.emit(ir::Load, ir::I32, {offset(representation, adjustment)});
   int object = b.emit(ir::Add, ir::Ptr, {base, cast(delta, ir::I32, ir::I64)});
+  if (type->ms_member)
+    return {code, object};
   int slot = b.emit(ir::Load, ir::I32, {offset(representation, virtual_index)});
   int target = b.alloc(8, 8), self = b.alloc(8, 8);
   b.emit(ir::Store, ir::Void, {target, code});

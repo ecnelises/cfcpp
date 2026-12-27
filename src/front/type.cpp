@@ -235,6 +235,17 @@ Ty TypeSystem::member(Record *owner, Ty t) {
               t->k == K::Fn ? 16 : 8, 8};
   result.elem = t;
   result.record = owner;
+  if (target.abi == Target::MSVC && owner->complete && !owner->polymorphic() &&
+      owner->virtual_bases.empty() && t->k == K::Fn) {
+    // A single chain has no this adjustment. A class derived from a
+    // multiple-inheritance class still needs the adjustment field.
+    result.ms_member = true;
+    auto base = owner;
+    while (base->bases.size() == 1)
+      base = base->bases.front()->type->record;
+    if (base->bases.empty())
+      result.bytes = 8;
+  }
   return intern(std::move(result));
 }
 Ty TypeSystem::signature(Ty function, bool c, bool v, K ref, bool no_throw) {

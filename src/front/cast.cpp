@@ -104,6 +104,16 @@ Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
               similar_types(from, to, false);
     else
       valid = reinterpret_value(from, to);
+    // [expr.reinterpret.cast] requires a round trip. The Microsoft
+    // single-inheritance representation cannot retain an adjustment
+    // or a virtual slot. Diagnose both directions as cl does, before
+    // lowering a copy that would truncate the value or overrun it.
+    if (valid && !qualify && from->member_function() &&
+        (from->size() != to->size() || from->ms_member != to->ms_member))
+      diagnostic(loc,
+                 "cannot reinterpret member function pointers with "
+                 "different representations on Microsoft x64",
+                 "E.cast.reinterpret");
   }
   if (!valid)
     diagnostic(loc,

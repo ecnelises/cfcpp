@@ -220,6 +220,25 @@ checks both link directions with objects and DLLs for non-polymorphic
 classes without virtual bases. Layout-sensitive types, including
 multiple and virtual inheritance, require separate verification.
 
+The [member function pointer test](../tests/abi/msvc_methods.cpp) uses
+the [best-case representation](https://learn.microsoft.com/en-us/cpp/build/reference/vmb-vmg-representation-method)
+for complete non-polymorphic classes without virtual bases. A single
+inheritance chain needs only a code address. Multiple inheritance adds a
+signed 32-bit adjustment to `this`, followed by four padding bytes. The
+16-byte form travels indirectly. A function returning it receives the
+result address in RCX even on a non-static member call, with `this` in RDX.
+The test covers nonzero adjustments, padding, null pointers, cv, reference
+and exception specifications, global variables and explicit instantiations.
+
+The representation is fixed when the pointer type is first formed.
+An incomplete class can still select cfcpp's general representation.
+Use the same complete class definition on both sides of an interface.
+A cast to a shorter representation cannot retain an arbitrary adjustment.
+Reversing a base-to-derived conversion works when the adjustment cancels.
+Do not use a single-inheritance base pointer to call a derived method
+that needs a residual adjustment. Like `cl`, the Microsoft profile
+diagnoses `reinterpret_cast` between different representations.
+
 The [function try block test](../tests/abi/windows_try.cpp) compiles a
 constructor and destructor separately from a client that defines a
 throwing member destructor. It checks cleanup, rethrow and replacement
@@ -233,7 +252,8 @@ python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets 
 
 The Microsoft name encoder falls back to cfcpp's internal names for
 unsupported signatures, including constrained function templates and
-class-valued template arguments. Keep these specializations, member
-pointers, virtual dispatch, RTTI, exceptions and standard library objects
-on one side of the compiler boundary. Neither profile promises general
-binary compatibility with another C++ library.
+class-valued template arguments. Keep these specializations, data member
+pointers, other member function pointer representations, virtual dispatch,
+RTTI, exceptions and standard library objects on one side of the compiler
+boundary. Neither profile promises general binary compatibility with
+another C++ library.
