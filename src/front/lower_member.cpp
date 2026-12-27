@@ -245,7 +245,10 @@ std::pair<int, int> Lower::member_callee(Expr e) {
   b.emit(ir::Store, ir::Void, {self, virtual_address(object, table, adjust)});
   b.jump(ready);
   b.mark(ready);
-  return {b.emit(ir::Load, ir::Ptr, {target}),
-          b.emit(ir::Load, ir::Ptr, {self})};
+  // Each load allocates an SSA value. Keep the order explicit even when
+  // the host constructs the pair's arguments in a different order.
+  int callee = b.emit(ir::Load, ir::Ptr, {target});
+  int receiver = b.emit(ir::Load, ir::Ptr, {self});
+  return {callee, receiver};
 }
 } // namespace cf::front

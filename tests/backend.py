@@ -270,6 +270,24 @@ __declspec(dllexport) inline int extra() { return 42; }
                     error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
                     self.assertIn("E.ir.verify", error)
 
+        def test_member_call_reproducible_loads(self):
+            # The hosted and self-built compilers must emit the same
+            # order after joining the direct and virtual call paths.
+            source = """
+struct Owner { int value() const; };
+int apply(Owner *object, int (Owner::*member)() const) {
+  return (object->*member)();
+}
+"""
+            for target in ("x86_64-windows", "x86_64-linux", "aarch64-darwin"):
+                with self.subTest(target=target):
+                    unit = json.loads(tool("fe", "--target=" + target, "-", input=source))
+                    code = [op for fn in unit["functions"] for op in fn["code"]]
+                    call, = (op for op in code if op["op"] == "indirect")
+                    loads = [op["id"] for op in code if op["op"] == "load" and op["id"] in call["args"]]
+                    self.assertEqual(len(loads), 2)
+                    self.assertEqual(call["args"], loads)
+
         def test_windows_sdk_thread_initializers(self):
             # The lifecycle tag must survive optimization and round trip
             # through CFIR even on hosts without an installed Windows SDK.
