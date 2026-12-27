@@ -3426,3 +3426,24 @@ support = "partial"
 positive = ["templates/template-shadow-rebind"]
 negative = ["diagnostics/template-shadow-cv-callback", "diagnostics/template-shadow-member-pointer", "diagnostics/template-shadow-prototype", "diagnostics/template-shadow-constructor", "diagnostics/template-shadow-qualified", "diagnostics/template-shadow-qualified-local", "diagnostics/template-shadow-suffix"]
 boundary = ["templates/template-shadow-suffix"]
+
+[system-error-conditions]
+clause = "syserr.errcat.objects"
+claim = "Translate native errors to their corresponding generic conditions, map zero to success and preserve unmapped system codes."
+support = "partial"
+positive = ["library/error-code-system-files", "library/error-code-system-sockets", "library/error-code-posix"]
+boundary = ["library/error-code-system-unknown", "library/error-code-default"]
+
+[system-error-equivalence]
+clause = "syserr.compare"
+claim = "Compare a system code to portable conditions in either operand order while keeping categories distinct even for identical numeric values."
+support = "partial"
+positive = ["library/error-code-system-files", "library/error-code-system-sockets"]
+boundary = ["library/error-code-system-unknown", "library/error-code-system-generic"]
+
+[system-error-observers]
+clause = "syserr.errcode.observers"
+claim = "Obtain the message and default condition through the associated category without changing the code or category."
+support = "partial"
+positive = ["library/error-code-message", "library/error-code-system-message"]
+boundary = ["library/error-code-system-files"]

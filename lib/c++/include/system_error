@@ -1,6 +1,9 @@
 #pragma once
 #include <__cf/errc>
 #include <__cf/version_errc>
+#ifdef _WIN32
+#include <__cf/windows_error>
+#endif
 #include <compare>
 #include <cstring>
 #include <iosfwd>
@@ -157,6 +160,7 @@ inline bool error_category::equivalent(const error_code &code,
 }
 
 namespace __cf {
+#ifndef _WIN32
 inline bool portable_error(int ev) noexcept {
   // Distinct enumerators may denote the same number on a particular ABI.
   constexpr int errors[] = {
@@ -181,6 +185,7 @@ inline bool portable_error(int ev) noexcept {
       return true;
   return false;
 }
+#endif
 class GenericCategory final : public error_category {
 public:
   const char *name() const noexcept override { return "generic"; }
@@ -195,12 +200,22 @@ class SystemCategory final : public error_category {
 public:
   const char *name() const noexcept override { return "system"; }
   error_condition default_error_condition(int ev) const noexcept override {
+#ifdef _WIN32
+    int value = windows_condition(ev);
+    if (value >= 0)
+      return error_condition(value, generic_category());
+#else
     if (portable_error(ev))
       return error_condition(ev, generic_category());
+#endif
     return error_condition(ev, *this);
   }
   string message(int ev) const override {
+#if defined(_WIN32) && __STDC_HOSTED__
+    return windows_message(ev);
+#else
     return generic_category().message(ev);
+#endif
   }
 };
 } // namespace __cf

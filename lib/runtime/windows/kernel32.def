@@ -10,6 +10,7 @@ EXPORTS
     FindClose
     FindFirstFileW
     FindNextFileW
+    FormatMessageW
     FreeLibrary
     GetActiveProcessorCount
     GetCurrentDirectoryW
@@ -26,6 +27,7 @@ EXPORTS
     GetSystemTimePreciseAsFileTime
     GetTempPathW
     LoadLibraryW
+    LocalFree
     MoveFileExW
     QueryPerformanceCounter
     QueryPerformanceFrequency
@@ -35,5 +37,6 @@ EXPORTS
     SetFileInformationByHandle
     SetFilePointerEx
     SetFileTime
+    SetLastError
     Sleep
     WaitForSingleObject

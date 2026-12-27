@@ -511,7 +511,16 @@ Destructor instantiation also covers [conversions during reference binding](../t
 
 [`<system_error>`](../lib/c++/include/system_error) provides `error_code`, `error_condition`, two standard categories, enumeration customization, comparison, hashing, and `system_error`. Custom error categories can override two `equivalent` overloads. Comparisons between error codes and conditions query the categories on both sides in sequence. `generic_category()` and `system_category()` each use static objects within inline functions, and [cross-translation unit tests](../tests/conformance/cases/library/error-code-translation.cpp) verify their addresses and error code comparisons.
 
-`errc` uses the [errno numbers for each target](../lib/c++/include/cerrno). The standard system category maps zero and these numbers to generic conditions, while other values remain in the system category. Windows uses UCRT numbers, and there is no additional Win32 `GetLastError` mapping to generic conditions. Native error descriptions are provided by the target's `strerror`, while the virtual machine provides English descriptions for common numbers and fallback text with the number for other values. Diagnostic text varies with the runtime environment. The current error code stream output covers narrow character streams.
+`errc` uses the [errno numbers for each target](../lib/c++/include/cerrno).
+The system category maps zero and recognized native errors to generic
+conditions. Unmapped values retain their system category. On Windows,
+[Win32 and Winsock codes](windows.md#system-errors) have their own mapping
+to UCRT conditions. Hosted Windows targets obtain system messages from
+`FormatMessageW` and generic messages from `strerror`. Other native targets
+use `strerror` for both. The virtual machine provides English descriptions
+for common numbers and fallback text with the number for other values.
+Diagnostic text varies with the runtime environment. Error code stream
+output covers narrow character streams.
 
 ## Source location
 

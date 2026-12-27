@@ -2,6 +2,7 @@
 """Run the Windows host tools and their PE output in a clean directory."""
 import argparse
 from contextlib import chdir
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -105,6 +106,44 @@ int main() {
         run(exe, expected=42)
 
 
+def check_error_messages(driver, exe, target):
+    # Compare native UTF-8 against the OS in its current UI language.
+    source = b"""
+#include <cerrno>
+#include <cstdio>
+#include <system_error>
+extern "C" unsigned long GetLastError();
+extern "C" void SetLastError(unsigned long);
+int main() {
+  auto &category = std::system_category();
+  int codes[] = {0, 2, 5, 87, 112, 183, 10061, -1};
+  for (int code : codes) {
+    errno = EDOM;
+    SetLastError(12345);
+    auto message = category.message(code);
+    if (GetLastError() != 12345 || errno != EDOM)
+      return 1;
+    std::puts(message.c_str());
+  }
+  return 42;
+}
+"""
+    # ctypes.FormatError(0) can substitute the thread's last error.
+    # Ask for code zero explicitly and use a caller-owned buffer.
+    message = ctypes.WinDLL("kernel32", use_last_error=True).FormatMessageW
+    buffer = ctypes.create_unicode_buffer(4096)
+    expected = []
+    for code in (0, 2, 5, 87, 112, 183, 10061):
+        if not message(0x1200, None, code, 0, buffer, len(buffer), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        expected.append(buffer.value.rstrip("\r\n"))
+    expected.append("Unknown error -1")
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, "-o", exe, "-", data=source)
+        actual = run(exe, expected=42).decode("utf-8").splitlines()
+        assert actual == expected, (target, opt, expected, actual)
+
+
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
@@ -156,6 +195,7 @@ int main(int argc, char **argv) {
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
                 check_dll_lifetime(driver, exe, "--target=" + target)
+                check_error_messages(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
             data=b"int seed(){return 42;} int n=seed(); int value(){return n;}")
         run(driver, "-ffreestanding", "-c", "-", "-o", "main.obj",

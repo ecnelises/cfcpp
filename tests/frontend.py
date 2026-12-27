@@ -1204,6 +1204,27 @@ inline int chosen() { return A{}.get(); }
                 diag = json.loads(tool("check", "-I", include, "--json", user, ok=False))
                 self.assertEqual(diag["code"], "E.lookup.name")
 
+        def test_target_inline_forward(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                include = root / "c++/include"
+                include.mkdir(parents=True)
+                (include / "fixture").write_text("""inline int late();
+int addressed();
+struct Reader { virtual int get() const { return late(); } };
+int (*ptr)() = addressed;
+inline int late() { return 40; }
+inline int addressed() { return 2; }
+""")
+                code = """#include <fixture>
+int read(const Reader &r) { return r.get() + ptr(); }
+int main() { return read(Reader{}); }
+"""
+                for flags in ([], ["--eager-library"]):
+                    report = json.loads(tool("", f"--resource-dir={root}", *flags,
+                                             "--run", "--json", "-", input=code))
+                    self.assertEqual(report["result"], 42)
+
         def test_target_inline_virtuals(self):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

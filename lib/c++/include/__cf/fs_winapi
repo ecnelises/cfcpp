@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/windows_error>
 #include <__cf/windows_path>
 
 namespace std::filesystem::__fs {
@@ -26,7 +27,7 @@ struct FindData {
 static_assert(sizeof(Information) == 52 && sizeof(FindData) == 592);
 static_assert(sizeof(BasicInfo) == 40 && offsetof(FindData, name) == 44);
 extern "C" {
-unsigned GetLastError();
+unsigned long GetLastError();
 int CloseHandle(void *);
 void *CreateFileW(const wchar_t *, unsigned, unsigned, void *, unsigned,
                   unsigned, void *);
@@ -63,46 +64,21 @@ inline uint64_t wide(unsigned high, unsigned low) noexcept {
   return (uint64_t(high) << 32) | low;
 }
 inline int win_error(unsigned code) noexcept {
+  // Some failures have a more precise interpretation for a path or
+  // an open file than for a general system API.
   switch (code) {
-  case 2:
-  case 3:
   case 15:
-  case 53:
-  case 67:
-  case 123:
   case 161:
     return ENOENT;
-  case 4:
-    return EMFILE;
-  case 5:
-  case 32:
   case 33:
   case 65:
     return EACCES;
   case 6:
     return EBADF;
-  case 8:
-  case 14:
-    return ENOMEM;
-  case 17:
-    return EXDEV;
   case 19:
     return EROFS;
-  case 39:
-  case 112:
-    return ENOSPC;
-  case 50:
-    return ENOTSUP;
-  case 80:
-  case 183:
-    return EEXIST;
-  case 87:
   case 4390:
     return EINVAL;
-  case 145:
-    return ENOTEMPTY;
-  case 206:
-    return ENAMETOOLONG;
   case 267:
     return ENOTDIR;
   case 681:
@@ -112,9 +88,9 @@ inline int win_error(unsigned code) noexcept {
     return EMLINK;
   case 1314:
     return EPERM;
-  default:
-    return EIO;
   }
+  int condition = __cf::windows_condition(code);
+  return condition > 0 ? condition : EIO;
 }
 inline int last_error() noexcept { return win_error(GetLastError()); }
 inline bool invalid(void *handle) noexcept {

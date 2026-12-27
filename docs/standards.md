@@ -163,6 +163,29 @@ which side of a call performs the subobject destruction.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^language/destructor-(return|throw)-'
 ~~~
 
+## System error conditions
+
+The operating system determines which native codes have a corresponding
+portable condition. [N4861](https://timsong-cpp.github.io/cppwp/n4861/syserr.errcat.objects)
+keeps unrecognized codes in the system category.
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/syserr.errcat.objects)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/diagnostics#syserr.errcat.objects)
+also explicitly map zero to the generic success condition. The tests use
+that behavior in all three modes.
+
+The [file](../tests/conformance/cases/library/error-code-system-files.cpp)
+and [socket](../tests/conformance/cases/library/error-code-system-sockets.cpp)
+tests use the target's native numbers. The [equal-value case](../tests/conformance/cases/library/error-code-system-generic.cpp)
+checks how [Windows](windows.md#system-errors) distinguishes two errors
+with the same number. No test requires a particular message language.
+
+The VM and MSVC 19.52.37032 each passed all 99 edition checks on the
+33 sources below. C++26 uses the reference draft mode described above.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^library/error-code-'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

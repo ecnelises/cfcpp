@@ -1,5 +1,5 @@
 /* cf-test
-purpose = "The target ABI maps EINVAL in the system category to the generic condition."
+purpose = "The native invalid-parameter code maps to the generic invalid_argument condition."
 clauses = ["syserr.errcat.objects","syserr.compare"]
 mode = "run"
 result = 42
@@ -9,7 +9,12 @@ hosted = true
 #include <string>
 #include <cerrno>
 int main() {
-  std::error_code a(EINVAL, std::system_category());
+#ifdef _WIN32
+  constexpr int invalid = 87; // ERROR_INVALID_PARAMETER
+#else
+  constexpr int invalid = EINVAL;
+#endif
+  std::error_code a(invalid, std::system_category());
   return a.default_error_condition() == std::errc::invalid_argument &&
                  a == std::errc::invalid_argument &&
                  a.category() != std::generic_category()

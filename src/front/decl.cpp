@@ -2211,8 +2211,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     return f;
   }
   if ((declaring_class && !declaring_class->complete) || f->instantiated ||
-      (f->weak && peek().library_body && !f->is_virtual && !f->dtor &&
-       !storage_operator)) {
+      (f->weak && peek().library_body && !f->body_requested() &&
+       !f->is_virtual && !f->dtor && !storage_operator)) {
     size_t start = pos;
     skip_ctor_initializers();
     if (is("try") && !ctor && !dtor)
@@ -2299,8 +2299,9 @@ void Parser::require_body(Function *f, const Loc &use) {
     }
     return;
   }
-  // An inline static data initializer can take a member's address
-  // before record_body installs the saved definition environments.
+  // A call or address can precede a deferred library definition. In a
+  // class, an inline static initializer can also precede installation
+  // of the saved definition environments by record_body.
   auto request = [&] {
     if (!fn || !fn->instantiated)
       f->body_use = Function::BodyUse::Direct;
@@ -2308,7 +2309,8 @@ void Parser::require_body(Function *f, const Loc &use) {
       f->body_use = Function::BodyUse::InInstantiation;
   };
   if (!ctx.delayed.contains(f)) {
-    if (f->owner && (!f->owner->complete || (f->instantiated && !f->defined)))
+    if ((f->owner && !f->owner->complete) ||
+        (!f->defined && (f->owner || !f->instantiated)))
       request();
     return;
   }

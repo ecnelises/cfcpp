@@ -141,6 +141,24 @@ larger than 512 KiB, at both optimization levels and in both link orders.
 These records describe register and stack restoration. C++ exceptions
 still use the cfcpp runtime and cannot cross the MSVC boundary.
 
+## System errors
+
+Use `std::system_category()` for [Win32 errors](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-)
+and [Winsock errors](https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2).
+Use `std::generic_category()` for UCRT `errno`. A system code of 5
+(`ERROR_ACCESS_DENIED`) compares equal to `std::errc::permission_denied`.
+A generic code of 5 means `std::errc::io_error`.
+
+Both Windows profiles share the [mapping table](../lib/c++/include/__cf/windows_error).
+The [MSVC comparison](../tests/abi/windows_errors.cpp) checks the default
+conditions of system codes 0 through 15999. Filesystem operations keep
+their path-specific translations, including `ERROR_DIRECTORY` to `ENOTDIR`.
+
+Hosted targets convert localized [FormatMessageW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-formatmessagew)
+text to UTF-8, remove trailing line breaks and preserve the calling thread's
+last error and `errno`. Missing descriptions fall back to `Unknown error`
+followed by the signed code.
+
 ## Interoperability checks
 
 The [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)

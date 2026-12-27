@@ -100,6 +100,21 @@ def check_destructors(compiler, reference):
                 run(exe, expected=42)
 
 
+def check_error_conditions(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "windows_errors.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp errors ") as tmp, chdir(tmp):
+        exe = Path("conditions.exe").resolve()
+        run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
+            "/EHsc", "/O2", source, "/Feconditions.exe", "/link", "/INCREMENTAL:NO")
+        expected = dict(line.split(b"=") for line in run(exe, expected=42).splitlines())
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for opt in ("-O0", "-O2"):
+                run(compiler, "--target=" + target, "-std=c++20", opt, source, "-o", exe)
+                actual = dict(line.split(b"=") for line in run(exe, expected=42).splitlines())
+                if actual != expected:
+                    raise AssertionError((target, opt, actual.items() ^ expected.items()))
+
+
 def check_templates(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "msvc_templates.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp templates ") as tmp, chdir(tmp):
@@ -175,3 +190,5 @@ if __name__ == "__main__":
     print("8 Windows x64 DLL class executions passed")
     check_destructors(args.compiler.resolve(), args.reference)
     print("8 mixed x64 destructor executions passed")
+    check_error_conditions(args.compiler.resolve(), args.reference)
+    print("Windows system error conditions match MSVC")
