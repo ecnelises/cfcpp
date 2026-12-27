@@ -137,6 +137,7 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
     if (fix.hi < 0 && fix.path.empty() && fix.erased_type.empty()) {
       auto result = ctx.make(N::ConstantAddress, loc, type, {}, fix.symbol);
       result->bits = uint64_t(fix.addend);
+      result->address_packing = uint8_t(fix.packing);
       return {result, std::move(key), local};
     }
   }

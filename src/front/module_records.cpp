@@ -650,7 +650,9 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.complete,
                    r.is_class,
                    r.is_union,
-                   r.is_final};
+                   r.is_final,
+                   r.packing,
+                   r.end_packing};
   result.enclosing_record = std::move(enclosing_record);
   result.access = record_access;
   for (auto &[id, entries] : r.imports) {
@@ -689,6 +691,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
         unsupported(v->loc, "an unsupported field");
       Field field{v->name, v->loc, {}, v->alignment, -1, false, false};
       field.access = v->access;
+      field.packing = v->packing;
       field.is_anonymous_union = true;
       auto &u = *v->type->record;
       if (!u.name.starts_with(prefix))
@@ -707,6 +710,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                  mv->mutable_field,
                  mv->no_unique_address};
         mf.access = mv->access;
+        mf.packing = mv->packing;
+        mf.explicitly_aligned = mv->declared_alignment.requested > 0;
         if (mv->has_initializer()) {
           if (++u_inits > 1 || !mv->init || mv->pending_default ||
               mv->type->ref() || mv->type->is_volatile ||
@@ -763,6 +768,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                 v->mutable_field,
                 v->no_unique_address};
     field.access = v->access;
+    field.packing = v->packing;
+    field.explicitly_aligned = v->declared_alignment.requested > 0;
     if (v->has_initializer()) {
       if (!v->init || v->pending_default || v->type->ref() ||
           v->type->is_volatile || v->type->incomplete())
@@ -1274,7 +1281,10 @@ void ModuleDeclarations::define_records(
       return;
     if (visiting.size() >= max_layers || !visiting.insert(visit_key).second)
       invalid(r.loc, "invalid by-value class dependency");
-    r.align = std::max(r.align, entry.alignment);
+    r.packing = entry.packing;
+    r.end_packing = entry.end_packing;
+    if (ctx.opt.target.abi != Target::MSVC)
+      r.align = std::max(r.align, entry.alignment);
     for (auto &base_entry : entry.bases) {
       prepare_value_types(visit, prepare_value_types, base_entry.type, false);
       auto btype = base_entry.type.intern(ctx, scope, base_entry.location);
@@ -1294,13 +1304,13 @@ void ModuleDeclarations::define_records(
       base->owner = &r;
       base->access = base_entry.access;
       base->is_virtual_base = base_entry.is_virtual;
-      r.align = std::max(r.align, btype->align());
+      align_base(r, *base);
       for (auto *prev : r.bases)
         if (prev->type->plain == btype->plain)
           invalid(base_entry.location, "duplicate direct base class");
       r.bases.push_back(base);
       if (!base_entry.is_virtual) {
-        base->offset = int(align_up(r.size, btype->align()));
+        base->offset = int(align_up(r.size, base->alignment));
         r.size = base->offset + btype->record->base_size();
         r.fields.push_back(base);
       }
@@ -1317,6 +1327,7 @@ void ModuleDeclarations::define_records(
       auto vbase = ctx.variable(edge->name, vtype, edge->loc, Storage::Field);
       vbase->owner = &r;
       vbase->is_base = vbase->is_virtual_base = true;
+      align_base(r, *vbase);
       r.virtual_bases.push_back(vbase);
     };
     for (auto *direct : r.bases) {
@@ -1351,19 +1362,22 @@ void ModuleDeclarations::define_records(
           auto utype = uf.type.intern(ctx, scope, uf.location);
           if (utype->incomplete() || utype->k == K::Void || utype->ref())
             invalid(uf.location, "invalid anonymous union field type");
-          int unatural = utype->align();
+          int unatural = field_alignment(utype, uf.packing);
           if (!alignment(uf.alignment) || uf.alignment < unatural)
             invalid(uf.location, "invalid field alignment");
           if (uf.width < -1 ||
               (uf.width >= 0 &&
                (!utype->integral() || uf.alignment != unatural ||
-                uf.no_unique_address || !uf.width)))
+                uf.explicitly_aligned || uf.no_unique_address || !uf.width)))
             invalid(uf.location, "invalid bit-field");
           auto *mv = ctx.variable(uf.name, utype, uf.location, Storage::Field);
           mv->owner = &u;
           mv->access = uf.access;
           mv->declared_at = ++u.declaration_count;
+          mv->packing = uf.packing;
           mv->alignment = uf.alignment;
+          if (uf.explicitly_aligned || uf.alignment > unatural)
+            mv->declared_alignment.requested = uf.alignment;
           mv->bit_width = uf.width;
           mv->mutable_field = uf.mutable_field;
           mv->no_unique_address = uf.no_unique_address;
@@ -1390,7 +1404,7 @@ void ModuleDeclarations::define_records(
             }
           }
           try {
-            place_field(u, *mv);
+            place_field(u, *mv, ctx.opt.target);
           } catch (const Error &e) {
             invalid(uf.location, e.what());
           }
@@ -1406,10 +1420,11 @@ void ModuleDeclarations::define_records(
         v->owner = &r;
         v->access = f.access;
         v->anonymous_union = true;
-        v->alignment = u.align;
+        v->packing = f.packing;
+        v->alignment = field_alignment(u.type, f.packing);
         v->declared_at = ++r.declaration_count;
         try {
-          place_field(r, *v);
+          place_field(r, *v, ctx.opt.target);
         } catch (const Error &e) {
           invalid(loc, e.what());
         }
@@ -1444,20 +1459,24 @@ void ModuleDeclarations::define_records(
       if (type->incomplete() || (r.is_union && type->ref()) ||
           (f.mutable_field && (type->ref() || type->is_const)))
         invalid(loc, "invalid field type");
-      int natural = type->ref() ? 8 : type->align();
+      int natural = field_alignment(type, f.packing);
       if (!alignment(f.alignment) || f.alignment < natural)
         invalid(loc, "invalid field alignment");
       if (f.width < -1 || (f.width == -1 && f.name.empty()) ||
           (f.width >= 0 &&
            (!type->integral() || f.alignment != natural ||
-            f.no_unique_address || (!f.width && !f.name.empty()) ||
+            f.explicitly_aligned || f.no_unique_address ||
+            (!f.width && !f.name.empty()) ||
             (f.name.empty() && (type->is_const || type->is_volatile)))))
         invalid(loc, "invalid bit-field");
       auto v = ctx.variable(f.name, type, loc, Storage::Field);
       v->owner = &r;
       v->access = f.access;
       v->declared_at = ++r.declaration_count;
+      v->packing = f.packing;
       v->alignment = f.alignment;
+      if (f.explicitly_aligned || f.alignment > natural)
+        v->declared_alignment.requested = f.alignment;
       v->bit_width = f.width;
       v->mutable_field = f.mutable_field;
       v->no_unique_address = f.no_unique_address;
@@ -1497,7 +1516,7 @@ void ModuleDeclarations::define_records(
         }
       }
       try {
-        place_field(r, *v);
+        place_field(r, *v, ctx.opt.target);
       } catch (const Error &e) {
         invalid(loc, e.what());
       }
@@ -1656,9 +1675,7 @@ void ModuleDeclarations::define_records(
     } catch (const Error &e) {
       invalid(r.loc, e.what());
     }
-    place_empty_bases(r);
-    r.size = int(align_up(std::max(1, r.size), r.align));
-    r.complete = true;
+    finish_layout(r, ctx.opt.target);
     for (auto &ue : entry.using_enums) {
       auto it = ctx.names.find(scope.prefix + "::" + ue.enum_name);
       if (it == ctx.names.end() || it->second->k != K::Enum ||

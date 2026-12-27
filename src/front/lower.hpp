@@ -217,6 +217,8 @@ struct Lower {
   int load_bits(int p, Ty t, Variable *field);
   void store_bits(int p, int value, Ty t, Variable *field);
   int offset(int p, int64_t n);
+  int packed(int p, int alignment);
+  int field_address(int p, const Variable *field);
   int binary(Expr e);
   int select(Expr e, bool address, int destination = 0);
   struct InheritedCall {

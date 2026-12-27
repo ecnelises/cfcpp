@@ -1237,7 +1237,12 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       diagnostic(d.loc, "incomplete object type '" + type->name + "'");
     if (!member && !v->external)
       require_destructor(type, d.loc);
-    if (spec.align && spec.align < type->align())
+    // A packing directive can intervene even between two declarators
+    // of one member declaration. Use the state at the delimiter.
+    if (member)
+      v->packing = peek().packing;
+    if (spec.align && spec.align < (member ? field_alignment(type, v->packing)
+                                           : type->align()))
       diagnostic(d.loc, "alignas weakens natural alignment");
     if (init) {
       bool list_init = init->kind == N::Init && init->text != "direct";

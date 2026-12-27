@@ -223,10 +223,13 @@ Json Token::json() const {
   constexpr string_view names[] = {"identifier", "number",     "character",
                                    "string",     "punctuator", "newline",
                                    "eof",        "placemarker"};
-  return {{"kind", names[int(kind)]},
-          {"spelling", text},
-          {"location", loc.json()},
-          {"space", space}};
+  Json result{{"kind", names[int(kind)]},
+              {"spelling", text},
+              {"location", loc.json()},
+              {"space", space}};
+  if (packing)
+    result["packing"] = int(packing);
+  return result;
 }
 Tokens lex(string_view source, string path, Dialect d, SourceMap *sites,
            const CancelCheck *cancel) {
@@ -423,14 +426,26 @@ string alternative(string_view word) {
       return string(value);
   return string(word);
 }
-string render(const Tokens &ts, bool keep_space) {
+string render(const Tokens &ts, bool keep_space, bool preserve_packing) {
   string result;
+  int packing = 0;
   for (auto &t : ts) {
     if (t.kind == Kind::End || t.kind == Kind::Empty)
       continue;
     if (t.kind == Kind::Newline) {
       result += '\n';
       continue;
+    }
+    if (preserve_packing && packing != t.packing) {
+      // -E can be compiled again. Emit the resolved state even when the
+      // transition came from a macro, an include or a named stack entry.
+      if (!result.empty() && result.back() != '\n')
+        result += '\n';
+      packing = t.packing;
+      result += "#pragma pack(";
+      if (packing)
+        result += to_string(packing);
+      result += ")\n";
     }
     if ((!keep_space || t.space) && !result.empty() && result.back() != '\n')
       result += ' ';

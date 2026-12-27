@@ -112,6 +112,17 @@ int Lower::offset(int p, int64_t n) {
     return p;
   return b.emit(ir::Add, ir::Ptr, {p, b.literal(n, ir::I64)});
 }
+int Lower::packed(int p, int alignment) {
+  if (!checked || !alignment || alignment >= 8)
+    return p;
+  return b.emit(ir::Packed, ir::Ptr, {p}, alignment);
+}
+int Lower::field_address(int p, const Variable *field) {
+  auto address = offset(p, field->offset);
+  if (checked)
+    address = packed(address, access_packing(*field));
+  return address;
+}
 int Lower::allocate(Ty type, int alignment) {
   if (type->incomplete() || type->size() <= 0)
     fail(b.loc, "cannot allocate '" + type->name + "'", "E.lower");
@@ -300,7 +311,7 @@ int Lower::place(Expr e) {
   case N::MemberAccess:
     return member_place(e);
   case N::Field: {
-    auto p = offset(place(e->arg()), e->var->offset);
+    auto p = field_address(place(e->arg()), e->var);
     if (e->var->type->ref())
       return b.emit(ir::Load, ir::Ptr, {p});
     if (checked && e->var->owner && e->var->owner->is_union)
@@ -322,7 +333,8 @@ int Lower::place(Expr e) {
       throw_standard("std::bad_typeid", e->loc);
       b.mark(valid);
     }
-    int table = b.emit(ir::Load, ir::Ptr, {address});
+    int table =
+        b.emit(ir::Load, ir::Ptr, {packed(address, e->arg()->type->align())});
     return b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
   }
   case N::Cast:
@@ -674,7 +686,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   else if (!indirect && e->fn->implicit_object()) {
     int self = place(e->arg());
     if (e->fn->is_virtual && !e->bits) {
-      int table = b.emit(ir::Load, ir::Ptr, {self});
+      int table =
+          b.emit(ir::Load, ir::Ptr, {packed(self, e->fn->owner->align)});
       int entry = offset(table, 24 + e->fn->vslot * 16);
       int code = b.emit(ir::Load, ir::Ptr, {entry});
       int delta = b.emit(ir::Load, ir::I64, {offset(entry, 8)});
@@ -831,8 +844,9 @@ int Lower::value(Expr e) {
     return p;
   }
   case N::ConstantAddress:
-    return offset(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text),
-                  int64_t(e->bits));
+    return packed(
+        offset(b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->text), int64_t(e->bits)),
+        e->address_packing);
   case N::Unary: {
     auto x = value(e->arg());
     b.loc = e->loc;

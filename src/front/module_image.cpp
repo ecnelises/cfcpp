@@ -30,8 +30,11 @@ Json freeze(const ModuleUnit &unit, size_t limit) {
     auto [it, added] = ids.emplace(t.loc.file, int(files.size()));
     if (added)
       files.push_back(t.loc.file);
-    tokens.push_back(Json::Array{int(t.kind), t.text, it->second, t.loc.line,
-                                 t.loc.column, t.space});
+    Json::Array row{int(t.kind), t.text,       it->second,
+                    t.loc.line,  t.loc.column, t.space};
+    if (t.packing)
+      row.push_back(int(t.packing));
+    tokens.push_back(std::move(row));
   }
   return {{"name", unit.name},           {"path", unit.path},
           {"header", unit.header},       {"files", std::move(files)},
@@ -78,7 +81,8 @@ ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
   auto &files = stored.at("files").array();
   for (auto &entry : stored.at("tokens").array()) {
     auto &row = entry.array();
-    if (row.size() != 6)
+    if (row.size() != 6 &&
+        (row.size() != 7 || !valid_packing(row[6].integer())))
       fail(loc, "malformed module token", "E.module.image");
     int kind = row[0].integer(), file = row[2].integer();
     int line = row[3].integer(), column = row[4].integer();
@@ -90,6 +94,8 @@ ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
                            row[1].str(),
                            {files[file].str(), line, column},
                            row[5].boolean()});
+    if (row.size() == 7)
+      unit.tokens.back().packing = uint8_t(row[6].integer());
   }
   unit.describe();
   if (!unit.provides() || name != unit.name)

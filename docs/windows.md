@@ -50,6 +50,46 @@ saves the definition of a macro by name, including an undefined state.
 restores the most recent saved state of that name. An unmatched pop
 produces a warning and leaves the definition alone.
 
+## Structure packing
+
+The [pack pragma](https://learn.microsoft.com/en-us/cpp/preprocessor/pack)
+accepts 1, 2, 4, 8 and 16 bytes. `pack(push, name, n)` saves the current
+setting and selects `n`. A named `pack(pop, name)` also removes intervening
+entries. `pack()` restores the target default without clearing the stack.
+`pack(show)` reports the current setting. A malformed directive or a pop
+without a matching entry produces a warning.
+
+```cpp
+#pragma pack(push, wire, 1)
+struct Item {
+  char tag;
+  int value;
+};
+#pragma pack(pop, wire)
+static_assert(sizeof(Item) == 5 && alignof(Item) == 1);
+```
+
+Packing limits natural alignment. Explicit alignment on a member or a
+containing class still applies. A packed member of class type keeps its
+internal layout. The setting at the member declarator's comma or
+semicolon applies even inside a template. Preprocessed output and both
+[module representations](../tests/modules.py) preserve these settings.
+
+On both x64 Windows targets a zero-width field immediately after a
+nonzero bit-field ends its allocation unit and can raise the alignment
+of the structure. A zero-width field following an ordinary member has
+no effect. See the [GCC x86 Windows rules](https://gcc.gnu.org/onlinedocs/gcc/x86-Options.html#index-mms-bitfields)
+and [Microsoft bit-field layout](https://learn.microsoft.com/en-us/cpp/cpp/cpp-bit-fields).
+
+The [mixed-object test](../tests/abi/msvc_pack.cpp) exercises packed
+arguments, results, nested arrays, bit-fields and data member pointers.
+It also checks three details observed with MSVC 19.52. A derived member
+can occupy the tail padding introduced by an alignment on a base class.
+A union bit-field reserves its unit without increasing the alignment of
+the union. Reducing packing inside a class can reduce the final stride
+at the closing brace while preserving a larger `alignof`. For a shared
+interface, keep the setting fixed throughout each definition.
+
 ## Linking
 
 In an x64 Developer PowerShell with the Windows SDK installed, follow the

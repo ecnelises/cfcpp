@@ -3586,7 +3586,7 @@ boundary = ["templates/abbreviated-trailing"]
 clause = "cpp.pragma.op"
 claim = "Destringize a single string literal in a pragma operator, execute the corresponding directive, and remove the operator from the token sequence."
 support = "partial"
-positive = ["preprocessor/pragma-unknown", "preprocessor/pragma-wide", "preprocessor/pragma-replacement", "preprocessor/pragma-argument", "preprocessor/pragma-paste"]
+positive = ["preprocessor/pragma-unknown", "preprocessor/pragma-wide", "preprocessor/pragma-replacement", "preprocessor/pragma-argument", "preprocessor/pragma-paste", "preprocessor/pragma-pack-macro"]
 negative = ["preprocessor/pragma-invalid-bare", "preprocessor/pragma-invalid-unclosed", "preprocessor/pragma-invalid-empty", "preprocessor/pragma-invalid-value", "preprocessor/pragma-invalid-two", "preprocessor/pragma-invalid-comma", "preprocessor/pragma-invalid-suffix", "preprocessor/pragma-invalid-expanded"]
 boundary = ["preprocessor/pragma-inactive", "preprocessor/pragma-removal", "preprocessor/pragma-stringize"]
 
@@ -3603,6 +3603,27 @@ claim = "Ignore unrecognized pragmas. The implementation-defined push_macro and 
 support = "partial"
 positive = ["preprocessor/pragma-unknown", "preprocessor/pragma-stack", "preprocessor/pragma-stack-function"]
 boundary = ["preprocessor/pragma-stack-nested", "preprocessor/pragma-stack-rescan"]
+
+[pragma-pack]
+clause = "cpp.pragma"
+claim = "The implementation-defined pack directive changes field alignment and restores saved settings, including named entries."
+support = "partial"
+positive = ["preprocessor/pragma-pack-stack", "preprocessor/pragma-pack-reset", "preprocessor/pragma-pack-member", "templates/packed-class"]
+boundary = ["templates/packed-mixed", "templates/packed-alignas", "language/packed-explicit"]
+
+[packed-subobjects]
+clause = "cpp.pragma"
+claim = "Preserve the implementation-defined alignment of a packed member when initializing, projecting, or storing its address."
+support = "partial"
+positive = ["language/packed-nested", "language/packed-array", "language/packed-bit-field", "language/packed-union", "language/packed-base", "language/packed-reference"]
+boundary = ["language/packed-relocation", "language/packed-constant", "language/packed-immediate", "language/packed-pointer-member", "language/packed-construction", "language/packed-virtual", "language/packed-virtual-base", "language/packed-conversion"]
+
+[assign-base-subobjects]
+clause = "class.copy.assign"
+claim = "Implicit non-union assignment copies the corresponding subobjects. Assignment through a base reference preserves the other members of the derived object."
+support = "partial"
+positive = ["language/assign-cv-subobjects", "language/packed-copy-assignment"]
+boundary = ["language/assign-cv-array"]
 
 [pragma-encoding]
 clause = "cpp.pragma.op"

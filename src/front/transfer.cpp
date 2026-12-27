@@ -392,8 +392,10 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
   if (plan.trivial || (type->object() && type->record->is_union)) {
     // A reference member stores a binding. sizeof(T&) describes the
     // referent and may be smaller or larger than the stored pointer.
-    b.emit(ir::Copy, ir::Void, {dest, src},
-           type->ref() ? ir::size(ir::Ptr) : type->size());
+    int bytes = type->ref() ? ir::size(ir::Ptr) : type->size();
+    if ((assignment || as_base) && type->object())
+      bytes = type->record->base_size();
+    b.emit(ir::Copy, ir::Void, {dest, src}, bytes);
     return;
   }
   // An exception from one member destroys the preceding members only.
@@ -424,8 +426,13 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
     for (auto field : type->record->fields) {
       if (as_base && field->is_virtual_base)
         continue;
-      int target = subobject_address(dest, type->record, field->offset);
-      int source = subobject_address(src, type->record, field->offset);
+      auto address = [&](int p) {
+        return field->is_virtual_base
+                   ? subobject_address(p, type->record, field->offset)
+                   : field_address(p, field);
+      };
+      int target = address(dest);
+      int source = address(src);
       member(target, source, field->type, field->is_base,
              plan.const_subobject(field, field->type));
     }

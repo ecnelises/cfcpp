@@ -179,7 +179,11 @@ int Lower::dynamic_conversion(Expr e) {
   int check = b.label(), done = b.label();
   b.branch(cast(pointer, ir::Ptr, ir::Bool), check, done);
   b.mark(check);
-  int table = b.emit(ir::Load, ir::Ptr, {pointer});
+  auto source_type = e->arg()->type;
+  if (!ref)
+    source_type = source_type->elem;
+  int table =
+      b.emit(ir::Load, ir::Ptr, {packed(pointer, source_type->align())});
   int top = virtual_address(pointer, table);
   int adjusted = top;
   if (e->children.size() > 1) {

@@ -61,6 +61,9 @@ class VM {
     // The library's private capacity pointers keep the original bounds.
     uint8_t terminator = 0;
     bool subobject = false;
+    // Ordinary access through a packed member can require less than
+    // the type's natural alignment, even through a nested subobject.
+    uint8_t packing = 0;
     // Zero is a storage pointer without a tracked complete object.
     uint32_t incarnation = 0;
     const string *erased_type = nullptr;
@@ -79,6 +82,10 @@ class VM {
     Value() = default;
     Value(uint64_t n) : bits(n) {}
     Value(uint64_t n, Provenance p) : bits(n), origin(p) {}
+    size_t alignment(size_t natural) const {
+      return origin.packing ? std::min<size_t>(origin.packing, natural)
+                            : natural;
+    }
   };
   struct Region {
     string bytes, initialized;
@@ -436,6 +443,8 @@ public:
   vector<string> program_arguments;
   void seed(uint32_t value) { rand_state = value; }
   uint64_t run(const string &name, const vector<uint64_t> &args = {});
+  // Alignment of a packed address returned by a scalar constant expression.
+  uint8_t result_packing = 0;
   string materialize(const string &initializer, Data &dest);
   // Only the compiler's constant evaluator installs this service. No
   // frontend declaration or host address is represented in CFIR.

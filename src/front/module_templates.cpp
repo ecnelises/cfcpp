@@ -313,8 +313,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                                unsigned depth) -> ClassTemplate {
         if (depth > 8)
           unsupported(pattern.loc, "deeply nested class in template");
-        ClassTemplate body{pattern.is_class, pattern.is_union,
-                           pattern.is_final};
+        ClassTemplate body{pattern.is_class, pattern.is_union, pattern.is_final,
+                           pattern.packing, pattern.end_packing};
         for (auto &b : pattern.bases)
           body.bases.push_back({Pattern::capture(ctx, scope, b.type), b.loc,
                                 b.access, b.is_virtual});
@@ -458,11 +458,11 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           if (!seen.insert(field.name).second &&
               (ctx.opt.dialect.year < 26 || field.name != "_"))
             unsupported(field.loc, "duplicate template fields");
-          body.fields.push_back({field.name, field.loc, field.mutable_field,
-                                 Pattern::capture(ctx, scope, field.type),
-                                 field.init_loc, field.default_value,
-                                 field.access, field.no_unique_address,
-                                 field.bit_width, field.alignment_expr});
+          body.fields.push_back(
+              {field.name, field.loc, field.mutable_field,
+               Pattern::capture(ctx, scope, field.type), field.init_loc,
+               field.default_value, field.access, field.no_unique_address,
+               field.bit_width, field.alignment_expr, field.packing});
         }
         return body;
       };
@@ -703,6 +703,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         pattern->is_class = body.is_class;
         pattern->is_union = body.is_union;
         pattern->is_final = body.is_final;
+        pattern->packing = body.packing;
+        pattern->end_packing = body.end_packing;
         for (auto &b : body.bases) {
           if (body.is_union)
             invalid(b.location, "base class on union template");
@@ -942,7 +944,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                rebind_enums(field.default_value, ctx, scope), field.access,
                field.no_unique_address,
                rebind_enums(field.bit_width, ctx, scope),
-               rebind_enums(field.alignment_expr, ctx, scope)});
+               rebind_enums(field.alignment_expr, ctx, scope), field.packing});
         return pattern;
       };
       def.class_pattern =

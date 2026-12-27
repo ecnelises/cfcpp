@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/modules.hpp"
 #include "front/reference.hpp"
 #include "front/union.hpp"
@@ -33,7 +34,7 @@ Ty pointer_slot(Ty type, int slot) {
 // addressable subobject. Check it against the receiving target's layout.
 // A pointer can designate the position just past the last element.
 bool designates(Ty slot, Ty type, int first, int offset, int last,
-                string_view erased_type) {
+                string_view erased_type, int *packing) {
   if (first < 0 || first >= last || last > type->size() || offset < first ||
       offset > last || (slot->ref() && offset == last))
     return false;
@@ -55,15 +56,22 @@ bool designates(Ty slot, Ty type, int first, int offset, int last,
   auto within = [&](Ty part, int start) {
     return start <= first && last - start <= part->size() &&
            designates(slot, part, first - start, offset - start, last - start,
-                      erased_type);
+                      erased_type, packing);
   };
   if (type->array())
     return within(type->elem, first - first % type->elem->size());
   if (type->object() && !type->record->is_union)
     for (auto field : type->record->fields)
       if (!field->is_bit_field() && !field->type->ref() &&
-          within(field->type, field->offset))
+          within(field->type, field->offset)) {
+        // Reconstruct the access alignment from the consumer's layout.
+        if (packing) {
+          auto cap = access_packing(*field);
+          if (cap && (!*packing || *packing > cap))
+            *packing = cap;
+        }
         return true;
+      }
   return false;
 }
 
@@ -103,14 +111,15 @@ bool fn_matches_slot(const Function &fn, Ty expected) {
   return true;
 }
 
-bool valid(Ty type, const Variable &target, const Address &p) {
+bool valid(Ty type, const Variable &target, const Address &p,
+           int *packing = nullptr) {
   if (target.storage != Storage::Global || target.is_static ||
       target.thread_storage || target.type->ref() || target.external ||
       target.type->incomplete() || target.binding || target.owner)
     return false;
   auto slot = pointer_slot(type, p.slot);
   return slot && designates(slot, target.type, p.first, p.offset, p.last,
-                            p.erased_type);
+                            p.erased_type, packing);
 }
 } // namespace
 
@@ -265,10 +274,13 @@ void ModuleDeclarations::Object::restore_fixups(
       continue;
     }
     auto target = ctx.globals.find(prefix + p.target);
-    if (target == ctx.globals.end() || !valid(type, *target->second, p))
+    int packing = 0;
+    if (target == ctx.globals.end() ||
+        !valid(type, *target->second, p, &packing))
       fail(loc, "invalid address in module interface", "E.module.image");
     auto dest = target->second;
     ir::Fixup fix{p.slot, dest->symbol, p.offset};
+    fix.packing = packing;
     if (p.first || p.last != dest->type->size()) {
       fix.lo = p.first;
       fix.hi = p.last;

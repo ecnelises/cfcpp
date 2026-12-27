@@ -103,7 +103,7 @@ Ty Parser::record(bool define) {
     r->declared_alignment.merge(aligned ? alignment : -1,
                                 r->complete ? r->align : 0, r->complete,
                                 defining, key.loc);
-    if (defining)
+    if (defining && ctx.opt.target.abi != Target::MSVC)
       r->align = std::max(r->align, alignment);
   }
   if (define)
@@ -115,6 +115,7 @@ Ty Parser::record(bool define) {
       diagnostic(key.loc, "redefinition of class '" +
                               (fn ? name : t->record->name) + "'");
     t->record->is_class = key.is("class");
+    t->record->packing = key.packing;
     // [temp.inst] An implicit instantiation declares its member classes.
     // Even a base class can still be incomplete at this point, as in a
     // cursor derived from the eventual CRTP view.
@@ -292,9 +293,7 @@ void Parser::complete_layout(Record &record) {
     for (auto f : record.methods)
       if (f->is_virtual && f->symbol.starts_with('?'))
         f->symbol = ctx.mangle(*f);
-  place_empty_bases(record);
-  record.size = int(align_up(std::max(1, record.size), record.align));
-  record.complete = true;
+  finish_layout(record, ctx.opt.target);
 }
 
 void Parser::check_mutable(Ty type, const Loc &loc, bool function) const {
@@ -322,8 +321,8 @@ void Parser::add_field(Record &record, Variable &v) {
     diagnostic(v.loc, "only one union member may have a default initializer",
                "E.union.initializer");
   check_exposure(v.loc, v.type, false, &record);
-  v.alignment = std::max(v.type->ref() ? 8 : v.type->align(), v.alignment);
-  place_field(record, v);
+  v.alignment = std::max(field_alignment(v.type, v.packing), v.alignment);
+  place_field(record, v, ctx.opt.target);
   if (name.empty())
     record.padding.emplace_back(record.fields.size(), &v);
   else
@@ -420,6 +419,7 @@ void Parser::record_body(Record *r) {
       declaration(true, true, false, std::move(prefix));
     }
   }
+  r->end_packing = tokens[pos - 1].packing;
   merge_members(*r);
   complete_layout(*r);
   observe_layout(ctx, *r, "definition");

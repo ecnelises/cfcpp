@@ -496,7 +496,7 @@ int Lower::delete_expression(Expr e) {
   int bytes = b.literal(type->size(), ir::U64);
   int table = 0;
   if (dynamic) {
-    table = b.emit(ir::Load, ir::Ptr, {p});
+    table = b.emit(ir::Load, ir::Ptr, {packed(p, type->align())});
     storage = virtual_address(p, table);
   }
   if (checked && !explicit_call) {

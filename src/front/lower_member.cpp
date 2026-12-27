@@ -1,6 +1,8 @@
 #include "front/lower.hpp"
 #include "front/union.hpp"
 #include <algorithm>
+#include <bit>
+#include <numeric>
 
 namespace cf::front {
 // The general representation holds a code pointer, a signed this
@@ -151,6 +153,10 @@ int Lower::member_place(Expr e) {
 
   // A dynamically loaded member pointer can denote either an ordinary
   // field or any member of an anonymous union (including in a base).
+  int alignment =
+      std::min(std::gcd(record->align, record->size), e->type->align());
+  if (alignment < e->type->align())
+    raw = packed(raw, alignment);
   int address = raw, slot = 0, selector = 0;
   auto projections = [&](auto &&visit, Record *owner, int base_delta) -> void {
     int index = 0;
@@ -160,25 +166,39 @@ int Lower::member_place(Expr e) {
       ++index;
       if (field->is_base && !field->is_virtual_base)
         visit(visit, field->type->record, at);
-      if (!field->anonymous_union)
+      // Mixed packing can place a field at an odd offset even in a
+      // naturally aligned class. Only relax the selected projection.
+      bool unaligned = !owner->is_union && at % alignment &&
+                       !field->is_bit_field() &&
+                       field->type->plain == e->type->plain;
+      if (!field->anonymous_union && !unaligned)
         continue;
       if (!slot) {
         slot = b.alloc(8, 8);
         b.emit(ir::Store, ir::Void, {slot, raw});
-        selector = b.emit(ir::Shr, ir::I64,
-                          {encoded, b.literal(anonymous_shift, ir::I64)});
       }
       int match = b.emit(ir::Eq, ir::Bool, {delta, b.literal(offset, ir::I64)});
-      int tagged = cast(selector, ir::I64, ir::Bool);
+      if (field->anonymous_union) {
+        if (!selector)
+          selector = b.emit(ir::Shr, ir::I64,
+                            {encoded, b.literal(anonymous_shift, ir::I64)});
+        int tagged = cast(selector, ir::I64, ir::Bool);
+        match = b.emit(ir::BitAnd, ir::Bool, {match, tagged});
+      }
       auto selected = b.label(), next = b.label();
-      b.branch(b.emit(ir::BitAnd, ir::Bool, {match, tagged}), selected, next);
+      b.branch(match, selected, next);
       b.mark(selected);
-      auto inner = field->type->record;
-      describe_union(module, *inner);
-      auto ordinal =
-          b.emit(ir::Sub, ir::I64, {selector, b.literal(1, ir::I64)});
-      auto part =
-          b.emit(ir::UnionField, ir::Ptr, {raw, ordinal}, 0, 0, inner->name);
+      int part = raw;
+      if (at % alignment)
+        part = packed(part, 1 << std::countr_zero(unsigned(at)));
+      if (field->anonymous_union) {
+        auto inner = field->type->record;
+        describe_union(module, *inner);
+        auto ordinal =
+            b.emit(ir::Sub, ir::I64, {selector, b.literal(1, ir::I64)});
+        part =
+            b.emit(ir::UnionField, ir::Ptr, {part, ordinal}, 0, 0, inner->name);
+      }
       b.emit(ir::Store, ir::Void, {slot, part});
       b.jump(next);
       b.mark(next);
@@ -194,6 +214,7 @@ int Lower::member_place(Expr e) {
 
 std::pair<int, int> Lower::member_callee(Expr e) {
   int base = place(e->arg());
+  base = packed(base, e->arg(1)->type->record->packing);
   int representation = value(e->arg(1));
   auto type = e->arg(1)->type;
   b.loc = e->loc;

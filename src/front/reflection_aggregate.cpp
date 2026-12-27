@@ -124,9 +124,11 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
     v->owner = &record;
     v->declared_at = ++body.declaration_count;
     v->alignment = std::max(options.alignment, u->ref() ? 8 : u->align());
+    if (options.alignment)
+      v->declared_alignment.requested = options.alignment;
     v->bit_width = options.width;
     v->no_unique_address = options.no_unique_address;
-    place_field(body, *v);
+    place_field(body, *v, ctx.opt.target);
     if (v->name.empty())
       body.padding.emplace_back(body.fields.size(), v);
     else

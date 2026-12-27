@@ -1,5 +1,6 @@
 #include "front/pp.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace cf::front {
 namespace {
@@ -64,6 +65,66 @@ void Preprocessor::pragma_operator(const Token &op, Tokens argument,
   pragma(pragma_tokens(text, op.loc, opt), op.loc, depth);
 }
 
+void Preprocessor::pack_pragma(const Tokens &args, const Loc &loc) {
+  auto malformed = [&] { warning(loc, "invalid #pragma pack"); };
+  if (args.size() < 2 || !args.front().is("(") || !args.back().is(")"))
+    return malformed();
+  if (args.size() == 2) {
+    packing = 0;
+    return;
+  }
+  if (args.size() == 3 && args[1].is("show")) {
+    auto value = packing              ? to_string(packing)
+                 : result.windows_x64 ? "16"
+                                      : "default";
+    warning(loc, "current packing alignment is " + value);
+    return;
+  }
+  bool push = args[1].is("push"), pop = args[1].is("pop");
+  string name;
+  size_t pos = 1, end = args.size() - 1;
+  if (push || pop) {
+    ++pos;
+    if (pos < end) {
+      if (!args[pos++].is(",") || pos == end)
+        return malformed();
+      if (args[pos].id()) {
+        name = args[pos++].text;
+        if (pos < end && (!args[pos++].is(",") || pos == end))
+          return malformed();
+      }
+    }
+  }
+  // Parse the complete directive before modifying the stack. A malformed
+  // pop must leave the previous alignment and all saved entries intact.
+  std::optional<uint8_t> value;
+  if (pos != end) {
+    if (pos + 1 != end || args[pos].kind != Kind::Number)
+      return malformed();
+    auto n = integer_literal(args[pos], opt.dialect).value;
+    if ((!n && opt.target.abi == Target::MSVC) ||
+        (n && (n > 16 || !valid_packing(int(n)))))
+      return malformed();
+    value = uint8_t(n);
+  }
+  if (push)
+    pack_stack.push_back({std::move(name), packing});
+  if (pop) {
+    auto entry = pack_stack.rbegin();
+    if (!name.empty())
+      entry = std::find_if(entry, pack_stack.rend(),
+                           [&](auto &s) { return s.name == name; });
+    if (entry == pack_stack.rend())
+      warning(loc, "no matching #pragma pack(push)");
+    else {
+      packing = entry->alignment;
+      pack_stack.erase(entry.base() - 1, pack_stack.end());
+    }
+  }
+  if (value)
+    packing = *value;
+}
+
 void Preprocessor::pragma(Tokens line, const Loc &loc, int depth,
                           bool expanded) {
   if (line.empty())
@@ -73,11 +134,14 @@ void Preprocessor::pragma(Tokens line, const Loc &loc, int depth,
     return;
   }
   bool push = line.front().is("push_macro");
-  if (!push && !line.front().is("pop_macro"))
+  bool pack = line.front().is("pack");
+  if (!push && !pack && !line.front().is("pop_macro"))
     return;
   Tokens args(line.begin() + 1, line.end());
   if (!expanded)
     args = expand(args, depth);
+  if (pack)
+    return pack_pragma(args, loc);
   if (args.size() != 3 || !args[0].is("(") || !args[2].is(")") ||
       args[1].kind != Kind::String)
     invalid(loc, "expected a quoted macro name in #pragma " + line[0].text);

@@ -431,7 +431,33 @@ location. The draft mode rejected the
 with C7773.
 
 ~~~powershell
-python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^preprocessor/pragma-'
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^preprocessor/pragma-(?!pack-)'
+~~~
+
+## Packed classes on Windows
+
+The [implementation-defined pragma](https://timsong-cpp.github.io/cppwp/n4861/cpp.pragma)
+controls [member alignment](windows.md#structure-packing). The tests use
+the same settings on the VM and both x64 Windows targets. The numeric
+offsets in these tests describe those profiles.
+
+All 69 VM checks across 23 sources passed. MSVC 19.52 matched 66.
+The [assignment through a base reference](../tests/conformance/cases/language/packed-copy-assignment.cpp)
+copies a base containing one character. The target's following member
+has value 40 and the source's has value 11. The implicit assignment
+must leave the target member alone under
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/class.copy.assign),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/class.copy.assign)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/class.copy.assign).
+
+MSVC accepted the constant assertion in each mode but returned 13
+at run time. Changing the source member to 17 or 79 changed that
+result to 19 or 81. cfcpp returned 42 in each mode at both optimization
+levels, including with the Microsoft layout that puts the derived
+member in the base's tail padding.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:preprocessor/pragma-pack-|(?:language|templates)/packed-)'
 ~~~
 
 ## Historical VM run

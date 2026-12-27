@@ -261,8 +261,10 @@ struct DependentClass {
     bool no_unique_address = false;
     ValuePattern bit_width;
     ValuePattern alignment_expr;
+    uint8_t packing = 0;
   };
   Loc loc;
+  uint8_t packing = 0, end_packing = 0;
   bool is_class = false, is_union = false, is_final = false;
   vector<Base> bases;
   vector<NestedEnum> nested_enums;

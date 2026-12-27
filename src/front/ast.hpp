@@ -250,6 +250,7 @@ struct Node {
   bool xvalue = false;
   bool array_cookie = false, parenthesized = false;
   bool integer_literal = false;
+  uint8_t address_packing = 0;
   Record *access_through = nullptr;
   Variable *bit_field() const;
   bool null_constant() const {
@@ -275,6 +276,7 @@ struct Variable {
   Storage storage = Storage::Local;
   string symbol;
   int offset = 0, alignment = 0;
+  uint8_t packing = 0;
   DeclaredAlignment declared_alignment;
   // [class.bit] Width and placement belong to the declarator, not its type.
   int bit_width = -1, bit_shift = 0;
@@ -424,6 +426,10 @@ struct Record {
   Loc loc;
   Ty type = nullptr;
   int size = 0, align = 1;
+  // Packing can lower natural alignment. Explicit alignment propagates
+  // through enclosing objects even when the outer class is packed.
+  int required_alignment = 1;
+  uint8_t packing = 0, end_packing = 0;
   DeclaredAlignment declared_alignment;
   DllStorage dll = DllStorage::None;
   bool complete = false, is_union = false, is_class = false;
@@ -898,6 +904,7 @@ struct Constant {
   uint64_t bits = 0;
   string address;
   int64_t offset = 0;
+  uint8_t packing = 0;
 };
 void static_initialize(Context &ctx, Variable &var, bool required);
 std::optional<Constant> try_constant(Context &ctx, Expr expr,

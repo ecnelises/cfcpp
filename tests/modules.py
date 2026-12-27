@@ -36,6 +36,71 @@ def module_suite(tool):
             self.assertEqual((result["result"], result["stdout"], result["stderr"]),
                              (expected, "", ""))
 
+        def test_packed_layout(self):
+            self.write("packed.cppm", """export module packed;
+#pragma pack(push, 1)
+export struct Record { char tag; int value; };
+export struct Envelope { char tag; union { int n; long long x; }; };
+#pragma pack(push, 2)
+export template<class T> struct Packet { char tag; T value; };
+#pragma pack(pop)
+#pragma pack(pop)
+export struct Word { alignas(4) int n; };
+export inline constexpr Record sample{1, 42};
+export inline constexpr const int *address = &sample.value;""")
+            self.write("use.cpp", """import packed;
+#pragma pack(push, 1)
+struct Use { char tag; Word word; };
+#pragma pack(pop)
+static_assert(sizeof(Record) == 5 && sizeof(Envelope) == 9);
+static_assert(sizeof(Packet<long long>) == 10);
+static_assert(sizeof(Use) == 8);
+static_assert(*address == 42);
+int main() {
+  Record r{2, 10};
+  Packet<long long> p{3, 20};
+  Envelope e{};
+  e.n = 12;
+  return r.value + e.n + int(p.value) == *address ? *address : 1;
+}""")
+            flags = ("--target=vm", "-std=c++23")
+            images = []
+            for option in ((), ("--module-semantic-only",)):
+                images.append(json.loads(self.invoke("", *flags, "--precompile", *option,
+                                                     "packed.cppm")))
+            (self.path / "packed.cppm").unlink()
+            for image in images:
+                self.write("packed.cfmi", json.dumps(image))
+                self.check_result(*flags, "--module-file=packed.cfmi", "use.cpp")
+
+            def reject(image):
+                self.write("bad.cfmi", json.dumps(image))
+                self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                "--module-file=bad.cfmi", "use.cpp")
+
+            tokens = images[0]["units"][0]["tokens"]
+            next(t for t in tokens if len(t) == 7)[6] = 3
+            reject(images[0])
+            for case in ("record", "end", "field", "union", "template", "alignment"):
+                with self.subTest(case=case):
+                    bad = copy.deepcopy(images[1])
+                    d = bad["units"][0]["declarations"]
+                    records = {r["name"]: r for r in d["records"]}
+                    record = records["Record"]
+                    if case == "record":
+                        record["packing"] = 32
+                    elif case == "end":
+                        record["end_packing"] = 9
+                    elif case == "field":
+                        record["fields"][1]["packing"] = 0
+                    elif case == "union":
+                        records["Envelope"]["fields"][1]["fields"][0]["packing"] = -1
+                    elif case == "template":
+                        d["templates"][0]["record"]["fields"][1]["packing"] = 6
+                    else:
+                        del record["fields"][1]["packing"]
+                    reject(bad)
+
         def test_definition_index(self):
             # Compare diagnoses for one job, a cached dependency and a
             # merge which no longer has access to either C++ source.

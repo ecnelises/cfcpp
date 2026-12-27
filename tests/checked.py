@@ -407,6 +407,20 @@ int main() {
             self.run_program([("div", "i32", [1, 1])], "ub.division")
             self.run_program([("const", "i32", [], dict(imm=32)), ("shl", "i32", [1, 2])], "ub.shift")
 
+        def test_packed(self):
+            start = [("alloc", "ptr", [], dict(imm=8, extra=8)),
+                     ("const", "i64", [], dict(imm=1)), ("add", "ptr", [2, 3]),
+                     ("packed", "ptr", [4], dict(imm=1)), ("store", None, [5, 1])]
+            self.run_program(start + [("load", "i32", [5])])
+            self.run_program(start + [("packed", "ptr", [5], dict(imm=2)),
+                                      ("load", "i32", [7])])
+            # Keep the original pointer, atomics and extent checks strict.
+            self.run_program(start + [("load", "i32", [4])], "ub.alignment")
+            self.run_program(start + [("atomic_load", "i32", [5])], "ub.alignment")
+            self.run_program(start + [("load", "i64", [5])], "ub.bounds")
+            self.run_program(start + [("end", None, [2]), ("load", "i32", [5])],
+                             "ub.lifetime")
+
         def test_pointers(self):
             allocate = ("alloc", "ptr", [], dict(imm=8, extra=8))
             for distance, error in [(1, "alignment"), (8, "bounds"), (9, "bounds")]:

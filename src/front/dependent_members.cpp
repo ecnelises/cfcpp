@@ -10,6 +10,8 @@ namespace cf::front {
 void Parser::instantiate_members(const Template &def,
                                  const DependentClass &pattern,
                                  Record &record) {
+  record.packing = pattern.packing;
+  record.end_packing = pattern.end_packing;
   record.is_class = pattern.is_class;
   record.is_union = pattern.is_union;
   record.is_final = pattern.is_final;
@@ -209,14 +211,15 @@ void Parser::instantiate_fields(const Template &def,
     v->mutable_field = field.mutable_field;
     v->access = field.access;
     v->no_unique_address = field.no_unique_address;
+    v->packing = field.packing;
     if (field.alignment_expr) {
       auto expr = require_input(
           field.alignment_expr->substitute(ctx, def, scopes.back()));
       auto a = constant(ctx, expr);
-      if (a == 0 || a > 4096 || !std::has_single_bit(a) ||
-          int(a) < type->align())
+      if (a && (a > 4096 || !std::has_single_bit(a) ||
+                int(a) < field_alignment(type, v->packing)))
         diagnostic(loc, "invalid alignment specifier", "E.attr.alignas");
-      v->alignment = int(a);
+      v->declared_alignment.requested = v->alignment = int(a);
     }
     if (field.bit_width) {
       auto expr =

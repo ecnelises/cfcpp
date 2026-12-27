@@ -161,6 +161,14 @@ void require(bool valid) {
     throw std::runtime_error("invalid module declaration");
 }
 
+uint8_t read_packing(const Json &row, string_view key = "packing") {
+  if (row.get(key).null())
+    return 0;
+  auto value = row.at(key).integer();
+  require(valid_packing(value));
+  return uint8_t(value);
+}
+
 vector<ModuleDeclarations::Address>
 read_bindings(const Json &bindings_json, size_t value_size, bool allow_string) {
   vector<ModuleDeclarations::Address> out;
@@ -1710,6 +1718,10 @@ Json ModuleDeclarations::json() const {
                     {"width", uf.width},
                     {"mutable", uf.mutable_field},
                     {"no_unique_address", uf.no_unique_address}};
+          if (uf.packing)
+            urow["packing"] = int(uf.packing);
+          if (uf.explicitly_aligned)
+            urow["explicitly_aligned"] = true;
           if (uf.access != Access::Public)
             urow["access"] = access_name(uf.access);
           if (uf.has_initializer)
@@ -1721,6 +1733,8 @@ Json ModuleDeclarations::json() const {
                  {"anonymous_union", true},
                  {"union_name", f.union_name},
                  {"fields", std::move(ufields)}};
+        if (f.packing)
+          row["packing"] = int(f.packing);
         if (f.access != Access::Public)
           row["access"] = access_name(f.access);
         fields.push_back(std::move(row));
@@ -1733,6 +1747,10 @@ Json ModuleDeclarations::json() const {
                {"width", f.width},
                {"mutable", f.mutable_field},
                {"no_unique_address", f.no_unique_address}};
+      if (f.packing)
+        row["packing"] = int(f.packing);
+      if (f.explicitly_aligned)
+        row["explicitly_aligned"] = true;
       if (f.access != Access::Public)
         row["access"] = access_name(f.access);
       if (f.expression)
@@ -1817,6 +1835,10 @@ Json ModuleDeclarations::json() const {
              {"alignment", r.alignment},
              {"final", r.is_final},
              {"fields", std::move(fields)}};
+    if (r.packing)
+      rec["packing"] = int(r.packing);
+    if (r.end_packing)
+      rec["end_packing"] = int(r.end_packing);
     Json::Array nested_aliases, static_fields;
     for (auto &a : r.nested_aliases) {
       Json arow{{"name", a.name},
@@ -2038,6 +2060,8 @@ Json ModuleDeclarations::json() const {
             item["no_unique_address"] = true;
           if (f.bit_width)
             item["bit_width"] = f.bit_width->json();
+          if (f.packing)
+            item["packing"] = int(f.packing);
           if (f.alignment_expr)
             item["alignment"] = f.alignment_expr->json();
           if (f.default_value) {
@@ -2052,6 +2076,10 @@ Json ModuleDeclarations::json() const {
                                       : "struct"},
                  {"final", r.is_final},
                  {"fields", std::move(fields)}};
+        if (r.packing)
+          rec["packing"] = int(r.packing);
+        if (r.end_packing)
+          rec["end_packing"] = int(r.end_packing);
         if (!r.bases.empty()) {
           Json::Array bases;
           for (auto &b : r.bases) {
@@ -2600,6 +2628,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                      key == "class",
                      key == "union",
                      row.at("final").boolean()};
+    record.packing = read_packing(row);
+    record.end_packing = read_packing(row, "end_packing");
+    require(record.complete || (!record.packing && !record.end_packing));
     record.enclosing_record = std::move(enclosing);
     record.access = read_access(row);
     require(record.complete ||
@@ -2626,6 +2657,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 member.get("initializer").null());
         Field item{hname, site(member), {}, 1, -1, false, false};
         item.access = read_access(member);
+        item.packing = read_packing(member);
         item.is_anonymous_union = true;
         item.union_name = uname;
         auto &ufields = member.at("fields").array();
@@ -2644,6 +2676,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                       uf.at("mutable").boolean(),
                       uf.at("no_unique_address").boolean()};
           uitem.access = read_access(uf);
+          uitem.packing = read_packing(uf);
+          if (!uf.get("explicitly_aligned").null())
+            uitem.explicitly_aligned = uf.at("explicitly_aligned").boolean();
           if (!uf.get("initializer").null()) {
             require(++u_inits == 1);
             auto &text = uf.at("initializer").str();
@@ -2672,6 +2707,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                  member.at("mutable").boolean(),
                  member.at("no_unique_address").boolean()};
       item.access = read_access(member);
+      item.packing = read_packing(member);
+      if (!member.get("explicitly_aligned").null())
+        item.explicitly_aligned = member.at("explicitly_aligned").boolean();
       if (!member.get("expression").null()) {
         require(!field.empty() && !record.is_union &&
                 member.get("initializer").null());
@@ -3052,7 +3090,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         auto &key = record.at("key").str();
         require(key == "struct" || key == "class" || key == "union");
         ClassTemplate body{key == "class", key == "union",
-                           record.at("final").boolean()};
+                           record.at("final").boolean(), read_packing(record),
+                           read_packing(record, "end_packing")};
         if (!record.get("bases").null()) {
           require(!body.is_union);
           for (auto &b : record.at("bases").array()) {
@@ -3207,6 +3246,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               id, site(field), field.at("mutable").boolean(),
               reader.pattern(field.at("type"), entry.parameters)};
           item.access = read_access(field);
+          item.packing = read_packing(field);
           if (!field.get("no_unique_address").null())
             item.no_unique_address = field.at("no_unique_address").boolean();
           if (!field.get("bit_width").null())

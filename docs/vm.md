@@ -398,6 +398,12 @@ access or a successful laundering operation to the replacement.
   Reusing the provider's storage invalidates those inner bindings.
   [CFIR tests](../tests/run.py) check the metadata through optimization
   and reject malformed ranges.
+* A `packed` instruction limits the alignment required for ordinary
+  loads, stores and bit-field accesses through a [packed member](windows.md#structure-packing).
+  Its argument is a pointer and its immediate is 1, 2, 4, 8 or 16 bytes.
+  Nested projections keep the smaller limit. A static pointer relocation
+  can carry the same limit in `packing`. The original pointer, object
+  bounds, lifetime checks and required atomic alignment are unchanged.
 * [Array decay](https://timsong-cpp.github.io/cppwp/n4950/conv.array)
   narrows pointer arithmetic to the current row. A `bounds` instruction
   with `extra` equal to 1 preserves metadata on an already exact range.

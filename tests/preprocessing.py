@@ -75,6 +75,45 @@ X
 '''
             self.assertEqual(tool("", "-E", "-", input=numeric).strip(), "42")
 
+        def test_pragma_pack(self):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "wire.hpp").write_text("#pragma pack(push, wire, 1)\n"
+                                              "struct A { char c; int n; };\n")
+                source = """
+#include "wire.hpp"
+#define OPEN _Pragma("pack(push, 2)")
+OPEN struct B { char c; int n; };
+#pragma pack(pop, wire)
+struct C { char c; int n; };
+static_assert(sizeof(A) == 5 && sizeof(B) == 6 && sizeof(C) == 8);
+"""
+                for target in ("vm", "x86_64-windows", "x86_64-windows-msvc"):
+                    flag = f"--target={target}"
+                    out = tool("", flag, "-E", "-", cwd=d, input=source)
+                    pragmas = [s for s in out.splitlines() if s.startswith("#pragma")]
+                    self.assertEqual(pragmas, ["#pragma pack(1)", "#pragma pack(2)",
+                                               "#pragma pack()"])
+                    tool("", flag, "-fsyntax-only", "-", input=out)
+                    tokens = json.loads(tool("", flag, "--tokens", "-", cwd=d,
+                                             input=source))["tokens"]
+                    self.assertEqual([x.get("packing") for x in tokens
+                                      if x["spelling"] == "struct"], [1, 2, None])
+
+            # A malformed directive must not consume a saved entry.
+            source = """
+#pragma pack(push, first, 1)
+#pragma pack(push, 2)
+#pragma pack(pop, first, 3)
+#pragma pack(pop, absent)
+struct A { char c; int n; };
+#pragma pack(pop)
+struct B { char c; int n; };
+#pragma pack(pop)
+struct C { char c; int n; };
+static_assert(sizeof(A) == 6 && sizeof(B) == 5 && sizeof(C) == 8);
+"""
+            tool("", "-fsyntax-only", "-", input=source)
+
         def test_windows_pragma(self):
             source = r'''
 #define DIRECTIVE(x) __pragma(x)

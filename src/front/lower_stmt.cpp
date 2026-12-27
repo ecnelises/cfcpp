@@ -83,7 +83,8 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     if (as_base && !type->record->virtual_bases.empty())
       zero_base(p, type->record);
     else
-      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+      b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)},
+             as_base ? type->record->base_size() : type->size());
     nulls(p, type, as_base);
   };
   if (type->ref()) {
@@ -191,7 +192,8 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
       if (as_base && field && field->is_virtual_base)
         continue;
       auto part = field ? field->type : type->elem;
-      int address = offset(p, field ? field->offset : i * part->size());
+      int address =
+          field ? field_address(p, field) : offset(p, i * part->size());
       if (field && type->record->is_union)
         address = union_field(address, field, true);
       if (field)
@@ -478,7 +480,7 @@ void Lower::destroy_members(int p, Ty type, int pending, bool as_base) {
     auto part = *it;
     if ((as_base && part->is_virtual_base) || !part->type->aggregate())
       continue;
-    int address = offset(p, part->offset);
+    int address = field_address(p, part);
     if (part->is_base)
       set_dynamic_type(address, part->type->record);
     destroy_parts(address, part->type, pending, part->is_base);
@@ -740,7 +742,7 @@ void Lower::statement(Expr e) {
     if (e->var->storage == Storage::Field) {
       if (base_subobject && e->var->is_virtual_base)
         break;
-      int slot = offset(object, e->var->offset);
+      int slot = field_address(object, e->var);
       slot = union_field(slot, e->var, true);
       init_field(object, slot, e->var, e->arg());
       if (e->var->type->aggregate())

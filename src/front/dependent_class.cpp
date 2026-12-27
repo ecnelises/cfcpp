@@ -377,6 +377,8 @@ DependentClass::parse(Context &ctx, const Template &def,
     return {};
   auto result = std::make_shared<DependentClass>();
   result->loc = body.front().loc;
+  result->packing = body.front().packing;
+  result->end_packing = body[body.size() - 2].packing;
   result->is_class = body[0].is("class");
   result->is_union = body[0].is("union");
   result->is_final = body[2].is("final");
@@ -2159,13 +2161,14 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (result->is_union && data->value && ++initialized_fields > 1)
         return {};
       auto &name = data->name;
+      auto delimiter = size_t(part.data() - members.data()) + part.size();
       local.insert(name.text);
       earlier_fields.push_back(name.text);
       visible_data.push_back(name.text);
-      result->fields.push_back({name.text, name.loc, mut, std::move(data->type),
-                                data->init_loc, std::move(data->value),
-                                current_access, no_unique_address,
-                                std::move(data->bit_width), align_expr});
+      result->fields.push_back(
+          {name.text, name.loc, mut, std::move(data->type), data->init_loc,
+           std::move(data->value), current_access, no_unique_address,
+           std::move(data->bit_width), align_expr, members[delimiter].packing});
     }
     members = members.subspan(size_t(end - members.begin()) + 1);
   }

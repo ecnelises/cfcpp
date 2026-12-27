@@ -304,8 +304,10 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
     if (!directive) {
       if (token.is("_Pragma") || (result.windows_x64 && token.is("__pragma")))
         directive = std::move(token);
-      else
+      else {
+        token.packing = packing;
         output->push_back(std::move(token));
+      }
       return;
     }
     if (token.kind == Kind::Newline)

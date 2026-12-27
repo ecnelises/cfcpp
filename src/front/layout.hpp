@@ -11,7 +11,10 @@ struct BitGroup {
   Variable *first, *last;
 };
 BitGroup bit_group(Variable *field);
-void place_field(Record &record, Variable &field);
-void place_empty_bases(Record &record);
+int field_alignment(Ty type, int packing);
+int access_packing(const Variable &field);
+void align_base(Record &record, Variable &base);
+void place_field(Record &record, Variable &field, const Target &target);
+void finish_layout(Record &record, const Target &target);
 void observe_layout(Context &ctx, const Record &r, string_view origin);
 } // namespace cf::front

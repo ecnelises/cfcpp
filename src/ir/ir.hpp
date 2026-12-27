@@ -93,6 +93,7 @@ enum Op {
   StoreBits,
   Freeze,
   Bounds,
+  Packed,
   UnionField,
   UnionActivate,
   Distance,
@@ -225,6 +226,7 @@ struct Fixup {
   vector<UnionState> path;
   // Used only between constant evaluations. Final lowering drops the tag.
   string erased_type;
+  int packing = 0;
 };
 struct Data {
   string name;

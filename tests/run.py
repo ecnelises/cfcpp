@@ -529,6 +529,52 @@ int main(){
                 if target == "vm":
                     self.assertEqual(json.loads(tool("vm", "-", input=raw))["result"], 11)
 
+    def test_packed_ir(self):
+        source = """
+#pragma pack(push, 1)
+struct S { char tag; int n; };
+#pragma pack(pop)
+int main() { S s{2, 40}; return s.tag + s.n; }
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            native = json.loads(tool("fe", "--target=" + target, "-", input=source))
+            self.assertFalse(any(x["op"] == "packed" for f in native["functions"]
+                                 for x in f["code"]))
+        ir = json.loads(tool("fe", "--target=vm", "-", input=source))
+        self.assertEqual(json.loads(tool("vm", "-", input=json.dumps(ir)))["result"], 42)
+        for patch in ({"imm": 0}, {"imm": 3}, {"imm": -1}, {"imm": 32},
+                      {"extra": 1}, {"type": "i64"}, {"args": []}):
+            with self.subTest(patch=patch):
+                bad = copy.deepcopy(ir)
+                inst = next(x for f in bad["functions"] for x in f["code"]
+                            if x["op"] == "packed")
+                self.assertEqual(inst["imm"], 1)
+                inst.update(patch)
+                error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+                self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
+        source = """
+#pragma pack(push, 1)
+struct S { char tag; int n; };
+#pragma pack(pop)
+S object{1, 42};
+int *address = &object.n;
+int main() { return *address; }
+"""
+        for target in ("vm", "x86_64-windows", "x86_64-windows-msvc"):
+            ir = json.loads(tool("fe", "--target=" + target, "-", input=source))
+            fix = next(r for d in ir["data"] for r in d.get("fixups", []))
+            if target == "vm":
+                self.assertEqual(fix["packing"], 1)
+                loaded = json.loads(tool("vm", "-", input=json.dumps(ir)))
+                self.assertEqual(loaded["result"], 42)
+                fix["packing"] = 3
+            else:
+                self.assertNotIn("packing", fix)
+                fix["packing"] = 1
+            error = tool("opt", "--verify", "--json", "-", input=json.dumps(ir), ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
     def test_atomic_orders(self):
         source = """
 int main() {

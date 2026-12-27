@@ -8,12 +8,14 @@ struct Token {
   string text;
   Loc loc;
   bool space = false;
-  bool library_body = false;
+  bool library_body : 1 = false;
   // A direct initializer can become token-empty after substitution.
-  bool pack_initializer = false;
+  bool pack_initializer : 1 = false;
   // Preserve parameter occurrences when nested templates and packs are
   // replayed.
   bool template_parameter = false;
+  // Effective #pragma pack at expansion, also for delayed class bodies.
+  uint8_t packing = 0;
   // Namespace function visibility when this template pattern was saved.
   unsigned lookup_epoch = 0;
   // A preprocessed '<' in a multi-unit source definition. Copies
@@ -26,7 +28,11 @@ struct Token {
 using Tokens = vector<Token>;
 Tokens lex(string_view text, string path, Dialect dialect,
            SourceMap *sites = nullptr, const CancelCheck *cancel = nullptr);
-string render(const Tokens &ts, bool keep_space = false);
+string render(const Tokens &ts, bool keep_space = false,
+              bool preserve_packing = false);
+inline bool valid_packing(int n) {
+  return n == 1 || n == 2 || n == 4 || n == 8 || n == 16;
+}
 string alternative(string_view word);
 bool keyword(const string &word);
 string string_literal(string_view bytes);

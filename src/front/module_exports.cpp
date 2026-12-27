@@ -13,6 +13,10 @@ Json object(const Variable &v) {
   info["location"] = location(v.loc);
   if (v.mutable_field)
     info["mutable"] = true;
+  if (v.packing)
+    info["packing"] = int(v.packing);
+  if (v.storage == Storage::Field && v.declared_alignment.requested > 0)
+    info["explicitly_aligned"] = true;
   if (v.storage == Storage::Field && v.has_initializer())
     info["has_default_initializer"] = true;
   return info;
@@ -173,6 +177,10 @@ Json layout(const Record &r) {
       fields.push_back(object(*field));
     info["size"] = r.size;
     info["alignment"] = r.align;
+    if (r.packing)
+      info["packing"] = int(r.packing);
+    if (r.end_packing)
+      info["end_packing"] = int(r.end_packing);
     info["fields"] = std::move(fields);
     info["aggregate"] = r.aggregate();
     if (r.is_final)
@@ -323,6 +331,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                 item["no_unique_address"] = true;
               if (f.bit_width)
                 item["bit_width"] = f.bit_width->json();
+              if (f.packing)
+                item["packing"] = int(f.packing);
               if (f.alignment_expr)
                 item["alignment"] = f.alignment_expr->json();
               if (f.default_value)
@@ -335,6 +345,10 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                      {"location", location(r.loc)},
                      {"final", r.is_final},
                      {"fields", std::move(fields)}};
+            if (r.packing)
+              rec["packing"] = int(r.packing);
+            if (r.end_packing)
+              rec["end_packing"] = int(r.end_packing);
             if (!r.bases.empty()) {
               Json::Array bases;
               for (auto &b : r.bases) {

@@ -96,6 +96,7 @@ Expr evaluate(Context &ctx, Expr e) {
   check_address(ctx, c.address, loc);
   auto address = ctx.make(N::ConstantAddress, loc, source->type, {}, c.address);
   address->bits = uint64_t(c.offset);
+  address->address_packing = c.packing;
   if (!glvalue)
     return address;
   auto result = ctx.make(N::Deref, loc, type, {address}, "*");

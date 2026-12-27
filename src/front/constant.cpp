@@ -85,7 +85,7 @@ Maybe quick(Expr e) {
   case N::IsConstant:
     return Constant{1};
   case N::ConstantAddress:
-    return Constant{0, e->text, int64_t(e->bits)};
+    return Constant{0, e->text, int64_t(e->bits), e->address_packing};
   case N::Address: {
     auto child = e->arg();
     if (child->kind == N::String)
@@ -214,6 +214,7 @@ bool data_init(Context &ctx, ir::Data &d, size_t pos, Ty type, Expr init) {
     if (type->size() != 8)
       return false;
     d.fixups.push_back({int(pos), value->address, value->offset});
+    d.fixups.back().packing = value->packing;
     return true;
   }
   for (int i = 0; i < std::min(type->size(), 8); ++i)
@@ -340,8 +341,10 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
       } else {
         d.active.clear();
         d.inactive.clear();
-        for (auto &fixup : d.fixups)
+        for (auto &fixup : d.fixups) {
           fixup.path.clear();
+          fixup.packing = 0;
+        }
       }
       if (!complete && !v.constant && !v.folded && !v.type->ref())
         d.readonly = false;
@@ -740,7 +743,7 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
             return (data.thread_storage || data.unknown_binding) &&
                    data.name == name;
           })) {
-        Constant address{0, std::move(name), offset};
+        Constant address{0, std::move(name), offset, vm.result_packing};
         evaluated(event, address);
         return address;
       }

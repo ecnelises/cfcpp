@@ -62,6 +62,7 @@ constexpr string_view ops[] = {"nop",
                                "store_bits",
                                "freeze",
                                "bounds",
+                               "packed",
                                "union_field",
                                "union_activate",
                                "distance",
@@ -189,6 +190,8 @@ Json Module::json() const {
         }
         if (!r.path.empty())
           ref["path"] = encode_members(r.path);
+        if (r.packing)
+          ref["packing"] = r.packing;
         refs.push_back(std::move(ref));
       }
       obj["fixups"] = std::move(refs);
@@ -402,6 +405,8 @@ Module Module::parse(const Json &j) {
                r.get("hi").null() ? -1 : r.at("hi").number()});
           if (!r.get("path").null())
             d.fixups.back().path = decode_members(r.at("path"));
+          if (!r.get("packing").null())
+            d.fixups.back().packing = r.at("packing").integer();
         }
     }
   for (auto &v : j.at("functions").array()) {

@@ -148,6 +148,8 @@ struct ModuleDeclarations {
     bool is_anonymous_union = false;
     string union_name;
     vector<Field> union_fields;
+    uint8_t packing = 0;
+    bool explicitly_aligned = false;
   };
   struct Base {
     Type type;
@@ -232,6 +234,7 @@ struct ModuleDeclarations {
     Loc location;
     int alignment;
     bool exported, complete, is_class, is_union, is_final;
+    uint8_t packing = 0, end_packing = 0;
     vector<Base> bases;
     vector<Field> fields;
     vector<Method> methods;
@@ -476,8 +479,10 @@ struct ModuleDeclarations {
       bool no_unique_address = false;
       ValuePattern bit_width;
       ValuePattern alignment_expr;
+      uint8_t packing = 0;
     };
     bool is_class, is_union, is_final;
+    uint8_t packing = 0, end_packing = 0;
     vector<TemplateBase> bases;
     vector<TemplateNestedEnum> nested_enums;
     vector<TemplateNestedClass> nested_classes;

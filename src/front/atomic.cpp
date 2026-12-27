@@ -146,8 +146,8 @@ struct Representation {
       return array(lhs, rhs, type);
     if (type->object()) {
       for (auto field : type->record->fields) {
-        int x = lower.offset(lhs, field->offset);
-        int y = lower.offset(rhs, field->offset);
+        int x = lower.field_address(lhs, field);
+        int y = lower.field_address(rhs, field);
         if (field->is_bit_field()) {
           int left = lower.load_bits(x, field->type, field);
           int right = lower.load_bits(y, field->type, field);

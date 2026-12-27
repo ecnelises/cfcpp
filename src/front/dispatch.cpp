@@ -176,12 +176,15 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
 }
 
 void Lower::link_bases(int p, Record *top) {
+  if (top->virtual_bases.empty())
+    return;
   embedded(*top, [&](Record &r, int origin) {
+    int storage = packed(packed(p, top->packing), r.packing);
     for (auto base : r.virtual_bases) {
       auto shared = top->virtual_base(base->type->record);
-      b.emit(
-          ir::Store, ir::Void,
-          {offset(p, origin + base->link_offset), offset(p, shared->offset)});
+      b.emit(ir::Store, ir::Void,
+             {offset(storage, origin + base->link_offset),
+              field_address(p, shared)});
     }
     for (auto &table : r.tables) {
       if (!table.virtual_base)
@@ -190,7 +193,7 @@ void Lower::link_bases(int p, Record *top) {
           &r == top ? table.symbol : construction_symbol(*top, origin, table);
       auto address = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, name);
       b.emit(ir::Store, ir::Void,
-             {offset(p, origin + table_link(r, table)), address});
+             {offset(storage, origin + table_link(r, table)), address});
     }
   });
 }
@@ -216,11 +219,13 @@ void Lower::zero_base(int p, Record *r) {
 }
 
 int Lower::subobject_address(int p, const Record *source, int delta) {
-  if (source)
+  if (source) {
+    p = packed(p, source->packing);
     if (auto base = source->virtual_at(delta)) {
       auto address = b.emit(ir::Load, ir::Ptr, {offset(p, base->link_offset)});
       return offset(address, delta - base->offset);
     }
+  }
   return offset(p, delta);
 }
 
@@ -261,7 +266,8 @@ void Lower::set_dynamic_type(int p, Record *r) {
   for (auto &table : r->tables) {
     int address =
         table.virtual_base
-            ? b.emit(ir::Load, ir::Ptr, {offset(p, table_link(*r, table))})
+            ? b.emit(ir::Load, ir::Ptr,
+                     {offset(packed(p, r->packing), table_link(*r, table))})
             : b.emit(ir::Addr, ir::Ptr, {}, 0, 0, table.symbol);
     b.emit(ir::Store, ir::Void,
            {subobject_address(p, r, table.offset), address});
@@ -269,7 +275,7 @@ void Lower::set_dynamic_type(int p, Record *r) {
 }
 int Lower::adjust_pointer(int pointer, int64_t delta, const Record *source) {
   if (!delta)
-    return pointer;
+    return source ? packed(pointer, source->packing) : pointer;
   // A null pointer remains null under a base pointer conversion.
   int slot = b.alloc(8, 8);
   b.emit(ir::Store, ir::Void, {slot, pointer});

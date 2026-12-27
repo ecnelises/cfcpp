@@ -1,3 +1,4 @@
+#include "front/layout.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
@@ -59,10 +60,10 @@ Variable *Parser::add_base(Record *r, Ty t, const Loc &loc, Access access,
   base->owner = r;
   base->access = access;
   base->is_virtual_base = is_virtual;
-  r->align = std::max(r->align, t->align());
+  align_base(*r, *base);
   r->bases.push_back(base);
   if (!is_virtual) {
-    base->offset = int(align_up(r->size, t->align()));
+    base->offset = int(align_up(r->size, base->alignment));
     auto bytes = t->record->base_size();
     if (int64_t(base->offset) + bytes > INT_MAX / 2)
       diagnostic(loc, "class size exceeds implementation limit");
@@ -87,6 +88,7 @@ void Parser::finish_bases(Record *r) {
     auto base = ctx.variable(edge->name, type, edge->loc, Storage::Field);
     base->owner = r;
     base->is_base = base->is_virtual_base = true;
+    align_base(*r, *base);
     r->virtual_bases.push_back(base);
   };
   for (auto direct : r->bases) {
@@ -211,6 +213,7 @@ bool covariant_return(const Record *current, Ty base_ret, Ty derived_ret,
 }
 } // namespace
 void Record::layout_dispatch() {
+  int pointer_align = packing ? std::min(8, int(packing)) : 8;
   bool dynamic =
       std::ranges::any_of(methods, [](auto f) { return f->is_virtual; });
   for (auto base : bases) {
@@ -222,19 +225,20 @@ void Record::layout_dispatch() {
   if (dynamic &&
       (first == bases.end() || !(*first)->type->record->polymorphic())) {
     // This record introduces its own primary dispatch pointer.
-    align = std::max(8, align);
+    align = std::max(pointer_align, align);
+    auto shift = std::max(8, align);
     for (auto field : fields)
-      field->offset += align;
+      field->offset += shift;
     for (auto &entry : padding)
-      entry.second->offset += align;
-    size += align;
+      entry.second->offset += shift;
+    size += shift;
     tables.emplace_back();
   }
   // Each subobject stores a link for each of its virtual bases. A
   // subobject embedded in another class omits the shared storage itself.
   if (!virtual_bases.empty()) {
-    align = std::max(align, 8);
-    size = int(align_up(size, 8));
+    align = std::max(align, pointer_align);
+    size = int(align_up(size, pointer_align));
     for (auto field : virtual_bases) {
       field->link_offset = size;
       size += 8;
@@ -245,7 +249,8 @@ void Record::layout_dispatch() {
     embedded_size = int(align_up(size, align));
     size = embedded_size;
     for (auto field : virtual_bases) {
-      field->offset = int(align_up(size, field->type->align()));
+      field->offset =
+          int(align_up(size, field_alignment(field->type, packing)));
       int bytes = field->type->record->base_size();
       if (int64_t(field->offset) + bytes > INT_MAX / 2)
         fail(field->loc, "class size exceeds implementation limit",

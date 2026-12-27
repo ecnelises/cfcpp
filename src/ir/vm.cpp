@@ -374,8 +374,8 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
 VM::Value VM::bit_access(Value p, Type type, int shift, int width,
                          std::optional<Value> write, bool vol, bool transfer) {
   auto n = size(type);
-  auto [r, o] =
-      resolve(p, n, write.has_value(), n, false, shift + width, shift);
+  auto [r, o] = resolve(p, n, write.has_value(), p.alignment(n), false,
+                        shift + width, shift);
   if (write && !vol)
     r->last_write = generation;
   if (write && !r->pointers.empty()) {
@@ -557,6 +557,7 @@ void VM::relocate(const Data &d, uint64_t base) {
       p.origin.path = intern({p.origin.path, size_t(state.offset), state.type,
                               state.extent, state.index, state.subobject});
     }
+    p.origin.packing = uint8_t(fix.packing);
     if (!fix.erased_type.empty())
       p.origin.erased_type = &*erased_types.emplace(fix.erased_type).first;
     r.pointers[fix.offset] = p.origin;
@@ -595,6 +596,7 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
     if (result.state != Initialized)
       uninitialized(result.state);
     status = result.bits;
+    result_packing = result.origin.packing;
   } catch (const RequestedExit &stop) {
     // exit and quick_exit abandon the active frames without unwinding.
     // Their storage remains accessible to the registered callbacks.
@@ -712,6 +714,7 @@ string VM::export_object(Value out, Data &dest) {
       error("constant initializer refers to an unknown reference binding");
     auto bounds = pointer(owner).origin;
     Fixup fix{int(off), name, int64_t(bits - owner)};
+    fix.packing = provenance.packing;
     if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {
       fix.lo = provenance.lo - owner;
       fix.hi = provenance.hi - owner;
@@ -1805,6 +1808,10 @@ void VM::execute_frame() {
         v.origin.path = intern(path);
       }
       break;
+    case Packed:
+      v = a;
+      v.origin.packing = uint8_t(a.alignment(x.imm));
+      break;
     case UnionField:
       v = project(a, x, x.args.size() == 2 ? b.bits : uint64_t(x.imm));
       break;
@@ -1965,7 +1972,7 @@ void VM::execute_frame() {
     case AtomicLoad:
     case Load: {
       int n = size(x.type);
-      auto [m, o] = resolve(a, n, false, n);
+      auto [m, o] = resolve(a, n, false, x.op == Load ? a.alignment(n) : n);
       if (x.op == Load || x.op == AtomicLoad) {
         auto requested = x.op == Load ? MemoryOrder::Relaxed : order(x);
         if (detector)
@@ -2008,7 +2015,8 @@ void VM::execute_frame() {
     case AtomicStore:
     case Store: {
       int n = size(types[s]);
-      auto [region, at] = resolve(a, n, true, n);
+      auto [region, at] =
+          resolve(a, n, true, x.op == Store ? a.alignment(n) : n);
       auto requested = x.op == Store ? MemoryOrder::Relaxed : order(x);
       if (detector)
         detector->access(x, steps, current->id, a.bits, n, true, requested);

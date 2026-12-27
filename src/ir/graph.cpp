@@ -242,6 +242,10 @@ void Module::verify() const {
           reject("relocation outside its union path");
       }
       symbol(r.symbol);
+      if (r.packing &&
+          (target.arch != Target::VM || r.packing < 1 || r.packing > 16 ||
+           !std::has_single_bit(unsigned(r.packing))))
+        reject("invalid relocation packing in '" + d.name + "'");
       if (dll_imports.contains(r.symbol))
         reject("static relocation to DLL import '" + r.symbol + "'");
       if (tls.contains(r.symbol))
@@ -414,6 +418,12 @@ void Module::verify() const {
         check(t == Ptr && arg(0) == Ptr && x.imm > 0 &&
                   (x.extra == 0 || x.extra == 1),
               "expected byte extent");
+        break;
+      case Packed:
+        arity(1);
+        check(t == Ptr && arg(0) == Ptr && x.imm >= 1 && x.imm <= 16 &&
+                  std::has_single_bit(unsigned(x.imm)) && !x.extra,
+              "invalid packed alignment");
         break;
       case UnionField: {
         if (x.args.size() == 2)

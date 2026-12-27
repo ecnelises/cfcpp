@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <climits>
 #include <map>
+#include <numeric>
 
 namespace cf::front {
 bool empty_class(Ty type) {
@@ -283,17 +284,67 @@ bool incoming_conflicts(const Record &record, const Variable *stop, Ty incoming,
 }
 } // namespace
 
-void place_field(Record &record, Variable &field) {
+static int required_alignment(Ty type) {
+  while (type->array())
+    type = type->elem;
+  if (!type->object())
+    return 1;
+  auto r = type->record;
+  return std::max(r->declared_alignment.requested, r->required_alignment);
+}
+
+int field_alignment(Ty type, int packing) {
+  int natural = type->ref() ? 8 : type->align();
+  if (!packing || natural <= packing)
+    return natural;
+  return std::max(packing, required_alignment(type));
+}
+
+int access_packing(const Variable &field) {
+  auto r = field.owner;
+  if (!r || (!field.packing && !r->end_packing && !field.is_bit_field()))
+    return 0;
+  // A bit-field can share an earlier allocation unit. If packing
+  // changed at the closing brace, account for the array stride too.
+  int natural = field.type->ref() ? 8 : field.type->align();
+  int alignment = std::gcd(std::gcd(r->align, r->size), field.offset);
+  return alignment < std::min(natural, 8) ? alignment : 0;
+}
+
+void align_base(Record &record, Variable &base) {
+  base.packing = record.packing;
+  base.alignment = field_alignment(base.type, base.packing);
+  record.align = std::max(record.align, base.alignment);
+  record.required_alignment =
+      std::max(record.required_alignment, required_alignment(base.type));
+}
+
+void place_field(Record &record, Variable &field, const Target &target) {
   auto type = field.type;
+  record.required_alignment =
+      std::max({record.required_alignment, required_alignment(type),
+                field.declared_alignment.requested});
   int bytes = type->ref() ? 8 : type->size();
   int width = field.bit_width;
   int align = field.alignment;
-  if (width != 0)
+  bool windows = target.windows_x64();
+  bool union_bits = target.abi == Target::MSVC && record.is_union && width >= 0;
+  // On Windows a zero-width field affects layout only immediately
+  // after a nonzero bit-field. It ends the preceding allocation unit
+  // and can raise both the next offset and the structure's alignment.
+  if (windows && width == 0 && !record.unit_bytes) {
+    field.offset = record.is_union ? 0 : record.size;
+    return;
+  }
+  // MSVC reserves a unit for a union bit-field but does not use it
+  // to raise the alignment of the union.
+  bool share = width > 0 && !record.is_union && record.unit_bytes == bytes &&
+               width <= bytes * 8 - record.used_bits;
+  if (!union_bits && (windows ? !share : width != 0))
     record.align = std::max(record.align, align);
   // Allocation units are aligned to the declared type. Adjacent fields
   // share one unit when their storage sizes agree and the new value fits.
-  if (width > 0 && !record.is_union && record.unit_bytes == bytes &&
-      width <= bytes * 8 - record.used_bits) {
+  if (share) {
     field.offset = record.size - bytes;
     field.bit_shift = record.used_bits;
     record.used_bits += width;
@@ -321,7 +372,7 @@ void place_field(Record &record, Variable &field) {
     while (incoming_conflicts(record, &field, type, field.offset))
       field.offset = int(align_up(field.offset + 1, align));
   }
-  if (width == 0)
+  if (width == 0 && !union_bits)
     bytes = 0;
   else if (width > 0) {
     if (width > bytes * 8)
@@ -350,6 +401,10 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
   row["class_key"] = r.is_union ? "union" : r.is_class ? "class" : "struct";
   row["size"] = r.size;
   row["alignment"] = r.align;
+  if (r.packing)
+    row["packing"] = int(r.packing);
+  if (r.end_packing)
+    row["end_packing"] = int(r.end_packing);
   row["base_size"] = r.base_size();
   row["table_count"] = unsigned(r.tables.size());
   if (r.declared_alignment.requested >= 0)
@@ -382,6 +437,8 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
       slot["no_unique_address"] = true;
     if (v.mutable_field)
       slot["mutable"] = true;
+    if (v.packing)
+      slot["packing"] = int(v.packing);
     if (v.declared_alignment.requested >= 0)
       slot["requested_alignment"] = v.declared_alignment.requested;
     if (v.is_bit_field()) {
@@ -413,7 +470,7 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
   event.finish("complete");
 }
 
-void place_empty_bases(Record &record) {
+static void place_empty_bases(Record &record, const Target &target) {
   if (record.bases.empty() || !standard_layout(record.type))
     return;
   // [class.mem.general] Every base subobject and the first member
@@ -422,11 +479,33 @@ void place_empty_bases(Record &record) {
   for (auto base : record.bases) {
     base->offset = 0;
     if (!empty_class(base->type))
-      size = base->type->size();
+      size = base->type->record->base_size();
   }
   record.size = size;
   record.used_bits = record.unit_bytes = 0;
   for (auto field : declarations(&record))
-    place_field(record, *field);
+    place_field(record, *field, target);
+}
+
+void finish_layout(Record &record, const Target &target) {
+  place_empty_bases(record, target);
+  // Microsoft lays out the non-virtual part of a base before rounding
+  // for an alignment on the class itself. A derived member can use
+  // that final padding, but not padding required by an aligned field.
+  auto requested = record.declared_alignment.requested;
+  if (target.abi == Target::MSVC && requested > record.align) {
+    if (!record.embedded_size)
+      record.embedded_size =
+          int(align_up(std::max(1, record.size), record.align));
+    record.align = requested;
+  }
+  // MSVC rounds the size at the closing brace. A change inside the
+  // body can leave alignof(T) larger than the alignment of the stride.
+  int stride = record.align;
+  if (target.abi == Target::MSVC && record.end_packing)
+    stride = std::max({std::min(stride, int(record.end_packing)), requested,
+                       record.required_alignment});
+  record.size = int(align_up(std::max(1, record.size), stride));
+  record.complete = true;
 }
 } // namespace cf::front

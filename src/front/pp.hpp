@@ -20,7 +20,7 @@ struct Preprocessed {
   // changed. Dependency scans retain their results, including misses.
   vector<Json> queries;
   bool windows_x64 = false;
-  string text() const { return render(tokens); }
+  string text() const { return render(tokens, false, true); }
   Tokens parser_tokens() const;
 };
 struct Macro {
@@ -56,6 +56,13 @@ class Preprocessor {
     bool conflict = false;
   };
   std::unordered_map<string, vector<SavedMacro>> saved_macros;
+  struct PackState {
+    string name;
+    uint8_t alignment;
+  };
+  vector<PackState> pack_stack;
+  uint8_t packing = 0;
+  void pack_pragma(const Tokens &args, const Loc &loc);
   std::unordered_set<string> once, conflicts;
   MacroTable definitions;
   HeaderCache local_cache;
