@@ -5,6 +5,7 @@
 #include "ir/byte_state.hpp"
 #include "ir/choices.hpp"
 #include "ir/ir.hpp"
+#include <algorithm>
 #include <compare>
 #include <deque>
 #include <functional>

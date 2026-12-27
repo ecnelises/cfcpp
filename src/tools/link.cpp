@@ -246,8 +246,14 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
         !status)
       return std::unexpected(std::move(status).error());
   }
-  for (auto &file : objects)
-    inputs.push_back(fs::absolute(file).string());
+  for (auto &file : objects) {
+    // A bare Windows library name participates in LINK's /LIBPATH and
+    // LIB search. Keep explicit paths and response-file spellings literal.
+    bool search = t.os == Target::Windows && file.ends_with(".lib") &&
+                  !file.starts_with('@') && !file.starts_with('-') &&
+                  file.find_first_of("/\\:") == string::npos;
+    inputs.push_back(search ? file : fs::absolute(file).string());
+  }
   vector<string> args, tail;
   auto linker = [&](string fallback) {
     return opt.linker.empty() ? fallback : opt.linker;

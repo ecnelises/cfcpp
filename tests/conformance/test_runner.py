@@ -144,6 +144,9 @@ class TestHarness(unittest.TestCase):
             source = prefix / "install/bin"
             source.mkdir(parents=True)
             (source / tool_name("cfcpp")).write_bytes(b"first compiler")
+            archive = Path("cfcpp-imports/x64/kernel32.lib")
+            (source / archive).parent.mkdir(parents=True)
+            (source / archive).write_bytes(b"first imports")
             for name in TOOLS[1:]:
                 alias_tool(source / tool_name("cfcpp"), source / tool_name(name))
             headers = prefix / "install/lib/cfcpp/c++/include"
@@ -173,6 +176,8 @@ class TestHarness(unittest.TestCase):
             (base.parent / "emulate.py").write_bytes(b"changed test model")
             self.assertEqual((root / "models/emulate.py").read_bytes(), b"test model")
             (source / tool_name("cfcpp")).write_bytes(b"second compiler")
+            (source / archive).write_bytes(b"second imports")
+            self.assertEqual((binary / archive).read_bytes(), b"first imports")
             (headers / "string").write_bytes(b"second header")
             file.write_bytes(b"second case")
             self.assertEqual((binary / tool_name("cfcpp-fe")).read_bytes(), b"first compiler")
@@ -180,6 +185,10 @@ class TestHarness(unittest.TestCase):
             self.assertEqual(frozen[0].path.read_bytes(), b"first case")
             self.assertEqual(hashes["tools"]["cfcpp-vm"], hashes["tools"]["cfcpp"])
             verify_snapshot(root, hashes)
+            (binary / archive).write_bytes(b"modified imports")
+            with self.assertRaisesRegex(ValueError, "snapshot inputs changed: bin/cfcpp-imports"):
+                verify_snapshot(root, hashes)
+            (binary / archive).write_bytes(b"first imports")
             frozen[0].path.unlink()
             with self.assertRaisesRegex(ValueError, "snapshot inputs changed: cases"):
                 verify_snapshot(root, hashes)
@@ -881,6 +890,41 @@ class TestHarness(unittest.TestCase):
                 self.assertEqual(audit.native_header(path, bootstrap.DARWIN, executable=False), obj)
                 self.assertEqual(audit.native_header(path, bootstrap.DARWIN, executable=True), exe)
                 self.assertFalse(audit.native_header(path, bootstrap.LINUX, executable=exe))
+
+    def test_bootstrap_windows(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src/entry.cpp").write_text("int main() {}")
+            for target in bootstrap.WINDOWS:
+                options = SimpleNamespace(bootstrap_target=target, suite="bootstrap",
+                                          sysroot=None, stages=1, filter="", pattern=re.compile(""),
+                                          json=root / "report.json")
+                with patch.object(bootstrap, "native_host", return_value=False):
+                    with self.assertRaisesRegex(ValueError, "x64 Windows"):
+                        bootstrap.stage_directory(options)
+                with patch.object(bootstrap, "native_host", return_value=True):
+                    stage = bootstrap.stage_directory(options)
+                with patch.object(bootstrap, "check", return_value={"status": "DIFF"}):
+                    row, = bootstrap.sources(root, root / target, root, stage, options)
+                self.assertEqual(row["target"], target)
+                self.assertFalse(any("POSIX" in f or "sysroot" in f for f in row["flags"]))
+                path = stage / "file"
+                coff = struct.pack("<HH16x", 0x8664, 1)
+                big = struct.pack("<HHHH4x16s16xI8x", 0, 0xffff, 2, 0x8664,
+                                  bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8"), 65536)
+                dos = struct.pack("<2s58xI", b"MZ", 64)
+                def image(machine=0x8664, flags=2, magic=0x20b):
+                    return dos + struct.pack("<4sHH12xHHH66xH", b"PE\0\0", machine, 3,
+                                             240, flags, magic, 3)
+                for data, obj, exe in ((coff, True, False), (big, True, False),
+                                       (big[:40], False, False), (coff[:18], False, False),
+                                       (image(), False, True), (image(0xaa64), False, False),
+                                       (image(flags=0x2002), False, False),
+                                       (image(magic=0x10b), False, False), (dos, False, False)):
+                    path.write_bytes(data)
+                    self.assertEqual(audit.native_header(path, target, executable=False), obj)
+                    self.assertEqual(audit.native_header(path, target, executable=True), exe)
 
     def test_bootstrap_relative_paths(self):
         with TemporaryDirectory() as directory:

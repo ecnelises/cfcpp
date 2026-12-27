@@ -203,6 +203,51 @@ int main() {
         assert actual == expected, (target, opt, expected, actual)
 
 
+def check_bootstrap_services(driver, exe, target):
+    include = Path(__file__).resolve().parents[1] / "lib/runtime/windows/bootstrap"
+    run(driver, target, "-o", "child process.exe", "-", data=b"int main(){return 42;}")
+    source = br"""
+#include <windows.h>
+#include <bcrypt.h>
+#include <fcntl.h>
+#include <io.h>
+int main() {
+  LARGE_INTEGER frequency{};
+  FILETIME start, end, kernel, user;
+  if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0 ||
+      !GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user))
+    return 1;
+  unsigned char byte;
+  if (BCryptGenRandom(nullptr, &byte, 1, BCRYPT_USE_SYSTEM_PREFERRED_RNG))
+    return 2;
+  if (_setmode(_fileno(stdout), _O_BINARY) == -1 ||
+      _wcsnicmp(L"path", L"PATH", 4) ||
+      CompareStringOrdinal(L"abc", -1, L"ABC", -1, TRUE) != CSTR_EQUAL)
+    return 3;
+  wchar_t path[1024];
+  if (!GetModuleFileNameW(nullptr, path, 1024))
+    return 4;
+  STARTUPINFOW info{};
+  info.cb = sizeof(info);
+  PROCESS_INFORMATION child{};
+  wchar_t command[] = L"\"child process.exe\"";
+  auto env = GetEnvironmentStringsW();
+  if (!env || !CreateProcessW(nullptr, command, nullptr, nullptr, 0,
+                              CREATE_UNICODE_ENVIRONMENT, env, nullptr, &info, &child))
+    return 5;
+  FreeEnvironmentStringsW(env);
+  CloseHandle(child.hThread);
+  DWORD result;
+  bool ok = WaitForSingleObject(child.hProcess, 10000) == WAIT_OBJECT_0 &&
+            GetExitCodeProcess(child.hProcess, &result);
+  CloseHandle(child.hProcess);
+  return ok ? int(result) : 6;
+}
+"""
+    run(driver, target, "-I" + str(include), "-", "bcrypt.lib", "-o", exe, data=source)
+    run(exe, expected=42)
+
+
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
@@ -254,6 +299,7 @@ int main(int argc, char **argv) {
         if host == "x86_64-windows":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                check_bootstrap_services(driver, exe, "--target=" + target)
                 check_function_try(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)

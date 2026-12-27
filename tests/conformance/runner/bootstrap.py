@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from tempfile import mkdtemp
 
-from .audit import DARWIN, LINUX, check, invoke, native_header, object_verdict, verdict
+from .audit import DARWIN, LINUX, WINDOWS, check, invoke, native_header, object_verdict, verdict
 from .plan import DRAFTS, require
 from .snapshot import TOOLS, alias_tool, copy_inputs, digest
 
@@ -17,6 +17,8 @@ int main() { return plus_two(40); }
 
 
 def native_host(options):
+    if options.bootstrap_target in WINDOWS:
+        return platform.system() == "Windows" and platform.machine().lower() in ("amd64", "x86_64")
     if options.bootstrap_target == DARWIN:
         return platform.system() == "Darwin" and platform.machine() == "arm64"
     return (platform.system() == "Linux" and platform.machine() == "x86_64"
@@ -24,16 +26,21 @@ def native_host(options):
 
 
 def stage_directory(options, number=1):
-    if options.sysroot is None:
+    windows = options.bootstrap_target in WINDOWS
+    if windows:
+        require(options.sysroot is None, "Windows bootstrap uses the host toolchain")
+        require(native_host(options), "Windows bootstrap requires an x64 Windows host")
+    elif options.sysroot is None:
         require(options.stages == 1, "additional stages need --bootstrap-sysroot")
         require(options.bootstrap_target == LINUX, "a Darwin bootstrap needs --bootstrap-sysroot")
         return None
     require(options.suite == "bootstrap", "a bootstrap sysroot requires --suite bootstrap")
-    root = options.sysroot.resolve(strict=True)
-    require((root / "usr/include").is_dir(), "expected a sysroot with usr/include")
-    if options.bootstrap_target == DARWIN:
-        require((root / "usr/lib/libSystem.tbd").is_file(), "expected a macOS SDK with libSystem")
-    options.sysroot = root
+    if not windows:
+        root = options.sysroot.resolve(strict=True)
+        require((root / "usr/include").is_dir(), "expected a sysroot with usr/include")
+        if options.bootstrap_target == DARWIN:
+            require((root / "usr/lib/libSystem.tbd").is_file(), "expected a macOS SDK with libSystem")
+        options.sysroot = root
     if options.stages > 1:
         require(native_host(options) and not options.filter,
                 "additional stages need an unfiltered native build with a host-compatible sysroot")
@@ -52,12 +59,15 @@ def sources(binary, work, project, stage, options):
         # translation unit even if the working tree subsequently changes.
         shutil.copytree(src, stage / "src")
         target = options.bootstrap_target
-        flags = ["--sysroot=" + str(options.sysroot), "-D_POSIX_C_SOURCE=200809L"]
+        if target not in WINDOWS:
+            flags = ["--sysroot=" + str(options.sysroot), "-D_POSIX_C_SOURCE=200809L"]
         if target == DARWIN:
             # Only the compiler build uses the narrow Darwin ABI declarations.
             flags.append("-Ilib/cfcpp/runtime/darwin/bootstrap")
-        else:
+        elif target == LINUX:
             flags.append("-D_DEFAULT_SOURCE=1")
+        elif target in WINDOWS:
+            flags.append("-Ilib/cfcpp/runtime/windows/bootstrap")
     for path in sorted(src.rglob("*.cpp")):
         name = path.relative_to(work).as_posix()
         if not options.pattern.search(name):
@@ -80,19 +90,24 @@ def link_stage(binary, work, stage, rows, options):
     objects = [stage / r["object"] for r in rows]
     for obj, row in zip(objects, rows):
         require(digest(obj) == row["object_sha256"], f"object changed before link: {obj}")
-    output = stage / "bin/cfcpp"
-    output.parent.mkdir()
     target = options.bootstrap_target
-    flags = ["--target=" + target, "--sysroot=" + str(options.sysroot)]
-    commands = [("link", [binary / "cfcpp", *flags, *objects, "-o", output])]
+    suffix = ".exe" if target in WINDOWS else ""
+    output = stage / ("bin/cfcpp" + suffix)
+    smoke = stage / ("smoke" + suffix)
+    output.parent.mkdir()
+    flags = ["--target=" + target]
+    if options.sysroot is not None:
+        flags.append("--sysroot=" + str(options.sysroot))
+    libraries = ["bcrypt.lib"] if target in WINDOWS else []
+    commands = [("link", [binary / "cfcpp", *flags, *objects, *libraries, "-o", output])]
     native = native_host(options)
     if native:
         (stage / "smoke.cpp").write_text(SMOKE)
         commands.extend([
             ("smoke", [output, "--target=vm", "--run", "--json", "smoke.cpp"]),
             ("native-build", [output, *flags, "-std=c++23",
-                              "smoke.cpp", "-o", stage / "smoke"]),
-            ("native-run", [stage / "smoke"]),
+                              "smoke.cpp", "-o", smoke]),
+            ("native-run", [smoke]),
         ])
     result = {}
     for phase, command in commands:
@@ -119,12 +134,12 @@ def link_stage(binary, work, stage, rows, options):
             result["binary_sha256"] = digest(output)
             for tool in TOOLS:
                 if tool != "cfcpp":
-                    alias_tool(output, output.parent / tool)
+                    alias_tool(output, output.parent / (tool + suffix))
             shutil.copytree(work / "lib/cfcpp", stage / "lib/cfcpp")
         elif phase == "native-build":
-            if not native_header(stage / "smoke", target, executable=True):
+            if not native_header(smoke, target, executable=True):
                 return dict(result, status="ERROR", detail="invalid native smoke executable")
-            result["native_sha256"] = digest(stage / "smoke")
+            result["native_sha256"] = digest(smoke)
         elif phase == "smoke":
             result["smoke_sha256"] = digest(stage / "smoke.cpp")
             try:

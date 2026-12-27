@@ -20,7 +20,7 @@ from runner import bootstrap, limits
 from runner.audit import check, control
 from runner.plan import BASE, DRAFTS, index, require
 from runner.pins import consumer_jobs, consumer_source, expectation, profiles
-from runner.snapshot import digest, snapshot_tools, tree_digest, verify_snapshot
+from runner.snapshot import digest, snapshot_tools, tool_name, tree_digest, verify_snapshot
 
 ROOT = BASE.parents[1]
 DATA = BASE / "upstream"
@@ -217,7 +217,8 @@ def main():
                         help="also try pinned future issue profiles for C++26 library consumers")
     parser.add_argument("--implementations", action="store_true",
                         help="also compile the complete amalgamated Catch2 implementation")
-    parser.add_argument("--bootstrap-target", choices=(bootstrap.LINUX, bootstrap.DARWIN),
+    parser.add_argument("--bootstrap-target", choices=(bootstrap.LINUX, bootstrap.DARWIN,
+                                                       *bootstrap.WINDOWS),
                         default=bootstrap.LINUX, help="target for native bootstrap objects")
     parser.add_argument("--bootstrap-sysroot", type=Path, dest="sysroot",
                         help="build native objects using a Linux sysroot or macOS SDK")
@@ -270,7 +271,8 @@ def main():
                 report["source_sha256"] = tree_digest(work / "src")
                 if stage:
                     outcome = bootstrap.link_stage(binary, work, stage, rows, options)
-                    report["stage1"] = {"directory": str(stage), "sysroot": str(options.sysroot),
+                    sysroot = str(options.sysroot) if options.sysroot else None
+                    report["stage1"] = {"directory": str(stage), "sysroot": sysroot,
                                         **outcome}
                     print(json.dumps(report["stage1"])[:500], flush=True)
                     previous = list(rows)
@@ -278,7 +280,7 @@ def main():
                         if outcome["status"] != "PASS":
                             break
                         binary = stage / "bin"
-                        require(digest(binary / "cfcpp") == outcome["binary_sha256"] and
+                        require(digest(binary / tool_name("cfcpp")) == outcome["binary_sha256"] and
                                 tree_digest(work / "src") == report["source_sha256"] and
                                 tree_digest(work / "lib/cfcpp") == artifacts["library"],
                                 "bootstrap inputs changed between stages")
@@ -288,7 +290,7 @@ def main():
                         previous = rows[start:]
                         outcome = bootstrap.link_stage(binary, work, stage, previous, options)
                         label = f"stage{number}"
-                        report[label] = {"directory": str(stage), "sysroot": str(options.sysroot),
+                        report[label] = {"directory": str(stage), "sysroot": sysroot,
                                          "identical_objects": sum(r.get("identical", False)
                                                                   for r in previous),
                                          "object_count": len(previous), **outcome}

@@ -48,6 +48,7 @@ def verify_snapshot(root, artifacts):
     for name, expected in artifacts["tools"].items():
         require(digest(root / "bin" / tool_name(name)) == expected, f"snapshot tool changed: {name}")
     for key, directory in (("library", "lib/cfcpp"), ("cases", "cases"),
+                           ("windows_imports", "bin/cfcpp-imports"),
                            ("emulator_models", "models")):
         if key in artifacts:
             require(tree_digest(root / directory) == artifacts[key],
@@ -74,6 +75,13 @@ def snapshot_tools(source, destination, base=BASE, driver=None):
             shutil.copy(path, binary / tool_name(name))
     artifacts = {"tools": {name: digest(binary / tool_name(name)) for name in TOOLS},
                  "library": tree_digest(library)}
+    # The Windows driver checks each cached library against its adjacent
+    # definition before use. Preserve both, including the stale-cache fallback.
+    imports = original.parent / "cfcpp-imports"
+    if imports.is_dir():
+        frozen = binary / imports.name
+        copy_inputs(imports, frozen)
+        artifacts["windows_imports"] = tree_digest(frozen)
     return binary, artifacts
 
 

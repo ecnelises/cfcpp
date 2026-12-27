@@ -31,6 +31,11 @@ On each run, the compiler, tools, target standard library, simulation loader, an
 
 Under the same source code, standard version, target, and frontend options, the tester first generates and independently validates an unoptimized IR, then feeds the identical bytes to each optimization level. Each level independently runs the optimizer, code generation, linking, and execution using a separate working directory. The `front_ir_sha256` recorded for each item can be used to verify that the inputs for each level are identical. Failed translations are not reused. Specifying `--repeat-front` allows each optimization level to translate independently from the source code. Since the IR contains paths from the snapshot directory, cross-round comparisons should use the digests of the test case, compiler, and libraries.
 
+When the driver has a sibling `cfcpp-imports` directory, the snapshot also
+copies and hashes it as `windows_imports`. A Windows link can reuse each
+prebuilt import library whose saved definition matches the frozen runtime.
+The driver regenerates missing or stale imports in its temporary directory.
+
 ### Standards inventory
 
 `make inventory` writes `build/inventory.json` with a per-edition breakdown

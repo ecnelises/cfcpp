@@ -394,7 +394,7 @@ The portable census translates each `src/**/*.cpp` independently in
 C++23 for the VM. Each successful row has passed preprocessing, checking,
 lowering and CFIR verification. POSIX host services need a native sysroot.
 The native audit checks the target, file type and digest of each ELF
-or Mach-O object. It defaults to x86-64 Linux. A filtered run, for example
+or Mach-O object, or AMD64 COFF including bigobj. It defaults to x86-64 Linux. A filtered run, for example
 `--filter src/backend/elf.cpp`, skips linking.
 
 On arm64 macOS use the installed macOS SDK. Only the bootstrap build
@@ -405,7 +405,8 @@ linker inputs. This exercises the compiler's own host dependencies.
 Other SDK headers can still require unsupported types or attributes.
 
 A full native run links the first stage. On x86-64 Linux with
-`--bootstrap-sysroot /` or arm64 macOS with the Darwin target, the
+`--bootstrap-sysroot /`, arm64 macOS with the Darwin target, or x64
+Windows with either Windows target, the
 new compiler runs a local template example in the VM, then builds and
 runs the same example natively. Both checks expect 42 with empty output.
 Cross builds stop after the link check.

@@ -16,6 +16,26 @@ Both define `_WIN32` and `_WIN64`. The first defines `__MINGW32__` and
 `__CFCPP__` and leaves `_MSC_VER` undefined. Select the same target
 for each translation unit and the link.
 
+## Bootstrap audit
+
+In an x64 Developer PowerShell, use the host SDK and linker without a
+sysroot. Run one profile at a time. The [audit](audit.md#rebuild-the-compiler)
+stores intermediate objects beside the report. Add
+`--filter '^src/tools/'` for a translation-only subset with object checks.
+
+```powershell
+python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --bootstrap-target x86_64-windows-msvc --memory-mib 2048 --timeout 180 --progress 1 --json build-win/bootstrap-msvc.json
+python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --bootstrap-target x86_64-windows --memory-mib 2048 --timeout 180 --progress 1 --json build-win/bootstrap-windows.json
+```
+
+Only these builds add [narrow host declarations](../lib/runtime/windows/bootstrap)
+for process creation, clocks, random bytes and binary streams. The build
+links the SDK's `bcrypt.lib`. Ordinary target programs keep their original
+include paths. The runner checks AMD64 COFF objects, PE32+ console images,
+and both VM and native execution of a small template program by a linked
+compiler. A failed translation prevents linking. An object count alone
+does not establish self-hosting.
+
 ## Windows declarations
 
 Both x64 targets accept the Microsoft
@@ -106,7 +126,9 @@ The hosted MSVC target uses the SDK console startup and dynamic CRT
 libraries on Windows. CMake records the linker and the x64 library paths
 from the toolchain environment so the driver can also run in a regular
 PowerShell session. Use `--ld=path` to change the linker. The driver maps
-`-Ldir -lpeer` to a library search for `peer.lib`. For a separate SDK
+`-Ldir -lpeer` to a library search for `peer.lib`. Both Windows profiles
+also pass a bare `peer.lib` through to LINK for library search. Use
+`.\peer.lib` to require a file in the current directory. For a separate SDK
 tree, `--sysroot=dir` searches `lib`, `lib/x64`, `lib/ucrt/x64` and
 `lib/um/x64` below the root. Target headers still come from cfcpp.
 

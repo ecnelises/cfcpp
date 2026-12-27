@@ -12,6 +12,7 @@ from .plan import require
 
 LINUX = "x86_64-linux"
 DARWIN = "aarch64-darwin"
+WINDOWS = ("x86_64-windows", "x86_64-windows-msvc")
 
 
 def invoke(command, work, options, *, file_mib=64):
@@ -20,7 +21,7 @@ def invoke(command, work, options, *, file_mib=64):
                                 file_mib=file_mib, output_bytes=65536,
                                 env=dict(os.environ, SOURCE_DATE_EPOCH="0", LC_ALL="C"))
     except limits.MemoryLimit as exc:
-        return -signal.SIGKILL, b"", str(exc).encode()
+        return -getattr(signal, "SIGKILL", 9), b"", str(exc).encode()
     return result.returncode, result.stdout, result.stderr
 
 
@@ -99,7 +100,7 @@ def check(binary, work, source, year, includes, expect, options, *, bootstrap=Fa
             steps.extend([("lower", [binary / "cfcpp-fe", *flags, source, "-o", ir]),
                           ("verify", [binary / "cfcpp-opt", "--json", "--verify", ir])])
         if object_file:
-            require(bootstrap and target in (LINUX, DARWIN), "unexpected native output")
+            require(bootstrap and target in (LINUX, DARWIN, *WINDOWS), "unexpected native output")
             object_file.parent.mkdir(exist_ok=True, parents=True)
             steps.append(("object", [binary / "cfcpp-codegen", "--json", "-c", ir,
                                      "-o", object_file]))
@@ -119,11 +120,43 @@ def check(binary, work, source, year, includes, expect, options, *, bootstrap=Fa
     return object_verdict(object_file, target) if object_file else value
 
 
+def windows_header(stream, executable):
+    """Distinguish AMD64 COFF, bigobj and PE32+ console programs."""
+    data = stream.read(64)
+    if executable:
+        if len(data) < 64 or data[:2] != b"MZ":
+            return False
+        offset, = struct.unpack_from("<I", data, 60)
+        if offset < 64:
+            return False
+        stream.seek(offset)
+        pe = stream.read(94)
+        if len(pe) != 94 or pe[:4] != b"PE\0\0":
+            return False
+        machine, sections, size, flags, magic = struct.unpack_from("<HH12xHHH", pe, 4)
+        subsystem, = struct.unpack_from("<H", pe, 92)
+        return (machine == 0x8664 and sections > 0 and size >= 70 and
+                flags & 0x2002 == 2 and magic == 0x20b and subsystem == 3)
+    if len(data) < 20:
+        return False
+    if data.startswith(b"\0\0\xff\xff"):
+        if len(data) < 56:
+            return False
+        version, machine = struct.unpack_from("<HH", data, 4)
+        sections, = struct.unpack_from("<I", data, 44)
+        return (version == 2 and machine == 0x8664 and sections > 0 and
+                data[12:28] == bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8"))
+    machine, sections, size, flags = struct.unpack_from("<HH12xHH", data)
+    return machine == 0x8664 and sections > 0 and size == 0 and not flags & 0x2002
+
+
 def native_header(path, target, *, executable):
     """Check the file format, architecture and file kind of each new output."""
     if not path.is_file():
         return False
     with path.open("rb") as stream:
+        if target in WINDOWS:
+            return windows_header(stream, executable)
         header = stream.read(32)
     if target == DARWIN:
         if len(header) != 32:

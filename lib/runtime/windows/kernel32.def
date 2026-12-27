@@ -1,9 +1,11 @@
 LIBRARY kernel32.dll
 EXPORTS
     CloseHandle
+    CompareStringOrdinal
     CreateDirectoryW
     CreateFileW
     CreateHardLinkW
+    CreateProcessW
     CreateSymbolicLinkW
     DeleteFileW
     DeviceIoControl
@@ -11,19 +13,25 @@ EXPORTS
     FindFirstFileW
     FindNextFileW
     FormatMessageW
+    FreeEnvironmentStringsW
     FreeLibrary
     GetActiveProcessorCount
     GetCurrentDirectoryW
+    GetCurrentProcess
     GetCurrentThreadId
     GetDiskFreeSpaceExW
     GetDynamicTimeZoneInformation
+    GetEnvironmentStringsW
+    GetExitCodeProcess
     GetFileAttributesW
     GetFileInformationByHandle
     GetFileInformationByHandleEx
     GetFinalPathNameByHandleW
     GetFullPathNameW
     GetLastError
+    GetModuleFileNameW
     GetProcAddress
+    GetProcessTimes
     GetSystemTimePreciseAsFileTime
     GetTempPathW
     LoadLibraryW
