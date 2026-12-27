@@ -121,16 +121,16 @@ Expr Parser::named(string name, Loc loc) {
       return member(object, v->binding->var->name, loc, false);
     }
     if (v->storage == Storage::Enumerator) {
-      // A no-op cast of a bound constant must not change the dependence
-      // of later references to the same argument.
-      if (v->folded->type_dependence != TypeDependence::Infer) {
-        auto result = &ctx.nodes.emplace_back(*v->folded);
-        result->loc = loc;
+      // Enum literals are diagnosed at the use of the enumerator.
+      if (v->type->k == K::Enum && v->folded->kind == N::Literal) {
+        auto result = ctx.literal(loc, v->type, v->folded->bits);
+        result->type_dependence = v->folded->type_dependence;
         return result;
       }
-      // Preserve the use site for narrowing and other conversion diagnostics.
-      if (v->type->k == K::Enum && v->folded->kind == N::Literal)
-        return ctx.literal(loc, v->type, v->folded->bits);
+      // Keep the template argument's location for diagnostics. Isolate
+      // no-op casts from later uses of the same folded expression.
+      if (v->folded->type_dependence != TypeDependence::Infer)
+        return &ctx.nodes.emplace_back(*v->folded);
       return v->folded;
     }
     return id_expression(v, loc);
