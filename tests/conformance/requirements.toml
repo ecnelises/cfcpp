@@ -4043,3 +4043,10 @@ claim = "Share parameter objects for equivalent structural arguments across tran
 support = "partial"
 positive = ["templates/identity-parameter-subobjects", "templates/identity-member-address"]
 boundary = ["templates/identity-local-structural"]
+
+[thread-exit-order]
+clause = "basic.start.term"
+claim = "Destroy thread-local objects on normal exit before static teardown and drain objects newly initialized by a thread-local destructor."
+support = "partial"
+positive = ["language/thread-local-exit", "library/termination-return"]
+boundary = ["library/termination-thread-nested"]

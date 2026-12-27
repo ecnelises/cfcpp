@@ -398,10 +398,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     // Folding byte-identical COMDATs also merges the observable addresses
     // of distinct template specializations. Keep their C++ identities.
     auto pe_linker = linker(windows_linker());
-    bool sdk = hosted &&
-               (opt.sysroot.empty() ? Target::host().os == Target::Windows &&
-                                          (t.abi == Target::MSVC || opt.shared)
-                                    : t.abi == Target::MSVC);
+    bool sdk = opt.uses_windows_sdk(t);
     args = {pe_linker,
             "/nologo",
             "/opt:noicf",

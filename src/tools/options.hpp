@@ -55,6 +55,12 @@ struct Options : CompileRequest {
   uint64_t stack_reserve = 0;
   bool shared = false;
   string implib;
+  bool uses_windows_sdk(Target t) const {
+    return t.os == Target::Windows && !freestanding && !nostdlib &&
+           (sysroot.empty() ? Target::host().os == Target::Windows &&
+                                  (t.abi == Target::MSVC || shared)
+                            : t.abi == Target::MSVC);
+  }
   string scan_format = "p1689";
   Result<void> parse(int argc, char **argv);
   Result<int> send(string_view data) const;

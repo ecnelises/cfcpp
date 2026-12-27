@@ -845,7 +845,8 @@ std::unordered_set<string> select_definitions(ir::Module &m,
       mark(f.symbol);
   // These callbacks are reached from the process or thread exit path.
   for (auto &f : m.functions)
-    if (f.name == "__cf_tls_fini" || f.name == "__cf_tls_callback")
+    if (f.name == "__cf_tls_fini" || f.name == "__cf_tls_callback" ||
+        f.name == "__cf_tls_sdk_callback")
       mark(f.name);
   for (auto &f : m.functions) {
     functions[f.name] = &f;
@@ -891,9 +892,68 @@ void windows_image_kind(ir::Module &m) {
   ir::Builder b{kind};
   b.emit(ir::Ret, ir::Void, {b.literal(0, ir::Bool)});
 }
+// Hosted Microsoft x64 objects use the SDK's TLS directory and the
+// same per-thread destructor list as cl. One registered thunk takes
+// one node off our chain, leaving interleaved cl destructors in order.
+// A recursive drain (e.g. notify_all_at_thread_exit) can empty it first.
+void sdk_thread_exit(ir::Module &m) {
+  windows_image_kind(m);
+  m.data.push_back(
+      {"__cf_tls_process_exit", string(1, 0), 1, false, false, {}, true});
+  auto &callback = m.functions.emplace_back();
+  callback.name = "__cf_tls_sdk_callback";
+  callback.params = {ir::Ptr, ir::U32, ir::Ptr};
+  callback.weak = true;
+  ir::Builder c{callback};
+  int reason = c.emit(ir::Arg, ir::U32, {}, 1);
+  int process = c.emit(ir::Eq, ir::Bool, {reason, c.literal(0, ir::U32)});
+  int check = c.label(), mark = c.label(), leave = c.label();
+  c.branch(process, check, leave);
+  c.mark(check);
+  c.branch(c.emit(ir::Call, ir::Bool, {}, 0, 0, "__cf_tls_is_dll"), leave,
+           mark);
+  c.mark(mark);
+  // A normal exit already drained the EXE list in the UCRT. The loader
+  // still calls the SDK TLS callback after _Exit and quick_exit. Mark
+  // that phase before the SDK would run our remaining EXE destructors.
+  int state = c.emit(ir::Addr, ir::Ptr, {}, 0, 0, "__cf_tls_process_exit");
+  c.emit(ir::Store, ir::Void, {state, c.literal(1, ir::U8)});
+  c.jump(leave);
+  c.mark(leave);
+  c.emit(ir::Ret);
+
+  // Save the older node before entering a destructor. New cfcpp objects
+  // constructed during the callback must also finish before we return to
+  // the CRT. Appending new callbacks to a list already being torn down
+  // can leave them uncalled, or move an older node out of order.
+  m.data.push_back(
+      {"__cf_tls_draining", string(1, 0), 1, false, false, {}, true});
+  m.data.back().thread_storage = true;
+  auto &step = m.functions.emplace_back();
+  step.name = "__cf_tls_pop";
+  step.weak = true;
+  ir::Builder b{step};
+  int flag = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, "__cf_tls_process_exit");
+  int skip = b.emit(ir::Load, ir::U8, {flag});
+  int test = b.label(), pop = b.label(), done = b.label();
+  b.branch(b.emit(ir::Cast, ir::Bool, {skip}), done, test);
+  b.mark(test);
+  int top = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, "__cf_tls_top");
+  int node = b.emit(ir::Load, ir::Ptr, {top});
+  b.branch(b.emit(ir::Ne, ir::Bool, {node, b.literal(0, ir::Ptr)}), pop, done);
+  b.mark(pop);
+  int next = b.emit(ir::Add, ir::Ptr, {node, b.literal(8, ir::I64)});
+  int stop = b.emit(ir::Load, ir::Ptr, {next});
+  int draining = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, "__cf_tls_draining");
+  b.emit(ir::Store, ir::Void, {draining, b.literal(1, ir::U8)});
+  b.emit(ir::Call, ir::Void, {stop}, 0, 0, "__cf_tls_fini");
+  b.emit(ir::Store, ir::Void, {draining, b.literal(0, ir::U8)});
+  b.mark(done);
+  b.emit(ir::Ret);
+}
 // Destructors are linked in actual order of completion. A destructor may
 // register another one, so unlink each node before calling its function.
-void thread_finalizers(ir::Module &m, bool process_detach) {
+void thread_finalizers(ir::Module &m, const CompileRequest &opt) {
   m.data.push_back({"__cf_tls_top", string(8, 0), 8, false, false, {}, true});
   m.data.back().thread_storage = true;
   auto &f = m.functions.emplace_back();
@@ -901,11 +961,17 @@ void thread_finalizers(ir::Module &m, bool process_detach) {
   f.params = {ir::Ptr};
   f.weak = true;
   ir::Builder b{f};
+  bool sdk = use_sdk_tls(opt);
+  int stop = sdk ? b.emit(ir::Arg, ir::Ptr, {}, 0) : 0;
   int top = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, "__cf_tls_top");
   int test = b.label(), pop = b.label(), done = b.label();
   b.mark(test);
   int node = b.emit(ir::Load, ir::Ptr, {top});
-  b.branch(b.emit(ir::Ne, ir::Bool, {node, b.literal(0, ir::Ptr)}), pop, done);
+  int more = b.emit(ir::Ne, ir::Bool, {node, b.literal(0, ir::Ptr)});
+  if (sdk)
+    more = b.emit(ir::BitAnd, ir::Bool,
+                  {more, b.emit(ir::Ne, ir::Bool, {node, stop})});
+  b.branch(more, pop, done);
   b.mark(pop);
   int next = b.emit(ir::Add, ir::Ptr, {node, b.literal(8, ir::I64)});
   b.emit(ir::Store, ir::Void, {top, b.emit(ir::Load, ir::Ptr, {next})});
@@ -913,7 +979,12 @@ void thread_finalizers(ir::Module &m, bool process_detach) {
   b.jump(test);
   b.mark(done);
   b.emit(ir::Ret);
+  if (sdk) {
+    sdk_thread_exit(m);
+    return;
+  }
   if (m.target.os == Target::Windows) {
+    bool process_detach = !use_atexit(opt);
     if (!process_detach)
       windows_image_kind(m);
     auto &callback = m.functions.emplace_back();
@@ -1011,8 +1082,9 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
   }
   if (!end.empty() || (m.target.os == Target::Windows &&
                        std::ranges::any_of(m.data, &ir::Data::thread_storage)))
-    thread_finalizers(m, !use_atexit(ctx.opt));
-  if (!end.empty() && m.target.os == Target::Windows && use_atexit(ctx.opt))
+    thread_finalizers(m, ctx.opt);
+  if (!end.empty() && m.target.os == Target::Windows && use_atexit(ctx.opt) &&
+      !use_sdk_tls(ctx.opt))
     windows_thread_exit(m);
   for (auto v : end) {
     m.data.push_back({v->finalizer + ".link", string(16, 0), 8, true});
@@ -1117,6 +1189,7 @@ ir::Module lower(Context &ctx) {
     opts.epoch = ctx.opt.epoch;
     opts.warning = ctx.opt.warning;
     opts.cross_linux = ctx.opt.cross_linux;
+    opts.windows_sdk = ctx.opt.windows_sdk;
     opts.target = ctx.opt.target;
     opts.dialect = ctx.opt.dialect;
     opts.resources = ctx.opt.resources;

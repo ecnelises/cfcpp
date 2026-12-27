@@ -233,6 +233,8 @@ if __name__ == "__main__":
     print("8 mixed x64 data member pointer executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_pack.cpp")
     print("8 mixed x64 packed layout executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_threads.cpp")
+    print("8 mixed x64 TLS destructor executions passed")
     if supports_explicit_object(args.reference):
         check_objects(args.compiler.resolve(), args.reference, "msvc_explicit.cpp", 23)
         print("8 mixed x64 explicit object executions passed")

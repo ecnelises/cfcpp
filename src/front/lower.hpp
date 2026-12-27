@@ -16,6 +16,10 @@ inline bool use_atexit(const CompileRequest &opt) {
          (!opt.freestanding && !opt.nostdlib && !opt.cross_linux &&
           opt.target.arch != Target::Wasm64);
 }
+inline bool use_sdk_tls(const CompileRequest &opt) {
+  return opt.target.windows_x64() && opt.target.abi == Target::MSVC &&
+         use_atexit(opt) && opt.windows_sdk;
+}
 bool const_object(Ty type);
 ir::Data static_storage(const Variable &var);
 

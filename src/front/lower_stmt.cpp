@@ -255,6 +255,20 @@ void Lower::thread_exit(Variable &v) {
   b.emit(ir::Store, ir::Void, {offset(node, 8), previous});
   b.emit(ir::Store, ir::Void, {top, node});
   auto t = module.target;
+  if (!checked && use_sdk_tls(ctx.opt)) {
+    int add = b.label(), failed = b.label(), done = b.label();
+    int flag = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, "__cf_tls_draining");
+    int draining = b.emit(ir::Load, ir::U8, {flag});
+    b.branch(cast(draining, ir::U8, ir::Bool), done, add);
+    b.mark(add);
+    int fn = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, "__cf_tls_pop");
+    int rc = external("__tlregdtor", ir::I32, {fn});
+    b.branch(cast(rc, ir::I32, ir::Bool), failed, done);
+    b.mark(failed);
+    b.emit(ir::Trap);
+    b.mark(done);
+    return;
+  }
   if (checked || t.os == Target::Windows || ctx.opt.freestanding ||
       ctx.opt.nostdlib || ctx.opt.cross_linux)
     return;

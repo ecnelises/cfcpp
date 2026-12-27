@@ -205,6 +205,17 @@ void Encoder::note(const Inst &x) {
   out.notes[out.pos()] += text + " ";
 }
 namespace {
+// VCRuntime supplies the directory, template boundaries and TLS index.
+// Put our process-detach marker before the SDK's XLC/XLD callbacks.
+// The loader only follows the directory, so retain the slot through /OPT:REF.
+void windows_sdk_tls(Image &im) {
+  auto &slot = im.seg[ThreadCallbacks];
+  im.symbols.push_back(
+      {"__cf_tls_hook", ThreadCallbacks, slot.pos(), 8, false, true});
+  slot.ref(Absolute, "__cf_tls_sdk_callback");
+  slot.u64(0);
+  im.directives += " /INCLUDE:_tls_used /INCLUDE:__cf_tls_hook";
+}
 // The PE loader locates this directory by its reserved symbol. Contributions
 // from different units share one index and one pair of template boundaries.
 void windows_tls(Image &im, bool callback) {
@@ -270,9 +281,16 @@ Image generate(const Module &m, bool listing) {
           {s.pos() + uint32_t(r.offset), Absolute, r.symbol, r.addend});
     s.data += d.bytes;
   }
-  if (m.target.os == Target::Windows && !im.seg[ThreadData].data.empty())
-    windows_tls(im, std::ranges::find(m.functions, "__cf_tls_callback",
-                                      &Function::name) != m.functions.end());
+  if (m.target.os == Target::Windows && !im.seg[ThreadData].data.empty()) {
+    auto has = [&](string_view name) {
+      return std::ranges::find(m.functions, name, &Function::name) !=
+             m.functions.end();
+    };
+    if (has("__cf_tls_sdk_callback"))
+      windows_sdk_tls(im);
+    else
+      windows_tls(im, has("__cf_tls_callback"));
+  }
   for (auto &f : m.functions) {
     if (m.dll_exports.contains(f.name))
       im.directives += " /EXPORT:" + f.name;

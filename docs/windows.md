@@ -155,6 +155,11 @@ Without one, it uses cfcpp's startup and import definitions for UCRT,
 Kernel32 and synchronization. Cross-linking the MSVC profile on a
 non-Windows host without a sysroot also uses these definitions.
 Freestanding executables use the built-in startup without the SDK CRT.
+LINK can report [LNK4210](https://learn.microsoft.com/en-us/cpp/error-messages/tool-errors/linker-tools-warning-lnk4210)
+for the custom entry point. The driver does not suppress the warning.
+Its [startup routine](../src/backend/startup.cpp) walks the initializer
+and termination arrays itself. This check covers cfcpp's own objects.
+Use the SDK startup when mixing in objects that require VCRuntime.
 
 ## Dynamic libraries
 
@@ -308,6 +313,15 @@ operators, arrays, references, enum values, function pointers and mixed
 integer and floating-point arguments. CTest runs the object and static
 library variants at both optimization levels. The [variadic test](../tests/abi/varargs.cpp)
 also passes partially consumed argument lists across that boundary.
+
+The [thread-local lifetime test](../tests/abi/msvc_threads.cpp) alternates
+registrations from both compilers on the initial thread and two fresh
+workers. SDK-linked Microsoft x64 objects use VCRuntime's TLS directory
+and register through `__tlregdtor`. The [thread runtime](threads.md#ir-and-target-representations)
+handles recursive destruction and normal versus immediate termination.
+The driver selects this runtime for a hosted Microsoft profile with the
+SDK. Embedders select it explicitly with `CompileRequest::windows_sdk`.
+Use consistent runtime settings for all objects in a link.
 
 The [template test](../tests/abi/msvc_templates.cpp) puts explicit
 instantiations and their callers in separate objects. Each compiler

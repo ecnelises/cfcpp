@@ -180,12 +180,19 @@ Hosted Linux executables use glibc's thread-exit mechanism. The
 bytes and installs the initial thread pointer before running constructors.
 Darwin uses `_tlv_atexit` in hosted code. With `-ffreestanding`, the Darwin
 driver can still resolve the loader's TLV bootstrap through a
-[restricted text stub](../lib/runtime/darwin/tlv.tbd). Windows uses a
-loader callback for worker thread detach. Hosted programs register a
-separate UCRT callback to drain the exiting thread before static
-destruction. The loader still detaches the process after `quick_exit`
-or `_Exit`, so only freestanding programs run destructors at process
-detach.
+[restricted text stub](../lib/runtime/darwin/tlv.tbd). Windows uses the
+loader's thread-detach notification for workers. The standalone hosted
+EXE startup registers a UCRT callback for normal process exit. A DLL
+instead drains the caller's live entries when the loader unloads the DLL.
+
+On x64 with the Microsoft profile and an SDK, VCRuntime owns the PE TLS
+directory and its list of destructors. Each cfcpp registration adds one
+callback to that list. The callback drains the newest cfcpp entry and
+[any objects constructed by its destructor](../tests/conformance/cases/library/termination-thread-nested.cpp).
+It stops before the previous entry so MSVC destructors registered between
+the two still run in order. A loader callback in `.CRT$XLB` marks process
+detach before the CRT's destructor callback. This keeps pending cfcpp
+destructors in the EXE from running after `quick_exit` or `_Exit`.
 
 The [Windows entry point](../src/backend/startup.cpp) walks the
 [ordered CRT sections](https://learn.microsoft.com/en-us/cpp/c-runtime-library/crt-initialization)
@@ -247,8 +254,10 @@ thread creations including the initial thread. Worker stacks and handles
 consume the same bounded guest arena as other allocations.
 
 The object emitters support executable-local TLS with alignment up to 16.
-Dynamic loading, shared-library TLS models, mixed C++ runtime initialization
-protocols and every nonlocal termination path remain outside this coverage.
+The [Windows host checks](windows.md#interoperability-checks) cover mixed
+x64 destructor registrations and repeated unload of a DLL containing
+thread-local objects. Sharing the objects themselves across DLL boundaries,
+unloading with active workers and nonlocal termination need broader checks.
 The VM exercises one schedule and does not detect inter-thread data races. QEMU
-tests use Linux user mode. The PE and Mach-O checks still need corresponding
-tests on the operating systems themselves.
+tests use Linux user mode. The x64 Windows host checks run separately
+from the PE emulator.

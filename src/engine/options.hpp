@@ -21,6 +21,9 @@ struct CompileRequest {
   bool freestanding = false, nostdinc = false, nostdlib = false;
   bool eager_library = false, stacktrace = false, scanning = false;
   bool cross_linux = false;
+  // The driver or embedding application selects the link runtime.
+  // Core compilation never queries the host process or installed SDK.
+  bool windows_sdk = false;
   int level = 0;
   ContractMode contracts = ContractMode::Enforce;
   string entry;
