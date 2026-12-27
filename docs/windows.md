@@ -277,6 +277,15 @@ Overload resolution keeps separate template identities even when two
 [candidates](../tests/conformance/cases/diagnostics/address-function-split.cpp)
 would produce the same decorated name.
 
+The [constant argument test](../tests/abi/msvc_template_values.cpp)
+also links explicit instantiations with pointers and references to named
+objects, static members, free and static functions, null pointers, and
+floating-point values including negative zero. A declaration embedded
+in an address argument shares name and parameter back references with
+its enclosing template-id. The linkage of a static member follows its
+class. Subobject addresses, local symbols and pointers to member
+functions are outside this part of the encoding.
+
 The [C++23 explicit object test](../tests/abi/msvc_explicit.cpp) runs
 when the reference compiler advertises explicit object parameters.
 MSVC decorates these members like static functions with a `_V` prefix

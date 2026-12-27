@@ -441,6 +441,11 @@ Variable *Node::bit_field() const {
 }
 // Namespace objects in a named module carry the module domain in name.
 // Recompute this symbol for imported declarations as well.
+bool Variable::unit_local() const {
+  // [basic.link] A static data member has the linkage of its class.
+  // Its in-class declaration can still carry the static specifier.
+  return owner ? owner->type->unit_local : is_static;
+}
 string Variable::object_symbol(const Context &ctx) const {
   if (c_link)
     return unqualified(name);

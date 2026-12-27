@@ -262,16 +262,76 @@ struct Decoration {
     type(t);
   }
 
+  // An address argument contains a nested decorated declaration. Re-emit
+  // it with the current tables so repeated names and parameter types can
+  // refer back to earlier arguments in the same template-id.
+  void template_address(Expr value) {
+    if (value->kind == N::Deref)
+      value = value->arg();
+    if (value->kind == N::Literal && !value->bits) {
+      out += "0A@";
+      return;
+    }
+    // Subobjects, offsets and erased or bounded relocations require
+    // different encodings. Never collapse those to the complete object.
+    if (value->kind != N::ConstantAddress || !value->type ||
+        !value->type->ptr() || value->bits || value->text.empty()) {
+      valid = false;
+      return;
+    }
+    out += "1?";
+    auto &symbol = value->text;
+    if (value->type->elem->k == K::Fn) {
+      auto f = std::ranges::find(ctx.functions, symbol, &Function::symbol);
+      if (f == ctx.functions.end() || f->unit_local() || f->function_template ||
+          f->constrained || f->implicit_object() ||
+          (!f->c_link && !symbol.starts_with("?"))) {
+        valid = false;
+        return;
+      }
+      function_id(*f);
+      function_signature(*f);
+    } else {
+      auto v = std::ranges::find(ctx.variables, symbol, &Variable::symbol);
+      if (v == ctx.variables.end() || v->storage != Storage::Global ||
+          v->unit_local() || v->block_static || v->thread_storage ||
+          (!v->c_link && !symbol.starts_with("?"))) {
+        valid = false;
+        return;
+      }
+      data_name(*v);
+    }
+  }
+
   void template_value(const TemplateArgument &arg, bool deduced) {
-    if (!arg.value || arg.value->kind != N::Literal ||
-        (!arg.type->integral() && arg.type->k != K::Enum)) {
+    if (!arg.value) {
       valid = false;
       return;
     }
     out += '$';
     if (deduced) {
       out += 'M';
-      template_type(arg.type);
+      template_type(arg.type->ref() ? arg.type->elem : arg.type);
+    }
+    if (arg.type->ptr() || arg.type->ref() || arg.type->k == K::Null) {
+      template_address(arg.value);
+      return;
+    }
+    if (arg.value->kind != N::Literal) {
+      valid = false;
+      return;
+    }
+    // MSVC encodes the IEEE representation, including signed zero.
+    if (arg.type->k == K::Float || arg.type->k == K::Double ||
+        arg.type->k == K::LongDouble) {
+      bool single = arg.type->k == K::Float;
+      out += single ? 'A' : 'B';
+      number(single ? uint32_t(arg.value->bits) : arg.value->bits);
+      return;
+    }
+    if (!arg.type->integral() && arg.type->k != K::Enum) {
+      valid = false;
+      return;
     }
     out += '0';
     auto bits = ir::normalize(arg.value->bits, arg.type->ir_type());
@@ -354,6 +414,61 @@ struct Decoration {
     else
       identifier(id);
   }
+
+  void function_signature(const Function &f) {
+    scope(f.owner ? f.owner->name : scope_of(f.name));
+    if (!f.owner)
+      out += 'Y';
+    else {
+      char access = f.access == Access::Public      ? 'Q'
+                    : f.access == Access::Protected ? 'I'
+                                                    : 'A';
+      // An explicit object is a regular first argument in the x64 ABI.
+      out += char(access + (!f.implicit_object() ? 2 : f.is_virtual ? 4 : 0));
+      if (f.implicit_object())
+        this_type(f.is_const, f.is_volatile, f.ref_qualifier);
+    }
+    out += 'A';
+    // Only a function template spells a deduced return pattern in the
+    // name. An ordinary member of a class template omits it too.
+    auto return_type = f.return_pattern ? f.return_pattern : f.result;
+    if (f.ctor || f.dtor ||
+        (!f.function_template && return_type && return_type->placeholder()))
+      out += '@';
+    else
+      result(return_type);
+    Types params;
+    for (auto v : f.params)
+      params.push_back(v->type);
+    arguments(params, f.variadic, false, f.explicit_object());
+  }
+
+  void data_name(const Variable &v) {
+    scope(v.name);
+    out += !v.owner                        ? '3'
+           : v.access == Access::Public    ? '2'
+           : v.access == Access::Protected ? '1'
+                                           : '0';
+    auto t = v.type;
+    if (t->array()) {
+      t = t->elem;
+      out += char('P' + cv(t));
+      out += char('A' + cv(t));
+      type(t);
+    } else {
+      type(t);
+      if (t->ptr() || t->ref()) {
+        out += 'E';
+        t = t->elem;
+      }
+    }
+    if (v.type->ms_member) {
+      out += 'E';
+      out += char('Q' + cv(v.type->elem));
+      scope(v.type->record->name);
+    } else
+      out += char('A' + cv(t));
+  }
 };
 } // namespace
 
@@ -376,31 +491,7 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
     d.out += inner.out + '@';
   } else
     d.function_id(f);
-  d.scope(f.owner ? f.owner->name : scope_of(f.name));
-  if (!f.owner)
-    d.out += 'Y';
-  else {
-    char access = f.access == Access::Public      ? 'Q'
-                  : f.access == Access::Protected ? 'I'
-                                                  : 'A';
-    // An explicit object is a regular first argument in the x64 ABI.
-    d.out += char(access + (!f.implicit_object() ? 2 : f.is_virtual ? 4 : 0));
-    if (f.implicit_object())
-      d.this_type(f.is_const, f.is_volatile, f.ref_qualifier);
-  }
-  d.out += 'A';
-  // Only a function template spells a deduced return pattern in the
-  // name. An ordinary member of a class template omits it too.
-  auto result = f.return_pattern ? f.return_pattern : f.result;
-  if (f.ctor || f.dtor ||
-      (!f.function_template && result && result->placeholder()))
-    d.out += '@';
-  else
-    d.result(result);
-  Types params;
-  for (auto v : f.params)
-    params.push_back(v->type);
-  d.arguments(params, f.variadic, false, f.explicit_object());
+  d.function_signature(f);
   if (!d.valid)
     return std::nullopt;
   return std::move(d.out);
@@ -408,30 +499,7 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
 
 std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
   Decoration d{ctx};
-  d.scope(v.name);
-  d.out += !v.owner                        ? '3'
-           : v.access == Access::Public    ? '2'
-           : v.access == Access::Protected ? '1'
-                                           : '0';
-  auto t = v.type;
-  if (t->array()) {
-    t = t->elem;
-    d.out += char('P' + d.cv(t));
-    d.out += char('A' + d.cv(t));
-    d.type(t);
-  } else {
-    d.type(t);
-    if (t->ptr() || t->ref()) {
-      d.out += 'E';
-      t = t->elem;
-    }
-  }
-  if (v.type->ms_member) {
-    d.out += 'E';
-    d.out += char('Q' + d.cv(v.type->elem));
-    d.scope(v.type->record->name);
-  } else
-    d.out += char('A' + d.cv(t));
+  d.data_name(v);
   if (!d.valid)
     return std::nullopt;
   return std::move(d.out);

@@ -120,7 +120,8 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
     // in another unit can have exactly the same spelling.
     local |= std::ranges::any_of(ctx.variables,
                                  [&](const Variable &v) {
-                                   return v.is_static && v.symbol == fix.symbol;
+                                   return v.symbol == fix.symbol &&
+                                          v.unit_local();
                                  }) ||
              std::ranges::any_of(ctx.functions, [&](const Function &f) {
                return f.local && f.symbol == fix.symbol;

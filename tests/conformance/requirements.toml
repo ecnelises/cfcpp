@@ -1481,10 +1481,10 @@ boundary = ["templates/identity-local-pointer", "templates/identity-local-templa
 
 [local-template-values]
 clause = "basic.link"
-claim = "A specialization with the address of an internal function or object as a constant argument uses translation-unit-local storage and code."
+claim = "A specialization with the address of an internal function or object as a constant argument uses translation-unit-local storage and code. Static data members follow their class linkage."
 support = "partial"
 positive = ["templates/identity-local-object", "templates/identity-local-function"]
-boundary = ["templates/identity-local-structural"]
+boundary = ["templates/identity-local-structural", "templates/identity-member-address"]
 
 [injected-base-through-namespace]
 clause = "temp.local"
