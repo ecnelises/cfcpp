@@ -1609,8 +1609,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         read_contracts(current);
         if (ctor)
           skip_ctor_initializers();
-        if (is("{"))
-          group("{", "}");
+        if (is("{") || is("try"))
+          skip_statement();
         else {
           if (take("="))
             pop();
@@ -2177,7 +2177,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
        !f->is_virtual && !f->dtor && !storage_operator)) {
     size_t start = pos;
     skip_ctor_initializers();
-    if (is("try") && !ctor && !dtor)
+    if (is("try"))
       skip_statement();
     else
       group("{", "}");
@@ -2353,6 +2353,7 @@ void Parser::function_body(Function *f) {
   Map<Expr> init;
   Expr delegate = nullptr;
   Loc delegate_loc;
+  Loc function_try = is("try") ? pop().loc : Loc{};
   if (f->ctor) {
     if (take(":")) {
       do {
@@ -2467,14 +2468,19 @@ void Parser::function_body(Function *f) {
     }
   }
   auto prelude = member_prelude(f, init, delegate, delegate_loc);
-  if (is("try") && !f->ctor && !f->dtor)
-    f->body = ctx.make(N::Block, f->loc, nullptr, {try_block(true)});
-  else
-    f->body = compound(false);
+  Expr protected_body;
+  if (function_try) {
+    auto attempt = try_block(function_try);
+    f->body = ctx.make(N::Block, f->loc, nullptr, {attempt});
+    protected_body = attempt->arg();
+  } else
+    protected_body = f->body = compound(false);
   if (f->coroutine)
     complete_coroutine(f);
-  f->body->children.insert(f->body->children.begin(), prelude.begin(),
-                           prelude.end());
+  // [except.pre] The ctor-initializer is protected by the same
+  // handlers as the compound-statement.
+  protected_body->children.insert(protected_body->children.begin(),
+                                  prelude.begin(), prelude.end());
   finish_function_body(f, f->pattern);
   leave();
   ns = std::move(enclosing_ns);

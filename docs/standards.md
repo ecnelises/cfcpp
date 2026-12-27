@@ -228,6 +228,48 @@ python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --re
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^templates/deduced-parameter-controls$'
 ~~~
 
+## Constructor and destructor function try blocks
+
+A function try block covers initialization in a constructor and
+subobject destruction in a destructor. On failure, cleanup precedes
+handler entry in [N4861](https://timsong-cpp.github.io/cppwp/n4861/except.ctor),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/except.ctor) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/except.ctor). The
+handler rethrows the current exception on fallthrough. Only a destructor
+handler can return from the special member. See
+[C++20](https://timsong-cpp.github.io/cppwp/n4861/except.handle),
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/except.handle) and
+[C++26](https://github.com/cplusplus/draft/blob/n5050/source/exceptions.tex#L660-L668).
+
+The VM passed 96 edition checks on 32 sources. MSVC 19.52.37032
+agreed on 82. Four programs gave different results in all three modes.
+
+* The [by-value parameter](../tests/conformance/cases/language/ctor-try-parameter.cpp)
+  survived the handler but its destructor ran twice. The parameter has
+  a nontrivial destructor, so the latitude for extra temporaries in
+  [class.temporary](https://timsong-cpp.github.io/cppwp/n4950/class.temporary)
+  does not apply. Making the [parameter immovable](../tests/conformance/cases/language/ctor-try-parameter-immovable.cpp)
+  gave one destruction.
+* After a [nested handler](../tests/conformance/cases/language/ctor-try-rethrow.cpp)
+  finished, the caller caught the inner value 2 instead of the outer 40.
+* An [early return](../tests/conformance/cases/language/dtor-try-return.cpp)
+  skipped a member destructor. [Falling through](../tests/conformance/cases/language/dtor-try-fallthrough.cpp)
+  ran the member destructor and its exception reached the handler.
+* The [virtual base](../tests/conformance/cases/language/dtor-try-virtual-base.cpp)
+  threw after the intermediate destructor finished. The caller caught
+  the exception without the most-derived handler recording its entry.
+  The [direct base](../tests/conformance/cases/language/dtor-try-base.cpp)
+  case reached both handlers in order.
+
+The remaining two differences were C2131 diagnostics in draft mode
+for [constructor](../tests/conformance/cases/language/ctor-try-constant.cpp)
+and [destructor](../tests/conformance/cases/language/dtor-try-constant.cpp)
+rethrows caught within the same constant evaluation.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(language|diagnostics)/[cd]tor-try-'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

@@ -61,6 +61,17 @@ int main(int argc, char **argv) {
                 b"two units", b"thread 2", b"thread 1", b"after", b"local", b"before", b"global"]
 
 
+def check_function_try(driver, exe, target):
+    source = Path(__file__).resolve().parent / "abi/windows_try.cpp"
+    objects = ["provider.obj", "client.obj"]
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, "-DPROVIDER", "-c", source, "-o", objects[0])
+        run(driver, target, opt, "-c", source, "-o", objects[1])
+        for order in (objects, objects[::-1]):
+            run(driver, target, *order, "-o", exe)
+            run(exe, expected=42)
+
+
 def check_dll_lifetime(driver, exe, target):
     # Load the same image twice to catch missing termination and stale
     # initialization state. Keep DllMain free of calls under the loader lock.
@@ -194,6 +205,7 @@ int main(int argc, char **argv) {
         if host == "x86_64-windows":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                check_function_try(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",

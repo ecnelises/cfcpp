@@ -53,7 +53,7 @@ Branch::~Branch() {
   *trace = *trace * 10 + 4;
   if (digit == 1)
     return;
-  *trace = 0;
+  *trace = *trace * 10 + 6;
 }
 Tree::Tree(int *p) : branch(p), tail(p, 3) {}
 Tree::~Tree() { *tail.trace = *tail.trace * 10 + 5; }
@@ -73,6 +73,13 @@ int main() {
   }
   if (trace != 421)
     return 1;
+  trace = 0;
+  {
+    Branch b(&trace);
+    b.digit = 7;
+  }
+  if (trace != 4627)
+    return 7;
   trace = 0;
   {
     Tree t(&trace);

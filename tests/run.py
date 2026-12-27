@@ -1095,9 +1095,19 @@ int read() { return plus(S{}.load()); }
                                    ("Wrap", ("Tracker",)), ("Defaulted", ("Tracker",))):
                 symbol = f"??1{name}@@QEAA@XZ"
                 self.assertIn(symbol, exports)
-                calls = [op["symbol"] for op in functions[symbol]["code"]
-                         if op["op"] == "call" and op["symbol"] in exports]
-                self.assertEqual(calls, [f"??1{child}@@QEAA@XZ" for child in children])
+                # Branch can return early. Check the cleanup sequence
+                # at each exit instead of adding up mutually exclusive calls.
+                expected = [f"??1{child}@@QEAA@XZ" for child in children]
+                exits, calls = 0, []
+                for op in functions[symbol]["code"]:
+                    if op["op"] == "call" and op["symbol"] in exports:
+                        calls.append(op["symbol"])
+                    if op["op"] == "ret":
+                        self.assertEqual(calls, expected)
+                        calls.clear()
+                        exits += 1
+                self.assertGreater(exits, 0)
+                self.assertFalse(calls)
             self.assertFalse(any(functions[s].get("local") for s in exports if s in functions))
 
     def test_microsoft_template_order(self):

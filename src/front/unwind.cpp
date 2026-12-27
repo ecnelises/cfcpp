@@ -325,8 +325,9 @@ void Lower::terminate_exception(int frame) {
 // propagation slot while those destructors execute. The count still
 // includes it, even if another exception is caught inside a destructor.
 // A missing slot marks a nonthrowing boundary or an unwind in progress.
-int Lower::begin_destruction(Ty type) {
-  if (!ctx.exceptions || unwinding || destruction_of(type).no_throw)
+int Lower::begin_destruction(Ty type, bool protected_body) {
+  if (!ctx.exceptions || unwinding ||
+      (!protected_body && destruction_of(type).no_throw))
     return 0;
   int slot = b.alloc(8, 8);
   b.emit(ir::Store, ir::Void, {slot, b.literal(0, ir::Ptr)});
@@ -384,7 +385,7 @@ void Lower::propagate(int frame) {
   if (initializing_guard)
     publish_guard(false);
   cleanup(handlers.empty() ? 0 : handlers.back().keep);
-  if (handlers.empty()) {
+  if (handlers.empty() || handlers.back().constructor_handler) {
     for (auto i = constructing.rbegin(); i != constructing.rend(); ++i) {
       if (i->as_base)
         set_dynamic_type(i->address, i->type->record);
@@ -553,9 +554,16 @@ void Lower::contract(Expr e) {
 void Lower::try_block(Expr e) {
   int dispatch = b.label(), done = b.label();
   size_t start = live.size();
-  handlers.push_back({dispatch, start});
+  bool constructor = e->text == "function" && source && source->ctor;
+  handlers.push_back({dispatch, start, constructor});
   statement(e->arg());
   handlers.pop_back();
+  // [except.ctor] An exception reaching a constructor handler has
+  // already destroyed every completed subobject. Do not destroy them
+  // again on a rethrow, a replacement exception or a failed match.
+  vector<Subobject> completed;
+  if (constructor)
+    completed.swap(constructing);
   b.jump(done);
   b.mark(dispatch);
   int state = exception_state();
@@ -643,6 +651,8 @@ void Lower::try_block(Expr e) {
   }
   if (!catch_all)
     propagate(frame);
+  if (constructor)
+    completed.swap(constructing);
   b.mark(done);
 }
 } // namespace cf::front

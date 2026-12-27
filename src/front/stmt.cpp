@@ -297,6 +297,9 @@ Expr Parser::statement(bool scoped) {
     return coroutine_return(operand, loc);
   }
   if (take("return")) {
+    if (constructor_handler)
+      diagnostic(loc, "return in a constructor function-try-block handler",
+                 "E.catch.return");
     if (fn->coroutine)
       diagnostic(loc, "return in a coroutine", "E.coroutine.return");
     fn->ordinary_return = true;

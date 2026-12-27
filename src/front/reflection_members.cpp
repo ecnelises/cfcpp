@@ -393,10 +393,8 @@ void ReflectionStore::publish_function(ir::VM &vm, Function &root) {
       auto *fn = pending.back();
       pending.pop_back();
       Lower(ctx, scratch, true).function(*fn);
-      if (fn->ctor && !fn->owner->virtual_bases.empty())
+      if ((fn->ctor || fn->dtor) && !fn->owner->virtual_bases.empty())
         Lower(ctx, scratch, true).function(*fn, true);
-      if (fn->dtor && fn->constant && fn->body && fn->has_postconditions())
-        Lower(ctx, scratch, true).destructor_post(*fn);
     }
     while (next_function < scratch.functions.size()) {
       for (auto &inst : scratch.functions[next_function++].code) {
@@ -404,8 +402,6 @@ void ReflectionStore::publish_function(ir::VM &vm, Function &root) {
           continue;
         auto key = string_view(inst.symbol);
         if (key.ends_with(".base"))
-          key.remove_suffix(5);
-        if (key.ends_with(".post"))
           key.remove_suffix(5);
         auto it = available.find(key);
         if (it != available.end()) {

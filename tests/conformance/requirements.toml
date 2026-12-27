@@ -476,6 +476,62 @@ negative = ["diagnostics/function-try-parameter", "diagnostics/function-try-scop
 boundary = ["language/function-try-cleanup", "templates/function-try-template"]
 difference = ["language/function-try-constant"]
 
+[constructor-function-try]
+clause = "except.pre"
+claim = "A constructor function try block covers its member and base initializers and its body, including deferred template definitions."
+support = "partial"
+positive = ["language/ctor-try-initializer", "language/ctor-try-base"]
+boundary = ["language/ctor-try-template", "language/ctor-try-nested"]
+
+[constructor-handler-cleanup]
+clause = "except.ctor"
+claim = "Unwind complete subobjects in reverse order before entering the constructor handler. Do not repeat the cleanup if no handler matches."
+support = "partial"
+positive = ["language/ctor-try-members", "language/ctor-try-body"]
+boundary = ["language/ctor-try-unmatched", "language/ctor-try-partial-array"]
+
+[delegating-function-try]
+clause = "except.ctor"
+claim = "Destroy the complete object before the delegating constructor handler only if the target constructor completed."
+support = "partial"
+positive = ["language/ctor-try-delegate"]
+boundary = ["language/ctor-try-delegate-fail"]
+
+[constructor-handler-control]
+clause = "except.handle"
+claim = "Keep parameters alive in constructor handlers. A handler cannot return from the constructor and rethrows the current exception on fallthrough."
+support = "partial"
+positive = ["language/ctor-try-parameter", "language/ctor-try-rethrow"]
+negative = ["diagnostics/ctor-try-return", "diagnostics/ctor-try-nested-return"]
+boundary = ["language/ctor-try-handler-return", "language/ctor-try-ordinary-return", "language/ctor-try-parameter-immovable"]
+
+[destructor-function-try]
+clause = "except.pre"
+claim = "A destructor function try block protects member and base destruction on fallthrough and on return from the body. An ordinary try block ends before subobject destruction."
+support = "partial"
+positive = ["language/dtor-try-member", "language/dtor-try-fallthrough", "language/dtor-try-return"]
+boundary = ["language/dtor-try-ordinary", "language/dtor-try-inner", "language/dtor-try-out-of-class"]
+
+[destructor-handler-cleanup]
+clause = "except.ctor"
+claim = "Finish destruction of remaining subobjects before a handler runs. The most-derived destructor destroys virtual bases."
+support = "partial"
+positive = ["language/dtor-try-body", "language/dtor-try-array", "language/dtor-try-base"]
+boundary = ["language/dtor-try-virtual-base", "language/dtor-try-normal"]
+
+[destructor-handler-control]
+clause = "except.handle"
+claim = "A destructor handler rethrows on fallthrough, may replace the exception and can return normally."
+support = "partial"
+positive = ["language/dtor-try-return", "language/dtor-try-replace"]
+boundary = ["language/dtor-try-unmatched", "language/dtor-try-member"]
+
+[constant-function-try]
+clause = "except.handle"
+claim = "The implicit rethrow on leaving a constructor or destructor handler can be caught within a C++26 constant evaluation."
+support = "partial"
+difference = ["language/ctor-try-constant", "language/dtor-try-constant"]
+
 [function-specialization]
 clause = "temp.expl.spec"
 claim = "An explicit specialization of a namespace function template replaces the selected primary definition for that argument list while retaining independent declaration specifiers."

@@ -139,6 +139,7 @@ class Parser {
   int template_order = 0;
   int local_static_index = 0;
   int handler_depth = 0, static_init_depth = 0;
+  bool constructor_handler = false;
   size_t try_scope = 0;
   Expr move_operand(Expr operand, bool throwing = false) const;
   Expr initialize_result(Ty type, Expr operand, bool throwing = false);
@@ -414,7 +415,7 @@ class Parser {
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
                               const Loc &loc, Expr use);
   Expr statement(bool scoped = false);
-  Expr try_block(bool function = false);
+  Expr try_block(Loc function_try = {});
   Expr throw_expression(Loc loc);
   Expr atomic_expression(Loc loc);
   Expr variable_arguments(Loc loc);

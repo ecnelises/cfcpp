@@ -47,9 +47,10 @@ Expr Parser::throw_expression(Loc loc) {
   }
   return result;
 }
-Expr Parser::try_block(bool function) {
+Expr Parser::try_block(Loc function_try) {
   ctx.exceptions = true;
-  auto loc = need("try").loc;
+  bool function = bool(function_try);
+  auto loc = function ? function_try : need("try").loc;
   auto outer = try_scope;
   try_scope = scopes.size();
   // Function parameters enclose both the protected body and each
@@ -57,6 +58,8 @@ Expr Parser::try_block(bool function) {
   push();
   scopes.back().substatement = function;
   auto attempt = ctx.make(N::Try, loc, nullptr, {compound(false)});
+  if (function)
+    attempt->text = "function";
   leave();
   try_scope = outer;
   do {
@@ -107,7 +110,17 @@ Expr Parser::try_block(bool function) {
     }
     need(")");
     ++handler_depth;
-    handler->children.insert(handler->children.begin(), compound(false));
+    bool saved = constructor_handler;
+    constructor_handler |= function && fn->ctor;
+    auto body = compound(false);
+    constructor_handler = saved;
+    if (function && (fn->ctor || fn->dtor)) {
+      // [except.handle] Reaching the end rethrows the current exception.
+      // A return from a destructor handler bypasses this operation.
+      auto rethrow = ctx.make(N::Throw, at, ty[K::Void]);
+      body = ctx.make(N::Block, at, nullptr, {body, rethrow});
+    }
+    handler->children.insert(handler->children.begin(), body);
     --handler_depth;
     attempt->children.push_back(handler);
     leave();

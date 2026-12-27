@@ -78,7 +78,7 @@ void attach_stacktrace(const Context &ctx, ir::Module &module) {
     // Instrument the active coroutine step, so resumption sees the
     // calling thread and no frame survives a suspension.
     source[f.symbol + (f.coroutine ? ".coro.step" : "")] = &f;
-    if (f.ctor && !f.owner->virtual_bases.empty())
+    if ((f.ctor || f.dtor) && !f.owner->virtual_bases.empty())
       source[f.symbol + ".base"] = &f;
   }
   Trace trace{module};

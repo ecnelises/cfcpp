@@ -473,11 +473,9 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
   vector<Function *> pending;
   auto request = [&](const string &symbol) {
     if (!symbol.empty()) {
-      // One source declaration owns both constructor entry points.
+      // One source declaration owns the complete and base entry points.
       auto key = string_view(symbol);
       if (key.ends_with(".base"))
-        key.remove_suffix(5);
-      if (key.ends_with(".post"))
         key.remove_suffix(5);
       auto it = available.find(key);
       if (it != available.end()) {
@@ -506,10 +504,8 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
     auto *fn = pending.back();
     pending.pop_back();
     Lower(ctx, m, true).function(*fn);
-    if (fn->ctor && !fn->owner->virtual_bases.empty())
+    if ((fn->ctor || fn->dtor) && !fn->owner->virtual_bases.empty())
       Lower(ctx, m, true).function(*fn, true);
-    if (fn->dtor && fn->constant && fn->body && fn->has_postconditions())
-      Lower(ctx, m, true).destructor_post(*fn);
   }
   m.verify();
 }
@@ -1050,17 +1046,9 @@ ir::Module lower_unit(Context &ctx) {
     if (f.body && !f.immediate && !f.imported &&
         !ctx.dll_imports.contains(f.symbol) &&
         f.instantiation != Instantiation::Declaration) {
-      bool implicit_dtor = f.dtor && f.defaulted_first() && !f.contracts &&
-                           module.target.abi == Target::MSVC &&
-                           ctx.dll_exports.contains(f.symbol);
-      if (!implicit_dtor)
-        Lower(ctx, module).function(f);
-      if (implicit_dtor || msvc_destructor(module.target, f))
-        Lower(ctx, module).complete_destructor(f);
-      if (f.ctor && !f.owner->virtual_bases.empty())
+      Lower(ctx, module).function(f);
+      if ((f.ctor || f.dtor) && !f.owner->virtual_bases.empty())
         Lower(ctx, module).function(f, true);
-      if (f.dtor && f.has_postconditions())
-        Lower(ctx, module).destructor_post(f);
     }
   if (trace || ctx.opt.stacktrace)
     attach_stacktrace(ctx, module);

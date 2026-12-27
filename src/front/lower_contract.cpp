@@ -29,7 +29,7 @@ void Lower::preconditions() {
 // the postconditions and the parameter cleanup have completed.
 void Lower::postconditions(int result) {
   auto set = source->contracts;
-  if (source->dtor || !source->has_postconditions() ||
+  if (!source->has_postconditions() ||
       ctx.opt.contracts == ContractMode::Ignore)
     return cleanup(0);
 
@@ -56,26 +56,6 @@ void Lower::postconditions(int result) {
   cleanup(0);
   live = std::move(body);
   handlers = std::move(enclosing);
-}
-
-// [class.dtor] The caller destroys the subobjects, so the destructor
-// body cannot check its own postconditions on the return path. Provide
-// a second entry point with the same linkage for the final sequence.
-void Lower::destructor_post(Function &f) {
-  source = &f;
-  out.name = f.symbol + ".post";
-  out.local = f.local;
-  out.weak = f.weak;
-  out.constant = f.constant;
-  out.params.push_back(ir::Ptr);
-  b.loc = f.loc;
-  object = b.emit(ir::Arg, ir::Ptr, {}, 0);
-  int slot = locals[f.contracts->self] = b.alloc(8, 8);
-  b.emit(ir::Store, ir::Void, {slot, object});
-  for (auto &c : f.contracts->list)
-    if (c.assertion->bits == int(ContractKind::Post))
-      contract(c.assertion);
-  b.emit(ir::Ret);
 }
 
 void Lower::violation(Expr e, bool exception) {

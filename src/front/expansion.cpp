@@ -79,6 +79,7 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
     p.loops = loops;
     p.switches = switches;
     p.handler_depth = handler_depth;
+    p.constructor_handler = constructor_handler;
     p.local_static_index = local_static_index;
     p.template_depth = template_depth + 1;
     p.depth = depth;

@@ -522,6 +522,15 @@ When instantiating the layout of a class, the declaration of a non-virtual destr
 
 Destructor instantiation also covers [conversions during reference binding](../tests/conformance/cases/language/destructor-use-argument.cpp), [initializer-list backing arrays](../tests/conformance/cases/language/destructor-use-backing-array.cpp), [virtual destruction through a base pointer](../tests/conformance/cases/language/destructor-use-virtual-implicit.cpp), and [rollback after construction failure](../tests/conformance/cases/language/destructor-use-member-unwind.cpp). A non-delegating constructor must clean up completed subobjects. If a [delegating constructor](../tests/conformance/cases/language/destructor-use-delegating-unwind.cpp) throws after the target constructor completes, it cleans up the complete object. [Scalar new](../tests/conformance/cases/language/destructor-demand-scalar-new.cpp) may construct an object without instantiating the body of its nonvirtual destructor.
 
+A constructor function try block covers the initializer list. Its handler
+runs after cleanup of [completed members](../tests/conformance/cases/language/ctor-try-members.cpp)
+and [partially constructed arrays](../tests/conformance/cases/language/ctor-try-partial-array.cpp).
+A destructor function try block also protects [member destruction](../tests/conformance/cases/language/dtor-try-member.cpp),
+including after a return from the body. The handler rethrows on
+fallthrough. A [destructor handler](../tests/conformance/cases/language/dtor-try-return.cpp)
+may return, while a [constructor handler](../tests/conformance/cases/diagnostics/ctor-try-return.cpp)
+cannot. See the [edition comparisons](standards.md#constructor-and-destructor-function-try-blocks).
+
 ## Error codes and error categories
 
 [`<system_error>`](../lib/c++/include/system_error) provides `error_code`, `error_condition`, two standard categories, enumeration customization, comparison, hashing, and `system_error`. Custom error categories can override two `equivalent` overloads. Comparisons between error codes and conditions query the categories on both sides in sequence. `generic_category()` and `system_category()` each use static objects within inline functions, and [cross-translation unit tests](../tests/conformance/cases/library/error-code-translation.cpp) verify their addresses and error code comparisons.

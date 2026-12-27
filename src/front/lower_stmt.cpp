@@ -448,41 +448,28 @@ void Lower::declare(Variable *v) {
   bind_reflection(v);
   live.push_back({p, v->type});
 }
-// A Microsoft non-virtual destructor destroys the members and bases
-// before returning to its caller. Keep a private entry for the written
-// body so all of its exits share the normal subobject cleanup sequence.
-bool msvc_destructor(Target target, const Function &f) {
-  if (target.abi != Target::MSVC || !f.dtor ||
-      (f.defaulted_first() && !f.contracts) || f.owner->polymorphic() ||
-      !f.owner->virtual_bases.empty())
-    return false;
-  return f.has_postconditions() ||
-         (!f.owner->is_union &&
-          std::ranges::any_of(f.owner->fields, [](Variable *part) {
-            return needs_destruction(part->type);
-          }));
-}
-void Lower::complete_destructor(Function &f) {
-  source = &f;
-  out.name = f.symbol;
-  out.local = f.local;
-  out.weak = f.weak;
-  out.constant = f.constant;
-  out.params.push_back(ir::Ptr);
-  b.loc = f.loc;
-  object = b.emit(ir::Arg, ir::Ptr, {}, 0);
-  int pending = begin_destruction(f.owner->type);
-  destroy_parts(object, f.owner->type, pending, false, true);
-  finish_destruction(pending);
-  b.emit(ir::Ret);
-}
 void Lower::destroy(int p, Ty type, bool as_base) {
   int pending = begin_destruction(type);
   destroy_parts(p, type, pending, as_base);
   finish_destruction(pending);
 }
-void Lower::destroy_parts(int p, Ty type, int pending, bool as_base,
-                          bool in_destructor) {
+// [class.dtor] A destructor body owns its subobject cleanups. A base
+// subobject leaves virtual bases for the most-derived destructor.
+void Lower::destroy_members(int p, Ty type, int pending, bool as_base) {
+  auto record = type->record;
+  if (record->is_union)
+    return;
+  for (auto it = record->fields.rbegin(); it != record->fields.rend(); ++it) {
+    auto part = *it;
+    if ((as_base && part->is_virtual_base) || !part->type->aggregate())
+      continue;
+    int address = offset(p, part->offset);
+    if (part->is_base)
+      set_dynamic_type(address, part->type->record);
+    destroy_parts(address, part->type, pending, part->is_base);
+  }
+}
+void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
   if (!needs_destruction(type))
     return;
   if (type->object()) {
@@ -490,50 +477,17 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base,
     if (dtor.no_throw)
       pending = 0;
     auto f = dtor.method;
-    bool complete =
-        !eval && !in_destructor && f && msvc_destructor(module.target, *f);
-    bool post = !complete && f && f->has_postconditions();
-    int previous = post && pending ? b.emit(ir::Load, ir::Ptr, {pending}) : 0;
     if (f && (!f->defaulted_first() || f->contracts)) {
-      external(in_destructor ? f->symbol + ".body" : f->symbol, ir::Void, {p});
+      bool base = as_base && !type->record->virtual_bases.empty();
+      external(base ? f->symbol + ".base" : f->symbol, ir::Void, {p});
       if (ctx.exceptions)
         exception_point(unwinding ? ExceptionAction::Unwind
                                   : ExceptionAction::DeferredCleanup,
                         type->name);
-      if (ctx.exceptions && !f->no_throw && (f->can_propagate || complete))
-        defer_exception(pending);
-      if (complete)
-        return;
-    }
-    if (!type->record->is_union)
-      for (auto it = type->record->fields.rbegin();
-           it != type->record->fields.rend(); ++it) {
-        auto f = *it;
-        if (as_base && f->is_virtual_base)
-          continue;
-        if (f->type->aggregate()) {
-          int address = offset(p, f->offset);
-          if (f->is_base)
-            set_dynamic_type(address, f->type->record);
-          destroy_parts(address, f->type, pending, f->is_base);
-        }
-      }
-    if (post) {
-      int done = b.label();
-      if (pending) {
-        // An earlier sibling can already have a deferred exception.
-        // Skip this sequence only if the current destruction failed.
-        int normal = b.label();
-        auto now = b.emit(ir::Load, ir::Ptr, {pending});
-        b.branch(b.emit(ir::Eq, ir::Bool, {previous, now}), normal, done);
-        b.mark(normal);
-      }
-      external(f->symbol + ".post", ir::Void, {p});
       if (ctx.exceptions && !f->no_throw)
         defer_exception(pending);
-      if (pending)
-        b.mark(done);
-    }
+    } else
+      destroy_members(p, type, pending, as_base);
   } else if (type->array() && type->elem->aggregate()) {
     if (type->count > 16) {
       int cursor = b.alloc(8, 8);
@@ -589,6 +543,17 @@ void Lower::extend(Expr e, size_t start) {
   }
 }
 void Lower::end_lifetime(Lifetime life) {
+  if (life.members) {
+    // A function-try-block can catch a throwing member destructor even
+    // when the enclosing destructor itself is noexcept.
+    int pending = begin_destruction(life.type, !handlers.empty());
+    destroy_members(life.address, life.type, pending, base_subobject);
+    if (pending) {
+      finish_destruction(pending);
+      check_exception();
+    }
+    return;
+  }
   if (!life.type) {
     end_handler(life.address, life.previous_handler);
     return;
@@ -729,6 +694,9 @@ void Lower::statement(Expr e) {
     break;
   case N::Block: {
     auto start = live.size();
+    if (e == destructor_body)
+      live.push_back(
+          {.address = object, .type = source->owner->type, .members = true});
     for (auto child : e->children)
       statement(child);
     if (e->text != "declarations") {
@@ -746,8 +714,8 @@ void Lower::statement(Expr e) {
   case N::Delegate:
     // [except.ctor] After the target constructor completes, unwinding
     // must destroy the entire object, including its destructor body.
-    init(object, source->owner->type, e->arg(), base_constructor);
-    constructing.push_back({object, source->owner->type, base_constructor});
+    init(object, source->owner->type, e->arg(), base_subobject);
+    constructing.push_back({object, source->owner->type, base_subobject});
     finish_temps();
     break;
   case N::SetDynamic:
@@ -755,7 +723,7 @@ void Lower::statement(Expr e) {
     break;
   case N::Decl:
     if (e->var->storage == Storage::Field) {
-      if (base_constructor && e->var->is_virtual_base)
+      if (base_subobject && e->var->is_virtual_base)
         break;
       int slot = offset(object, e->var->offset);
       slot = union_field(slot, e->var, true);
@@ -871,13 +839,12 @@ void Lower::normal_return(int result, const Loc &loc) {
 }
 void Lower::function(Function &f, bool as_base) {
   source = &f;
-  base_constructor = as_base;
-  bool body = !eval && msvc_destructor(module.target, f);
-  out.name = f.symbol + (as_base ? ".base" : body ? ".body" : "");
+  base_subobject = as_base;
+  out.name = f.symbol + (as_base ? ".base" : "");
   out.result = CallingConvention{module.target}.result(f).type;
   out.variadic = f.variadic;
-  out.local = f.local || body;
-  out.weak = !body && f.weak;
+  out.local = f.local;
+  out.weak = f.weak;
   out.constant = f.constant;
   out.library = checked && is_library_location(f.loc, ctx.opt);
   b.loc = f.loc;
@@ -899,6 +866,17 @@ void Lower::function(Function &f, bool as_base) {
     return outline_coroutine(f);
   bind_parameters(f);
   preconditions();
+  if (f.dtor && !f.owner->is_union &&
+      std::ranges::any_of(f.owner->fields, [](Variable *part) {
+        return needs_destruction(part->type);
+      })) {
+    // Register this cleanup inside the protected block. On any exit it
+    // follows the body locals and precedes the handlers and postconditions.
+    destructor_body = f.body;
+    if (!f.body->children.empty() && f.body->arg()->kind == N::Try &&
+        f.body->arg()->text == "function")
+      destructor_body = f.body->arg()->arg();
+  }
   if (f.ctor && !as_base)
     link_bases(object, f.owner);
   if (f.defaulted && transfer_member(f)) {

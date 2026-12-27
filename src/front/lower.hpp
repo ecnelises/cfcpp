@@ -10,7 +10,6 @@ void attach_stacktrace(const Context &ctx, ir::Module &module);
 ir::Op unary_operation(string_view op);
 ir::Op operation(const string &op);
 bool needs_destruction(Ty type);
-bool msvc_destructor(Target target, const Function &f);
 inline bool use_atexit(const CompileRequest &opt) {
   return opt.target.arch == Target::VM ||
          (!opt.freestanding && !opt.nostdlib && !opt.cross_linux &&
@@ -26,7 +25,8 @@ struct Lower {
   Context &ctx;
   ir::Module &module;
   bool eval, checked;
-  bool base_constructor = false;
+  bool base_subobject = false;
+  Expr destructor_body = nullptr;
   Function *source = nullptr;
   ir::Function &out;
   ir::Builder b;
@@ -36,8 +36,6 @@ struct Lower {
   void postconditions(int result);
   void normal_return(int result, const Loc &loc);
   void bind_parameters(Function &f);
-  void destructor_post(Function &f);
-  void complete_destructor(Function &f);
   void contract(Expr e);
   void violation(Expr e, bool exception);
   std::unordered_map<Variable *, int> initializer_objects;
@@ -66,15 +64,16 @@ struct Lower {
     bool conditional = false;
     int previous_handler = 0;
     uint32_t range_site = 0;
+    bool members = false;
   };
   vector<Lifetime> live, temps;
   // A cleanup can itself exit by throwing. On that edge, only the prefix
   // that has not started destruction remains eligible for unwinding.
   std::optional<size_t> live_limit, temp_limit;
   bool unwinding = false;
-  int begin_destruction(Ty type);
-  void destroy_parts(int p, Ty type, int pending, bool as_base = false,
-                     bool in_destructor = false);
+  int begin_destruction(Ty type, bool protected_body = false);
+  void destroy_members(int p, Ty type, int pending, bool as_base);
+  void destroy_parts(int p, Ty type, int pending, bool as_base = false);
   void defer_exception(int pending);
   void finish_destruction(int pending);
   void terminate_exception(int frame);
@@ -85,6 +84,7 @@ struct Lower {
   struct Destination {
     int label;
     size_t keep;
+    bool constructor_handler = false;
   };
   vector<Destination> exits, next, handlers;
   struct Subobject {

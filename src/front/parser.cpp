@@ -236,6 +236,7 @@ void Parser::skip_statement() {
     return;
   }
   if (take("try")) {
+    skip_ctor_initializers();
     group("{", "}");
     do {
       need("catch");
