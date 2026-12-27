@@ -515,6 +515,14 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       diagnostic(loc, "string is too long for the destination array");
     return value;
   }
+  // [dcl.init.general] Copy-initialization from a derived class considers
+  // the non-explicit constructors before a derived-to-base conversion.
+  if (type->object() && value->type && value->type->object() &&
+      value->type->plain != type->plain) {
+    complete_class(value->type, loc);
+    if (base_offset(value->type->record, type->record) >= 0)
+      return construct(type, {value}, loc, true);
+  }
   auto result = convert(value, type,
                         list_init && type->scalar() ? Conversion::CopyList
                                                     : Conversion::Implicit);

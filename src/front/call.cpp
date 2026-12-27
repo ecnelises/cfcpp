@@ -1,3 +1,4 @@
+#include "front/assignment.hpp"
 #include "front/parser.hpp"
 #include "front/partial.hpp"
 #include "front/reflection.hpp"
@@ -1385,9 +1386,6 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
     string name = t->record->name + "::" + unqualified(t->record->name);
     auto set = implicit ? converting_constructors(name, args, loc)
                         : functions(name, args, loc);
-    if (implicit && set.empty())
-      diagnostic(loc, "no converting constructor for '" + t->name + "'",
-                 "E.type.conversion");
     if (args.size() == 1 && args.front()->type &&
         args.front()->type->plain == t->plain) {
       auto arg = args.front();
@@ -1410,22 +1408,25 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       }
       return invoke(plan.method, std::move(args), nullptr, loc);
     }
-    // A constructor declaration need not mention the implicitly declared
-    // copy and move constructors. They can still initialize the base
-    // subobject of a derived argument if no declared constructor matches.
+    // [over.match.ctor] A derived argument binds to the implicit copy/move
+    // parameters by a standard conversion. Rank those parameters alongside
+    // converting constructors before selecting the source subobject.
     if (args.size() == 1 && args[0]->type && args[0]->type->object()) {
       auto source = args[0]->type;
       complete_class(source, loc);
-      if (base_offset(source->record, t->record) >= 0) {
-        auto selected = best_overload(set, args, nullptr);
-        if (!selected && selected.error().kind == OverloadFailure::NoMatch) {
-          // Direct initialization of the base value materializes a new
-          // object from the selected subobject, even in a discarded cast.
-          auto part = convert(args[0], t);
-          return construct(t, {part}, loc);
-        }
+      if (auto offset = base_offset(source->record, t->record); offset >= 0) {
+        SpecialMemberCandidates candidates(ty, t, SpecialOperation::Construct,
+                                           std::move(set));
+        auto selected = resolve(candidates.all(), args, nullptr, loc, name);
+        if (!candidates.implicit(selected))
+          return invoke_constructor(*t->record, selected, std::move(args), loc);
+        auto base = ty.qualify(t->plain, source->is_const, source->is_volatile);
+        return construct(t, {base_cast(args[0], base, offset)}, loc);
       }
     }
+    if (implicit && set.empty())
+      diagnostic(loc, "no converting constructor for '" + t->name + "'",
+                 "E.type.conversion");
     if (!implicit)
       if (auto method = direct_conversion(t, args, set)) {
         auto converted = invoke(method, {}, args[0], loc);

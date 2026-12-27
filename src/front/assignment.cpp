@@ -43,27 +43,36 @@ void complete_copy_parameters(Record &r) {
   r.const_assignment = accepts_const(r, true);
 }
 
-AssignmentCandidates::AssignmentCandidates(TypeSystem &types, Ty type,
-                                           Overloads declared)
+SpecialMemberCandidates::SpecialMemberCandidates(TypeSystem &types, Ty type,
+                                                 SpecialOperation operation,
+                                                 Overloads declared)
     : candidates(std::move(declared)) {
   type = type->plain;
   auto record = type->record;
+  bool assignment = operation == SpecialOperation::Assign;
   bool suppress_move = false;
   for (auto fn : record->methods) {
-    if (copy_assignment(*fn))
-      return;
-    if (fn->dtor || transfer_member(*fn))
+    if (fn->dtor)
       suppress_move = true;
+    if (transfer_member(*fn)) {
+      if (fn->ctor != assignment &&
+          fn->non_object_parameters().front()->type->k != K::RRef)
+        return;
+      suppress_move = true;
+    }
   }
-  copy_source.type = types.ref(types.qualify(type, record->const_assignment));
+  copy_source.type =
+      types.ref(types.qualify(type, record->accepts_const_copy(assignment)));
   copy.owner = record;
+  copy.ctor = !assignment;
   copy.params.push_back(&copy_source);
   candidates.push_back(&copy);
   if (!suppress_move) {
-    auto plan = transfer_for(type, true, true, false);
+    auto plan = transfer_for(type, assignment, true, false);
     if (plan.move && !plan.deleted) {
       move_source.type = types.ref(type, true);
       move.owner = record;
+      move.ctor = !assignment;
       move.params.push_back(&move_source);
       candidates.push_back(&move);
     }

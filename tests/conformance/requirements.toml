@@ -3889,3 +3889,16 @@ claim = "Reject abstract element types in array members during aggregate injecti
 support = "partial"
 years = [26]
 negative = ["diagnostics/reflect-abstract-array"]
+
+[derived-constructor-selection]
+clause = "over.match.ctor"
+claim = "Rank implicit copy and move constructors with declared constructors when initializing a base from a derived argument."
+support = "partial"
+positive = ["language/constructor-derived-set", "language/constructor-derived-subobject"]
+negative = ["diagnostics/constructor-derived-deleted"]
+
+[derived-optional-assignment]
+clause = "optional.assign"
+claim = "Constrain optional value assignment using construction from an accessible and unambiguous base subobject, including nontrivial member transfers."
+support = "partial"
+positive = ["library/optional-derived-assignment"]

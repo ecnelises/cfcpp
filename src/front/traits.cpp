@@ -258,6 +258,40 @@ Expr Parser::trait() {
     }
     return plan;
   };
+  // A standard derived-to-base conversion binds the source subobject.
+  // The destination still has to be constructed, even for an aggregate.
+  // Keep converting constructors in the same overload set as in construct().
+  auto from_derived = [&](Ty dest, Expr source,
+                          bool implicit) -> std::optional<bool> {
+    if (!dest->object() || !source->type->object() ||
+        source->type->plain == dest->plain)
+      return {};
+    complete_class(source->type, loc);
+    if (source->type->record->offset_to(dest->record, false) == -1)
+      return {};
+    auto &record = *dest->record;
+    if (record.abstract || destruction_of(dest).deleted ||
+        !available(destruction_of(dest).method))
+      return false;
+    auto name = record.name + "::" + unqualified(record.name);
+    auto declared = implicit ? converting_constructors(name, {source}, loc)
+                             : functions(name, {source}, loc);
+    SpecialMemberCandidates set(ty, dest, SpecialOperation::Construct,
+                                std::move(declared));
+    auto match = best_overload(set.all(), {source}, nullptr);
+    if (!match || !available(*match))
+      return false;
+    bool nonthrowing =
+        op == "is_nothrow_constructible" || op == "is_nothrow_convertible";
+    bool trivial = op == "is_trivially_constructible";
+    if (!set.implicit(*match))
+      return (!trivial || (*match)->defaulted_first()) &&
+             inherited_viable(record, *match, {source}, loc, nonthrowing);
+    auto plan =
+        transfer(dest, !source->lvalue, source->type->is_const, implicit);
+    return !plan.deleted && available(plan.selected) &&
+           (!trivial || plan.trivial) && (!nonthrowing || plan.no_throw);
+  };
   auto test = [&]() -> bool {
     if (op == "is_from_primary") {
       // [iterator.assoc.types] Selecting an iterator_traits specialization
@@ -401,6 +435,8 @@ Expr Parser::trait() {
       auto expr = arg(t);
       if (dest->array() || dest->k == K::Fn || rank(expr, dest) >= 99)
         return false;
+      if (auto result = from_derived(dest, expr, true))
+        return *result;
       if (dest->object() && dest->plain == expr->type->plain) {
         auto plan = transfer(dest, !expr->lvalue, expr->type->is_const, true);
         return !plan.deleted && available(plan.selected) &&
@@ -483,6 +519,9 @@ Expr Parser::trait() {
       if (!t->object())
         return rest.empty() ? !t->ref()
                             : rest.size() == 1 && rank(arg(rest[0]), t) < 99;
+      if (rest.size() == 1)
+        if (auto result = from_derived(t, arg(rest.front()), false))
+          return *result;
       auto name = t->record->name + "::" + unqualified(t->record->name);
       Args args;
       for (auto type : rest)
@@ -539,7 +578,8 @@ Expr Parser::trait() {
                                loc, nullptr, nullptr, target);
       if (!methods.empty() || dest->plain != source->type->plain ||
           dest->is_const) {
-        AssignmentCandidates set(ty, dest, std::move(methods));
+        SpecialMemberCandidates set(ty, dest, SpecialOperation::Assign,
+                                    std::move(methods));
         auto match = best_overload(set.all(), {source}, target);
         if (match && !set.implicit(*match)) {
           if (!available(*match))

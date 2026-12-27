@@ -333,7 +333,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
         worst = std::max(worst, rank(item, target->elem, user_conversion, use));
       if (items.size() < size_t(target->count)) {
         Node empty{N::Init, e->loc};
-        worst = std::max(worst, rank(&empty, target->elem, user_conversion, use));
+        worst =
+            std::max(worst, rank(&empty, target->elem, user_conversion, use));
       }
       return worst;
     }
@@ -681,7 +682,8 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
     auto methods = functions(a->type->plain->name + "::operator" + op, {b}, loc,
                              nullptr, nullptr, a);
     if (!methods.empty()) {
-      AssignmentCandidates set(ty, a->type, std::move(methods));
+      SpecialMemberCandidates set(ty, a->type, SpecialOperation::Assign,
+                                  std::move(methods));
       auto selected = resolve(set.all(), {b}, a, loc, op);
       if (!set.implicit(selected)) {
         // A defaulted trivial assignment has the same lifetime effects
