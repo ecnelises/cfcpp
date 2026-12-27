@@ -376,8 +376,10 @@ Result<void> Options::parse(int argc, char **argv) {
     vector<wchar_t> buffer(32768);
     auto length =
         GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
-    if (length && length < buffer.size())
+    if (length && length < buffer.size()) {
       exe = buffer.data();
+      windows_imports = exe.parent_path() / "cfcpp-imports";
+    }
 #elif defined(__APPLE__)
     uint32_t size = 0;
     _NSGetExecutablePath(nullptr, &size);

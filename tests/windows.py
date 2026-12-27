@@ -6,16 +6,64 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
+import struct
 import subprocess
 import tempfile
 
 
-def run(*command, data=b"", expected=0, env=None):
+def run(*command, data=b"", expected=0, env=None, stderr=False):
     p = subprocess.run(command, input=data, capture_output=True, timeout=60, env=env)
     if p.returncode != expected:
         raise RuntimeError(f"{p.args} returned {p.returncode}, expected {expected}\n"
                            f"{p.stdout[:1500]!r}\n{p.stderr[:1500]!r}")
-    return p.stdout
+    return p.stderr if stderr else p.stdout
+
+
+def check_imports(driver, exe, host):
+    # An ordinary link consumes the prebuilt imports with one linker
+    # invocation. Link a PE for each architecture, run only the host one.
+    for target, machine in (("x86_64-windows", 0x8664), ("aarch64-windows", 0xaa64)):
+        log = run(driver, "-v", "--target=" + target, "-", "-o", exe,
+                  data=b"int main() { return 42; }", stderr=True)
+        assert b"/def:" not in log and log.count(b"cfcpp-imports") == 3, log
+        image = exe.read_bytes()
+        pe, = struct.unpack_from("<I", image, 60)
+        assert struct.unpack_from("<H", image, pe + 4)[0] == machine
+        if target == host:
+            run(exe, expected=42)
+
+    # Relocating a standalone driver without its import libraries
+    # must still work. Resolve resources relative to the copy.
+    root = Path("relocated driver").resolve()
+    copy = root / "bin" / driver.name
+    copy.parent.mkdir(parents=True)
+    shutil.copyfile(driver, copy)
+    resources = root / "lib/cfcpp"
+    (resources / "c++/include").mkdir(parents=True)
+    defs = resources / "runtime/windows"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "lib/runtime/windows", defs)
+    log = run(copy, "-v", "-", "-o", exe, data=b"int main() { return 42; }", stderr=True)
+    assert log.count(b"/def:") == 3, log
+    run(exe, expected=42)
+
+    # Only one definition changed. Require the additional import so that
+    # accidentally using a stale library fails at link time.
+    shutil.copytree(driver.parent / "cfcpp-imports", copy.parent / "cfcpp-imports")
+    with (defs / "kernel32.def").open("ab") as f:
+        f.write(b"\n    GetCurrentProcessId\n")
+    source = b"""
+extern "C" __declspec(dllimport) unsigned GetCurrentProcessId();
+int main() { return GetCurrentProcessId() ? 42 : 1; }
+"""
+    log = run(copy, "-v", "-", "-o", exe, data=source, stderr=True)
+    assert log.count(b"/def:") == 1 and b"kernel32.def" in log, log
+    run(exe, expected=42)
+    linker, _ = json.JSONDecoder().raw_decode(log.decode())
+    for flag in ("--ld=" + linker, "--resource-dir=" + str(resources)):
+        log = run(copy, flag, "-v", "-", "-o", exe, data=source, stderr=True)
+        assert log.count(b"/def:") == 3, log
+        run(exe, expected=42)
 
 
 def check_startup(driver, exe, *flags):
@@ -201,6 +249,7 @@ int main(int argc, char **argv) {
 """
         run(driver, "-O2", "-o", exe, "-", data=hosted)
         assert run(exe, "a b", expected=42).splitlines() == [b"a b", b"done"]
+        check_imports(driver, exe, host)
         check_startup(driver, exe)
         if host == "x86_64-windows":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")

@@ -122,6 +122,13 @@ initialization, including when linking separate objects. The
 [host test](../tests/windows.py) checks constructor, `DllMain` and
 destructor order across repeated `LoadLibraryW` and `FreeLibrary` calls.
 
+MSVC builds prepare import libraries under `bin/cfcpp-imports` for
+x64 and ARM64. Keep this directory next to the driver to avoid three
+extra linker invocations per hosted link without a sysroot. For each
+missing library or changed `.def`, the driver generates a temporary
+archive for that invocation. Explicit `--resource-dir` and `--ld`
+also use the on-demand path. Use `-v` to inspect the linker commands.
+
 ## Large objects
 
 The [COFF writer](../src/backend/coff.cpp) selects the header after it

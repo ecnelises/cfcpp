@@ -25,6 +25,28 @@ string windows_linker() {
   return Target::host().os == Target::Windows ? "link.exe" : "lld-link";
 }
 
+// The installed driver may have been moved without its imports. Use
+// a prebuilt archive only for the exact definitions used to create it.
+// Explicit --resource-dir and --ld keep control of import generation.
+std::optional<fs::path> windows_import(const Options &opt, Target target,
+                                       const fs::path &def) {
+  if (opt.windows_imports.empty() || !opt.linker.empty())
+    return {};
+  auto dir =
+      opt.windows_imports / (target.arch == Target::X64 ? "x64" : "arm64");
+  auto source = dir / def.filename();
+  auto lib = source;
+  lib.replace_extension(".lib");
+  std::error_code ec;
+  if (!fs::is_regular_file(lib, ec))
+    return {};
+  auto original = read_file(source);
+  auto current = read_file(def);
+  if (!original || !current || *original != *current)
+    return {};
+  return lib;
+}
+
 struct Temporary {
   fs::path path;
   Temporary() = default;
@@ -437,6 +459,10 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
         if (!opt.sysroot.empty() && library != "synchronization")
           continue;
         auto def = opt.resources / "runtime/windows" / (library + ".def");
+        if (auto lib = windows_import(opt, t, def)) {
+          tail.push_back(lib->string());
+          continue;
+        }
         string archive = (tmp.path / (library + ".lib")).string();
         auto rc =
             spawn({pe_linker, "/lib", "/nologo", "/def:" + def.string(),

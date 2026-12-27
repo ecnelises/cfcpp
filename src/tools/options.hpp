@@ -50,6 +50,7 @@ struct Options : CompileRequest {
   bool import_only = false, semantic_only = false;
   vector<string> link;
   string linker;
+  fs::path windows_imports;
   bool shared = false;
   string implib;
   string scan_format = "p1689";

@@ -139,6 +139,23 @@ if(WIN32)
   target_link_libraries(cfcpp PRIVATE bcrypt)
   if(MSVC)
     target_sources(cfcpp PRIVATE src/tools/cfcpp.manifest)
+    # The no-sysroot driver can use these libraries directly. Keep the
+    # original .def next to each library for checking relocated builds.
+    foreach(_arch x64 arm64)
+      set(_dir "$<TARGET_FILE_DIR:cfcpp>/cfcpp-imports/${_arch}")
+      add_custom_command(TARGET cfcpp POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_dir}"
+        VERBATIM)
+      foreach(_name ucrtbase kernel32 synchronization)
+        set(_def "${CMAKE_SOURCE_DIR}/lib/runtime/windows/${_name}.def")
+        set_property(TARGET cfcpp APPEND PROPERTY LINK_DEPENDS "${_def}")
+        add_custom_command(TARGET cfcpp POST_BUILD
+          COMMAND "${CMAKE_LINKER}" /lib /nologo "/def:${_def}"
+            "/machine:${_arch}" "/out:${_dir}/${_name}.lib"
+          COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_def}" "${_dir}/${_name}.def"
+          VERBATIM)
+      endforeach()
+    endforeach()
   endif()
 endif()
 
