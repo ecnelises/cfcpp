@@ -12,6 +12,9 @@ struct Mapping {
   // An inner mapping or a default may compute another constant using
   // one already converted by an enclosing concept-id.
   Map<Variable *> constants;
+  // A null entry denotes an unresolved concept template parameter.
+  Map<const Template *> concepts;
+  Map<vector<const Template *>> concept_packs;
 };
 using View = std::span<const Token>;
 
@@ -50,12 +53,21 @@ Tokens substitute(View expression, const Mapping &arguments,
 // Repeated use of a named concept retains the identity of the original
 // atomic expression. Equal text written at two sites is not sufficient.
 struct Normal {
-  enum Kind { Atom, All, Any, Fold };
+  enum Kind { Atom, All, Any, Fold, Dependent };
   Kind kind;
   const Token *origin = nullptr;
   string mapping;
   vector<Normal> parts;
   vector<string> packs;
+
+  bool eligible() const {
+    if (kind == Dependent)
+      return false;
+    for (const auto &part : parts)
+      if (!part.eligible())
+        return false;
+    return true;
+  }
 };
 using Clause = vector<const Normal *>;
 
@@ -176,6 +188,34 @@ bool Parser::more_constrained(const Template &a, const Template &b,
       return {};
     }
   };
+  // [temp.constr.normal] Bind a concrete concept in the argument's
+  // lexical context. Forwarding or a default can name a concept parameter
+  // of the surrounding constraint. Do not use call-site substitutions.
+  auto concept_argument = [&](const Template &head, const Tokens &tokens,
+                              const Mapping &bindings,
+                              const TemplateParam &param) -> const Template * {
+    if (tokens.empty())
+      return nullptr;
+    if (tokens.size() == 1) {
+      auto it = bindings.concepts.find(tokens.front().text);
+      if (it != bindings.concepts.end())
+        return it->second;
+    }
+    try {
+      Parser input(ctx, tokens);
+      input.ns = head.scope;
+      input.owner = head.owner;
+      input.scopes = head.environment;
+      input.template_depth = template_depth + 1;
+      auto type = input.template_argument(param);
+      if (type && type->deduction && type->deduction->is_concept &&
+          input.done())
+        return type->deduction;
+    } catch (const Error &) {
+      // A dependent template name may require additional substitutions.
+    }
+    return nullptr;
+  };
   auto normalize = [&](auto &&visit, const Template &def,
                        const ConstraintForm &form, const Mapping &arguments,
                        int depth) -> Normal {
@@ -204,9 +244,8 @@ bool Parser::more_constrained(const Template &a, const Template &b,
             continue;
           for (size_t i = 0; i < body.size(); ++i)
             if (body[i].text == param.name && !pack_query(body, i)) {
-              if (auto it = arguments.tokens.find(param.name);
-                  it != arguments.tokens.end())
-                names.push_back(spelling(it->second));
+              if (arguments.tokens.contains(param.name))
+                names.push_back(param.name);
               break;
             }
         }
@@ -217,18 +256,49 @@ bool Parser::more_constrained(const Template &a, const Template &b,
       if (!expand_left)
         names = packs(right);
       if (!names.empty()) {
-        auto child = [&](View body) {
-          return visit(visit, def, ConstraintForm::parse(body), arguments,
+        auto child = [&](View body, const Mapping &bindings) {
+          return visit(visit, def, ConstraintForm::parse(body), bindings,
                        depth + 1);
         };
+        auto pattern = expand_left ? left : right;
+        auto kind = op.is("&&") ? Normal::All : Normal::Any;
         Normal fold{Normal::Fold, nullptr, op.text};
-        fold.packs = std::move(names);
-        fold.parts.push_back(child(expand_left ? left : right));
+        // A known concept parameter pack expands into the individual
+        // normalized constraints. Ordinary type and value parameters
+        // keep the fold and its unexpanded pack identity.
+        if (std::ranges::all_of(names, [&](const string &name) {
+              return arguments.concept_packs.contains(name);
+            })) {
+          auto n = arguments.concept_packs.at(names.front()).size();
+          for (auto &name : names)
+            if (arguments.concept_packs.at(name).size() != n)
+              diagnostic(def.loc, "concept packs have different lengths",
+                         "E.template.pack");
+          fold.kind = kind;
+          fold.mapping.clear();
+          auto element = arguments;
+          for (auto &name : names)
+            element.concept_packs.erase(name);
+          for (size_t i = 0; i < n; ++i) {
+            for (auto &name : names) {
+              auto target = arguments.concept_packs.at(name)[i];
+              element.concepts[name] = target;
+              element.tokens[name] = {{Kind::Id, target->name, target->loc}};
+            }
+            fold.parts.push_back(child(pattern, element));
+          }
+        } else {
+          for (auto &name : names)
+            fold.packs.push_back(spelling(arguments.tokens.at(name)));
+          fold.parts.push_back(child(pattern, arguments));
+        }
         if (left.empty() || right.empty())
           return fold;
-        Normal result{op.is("&&") ? Normal::All : Normal::Any};
-        result.parts.push_back(expand_left ? std::move(fold) : child(left));
-        result.parts.push_back(expand_left ? child(right) : std::move(fold));
+        Normal result{kind};
+        result.parts.push_back(expand_left ? std::move(fold)
+                                           : child(left, arguments));
+        result.parts.push_back(expand_left ? child(right, arguments)
+                                           : std::move(fold));
         return result;
       }
     }
@@ -242,16 +312,29 @@ bool Parser::more_constrained(const Template &a, const Template &b,
       lookup.ns = def.scope;
       lookup.owner = def.owner;
       lookup.scopes = def.environment;
-      for (auto &path : lookup.paths(name)) {
-        auto found = ctx.generic.find(path);
-        if (found == ctx.generic.end() || found->second.empty())
-          continue;
-        auto &target = *found->second.front();
-        if (!target.is_concept)
+      const Template *named = nullptr;
+      auto bound = arguments.concepts.find(name);
+      if (bound != arguments.concepts.end())
+        named = bound->second;
+      else {
+        for (auto &path : lookup.paths(name)) {
+          auto found = ctx.generic.find(path);
+          if (found == ctx.generic.end() || found->second.empty())
+            continue;
+          if (found->second.front()->is_concept)
+            named = found->second.front();
           break;
+        }
+      }
+      if (named || bound != arguments.concepts.end()) {
         auto args = lookup.template_args();
         if (!lookup.done())
-          break;
+          return {Normal::Atom, source.data(),
+                  spelling(substitute(source, arguments, true))};
+        if (!named)
+          return {Normal::Dependent, source.data(),
+                  spelling(substitute(source, arguments, true))};
+        auto &target = *named;
         Mapping mapped;
         size_t i = 0;
         for (auto &param : target.params) {
@@ -280,6 +363,42 @@ bool Parser::more_constrained(const Template &a, const Template &b,
             return substitute(tokens, bindings);
           };
           auto &value = mapped.tokens[param.name];
+          if (param.template_kind == TemplateKind::Concept) {
+            if (param.pack) {
+              // A symbolic expansion has no fixed length. Preserve it as
+              // a fold, distinct from a known pack of length zero.
+              mapped.concepts[param.name] = nullptr;
+              vector<const Template *> pack;
+              bool fixed = true;
+              for (size_t j = i; j < args.size(); ++j) {
+                auto &arg = args[j];
+                if (arg.size() == 2 && arg.back().is("...")) {
+                  auto pos = arguments.concept_packs.find(arg.front().text);
+                  if (pos == arguments.concept_packs.end()) {
+                    fixed = false;
+                    break;
+                  }
+                  pack.insert(pack.end(), pos->second.begin(),
+                              pos->second.end());
+                } else if (auto item =
+                               concept_argument(def, arg, arguments, param))
+                  pack.push_back(item);
+                else {
+                  fixed = false;
+                  break;
+                }
+              }
+              if (fixed)
+                mapped.concept_packs.emplace(param.name, std::move(pack));
+            } else {
+              auto bound =
+                  i < args.size()
+                      ? concept_argument(def, args[i], arguments, param)
+                      : concept_argument(target, param.default_tokens(target),
+                                         mapped, param);
+              mapped.concepts[param.name] = bound;
+            }
+          }
           if (param.pack) {
             for (; i < args.size(); ++i) {
               if (!value.empty())
@@ -310,9 +429,12 @@ bool Parser::more_constrained(const Template &a, const Template &b,
   };
   auto normalized = [&](const Template &def) {
     Mapping parameters;
-    for (size_t i = 0; i < def.params.size(); ++i)
+    for (size_t i = 0; i < def.params.size(); ++i) {
       parameters.tokens[def.params[i].name] = {
           {Kind::Id, "$" + to_string(i), def.loc}};
+      if (def.params[i].template_kind == TemplateKind::Concept)
+        parameters.concepts[def.params[i].name] = nullptr;
+    }
     Normal result{Normal::All};
     for (const Tokens *part : {&def.constraint, &def.trailing})
       if (!part->empty())
@@ -322,14 +444,16 @@ bool Parser::more_constrained(const Template &a, const Template &b,
   };
   auto left = normalized(a), right = normalized(b);
   Subsumption test{.loc = a.loc};
-  bool forward = test.implies({&left}, {&right});
+  // [temp.constr.order] A concept-dependent constraint is ineligible
+  // for subsumption even when this specialization has a concrete argument.
+  bool forward = left.eligible() && test.implies({&left}, {&right});
   if (comparison) {
     comparison.row()["normalized_nodes"] = unsigned(count);
     comparison.row()["subsumes"] = forward;
   }
   if (!forward || !strict)
     return comparison.satisfied(forward);
-  bool reverse = test.implies({&right}, {&left});
+  bool reverse = right.eligible() && test.implies({&right}, {&left});
   if (comparison)
     comparison.row()["reverse_subsumes"] = reverse;
   return comparison.satisfied(!reverse);

@@ -4096,3 +4096,12 @@ support = "partial"
 positive = ["initialization/paren-single-list", "initialization/paren-list-overload", "initialization/initializer-list-paren"]
 negative = ["diagnostics/initializer-list-paren-pack", "diagnostics/initializer-list-paren-scalar", "diagnostics/paren-list-explicit", "diagnostics/list-second-phase-copy"]
 boundary = ["initialization/initializer-list-aggregate-lifetime"]
+
+[constraint-concept-argument]
+clause = "temp.constr.normal"
+years = [26]
+claim = "Substitute named, defaulted and forwarded concept arguments before constraint ordering, including known packs and binary logical folds."
+support = "partial"
+positive = ["templates/constraint-concept-argument", "templates/constraint-concept-default", "templates/constraint-concept-pack"]
+negative = ["diagnostics/constraint-concept-different", "diagnostics/constraint-concept-dependent"]
+boundary = ["templates/constraint-concept-pack-nested"]

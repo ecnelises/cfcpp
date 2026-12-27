@@ -541,6 +541,17 @@ The matcher also normalizes multi-token integer synonyms, top-level
 cv-qualifiers, type aliases, and positional dependent parameter types
 across [template template arguments](../tests/conformance/cases/templates/template-param-constant-equiv.cpp).
 
+For C++26 [constraint normalization](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.normal),
+the [ordering pass](../src/front/order.cpp) substitutes a known concept
+before comparing its atomic constraints. A [forwarded argument](../tests/conformance/cases/templates/constraint-concept-argument.cpp)
+retains the original concept's identity. [Defaults](../tests/conformance/cases/templates/constraint-concept-default.cpp)
+use the declaring scope. Logical folds over a [known concept pack](../tests/conformance/cases/templates/constraint-concept-pack.cpp)
+normalize the elements individually and keep a binary initializer separate.
+A constraint that still contains a [concept-dependent constraint](../tests/conformance/cases/diagnostics/constraint-concept-dependent.cpp)
+is ineligible for subsumption under [partial ordering](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.order).
+Comparisons involving a dependent concept on just one side, mixed pack
+kinds, and invalid mappings still need further coverage.
+
 ## Class template instantiation
 
 A [constant template argument](../tests/conformance/cases/language/template-constant-requirement.cpp)
