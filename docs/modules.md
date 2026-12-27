@@ -614,6 +614,15 @@ The decoder checks the dialect, kind and parameter index and rejects a
 reference with both an index and a name. Concept parameter packs still
 require replay.
 
+When deducing a type such as `Width<T>`, the matcher checks the
+[omitted constant arguments](../tests/conformance/cases/modules/semantic-deduce-default.cpp)
+against the provider's stored defaults. It substitutes the earlier
+bindings in order and converts each result to the declared parameter
+type. This distinguishes an `auto` default of `42u` from an explicitly
+supplied `42`, as well as positive and negative floating-point zero.
+The [reference test](../tests/conformance/cases/templates/deduce-default-reference.cpp)
+compares the identity of the referred-to object in source templates.
+
 The [provider](../tests/conformance/cases/modules/units/semantic_concept_id.cppm)
 also constrains a template template parameter. The parameter's lexical
 scope supplies the module during parsing, before it has an entity name.

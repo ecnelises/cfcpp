@@ -4113,3 +4113,11 @@ claim = "Keep a single concept parameter distinct from a module-relative concept
 support = "partial"
 positive = ["modules/semantic-concept-argument", "modules/semantic-concept-result"]
 boundary = ["modules/semantic-concept-head"]
+
+[deduction-omitted-constant]
+clause = "temp.deduct.type"
+claim = "Compare omitted constant arguments using bound defaults and the parameter's conversion, including references, functions, structural classes and imported defaults."
+support = "partial"
+positive = ["templates/deduce-default-reference", "templates/deduce-default-conversion"]
+negative = ["diagnostics/deduce-default-reference"]
+boundary = ["modules/semantic-deduce-default"]

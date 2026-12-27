@@ -3180,6 +3180,17 @@ export template<class T> struct Box {
                     (self.path / unit).unlink()
                     self.check_result(*flags, "--module-file=mapping.cfmi", user)
 
+        def test_semantic_deduce_default(self):
+            unit = "semantic_deduce_default.cppm"
+            user = "semantic-deduce-default.cpp"
+            self.fixture(unit)
+            self.fixture(user)
+            flags = ("--target=vm", "-std=c++20")
+            self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                        "-o", "defaults.cfmi")
+            (self.path / unit).unlink()
+            self.check_result(*flags, "--module-file=defaults.cfmi", user)
+
         def test_semantic_concept_arguments(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("argument", "head", "result"):

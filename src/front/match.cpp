@@ -600,29 +600,46 @@ bool TemplateMatch::default_arguments(const Template &primary,
     if (i >= count) {
       if (!param.has_default())
         return false;
-      Parser value(parser.ctx, param.default_type ? Tokens{} : param.fallback);
+      Parser value(parser.ctx, param.default_type || param.default_value
+                                   ? Tokens{}
+                                   : param.fallback);
       value.ns = primary.scope;
       value.owner = primary.friend_class ? primary.friend_class : primary.owner;
       value.scopes = primary.environment;
       value.scopes.push_back(bound);
       value.template_depth = parser.template_depth;
       try {
+        const auto &context =
+            param.default_context ? *param.default_context : primary;
         if (param.type) {
           auto type = param.default_type
                           ? require_input(param.default_type->substitute(
-                                parser.ctx, primary, bound, nullptr, &value))
+                                parser.ctx, context, bound, nullptr, &value))
                           : value.template_argument(param);
           if (type != arg.type)
             return false;
         } else {
           if (!arg.value)
             return false;
-          auto result = value.expression();
-          if (std::ranges::find(param.declared, "auto", &Token::text) !=
-                  param.declared.end() &&
-              value.decay(result)->type->plain != arg.type->plain)
+          // Complete the default exactly as an ordinary template argument.
+          // In particular a semantic image has no expression to reparse,
+          // and its stored value has not yet undergone parameter conversion.
+          auto result = param.default_value
+                            ? require_input(param.default_value->substitute(
+                                  value.ctx, context, bound))
+                            : value.expression();
+          string key;
+          auto &loc = param.default_site();
+          TemplateMatch{value, primary}.bind_value(param, param.name, result,
+                                                   loc, key);
+          auto var = value.scopes.back().vars.at(param.name);
+          if (var->type != arg.type)
             return false;
-          if (!equivalent_values(value.ctx, result, arg.value))
+          auto identity = [&](Expr e) {
+            return arg.type->ref() ? value.address(e, loc) : e;
+          };
+          if (!equivalent_values(value.ctx, identity(var->folded),
+                                 identity(arg.value)))
             return false;
         }
         if (!value.done())
