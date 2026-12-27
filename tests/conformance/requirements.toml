@@ -3803,11 +3803,11 @@ negative = ["diagnostics/template-nested-head-kind"]
 
 [contract-nested-lambda-shadow]
 clause = "expr.prim.lambda"
-claim = "A nested lambda parameter cannot require or justify capture of an unrelated variable named in a contract predicate."
+claim = "Nested lambda parameters, init-captures, requirement parameters and simple block locals cannot require or justify capture of an unrelated variable named in a contract predicate."
 support = "partial"
 years = [26]
-positive = ["language/contract-lambda-shadow"]
-negative = ["diagnostics/contract-lambda-shadow", "diagnostics/contract-lambda-generic-shadow"]
+positive = ["language/contract-lambda-shadow", "language/contract-lambda-bindings"]
+negative = ["diagnostics/contract-lambda-shadow", "diagnostics/contract-lambda-generic-shadow", "diagnostics/contract-init-capture-shadow", "diagnostics/contract-block-shadow", "diagnostics/contract-nested-init-use"]
 
 [vector-append-sized-rollback]
 clause = "vector.modifiers"

@@ -128,8 +128,13 @@ in ordinary and [generic lambdas](../tests/conformance/cases/diagnostics/contrac
 with a parameter clause no longer count as references to an outer
 variable of the same name. The [negative case](../tests/conformance/cases/diagnostics/contract-lambda-shadow.cpp)
 checks that shadowing cannot justify a predicate-only capture.
-Nested dependent scopes, names introduced in a predicate and implicit capture analysis inside nested
-lambdas still have gaps. The handler replacement uses the cfcpp C++ ABI.
+The [scope tests](../tests/conformance/cases/language/contract-lambda-bindings.cpp)
+also cover nested assertions, explicit lambda template parameters, local
+requirements and simple block declarations. An init-capture hides the
+enclosing name inside the nested lambda. Its [initializer](../tests/conformance/cases/diagnostics/contract-nested-init-use.cpp)
+can still name that enclosing variable. The capture scan is lexical and
+does not handle every dependent declarator, structured binding or
+unevaluated operand. The handler replacement uses the cfcpp C++ ABI.
 
 Run `python3 tests/conformance/run.py --bin build/bin --filter '/contract-'`
 for the clause tests. The frontend regression suite also exercises

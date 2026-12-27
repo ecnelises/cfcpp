@@ -5,147 +5,214 @@
 
 namespace cf::front {
 namespace {
-// [expr.prim.lambda] Scan the body before potential references in
-// assertions. This lets a later use justify an earlier implicit capture.
+// Keep the token order until we have bound names in nested scopes. Moving
+// an assertion out of a lambda or block would lose its surrounding bindings.
+// Scan ordinary uses first so that they can justify an earlier assertion.
 struct CaptureScan {
-  Tokens references;
-  size_t predicate_start;
+  enum Use { Hidden, Body, Predicate };
+  Tokens tokens;
+  vector<Use> uses;
   vector<bool> shadowed;
+  vector<size_t> ends, order;
+  size_t predicate_start;
 
-  CaptureScan(const Tokens &body, const Tokens &qualifiers) {
-    Tokens predicates;
-    auto scan = [&](const Tokens &tokens, bool in_body) {
-      for (size_t i = 0; i < tokens.size(); ++i) {
-        auto &token = tokens[i];
-        if (in_body ? !token.is("contract_assert")
-                    : !token.is("pre") && !token.is("post")) {
-          if (token.is("(") && !in_body)
-            i = close(tokens, i);
-          else if (in_body)
-            references.push_back(token);
-          continue;
+  CaptureScan(const Tokens &body, const Tokens &qualifiers) : tokens(body) {
+    tokens.insert(tokens.end(), qualifiers.begin(), qualifiers.end());
+    uses.resize(tokens.size(), Hidden);
+    shadowed.resize(tokens.size());
+    for (size_t i = 0; i < body.size(); ++i)
+      uses[i] = Body;
+    vector<size_t> stack;
+    ends.resize(tokens.size(), tokens.size());
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      auto &t = tokens[i];
+      if (t.is("(") || t.is("[") || t.is("{"))
+        stack.push_back(i);
+      else if ((t.is(")") || t.is("]") || t.is("}")) && !stack.empty()) {
+        ends[stack.back()] = i;
+        stack.pop_back();
+      }
+    }
+    for (size_t i = body.size(); i < tokens.size(); ++i)
+      if (tokens[i].is("pre") || tokens[i].is("post"))
+        i = assertion(i);
+      else if (tokens[i].is("("))
+        i = ends[i];
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      if (tokens[i].is("contract_assert"))
+        assertion(i);
+      if (tokens[i].is("[") && ends[i] < tokens.size())
+        nested_lambda(i, ends[i]);
+      if ((tokens[i].is("requires") || tokens[i].is("catch")) &&
+          at(i + 1, "(")) {
+        auto end = ends[i + 1];
+        if (at(end + 1, "{"))
+          parameters(i + 1, end, ends[end + 1]);
+      }
+    }
+    block_locals();
+    for (size_t i = 1; i < body.size(); ++i)
+      if (uses[i] == Body && !shadowed[i])
+        order.push_back(i);
+    predicate_start = order.size();
+    for (size_t i = 1; i < tokens.size(); ++i)
+      if (uses[i] == Predicate && !shadowed[i])
+        order.push_back(i);
+  }
+
+  bool at(size_t i, string_view word) const {
+    return i < tokens.size() && tokens[i].is(word);
+  }
+
+  size_t assertion(size_t start) {
+    auto open = start + 1;
+    while (at(open, "["))
+      open = ends[open] + 1;
+    if (!at(open, "(") || ends[open] == tokens.size())
+      return start;
+    auto last = ends[open];
+    for (size_t j = start; j <= last; ++j)
+      uses[j] = j > open ? Predicate : Hidden;
+    auto result = open + 1;
+    if (tokens[start].is("post") && result < last && tokens[result].id()) {
+      auto colon = result + 1;
+      while (at(colon, "["))
+        colon = ends[colon] + 1;
+      if (at(colon, ":"))
+        hide(result, result, last);
+    }
+    return last;
+  }
+
+  void hide(size_t id, size_t first, size_t last) {
+    shadowed[id] = true;
+    for (size_t j = first; j < last; ++j)
+      if (tokens[j].is(tokens[id].text))
+        shadowed[j] = true;
+  }
+
+  std::span<const Token> inside(size_t open, size_t end) const {
+    return std::span<const Token>(tokens).subspan(open + 1, end - open - 1);
+  }
+
+  void parameters(size_t open, size_t end, size_t last) {
+    for (auto part : split_argument_views(inside(open, end))) {
+      auto id = parameter_id(part);
+      if (at(open, "<") && part.size() >= 2 &&
+          (part.front().is("class") || part.front().is("typename"))) {
+        auto name = part[1].is("...") ? 2u : 1u;
+        if (name < part.size() && part[name].id() &&
+            (name + 1 == part.size() || part[name + 1].is("=")))
+          id = name;
+      }
+      if (id == part.size())
+        continue;
+      auto first = size_t(part.data() - tokens.data()) + id;
+      hide(first, first, last);
+    }
+  }
+
+  void nested_lambda(size_t begin, size_t close) {
+    auto pos = close + 1;
+    if (at(pos, "<")) {
+      int depth = 1;
+      while (++pos < tokens.size()) {
+        auto &t = tokens[pos];
+        if (t.is("(") || t.is("[") || t.is("{"))
+          pos = ends[pos];
+        else if (t.is("<"))
+          ++depth;
+        else if (t.is(">") || t.is(">>")) {
+          depth -= t.is(">>") ? 2 : 1;
+          if (depth <= 0) {
+            ++pos;
+            break;
+          }
         }
-        auto open = i + 1;
-        while (open < tokens.size() && tokens[open].is("["))
-          open = close(tokens, open) + 1;
-        if (open >= tokens.size() || !tokens[open].is("("))
-          continue;
-        i = close(tokens, open);
-        if (i == tokens.size())
+      }
+    }
+    auto open = pos;
+    if (at(pos, "("))
+      pos = ends[pos] + 1;
+    while (pos < tokens.size() && !at(pos, "{")) {
+      auto &t = tokens[pos];
+      if (t.is("pre") || t.is("post")) {
+        auto last = assertion(pos);
+        if (last == pos)
+          return;
+        pos = last + 1;
+      } else if (t.is("mutable") || t.is("constexpr") || t.is("consteval") ||
+                 t.is("static") || t.is("noexcept")) {
+        if (tokens[pos++].is("noexcept") && at(pos, "("))
+          pos = ends[pos] + 1;
+      } else if (t.is("->") || t.is("requires")) {
+        ++pos;
+        while (pos < tokens.size() && !at(pos, "{") && !at(pos, "pre") &&
+               !at(pos, "post") && !at(pos, "requires")) {
+          if (at(pos, ";") || at(pos, "}") || at(pos, ")") || at(pos, "]"))
+            return;
+          if (at(pos, "(") || at(pos, "["))
+            pos = ends[pos];
+          ++pos;
+        }
+      } else
+        return;
+    }
+    if (!at(pos, "{") || ends[pos] == tokens.size())
+      return;
+    auto last = ends[pos];
+    if (at(close + 1, "<") && open > close + 2)
+      parameters(close + 1, open - 1, last);
+    if (at(open, "("))
+      parameters(open, ends[open], last);
+    // [expr.prim.lambda.capture] The initializer still sees the enclosing
+    // scope, including an outer variable with the very same spelling.
+    for (auto part : split_argument_views(inside(begin, close))) {
+      if (!part.empty() && part.front().is("&"))
+        part = part.subspan(1);
+      if (!part.empty() && part.front().is("..."))
+        part = part.subspan(1);
+      if (part.size() >= 2 && part[0].id() &&
+          (part[1].is("=") || part[1].is("(") || part[1].is("{")))
+        hide(size_t(part.data() - tokens.data()), close + 1, last);
+    }
+  }
+
+  // Recognize simple declarations at block boundaries. In particular,
+  // don't interpret an expression such as a * b as a pointer declaration.
+  void block_locals() {
+    vector<size_t> groups;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      while (!groups.empty() && ends[groups.back()] <= i)
+        groups.pop_back();
+      if (tokens[i].is("(") || tokens[i].is("{") || tokens[i].is("[")) {
+        groups.push_back(i);
+        continue;
+      }
+      if (groups.empty() || !at(groups.back(), "{") ||
+          !(at(i - 1, "{") || at(i - 1, ";") || at(i - 1, "}")))
+        continue;
+      size_t id = i;
+      bool type = false;
+      while (id < tokens.size()) {
+        auto &t = tokens[id];
+        if ((!type && t.id() && !keyword(t.text) && id + 1 < tokens.size() &&
+             tokens[id + 1].id()) ||
+            t.is("auto") || t.is("bool") || t.is("char") || t.is("char8_t") ||
+            t.is("char16_t") || t.is("char32_t") || t.is("wchar_t") ||
+            t.is("short") || t.is("int") || t.is("long") || t.is("signed") ||
+            t.is("unsigned") || t.is("float") || t.is("double") || t.is("void"))
+          type = true;
+        else if (!t.is("const") && !t.is("volatile") && !t.is("static") &&
+                 !t.is("constexpr") && !t.is("thread_local") &&
+                 !(type && (t.is("*") || t.is("&") || t.is("&&"))))
           break;
-        predicates.push_back(tokens[open]);
-        auto first = open + 1;
-        string_view result;
-        if (token.is("post") && first < i && tokens[first].id()) {
-          auto colon = first + 1;
-          while (colon < i && tokens[colon].is("["))
-            colon = close(tokens, colon) + 1;
-          if (colon < i && tokens[colon].is(":")) {
-            result = tokens[first].text;
-            first = colon + 1;
-          }
-        }
-        for (auto j = first; j <= i; ++j)
-          if (tokens[j].text != result)
-            predicates.push_back(tokens[j]);
+        ++id;
       }
-    };
-    scan(qualifiers, false);
-    scan(body, true);
-    predicate_start = references.size();
-    references.insert(references.end(), predicates.begin(), predicates.end());
-    shadowed.resize(references.size());
-    hide_nested_parameters();
-  }
-
-  // A nested lambda parameter neither requires capture from this closure
-  // nor justifies a predicate-only capture of a different, outer variable.
-  // Keep capture initializers and the following invocation arguments visible.
-  void hide_nested_parameters() {
-    for (size_t i = 1; i + 1 < references.size(); ++i) {
-      if (!references[i - 1].is("]"))
-        continue;
-      auto open = i;
-      if (references[open].is("<")) {
-        int depth = 1;
-        while (++open < references.size()) {
-          auto &t = references[open];
-          if (t.is("(") || t.is("[") || t.is("{")) {
-            open = close(references, open);
-            if (open == references.size())
-              break;
-          } else if (t.is("<"))
-            ++depth;
-          else if (t.is(">") || t.is(">>")) {
-            depth -= t.is(">>") ? 2 : 1;
-            if (depth <= 0) {
-              ++open;
-              break;
-            }
-          }
-        }
-      }
-      if (open >= references.size() || !references[open].is("("))
-        continue;
-      auto end = close(references, open);
-      if (end == references.size())
-        continue;
-      size_t body = end + 1;
-      while (body < references.size() && (references[body].is("mutable") ||
-                                          references[body].is("constexpr") ||
-                                          references[body].is("consteval") ||
-                                          references[body].is("noexcept")))
-        if (references[body++].is("noexcept") && body < references.size() &&
-            references[body].is("(")) {
-          body = close(references, body);
-          if (body < references.size())
-            ++body;
-        }
-      // A trailing return type may include grouped expressions, e.g.
-      // decltype(n). Do not cross a statement or enclosing scope boundary.
-      if (body < references.size() && references[body].is("->")) {
-        ++body;
-        while (body < references.size() && !references[body].is("{") &&
-               !references[body].is(";") && !references[body].is("}") &&
-               !references[body].is(")")) {
-          if (references[body].is("(") || references[body].is("[")) {
-            body = close(references, body);
-            if (body == references.size())
-              break;
-          }
-          ++body;
-        }
-      }
-      if (body == references.size() || !references[body].is("{"))
-        continue;
-      auto last = close(references, body);
-      if (last == references.size())
-        continue;
-      auto params =
-          std::span<const Token>(references).subspan(open + 1, end - open - 1);
-      for (auto part : split_argument_views(params)) {
-        auto id = parameter_id(part);
-        if (id == part.size())
-          continue;
-        auto name = part[id].text;
-        auto first = size_t(part.data() - references.data()) + id;
-        for (auto j = first; j < last; ++j)
-          if (references[j].is(name))
-            shadowed[j] = true;
-      }
+      if (type && id < tokens.size() && tokens[id].id() &&
+          !keyword(tokens[id].text))
+        hide(id, id, ends[groups.back()]);
     }
-  }
-
-  static size_t close(const Tokens &tokens, size_t start) {
-    auto end = tokens[start].is("(") ? ")" : tokens[start].is("{") ? "}" : "]";
-    int depth = 1;
-    for (auto i = start + 1; i < tokens.size(); ++i) {
-      depth +=
-          int(tokens[i].text == tokens[start].text) - int(tokens[i].is(end));
-      if (!depth)
-        return i;
-    }
-    return tokens.size();
   }
 };
 } // namespace
@@ -508,11 +575,11 @@ Expr Parser::lambda() {
          std::ranges::find(body, "contract_assert", &Token::text) !=
              body.end()))
       scan.emplace(body, qualifiers);
-    auto &refs = scan ? scan->references : body;
-    for (size_t i = 1; i < refs.size(); ++i) {
-      if (scan && scan->shadowed[i])
-        continue;
-      predicate_only = scan && i >= scan->predicate_start;
+    auto &refs = scan ? scan->tokens : body;
+    auto count = scan ? scan->order.size() : body.size();
+    for (size_t index = scan ? 0 : 1; index < count; ++index) {
+      auto i = scan ? scan->order[index] : index;
+      predicate_only = scan && index >= scan->predicate_start;
       auto &t = refs[i];
       if (!t.id() || closure.field(t.text) || capture_packs.contains(t.text) ||
           refs[i - 1].is(".") || refs[i - 1].is("->"))
