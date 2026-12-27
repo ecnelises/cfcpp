@@ -165,6 +165,53 @@ int main() {
         run(exe, expected=42)
 
 
+def check_dll_thread_lifetime(driver, exe, target):
+    # A thread finalizer in an unloaded DLL cannot remain in the EXE's
+    # exit list. The loader must drain it before the DLL's static objects.
+    library = b"""
+int *log;
+struct Global {
+  ~Global() { if (log) *log = *log * 10 + 4; }
+} global;
+struct PerThread {
+  int *p;
+  ~PerThread() { if (p) *p = *p * 10 + 2; }
+};
+extern "C" __declspec(dllexport) int observe(int *p) {
+  thread_local PerThread item{};
+  if (item.p) return 1;
+  log = item.p = p;
+  return 42;
+}
+"""
+    client = br"""
+using Observer = int (*)(int *);
+extern "C" {
+__declspec(dllimport) void *__stdcall LoadLibraryW(const wchar_t *);
+__declspec(dllimport) Observer __stdcall GetProcAddress(void *, const char *);
+__declspec(dllimport) int __stdcall FreeLibrary(void *);
+}
+int main() {
+  for (int i = 0; i < 2; ++i) {
+    int value = 0;
+    auto dll = LoadLibraryW(L".\\threads.dll");
+    if (!dll) return 1;
+    auto observe = GetProcAddress(dll, "observe");
+    if (!observe || observe(&value) != 42 || value) return 2;
+    if (!FreeLibrary(dll) || value != 24) return 3;
+  }
+  return 42;
+}
+"""
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, "-o", exe, "-", data=client)
+        run(driver, target, opt, "-c", "-", "-o", "threads.obj", data=library)
+        for source in ("-", "threads.obj"):
+            run(driver, target, opt, "-shared", "-o", "threads.dll", source,
+                data=library if source == "-" else b"")
+            run(exe, expected=42)
+
+
 def check_error_messages(driver, exe, target):
     # Compare native UTF-8 against the OS in its current UI language.
     source = b"""
@@ -334,6 +381,7 @@ int main(int argc, char **argv) {
                 check_bootstrap_services(driver, exe, "--target=" + target)
                 check_function_try(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)
+                check_dll_thread_lifetime(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
             data=b"int seed(){return 42;} int n=seed(); int value(){return n;}")

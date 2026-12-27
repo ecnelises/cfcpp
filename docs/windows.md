@@ -211,6 +211,13 @@ Use `--entry=name` and provide startup code for a DLL that needs
 initialization, including when linking separate objects. The
 [host test](../tests/windows.py) checks constructor, `DllMain` and
 destructor order across repeated `LoadLibraryW` and `FreeLibrary` calls.
+Hosted DLL links also supply a strong definition of the image-kind
+query used by the TLS callbacks. A separately compiled object can thus
+run in either an EXE or a DLL. DLL unload drains the calling thread's
+live thread-local objects before static teardown, without leaving a
+process-wide UCRT callback pointing into the unloaded image. Use the
+cfcpp driver for the final DLL link. Unloading while another thread
+still owns objects in the DLL is outside this check.
 
 MSVC builds prepare import libraries under `bin/cfcpp-imports` for
 x64 and ARM64. Keep this directory next to the driver to avoid three

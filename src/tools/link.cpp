@@ -139,6 +139,18 @@ void darwin_termination(ir::Module &module) {
     module.functions.insert(module.functions.begin(), std::move(init));
   }
 }
+// Override the TLS lowering's executable default at final link. DLL
+// selection is independent of how individual objects were compiled.
+string windows_dll_support(Target t) {
+  ir::Module support;
+  support.target = t;
+  auto &fn = support.functions.emplace_back();
+  fn.name = "__cf_tls_is_dll";
+  fn.result = ir::Bool;
+  ir::Builder b{fn};
+  b.emit(ir::Ret, ir::Void, {b.literal(1, ir::Bool)});
+  return backend::generate(support).object();
+}
 string triple(Target t) {
   auto arch = t.name().substr(0, t.name().find('-'));
   return arch + "-linux-gnu";
@@ -412,6 +424,11 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       if (hosted && !sdk && opt.sysroot.empty())
         return failure("a hosted DLL requires a Windows SDK or target sysroot",
                        "E.driver.shared");
+      if (hosted)
+        if (auto status =
+                tmp.add(inputs, "dll-support.obj", windows_dll_support(t));
+            !status)
+          return std::unexpected(std::move(status).error());
     }
     if (!sdk)
       args.push_back("/nodefaultlib");

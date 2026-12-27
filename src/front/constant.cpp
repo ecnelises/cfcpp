@@ -881,6 +881,16 @@ bool needs_destruction(Ty t) {
   return !t->record->destructor.trivial;
 }
 namespace {
+// The same COFF object can be linked into a console program or a DLL.
+// The DLL link supplies the strong definition, including for archive inputs.
+void windows_image_kind(ir::Module &m) {
+  auto &kind = m.functions.emplace_back();
+  kind.name = "__cf_tls_is_dll";
+  kind.result = ir::Bool;
+  kind.weak = true;
+  ir::Builder b{kind};
+  b.emit(ir::Ret, ir::Void, {b.literal(0, ir::Bool)});
+}
 // Destructors are linked in actual order of completion. A destructor may
 // register another one, so unlink each node before calling its function.
 void thread_finalizers(ir::Module &m, bool process_detach) {
@@ -904,6 +914,8 @@ void thread_finalizers(ir::Module &m, bool process_detach) {
   b.mark(done);
   b.emit(ir::Ret);
   if (m.target.os == Target::Windows) {
+    if (!process_detach)
+      windows_image_kind(m);
     auto &callback = m.functions.emplace_back();
     callback.name = "__cf_tls_callback";
     callback.params = {ir::Ptr, ir::U32, ir::Ptr};
@@ -911,12 +923,14 @@ void thread_finalizers(ir::Module &m, bool process_detach) {
     ir::Builder c{callback};
     int reason = c.emit(ir::Arg, ir::U32, {}, 1);
     int thread = c.emit(ir::Eq, ir::Bool, {reason, c.literal(3, ir::U32)});
-    // The loader also detaches the process after _Exit and quick_exit.
-    // Hosted programs run the main thread's cleanup through the CRT only.
-    if (process_detach) {
-      int process = c.emit(ir::Eq, ir::Bool, {reason, c.literal(0, ir::U32)});
-      thread = c.emit(ir::BitOr, ir::Bool, {process, thread});
+    // A DLL owns its thread finalizers until the loader detaches it.
+    // A hosted EXE drains through the CRT and must skip _Exit/quick_exit.
+    int process = c.emit(ir::Eq, ir::Bool, {reason, c.literal(0, ir::U32)});
+    if (!process_detach) {
+      int dll = c.emit(ir::Call, ir::Bool, {}, 0, 0, "__cf_tls_is_dll");
+      process = c.emit(ir::BitAnd, ir::Bool, {process, dll});
     }
+    thread = c.emit(ir::BitOr, ir::Bool, {process, thread});
     int detach = c.label(), leave = c.label();
     c.branch(thread, detach, leave);
     c.mark(detach);
@@ -943,7 +957,10 @@ void windows_thread_exit(ir::Module &m) {
   f.startup = 1;
   ir::Builder b{f};
   int guard = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, "__cf_tls_registered");
-  int first = b.label(), done = b.label();
+  int first = b.label(), done = b.label(), exe = b.label();
+  // A process-wide UCRT callback must never point into an unloadable DLL.
+  b.branch(b.emit(ir::Call, ir::Bool, {}, 0, 0, "__cf_tls_is_dll"), done, exe);
+  b.mark(exe);
   int ready = b.emit(ir::Load, ir::U8, {guard});
   b.branch(b.emit(ir::Cast, ir::Bool, {ready}), done, first);
   b.mark(first);
