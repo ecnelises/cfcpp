@@ -122,6 +122,20 @@ initialization, including when linking separate objects. The
 [host test](../tests/windows.py) checks constructor, `DllMain` and
 destructor order across repeated `LoadLibraryW` and `FreeLibrary` calls.
 
+## Large objects
+
+The [COFF writer](../src/backend/coff.cpp) selects the header after it
+has assigned COMDATs, unwind tables and linker directives to sections.
+It uses ordinary COFF through 65,279 sections and switches automatically
+to the format of [MSVC /bigobj](https://learn.microsoft.com/en-us/cpp/build/reference/bigobj-increase-number-of-sections-in-dot-obj-file)
+above that limit. The object size limit remains 2 GiB.
+
+The [object checks](../tests/backend.py) cover both sides of the cutoff
+and a data definition above section 65,535. The [link tests](../tests/msvc.py)
+check the weak fallback and its strong replacement. With a function in
+section 65,536, the [client](../tests/abi/bigobj.cpp) asks Windows to
+locate its unwind entry after unreferenced COMDATs have been discarded.
+
 ## Stack unwinding
 
 Both x64 profiles emit [Windows function tables](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)

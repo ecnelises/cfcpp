@@ -85,6 +85,20 @@ def exercise():
     ]}
 
 
+def large_coff(target, count):
+    """One weak function, its unwind records, and enough COMDAT data to cross the limit."""
+    code = [dict(op="addr", symbol="payload", type="ptr", id=1),
+            dict(op="load", type="i32", args=[1], id=2),
+            dict(op="ret", args=[2])]
+    fn = {"name": "answer", "return": "i32", "weak": True, "params": [], "code": code}
+    # Three primary sections, the function, .xdata, .pdata and payload.
+    data = [dict(name=f"cell{i}", bytes="00", align=1, weak=True)
+            for i in range(count - 7)]
+    data.append(dict(name="payload", bytes="2a000000", align=4, weak=True))
+    return json.dumps(dict(format="cfcpp.ir/1", target=target, functions=[fn], data=data),
+                      separators=(",", ":"))
+
+
 def make_suite(tool, loop):
     class Backend(unittest.TestCase):
         def test_machine_types(self):
@@ -133,6 +147,50 @@ def make_suite(tool, loop):
                         error = tool("opt", "--verify", input=json.dumps(module), ok=False)
                         self.assertIn("invalid label", error)
                 inst["imm"] = original
+
+        def test_coff_section_limits(self):
+            cases = [(0xfeff, "x86_64-windows"), (0xff00, "x86_64-windows-msvc"),
+                     (0x10003, "x86_64-windows")]
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "large.obj"
+                for count, target in cases:
+                    with self.subTest(count=count):
+                        tool("codegen", "-o", obj, input=large_coff(target, count))
+                        image = obj.read_bytes()
+                        big = count > 0xfeff
+                        if big:
+                            self.assertEqual(struct.unpack_from("<4H", image), (0, 0xffff, 2, 0x8664))
+                            self.assertEqual(image[12:28].hex(), "c7a1bad1eebaa94baf20faf66aa4dcb8")
+                            self.assertEqual(struct.unpack_from("<I", image, 44)[0], count)
+                        else:
+                            self.assertEqual(struct.unpack_from("<HH", image), (0x8664, count))
+                        header, width = (56, 20) if big else (20, 18)
+                        start, n = struct.unpack_from("<II", image, 48 if big else 8)
+                        strings = start + width * n
+                        self.assertEqual(strings + struct.unpack_from("<I", image, strings)[0],
+                                         len(image))
+                        # The last data COMDAT has a relocation from the weak
+                        # function. Read both copies of its section number.
+                        payload = count - 2
+                        checked = set()
+                        i = 0
+                        while i < n:
+                            pos = start + i * width
+                            section, = struct.unpack_from("<I" if big else "<H", image, pos + 12)
+                            aux = image[pos + width - 1]
+                            if section == payload:
+                                name = image[pos:pos+8].rstrip(b"\0")
+                                checked.add(name)
+                                if name == b".data":
+                                    self.assertEqual(aux, 1)
+                                    lo, selection, hi = struct.unpack_from("<HBxH", image, pos+width+12)
+                                    self.assertEqual((lo | hi << 16, selection), (payload, 2))
+                            i += 1 + aux
+                        self.assertEqual(i, n)
+                        self.assertEqual(checked, {b".data", b"payload"})
+                        for index, name in ((count-1, b".xdata"), (count, b".pdata")):
+                            pos = header + 40 * (index - 1)
+                            self.assertEqual(image[pos:pos+8].rstrip(b"\0"), name)
 
         def test_windows_x64_dll(self):
             source = """

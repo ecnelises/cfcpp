@@ -1,6 +1,7 @@
 #include "backend/backend.hpp"
 #include <algorithm>
 #include <bit>
+#include <climits>
 
 namespace cf::backend {
 using namespace ir;
@@ -169,24 +170,63 @@ struct Layout {
       parts.push_back({RoData, {}, false, 1, ".drectve"});
       parts.back().segment.data = im.directives;
     }
-    if (parts.size() > 32767)
-      fail("COFF section count exceeds small object format");
+    // Bytes::pos limits the complete object to 2 GiB, including the
+    // section table. Bound its size before reserving the header space.
+    if (parts.size() > (INT_MAX - 56) / 40)
+      fail("COFF section table exceeds the object size limit");
   }
 };
 } // namespace
 string coff(const Image &im) {
   Layout layout(im);
   Bytes out, strings, symbols;
-  out.u16(im.target.arch == Target::X64 ? 0x8664 : 0xaa64);
+  uint16_t machine = im.target.arch == Target::X64 ? 0x8664 : 0xaa64;
   int count = int(layout.parts.size());
-  out.u16(count);
-  out.u32(0);
-  out.u32(0);
-  out.u32(0);
-  out.u16(0);
-  out.u16(0);
+  // The last 256 section numbers are reserved in ordinary COFF.
+  // Count COMDATs and their associated unwind sections before choosing.
+  bool big = count > 0xfeff;
+  uint32_t width = big ? 20 : 18;
+  if (big) {
+    // ANON_OBJECT_HEADER_BIGOBJ, version 2, with no CLR metadata.
+    out.u16(0);
+    out.u16(0xffff);
+    out.u16(2);
+    out.u16(machine);
+    out.u32(0);
+    out.fixed("\xc7\xa1\xba\xd1\xee\xba\xa9\x4b"
+              "\xaf\x20\xfa\xf6\x6a\xa4\xdc\xb8",
+              16);
+    out.pad(16);
+    out.u32(count);
+  } else {
+    out.u16(machine);
+    out.u16(uint16_t(count));
+    out.u32(0);
+  }
+  auto table = out.pos();
+  out.pad(8); // PointerToSymbolTable and NumberOfSymbols
+  if (!big)
+    out.pad(4);
+  auto headers = out.pos();
   out.pad(count * 40);
   strings.u32(0);
+  auto symbol = [&](string_view name, Location loc, uint16_t type,
+                    uint8_t storage, uint8_t aux) {
+    if (name.size() <= 8)
+      symbols.fixed(name, 8);
+    else {
+      symbols.u32(0);
+      symbols.u32(strings.cstr(name));
+    }
+    symbols.u32(loc.offset);
+    if (big)
+      symbols.u32(loc.section);
+    else
+      symbols.u16(uint16_t(loc.section));
+    symbols.u16(type);
+    symbols.u8(storage);
+    symbols.u8(aux);
+  };
   std::unordered_map<string, uint32_t> index;
   vector<uint32_t> section_symbols(count + 1);
   for (int i = 0; i < count; ++i) {
@@ -195,51 +235,40 @@ string coff(const Image &im) {
         (im.unwind.empty() || (part.section != Text && part.name != ".xdata")))
       continue;
     auto &s = part.segment;
-    section_symbols[i + 1] = symbols.pos() / 18;
-    symbols.fixed(part.name, 8);
-    symbols.u32(0);
-    symbols.u16(i + 1);
-    symbols.u16(0);
-    symbols.u8(3); // IMAGE_SYM_CLASS_STATIC
-    symbols.u8(1);
+    section_symbols[i + 1] = symbols.pos() / width;
+    symbol(part.name, {i + 1}, 0, 3, 1); // IMAGE_SYM_CLASS_STATIC
     symbols.u32(s.pos());
     symbols.u16(part.relocation_count());
     symbols.u16(0);
     symbols.u32(0);
-    symbols.u16(part.associated ? part.associated : i + 1);
+    // The section definition keeps the two halves of Number on
+    // opposite sides of Selection even in an IMAGE_AUX_SYMBOL_EX.
+    int parent = part.associated ? part.associated : i + 1;
+    symbols.u16(uint16_t(parent));
     symbols.u8(part.associated ? 5 : part.comdat ? 2 : 0); // ASSOCIATIVE / ANY
-    symbols.pad(3);
+    symbols.u8(0);
+    symbols.u16(uint16_t(parent >> 16));
+    if (big)
+      symbols.pad(2);
   }
-  auto name = [&](const string &n) {
-    if (n.size() <= 8)
-      symbols.fixed(n, 8);
-    else {
-      symbols.u32(0);
-      symbols.u32(strings.cstr(n));
-    }
-  };
   for (auto &s : im.symbols) {
-    index[s.name] = symbols.pos() / 18;
-    name(s.name);
+    index[s.name] = symbols.pos() / width;
     // A COMDAT coalesces matching inline definitions. A strong definition
     // in another unit must also take precedence over a weak fallback, such
     // as the empty hook for an external thread variable.
-    if (s.weak && s.section == Text) {
-      symbols.pad(8);
-      symbols.u8(105); // IMAGE_SYM_CLASS_WEAK_EXTERNAL
-      symbols.u8(1);
+    bool fallback = s.weak && s.section == Text;
+    if (fallback) {
+      symbol(s.name, {}, 0, 105, 1); // IMAGE_SYM_CLASS_WEAK_EXTERNAL
       symbols.u32(index[s.name] + 2);
       symbols.u32(3); // IMAGE_WEAK_EXTERN_SEARCH_ALIAS
-      symbols.pad(10);
-      name(".weak." + s.name);
+      symbols.pad(width - 8);
     }
     auto loc =
         s.section == Undefined ? Location{} : layout.locations.at(s.name);
-    symbols.u32(loc.offset);
-    symbols.u16(loc.section);
-    symbols.u16(s.section == Text ? 0x20 : 0);
-    symbols.u8(s.local ? 3 : 2);
-    symbols.u8(0);
+    if (fallback)
+      symbol(".weak." + s.name, loc, 0x20, 2, 0);
+    else
+      symbol(s.name, loc, s.section == Text ? 0x20 : 0, s.local ? 3 : 2, 0);
   }
   for (int i = 0; i < count; ++i) {
     auto &part = layout.parts[i];
@@ -290,11 +319,13 @@ string coff(const Image &im) {
     if (part.comdat)
       flags |= 0x00001000;
     hdr.u32(flags | (overflow ? 0x01000000 : 0));
-    out.data.replace(20 + 40 * i, 40, hdr.data);
+    out.data.replace(headers + 40 * i, 40, hdr.data);
   }
-  out.patch(8, out.pos());
-  out.patch(12, symbols.pos() / 18);
+  out.patch(table, out.pos());
+  out.patch(table + 4, symbols.pos() / width);
   strings.patch(0, strings.pos());
+  if (symbols.data.size() + strings.data.size() > INT_MAX - out.pos())
+    fail("object exceeds the 2 GiB limit");
   out.data += symbols.data;
   out.data += strings.data;
   return std::move(out.data);

@@ -1,12 +1,43 @@
 #!/usr/bin/env python3
 """Link and execute mixed x64 C++ objects and libraries with the MSVC CRT."""
 import argparse
+import json
 from contextlib import chdir
 from pathlib import Path
 import struct
 import tempfile
 
+from backend import large_coff
 from windows import run
+
+
+def check_bigobj(compiler, reference):
+    client = Path(__file__).resolve().parent / "abi" / "bigobj.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp bigobj ") as tmp, chdir(tmp):
+        Path("strong.cpp").write_text('extern "C" int answer() { return 17; }\n')
+        run(reference, "/nologo", "/c", "/MD", client, "strong.cpp")
+        codegen = compiler.with_name("cfcpp-codegen.exe")
+        exe = Path("big.exe").resolve()
+        for target, count in (("x86_64-windows", 0xfeff), ("x86_64-windows-msvc", 0x10003)):
+            run(codegen, "-o", "large.obj", data=large_coff(target, count).encode())
+            for inputs, result in ((["bigobj.obj", "large.obj"], 42),
+                                   (["large.obj", "strong.obj", "bigobj.obj"], 17)):
+                run(reference, "/nologo", "/Febig.exe", *inputs,
+                    "/link", "/INCREMENTAL:NO", "/OPT:REF")
+                run(exe, expected=result)
+
+        # Put the function itself in section 65536. Both associated
+        # section definitions now need the high word of the parent.
+        empty = {"params": [], "return": "void", "weak": True, "code": [dict(op="ret")]}
+        functions = [dict(empty, name=f"f{i}") for i in range(65534)]
+        functions.append({"name": "answer", "params": [], "return": "i32", "weak": True,
+                          "code": [dict(op="const", type="i32", id=1, imm=42),
+                                   dict(op="ret", args=[1])]})
+        module = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=functions)
+        run(codegen, "-o", "high.obj", data=json.dumps(module, separators=(",", ":")).encode())
+        run(reference, "/nologo", "/Febig.exe", "bigobj.obj", "high.obj",
+            "/link", "/INCREMENTAL:NO", "/OPT:REF")
+        run(exe, expected=42)
 
 
 def check_dll(compiler, reference):
@@ -180,6 +211,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
+    check_bigobj(args.compiler.resolve(), args.reference)
+    print("5 mixed x64 large COFF executions passed")
     check_templates(args.compiler.resolve(), args.reference)
     print("8 mixed x64 template executions passed")
     check_unwind(args.compiler.resolve(), args.reference)
