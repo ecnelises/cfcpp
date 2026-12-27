@@ -233,6 +233,7 @@ private:
     if (!guard)
       return *this;
     State bits = ios_base::goodbit;
+    bool inserted = false;
     if (dest) {
       auto b = this->rdbuf();
       try {
@@ -247,13 +248,16 @@ private:
             break;
           if (__end(dest->sputc(ch)))
             break;
+          // Input advancement can throw after the sink accepted a character.
+          // Count extractions independently from successful insertions.
+          inserted = true;
           __bump();
         }
       } catch (...) {
         // The streambuf extractor stops on the first transfer exception.
       }
     }
-    if (!__count)
+    if (!inserted)
       bits |= ios_base::failbit;
     __record(bits);
     return *this;

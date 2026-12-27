@@ -260,6 +260,7 @@ struct ModuleDeclarations {
     ValuePattern pack_index;
     ValuePattern decltype_expr;
     std::optional<size_t> ttp_param;
+    vector<PackExpansion> ttp_expansions;
     std::optional<Type> fixed;
     string application;
     bool class_application = false;
@@ -287,6 +288,8 @@ struct ModuleDeclarations {
     bool enum_value_type = false;
     bool is_pack = false;
     bool is_template = false;
+    bool outer_default = false;
+    ValuePattern head_constraint;
     vector<TemplateParameter> template_params;
     std::optional<Type> value_type_desc;
     bool is_type() const {

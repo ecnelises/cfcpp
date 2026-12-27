@@ -485,6 +485,9 @@ Json describe(const Pattern &p) {
             Json{{"kind", "value"}, {"expression", arg.value->json()}});
       else
         arguments.push_back(describe(arg));
+    for (size_t i = 0; i < arguments.size(); ++i)
+      if (!p.ttp_expansions[i].empty())
+        arguments[i]["expand"] = true;
     row["arguments"] = std::move(arguments);
   } else if (p.decltype_expr) {
     row["kind"] = "decltype";
@@ -547,16 +550,13 @@ Json template_parameters(const Parameters &head) {
     Json item{{"name", param.name}};
     if (param.is_pack)
       item["pack"] = true;
+    if (param.outer_default)
+      item["outer_default"] = true;
     if (param.is_template) {
+      if (param.head_constraint)
+        item["head_constraint"] = param.head_constraint->json();
       item["kind"] = "template";
-      Json::Array tps;
-      for (const auto &sub : param.template_params) {
-        Json srow{{"name", sub.name}};
-        if (!sub.is_type())
-          srow["value_type"] = sub.value_type;
-        tps.push_back(std::move(srow));
-      }
-      item["parameters"] = std::move(tps);
+      item["parameters"] = template_parameters(param.template_params);
     } else if (!param.is_type()) {
       if (param.value_type_desc)
         item["type_desc"] = describe(*param.value_type_desc);
@@ -603,15 +603,18 @@ struct PatternReader {
                         const Loc &loc) const;
   using TemplateParameter = ModuleDeclarations::TemplateParameter;
   Parameters template_head(const Json &rows, FileSet &seen, bool function,
-                           Parameters visible = {}) const;
+                           Parameters visible = {}, unsigned depth = 0,
+                           const Parameters *outer = nullptr) const;
   using Param = ModuleDeclarations::ClassTemplate::TemplateMethodParam;
   vector<size_t> parameters(const Json &row, const Parameters &visible,
                             vector<Param> &params, ParameterForm form) const;
 };
 
 Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
-                                        bool function,
-                                        Parameters visible) const {
+                                        bool function, Parameters visible,
+                                        unsigned depth,
+                                        const Parameters *outer) const {
+  require(depth < 64);
   auto &params = rows.array();
   require(!params.empty());
   // Defaults can refer to outer parameters and those already read.
@@ -626,20 +629,17 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
     TemplateParameter item{id};
     if (!p.get("pack").null())
       item.is_pack = p.at("pack").boolean();
-    if (!p.get("kind").null() && p.at("kind").str() == "template") {
+    if (!p.get("kind").null()) {
+      require(p.at("kind").str() == "template");
       require(!item.is_pack && p.get("type_desc").null() &&
               p.get("value_type").null());
       item.is_template = true;
-      auto &tps = p.at("parameters").array();
-      require(!tps.empty());
-      for (const auto &sub : tps) {
-        auto &sn = sub.at("name").str();
-        identifier(sn, dialect);
-        TemplateParameter tp{sn};
-        if (!sub.get("value_type").null())
-          tp.value_type = sub.at("value_type").str();
-        item.template_params.push_back(std::move(tp));
-      }
+      FileSet inner_names;
+      item.template_params = template_head(p.at("parameters"), inner_names,
+                                           false, {}, depth + 1, &visible);
+      if (!p.get("head_constraint").null())
+        item.head_constraint =
+            value(p.at("head_constraint"), item.template_params);
     } else if (!p.get("type_desc").null()) {
       require(p.get("value_type").null());
       item.value_type_desc = type(p.at("type_desc"));
@@ -655,13 +655,24 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
                 DependentValue::scalar_kind(vname).has_value());
       item.value_type = vname;
     }
+    require(item.is_template || p.get("head_constraint").null());
+    Parameters combined;
+    if (!p.get("outer_default").null()) {
+      require(
+          outer && !outer->empty() && p.at("outer_default").boolean() &&
+          (!p.get("default_type").null() || !p.get("default_value").null()));
+      combined = *outer;
+      combined.insert(combined.end(), visible.begin(), visible.end());
+      item.outer_default = true;
+    }
+    const auto &context = item.outer_default ? combined : visible;
     if (!p.get("default_type").null()) {
       require(item.is_type());
-      item.fallback = pattern(p.at("default_type"), visible);
+      item.fallback = pattern(p.at("default_type"), context);
     }
     if (!p.get("default_value").null()) {
       require(!item.is_type() && !item.is_template);
-      item.default_value = value(p.at("default_value"), visible);
+      item.default_value = value(p.at("default_value"), context);
     }
     require(!item.is_pack || ((function || pi + 1 == params.size()) &&
                               !item.fallback && !item.default_value));
@@ -1550,14 +1561,39 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
             visible[size_t(index)].is_template);
     result.ttp_param = size_t(index);
     auto &args = row.at("arguments").array();
-    require(!args.empty() &&
-            args.size() <= visible[size_t(index)].template_params.size());
-    for (auto &arg : args)
-      if (arg.at("kind").str() == "value")
+    const auto &head = visible[size_t(index)].template_params;
+    require(!head.empty());
+    require(head.back().is_pack || args.size() <= head.size());
+    for (size_t i = args.size(); i < head.size(); ++i)
+      require(head[i].is_pack || head[i].fallback || head[i].default_value);
+    for (size_t i = 0; i < args.size(); ++i) {
+      auto &arg = args[i];
+      bool is_value = arg.at("kind").str() == "value";
+      const auto &slot = head[std::min(i, head.size() - 1)];
+      bool expand = !arg.get("expand").null() && arg.at("expand").boolean();
+      require(!expand || (head.back().is_pack && i >= head.size() - 1));
+      auto &packs = result.ttp_expansions.emplace_back();
+      PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion};
+      if (slot.is_template) {
+        require(!expand && arg.at("kind").str() == "parameter" &&
+                !arg.at("const").boolean() && !arg.at("volatile").boolean() &&
+                arg.at("layers").array().empty() && arg.get("members").null());
+        auto source = arg.at("index").integer();
+        require(source >= 0 && size_t(source) < visible.size() &&
+                visible[size_t(source)].is_template);
+        auto &ref = result.arguments.emplace_back();
+        ref.location = site(arg);
+        ref.parameter = size_t(source);
+        continue;
+      }
+      require(is_value != slot.is_type());
+      if (is_value)
         result.arguments.emplace_back().value =
-            value(arg.at("expression"), visible);
+            reader.value(arg.at("expression"), visible);
       else
-        result.arguments.push_back(pattern(arg, visible, depth + 1));
+        result.arguments.push_back(reader.pattern(arg, visible, depth + 1));
+      require(!expand || !packs.empty());
+    }
   } else if (kind == "decltype") {
     result.decltype_expr = value(row.at("expression"), visible);
   } else if (kind == "pack-index") {

@@ -29,13 +29,16 @@ struct WaitIndefinitely {
 template <class Clock, class Duration> struct WaitUntil {
   const chrono::time_point<Clock, Duration> &end;
   cv_status operator()(Waiter &waiter) const {
-    while (!waiter.signaled()) {
+    // A notification can race with expiry, including while unlocking.
+    // Check the deadline before interpreting a signaled wait word.
+    for (;;) {
       auto ns = remaining(end);
       if (!ns)
         return cv_status::timeout;
+      if (waiter.signaled())
+        return cv_status::no_timeout;
       waiter.wait(ns);
     }
-    return cv_status::no_timeout;
   }
 };
 

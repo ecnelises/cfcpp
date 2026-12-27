@@ -232,7 +232,8 @@ void Parser::require_access(const Variable &v, const Loc &loc, Record *through,
                  lookup ? lookup : through);
 }
 
-void Parser::require_type_access(const string &name, const Loc &loc) const {
+void Parser::require_type_access(const string &name, const Loc &loc,
+                                 bool as_template) const {
   if (specialization_declarator || unrelated_access)
     return;
   if (ctx.type_access.empty() && !name.contains("::"))
@@ -247,7 +248,7 @@ void Parser::require_type_access(const string &name, const Loc &loc) const {
     if (auto scope = lookup_type(scope_of(name)); scope && scope->object())
       lookup_record = scope->record;
   }
-  for (const auto &path : paths(name)) {
+  for (const auto &path : paths(name, as_template)) {
     if (!ctx.names.contains(path))
       continue;
     Record *declaring = nullptr;

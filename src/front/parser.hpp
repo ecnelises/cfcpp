@@ -223,7 +223,8 @@ class Parser {
   void require_access(const Variable &v, const Loc &loc,
                       Record *through = nullptr,
                       Record *lookup = nullptr) const;
-  void require_type_access(const string &name, const Loc &loc) const;
+  void require_type_access(const string &name, const Loc &loc,
+                           bool as_template = false) const;
   struct Qualifier {
     string spelling;
     Ty type = nullptr;

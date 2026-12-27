@@ -287,10 +287,13 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
           Tokens(tokens.begin() + first, tokens.begin() + pos);
       continue;
     }
-    t = is("<") ? template_type(name, where, name_only)
-                : lookup_type(name, false, &where);
+    // Access checking must repeat lookup in the same context. Distinct
+    // injected base names can denote one primary template [temp.local].
+    bool as_template = is("<");
+    t = as_template ? template_type(name, where, name_only)
+                    : lookup_type(name, false, &where);
     if (t)
-      require_type_access(name, where);
+      require_type_access(name, where, as_template);
     if (!t)
       for (auto &path : paths(name))
         if (ctx.generic.contains(path)) {

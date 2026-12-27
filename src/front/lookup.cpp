@@ -724,9 +724,22 @@ Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
   // [temp.dep.candidate] A concrete parameter stays non-dependent even
   // when a dependent parameter has the same type after substitution.
   unsigned limit = definition_epoch();
-  if (limit && (explicit_list || !std::ranges::all_of(args, [](Expr e) {
-                  return e->kind == N::Name && e->var &&
-                         e->var->nondependent_parameter;
+  auto fixed = [](auto &&visit, Expr e) -> bool {
+    // A folded template argument is not necessarily a written literal.
+    if (e->integer_literal || e->kind == N::String)
+      return true;
+    if (e->kind == N::Name)
+      return e->var && e->var->nondependent_parameter;
+    // Built-in operators preserve independence when every operand is
+    // fixed. Calls and casts can carry dependent names or target types.
+    if (e->kind != N::Unary && e->kind != N::Binary && e->kind != N::Conditional)
+      return false;
+    return std::ranges::all_of(e->children, [&](Expr arg) {
+      return arg && visit(visit, arg);
+    });
+  };
+  if (limit && (explicit_list || !std::ranges::all_of(args, [&](Expr e) {
+                  return fixed(fixed, e);
                 })))
     limit = 0;
   Associations associated{ctx, [&](Ty t) { complete_class(t, loc); }};

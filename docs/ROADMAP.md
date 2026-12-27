@@ -44,6 +44,12 @@ library requirement with a reproducible example.
    shared queries. Definition-time non-dependent checks now cover
    multi-statement function templates, simple locals, qualified
    namespace names and calls with strictly non-dependent arguments.
+   [Mixed fixed parameters and literals](../tests/conformance/cases/templates/lookup-literal-adl.cpp)
+   retain the definition-time ADL candidates, including built-in
+   arithmetic on fixed operands. Extend this to dependent casts and
+   names whose dependence is lost during folding. Conversion ranking
+   now covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp).
+   Check competing user-defined sequences and list conversions next.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed
@@ -64,7 +70,11 @@ library requirement with a reproducible example.
    cover supported template patterns, instantiated calls, used default
    arguments, class and alias template-ids, variable templates,
    concept-ids, nested defaults, implicit constructors and memberwise
-   assignment. [Saved definition indexes](modules.md#compare-independently-compiled-definitions)
+   assignment. Inline functions and instantiated free function templates
+   also compare contract predicate bindings across translation units.
+   Class definitions include member predicates. Nested parameter
+   defaults are checked for exposure of translation-unit-local types.
+   [Saved definition indexes](modules.md#compare-independently-compiled-definitions)
    apply the same checks to independent compilations. Exercise the
    [incremental builder](modules.md#incremental-native-build) with
    import-only images, including private fragment edits and external
@@ -177,6 +187,16 @@ library requirement with a reproducible example.
    can have non-final template and function parameter packs.
    [Compound expansions](../tests/conformance/cases/modules/semantic-template-expansions.cpp)
    bind nested template-ids, simultaneous packs, calls and folds.
+   [Template template parameters](../tests/conformance/cases/modules/semantic-ttp.cpp)
+   preserve a trailing type or integer pack, including empty applications,
+   nested template-ids and multiple independent transformations such as
+   `C<const Ts*..., Ts&...>` and `C<(Ns - 1)..., 0, (Ns + 1)...>`.
+   Imported nested template template parameters now accept forwarded
+   templates. The inner head binds its own type and integer defaults
+   before applying the argument. Defaults can also use the immediately
+   enclosing type or integer parameters. A nested arithmetic constraint
+   is checked during substitution. Extend constraint subsumption across
+   imports and lookup through multiple enclosing heads.
    Continue with declarations outside the
    [supported grammar](modules.md#declaration-only-interfaces).
 4. The [reflection](reflection.md) evaluation context keeps staged
@@ -185,6 +205,7 @@ library requirement with a reproducible example.
    and nested `define_aggregate` queries. Failed probes leave the
    pending definition untouched. A successful block can publish an
    [explicit specialization through a re-export](../tests/conformance/cases/modules/reflect-injected-specialization.cpp).
+   Generated arrays reject abstract element types before publication.
    Extend the checks to additional combinations of generated members
    and template dependencies across module boundaries.
 

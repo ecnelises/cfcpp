@@ -45,12 +45,22 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
            const DependentType *shared = nullptr,
            std::span<const string> earlier_fields = {}) {
   size_t init = 0, suffix = decl.size();
-  int depth = 0;
+  int depth = 0, angles = 0;
   for (; init < decl.size(); ++init) {
     const auto &tok = decl[init];
-    if (!depth && (tok.is("=") || tok.is("{")))
-      break;
+    // Parentheses in a template argument belong to the type, not to a
+    // function declarator. Keep shifts inside parentheses intact.
     if (!depth && suffix == decl.size()) {
+      if (tok.is("<"))
+        ++angles;
+      else if (angles && tok.is(">"))
+        --angles;
+      else if (angles && tok.is(">>"))
+        angles -= 2;
+    }
+    if (!depth && !angles && (tok.is("=") || tok.is("{")))
+      break;
+    if (!depth && !angles && suffix == decl.size()) {
       if (tok.is(":") || (tok.is("[") && (!init || !decl[init - 1].is("..."))))
         suffix = init;
       if (tok.is("(") && (!init || !decl[init - 1].is("decltype")))
@@ -2899,6 +2909,8 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
         emit_canonical_type_named(out, def, *t, {}, t->loc);
       else
         emit_canonical_value(out, def, *std::get<ValuePattern>(dt.ttp_args[i]));
+      if (!dt.ttp_expansions[i].empty())
+        out.push_back({Kind::Punct, "...", dt.loc});
     }
     out.push_back({Kind::Punct, ">", dt.loc});
   } else if (dt.decltype_expr) {

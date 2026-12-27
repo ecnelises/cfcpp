@@ -10,6 +10,70 @@ models by digest. The subsequent trace and namespace lookup changes had
 separate checks below. See the [roadmap](ROADMAP.md) for next steps
 and the [implementation guide](status.md) for feature limits.
 
+## Imported template packs and injected names
+
+The Apple Silicon check based on `e0bafc3a` exercised
+[template template arguments](../tests/conformance/cases/modules/semantic-ttp.cpp)
+in C++20, C++23 and C++26. Each native `-O2` consumer linked and ran
+after the provider source was moved away, using only its object and
+semantic image. LLVM Clang 21 accepted the provider and consumer in
+all three modes. The [module regression](../tests/modules.py) also
+rejects malformed pack indices, positions and argument kinds.
+
+Access checks preserve the difference between a
+[common primary template](../tests/conformance/cases/templates/injected-base-template.cpp)
+and [ambiguous base types](../tests/conformance/cases/diagnostics/injected-base-type.cpp).
+[Dependent type lookup](../tests/conformance/cases/templates/member-type-dominance.cpp)
+also handles hiding and virtual base dominance. C++26 tests exercise
+[reflected template-ids](../tests/conformance/cases/language/reflect-injected-base.cpp),
+[empty expansions](../tests/conformance/cases/diagnostics/expand-empty-alias.cpp)
+and [contract lookup](../tests/conformance/cases/diagnostics/odr-contract-binding.cpp).
+
+The [output pointer test](../tests/conformance/cases/library/memory-out-ptr-owner.cpp)
+checks reset before a foreign call and pointer selection through
+`pointer_traits` or an explicit argument. LLVM 21.1.8 libc++ rejected
+the explicit `out_ptr<int *>` call for an owner without a deducible
+pointer type. See [out.ptr](https://eel.is/c++draft/out.ptr) and
+[out.ptr.t](https://eel.is/c++draft/out.ptr.t).
+
+The [vector rollback test](../tests/conformance/cases/library/vector-append-rollback.cpp)
+checks storage, capacity and live objects after failed conversions from
+a sized range and a single-pass generator. The generator fills spare
+slots before forcing repeated growth. A [high reserve hint](../tests/conformance/cases/library/vector-range-capacity.cpp)
+does not invalidate existing pointers when the input fits. A throwing
+move of a non-copyable original element during relocation remains a limit.
+
+The [condition variable test](../tests/conformance/cases/library/condition-any-expired-notify.cpp)
+checks an expired deadline with a notification during unlock.
+The [stream buffer test](../tests/conformance/cases/library/istream-copy-advance.cpp)
+distinguishes output insertion from source advancement when the latter
+throws. Both ran natively at `-O2` in C++26, as did vector rollback,
+member pointer ranking and definition-time ADL. Each returned 42.
+
+The broad VM selection passed 9,467 checks across 3,842 sources.
+The final arithmetic ADL change landed during that run. The focused
+selection on the rebuilt compiler passed 775 checks across 151 sources
+at `-O0` and `-O2`. The two selections overlap. All 177 module tests
+passed, and the extended saved-index comparison for member contracts
+also passed separately.
+
+```sh
+python3 tests/conformance/run.py --bin build/bin --targets vm --levels 0 \
+  --filter '^(templates|initialization|modules|diagnostics)/|/(contract-|expand-|reflect-|memory-|condition-|istream-|vector-|overload-|lookup-|conversion-)'
+python3 tests/conformance/run.py --bin build/bin --targets vm --levels 0,2 \
+  --filter '/(lookup-|adl-|odr-member-contract|module-exposure-nested|overload-nearer|reflect-abstract-array|expand-empty-qualified|contract-lambda-|condition-any-expired|istream-copy-advance|semantic-ttp|vector-append-rollback|vector-range-capacity)'
+```
+
+The inventory below counts fixtures and distinct draft labels cited
+by those fixtures. The VM runs cover selected subsets.
+Header acceptance checks translation and IR verification.
+
+| Edition | Fixtures | Labels cited | Headers accepted |
+|---|---:|---:|---:|
+| C++20 | 8,235 | 1,547 / 2,464 | 124 / 124 |
+| C++23 | 9,502 | 1,773 / 3,003 | 134 / 134 |
+| C++26 | 11,712 | 2,134 / 3,460 | 144 / 144 |
+
 ## Structured binding comparisons on Windows
 
 The [Windows reference driver](../tests/conformance/README.md#validation-boundaries-for-windows-and-darwin)

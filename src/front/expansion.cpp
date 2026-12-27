@@ -177,28 +177,26 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
              prev.is("::") || prev.is("template") || prev.is("~") ||
              prev.is("operator") || prev.is("goto") || prev.is("struct") ||
              prev.is("class") || prev.is("union") || prev.is("enum") ||
-             prev.is("typename") || prev.is("namespace");
+             prev.is("namespace");
     };
     vector<bool> switch_scopes(1, false);
-    bool pending_switch = false;
+    size_t switch_body = end;
     auto in_switch = [&] {
       return std::ranges::any_of(switch_scopes, [](bool b) { return b; });
     };
     for (size_t i = 1; i < end; ++i) {
       auto &tok = body[i];
       if (tok.is("{")) {
-        switch_scopes.push_back(std::exchange(pending_switch, false));
+        switch_scopes.push_back(i == switch_body);
         continue;
       }
       if (tok.is("}")) {
         if (switch_scopes.size() > 1)
           switch_scopes.pop_back();
-        pending_switch = false;
         continue;
       }
       if (tok.is("switch") && i + 1 < end && body[i + 1].is("(")) {
-        i = match_delim(i + 1, "(", ")");
-        pending_switch = true;
+        switch_body = match_delim(i + 1, "(", ")") + 1;
         continue;
       }
       if (tok.is("case") && !in_switch())
@@ -220,11 +218,6 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
                        "E.attribute.fallthrough");
         if (attr_end > i)
           i = attr_end - 1;
-        continue;
-      }
-      if (tok.is("using") || tok.is("typedef")) {
-        while (i < end && !body[i].is(";"))
-          ++i;
         continue;
       }
       if (tok.is("requires")) {
@@ -262,10 +255,12 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
           ns_path = std::move(resolved);
           k = i + 2;
         }
-        while (k < end && body[k].id() && !keyword(body[k].text)) {
-          auto &seg = body[k];
-          if (seg.is("template") || seg.is("operator"))
+        while (k < end) {
+          if (body[k].is("template"))
+            ++k;
+          if (k >= end || !body[k].id() || keyword(body[k].text))
             break;
+          auto &seg = body[k];
           string full =
               ns_path == "::" ? "::" + seg.text : ns_path + "::" + seg.text;
           if (k + 1 < end && body[k + 1].is("::")) {

@@ -1,4 +1,5 @@
 #include "front/layout.hpp"
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -9,6 +10,7 @@ namespace {
 struct CaptureScan {
   Tokens references;
   size_t predicate_start;
+  vector<bool> shadowed;
 
   CaptureScan(const Tokens &body, const Tokens &qualifiers) {
     Tokens predicates;
@@ -52,10 +54,90 @@ struct CaptureScan {
     scan(body, true);
     predicate_start = references.size();
     references.insert(references.end(), predicates.begin(), predicates.end());
+    shadowed.resize(references.size());
+    hide_nested_parameters();
+  }
+
+  // A nested lambda parameter neither requires capture from this closure
+  // nor justifies a predicate-only capture of a different, outer variable.
+  // Keep capture initializers and the following invocation arguments visible.
+  void hide_nested_parameters() {
+    for (size_t i = 1; i + 1 < references.size(); ++i) {
+      if (!references[i - 1].is("]"))
+        continue;
+      auto open = i;
+      if (references[open].is("<")) {
+        int depth = 1;
+        while (++open < references.size()) {
+          auto &t = references[open];
+          if (t.is("(") || t.is("[") || t.is("{")) {
+            open = close(references, open);
+            if (open == references.size())
+              break;
+          } else if (t.is("<"))
+            ++depth;
+          else if (t.is(">") || t.is(">>")) {
+            depth -= t.is(">>") ? 2 : 1;
+            if (depth <= 0) {
+              ++open;
+              break;
+            }
+          }
+        }
+      }
+      if (open >= references.size() || !references[open].is("("))
+        continue;
+      auto end = close(references, open);
+      if (end == references.size())
+        continue;
+      size_t body = end + 1;
+      while (body < references.size() && (references[body].is("mutable") ||
+                                          references[body].is("constexpr") ||
+                                          references[body].is("consteval") ||
+                                          references[body].is("noexcept")))
+        if (references[body++].is("noexcept") && body < references.size() &&
+            references[body].is("(")) {
+          body = close(references, body);
+          if (body < references.size())
+            ++body;
+        }
+      // A trailing return type may include grouped expressions, e.g.
+      // decltype(n). Do not cross a statement or enclosing scope boundary.
+      if (body < references.size() && references[body].is("->")) {
+        ++body;
+        while (body < references.size() && !references[body].is("{") &&
+               !references[body].is(";") && !references[body].is("}") &&
+               !references[body].is(")")) {
+          if (references[body].is("(") || references[body].is("[")) {
+            body = close(references, body);
+            if (body == references.size())
+              break;
+          }
+          ++body;
+        }
+      }
+      if (body == references.size() || !references[body].is("{"))
+        continue;
+      auto last = close(references, body);
+      if (last == references.size())
+        continue;
+      auto params =
+          std::span<const Token>(references).subspan(open + 1, end - open - 1);
+      for (auto part : split_argument_views(params)) {
+        auto id = parameter_id(part);
+        if (id == part.size())
+          continue;
+        auto name = part[id].text;
+        auto first = size_t(part.data() - references.data()) + id;
+        for (auto j = first; j < last; ++j)
+          if (references[j].is(name))
+            shadowed[j] = true;
+      }
+    }
   }
 
   static size_t close(const Tokens &tokens, size_t start) {
-    auto end = tokens[start].is("(") ? ")" : "]";
+    auto end = tokens[start].is("(") ? ")" : tokens[start].is("{") ? "}" : "]";
     int depth = 1;
     for (auto i = start + 1; i < tokens.size(); ++i) {
       depth +=
@@ -428,6 +510,8 @@ Expr Parser::lambda() {
       scan.emplace(body, qualifiers);
     auto &refs = scan ? scan->references : body;
     for (size_t i = 1; i < refs.size(); ++i) {
+      if (scan && scan->shadowed[i])
+        continue;
       predicate_only = scan && i >= scan->predicate_start;
       auto &t = refs[i];
       if (!t.id() || closure.field(t.text) || capture_packs.contains(t.text) ||

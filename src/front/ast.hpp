@@ -647,6 +647,9 @@ struct TemplateParam {
   std::optional<vector<TemplateParam>> template_params;
   TemplateKind template_kind = TemplateKind::Type;
   Tokens template_constraint;
+  ValuePattern template_constraint_expr;
+  // A nested default can number its parameters after the enclosing head.
+  std::shared_ptr<const Template> default_context;
   string template_scope;
   Record *template_owner = nullptr;
   std::shared_ptr<const DependentType> default_type;

@@ -20,6 +20,7 @@ struct PackExpansion {
   vector<Slot> slots;
   void add(size_t index, bool method = false);
   bool empty() const { return slots.empty(); }
+  bool operator==(const PackExpansion &) const = default;
   size_t width(const Template &def, const Scope &scope, const Loc &loc,
                const FunctionBindings *arguments = nullptr) const;
   void select(const Template &def, Scope &scope, size_t position, const Loc &loc,
@@ -45,6 +46,7 @@ struct DependentType {
   ValuePattern pack_index;
   ValuePattern decltype_expr;
   std::optional<size_t> ttp_param;
+  vector<PackExpansion> ttp_expansions;
   vector<std::variant<DependentType, ValuePattern>> ttp_args;
   std::shared_ptr<const DependentApplication> nested;
   bool self_type = false;

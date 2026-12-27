@@ -408,6 +408,21 @@ void DefinitionIndex::merge(string key, Definition current) {
   throw error;
 }
 
+void DefinitionIndex::collect_function(const Context &ctx, const Function &f,
+                                       Definition &definition) {
+  // A definition may inherit its contract from a prior declaration.
+  // Include its normalized predicate and resolved references even when
+  // the assertion is ignored at run time.
+  if (f.contracts)
+    for (const auto &c : f.contracts->list) {
+      definition.tokens += "#" + to_string(c.assertion->bits) +
+                           (c.result.id() ? "r" : "p") +
+                           to_string(c.identity.size()) + ":" + c.identity;
+      collect(ctx, c.assertion, nullptr, definition);
+    }
+  collect(ctx, f.body, f.result, definition);
+}
+
 void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
                           std::span<const Token> tokens, bool attached) {
   if (f.local || !f.body || f.instantiated || !f.inline_decl ||
@@ -418,7 +433,7 @@ void DefinitionIndex::add(const Context &ctx, const Function &f, const Loc &loc,
   if (comparable(f.result))
     definition.type = f.result->name;
   occurrences(definition.sites, tokens);
-  collect(ctx, f.body, f.result, definition);
+  collect_function(ctx, f, definition);
   // [basic.scope.scope] A non-template function's return type does not
   // distinguish overloads. Some ABIs include it in the linker symbol.
   auto key = f.constrained || f.explicit_specialization ? f.symbol
@@ -676,7 +691,7 @@ void DefinitionIndex::finish_unit(const Context &ctx) {
     if (comparable(f.result))
       definition.type = f.result->name;
     occurrences(definition.sites, f.pattern->body);
-    collect(ctx, f.body, f.result, definition);
+    collect_function(ctx, f, definition);
     compare(ctx, f.name, "specialization:" + f.symbol, std::move(definition));
   }
 }
@@ -715,7 +730,7 @@ void DefinitionIndex::add(const Context &ctx, const Record &r, const Loc &loc,
     type_use(definition, method->result, method->loc);
     for (auto param : method->non_object_parameters())
       type_use(definition, param->type, param->loc);
-    collect(ctx, method->body, method->result, definition);
+    collect_function(ctx, *method, definition);
   }
   compare(ctx, r.name, "type:" + r.name, std::move(definition));
 }

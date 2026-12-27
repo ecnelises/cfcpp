@@ -524,6 +524,28 @@ and anonymous), nested structs/classes inside semantic class templates,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
+An imported [template template parameter](../tests/conformance/cases/modules/units/semantic_ttp.cppm)
+can end in a type or integer pack. Each expanded argument records its
+own ellipsis. The importer reconstructs its pack bindings from the type
+or expression tree and checks the parameter kinds and positions.
+For example, `C<(Ns - 1)..., 0, (Ns + 1)...>` gives `C<0>` for an empty
+pack and `C<1, 3, 0, 3, 5>` for `2, 4`. Type patterns can contain
+qualifiers, pointers, references and nested template-ids such as
+`C<Box<Ts>...>`. Nested class template heads can receive a forwarded
+template parameter, as in `W<F, T>`. Each inner head has its own
+parameter indices. For `template<class X, class Y = X*> class C`,
+`C<int>` applies the supplied template with `int, int*`, even when
+the supplied template declares a different default for its second
+parameter. Integer defaults can also refer to earlier parameters
+of the same head. For defaults such as `Y = const Outer*` and
+`J = N + I`, the image marks the combined parameter list. Its prefix
+contains the preceding outer parameters, followed by the inner ones.
+The reader checks default indices against just the declarations visible
+at that point. A head constraint such as `requires (J > I)` has its own
+expression tree and is evaluated before applying the supplied template.
+More distant enclosing bindings and constraints outside the supported
+expression grammar still require replay.
+
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for declarators, bodies,
 initializers and constraints outside the supported pattern grammar,

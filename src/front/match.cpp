@@ -352,7 +352,31 @@ TemplateMatch::bind_resolved(Parser &binding, const Template &def,
 // member alias supplied as a template template argument.
 Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
                                      const vector<TemplateArgument> &arguments,
-                                     const Loc &loc) {
+                                     const Loc &loc, const TemplateParam *head,
+                                     const Scope *outer) {
+  // [temp.param] A use of a template template parameter sees the
+  // defaults on that parameter. Resolve them before binding the actual
+  // template, which can have different defaults of its own.
+  if (head) {
+    Template signature;
+    signature.name = head->name;
+    signature.loc = loc;
+    signature.record = true;
+    signature.params = *head->template_params;
+    signature.scope = head->template_scope;
+    signature.constraint_expr = head->template_constraint_expr;
+    if (outer && std::ranges::any_of(signature.params, [](auto &p) {
+          return bool(p.default_context);
+        }))
+      signature.environment.push_back(*outer);
+    signature.owner = head->template_owner;
+    Parser use(ctx, {});
+    auto key = bind_resolved(use, signature, arguments, loc);
+    if (!key)
+      return std::unexpected(key.error());
+    return apply_type(
+        ctx, def, template_instance(signature, use.scopes.back()).args, loc);
+  }
   Parser binding(ctx, def.record || def.alias_type ? Tokens{} : def.body);
   binding.template_depth = 1;
   auto key = bind_resolved(binding, def, arguments, loc);

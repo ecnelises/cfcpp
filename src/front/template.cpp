@@ -191,7 +191,7 @@ std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
                  "E.template");
     // A head made up of plain type parameters can pass all its
     // supplied arguments straight through.
-    if (param.template_constraint.empty() &&
+    if (param.template_constraint.empty() && !param.template_constraint_expr &&
         (args.size() >= params.size() ||
          (args.size() + 1 == params.size() && params.back().pack)) &&
         std::ranges::all_of(
@@ -203,6 +203,7 @@ std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
     head.record = true;
     head.params = params;
     head.constraint = param.template_constraint;
+    head.constraint_expr = param.template_constraint_expr;
     head.scope = param.template_scope;
     head.owner = param.template_owner;
     head.environment.assign(scopes.begin(), scope.base());
@@ -226,6 +227,45 @@ std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
   return {};
 }
 namespace {
+void resolve_parameter_defaults(Context &ctx, Template &def,
+                                const Template *outer = nullptr) {
+  std::shared_ptr<Template> combined;
+  // Each default has its own context. A later redeclaration may
+  // rename these parameters, so retain positions and declaration sites.
+  for (size_t i = 0; i < def.params.size(); ++i) {
+    auto &param = def.params[i];
+    if (param.pack || param.template_params || param.fallback.empty())
+      continue;
+    auto hidden = std::span(def.params).subspan(i);
+    if (std::ranges::any_of(param.fallback, [&](const auto &token) {
+          return token.id() &&
+                 std::ranges::find(hidden, token.text, &TemplateParam::name) !=
+                     hidden.end();
+        }))
+      continue;
+    // Resolve the lexical parameter before considering namespace classes
+    // with the same spelling. Inner-only defaults retain local indices.
+    if (outer && std::ranges::any_of(param.fallback, [&](const Token &token) {
+          return token.id() &&
+                 std::ranges::find(outer->params, token.text,
+                                   &TemplateParam::name) != outer->params.end();
+        })) {
+      if (!combined) {
+        combined = std::make_shared<Template>(def);
+        combined->params.insert(combined->params.begin(), outer->params.begin(),
+                                outer->params.end());
+      }
+      param.default_context = combined;
+    }
+    const auto &context = param.default_context ? *param.default_context : def;
+    if (param.type) {
+      if (auto type = DependentType::parse(ctx, context, param.fallback))
+        param.default_type = std::make_shared<DependentType>(std::move(*type));
+    } else if (DependentValue::supported(param))
+      param.default_value = DependentValue::parse(ctx, context, param.fallback);
+  }
+}
+
 bool concept_parameter(const Template &def, const string &name) {
   auto p = std::ranges::find(def.params, name, &TemplateParam::name);
   return p != def.params.end() && p->template_kind == TemplateKind::Concept;
@@ -283,7 +323,10 @@ void Parser::template_parameters(Template &def) {
       nested.pop();
       Template signature;
       signature.loc = loc;
+      signature.scope = scope_name();
+      signature.owner = owner;
       nested.template_parameters(signature);
+      resolve_parameter_defaults(ctx, signature, &def);
       if (nested.is("requires"))
         nested.add_constraint(signature, nested.requires_clause());
       if (nested.is("auto") || nested.is("concept")) {
@@ -296,6 +339,9 @@ void Parser::template_parameters(Template &def) {
                      "E.template.parameter");
       } else if (!nested.is("class") && !nested.is("typename"))
         nested.error("expected a template parameter kind");
+      if (!signature.constraint.empty())
+        param.template_constraint_expr =
+            DependentValue::parse(ctx, signature, signature.constraint);
       param.template_constraint = std::move(signature.constraint);
       param.template_scope = scope_name();
       param.template_owner = owner;
@@ -2318,26 +2364,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     diagnostic(loc, "invalid placeholder in a function parameter",
                "E.template.placeholder");
   if (!def.owner && !def.partial && !def.friend_class) {
-    // Each default has its own context. A later redeclaration may
-    // rename these parameters, so retain positions and declaration sites.
-    for (size_t i = 0; i < def.params.size(); ++i) {
-      auto &param = def.params[i];
-      if (param.pack || param.template_params || param.fallback.empty())
-        continue;
-      auto hidden = std::span(def.params).subspan(i);
-      if (std::ranges::any_of(param.fallback, [&](const auto &token) {
-            return token.id() &&
-                   std::ranges::find(hidden, token.text,
-                                     &TemplateParam::name) != hidden.end();
-          }))
-        continue;
-      if (param.type) {
-        if (auto type = DependentType::parse(ctx, def, param.fallback))
-          param.default_type =
-              std::make_shared<DependentType>(std::move(*type));
-      } else if (DependentValue::supported(param))
-        param.default_value = DependentValue::parse(ctx, def, param.fallback);
-    }
+    resolve_parameter_defaults(ctx, def);
   }
   auto parse_partial_pattern = [&] {
     if (!def.partial || def.owner || def.params.empty() || def.pattern.empty())
@@ -2428,11 +2455,17 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     diagnostic(loc, "a partial specialization cannot be exported",
                "E.module.export");
   if (module_scope && !owner && !def.unit_local) {
-    for (auto &param : def.params) {
-      check_exposure(def.loc, param.value_type);
-      if (param.default_type && param.default_type->fixed)
-        check_exposure(param.default_type->loc, param.default_type->fixed);
-    }
+    auto check_head = [&](auto &&visit,
+                          const vector<TemplateParam> &params) -> void {
+      for (auto &param : params) {
+        check_exposure(def.loc, param.value_type);
+        if (param.default_type && param.default_type->fixed)
+          check_exposure(param.default_type->loc, param.default_type->fixed);
+        if (param.template_params)
+          visit(visit, *param.template_params);
+      }
+    };
+    check_head(check_head, def.params);
     if (exporting && def.alias_type && def.alias_type->fixed)
       check_exposure(def.alias_location, def.alias_type->fixed, true);
   }
@@ -2550,7 +2583,10 @@ string Parser::bind(const Template &def, TemplateArguments args,
   // as the signature and body, including defaults supplied by reflection.
   const auto *member =
       def.func_pattern ? def.func_pattern->member_context.get() : nullptr;
-  if (member && !def.environment.empty()) {
+  if (!def.environment.empty() &&
+      (member || std::ranges::any_of(def.params, [](auto &p) {
+         return bool(p.default_context);
+       }))) {
     const auto &outer = def.environment.back();
     auto &scope = scopes.back();
     scope.names.insert(outer.names.begin(), outer.names.end());
@@ -2848,17 +2884,20 @@ string Parser::bind(const Template &def, TemplateArguments args,
     if (typed_default || value_default ||
         (i < explicit_count && !args.resolved.empty())) {
       TemplateArgument argument;
+      const auto &context = param.default_context ? *param.default_context
+                            : member              ? *member
+                                                  : def;
       if (typed_default) {
         Parser lexical(ctx, {});
         lexical.owner = def.friend_class ? def.friend_class : def.owner;
         lexical.unrelated_access = unrelated_access;
         argument.type = require_input(param.default_type->substitute(
-            ctx, member ? *member : def, scopes.back(),
-            def.owner ? def.owner->type : nullptr, &lexical));
+            ctx, context, scopes.back(), def.owner ? def.owner->type : nullptr,
+            &lexical));
       }
       else if (value_default)
-        argument.value = require_input(param.default_value->substitute(
-            ctx, member ? *member : def, scopes.back()));
+        argument.value = require_input(
+            param.default_value->substitute(ctx, context, scopes.back()));
       else
         argument = args.resolved[i];
       if (i)

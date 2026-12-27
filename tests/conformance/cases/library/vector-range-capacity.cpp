@@ -9,13 +9,18 @@ reference_requires = {__cpp_lib_containers_ranges = 202202}
 */
 #include <vector>
 #include <type_traits>
+struct Stop {
+  int *p;
+  friend bool operator==(int *i, Stop s) { return i == s.p; }
+};
 struct R {
   int *p;
   int *begin() { return p; }
-  int *end() { return p + 2; }
+  Stop end() { return {p + 2}; }
   unsigned reserve_hint() const { return 3; }
 };
 int main() {
+  static_assert(!std::ranges::sized_range<R>);
   int a[] = {40, 2};
   R r{a};
   std::vector<int> v(std::from_range, r);

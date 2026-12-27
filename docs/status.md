@@ -344,8 +344,10 @@ belongs to one instantiation, and a `continue` can target an enclosing loop.
 The implementation instantiates bodies on demand. For zero-iteration
 expansions it checks misplaced `case`/`default` labels,
 `[[fallthrough]]` without an inner `switch`, and missing qualified
-namespace names while leaving dependent uses of the expansion variable
-intact. Enclosing `constexpr` local arrays, `std::array`,
+namespace names, including those in [type aliases](../tests/conformance/cases/diagnostics/expand-empty-alias.cpp)
+and switch conditions, including [qualified template names](../tests/conformance/cases/diagnostics/expand-empty-qualified-template.cpp).
+Dependent uses of the expansion variable stay
+uninstantiated. Enclosing `constexpr` local arrays, `std::array`,
 self-referential aggregate defaults, enclosing-loop `break`/`continue`,
 and generic lambdas are covered by tests.
 

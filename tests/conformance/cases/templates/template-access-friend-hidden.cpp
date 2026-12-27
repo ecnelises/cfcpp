@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "A hidden friend, a derived template, and a public using-declaration can access protected or private member types."
-clauses = ["class.friend", "class.protected", "namespace.udecl"]
+clauses = ["class.access", "class.friend", "class.protected", "namespace.udecl"]
 years = [20, 23, 26]
 mode = "run"
 result = 42

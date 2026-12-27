@@ -80,7 +80,11 @@ struct TemplateMatch {
                                       const Loc &loc);
   static Result<Ty> apply_type(Context &ctx, const Template &def,
                                const vector<TemplateArgument> &arguments,
-                               const Loc &loc);
+                               const Loc &loc,
+                               const TemplateParam *head = nullptr,
+                               const Scope *outer = nullptr);
+  static vector<Tokens> take_arguments(Context &ctx,
+                                       std::span<const Token> &tokens);
   static const Template *primary(Parser &scope, std::span<const Token> name);
   static std::shared_ptr<const DependentApplication>
   nested_application(Context &ctx, const Template &def,

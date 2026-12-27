@@ -107,10 +107,13 @@ uint64_t ReflectionStore::define(EvaluationContext &evaluation, uint64_t id,
     if (spec.kind != Entity::MemberSpec)
       fail(loc, "expected a data member description", "E.constexpr");
     auto u = spec.type;
-    if (u->plain != t)
-      p.complete_class(u, loc);
+    auto element = u;
+    while (element->array())
+      element = element->elem;
+    if (element->plain != t)
+      p.complete_class(element, loc);
     if (u->incomplete() || (record.is_union && u->ref()) ||
-        (u->object() && u->record->abstract))
+        (element->object() && element->record->abstract))
       fail(loc, "invalid member type in aggregate definition", "E.constexpr");
     if (!spec.name.empty() && spec.name != "_" &&
         !names.insert(spec.name).second)

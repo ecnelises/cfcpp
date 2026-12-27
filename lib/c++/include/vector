@@ -265,15 +265,62 @@ public:
     requires __cf::ContainerRange<R, T>
   constexpr void append_range(R &&rg) {
     auto hint = __cf::container_hint(rg);
-    if (hint > max_size() - __size)
-      throw length_error("vector::append_range");
-    if (hint > __capacity - __size)
-      reserve(__growth(__size + hint));
+    if constexpr (ranges::sized_range<R>) {
+      if (hint > max_size() - __size)
+        throw length_error("vector::append_range");
+    }
+    // Fill spare slots first. A high estimate must not invalidate iterators
+    // if the actual input fits. Stage any overflow after a gap for the prefix
+    // so a single-pass source can fail even after several buffer growths.
     auto old = __size;
+    T *next = nullptr;
+    size_t cap = 0, built = 0;
     try {
-      for (auto &&value : rg)
-        emplace_back(static_cast<decltype(value) &&>(value));
+      for (auto &&value : rg) {
+        if (__size < __capacity) {
+          emplace_back(static_cast<decltype(value) &&>(value));
+          continue;
+        }
+        if (built == max_size() - __size)
+          throw length_error("vector::append_range");
+        if (!next || __size + built == cap) {
+          auto needed = __size + built + 1;
+          if (hint <= max_size() - old && old + hint > needed)
+            needed = old + hint;
+          auto larger = !next ? __growth(needed)
+                              : cap > max_size() / 2 ? max_size() : cap * 2;
+          T *buffer = __allocate(larger);
+          size_t moved = 0;
+          try {
+            for (; moved < built; ++moved)
+              Traits::construct(__alloc, buffer + __size + moved,
+                                std::move_if_noexcept(next[__size + moved]));
+          } catch (...) {
+            __destroy(buffer + __size, moved);
+            __free(buffer, larger);
+            throw;
+          }
+          if (next) {
+            __destroy(next + __size, built);
+            __free(next, cap);
+          }
+          next = buffer;
+          cap = larger;
+        }
+        Traits::construct(__alloc, next + __size + built,
+                          static_cast<decltype(value) &&>(value));
+        ++built;
+      }
+      if (next) {
+        T *buffer = next;
+        next = nullptr; // __relocate owns the buffer on both paths.
+        __relocate(buffer, cap, __size, built);
+      }
     } catch (...) {
+      if (next) {
+        __destroy(next + __size, built);
+        __free(next, cap);
+      }
       __truncate(old);
       throw;
     }

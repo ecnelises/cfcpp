@@ -56,6 +56,8 @@ class DefinitionIndex {
                         const Variable &field, size_t index, Selection next,
                         const Function *declaration = nullptr);
   void implicit_default(Expr init);
+  static void collect_function(const Context &ctx, const Function &f,
+                               Definition &definition);
   static void collect(const Context &ctx, Expr root, Ty result,
                       Definition &definition, bool argument = false);
   static bool template_default(vector<DefaultUse> &out, const Template &pattern,

@@ -67,7 +67,12 @@ Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
       param["value_type"] = p.value_type->name;
     else if (!p.declared.empty())
       param["declaration"] = spell(p.declared);
-    if (!p.template_constraint.empty())
+    if (p.default_context)
+      param["outer_default"] = true;
+    if (p.template_constraint_expr &&
+        (semantic || p.template_constraint.empty()))
+      param["head_constraint"] = p.template_constraint_expr->json();
+    else if (!p.template_constraint.empty())
       param["constraint"] = spell(p.template_constraint);
     if (!semantic && !p.fallback.empty())
       param["default"] = spell(p.fallback);
@@ -107,6 +112,9 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
       else
         arguments.push_back(std::get<ValuePattern>(arg)->json());
     }
+    for (size_t i = 0; i < arguments.size(); ++i)
+      if (!type.ttp_expansions[i].empty())
+        arguments[i]["expand"] = true;
     result["arguments"] = std::move(arguments);
   } else if (type.decltype_expr) {
     result["kind"] = "decltype";

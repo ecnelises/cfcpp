@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "A member type inherited through a private base fails substitution in defaults, return types, and requires-expressions."
-clauses = ["temp.deduct", "class.access.base", "expr.prim.req.type"]
+clauses = ["class.access", "temp.deduct", "class.access.base", "expr.prim.req.type"]
 years = [20, 23, 26]
 mode = "run"
 result = 42

@@ -3011,7 +3011,7 @@ claim = "Empty C++26 template for expansions diagnose misplaced case/default lab
 support = "partial"
 years = [26]
 positive = ["language/expand-empty-dependent"]
-negative = ["diagnostics/expand-empty-case", "diagnostics/expand-empty-fallthrough", "diagnostics/expand-empty-lookup"]
+negative = ["diagnostics/expand-empty-case", "diagnostics/expand-empty-fallthrough", "diagnostics/expand-empty-lookup", "diagnostics/expand-empty-alias"]
 
 [aggregate-ctad]
 clause = "over.match.class.deduct"
@@ -3215,7 +3215,7 @@ clause = "out.ptr"
 claim = "C++23 std::out_ptr and std::inout_ptr adapt unique_ptr, shared_ptr with a deleter, and raw pointers for C-style output and in-out pointer parameters."
 support = "partial"
 years = [23, 26]
-positive = ["library/memory-out-ptr"]
+positive = ["library/memory-out-ptr", "library/memory-out-ptr-owner"]
 
 [format-runtime-format]
 clause = "format.fmt.string"
@@ -3753,7 +3753,103 @@ negative = ["diagnostics/template-access-alias", "diagnostics/template-access-cl
 
 [member-class-template-specialization]
 clause = "temp.expl.spec"
-claim = "Support explicit specialization, partial specialization, and explicit instantiation of nested member class templates and member classes, including multi-level template heads, default arguments, access rules, namespace checks, and module import."
+claim = "Support explicit and partial specialization of nested member class templates and member classes, including multi-level template heads, default arguments, access rules, namespace checks, and module import."
 support = "partial"
-positive = ["templates/member-class-spec-ordinary", "templates/member-class-spec-two-heads", "templates/member-class-spec-three-heads", "templates/member-class-spec-default", "templates/member-class-spec-partial", "templates/member-class-spec-member", "templates/member-class-spec-access", "templates/member-class-spec-forward", "templates/member-class-inst-nested", "modules/nested-member-class-spec"]
-negative = ["diagnostics/member-class-spec-head-missing", "diagnostics/member-class-spec-head-extra", "diagnostics/member-class-spec-after", "diagnostics/member-class-spec-redef", "diagnostics/member-class-spec-scope", "diagnostics/member-class-inst-scope", "diagnostics/member-class-spec-access-body"]
+positive = ["templates/member-class-spec-ordinary", "templates/member-class-spec-two-heads", "templates/member-class-spec-three-heads", "templates/member-class-spec-default", "templates/member-class-spec-partial", "templates/member-class-spec-member", "templates/member-class-spec-access", "templates/member-class-spec-forward", "modules/nested-member-class-spec"]
+negative = ["diagnostics/member-class-spec-head-missing", "diagnostics/member-class-spec-head-extra", "diagnostics/member-class-spec-after", "diagnostics/member-class-spec-redef", "diagnostics/member-class-spec-scope", "diagnostics/member-class-spec-access-body"]
+
+[semantic-template-template-pack]
+clause = "temp.arg.template"
+claim = "A template template parameter with a trailing type or integer pack accepts matching templates across import, including empty, forwarded and transformed argument packs."
+support = "partial"
+positive = ["modules/semantic-ttp"]
+negative = ["diagnostics/template-param-pack-kind"]
+
+[member-class-template-instantiation]
+clause = "temp.explicit"
+claim = "Explicit instantiation of a nested member class template accepts default arguments and rejects an unrelated enclosing namespace."
+support = "partial"
+positive = ["templates/member-class-inst-nested"]
+negative = ["diagnostics/member-class-inst-scope"]
+
+[dependent-type-dominance]
+clause = "class.member.lookup"
+claim = "Dependent member type lookup stops at hiding declarations and respects dominance of a shared virtual base regardless of base order."
+support = "partial"
+positive = ["templates/member-type-dominance"]
+boundary = ["templates/injected-base-template"]
+
+[contract-inline-binding]
+clause = "basic.def.odr"
+claim = "Corresponding inline functions and class definitions compare the functions named in their preconditions across translation units."
+support = "partial"
+years = [26]
+negative = ["diagnostics/odr-contract-binding", "diagnostics/odr-member-contract"]
+
+[reflect-injected-base]
+clause = "expr.reflect"
+claim = "A reflected qualified template-id can use the common injected template-name from distinct base specializations."
+support = "partial"
+years = [26]
+positive = ["language/reflect-injected-base"]
+
+[nested-template-head-import]
+clause = "temp.arg.template"
+claim = "An imported class template parameter forwards another template to a nested head. Its own type and integer defaults bind earlier parameters before applying the supplied template."
+support = "partial"
+positive = ["modules/semantic-ttp"]
+negative = ["diagnostics/template-nested-head-kind"]
+
+[contract-nested-lambda-shadow]
+clause = "expr.prim.lambda"
+claim = "A nested lambda parameter cannot require or justify capture of an unrelated variable named in a contract predicate."
+support = "partial"
+years = [26]
+positive = ["language/contract-lambda-shadow"]
+negative = ["diagnostics/contract-lambda-shadow", "diagnostics/contract-lambda-generic-shadow"]
+
+[vector-append-sized-rollback]
+clause = "vector.modifiers"
+claim = "When appending a sized or single-pass range, failed element conversion during growth destroys the new prefix and retains the old vector storage."
+support = "partial"
+years = [23, 26]
+positive = ["library/vector-append-rollback"]
+boundary = ["library/vector-range-capacity"]
+
+[conversion-nearer-base]
+clause = "over.ics.rank"
+claim = "Reference binding favors the nearer base and pointer-to-member conversion favors the nearer derived class."
+support = "partial"
+positive = ["initialization/overload-nearer-base"]
+
+[lookup-adl-literal]
+clause = "temp.dep.candidate"
+claim = "A fixed parameter and integer literal keep the definition-time overload set while a dependent argument permits later ADL candidates."
+support = "partial"
+positive = ["templates/lookup-literal-adl", "templates/lookup-late-adl"]
+
+[module-nested-default-exposure]
+clause = "basic.link"
+claim = "An exported template cannot expose a translation-unit-local class through a nested default type."
+support = "partial"
+negative = ["diagnostics/module-exposure-nested-default"]
+
+[condition-expired-notification]
+clause = "thread.condvarany.wait"
+claim = "Check deadline expiry even when a waiter receives a notification during unlock."
+support = "partial"
+positive = ["library/condition-any-release"]
+boundary = ["library/condition-any-expired-notify"]
+
+[istream-copy-advance]
+clause = "istream.unformatted"
+claim = "A throwing source advance after successful insertion does not trigger the zero-insertions failure."
+support = "partial"
+positive = ["library/istream-copy-advance"]
+
+[reflection-abstract-array]
+clause = "meta.reflection.define.aggregate"
+claim = "Reject abstract element types in array members during aggregate injection."
+support = "partial"
+years = [26]
+negative = ["diagnostics/reflect-abstract-array"]

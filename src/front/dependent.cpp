@@ -20,11 +20,13 @@ bool supported_template_parameters(std::span<const TemplateParam> params,
     if (!param.template_params)
       continue;
     if (param.pack || param.template_params->empty() ||
-        !param.template_constraint.empty())
+        (!param.template_constraint.empty() && !param.template_constraint_expr))
+      return false;
+    if (param.template_kind != TemplateKind::Type ||
+        !supported_template_parameters(*param.template_params))
       return false;
     for (auto &inner : *param.template_params)
-      if (inner.pack || inner.template_params ||
-          (!inner.type && !DependentValue::supported(inner)))
+      if (inner.has_default() && !inner.default_type && !inner.default_value)
         return false;
   }
   return true;
@@ -94,6 +96,16 @@ bool qualifiers(std::span<const Token> &tokens, DependentType::Cv &cv) {
 }
 } // namespace
 
+// Use the ordinary template argument parser so that nested closing
+// angles, grouped shifts and braced expressions have identical boundaries.
+vector<Tokens> TemplateMatch::take_arguments(Context &ctx,
+                                             std::span<const Token> &tokens) {
+  Parser parser(ctx, Tokens(tokens.begin(), tokens.end()));
+  auto args = parser.template_args();
+  tokens = tokens.last(parser.tokens.size() - parser.pos);
+  return args;
+}
+
 std::optional<DependentType>
 DependentType::parse(Context &ctx, const Template &def,
                      std::span<const Token> tokens, unsigned depth,
@@ -138,71 +150,55 @@ DependentType::parse(Context &ctx, const Template &def,
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
   if (param != def.params.end()) {
     if (param->template_params) {
-      if (param->pack || param->template_params->empty() || tokens.size() < 4 ||
+      if (param->pack || param->template_params->empty() || tokens.size() < 3 ||
           !tokens[1].is("<"))
         return {};
-      int ang = 1, pd = 0, bd = 0;
-      size_t close_a = 2;
-      vector<std::span<const Token>> arg_spans;
-      size_t seg = 2;
-      while (close_a < tokens.size() && ang > 0) {
-        auto &t = tokens[close_a];
-        if (t.is("("))
-          ++pd;
-        else if (t.is(")") && pd > 0)
-          --pd;
-        else if (t.is("["))
-          ++bd;
-        else if (t.is("]") && bd > 0)
-          --bd;
-        else if (!pd && !bd && t.is("<"))
-          ++ang;
-        else if (!pd && !bd && t.is(">")) {
-          if (--ang == 0) {
-            if (close_a > seg)
-              arg_spans.push_back(tokens.subspan(seg, close_a - seg));
-            break;
-          }
-        } else if (!pd && !bd && t.is(">>") && ang > 0) {
-          if (ang <= 2) {
-            if (close_a > seg)
-              arg_spans.push_back(tokens.subspan(seg, close_a - seg));
-            ang = 0;
-            break;
-          }
-          ang -= 2;
-        } else if (!pd && !bd && ang == 1 && t.is(",")) {
-          if (close_a == seg)
-            return {};
-          arg_spans.push_back(tokens.subspan(seg, close_a - seg));
-          seg = close_a + 1;
-        }
-        ++close_a;
-      }
-      if (ang != 0 || close_a >= tokens.size() || arg_spans.empty() ||
-          arg_spans.size() > param->template_params->size())
+      tokens = tokens.subspan(1);
+      auto args = TemplateMatch::take_arguments(ctx, tokens);
+      const auto &head = *param->template_params;
+      if (!head.back().pack && args.size() > head.size())
         return {};
-      result.ttp_param = size_t(param - def.params.begin());
-      for (size_t ai = 0; ai < arg_spans.size(); ++ai) {
-        const auto &tp = (*param->template_params)[ai];
-        if (tp.template_params)
+      for (size_t i = args.size(); i < head.size(); ++i)
+        if (!head[i].pack && !head[i].has_default())
           return {};
-        if (tp.type) {
-          auto at = DependentType::parse(ctx, def, arg_spans[ai], depth + 1,
-                                         self_name, expansion);
+      result.ttp_param = size_t(param - def.params.begin());
+      for (size_t ai = 0; ai < args.size(); ++ai) {
+        const auto &tp = head[std::min(ai, head.size() - 1)];
+        std::span<const Token> arg = args[ai];
+        if (arg.empty())
+          return {};
+        auto &packs = result.ttp_expansions.emplace_back();
+        bool expand = tp.pack && arg.size() > 1 && arg.back().is("...");
+        if (expand)
+          arg = arg.first(arg.size() - 1);
+        auto active = expand ? &packs : expansion;
+        if (tp.template_params) {
+          if (arg.size() != 1 || !arg.front().id())
+            return {};
+          auto source = std::ranges::find(def.params, arg.front().text,
+                                          &TemplateParam::name);
+          if (source == def.params.end() || !source->template_params)
+            return {};
+          DependentType ref;
+          ref.loc = arg.front().loc;
+          ref.parameter = source - def.params.begin();
+          result.ttp_args.emplace_back(std::move(ref));
+        } else if (tp.type) {
+          auto at =
+              DependentType::parse(ctx, def, arg, depth + 1, self_name, active);
           if (!at)
             return {};
           result.ttp_args.emplace_back(std::move(*at));
         } else {
-          auto av = DependentValue::parse(ctx, def, arg_spans[ai],
-                                          ValueForm::Expression,
-                                          {.expansion = expansion});
+          auto av = DependentValue::parse(ctx, def, arg, ValueForm::Expression,
+                                          {.expansion = active});
           if (!av)
             return {};
           result.ttp_args.emplace_back(std::move(av));
         }
+        if (expand && packs.empty())
+          return {};
       }
-      tokens = tokens.subspan(close_a + 1);
     } else if (!param->type) {
       return {};
     } else if (param->pack) {
@@ -504,35 +500,43 @@ Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
   Parser(ctx, {}).complete_class(owner, loc);
   Ty found = nullptr;
   Record *declaring = nullptr;
-  auto direct = ctx.names.find(owner->record->name + "::" + name);
-  if (direct != ctx.names.end() && direct->second) {
-    found = direct->second;
-    declaring = owner->record;
-  } else {
-    vector<const Record *> queue;
-    std::unordered_set<const Record *> visited;
-    visited.insert(owner->record);
-    for (auto *base : owner->record->bases)
+  // [class.member.lookup] A non-type declaration also stops lookup
+  // along its path. Merge only after collecting every path, so a
+  // later declaration can dominate a shared virtual base.
+  vector<Record *> queue{owner->record};
+  std::unordered_set<Record *> visited{owner->record};
+  vector<std::pair<Record *, Ty>> candidates;
+  for (size_t i = 0; i < queue.size(); ++i) {
+    auto cur = queue[i];
+    auto key = cur->name + "::" + name;
+    auto it = ctx.names.find(key);
+    auto field = cur->field(name);
+    if (it != ctx.names.end() || (field && !field->is_base) ||
+        ctx.globals.contains(key) || ctx.overloads.contains(key) ||
+        ctx.generic.contains(key)) {
+      candidates.emplace_back(cur,
+                              it == ctx.names.end() ? nullptr : it->second);
+      continue;
+    }
+    for (auto base : cur->bases)
       if (base->type && base->type->object() &&
           visited.insert(base->type->record).second)
         queue.push_back(base->type->record);
-    for (size_t qi = 0; qi < queue.size(); ++qi) {
-      const Record *cur = queue[qi];
-      auto it = ctx.names.find(cur->name + "::" + name);
-      if (it != ctx.names.end() && it->second) {
-        if (found && found != it->second)
-          return failure("ambiguous member type '" + name + "' in '" +
-                             owner->name + "'",
-                         "E.lookup.ambiguous", loc);
-        found = it->second;
-        declaring = const_cast<Record *>(cur);
-        continue;
-      }
-      for (auto *base : cur->bases)
-        if (base->type && base->type->object() &&
-            visited.insert(base->type->record).second)
-          queue.push_back(base->type->record);
-    }
+  }
+  for (auto [cur, type] : candidates) {
+    if (candidates.size() > 1 && owner->record->offset_to(cur, false) >= 0 &&
+        std::ranges::any_of(candidates, [&](auto &other) {
+          auto delta = other.first->offset_to(cur, false);
+          return other.first != cur && delta >= 0 &&
+                 other.first->virtual_at(delta);
+        }))
+      continue;
+    if (declaring && found != type)
+      return failure("ambiguous member type '" + name + "' in '" + owner->name +
+                         "'",
+                     "E.lookup.ambiguous", loc);
+    found = type;
+    declaring = cur;
   }
   if (!found)
     return failure("no member type named '" + name + "' in '" + owner->name +
@@ -746,6 +750,7 @@ std::optional<DependentType> canonical(const DependentType &type,
       return {};
     result.loc = type.loc;
     result.ttp_param = type.ttp_param;
+    result.ttp_expansions = type.ttp_expansions;
     for (const auto &arg : type.ttp_args) {
       if (auto *t = std::get_if<DependentType>(&arg)) {
         auto ct = canonical(*t, bindings, state, depth + 1);
@@ -825,9 +830,10 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
 bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (a.parameter != b.parameter || !same(a.pack_index, b.pack_index, seen) ||
       !same(a.decltype_expr, b.decltype_expr, seen) ||
-      a.ttp_param != b.ttp_param || a.ttp_args.size() != b.ttp_args.size() ||
-      a.fixed != b.fixed || a.self_type != b.self_type ||
-      a.member_path != b.member_path || a.cv != b.cv ||
+      a.ttp_expansions != b.ttp_expansions || a.ttp_param != b.ttp_param ||
+      a.ttp_args.size() != b.ttp_args.size() || a.fixed != b.fixed ||
+      a.self_type != b.self_type || a.member_path != b.member_path ||
+      a.cv != b.cv ||
       !std::ranges::equal(a.layers, b.layers, [&](auto &x, auto &y) {
         return x.kind == y.kind && x.cv == y.cv && same(x.bound, y.bound, seen);
       }))
@@ -907,28 +913,60 @@ struct Substitution {
       vector<TemplateArgument> eval_args;
       eval_args.reserve(target.params.size());
       for (size_t i = 0; i < node.ttp_args.size(); ++i) {
-        if (auto *t = std::get_if<DependentType>(&node.ttp_args[i])) {
-          auto res = type(*t, arguments, depth + 1);
-          if (!res)
-            return res;
-          eval_args.push_back({*res});
-        } else {
-          auto formed = std::get<ValuePattern>(node.ttp_args[i])
-                            ->substitute(ctx, def, scope, arguments);
-          if (!formed)
-            return std::unexpected(formed.error());
-          try {
-            auto value = template_value(ctx, *formed);
-            eval_args.push_back({value.expression->type, value.expression});
-          } catch (const Error &e) {
-            return std::unexpected(e);
+        auto &packs = node.ttp_expansions[i];
+        // Select the packs owned by this ellipsis in a private scope.
+        // A following argument still sees the original bindings.
+        try {
+          auto count = packs.empty() ? 1 : packs.width(def, scope, node.loc);
+          if (!count)
+            continue;
+          std::optional<Scope> local;
+          vector<TemplateArgument> values;
+          if (!packs.empty()) {
+            local.emplace(scope);
+            if (arguments)
+              values = *arguments;
           }
+          auto bindings = arguments && local ? &values : arguments;
+          for (size_t pos = 0; pos < count; ++pos) {
+            if (local)
+              packs.select(def, *local, pos, node.loc, &values);
+            auto &selected = local ? *local : scope;
+            if (auto *t = std::get_if<DependentType>(&node.ttp_args[i])) {
+              Substitution element{ctx, def, selected, trace, self, access};
+              element.remaining = remaining;
+              auto res = local ? element.type(*t, bindings, depth + 1)
+                               : type(*t, bindings, depth + 1);
+              if (local)
+                remaining = element.remaining;
+              if (!res)
+                return res;
+              eval_args.push_back({*res});
+            } else {
+              auto formed = std::get<ValuePattern>(node.ttp_args[i])
+                                ->substitute(ctx, def, selected, bindings);
+              if (!formed)
+                return std::unexpected(formed.error());
+              auto value = template_value(ctx, *formed);
+              eval_args.push_back({value.expression->type, value.expression});
+            }
+          }
+        } catch (const Error &e) {
+          return std::unexpected(e);
         }
       }
       if (!target.record && !target.alias)
         return failure("expected a class or alias template", "E.template",
                        node.loc);
-      auto res = TemplateMatch::apply_type(ctx, target, eval_args, node.loc);
+      auto &param = def.params[index];
+      auto &head = *param.template_params;
+      bool bind_head = param.template_constraint_expr ||
+                       std::ranges::any_of(head, [](auto &p) {
+                         return !p.type || p.template_params || p.has_default();
+                       });
+      auto res =
+          TemplateMatch::apply_type(ctx, target, eval_args, node.loc,
+                                    bind_head ? &param : nullptr, &scope);
       if (!res)
         return res;
       input = *res;

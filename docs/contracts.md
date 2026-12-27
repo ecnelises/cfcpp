@@ -114,9 +114,21 @@ The predicate is an expression child. Deferred specializations can retain
 the predicate text before instantiation.
 
 The redeclaration checks compare parameter positions, predicate tokens
-and resolved names where available. They do not provide general
-cross-translation-unit ODR checking. Nested dependent scopes, names
-introduced in a predicate and implicit capture analysis inside nested
+and resolved names where available. The definition index compares
+inherited predicates and resolved names for inline functions and
+instantiated free function templates, including in ignore mode.
+[Class definitions](../tests/conformance/cases/diagnostics/odr-member-contract.cpp)
+also compare the predicate bindings on their member declarations.
+[Saved indexes](../tests/modules.py) retain these comparisons when
+the original translation units are unavailable. This check does not
+cover arbitrary declaration-only pairs or every member template.
+
+[Nested lambda parameters](../tests/conformance/cases/language/contract-lambda-shadow.cpp)
+in ordinary and [generic lambdas](../tests/conformance/cases/diagnostics/contract-lambda-generic-shadow.cpp)
+with a parameter clause no longer count as references to an outer
+variable of the same name. The [negative case](../tests/conformance/cases/diagnostics/contract-lambda-shadow.cpp)
+checks that shadowing cannot justify a predicate-only capture.
+Nested dependent scopes, names introduced in a predicate and implicit capture analysis inside nested
 lambdas still have gaps. The handler replacement uses the cfcpp C++ ABI.
 
 Run `python3 tests/conformance/run.py --bin build/bin --filter '/contract-'`

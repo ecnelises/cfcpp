@@ -152,6 +152,39 @@ template <> template <> struct api::Box<int>::Cell<long> {
                     self.diagnostic("E.template.scope", *flags, "-fsyntax-only",
                                     "--module-file=nested.cfmi", "bad.cpp")
 
+        def test_contract_definition_index(self):
+            base = self.sources.parent / "diagnostics"
+            for mode in ("ignore", "enforce"):
+                flags = ("--target=vm", "-std=c++26", "-fsyntax-only",
+                         "-fcontracts=" + mode)
+                code = "E.odr.ifndr.lookup"
+                for case in ("odr-contract-binding", "odr-member-contract"):
+                    with self.subTest(mode=mode, case=case):
+                        self.write("a.cpp", (base / "units" / (case + ".cc")).read_text())
+                        self.write("b.cpp", (base / (case + ".cpp")).read_text())
+                        direct = self.diagnostic(code, *flags, "a.cpp", "b.cpp")
+                        for unit in ("a", "b"):
+                            self.invoke("", *flags, unit + ".cpp", "--odr-output",
+                                        unit + ".cfodr")
+                            (self.path / (unit + ".cpp")).unlink()
+                        self.assertEqual(direct, self.diagnostic(
+                            code, *flags, "a.cfodr", "b.cfodr"))
+
+                for ns in ("a", "b"):
+                    self.write(ns + ".cpp",
+                               f"namespace {ns} {{ bool check(int); }} "
+                               f"using {ns}::check; "
+                               "template<class T> int f(T x) pre(check(x)) { return x; } "
+                               f"int test_{ns}() {{ return f(42); }}")
+                self.diagnostic(code, *flags, "a.cpp", "b.cpp")
+
+                body = "inline int f(const int n) { return n + 1; }"
+                self.write("a.cpp", "int f(const int a) post(r: r > a);" + body)
+                self.write("b.cpp", "int f(const int b) post(s: s > b);" + body)
+                self.invoke("", *flags, "a.cpp", "b.cpp")
+                self.write("b.cpp", "int f(const int b) post(s: s >= b);" + body)
+                self.diagnostic("E.odr.ifndr.tokens", *flags, "a.cpp", "b.cpp")
+
         def test_definition_index(self):
             # Compare diagnoses for one job, a cached dependency and a
             # merge which no longer has access to either C++ source.
@@ -2215,6 +2248,53 @@ int main(){return first + *second;}""")
             (self.path / "semantic_ttp.cppm").unlink()
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_ttp.cfmi", "semantic-ttp.cpp")
+            templates = {t["name"]: t for t in
+                         saved["units"][0]["declarations"]["templates"]}
+            outer = templates["OuterValue"]["parameters"][1]["parameters"][1]
+            self.assertTrue(outer["outer_default"])
+            self.assertEqual(outer["default_value"]["right"]["index"], 1)
+            constraint = templates["Checked"]["parameters"][0]["head_constraint"]
+            self.write("invalid.cpp", "import semantic_ttp; using Bad = Checked<Count, 1>;")
+            self.diagnostic("E.template", *flags, "-fsyntax-only",
+                            "--module-file=semantic_ttp.cfmi", "invalid.cpp")
+            forward = templates["Forward"]
+            head = forward["parameters"][0]["parameters"]
+            self.assertTrue(head[0]["pack"])
+            arg = forward["target"]["arguments"][0]
+            self.assertTrue(arg["expand"])
+            self.assertEqual(arg["index"], 1)
+            group = templates["Group"]["parameters"][0]["parameters"]
+            higher = templates["Apply"]
+            nested = higher["parameters"][0]["parameters"][0]
+            self.assertEqual(nested["kind"], "template")
+            defaults = templates["Counts"]["parameters"][0]["parameters"]
+            self.assertEqual(defaults[1]["default_value"]["left"]["index"], 0)
+            self.write("import.cpp", "import semantic_ttp;")
+            for item, key, value in (
+                (outer, "outer_default", None),
+                (constraint["left"], "index", 2),
+                (higher["target"]["arguments"][0], "index", 2),
+                (nested, "parameters", []),
+                (defaults[1]["default_value"]["left"], "index", 1),
+                (defaults[0], "default_value", None),
+                (group[0], "pack", True),
+                (head[0], "pack", False),
+                (arg, "expand", False),
+                (arg, "index", 2),
+                (head[0], "value_type", "int"),
+                (templates["Triple"]["target"], "arguments", [
+                    templates["Sequence"]["target"]["arguments"][0]]),
+            ):
+                with self.subTest(key=key, value=value):
+                    previous = item.get(key)
+                    item[key] = value
+                    self.write("bad.cfmi", json.dumps(saved))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "import.cpp")
+                    if previous is None:
+                        del item[key]
+                    else:
+                        item[key] = previous
             self.fixture("semantic_ttp.cppm")
             self.invoke("", "-std=c++20", "-c", "semantic_ttp.cppm", "-o",
                         "sttp.o", "--module-semantic-only",

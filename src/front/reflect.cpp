@@ -37,7 +37,13 @@ Expr Parser::reflect_expression(Loc loc) {
     paths_found = {bound->name};
     type = nullptr;
   }
-  auto var = bound ? nullptr : lookup(name, &loc);
+  // A qualified injected template-name may denote one primary through
+  // several base specializations. Do not repeat ordinary object lookup.
+  bool template_id = is("<") && name.contains("::") &&
+                     std::ranges::any_of(paths_found, [&](auto &path) {
+                       return ctx.generic.contains(path);
+                     });
+  auto var = bound || template_id ? nullptr : lookup(name, &loc);
   if (!var && !is("<") && !type)
     if (auto target = namespace_target(name, loc)) {
       for (auto &p : paths_found)

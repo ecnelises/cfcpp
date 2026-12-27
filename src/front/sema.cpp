@@ -226,6 +226,21 @@ bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
     arg = arg->arg();
   if (arg->type && better_real_conversion(arg->type, first, second))
     return true;
+  // [over.ics.rank] Prefer the nearer base when slicing or binding
+  // a reference. A pointer-to-member converts in the opposite direction.
+  if (arg->type && arg->type->object()) {
+    auto a = first->ref() ? first->elem : first;
+    auto b = second->ref() ? second->elem : second;
+    if (a->object() && b->object() && a->plain != b->plain &&
+        arg->type->record->offset_to(a->record, false) >= 0)
+      return a->record->offset_to(b->record, false) >= 0;
+  }
+  if (arg->type && arg->type->member() && first->member() && second->member()) {
+    if (first->record != second->record)
+      return second->record->offset_to(first->record, false) >= 0;
+    return first->elem != second->elem &&
+           qualification_conversion(first->elem, second->elem);
+  }
   // Converting a null pointer constant does not add a qualification
   // conversion, so nullptr cannot break the tie between T* and const T*.
   if (!first->ptr() || !second->ptr() || !arg->type ||
@@ -392,7 +407,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   if (to->k == K::Bool && (from->ptr() || from->member()))
     return 3;
   if (to->member() && from->member() && member_delta(from, to))
-    return 2;
+    return from->record == to->record ? 1 : 2;
   if ((to->ptr() || to->member() || to->k == K::Null) && e->null_constant())
     return 2;
   if (to->ptr() && to->elem->k == K::Fn && from->object() &&
