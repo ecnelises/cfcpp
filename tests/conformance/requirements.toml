@@ -208,7 +208,8 @@ boundary = ["library/trait-unknown-array"]
 clause = "temp.constr.order"
 claim = "Corresponding logical folds over the same pack can participate in constraint subsumption from C++26."
 support = "implemented"
-difference = ["templates/constraint-fold"]
+difference = ["templates/constraint-fold", "templates/constraint-fold-binary", "templates/constraint-fold-disjunction"]
+negative = ["diagnostics/constraint-fold-different-operators"]
 
 [dependent-call-lookup]
 clause = "temp.dep.candidate"
@@ -3821,6 +3822,20 @@ clause = "over.ics.rank"
 claim = "Reference binding favors the nearer base and pointer-to-member conversion favors the nearer derived class."
 support = "partial"
 positive = ["initialization/overload-nearer-base"]
+
+[conversion-single-element-list]
+clause = "over.ics.rank"
+claim = "Scalar overloads compare the final standard sequences after the same conversion function in a one-element braced list."
+support = "partial"
+positive = ["initialization/overload-braced-conversion"]
+negative = ["diagnostics/overload-braced-distinct"]
+
+[conversion-outer-viability]
+clause = "over.best.ics"
+claim = "Keep ambiguous and deleted conversion sequences in an outer overload set and diagnose a selected unusable conversion."
+support = "partial"
+negative = ["diagnostics/overload-ambiguous-before-ellipsis", "diagnostics/overload-deleted-before-ellipsis"]
+boundary = ["initialization/overload-unused-conversion"]
 
 [lookup-adl-literal]
 clause = "temp.dep.candidate"

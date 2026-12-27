@@ -136,16 +136,23 @@ Expr Parser::deref(Expr e, Loc loc) {
 Function *Parser::conversion_function(Expr object, Ty target,
                                       bool explicit_cast,
                                       IntegralContext integral) {
+  return select_conversion(object, target, explicit_cast, integral)
+      .value_or(nullptr);
+}
+Parser::Selection Parser::select_conversion(Expr object, Ty target,
+                                            bool explicit_cast,
+                                            IntegralContext integral) {
+  auto none = std::unexpected(Rejection{OverloadFailure::NoMatch});
   auto from = object->type;
   if (!from->object())
-    return nullptr;
+    return none;
   auto dest = target && target->ref() ? target->elem : target;
   if (dest && from->plain == dest->plain)
-    return nullptr;
+    return none;
   complete_class(from, object->loc);
   if (dest && dest->object() &&
       from->record->offset_to(dest->record, false) >= 0)
-    return nullptr;
+    return none;
   // [class.conv.fct] A derived conversion hides a base conversion
   // only for the same conversion-type-id. Keep hiding local to the
   // inheritance path, and let invoke() perform the base adjustment.
@@ -217,9 +224,8 @@ Function *Parser::conversion_function(Expr object, Ty target,
     choices.push_back(method);
   }
   if (choices.empty())
-    return nullptr;
-  return best_overload(choices, {}, object, false, nullptr, target)
-      .value_or(nullptr);
+    return none;
+  return best_overload(choices, {}, object, false, nullptr, target);
 }
 bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
   if (!arg->type && arg->kind == N::Init && arg->children.size() == 1)
@@ -257,7 +263,13 @@ bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
   return false;
 }
 
-int Parser::rank(Expr e, Ty to, bool user_conversion) {
+int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
+  // [over.best.ics] Keep ambiguous and deleted conversions in the outer
+  // candidate set. Type traits still need a usable conversion.
+  auto viable = [&](const Selection &s) {
+    return s || (use == RankUse::Candidate &&
+                 s.error().kind != OverloadFailure::NoMatch);
+  };
   if (!e->type) {
     if (e->kind == N::Function || e->kind == N::Address ||
         e->kind == N::MemberAddress) {
@@ -280,7 +292,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
       auto item = e->children.front();
       if (item->type && item->type->array() &&
           target->elem->plain == item->type->elem->plain)
-        return rank(item, to, user_conversion);
+        return rank(item, to, user_conversion, use);
     }
     if (to->k == K::Ref && target->array() && !target->elem->is_const)
       return 99;
@@ -294,12 +306,12 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         if (e->children.size() != 1 || !e->arg()->type ||
             e->arg()->type->plain != target->plain)
           return 99;
-        return rank(e->arg(), to, user_conversion);
+        return rank(e->arg(), to, user_conversion, use);
       }
       auto elem = target->record->fields[0]->type->elem;
       int worst = 0;
       for (auto arg : e->children)
-        worst = std::max(worst, rank(arg, elem, user_conversion));
+        worst = std::max(worst, rank(arg, elem, user_conversion, use));
       return worst;
     }
     // [over.ics.list] The list has no type of its own. A scalar
@@ -310,7 +322,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         (!target->is_const || target->is_volatile)) {
       if (items.size() != 1 || !items.front()->type)
         return 99;
-      return rank(items.front(), to, user_conversion);
+      return rank(items.front(), to, user_conversion, use);
     }
     if (target->array()) {
       if ((!target->count && items.empty()) ||
@@ -318,10 +330,10 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
         return 99;
       int worst = 0;
       for (auto item : items)
-        worst = std::max(worst, rank(item, target->elem, user_conversion));
+        worst = std::max(worst, rank(item, target->elem, user_conversion, use));
       if (items.size() < size_t(target->count)) {
         Node empty{N::Init, e->loc};
-        worst = std::max(worst, rank(&empty, target->elem, user_conversion));
+        worst = std::max(worst, rank(&empty, target->elem, user_conversion, use));
       }
       return worst;
     }
@@ -331,7 +343,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
       if (items.size() != 1 ||
           (items.front()->kind == N::Init && !items.front()->type))
         return 99;
-      return rank(items.front(), to, user_conversion);
+      return rank(items.front(), to, user_conversion, use);
     }
     Depth guard(*this);
     auto &record = *target->record;
@@ -345,7 +357,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     };
     if (record.aggregate()) {
       if (related())
-        return rank(single, to, user_conversion);
+        return rank(single, to, user_conversion, use);
       return aggregate_viable(record, e) ? 4 : 99;
     }
     if (e->text == "designated")
@@ -354,7 +366,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     if (candidates(name).empty() && !ctx.generic.contains(name) &&
         record.inherited_bases.empty()) {
       if (related())
-        return rank(single, to, user_conversion);
+        return rank(single, to, user_conversion, use);
       return items.empty() ? 4 : 99;
     }
     // [over.ics.list] An initializer-list constructor is preferred even
@@ -363,7 +375,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
     if (!initializer_list_candidates(name, e).empty())
       return 4;
     if (related())
-      return rank(single, to, user_conversion);
+      return rank(single, to, user_conversion, use);
     auto set = functions(name, items, e->loc);
     auto best = best_overload(set, items, nullptr);
     // An ambiguous conversion sequence or a deleted constructor stays
@@ -373,7 +385,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   Ty from = e->type;
   bool reference = to->ref();
   if (user_conversion && reference && from->object() &&
-      conversion_function(e, to))
+      viable(select_conversion(e, to)))
     return 4;
   if (to->ref()) {
     auto t = to->elem;
@@ -462,14 +474,14 @@ int Parser::rank(Expr e, Ty to, bool user_conversion) {
   // The reference candidate set was already tested with its actual
   // binding category. Retrying after stripping the reference would let
   // operator T&() bind to T&& via an invented copy ([dcl.init.ref]).
-  if (!reference && from->object() && conversion_function(e, to))
+  if (!reference && from->object() && viable(select_conversion(e, to)))
     return 4;
   complete_class(to, e->loc);
   if (to->object() && !to->incomplete()) {
     const auto &record = to->record->name;
     auto set = converting_constructors(record + "::" + unqualified(record), {e},
                                        e->loc);
-    if (best_overload(set, {e}, nullptr, false))
+    if (viable(best_overload(set, {e}, nullptr, false)))
       return 4;
   }
   return 99;

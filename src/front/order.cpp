@@ -1,5 +1,6 @@
 #include "front/constraints.hpp"
 #include "front/dependent.hpp"
+#include "front/function_pattern.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -27,6 +28,7 @@ struct Normal {
   const Token *origin = nullptr;
   string mapping;
   vector<Normal> parts;
+  vector<string> packs;
 };
 using Clause = vector<const Normal *>;
 
@@ -39,7 +41,10 @@ struct Subsumption {
       return false;
     if (p.kind == Normal::Atom)
       return p.origin == q.origin;
-    return p.kind == Normal::Fold &&
+    auto common_pack = [&](const string &name) {
+      return std::ranges::find(q.packs, name) != q.packs.end();
+    };
+    return p.kind == Normal::Fold && std::ranges::any_of(p.packs, common_pack) &&
            implies({&p.parts.front()}, {&q.parts.front()});
   }
 
@@ -116,21 +121,44 @@ bool Parser::more_constrained(const Template &a, const Template &b,
         result.parts.push_back(visit(visit, def, part, arguments, depth + 1));
       return result;
     }
-    if (source.size() >= 3 &&
-        (source.front().is("...") || source.back().is("...")) &&
-        ctx.opt.dialect.year >= 26) {
-      bool first = source.front().is("...");
-      auto &op = source[first ? 1 : source.size() - 2];
-      auto body = source.subspan(first ? 2 : 0, source.size() - 2);
-      if (op.is("&&") || op.is("||")) {
-        Normal result{Normal::Fold, nullptr, op.text};
-        for (auto &param : def.params)
-          if (param.pack &&
-              std::ranges::find(body, param.name, &Token::text) != body.end())
-            if (auto it = arguments.find(param.name); it != arguments.end())
-              result.mapping += it->second;
-        result.parts.push_back(visit(visit, def, ConstraintForm::parse(body),
-                                     arguments, depth + 1));
+    if (form.fold != std::dynamic_extent && ctx.opt.dialect.year >= 26) {
+      // [temp.constr.normal] A binary fold combines an ordinary initializer
+      // constraint with a unary fold. Only the pattern expands the pack.
+      auto dots = form.fold;
+      auto &op = source[dots ? dots - 1 : 1];
+      auto left = dots ? source.first(dots - 1) : View{};
+      auto right = dots + 1 < source.size() ? source.subspan(dots + 2) : View{};
+      auto packs = [&](View body) {
+        vector<string> names;
+        for (auto &param : def.params) {
+          if (!param.pack)
+            continue;
+          for (size_t i = 0; i < body.size(); ++i)
+            if (body[i].text == param.name && !pack_query(body, i)) {
+              if (auto it = arguments.find(param.name); it != arguments.end())
+                names.push_back(it->second);
+              break;
+            }
+        }
+        return names;
+      };
+      auto names = packs(left);
+      bool expand_left = !names.empty();
+      if (!expand_left)
+        names = packs(right);
+      if (!names.empty()) {
+        auto child = [&](View body) {
+          return visit(visit, def, ConstraintForm::parse(body), arguments,
+                       depth + 1);
+        };
+        Normal fold{Normal::Fold, nullptr, op.text};
+        fold.packs = std::move(names);
+        fold.parts.push_back(child(expand_left ? left : right));
+        if (left.empty() || right.empty())
+          return fold;
+        Normal result{op.is("&&") ? Normal::All : Normal::Any};
+        result.parts.push_back(expand_left ? std::move(fold) : child(left));
+        result.parts.push_back(expand_left ? child(right) : std::move(fold));
         return result;
       }
     }

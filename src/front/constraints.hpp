@@ -10,6 +10,8 @@ struct ConstraintForm {
   Kind kind = Atom;
   std::span<const Token> tokens;
   vector<ConstraintForm> operands;
+  // Index of a top-level logical fold ellipsis, before pack substitution.
+  size_t fold = std::dynamic_extent;
 
   static ConstraintForm parse(std::span<const Token> source, int depth = 0);
 };

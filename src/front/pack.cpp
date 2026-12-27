@@ -56,7 +56,7 @@ bool closing(const Token &t) {
 
 // sizeof... and pack indexing consume the named pack. References in the
 // subscript can still participate in a surrounding expansion.
-bool pack_query(const Tokens &pattern, size_t i) {
+bool pack_query(std::span<const Token> pattern, size_t i) {
   return (i >= 3 && pattern[i - 3].is("sizeof") && pattern[i - 2].is("...") &&
           pattern[i - 1].is("(")) ||
          (i + 2 < pattern.size() && pattern[i + 1].is("...") &&

@@ -146,12 +146,22 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   auto loc = e->loc;
   if (to->k == K::Void && explicit_cast)
     return ctx.make(N::Cast, loc, to, {e});
-  if (e->type->object())
-    if (auto f = conversion_function(e, to, direct)) {
+  if (e->type->object()) {
+    auto result = select_conversion(e, to, direct);
+    if (result) {
+      auto f = *result;
       trace.step("conversion-function", "class.conv.fct", f);
       return convert(invoke(f, {}, e, loc), to,
                      list ? Conversion::CopyList : Conversion::Implicit);
     }
+    if (!(to->ref() ? to->elem : to)->object()) {
+      if (auto f = result.error().deleted)
+        diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
+      if (result.error().kind == OverloadFailure::Ambiguous)
+        diagnostic(loc, "ambiguous conversion to '" + to->name + "'",
+                   "E.overload.ambiguous");
+    }
+  }
   if (list)
     check_narrowing(to, e);
   if (to->ref()) {

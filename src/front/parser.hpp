@@ -561,7 +561,9 @@ class Parser {
   Function *direct_conversion(Ty target, const Args &args,
                               const Overloads &constructors);
   Overloads initializer_list_candidates(const string &name, Expr list);
-  int rank(Expr arg, Ty to, bool user_conversion = true);
+  enum class RankUse { Conversion, Candidate };
+  int rank(Expr arg, Ty to, bool user_conversion = true,
+           RankUse use = RankUse::Conversion);
   bool better_standard_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
   struct Rejection {
@@ -569,6 +571,8 @@ class Parser {
     Function *deleted = nullptr;
   };
   using Selection = std::expected<Function *, Rejection>;
+  Selection select_conversion(Expr object, Ty target, bool explicit_cast = false,
+                              IntegralContext integral = IntegralContext::None);
   string unevaluated_string();
   struct Rewrites {
     Overloads forward, reverse;

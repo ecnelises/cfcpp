@@ -580,7 +580,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         auto type = i < params.size() ? params[i]->type : nullptr;
         types.push_back(type);
         ranks.push_back(
-            type ? standard_rank(rank(supplied[i], type), supplied[i], type)
+            type ? standard_rank(rank(supplied[i], type, true, RankUse::Candidate),
+                                 supplied[i], type)
                  : 8);
       }
       if (std::ranges::any_of(ranks, [](int r) { return r >= 99; }))

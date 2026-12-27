@@ -419,10 +419,14 @@ ConstraintForm ConstraintForm::parse(std::span<const Token> source, int depth) {
       angles = std::max(0, angles - (t.is(">>") ? 2 : 1));
     if (angles)
       continue;
-    if ((t.is("&&") || t.is("||")) &&
-        ((i == 1 && source.front().is("...")) ||
-         (i + 2 == source.size() && source.back().is("..."))))
-      return {Atom, source};
+    if (t.is("&&") || t.is("||")) {
+      if (i == 1 && source.front().is("..."))
+        return {Atom, source, {}, 0};
+      if (i + 1 < source.size() && source[i + 1].is("...") &&
+          (i + 2 == source.size() ||
+           (i + 3 < source.size() && source[i + 2].text == t.text)))
+        return {Atom, source, {}, i + 1};
+    }
     if (t.is("?") || t.is(","))
       return {Atom, source};
     if (t.is("&&"))

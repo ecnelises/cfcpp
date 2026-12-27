@@ -628,8 +628,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   // [over.ics.rank] Direct binding with added top-level cv is still
   // an exact match. Compare cv only when both sequences bind references.
   auto conversion_rank = [&](Expr argument, Ty parameter) {
-    return standard_rank(rank(argument, parameter, user_conversion), argument,
-                         parameter);
+    int cost = rank(argument, parameter, user_conversion, RankUse::Candidate);
+    return standard_rank(cost, argument, parameter);
   };
   // [over.match.oper] Member and non-member operators compete on all
   // operands. In the mixed set, align the first non-member parameter
@@ -829,6 +829,13 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       // depends on the category produced by that conversion.
       Node converted{N::Unresolved, operand->loc};
       if (a.score[i] == 4) {
+        // [over.ics.list] Scalar destinations use the conversion of the
+        // sole list element, including the conversion function's result.
+        auto scalar = [](Ty t) { return (t->ref() ? t->elem : t)->scalar(); };
+        if (!operand->type && operand->kind == N::Init &&
+            operand->children.size() == 1 && operand->arg()->type &&
+            scalar(first) && scalar(second))
+          operand = operand->arg();
         if (!operand->type) {
           // A braced list can materialize the same class temporary
           // for either reference binding. Compare those bindings too.
@@ -839,8 +846,12 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           converted.type = left->plain;
           operand = &converted;
         }
-        auto fn = conversion_function(operand, first);
-        if (fn != conversion_function(operand, second))
+        auto selected = [&](Ty dest) {
+          auto result = select_conversion(operand, dest);
+          return result ? *result : result.error().deleted;
+        };
+        auto fn = selected(first);
+        if (fn != selected(second))
           continue;
         Ty t;
         if (fn)
