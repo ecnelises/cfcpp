@@ -21,6 +21,21 @@ class BuildError(Exception):
     pass
 
 
+def publish(src, dest):
+    # A previous executable or a freshly linked file can still have
+    # an open Windows handle without delete sharing. Keep the old
+    # file until atomic replacement succeeds. Bound the wait even if
+    # access was permanently denied.
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16, 0.32):
+        try:
+            return os.replace(src, dest)
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    os.replace(src, dest)
+
+
 def digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -217,10 +232,10 @@ class Build:
             manifest = staging / state.name
             manifest.write_text(json.dumps(dict(format=FORMAT, units=entries), indent=2) + "\n")
             for src, dest in pending:
-                os.replace(src, dest)
-            os.replace(manifest, state)
+                publish(src, dest)
+            publish(manifest, state)
         if link_output:
-            os.replace(link_output, self.options.output)
+            publish(link_output, self.options.output)
         return dict(format=FORMAT, units=reports, built=sum(r["action"] == "built" for r in reports),
                     reused=sum(r["action"] == "reused" for r in reports),
                     output=str(self.options.output) if link_output else None)

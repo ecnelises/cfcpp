@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -698,6 +699,40 @@ export template<int N> using Batch = Buffer<char, N>;"""
             # satisfies exactly the same queries and can reuse the object.
             data.write_bytes(b"new content")
             self.assertFalse(self.compiled(self.build(*args, result=1)))
+
+        @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
+        def test_publish_open_executable(self):
+            publish = runpy.run_path(str(SCRIPT))["publish"]
+            old = self.write("app", "old")
+            new = self.write("staged", "new")
+            with old.open("r") as reader:
+                def release(delay):
+                    self.assertEqual(reader.read(), "old\n")
+                    reader.close()
+
+                with patch("time.sleep", side_effect=release) as wait:
+                    publish(new, old)
+                wait.assert_called_once()
+            self.assertEqual(old.read_text(), "new\n")
+            self.assertFalse(new.exists())
+
+        def test_publish_failure(self):
+            publish = runpy.run_path(str(SCRIPT))["publish"]
+            for code in (5, 32, 33, 2, 112, None):
+                with self.subTest(code=code):
+                    error = OSError("cannot replace output")
+                    if code is not None:
+                        error.winerror = code
+                    with patch("os.replace", side_effect=error) as replace, patch("time.sleep") as wait:
+                        with self.assertRaises(OSError) as raised:
+                            publish("staged", "app")
+                    self.assertIs(raised.exception, error)
+                    if code in (5, 32, 33):
+                        self.assertGreater(wait.call_count, 0)
+                        self.assertLessEqual(sum(c.args[0] for c in wait.call_args_list), 1)
+                    else:
+                        wait.assert_not_called()
+                    self.assertEqual(replace.call_count, wait.call_count + 1)
 
         def test_failed_rebuild(self):
             provider = self.write("lib.cppm", "export module lib;\nexport int answer(){return 42;}")
