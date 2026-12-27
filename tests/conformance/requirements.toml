@@ -3992,6 +3992,13 @@ positive = ["templates/constraint-value-default", "templates/constraint-value-pa
 negative = ["diagnostics/constraint-value-address", "diagnostics/constraint-value-boundaries", "diagnostics/constraint-value-placeholder", "diagnostics/constraint-value-dependence"]
 boundary = ["modules/semantic-value-mapping"]
 
+[constraint-dependent-composition]
+clause = "temp.constr.atomic"
+claim = "Compose dependent arithmetic arguments through nested concepts without changing precedence or operand grouping."
+support = "partial"
+positive = ["templates/constraint-composition-left", "modules/semantic-value-mapping"]
+negative = ["diagnostics/constraint-composition-precedence", "diagnostics/constraint-composition-subtract"]
+
 [import-constant-projection]
 clause = "module.interface"
 claim = "Project semantic concept defaults, referenced provider constants, enum and typed numeric literals into equivalent non-type constraint mappings after import."

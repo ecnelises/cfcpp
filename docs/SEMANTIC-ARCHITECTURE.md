@@ -448,6 +448,10 @@ of a structural value. The pass keeps unresolved parameters symbolic.
 It compares each target of an atomic mapping separately so that
 [two different argument lists](../tests/conformance/cases/diagnostics/constraint-value-boundaries.cpp)
 cannot coincide just because their substitutions print the same tokens.
+For [nested arithmetic](../tests/conformance/cases/diagnostics/constraint-composition-precedence.cpp),
+the dependent expression tree supplies parentheses before the next
+substitution. For example, mapping `X` to `N + 1` inside `X * 2` produces
+`(N + 1) * 2`. Ordering does not attempt algebraic simplification.
 
 The [alias matcher](../src/front/alias_pattern.cpp) supplies a useful
 migration boundary. Deduction against the expansion of `void_t<T&>`

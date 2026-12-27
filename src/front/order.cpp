@@ -262,10 +262,21 @@ bool Parser::more_constrained(const Template &a, const Template &b,
                              const Mapping &bindings) {
             if (param.type && !param.template_params)
               return normalize_template_type(head, tokens, 0, &bindings.tokens);
-            if (!param.type)
+            if (!param.type) {
               if (auto value = map_constant(head, tokens, bindings, target,
                                             param, mapped))
                 return Tokens{std::move(*value)};
+              // Substitution composes expression trees. Preserve grouping
+              // before inserting a compound argument into another concept,
+              // even when neither expression can be evaluated yet.
+              if (tokens.size() > 1 && !tokens.back().is("...")) {
+                auto expr = DependentValue::parse(ctx, head, tokens);
+                if (expr && expr->right &&
+                    (expr->op == "?:" ||
+                     DependentValue::operation(expr->op, false)))
+                  return substitute(expr->canonical_tokens(head), bindings);
+              }
+            }
             return substitute(tokens, bindings);
           };
           auto &value = mapped.tokens[param.name];
