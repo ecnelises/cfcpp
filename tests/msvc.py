@@ -217,6 +217,8 @@ if __name__ == "__main__":
     print("8 mixed x64 template executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_methods.cpp")
     print("8 mixed x64 member function pointer executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_fields.cpp")
+    print("8 mixed x64 data member pointer executions passed")
     check_unwind(args.compiler.resolve(), args.reference)
     print("8 Windows x64 stack walks passed")
     check_dll(args.compiler.resolve(), args.reference)

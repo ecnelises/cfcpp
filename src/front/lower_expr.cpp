@@ -519,7 +519,8 @@ int Lower::binary(Expr e) {
     return b.emit(operation(op), ir::Bool,
                   {cast(lhs, ir::I64, ir::Bool), cast(rhs, ir::I64, ir::Bool)});
   }
-  if (a->type->member() && (op == "==" || op == "!=")) {
+  if (a->type->member() && !a->type->ms_data_member() &&
+      (op == "==" || op == "!=")) {
     auto mask = b.literal(displacement_mask, ir::I64);
     lhs = b.emit(ir::BitAnd, ir::I64, {lhs, mask});
     rhs = b.emit(ir::BitAnd, ir::I64, {rhs, mask});
@@ -865,8 +866,10 @@ int Lower::value(Expr e) {
     }
     if (e->text == "member-adjust")
       return member_adjust(v, e->arg()->type, e->type, int64_t(e->bits));
-    if (e->text == "member-bool" && e->arg()->type->member_function())
+    if (e->text == "member-bool")
       return member_present(v, e->arg()->type);
+    if (e->text == "member-encoding")
+      return cast(member_encoding(v, e->arg()->type), ir::I64, t);
     if (e->text == "base")
       return base_conversion(e, v);
     if (checked && t == ir::U8 && !transfer_byte(e->type) &&

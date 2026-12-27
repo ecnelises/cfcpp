@@ -107,6 +107,15 @@ struct Type {
   bool void_pointer() const { return ptr() && elem->k == K::Void; }
   bool member() const { return k == K::Member; }
   bool member_function() const { return member() && elem->k == K::Fn; }
+  bool ms_data_member() const { return ms_member && !member_function(); }
+  // Most scalar types use all-zero bits for value-initialization.
+  // Microsoft data member pointers store the offset directly, so
+  // zero designates a member and the null representation is -1.
+  uint64_t zero_bits() const { return ms_data_member() ? uint32_t(-1) : 0; }
+  uint64_t member_bits(int64_t displacement) const {
+    return ms_data_member() ? uint32_t(displacement)
+                            : uint64_t(member_bias + displacement);
+  }
   bool indirect_value() const { return object() || member_function(); }
   bool array() const { return k == K::Array; }
   bool ref() const { return k == K::Ref || k == K::RRef; }

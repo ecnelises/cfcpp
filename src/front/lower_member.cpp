@@ -14,7 +14,7 @@ constexpr int virtual_index = 12;
 
 int Lower::member_value(Expr e) {
   if (!e->type->member_function())
-    return b.literal(e->bits, ir::I64);
+    return b.literal(e->bits, e->type->ir_type());
   auto storage = allocate(e->type);
   int code = 0, slot = 0;
   if (e->fn && e->fn->is_virtual)
@@ -32,6 +32,9 @@ int Lower::member_value(Expr e) {
 }
 
 int Lower::member_present(int p, Ty type) {
+  if (!type->member_function())
+    return b.emit(ir::Ne, ir::Bool,
+                  {p, b.literal(type->zero_bits(), type->ir_type())});
   auto code = b.emit(ir::Load, ir::Ptr, {p});
   if (type->ms_member)
     return cast(code, ir::Ptr, ir::Bool);
@@ -62,16 +65,40 @@ int Lower::member_equal(int lhs, int rhs, Ty type, bool negate) {
   return b.emit(negate ? ir::BitOr : ir::BitAnd, ir::Bool, {code, tail});
 }
 
+// Layout traits compare biased offsets, even when one of the classes
+// needs the general representation and the other uses a bare offset.
+int Lower::member_encoding(int p, Ty type) {
+  if (!type->ms_data_member())
+    return p;
+  auto delta = cast(p, ir::I32, ir::I64);
+  auto biased =
+      b.emit(ir::Add, ir::I64, {delta, b.literal(member_bias, ir::I64)});
+  auto present = cast(member_present(p, type), ir::Bool, ir::I64);
+  return b.emit(ir::Mul, ir::I64, {present, biased});
+}
+
 int Lower::member_adjust(int p, Ty from, Ty type, int64_t delta) {
   if (!delta && type->size() == from->size() &&
       type->ms_member == from->ms_member)
     return p;
   // A conversion of null must yield null even for a secondary base.
   if (!type->member_function()) {
-    auto present = cast(cast(p, ir::I64, ir::Bool), ir::Bool, ir::I64);
+    auto present = cast(member_present(p, from), ir::Bool, ir::I64);
+    if (from->ms_data_member() && type->ms_data_member()) {
+      auto amount =
+          b.emit(ir::Mul, ir::I64, {present, b.literal(delta, ir::I64)});
+      auto sum = b.emit(ir::Add, ir::I64, {cast(p, ir::I32, ir::I64), amount});
+      return cast(sum, ir::I64, ir::I32);
+    }
+    auto word = member_encoding(p, from);
     auto amount =
         b.emit(ir::Mul, ir::I64, {present, b.literal(delta, ir::I64)});
-    return b.emit(ir::Add, ir::I64, {p, amount});
+    auto sum = b.emit(ir::Add, ir::I64, {word, amount});
+    if (!type->ms_data_member())
+      return sum;
+    // Truncation removes the bias. Map a general null (zero) to -1.
+    auto absent = b.emit(ir::Sub, ir::I64, {b.literal(1, ir::I64), present});
+    return cast(b.emit(ir::Sub, ir::I64, {sum, absent}), ir::I64, ir::I32);
   }
   int result = allocate(type);
   // Even a zero adjustment can widen a single-inheritance pointer.
@@ -99,12 +126,18 @@ int Lower::member_place(Expr e) {
   int base = place(e->arg());
   int encoded = value(e->arg(1));
   b.loc = e->loc;
+  auto type = e->arg(1)->type;
   if (checked)
-    b.emit(ir::Guard, ir::Void, {cast(encoded, ir::I64, ir::Bool)}, 6);
-  int word = b.emit(ir::BitAnd, ir::I64,
-                    {encoded, b.literal(displacement_mask, ir::I64)});
-  int delta = b.emit(ir::Sub, ir::I64, {word, b.literal(member_bias, ir::I64)});
-  auto record = e->arg(1)->type->record;
+    b.emit(ir::Guard, ir::Void, {member_present(encoded, type)}, 6);
+  int delta;
+  if (type->ms_data_member())
+    delta = cast(encoded, ir::I32, ir::I64);
+  else {
+    int word = b.emit(ir::BitAnd, ir::I64,
+                      {encoded, b.literal(displacement_mask, ir::I64)});
+    delta = b.emit(ir::Sub, ir::I64, {word, b.literal(member_bias, ir::I64)});
+  }
+  auto record = type->record;
   int raw = base;
   if (record->is_union) {
     if (!checked)

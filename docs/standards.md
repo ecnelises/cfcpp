@@ -299,6 +299,51 @@ representation throughout.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(language|diagnostics)/member-method-'
 ~~~
 
+## Data member pointers on Windows
+
+[Zero-initialization](https://timsong-cpp.github.io/cppwp/n4861/dcl.init)
+of a scalar converts the integer literal zero. For a
+[member pointer](https://timsong-cpp.github.io/cppwp/n4950/conv.mem)
+this produces a null value. Static and thread storage also require
+[zero-initialization](https://timsong-cpp.github.io/cppwp/n5050/basic.start.static)
+when constant initialization does not apply. A
+[trial evaluation](../tests/conformance/cases/library/member-field-trial.cpp)
+with an unwritten subobject must not supply a constant image made by
+clearing the unknown bits.
+
+The 20 data member cases and an updated
+[function pointer array](../tests/conformance/cases/language/member-method-array.cpp)
+passed all 59 VM checks. The array compares each pointer with its own
+source because [equality](https://timsong-cpp.github.io/cppwp/n5050/expr.eq)
+between members from unrelated bases can be unspecified.
+
+MSVC 19.52 matched 31 checks. The following differences were present
+in all three modes, including the opt-in draft mode.
+
+* The compiler accepted a [virtual base conversion](../tests/conformance/cases/diagnostics/member-field-virtual.cpp).
+* The [constexpr test](../tests/conformance/cases/language/member-field-constant.cpp)
+  passed its assertions but returned 80 at runtime. Ordinary global
+  pointers produced 42 using the same conversion.
+* Null checks failed for [nested arrays](../tests/conformance/cases/language/member-field-nested.cpp)
+  in both local and static storage, for both forms of
+  [array new](../tests/conformance/cases/language/member-field-new.cpp),
+  with [virtual bases](../tests/conformance/cases/language/member-field-bases.cpp)
+  and with [partial](../tests/conformance/cases/language/member-field-partial.cpp)
+  and [dynamic](../tests/conformance/cases/language/member-field-dynamic.cpp)
+  initialization. Initializing the [atomic](../tests/conformance/cases/library/member-field-atomic.cpp)
+  explicitly with `nullptr` made that test pass.
+* Both [layout predicates](../tests/conformance/cases/library/member-field-layout.cpp)
+  returned false for the first members when called on function parameters.
+  See the [requirements for member queries](https://timsong-cpp.github.io/cppwp/n4950/meta.member).
+
+The remaining difference was C1083 for the C++26-only
+[reflection test](../tests/conformance/cases/library/member-field-reflection.cpp).
+The reference installation did not provide `<meta>`.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:language|library|diagnostics)/member-field-|^language/member-method-array$'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

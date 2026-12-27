@@ -744,7 +744,7 @@ Expr Parser::primary() {
       if (type->object())
         return construct(type, args, t.loc);
       if (args.empty())
-        return ctx.literal(t.loc, type, 0);
+        return ctx.literal(t.loc, type, type->zero_bits());
       if (args.size() != 1)
         diagnostic(t.loc, "expected a single expression");
       return convert(args[0], type, Conversion::Explicit);

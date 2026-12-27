@@ -236,7 +236,7 @@ Expr Parser::member_address(Ty type, const string &id, Loc loc) {
         parent->is_union
             ? std::ranges::find(parent->fields, direct) - parent->fields.begin()
             : direct->offset;
-    e->bits = member_bias + displacement;
+    e->bits = e->type->member_bits(displacement);
     if (holder) {
       auto &fields = holder->type->record->fields;
       auto index = std::ranges::find(fields, field) - fields.begin();
@@ -353,7 +353,7 @@ Expr Parser::convert_member(Expr e, Ty to, bool explicit_cast) {
   if (to->k == K::Bool && e->type->member())
     return ctx.make(N::Cast, e->loc, to->plain, {e}, "member-bool");
   if (to->member() && e->null_constant()) {
-    auto result = ctx.literal(e->loc, to->plain, 0);
+    auto result = ctx.literal(e->loc, to->plain, to->zero_bits());
     // A nullptr_t expression can call a function or select a subobject.
     // Evaluate it once before supplying the null member representation.
     if (e->kind == N::Literal)

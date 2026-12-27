@@ -126,6 +126,13 @@ struct Decoration {
         return;
       }
       out += char('P' + cv(t));
+      if (!t->member_function()) {
+        out += 'E';
+        out += char('Q' + cv(t->elem));
+        scope(t->record->name);
+        type(t->elem);
+        return;
+      }
       auto fn = t->elem;
       out += '8';
       scope(t->record->name);
@@ -407,7 +414,8 @@ std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
     }
   }
   if (v.type->ms_member) {
-    d.out += "EQ";
+    d.out += 'E';
+    d.out += char('Q' + d.cv(v.type->elem));
     d.scope(v.type->record->name);
   } else
     d.out += char('A' + d.cv(t));

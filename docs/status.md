@@ -381,7 +381,7 @@ pointer. A cast to an rvalue reference can materialize a class or array
 temporary. A reinterpretation checks each level of qualification and
 preserves the bits of object, function and member pointers. The
 [Microsoft profile](windows.md) diagnoses casts between different
-member function pointer representations. Conversion to an integer
+member pointer representations. Conversion to an integer
 requires at least the pointer width.
 
 The evaluator checks for a reinterpretation at the point of execution.

@@ -71,7 +71,7 @@ Expr Parser::splice_expression(Expr object, bool arrow, bool address_of) {
     if (type->object())
       return construct(type, args, loc);
     if (args.empty())
-      return ctx.literal(loc, type, 0);
+      return ctx.literal(loc, type, type->zero_bits());
     if (args.size() != 1)
       diagnostic(loc, "expected a single expression");
     return convert(args[0], type, Conversion::Explicit);
@@ -180,7 +180,7 @@ Expr Parser::reflected_expression(const Reflection &r, const Loc &loc,
                           ? std::ranges::find(r.owner->fields, v) -
                                 r.owner->fields.begin()
                           : v->offset;
-        e->bits = member_bias + offset;
+        e->bits = e->type->member_bits(offset);
         return e;
       }
       if (!unevaluated)

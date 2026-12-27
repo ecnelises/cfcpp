@@ -66,11 +66,25 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     // Before C++26 the implicit default constructor is not constexpr.
     b.emit(ir::Guard, ir::Void, {b.literal(0, ir::Bool)}, 7);
   }
+  auto nulls = [&](int dest, Ty t, bool base) {
+    if (ctx.opt.target.abi != Target::MSVC)
+      return;
+    zero_member_pointers(
+        t, base, 0,
+        [&](int at, int n) {
+          b.emit(ir::Fill, ir::Void, {offset(dest, at), b.literal(255, ir::U8)},
+                 n);
+        },
+        [&](int to, int from, int n) {
+          b.emit(ir::Copy, ir::Void, {offset(dest, to), offset(dest, from)}, n);
+        });
+  };
   auto zero = [&] {
     if (as_base && !type->record->virtual_bases.empty())
       zero_base(p, type->record);
     else
       b.emit(ir::Fill, ir::Void, {p, b.literal(0, ir::U8)}, type->size());
+    nulls(p, type, as_base);
   };
   if (type->ref()) {
     b.emit(ir::Store, ir::Void, {p, place(e)});
@@ -162,6 +176,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
       int address = union_field(p, field, true);
       b.emit(ir::Fill, ir::Void, {address, b.literal(0, ir::U8)},
              field->type->size());
+      nulls(address, field->type, false);
     }
     if (type->object() && !as_base)
       link_bases(p, type->record);

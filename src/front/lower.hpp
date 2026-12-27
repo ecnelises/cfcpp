@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include <algorithm>
 #include <variant>
 
 namespace cf::front {
@@ -17,6 +18,44 @@ inline bool use_atexit(const CompileRequest &opt) {
 }
 bool const_object(Ty type);
 ir::Data static_storage(const Variable &var);
+
+// [dcl.init] Start with zero bytes, then install nonzero scalar nulls
+// in subobjects. Share the walk between static storage and generated
+// initialization. Repeating the first array element by doubling keeps
+// the IR small even for large bounds.
+template <class Fill, class Copy>
+bool zero_member_pointers(Ty type, bool as_base, int at, const Fill &fill,
+                          const Copy &copy) {
+  if (type->ms_data_member() ||
+      (type->array() && type->elem->ms_data_member())) {
+    if (type->size() > 0)
+      fill(at, type->size());
+    return true;
+  }
+  if (type->array()) {
+    if (!type->count ||
+        !zero_member_pointers(type->elem, false, at, fill, copy))
+      return false;
+    for (int n = type->elem->size(); n > 0 && n < type->size();) {
+      int bytes = std::min(n, type->size() - n);
+      copy(at + n, at, bytes);
+      n += bytes;
+    }
+    return true;
+  }
+  if (!type->object())
+    return false;
+  bool found = false;
+  for (auto field : type->record->fields) {
+    if (as_base && field->is_virtual_base)
+      continue;
+    found |= zero_member_pointers(field->type, field->is_base,
+                                  at + field->offset, fill, copy);
+    if (type->record->is_union)
+      break;
+  }
+  return found;
+}
 bool has_mutable(Ty type);
 string mutable_mask(Ty type);
 bool discarded_read(Expr e);
@@ -164,6 +203,7 @@ struct Lower {
   int member_value(Expr e);
   int member_adjust(int value, Ty from, Ty type, int64_t delta);
   int member_present(int value, Ty type);
+  int member_encoding(int value, Ty type);
   int member_equal(int lhs, int rhs, Ty type, bool negate);
   int member_place(Expr e);
   std::pair<int, int> member_callee(Expr e);

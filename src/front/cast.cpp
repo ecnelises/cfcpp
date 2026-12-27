@@ -108,10 +108,10 @@ Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
     // single-inheritance representation cannot retain an adjustment
     // or a virtual slot. Diagnose both directions as cl does, before
     // lowering a copy that would truncate the value or overrun it.
-    if (valid && !qualify && from->member_function() &&
+    if (valid && !qualify && from->member() &&
         (from->size() != to->size() || from->ms_member != to->ms_member))
       diagnostic(loc,
-                 "cannot reinterpret member function pointers with "
+                 "cannot reinterpret member pointers with "
                  "different representations on Microsoft x64",
                  "E.cast.reinterpret");
   }

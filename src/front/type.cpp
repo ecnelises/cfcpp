@@ -86,7 +86,7 @@ ir::Type Type::ir_type() const {
   case LongDouble:
     return ir::F64;
   case Member:
-    return member_function() ? ir::Ptr : ir::I64;
+    return member_function() ? ir::Ptr : ms_member ? ir::I32 : ir::I64;
   case Enum:
     return elem->ir_type();
   default:
@@ -230,13 +230,27 @@ Ty TypeSystem::ptr(Ty t) {
   result.elem = t;
   return intern(std::move(result));
 }
+namespace {
+// A bare offset cannot record which union member to select during
+// constant evaluation. Keep the general representation in that case.
+bool needs_member_selector(const Record *owner) {
+  for (auto field : owner->fields)
+    if (field->anonymous_union ||
+        (field->is_base && needs_member_selector(field->type->record)))
+      return true;
+  return owner->is_union;
+}
+} // namespace
+
 Ty TypeSystem::member(Record *owner, Ty t) {
   Type result{K::Member, t->name + " " + owner->name + "::*",
               t->k == K::Fn ? 16 : 8, 8};
   result.elem = t;
   result.record = owner;
-  if (target.abi == Target::MSVC && owner->complete && !owner->polymorphic() &&
-      owner->virtual_bases.empty() && t->k == K::Fn) {
+  if (target.abi != Target::MSVC || !owner->complete || owner->polymorphic() ||
+      !owner->virtual_bases.empty())
+    return intern(std::move(result));
+  if (t->k == K::Fn) {
     // A single chain has no this adjustment. A class derived from a
     // multiple-inheritance class still needs the adjustment field.
     result.ms_member = true;
@@ -245,6 +259,9 @@ Ty TypeSystem::member(Record *owner, Ty t) {
       base = base->bases.front()->type->record;
     if (base->bases.empty())
       result.bytes = 8;
+  } else if (!needs_member_selector(owner)) {
+    result.ms_member = true;
+    result.bytes = result.alignment = 4;
   }
   return intern(std::move(result));
 }

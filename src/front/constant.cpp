@@ -103,6 +103,8 @@ Maybe quick(Expr e) {
   case N::Cast:
   case N::Unary: {
     if (e->text == "member-adjust" || e->text == "reinterpret" ||
+        ((e->text == "member-bool" || e->text == "member-encoding") &&
+         e->arg()->type->ms_data_member()) ||
         (e->kind == N::Cast && e->type->ptr() && !e->type->void_pointer() &&
          e->arg()->type->void_pointer()))
       return {};
@@ -253,6 +255,12 @@ ir::Data static_storage(const Variable &v) {
   ir::Data data{v.symbol, string(t->ref() ? 8 : t->size(), '\0'),
                 std::max(t->ref() ? 8 : t->align(), v.alignment), v.is_static,
                 const_object(t) || t->ref()};
+  zero_member_pointers(
+      t, false, 0,
+      [&](int at, int n) { std::fill_n(data.bytes.data() + at, n, char(-1)); },
+      [&](int dest, int src, int n) {
+        std::copy_n(data.bytes.data() + src, n, data.bytes.data() + dest);
+      });
   data.weak = v.inline_storage;
   data.thread_storage = v.thread_storage;
   return data;
@@ -632,7 +640,11 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       evaluation.install(ctx, vm);
       auto mask = execute(ctx, event, vm,
                           [&] { return vm.materialize(".Lcf.initialize", d); });
-      if (required && !initialized(var.type, mask, d))
+      // Trial evaluation also needs a complete value. The evaluator
+      // masks unknown bits to zero on export, which need not be the
+      // zero-initialized value (e.g. a Microsoft data member pointer).
+      // Leave such objects for static zeroing and dynamic initialization.
+      if (!initialized(var.type, mask, d))
         fail(var.loc, "uninitialized subobject in constant initializer",
              "E.constexpr");
     }

@@ -254,7 +254,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
                      ? int64_t(std::ranges::find(r.owner->fields, r.var) -
                                r.owner->fields.begin())
                      : int64_t(r.var->offset) + base_delta;
-    encode(d, 0, member_bias + delta, 8);
+    encode(d, 0, dest->member_bits(delta), dest->size());
     return promote(vm, d, dest);
   }
   if (r.kind == Entity::Function) {

@@ -2506,6 +2506,37 @@ positive = ["language/init-scalar-explicit"]
 negative = ["diagnostics/init-scalar-explicit-copy", "diagnostics/init-scalar-explicit-other"]
 boundary = ["language/init-scalar-conversion", "diagnostics/init-scalar-narrow-pointer", "diagnostics/init-scalar-narrow-real"]
 
+[member-field-zero]
+clause = "dcl.init"
+claim = "Zero-initialize data member pointers to the null value, including nested arrays and bases before a defaulted default constructor."
+support = "partial"
+positive = ["language/member-field-value", "language/member-field-array", "language/member-field-nested"]
+boundary = ["language/member-field-new", "language/member-field-bases"]
+
+[member-field-static]
+clause = "basic.start.static"
+claim = "Preserve the null value of a data member pointer with static or thread storage when a constructor leaves it untouched."
+support = "partial"
+positive = ["language/member-field-static", "language/member-field-partial"]
+boundary = ["language/member-field-dynamic"]
+
+[member-field-adjustment]
+clause = "conv.mem"
+claim = "A data member pointer converted to a derived class retains the selected subobject or a null value."
+support = "partial"
+positive = ["language/member-field-restore", "language/member-field-constant"]
+negative = ["diagnostics/member-field-virtual", "diagnostics/member-field-drop-const"]
+boundary = ["language/member-field-adjust", "library/member-field-layout"]
+
+[member-field-constant]
+years = [23, 26]
+clause = "expr.const"
+claim = "Distinguish the first data member from null in constant evaluation and reject an uninitialized member pointer in a required constant initializer."
+support = "partial"
+positive = ["language/member-field-constant", "language/member-field-array"]
+negative = ["diagnostics/member-field-null-array", "diagnostics/member-field-unwritten"]
+boundary = ["library/member-field-trial"]
+
 [member-method-base]
 clause = "conv.mem"
 claim = "Converting a pointer to a base member function adjusts the implicit object, including through multiple levels of nonvirtual bases."
@@ -3071,7 +3102,7 @@ clause = "meta.reflection.extract"
 claim = "std::meta::extract supports multi-level qualification conversions, array decay, noexcept-dropping function pointers, base-to-derived member pointer adjustments, and captureless lambda-to-function-pointer conversions while rejecting unsafe casts and capturing closures."
 support = "partial"
 years = [26]
-positive = ["library/reflect-extract-qual", "library/reflect-extract-closure", "library/reflect-extract-member-base"]
+positive = ["library/reflect-extract-qual", "library/reflect-extract-closure", "library/reflect-extract-member-base", "library/member-field-reflection"]
 
 [reflection-splice-template-pinning]
 clause = "basic.splice"

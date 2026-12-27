@@ -79,7 +79,7 @@ int main() {
     return 1;
   Two left = widen(p);
   Two right = extend(exact);
-  if (left == right || right != adjusted || (obj.*right)(30) != 42)
+  if (left != p || right != adjusted || (obj.*right)(30) != 42)
     return 2;
   if ((obj.*pick.select(left, right))(4) != 16 ||
       (obj.*pick.select(right, &Both::total))(2) != 42)

@@ -34,7 +34,7 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   if (!type->object()) {
     if (type->ref())
       diagnostic(loc, "reference must have an initializer");
-    return zero ? ctx.literal(loc, type, 0) : nullptr;
+    return zero ? ctx.literal(loc, type, type->zero_bits()) : nullptr;
   }
   auto &r = *type->record;
   auto name = r.name + "::" + unqualified(r.name);
@@ -498,7 +498,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       return result;
     }
     if (args.empty())
-      return ctx.literal(loc, type, 0);
+      return ctx.literal(loc, type, type->zero_bits());
     if (args.size() != 1)
       diagnostic(loc, "excess elements in scalar initializer");
     if (value->text == "direct" && args.front()->type)

@@ -892,6 +892,53 @@ using Q = void (C::*)();
             self.assertIn("E.cast.reinterpret", error)
             tool("fe", "--target=x86_64-windows", "-", input=source)
 
+    def test_microsoft_data_member_pointers(self):
+        src = ROOT / "tests/abi/msvc_fields.cpp"
+        target = "--target=x86_64-windows-msvc"
+        for year in (20, 23, 26):
+            with self.subTest(year=year):
+                flags = (target, f"-std=c++{year}")
+                m = json.loads(tool("fe", *flags, "-DPROVIDER", src))
+                signatures = {f["name"]: (f["return"], f["params"]) for f in m["functions"]}
+                self.assertEqual(signatures["?adjust@fields@@YAPEQBoth@1@HPEQRight@1@H@Z"],
+                                 ("i32", ["i32"]))
+                self.assertEqual(signatures["?select@fields@@YAPEQBoth@1@HPEQ21@H0@Z"],
+                                 ("i32", ["i32", "i32"]))
+                self.assertEqual(signatures["?equal@fields@@YA_NAEBQEQBoth@1@H0@Z"],
+                                 ("bool", ["ptr", "ptr"]))
+                self.assertEqual(signatures["?wrap@fields@@YA?AUWrapper@1@PEQBoth@1@H@Z"],
+                                 ("u32", ["i32"]))
+                data = {d["name"]: d["bytes"] for d in m["data"]}
+                self.assertEqual(data["?first@fields@@3PEQLeft@1@HEQ21@"], "00000000")
+                self.assertEqual(data["?second@fields@@3PEQBoth@1@HEQ21@"], "08000000")
+                self.assertEqual(data["?empty@fields@@3PEQBoth@1@HEQ21@"], "ffffffff")
+                self.assertEqual(data["?view@fields@@3PERLeft@1@HER21@"], "04000000")
+                self.assertEqual(data["?table@fields@@3UTable@1@A"],
+                                 "01000000000000000c00000008000000ffffffff02000000")
+                client = json.loads(tool("fe", *flags, src))
+                self.assertTrue(data.keys() <= {i.get("symbol") for f in client["functions"]
+                                                for i in f["code"] if i["op"] == "addr"})
+
+    def test_microsoft_zero_member_pointers(self):
+        source = """
+struct Item { int value; };
+struct Slot { int count; int Item::*p; };
+struct Table { Slot entries[8193]; Table() = default; };
+int main() {
+  Table t{};
+  if (t.entries[0].p || t.entries[8192].p || t.entries[4096].count)
+    return 1;
+  return 42;
+}
+"""
+        module = tool("fe", "--target=x86_64-windows-msvc", "-", input=source)
+        main = next(f for f in json.loads(module)["functions"] if f["name"] == "main")
+        # The IR must not contain an unrolled store for each element.
+        self.assertLess(len(main["code"]), 300)
+        for level in ("-O0", "-O2"):
+            result = tool("vm", level, input=module)
+            self.assertEqual(json.loads(result)["result"], 42)
+
     def test_microsoft_templates(self):
         # These are the 22 functions in the x64 cl /DPROVIDER object.
         # Check both directions even on hosts without the SDK linker.
