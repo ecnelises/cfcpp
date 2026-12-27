@@ -31,6 +31,107 @@ PLUS()
             self.assertEqual(lines, ["int number = 1 + 9 ;", r'"a \"b\" + c" X',
                                      "( ( 5 ) + ( 5 ) )", "1"])
 
+        def test_pragma_once(self):
+            # The physical file, including through a macro with #line in
+            # its definition, determines the identity used by pragma once.
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d)
+                (f / "macro.hpp").write_text('#line 900 "virtual.hpp"\n'
+                                             '#define ONCE _Pragma("once")\n')
+                (f / "item.hpp").write_text('#line 5 "same.hpp"\nONCE\n'
+                                            '#include "item.hpp"\nitem\n')
+                (f / "other.hpp").write_text('#line 5 "same.hpp"\nONCE\nother\n')
+                source = ('#include "macro.hpp"\n#include "item.hpp"\n'
+                          '#include "other.hpp"\n#include "item.hpp"\n'
+                          '#include "other.hpp"\n')
+                for year in (20, 23, 26):
+                    out = tool("", "-E", f"-std=c++{year}", "-", cwd=d, input=source)
+                    self.assertEqual(out.split(), ["item", "other"])
+
+        def test_pragma_macro_stack(self):
+            source = r'''
+#define LABEL "NAME"
+#pragma push_macro(LABEL)
+#undef NAME
+#define NAME(x) x + 1
+_Pragma("push_macro(\"NAME\")")
+#undef NAME
+#define NAME 16
+_Pragma(R"del(pop_macro("NAME"))del") NAME(3)
+_Pragma("pop_macro(\"NAME\")") NAME
+#pragma pop_macro("NAME")
+NAME
+'''
+            self.assertEqual(tool("", "-E", "-DNAME=42", "-", input=source).split(),
+                             ["3", "+", "1", "42", "42"])
+            # The other backslashes in a destringized operand must survive
+            # until the string literal in the pragma itself is decoded.
+            numeric = r'''
+#define X 42
+_Pragma("push_macro(\"\130\")")
+#undef X
+_Pragma("pop_macro(\"X\")")
+X
+'''
+            self.assertEqual(tool("", "-E", "-", input=numeric).strip(), "42")
+
+        def test_windows_pragma(self):
+            source = r'''
+#define DIRECTIVE(x) __pragma(x)
+#define SAVE(name) __pragma(push_macro(#name))
+#define RESTORE(name) __pragma(pop_macro(#name))
+#define MAX(x,y) ((x) > (y) ? (x) : (y))
+SAVE(MAX)
+#undef MAX
+#define MAX(a,b) a
+MAX(1,2)
+DIRECTIVE(warning(disable: 4996))
+RESTORE(MAX) MAX(3,4)
+'''
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                with self.subTest(target=target):
+                    flag = f"--target={target}"
+                    out = tool("", flag, "-E", "-", input=source)
+                    self.assertEqual(out.split(),
+                                     "1 ( ( 3 ) > ( 4 ) ? ( 3 ) : ( 4 ) )".split())
+                    for tokens in ('push_macro(1)', 'pop_macro("x", "y")',
+                                   'push_macro("")', 'pop_macro("two names")'):
+                        error = tool("", flag, "--json", "-E", "-",
+                                     input=f"__pragma({tokens})", ok=False)
+                        self.assertEqual(json.loads(error)["code"], "E.cpp.pragma")
+            self.assertEqual(tool("", "--target=x86_64-linux", "-E", "-",
+                                  input="__pragma(x)").strip(), "__pragma ( x )")
+
+        def test_pragma_rescan(self):
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    source = r'''
+#define EVAL(x) x
+#define AS_OPERATOR _Pra ## gma
+#define OPERAND "unknown(1, 2)"
+#define WORD 42
+EVAL(AS_OPERATOR)(OPERAND) WORD
+_Pragma
+(
+"unknown"
+)
+after
+'''
+                    tokens = json.loads(tool("", "--tokens", f"-std=c++{year}", "-",
+                                             input=source))["tokens"]
+                    self.assertEqual([x["spelling"] for x in tokens], ["42", "after"])
+                    self.assertEqual(tokens[-1]["location"]["line"], 11)
+            error = tool("", "--json", "-E", "-",
+                         input='#line 33 "source.cpp"\n_Pragma(42)', ok=False)
+            self.assertEqual(json.loads(error)["location"],
+                             {"file": "source.cpp", "line": 33, "column": 1})
+            source = '#line 70 "file.cpp"\n_Pragma("unknown /*")'
+            error = tool("", "--json", "-E", "-", input=source, ok=False)
+            self.assertEqual(json.loads(error)["location"],
+                             {"file": "file.cpp", "line": 70, "column": 1})
+            source = '#define RECURSE _Pragma("push_macro(RECURSE)")\nRECURSE'
+            self.assertIn("recursion limit", tool("", "-E", "-", input=source, ok=False))
+
         def test_locations(self):
             source = '\ufeff#line 78 "mapped.cpp"\r\nint 数\\\n字 = 0x1\'a;\nR"T(hi\\\nthere)T"'
             tokens = json.loads(tool("", "--tokens", "-", input=source))["tokens"]

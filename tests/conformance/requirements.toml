@@ -3582,6 +3582,36 @@ positive = ["templates/abbreviated-array", "templates/abbreviated-callback", "te
 negative = ["diagnostics/abbreviated-callback", "diagnostics/abbreviated-alias", "diagnostics/abbreviated-typedef", "diagnostics/abbreviated-nested", "diagnostics/abbreviated-nested-lambda", "diagnostics/abbreviated-decltype", "diagnostics/abbreviated-decltype-head", "diagnostics/abbreviated-decltype-lambda"]
 boundary = ["templates/abbreviated-trailing"]
 
+[pragma-operator]
+clause = "cpp.pragma.op"
+claim = "Destringize a single string literal in a pragma operator, execute the corresponding directive, and remove the operator from the token sequence."
+support = "partial"
+positive = ["preprocessor/pragma-unknown", "preprocessor/pragma-wide", "preprocessor/pragma-replacement", "preprocessor/pragma-argument", "preprocessor/pragma-paste"]
+negative = ["preprocessor/pragma-invalid-bare", "preprocessor/pragma-invalid-unclosed", "preprocessor/pragma-invalid-empty", "preprocessor/pragma-invalid-value", "preprocessor/pragma-invalid-two", "preprocessor/pragma-invalid-comma", "preprocessor/pragma-invalid-suffix", "preprocessor/pragma-invalid-expanded"]
+boundary = ["preprocessor/pragma-inactive", "preprocessor/pragma-removal", "preprocessor/pragma-stringize"]
+
+[pragma-rescan]
+clause = "cpp.rescan"
+claim = "Execute pragma operators in the fully replaced sequence. Argument prescan can be followed by duplication, stringizing, omission or further substitution."
+support = "partial"
+positive = ["preprocessor/pragma-prescan-repeat", "preprocessor/pragma-prescan-parens", "preprocessor/pragma-prescan-unclosed", "preprocessor/pragma-variadic"]
+boundary = ["preprocessor/pragma-prescan-stringize", "preprocessor/pragma-prescan-discard", "preprocessor/pragma-prescan-optional"]
+
+[pragma-effects]
+clause = "cpp.pragma"
+claim = "Ignore unrecognized pragmas. The implementation-defined push_macro and pop_macro pragmas save and restore definitions by name."
+support = "partial"
+positive = ["preprocessor/pragma-unknown", "preprocessor/pragma-stack", "preprocessor/pragma-stack-function"]
+boundary = ["preprocessor/pragma-stack-nested", "preprocessor/pragma-stack-rescan"]
+
+[pragma-encoding]
+clause = "cpp.pragma.op"
+claim = "Remove any encoding prefix before retokenizing the operand of a pragma operator."
+support = "partial"
+years = [26]
+positive = ["preprocessor/pragma-utf"]
+boundary = ["preprocessor/pragma-wide"]
+
 [member-function-instantiation]
 clause = "temp.explicit"
 claim = "An explicit instantiation can select a member function template by written or deduced arguments. Its definition must be present and may be instantiated explicitly only once."

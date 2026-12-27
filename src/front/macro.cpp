@@ -4,6 +4,7 @@
 #include <array>
 #include <deque>
 #include <memory>
+#include <optional>
 
 namespace cf::front {
 namespace {
@@ -147,13 +148,14 @@ void Preprocessor::define(const Tokens &line) {
       bad(token.loc, "variadic syntax outside a variadic macro");
   }
   if (auto it = macros.find(name); it != macros.end()) {
-    auto &other = it->second;
+    auto &other = *it->second;
     if (conflicts.contains(name) || !other.compatible(def))
       bad(origin.loc, "conflicting macro redefinition of '" + name + "'");
   }
+  auto definition = std::make_shared<Macro>(std::move(def));
   if (!files.empty())
-    definitions[name].active.insert(std::make_shared<Macro>(def));
-  macros[name] = std::move(def);
+    definitions[name].active.insert(definition);
+  macros[name] = std::move(definition);
 }
 // The disabled-name chain belongs to a token while it is being
 // rescanned. A name actually suppressed by [cpp.rescan] stays unavailable
@@ -287,13 +289,44 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
     bad(todo.empty() ? Loc{} : todo.front().loc,
         "macro argument recursion limit exceeded");
   Replacement out;
-  auto emit = [&](ScanToken &token) {
-    if (output)
-      output->push_back(std::move(token));
-    else
-      out.push_back(std::move(token));
-  };
   bool space = false;
+  // [cpp.rescan] Only process pragma operators in the fully replaced
+  // sequence. Argument prescan may still be followed by stringizing,
+  // repetition or replacement of the parentheses themselves.
+  std::optional<Token> directive;
+  Tokens operand;
+  int nesting = 0;
+  auto emit = [&](ScanToken &token) {
+    if (!output) {
+      out.push_back(std::move(token));
+      return;
+    }
+    if (!directive) {
+      if (token.is("_Pragma") || (result.windows_x64 && token.is("__pragma")))
+        directive = std::move(token);
+      else
+        output->push_back(std::move(token));
+      return;
+    }
+    if (token.kind == Kind::Newline)
+      return;
+    if (!nesting) {
+      if (!token.is("("))
+        bad(directive->loc, "expected '(' after '" + directive->text + "'");
+      ++nesting;
+      return;
+    }
+    if (token.is("("))
+      ++nesting;
+    if (token.is(")") && !--nesting) {
+      pragma_operator(*directive, std::move(operand), depth + 1);
+      operand.clear();
+      space = directive->space;
+      directive.reset();
+      return;
+    }
+    operand.push_back(std::move(token));
+  };
   while (!todo.empty()) {
     poll(opt.cancel, "preprocess");
     auto t = std::move(todo.front());
@@ -341,7 +374,7 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
     if (builtin && !feature && (!in_condition || in_embed_query))
       bad(t.loc, "'" + t.text + "' outside a conditional inclusion expression");
     vector<Replacement> args;
-    if (builtin || it->second.function) {
+    if (builtin || it->second->function) {
       auto open = std::find_if(todo.begin(), todo.end(), [](auto &item) {
         return item.kind != Kind::Newline;
       });
@@ -369,7 +402,7 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
         newline = false;
         if (n == 0 && ((!builtin && a.is(",")) || a.is(")"))) {
           if (a.is(",") || !args.empty() || !current.empty() || builtin ||
-              !it->second.params.empty())
+              !it->second->params.empty())
             args.push_back(std::move(current));
           current.clear();
           if (a.is(")")) {
@@ -440,7 +473,10 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
     }
     if (conflicts.contains(t.text))
       bad(t.loc, "inconsistent imported definitions of '" + t.text + "'");
-    auto list = substitute(t, it->second, args, depth);
+    // A pragma in an argument can restore another definition of this
+    // very macro. Keep the replacement list alive throughout prescan.
+    auto definition = it->second;
+    auto list = substitute(t, *definition, args, depth);
     if (list.empty()) {
       space = t.space;
       continue;
@@ -456,6 +492,8 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
       todo.push_front(std::move(*i));
     }
   }
+  if (directive)
+    bad(directive->loc, "unterminated invocation of '" + directive->text + "'");
   return out;
 }
 bool Preprocessor::condition(Tokens line, const Loc &loc) {

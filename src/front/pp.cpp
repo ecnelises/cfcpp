@@ -113,7 +113,8 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
                 tm.tm_sec);
   time = buf;
   auto add = [&](string id, string value = "1") {
-    macros[std::move(id)] = {false, false, {}, line_tokens(value, opt.dialect)};
+    macros[std::move(id)] = std::make_shared<Macro>(
+        Macro{false, false, {}, line_tokens(value, opt.dialect)});
   };
   auto t = opt.target;
   add("__CFCPP__");
@@ -333,7 +334,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
           keyword + 1 < end && ts[keyword + 1].id()) {
         for (auto j = keyword + 1; j < end && ts[j].id(); j += 2) {
           auto found = macros.find(ts[j].text);
-          if ((found != macros.end() && !found->second.function) ||
+          if ((found != macros.end() && !found->second->function) ||
               (j + 1 < end && ts[j + 1].is("(")))
             fail(ts[j].loc, "macro in module name", "E.module.macro");
           if (j + 1 == end || (!ts[j + 1].is(".") && !ts[j + 1].is(":")))
@@ -410,10 +411,9 @@ void Preprocessor::file(const fs::path &path, string_view source) {
         if (opt.dialect.year < 23)
           bad(loc, "#warning requires C++23");
         warning(loc, render(line, true));
-      } else if (op == "pragma") {
-        if (!line.empty() && line[0].is("once"))
-          once.insert(opt.project.identity(path));
-      } else if (op == "line") {
+      } else if (op == "pragma")
+        pragma(std::move(line), loc);
+      else if (op == "line") {
         line = expand(line);
         if (line.empty() || line.size() > 2 || line[0].kind != Kind::Number)
           bad(loc, "invalid #line");

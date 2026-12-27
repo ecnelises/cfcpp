@@ -48,7 +48,14 @@ struct HeaderCache {
 };
 class Preprocessor {
   const CompileRequest &opt;
-  std::unordered_map<string, Macro> macros;
+  using Definition = MacroHistory::Definition;
+  std::unordered_map<string, Definition> macros;
+  struct SavedMacro {
+    Definition definition;
+    std::unordered_set<Definition> active;
+    bool conflict = false;
+  };
+  std::unordered_map<string, vector<SavedMacro>> saved_macros;
   std::unordered_set<string> once, conflicts;
   MacroTable definitions;
   HeaderCache local_cache;
@@ -64,6 +71,9 @@ class Preprocessor {
   string date, time;
   void file(const fs::path &path, string_view source);
   void define(const Tokens &line);
+  void pragma(Tokens line, const Loc &loc, int depth = 0,
+              bool expanded = false);
+  void pragma_operator(const Token &op, Tokens argument, int depth);
   Tokens expand(const Tokens &input, int depth = 0);
   struct ScanToken;
   using Replacement = vector<ScanToken>;

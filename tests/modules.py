@@ -7087,6 +7087,28 @@ int answer() noexcept {return 42;}
                        'int main(){return initial()-offset();}')
             self.check_result("client.cpp", "bridge.cppm")
 
+        def test_header_macro_stack(self):
+            self.write("first.hpp", "#define VALUE 42")
+            self.write("reset.hpp", 'import "first.hpp";\n#undef VALUE')
+            self.write("second.hpp", "#define VALUE 2")
+            self.write("saved.hpp", 'import "first.hpp";\n#pragma push_macro("VALUE")\n'
+                       '#undef VALUE\n#define VALUE 1\n#pragma pop_macro("VALUE")')
+            # Restore the imported definition itself so a later import can
+            # see the effect of #undef on the other arm of the diamond.
+            for order in (("saved", "reset"), ("reset", "saved")):
+                self.write("input.cpp", "".join(f'import "{x}.hpp";\n' for x in order) +
+                           '#ifdef VALUE\n#error definition escaped\n#endif\n'
+                           'int main(){return 42;}')
+                self.check_result("input.cpp")
+            self.write("again.cpp", 'import "saved.hpp";\nimport "first.hpp";\n'
+                       'int main(){return VALUE;}')
+            self.check_result("again.cpp")
+            self.write("conflict.cpp", 'import "first.hpp";\nimport "second.hpp";\n'
+                       '#pragma push_macro("VALUE")\n#undef VALUE\n#define VALUE 3\n'
+                       'static_assert(VALUE == 3);\n#pragma pop_macro("VALUE")\nint n = VALUE;')
+            problem = self.diagnostic("E.cpp.macro", "-E", "conflict.cpp")
+            self.assertEqual(problem["location"]["line"], 8)
+
         def test_standard_header_unit(self):
             self.write("headers.cpp", "import <array>;\nimport <version>;\n"
                        "#if __cpp_modules != 201907L || __cpp_lib_modules != 202207L\n"

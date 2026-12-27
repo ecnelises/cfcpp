@@ -40,6 +40,16 @@ attributes include `thread`, `noreturn`, `noinline` and `align(n)`. Use a
 power of two up to 4096 for alignment. The same layout rules apply as
 for `alignas`. The optimizer currently leaves function calls out of line.
 
+Both x64 Windows targets support
+[`__pragma`](https://learn.microsoft.com/en-us/cpp/preprocessor/pragma-directives-and-the-pragma-keyword)
+with a parenthesized token sequence. Standard `_Pragma` takes a string
+literal. The two operators and `#pragma` share the same handlers.
+[`push_macro`](https://learn.microsoft.com/en-us/cpp/preprocessor/push-macro)
+saves the definition of a macro by name, including an undefined state.
+[`pop_macro`](https://learn.microsoft.com/en-us/cpp/preprocessor/pop-macro)
+restores the most recent saved state of that name. An unmatched pop
+produces a warning and leaves the definition alone.
+
 ## Linking
 
 In an x64 Developer PowerShell with the Windows SDK installed, follow the

@@ -403,6 +403,37 @@ were accepted.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:(?:templates|diagnostics)/member-instance-|(?:language|diagnostics)/friend-grant-|language/explicit-object-(?:friend|repeat|offset|pointer|user-conversion)$|diagnostics/explicit-object-friend-)'
 ~~~
 
+## Pragma operators
+
+The preprocessor processes `_Pragma` in the fully replaced token sequence.
+An argument can still be [repeated](../tests/conformance/cases/preprocessor/pragma-prescan-repeat.cpp),
+[stringized](../tests/conformance/cases/preprocessor/pragma-prescan-stringize.cpp)
+or [discarded](../tests/conformance/cases/preprocessor/pragma-prescan-discard.cpp)
+before that point. This follows the order of
+[rescanning](https://timsong-cpp.github.io/cppwp/n4861/cpp.rescan)
+and [pragma processing](https://timsong-cpp.github.io/cppwp/n4950/cpp.pragma.op).
+The [operator](https://timsong-cpp.github.io/cppwp/n5050/cpp#cpp.pragma.op)
+removes escaped quotes and backslashes before retokenization.
+[CWG 3086](https://cplusplus.github.io/CWG/issues/3086.html) extends
+prefix removal to UTF-8, UTF-16 and UTF-32 literals in C++26.
+
+The [implementation-defined behavior](https://timsong-cpp.github.io/cppwp/n4950/cpp.pragma)
+includes `once` and the [macro stack](windows.md#windows-declarations).
+These pragmas work in all three dialects. The
+[header unit tests](../tests/modules.py) check the identity of a
+restored definition through a second import path.
+
+All 82 VM checks across 28 sources passed. MSVC 19.52 matched 78.
+It diagnosed the [missing closing parenthesis](../tests/conformance/cases/preprocessor/pragma-invalid-unclosed.cpp)
+at the end of the file in each mode. cfcpp reports the operator's
+location. The draft mode rejected the
+[Unicode prefixes](../tests/conformance/cases/preprocessor/pragma-utf.cpp)
+with C7773.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^preprocessor/pragma-'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

@@ -38,9 +38,9 @@ void Preprocessor::merge_macros(const MacroTable &table) {
         macros.erase(id);
       continue;
     }
-    auto &first = **history.active.begin();
+    auto &first = *history.active.begin();
     if (std::ranges::any_of(history.active, [&](auto &definition) {
-          return !first.compatible(*definition);
+          return !first->compatible(*definition);
         }))
       conflicts.insert(id);
     macros[id] = first;
