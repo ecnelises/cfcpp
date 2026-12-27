@@ -1,4 +1,5 @@
 """CPU-level PE32+ and Mach-O checks with explicit, limited C import models."""
+import gc
 import json
 import struct
 from unicorn import Uc, UC_ARCH_ARM64, UC_ARCH_X86, UC_MODE_ARM, UC_MODE_64
@@ -220,6 +221,10 @@ TOP, END = 0x9000000, 0xa000000
 
 
 def load_program(path, target, stdin=b''):
+    # Unicorn's callbacks and the guest runtime refer back to the engine.
+    # Its native translator buffer can reserve a GiB without contributing
+    # to Python's collection thresholds. Reclaim previous guests first.
+    gc.collect()
     x64 = target.startswith("x86")
     u = Uc(UC_ARCH_X86, UC_MODE_64) if x64 else Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     runtime = Runtime(u, x64, "-windows" in target)

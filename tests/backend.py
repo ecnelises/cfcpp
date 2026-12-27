@@ -361,7 +361,9 @@ __declspec(dllexport) inline int extra() { return 42; }
 
         @unittest.skipUnless(importlib.util.find_spec("unicorn"), "needs unicorn")
         def test_thread_callbacks(self):
+            import weakref
             from emulate import activate_thread, invoke, load_program
+            previous = None
             with tempfile.TemporaryDirectory() as tmp:
                 worker = Path(tmp) / "worker.cpp"
                 worker.write_text("""
@@ -384,6 +386,8 @@ extern "C" int worker() { return ++status.counter; }
                             tool("", "--target=" + target, "--entry=" + entry,
                                  opt, worker, "-o", exe)
                             runtime, start = load_program(exe, target)
+                            if previous:
+                                self.assertIsNone(previous(), "previous guest engine is still live")
                             for i in range(2):
                                 if i:
                                     activate_thread(runtime)
@@ -401,6 +405,8 @@ extern "C" int worker() { return ++status.counter; }
                                     invoke(runtime, callback, context)
                                     self.assertFalse(runtime.thread_finalizers)
                             self.assertEqual(runtime.stdout, b"BA")
+                            previous = weakref.ref(runtime.machine)
+                            del runtime
 
         def test_inline_sections(self):
             common = ("inline int shared=20; inline int& access(){static int n=22; return n;}"
