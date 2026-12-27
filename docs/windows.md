@@ -252,6 +252,26 @@ larger than 512 KiB, at both optimization levels and in both link orders.
 These records describe register and stack restoration. C++ exceptions
 still use the cfcpp runtime and cannot cross the MSVC boundary.
 
+## Path comparisons
+
+```powershell
+python tests/path_diff.py --compiler build-win/bin/cfcpp.exe --reference cl --count 20000
+```
+
+The [lexical comparison](../tests/path_diff.py) checks both profiles
+at O0 and O2. In a run against MSVC 19.52, all 35,734 pairs agreed on
+the tested native operations in each configuration. These inputs include
+non-BMP names, stream suffixes, drive and network roots and device paths.
+No input file needs to exist. Generic strings differed on 12,289 pairs
+per configuration. MSVC preserved repeated separators where cfcpp
+[collapses them](filesystem.md#paths). The probe checks the spelling
+under each rule and reports the difference count.
+
+The conformance runner starts each executable in an empty directory
+with its canonical spelling. The case of a parent in `TEMP` can differ
+from the on-disk name. Both MSVC and cfcpp preserve the supplied spelling
+in `current_path()` and can return a different spelling from `canonical()`.
+
 ## System errors
 
 Use `std::system_category()` for [Win32 errors](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-)

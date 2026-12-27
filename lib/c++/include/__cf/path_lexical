@@ -23,7 +23,9 @@ inline path path::lexically_normal() const {
     }
     names.push_back(item);
   }
-  auto result = root_path();
+  // Normalization collapses each run to one preferred separator,
+  // independently of its spelling in the native root directory.
+  auto result = __slice(0, p.name + p.directory());
   result.make_preferred();
   auto &out = result.__text;
   out.reserve(__text.size());
@@ -52,6 +54,10 @@ inline bool nested_root(Parts p) noexcept {
 }
 } // namespace __path
 inline path path::lexically_relative(const path &base) const {
+  // LWG 3699 (open). Follow Windows practice when both paths carry
+  // extended drive prefixes. Other embedded drive names remain invalid.
+  if (__path::extended_drive(__text) && __path::extended_drive(base.__text))
+    return relative_path().lexically_relative(base.relative_path());
   if (root_name() != base.root_name() || is_absolute() != base.is_absolute() ||
       (!has_root_directory() && base.has_root_directory()) ||
       __path::nested_root(__parts()) || __path::nested_root(base.__parts()))

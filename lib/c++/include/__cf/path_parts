@@ -20,6 +20,10 @@ inline bool drive(View s) noexcept {
   return windows && s.size() >= 2 && s[1] == ':' &&
          ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'));
 }
+inline bool extended_drive(View s) noexcept {
+  return windows && s.size() >= 6 && s[0] == '\\' && s[1] == '\\' &&
+         s[2] == '?' && s[3] == '\\' && drive(s.substr(4));
+}
 inline size_t root_name(View s) noexcept {
   if (!windows)
     return 0;
@@ -27,7 +31,8 @@ inline size_t root_name(View s) noexcept {
     return 2;
   if (s.size() < 3 || !separator(s[0]))
     return 0;
-  if (s[1] == '?' && s[2] == '?' && s.size() > 3 && separator(s[3]))
+  if (s[1] == '?' && s[2] == '?' && s.size() > 3 && separator(s[3]) &&
+      (s.size() == 4 || !separator(s[4])))
     return 3;
   if (!separator(s[1]) || separator(s[2]))
     return 0;
@@ -52,6 +57,11 @@ struct Parts {
       ++relative;
   }
   bool directory() const noexcept { return name != relative; }
+  // One root component can span a run of separators. Windows native
+  // observers retain the original code units, also during iteration.
+  size_t root_separators() const noexcept {
+    return windows ? relative - name : size_t(directory());
+  }
   bool absolute() const noexcept {
     if (!windows)
       return directory();
@@ -107,20 +117,30 @@ struct Parts {
     if (!pos && name)
       return text.substr(0, name);
     if (pos == name && directory())
-      return text.substr(name, 1);
+      return text.substr(name, root_separators());
     return file(pos);
   }
   size_t filename() const noexcept {
     return has_relative() ? previous(none) : text.size();
   }
-  size_t extension() const noexcept {
+  struct Filename {
+    size_t first, extension, end;
+  };
+  Filename split_filename() const noexcept {
     auto first = filename();
-    if (parent(text.substr(first)))
-      return text.size();
-    for (size_t end = text.size(); end > first + 1; --end)
-      if (text[end - 1] == '.')
-        return end - 1;
-    return text.size();
+    auto end = text.size();
+    if constexpr (windows) {
+      // Exclude the NTFS stream suffix from both stem and extension.
+      // Starting at the filename leaves a drive designator untouched.
+      auto stream = text.find(':', first);
+      if (stream != none)
+        end = stream;
+    }
+    if (!parent(text.substr(first, end - first)))
+      for (size_t i = end; i > first + 1; --i)
+        if (text[i - 1] == '.')
+          return {first, i - 1, end};
+    return {first, end, end};
   }
   size_t parent_end() const noexcept {
     auto end = filename();

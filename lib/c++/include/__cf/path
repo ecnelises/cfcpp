@@ -160,7 +160,7 @@ public:
   path &replace_extension(const path &replacement = path()) {
     if (this == &replacement)
       return replace_extension(path(replacement));
-    __text.erase(__parts().extension());
+    __text.erase(__parts().split_filename().extension);
     if (!replacement.empty() && replacement.__text.front() != '.')
       __text.push_back('.');
     return *this += replacement;

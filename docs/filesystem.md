@@ -19,6 +19,18 @@ compare equal. Case and Unicode normalization are preserved.
 [Lexical operations](../lib/c++/include/__cf/path_lexical) do not touch
 the file system or follow symbolic links.
 
+On Windows the root-directory component preserves a run of separators
+in its native representation. Normalization reduces the run to one
+backslash. A stream suffix such as `:preview.txt` remains in `filename()`.
+For `report.csv:preview.txt` the stem is `report`, the extension is `.csv`
+and replacing it with `.log` yields `report.log`. A colon in a POSIX
+filename has no special meaning.
+
+When both paths have a `\\?\` drive prefix, relative path generation
+compares the drive paths after removing that prefix. This matches the
+tested MSVC behavior for an [open library issue](https://cplusplus.github.io/LWG/issue3699).
+Embedded drive names in other relative components remain invalid.
+
 Conversions between character types use UTF-8, UTF-16 and UTF-32.
 The locale-taking constructors decode narrow strings using the supplied
 `codecvt` facet. The native string can hold ill-formed sequences.
@@ -35,6 +47,8 @@ modifications. It compares the native result of each mutation and
 reparses that result before comparing generic output. This avoids
 depending on a library's cached boundaries for repeated leading slashes.
 Set `PATH_FLAGS='--count 20000'` to increase the random sample.
+The [Windows probe](windows.md#path-comparisons) uses UTF-8 to transmit
+native path spellings and checks generic conversion separately.
 
 ## Directories and operations
 

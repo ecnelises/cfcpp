@@ -4029,3 +4029,10 @@ claim = "Project semantic concept defaults, referenced provider constants, enum 
 support = "partial"
 positive = ["modules/semantic-argument-values"]
 boundary = ["modules/semantic-value-mapping"]
+
+[windows-native-path-components]
+clause = "fs.path.decompose"
+claim = "Keep Windows root separator runs as one native component and exclude a stream suffix from the stem and extension of its host file."
+support = "partial"
+positive = ["library/filesystem-root-separators"]
+boundary = ["library/filesystem-stream-extension"]

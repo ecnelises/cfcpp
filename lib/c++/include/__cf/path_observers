@@ -50,21 +50,23 @@ int compare(const value_type *s) const { return compare(__path::View(s)); }
 path root_name() const { return __slice(0, __parts().name); }
 path root_directory() const {
   auto p = __parts();
-  return __slice(p.name, p.directory() ? 1 : 0);
+  return __slice(p.name, p.root_separators());
 }
 path root_path() const {
   auto p = __parts();
-  return __slice(0, p.name + p.directory());
+  return __slice(0, p.name + p.root_separators());
 }
 path relative_path() const { return __slice(__parts().relative); }
 path parent_path() const { return __slice(0, __parts().parent_end()); }
 path filename() const { return __slice(__parts().filename()); }
 path stem() const {
-  auto p = __parts();
-  auto first = p.filename();
-  return __slice(first, p.extension() - first);
+  auto f = __parts().split_filename();
+  return __slice(f.first, f.extension - f.first);
 }
-path extension() const { return __slice(__parts().extension()); }
+path extension() const {
+  auto f = __parts().split_filename();
+  return __slice(f.extension, f.end - f.extension);
+}
 bool empty() const noexcept { return __text.empty(); }
 bool has_root_name() const { return __parts().name != 0; }
 bool has_root_directory() const { return __parts().directory(); }
@@ -72,7 +74,13 @@ bool has_root_path() const { return __parts().relative != 0; }
 bool has_relative_path() const { return __parts().has_relative(); }
 bool has_parent_path() const { return __parts().parent_end() != 0; }
 bool has_filename() const { return __parts().has_filename(); }
-bool has_stem() const { return has_filename(); }
-bool has_extension() const { return __parts().extension() != __text.size(); }
+bool has_stem() const {
+  auto f = __parts().split_filename();
+  return f.extension != f.first;
+}
+bool has_extension() const {
+  auto f = __parts().split_filename();
+  return f.extension != f.end;
+}
 bool is_absolute() const { return __parts().absolute(); }
 bool is_relative() const { return !is_absolute(); }
