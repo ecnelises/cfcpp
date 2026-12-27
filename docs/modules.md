@@ -441,6 +441,15 @@ and unions (preserving active variant identity), and non-aggregate
 structural classes with `constexpr` constructors and public non-virtual
 base classes (including EBO) and out-of-line member functions.
 
+When [ordering overloads after import](../tests/conformance/cases/modules/semantic-argument-values.cpp),
+the compiler projects finite floating literals from their stored bits as
+hexadecimal significands and binary exponents. The projection retains
+integer suffixes, enum types and references to named provider constants.
+An integer such as `0xF32` ends in hexadecimal digits. A floating-point
+suffix requires a floating-point literal. The standalone tests remove
+the provider source before using the image and cover signed zero,
+subnormals and [defaults involving earlier arguments](../tests/conformance/cases/modules/semantic-value-mapping.cpp).
+
 Ordinary aggregates and unions can carry pure constant default member
 initializers (scalars, bit-fields, arrays and nested non-union aggregates
 without relocations or `this` dependence). Non-union aggregates can also

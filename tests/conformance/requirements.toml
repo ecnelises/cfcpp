@@ -3991,3 +3991,10 @@ support = "partial"
 positive = ["templates/constraint-value-default", "templates/constraint-value-pack", "templates/constraint-value-literals", "templates/constraint-value-record", "templates/constraint-value-referent"]
 negative = ["diagnostics/constraint-value-address", "diagnostics/constraint-value-boundaries", "diagnostics/constraint-value-placeholder", "diagnostics/constraint-value-dependence"]
 boundary = ["modules/semantic-value-mapping"]
+
+[import-constant-projection]
+clause = "module.interface"
+claim = "Project semantic concept defaults, referenced provider constants, enum and typed numeric literals into equivalent non-type constraint mappings after import."
+support = "partial"
+positive = ["modules/semantic-argument-values"]
+boundary = ["modules/semantic-value-mapping"]

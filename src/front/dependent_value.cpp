@@ -1947,11 +1947,10 @@ struct ValueReader : ValueScope {
       }
     } else if (token.kind == Kind::Number) {
       bool hex = token.text.starts_with("0x") || token.text.starts_with("0X");
+      // A floating literal has a decimal point or an exponent. The
+      // final F in 0xFF and F32 in 0xF32 are hexadecimal digits.
       bool is_float =
-          token.text.find_first_of(hex ? ".pP" : ".eE") != string::npos ||
-          token.text.ends_with("f") || token.text.ends_with("F") ||
-          token.text.ends_with("f32") || token.text.ends_with("F32") ||
-          token.text.ends_with("f64") || token.text.ends_with("F64");
+          token.text.find_first_of(hex ? ".pP" : ".eE") != string::npos;
       if (is_float) {
         try {
           auto expr = DependentValue::parse_float(ctx, token);

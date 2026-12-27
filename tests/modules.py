@@ -3165,6 +3165,21 @@ export template<class T> struct Box {
             (self.path / unit).unlink()
             self.check_result(*flags, "--module-file=aliases.cfmi", user)
 
+        def test_semantic_value_mappings(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic-value-mapping", "semantic-argument-values"):
+                with self.subTest(name=name):
+                    unit = name.replace("-", "_") + ".cppm"
+                    user = name + ".cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "mapping.cfmi")
+                    saved = json.loads((self.path / "mapping.cfmi").read_text())
+                    self.assertNotIn("tokens", saved["units"][0])
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=mapping.cfmi", user)
+
         def test_semantic_concept_types(self):
             unit = "semantic_concept_types.cppm"
             user = "semantic-concept-types.cpp"

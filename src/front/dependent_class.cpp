@@ -2,6 +2,7 @@
 #include "front/match.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
+#include <charconv>
 
 namespace cf::front {
 namespace {
@@ -2612,6 +2613,68 @@ void emit_canonical_qualified(Tokens &out, const string &full, const Loc &l) {
   }
 }
 
+// A declaration image stores the literal's type and bits. Project a
+// spelling that recovers both when a template argument is parsed again.
+void emit_canonical_number(Tokens &out, const DependentValue &v) {
+  auto punct = [&](string text) {
+    out.push_back({Kind::Punct, std::move(text), v.loc});
+  };
+  auto k = v.literal_kind;
+  if (DependentValue::real_kind(k)) {
+    // Keep all significand bits, including those of subnormals. The
+    // compiler's long double currently has a binary64 value representation.
+    bool small = k == K::Float || k == K::Float32;
+    int fraction = small ? 23 : 52;
+    int bias = small ? 127 : 1023;
+    if (v.literal >> (small ? 31 : 63))
+      punct("-");
+    int exponent = int(v.literal >> fraction) & (2 * bias + 1);
+    uint64_t leading = uint64_t(1) << fraction;
+    uint64_t digits = v.literal & (leading - 1);
+    if (exponent)
+      digits |= leading;
+    int power = (exponent ? exponent : 1) - bias - fraction;
+    char buf[16];
+    auto end = std::to_chars(buf, buf + sizeof(buf), digits, 16).ptr;
+    string suffix = k == K::Float        ? "f"
+                    : k == K::LongDouble ? "L"
+                    : k == K::Float32    ? "f32"
+                    : k == K::Float64    ? "f64"
+                                         : "";
+    out.push_back({Kind::Number,
+                   "0x" + string(buf, end) + "p" + to_string(power) + suffix,
+                   v.loc});
+    return;
+  }
+  bool negative = DependentValue::signed_kind(k) && int64_t(v.literal) < 0;
+  uint64_t magnitude = negative ? uint64_t(0) - v.literal : v.literal;
+  string suffix = k == K::UInt     ? "U"
+                  : k == K::Long   ? "L"
+                  : k == K::ULong  ? "UL"
+                  : k == K::LLong  ? "LL"
+                  : k == K::ULLong ? "ULL"
+                                   : "";
+  if ((k != K::Int && suffix.empty()) ||
+      (negative && magnitude >= (uint64_t(1) << 31))) {
+    // An enum or narrow integral value has no matching integer suffix.
+    // A cast also handles the magnitude of the most negative signed value.
+    emit_canonical_id(out, "static_cast", v.loc);
+    punct("<");
+    emit_canonical_qualified(
+        out,
+        k == K::Enum ? v.enum_name : string(DependentValue::integral_name(k)),
+        v.loc);
+    punct(">");
+    punct("(");
+    out.push_back({Kind::Number, to_string(v.literal) + "ULL", v.loc});
+    punct(")");
+    return;
+  }
+  if (negative)
+    punct("-");
+  out.push_back({Kind::Number, to_string(magnitude) + suffix, v.loc});
+}
+
 void emit_canonical_value(Tokens &out, const Template &def,
                           const DependentValue &v) {
   auto emit_type = [&](const DependentValue::LocalType &rt, const Loc &l) {
@@ -2663,6 +2726,10 @@ void emit_canonical_value(Tokens &out, const Template &def,
     out.push_back({Kind::Punct, "}", v.loc});
   } else if (v.parameter) {
     emit_canonical_id(out, def.params[*v.parameter].name, v.loc, true);
+  } else if (v.method_param) {
+    emit_canonical_id(out, "__cf_mp_" + to_string(*v.method_param), v.loc);
+  } else if (!v.object_name.empty()) {
+    emit_canonical_qualified(out, v.object_name, v.loc);
   } else if (v.op == "pack-expansion" && v.expansion && v.left) {
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, "...", v.loc});
@@ -2808,7 +2875,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
     }
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (!v.callee_name.empty() && !v.is_member_call) {
-    emit_canonical_id(out, v.callee_name, v.loc);
+    emit_canonical_qualified(out, v.callee_name, v.loc);
     if (!v.callee_template_args.empty()) {
       out.push_back({Kind::Punct, "<", v.loc});
       for (size_t i = 0; i < v.callee_template_args.size(); ++i) {
@@ -2857,12 +2924,8 @@ void emit_canonical_value(Tokens &out, const Template &def,
     emit_canonical_id(out, v.literal ? "true" : "false", v.loc);
   } else if (v.literal_kind == K::Null) {
     emit_canonical_id(out, "nullptr", v.loc);
-  } else {
-    string lit = DependentValue::signed_kind(v.literal_kind)
-                     ? to_string(int64_t(v.literal))
-                     : to_string(v.literal);
-    out.push_back({Kind::Number, lit, v.loc});
-  }
+  } else
+    emit_canonical_number(out, v);
 }
 
 void emit_canonical_type_named(Tokens &out, const Template &def,
