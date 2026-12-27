@@ -294,7 +294,8 @@ class Parser {
                             const vector<Tokens> *explicit_list = nullptr,
                             Overloads initial = {},
                             OverloadProbe *probe = nullptr,
-                            CandidateDefaults *defaults = nullptr);
+                            CandidateDefaults *defaults = nullptr,
+                            bool expanded_pack = false);
   Overloads free_operators(const string &name, const Args &args, Loc loc);
   void check_redeclaration(const string &name, const Loc &loc) const;
   void declare(Variable *v, bool injected = false);
@@ -571,7 +572,8 @@ class Parser {
     Function *deleted = nullptr;
   };
   using Selection = std::expected<Function *, Rejection>;
-  Selection select_conversion(Expr object, Ty target, bool explicit_cast = false,
+  Selection select_conversion(Expr object, Ty target,
+                              bool explicit_cast = false,
                               IntegralContext integral = IntegralContext::None);
   string unevaluated_string();
   struct Rewrites {

@@ -3918,3 +3918,11 @@ support = "partial"
 years = [26]
 positive = ["language/expand-explicit-difference"]
 negative = ["diagnostics/expand-narrowing-difference"]
+
+[lookup-call-dependence]
+clause = "temp.dep.candidate"
+claim = "Retain the definition-time ADL limit for fixed casts, queries, constant parameter types and explicit template-ids, while preserving dependence of argument pack expansions."
+support = "partial"
+positive = ["templates/lookup-cast-adl", "templates/lookup-query-adl", "templates/lookup-explicit-adl", "templates/lookup-constant-adl"]
+boundary = ["templates/lookup-expansion-adl"]
+negative = ["diagnostics/lookup-cast-adl-late"]

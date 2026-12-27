@@ -11,6 +11,9 @@ struct Token {
   bool library_body : 1 = false;
   // A direct initializer can become token-empty after substitution.
   bool pack_initializer : 1 = false;
+  // The opening delimiter retains a pack expansion even when the
+  // replacement list is empty or contains only fixed-type expressions.
+  bool expanded_pack : 1 = false;
   // Preserve parameter occurrences when nested templates and packs are
   // replayed.
   bool template_parameter = false;
@@ -23,6 +26,12 @@ struct Token {
   unsigned template_site = 0;
   bool is(string_view word) const { return text == word; }
   bool id() const { return kind == Kind::Id; }
+  // Substitution can leave the same spelling as an ordinary type-id.
+  // Keep unresolved declarators conservative until they have a binding.
+  bool dependent_component() const {
+    return template_parameter || is("auto") || is("decltype") ||
+           is("typename") || is("...");
+  }
   Json json() const;
 };
 using Tokens = vector<Token>;

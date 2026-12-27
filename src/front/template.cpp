@@ -2802,6 +2802,12 @@ string Parser::bind(const Template &def, TemplateArguments args,
                      loc, Storage::Enumerator);
     v->constant = true;
     v->folded = argument.expression;
+    // A declared constant parameter of known type is value-dependent
+    // without being type-dependent. Placeholder types need substitution.
+    v->folded->type_dependence =
+        param.value_type && !deduced_type && !param.pack
+            ? TypeDependence::Independent
+            : TypeDependence::Dependent;
     scopes.back().local_arguments |= v->type->unit_local || argument.unit_local;
     scopes.back().vars[name] = v;
     if (deduced_type)

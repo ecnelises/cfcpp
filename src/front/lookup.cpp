@@ -720,27 +720,36 @@ struct Associations {
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
                                   const vector<Tokens> *explicit_list,
                                   Overloads initial, OverloadProbe *probe,
-                                  CandidateDefaults *defaults) {
+                                  CandidateDefaults *defaults,
+                                  bool expanded_pack) {
   // [temp.dep.candidate] A concrete parameter stays non-dependent even
   // when a dependent parameter has the same type after substitution.
   unsigned limit = definition_epoch();
   auto fixed = [](auto &&visit, Expr e) -> bool {
+    if (e->type_dependence != TypeDependence::Infer)
+      return e->type_dependence == TypeDependence::Independent;
     // A folded template argument is not necessarily a written literal.
     if (e->integer_literal || e->kind == N::String)
       return true;
     if (e->kind == N::Name)
       return e->var && e->var->nondependent_parameter;
-    // Built-in operators preserve independence when every operand is
-    // fixed. Calls and casts can carry dependent names or target types.
-    if (e->kind != N::Unary && e->kind != N::Binary && e->kind != N::Conditional)
+    // Follow implicit conversions inserted for built-in operators. A
+    // written cast has its own dependence, determined by its type-id.
+    if (e->kind != N::Unary && e->kind != N::Binary &&
+        e->kind != N::Conditional && e->kind != N::Cast &&
+        !(e->kind == N::Init && !e->type))
       return false;
-    return std::ranges::all_of(e->children, [&](Expr arg) {
-      return arg && visit(visit, arg);
-    });
+    return std::ranges::all_of(
+        e->children, [&](Expr arg) { return arg && visit(visit, arg); });
   };
-  if (limit && (explicit_list || !std::ranges::all_of(args, [&](Expr e) {
-                  return fixed(fixed, e);
-                })))
+  auto dependent_id = [&] {
+    return explicit_list && std::ranges::any_of(*explicit_list, [](auto &part) {
+             return std::ranges::any_of(part, &Token::dependent_component);
+           });
+  };
+  if (limit &&
+      (expanded_pack || dependent_id() ||
+       !std::ranges::all_of(args, [&](Expr e) { return fixed(fixed, e); })))
     limit = 0;
   Associations associated{ctx, [&](Ty t) { complete_class(t, loc); }};
   for (auto e : args)

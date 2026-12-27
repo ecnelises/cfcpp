@@ -121,6 +121,13 @@ Expr Parser::named(string name, Loc loc) {
       return member(object, v->binding->var->name, loc, false);
     }
     if (v->storage == Storage::Enumerator) {
+      // A no-op cast of a bound constant must not change the dependence
+      // of later references to the same argument.
+      if (v->folded->type_dependence != TypeDependence::Infer) {
+        auto result = &ctx.nodes.emplace_back(*v->folded);
+        result->loc = loc;
+        return result;
+      }
       // Preserve the use site for narrowing and other conversion diagnostics.
       if (v->type->k == K::Enum && v->folded->kind == N::Literal)
         return ctx.literal(loc, v->type, v->folded->bits);
@@ -251,8 +258,11 @@ Expr Parser::named(string name, Loc loc) {
         return visible_template(p, limit);
       });
     }
-    if ((generic || unqualified_id) && is("<"))
+    if ((generic || unqualified_id) && is("<")) {
+      if (peek().expanded_pack)
+        e->type_dependence = TypeDependence::Dependent;
       explicit_template_args[e] = template_args();
+    }
     if (generic && !is("(") && explicit_address(e)) {
       // With a complete explicit argument list even an undeduced target
       // can denote a single specialization (e.g. auto p = &f<int>).
@@ -1178,8 +1188,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
       }
     }
     if (ordinary && !callee->parenthesized) {
-      set = argument_lookup(unqualified(name), args, loc, explicit_list,
-                            std::move(set), probe, defaults);
+      set = argument_lookup(
+          unqualified(name), args, loc, explicit_list, std::move(set), probe,
+          defaults, callee->type_dependence == TypeDependence::Dependent);
       if (set.empty() && (block_calls.contains(callee) ||
                           (!visible_template(name, limit) &&
                            visible_functions(name, limit).empty()))) {

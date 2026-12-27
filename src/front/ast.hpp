@@ -237,6 +237,10 @@ enum class N {
   Trap
 };
 string_view node_name(N n);
+// [temp.dep.expr] A cast can be a no-op after substitution, and a
+// value-dependent expression such as sizeof(T) can already be a literal.
+// Record the type dependence before that information is lost.
+enum class TypeDependence : uint8_t { Infer, Independent, Dependent };
 struct Node {
   N kind;
   Loc loc;
@@ -252,6 +256,7 @@ struct Node {
   bool integer_literal = false;
   uint8_t address_packing = 0;
   Record *access_through = nullptr;
+  TypeDependence type_dependence = TypeDependence::Infer;
   Variable *bit_field() const;
   bool null_constant() const {
     return type && (type->k == K::Null || (integer_literal && !bits));

@@ -1,5 +1,6 @@
 #include "front/function_pattern.hpp"
 #include "front/parser.hpp"
+#include "front/precedence.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -52,6 +53,36 @@ bool opening(const Token &t) {
 bool closing(const Token &t) {
   return t.is(")") || t.is("]") || t.is("}") || t.is(":]");
 }
+
+// [temp.dep] Save the syntactic list that owns the ellipsis before
+// erasing it. Earlier arguments can contain nested calls and type-ids.
+void mark_expansion(Tokens &tokens, size_t first) {
+  int groups = 0, angles = 0;
+  while (first) {
+    auto &t = tokens[--first];
+    if (closing(t))
+      ++groups;
+    else if (opening(t)) {
+      if (!groups) {
+        t.expanded_pack = true;
+        return;
+      }
+      --groups;
+    } else if (!groups) {
+      if (t.is(";") || t.is(":"))
+        return;
+      if (t.is(">") || t.is(">>"))
+        angles += t.is(">") ? 1 : 2;
+      if (t.is("<") && template_opener(std::span(tokens).first(first))) {
+        if (!angles) {
+          t.expanded_pack = true;
+          return;
+        }
+        --angles;
+      }
+    }
+  }
+}
 } // namespace
 
 // sizeof... and pack indexing consume the named pack. References in the
@@ -69,7 +100,7 @@ bool pack_query(std::span<const Token> pattern, size_t i) {
 void Parser::expand_packs(unsigned depth) {
   auto unexpanded = [&](const Tokens &pattern, size_t i) {
     return pattern[i].id() && !pack_query(pattern, i) ? pack(pattern[i].text)
-                                                       : nullptr;
+                                                      : nullptr;
   };
   auto arity = [&](const Tokens &pattern) -> int {
     int n = -1;
@@ -228,6 +259,7 @@ void Parser::expand_packs(unsigned depth) {
         if (!fold_left)
           result.insert(result.end(), terms - 1, right);
       }
+      tokens[first].expanded_pack = true;
       replace(first + 1, last, result);
       i = first;
       continue;
@@ -253,6 +285,7 @@ void Parser::expand_packs(unsigned depth) {
     int n = arity(pattern);
     if (n < 0)
       continue;
+    mark_expansion(tokens, start);
     // [temp.variadic] A friend expansion repeats its type specifier.
     // Preserve the introducer once for the entire comma-separated list.
     bool friends = start && tokens[start - 1].is("friend") &&

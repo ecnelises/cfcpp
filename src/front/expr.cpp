@@ -9,6 +9,31 @@
 #include <utility>
 
 namespace cf::front {
+namespace {
+Expr independent(Expr value) {
+  value->type_dependence = TypeDependence::Independent;
+  return value;
+}
+
+// [temp.dep.expr] Only the written target type determines a cast's type
+// dependence. Converting an operand to its own type can return it unchanged.
+struct CastTarget {
+  TypeDependence dependence;
+  CastTarget(const Tokens &tokens, size_t begin, size_t end)
+      : dependence(TypeDependence::Independent) {
+    for (size_t i = begin; i < end; ++i)
+      if (tokens[i].dependent_component()) {
+        dependence = TypeDependence::Dependent;
+        break;
+      }
+  }
+  Expr mark(Expr value) const {
+    value->type_dependence = dependence;
+    return value;
+  }
+};
+} // namespace
+
 Args Parser::list(string_view end, bool trailing) {
   Args args;
   if (take(end))
@@ -24,9 +49,14 @@ Args Parser::list(string_view end, bool trailing) {
 }
 Expr Parser::braced() {
   Depth guard(*this);
-  auto loc = need("{").loc;
-  if (!is("."))
-    return ctx.make(N::Init, loc, nullptr, list("}", true));
+  auto open = need("{");
+  auto loc = open.loc;
+  if (!is(".")) {
+    auto result = ctx.make(N::Init, loc, nullptr, list("}", true));
+    if (open.expanded_pack)
+      result->type_dependence = TypeDependence::Dependent;
+    return result;
+  }
   Args members;
   for (;;) {
     if (!take("."))
@@ -151,7 +181,7 @@ Expr Parser::number(const Token &t) {
   uint64_t bits =
       small ? convert.operator()<uint32_t>(std::strtof(s.c_str(), &end))
             : convert.operator()<uint64_t>(std::strtod(s.c_str(), &end));
-  return literal(t.loc, bits, type);
+  return independent(literal(t.loc, bits, type));
 }
 Expr Parser::string_value() {
   auto first = pop();
@@ -280,7 +310,7 @@ Expr Parser::prefix() {
     auto entries = pack(id.text);
     if (!entries)
       diagnostic(id.loc, "expected a parameter pack", "E.template.pack");
-    return ctx.literal(id.loc, ty.size_type(), entries->size());
+    return independent(ctx.literal(id.loc, ty.size_type(), entries->size()));
   }
   if (take("sizeof") || take("alignof")) {
     Ty type = nullptr;
@@ -313,8 +343,8 @@ Expr Parser::prefix() {
     complete_class(type, t.loc);
     if (!type || type->incomplete())
       diagnostic(t.loc, t.text + " requires a complete type");
-    return ctx.literal(t.loc, ty.size_type(),
-                       t.is("sizeof") ? type->size() : type->align());
+    return independent(ctx.literal(
+        t.loc, ty.size_type(), t.is("sizeof") ? type->size() : type->align()));
   }
   if (take("noexcept")) {
     need("(");
@@ -322,38 +352,36 @@ Expr Parser::prefix() {
     auto value = expression();
     --unevaluated;
     need(")");
-    return literal(t.loc, !can_throw(value), K::Bool);
+    return independent(literal(t.loc, !can_throw(value), K::Bool));
   }
   if (take("throw"))
     return throw_expression(t.loc);
   if (take("typeid"))
-    return postfix(type_id_expression(t.loc));
-  if (take("dynamic_cast")) {
+    return postfix(independent(type_id_expression(t.loc)));
+  if (take("dynamic_cast") || take("static_cast") || take("reinterpret_cast") ||
+      take("const_cast")) {
     need("<");
+    auto begin = pos;
     Ty target = type_id();
+    CastTarget cast(tokens, begin, pos);
     need(">");
     need("(");
     auto e = expression();
     need(")");
-    return postfix(dynamic_conversion(e, target, t.loc));
-  }
-  if (take("static_cast") || take("reinterpret_cast") || take("const_cast")) {
-    need("<");
-    Ty target = type_id();
-    need(">");
-    need("(");
-    auto e = expression();
-    need(")");
-    return postfix(named_cast(t, e, target));
+    auto result = t.is("dynamic_cast") ? dynamic_conversion(e, target, t.loc)
+                                       : named_cast(t, e, target);
+    return postfix(cast.mark(result));
   }
   if (is("(")) {
     ++pos;
+    auto begin = pos;
     if (auto type = enclosed_type()) {
+      CastTarget cast(tokens, begin, pos);
       need(")");
       require_destructor(type, t.loc);
       if (type->object())
-        return construct(type, {prefix()}, t.loc);
-      return convert(prefix(), type, Conversion::Explicit);
+        return cast.mark(construct(type, {prefix()}, t.loc));
+      return cast.mark(convert(prefix(), type, Conversion::Explicit));
     }
     --pos;
   }
@@ -404,7 +432,7 @@ Expr Parser::primary() {
     }
   }
   if (is("requires"))
-    return requires_expression();
+    return independent(requires_expression());
   if (t.kind == Kind::Number)
     return number(pop());
   if (t.kind == Kind::Character) {
@@ -416,14 +444,15 @@ Expr Parser::primary() {
              : q.prefix == "L"  ? K::WChar
                                 : K::Char;
     auto value = literal(t.loc, q.bits, kind);
-    return q.suffix.empty() ? value : user_literal(t, q.suffix, {value});
+    return q.suffix.empty() ? independent(value)
+                            : user_literal(t, q.suffix, {value});
   }
   if (t.kind == Kind::String)
     return string_value();
   if (take("true") || take("false"))
-    return literal(t.loc, t.is("true"), K::Bool);
+    return independent(literal(t.loc, t.is("true"), K::Bool));
   if (take("nullptr"))
-    return literal(t.loc, 0, K::Null);
+    return independent(literal(t.loc, 0, K::Null));
   if (take("this")) {
     if (owner && owner->lambda) {
       if (!owner->field("__cf_host"))
@@ -438,6 +467,8 @@ Expr Parser::primary() {
   if (take("(")) {
     auto e = expression();
     need(")");
+    if (t.expanded_pack)
+      e->type_dependence = TypeDependence::Dependent;
     if (e->kind == N::Name || e->kind == N::Field || e->kind == N::Function)
       e->parenthesized = true;
     return e;
@@ -687,8 +718,10 @@ Expr Parser::primary() {
     pos = start;
   }
   if (type_start()) {
+    auto begin = pos;
     Spec spec;
     auto type = specifiers(spec);
+    CastTarget cast(tokens, begin, pos);
     if (type->k == K::Auto) {
       // [dcl.type.auto.deduct] Both forms deduce from one expression.
       // Braces affect constructor selection after deduction.
@@ -735,19 +768,19 @@ Expr Parser::primary() {
     }
     require_destructor(type, t.loc);
     if (is("{"))
-      return direct_list(type, braced());
+      return cast.mark(direct_list(type, braced()));
     if (take("(")) {
       auto args = list(")");
       if (type->array())
         diagnostic(t.loc, "parenthesized type conversion to an array",
                    "E.type.array");
       if (type->object())
-        return construct(type, args, t.loc);
+        return cast.mark(construct(type, args, t.loc));
       if (args.empty())
-        return ctx.literal(t.loc, type, type->zero_bits());
+        return cast.mark(ctx.literal(t.loc, type, type->zero_bits()));
       if (args.size() != 1)
         diagnostic(t.loc, "expected a single expression");
-      return convert(args[0], type, Conversion::Explicit);
+      return cast.mark(convert(args[0], type, Conversion::Explicit));
     }
     error("expected a functional cast or braced initialization");
   }
@@ -759,9 +792,11 @@ Expr Parser::primary() {
 Expr Parser::postfix(Expr e) {
   for (;;) {
     auto t = peek();
-    if (take("("))
+    if (take("(")) {
+      if (t.expanded_pack && e->kind == N::Function)
+        e->type_dependence = TypeDependence::Dependent;
       e = call(e, list(")"), t.loc);
-    else if (take("[")) {
+    } else if (take("[")) {
       Args indices;
       if (ctx.opt.dialect.year >= 23)
         indices = list("]");

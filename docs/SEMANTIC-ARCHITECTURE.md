@@ -48,6 +48,17 @@ This distinction avoids both [unrelated candidates](../tests/conformance/cases/t
 and [unbounded instantiation](../tests/conformance/cases/templates/adl-base-pending.cpp)
 through a chain of deferred template arguments.
 
+For [dependent calls](https://timsong-cpp.github.io/cppwp/n5050/temp.dep),
+the [expression parser](../src/front/expr.cpp) records whether the type of a
+written cast depends on a template parameter. Even an identity conversion
+can matter here. A [fixed target](../tests/conformance/cases/templates/lookup-cast-adl.cpp)
+keeps the definition-time candidate set. A [value-dependent expression](../tests/conformance/cases/templates/lookup-constant-adl.cpp)
+can also have a fixed type. The [pack expander](../src/front/pack.cpp)
+marks the enclosing list before substitution, preserving dependency when
+an expansion contributes [no arguments](../tests/conformance/cases/templates/lookup-expansion-adl.cpp).
+Lookup remains conservative for compound dependent type-ids, aliases
+and return types of nested calls.
+
 For explicit function instantiation, first look up the terminal name.
 A function and a variable template from
 [different paths](../tests/conformance/cases/diagnostics/instantiate-inline-mixed.cpp)
