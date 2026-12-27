@@ -448,19 +448,19 @@ Expr Parser::trait() {
                !destruction_of(dest).deleted &&
                (op == "is_convertible" || plan.no_throw);
       }
-      if (auto f = conversion_function(expr, dest))
-        return available(f) && (op == "is_convertible" || is_noexcept(f));
       if (dest->object() && rank(expr, dest, false) >= 99) {
-        const auto &name = dest->record->name;
-        auto set = converting_constructors(name + "::" + unqualified(name),
-                                           {expr}, loc);
-        auto match = best_overload(set, {expr}, nullptr, false);
-        return match && available(*match) &&
-               available(destruction_of(dest).method) &&
-               !destruction_of(dest).deleted &&
-               inherited_viable(*dest->record, *match, {expr}, loc,
+        auto match = select_copy(expr, dest);
+        if (!match || !available(*match) || dest->record->abstract ||
+            destruction_of(dest).deleted ||
+            !available(destruction_of(dest).method))
+          return false;
+        if (!(*match)->ctor)
+          return op == "is_convertible" || is_noexcept(*match);
+        return inherited_viable(*dest->record, *match, {expr}, loc,
                                 op == "is_nothrow_convertible");
       }
+      if (auto f = conversion_function(expr, dest))
+        return available(f) && (op == "is_convertible" || is_noexcept(f));
       return true;
     }
     if (op == "reference_constructs_from_temporary" ||
@@ -614,21 +614,12 @@ Expr Parser::trait() {
           return false;
         if (rank(source, dest) >= 99)
           return false;
-        if (auto conversion = conversion_function(source, dest)) {
-          if (!available(conversion) || trivial_only ||
-              (nonthrowing && !is_noexcept(conversion)))
+        if (rank(source, dest, false) >= 99) {
+          auto selected = select_copy(source, dest);
+          if (trivial_only || !selected || !available(*selected))
             return false;
-        } else if (rank(source, dest, false) >= 99) {
-          if (trivial_only)
+          if (nonthrowing && !is_noexcept(*selected))
             return false;
-          if (nonthrowing) {
-            auto &name = dest->record->name;
-            auto ctors = converting_constructors(
-                name + "::" + unqualified(name), {source}, loc);
-            auto ctor = best_overload(ctors, {source}, nullptr, false);
-            if (!ctor || !available(*ctor) || !is_noexcept(*ctor))
-              return false;
-          }
         }
       }
       auto plan =

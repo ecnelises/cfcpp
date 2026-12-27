@@ -578,9 +578,13 @@ class Parser {
     Function *deleted = nullptr;
   };
   using Selection = std::expected<Function *, Rejection>;
+  Overloads conversion_candidates(Expr object, Ty target, bool explicit_cast,
+                                  IntegralContext integral);
   Selection select_conversion(Expr object, Ty target,
                               bool explicit_cast = false,
                               IntegralContext integral = IntegralContext::None);
+  Selection select_copy(Expr source, Ty target,
+                        bool *has_constructors = nullptr);
   string unevaluated_string();
   struct Rewrites {
     Overloads forward, reverse;

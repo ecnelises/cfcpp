@@ -142,17 +142,43 @@ Function *Parser::conversion_function(Expr object, Ty target,
 Parser::Selection Parser::select_conversion(Expr object, Ty target,
                                             bool explicit_cast,
                                             IntegralContext integral) {
-  auto none = std::unexpected(Rejection{OverloadFailure::NoMatch});
+  auto choices = conversion_candidates(object, target, explicit_cast, integral);
+  return best_overload(choices, {}, object, false, nullptr, target);
+}
+
+// [over.match.copy] Copy-initialization of an unrelated class compares
+// the first constructor parameter and the conversion function's object
+// parameter against the same initializer. Neither may use another
+// user-defined conversion, even when there is only one candidate.
+Parser::Selection Parser::select_copy(Expr source, Ty target,
+                                      bool *has_constructors) {
+  complete_class(target, source->loc);
+  auto &name = target->record->name;
+  auto choices = converting_constructors(name + "::" + unqualified(name),
+                                         {source}, source->loc);
+  if (has_constructors)
+    *has_constructors = !choices.empty();
+  auto methods =
+      conversion_candidates(source, target, false, IntegralContext::None);
+  if (methods.empty())
+    return best_overload(choices, {source}, nullptr, false);
+  choices.insert(choices.end(), methods.begin(), methods.end());
+  return best_overload(choices, {}, source, false, nullptr, target);
+}
+
+Overloads Parser::conversion_candidates(Expr object, Ty target,
+                                        bool explicit_cast,
+                                        IntegralContext integral) {
   auto from = object->type;
   if (!from->object())
-    return none;
+    return {};
   auto dest = target && target->ref() ? target->elem : target;
   if (dest && from->plain == dest->plain)
-    return none;
+    return {};
   complete_class(from, object->loc);
   if (dest && dest->object() &&
       from->record->offset_to(dest->record, false) >= 0)
-    return none;
+    return {};
   // [class.conv.fct] A derived conversion hides a base conversion
   // only for the same conversion-type-id. Keep hiding local to the
   // inheritance path, and let invoke() perform the base adjustment.
@@ -223,9 +249,7 @@ Parser::Selection Parser::select_conversion(Expr object, Ty target,
     }
     choices.push_back(method);
   }
-  if (choices.empty())
-    return none;
-  return best_overload(choices, {}, object, false, nullptr, target);
+  return choices;
 }
 bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
   if (!arg->type && arg->kind == N::Init && arg->children.size() == 1)
@@ -471,16 +495,17 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   // The reference candidate set was already tested with its actual
   // binding category. Retrying after stripping the reference would let
   // operator T&() bind to T&& via an invented copy ([dcl.init.ref]).
-  if (!reference && from->object() && viable(select_conversion(e, to)))
-    return 4;
   complete_class(to, e->loc);
   if (to->object() && !to->incomplete()) {
+    if (!reference)
+      return viable(select_copy(e, to)) ? 4 : 99;
     const auto &record = to->record->name;
     auto set = converting_constructors(record + "::" + unqualified(record), {e},
                                        e->loc);
     if (viable(best_overload(set, {e}, nullptr, false)))
       return 4;
-  }
+  } else if (!reference && from->object() && viable(select_conversion(e, to)))
+    return 4;
   return 99;
 }
 void Parser::modifiable(Expr value, Loc loc) {

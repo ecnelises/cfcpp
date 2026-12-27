@@ -697,14 +697,19 @@ std::partial_ordering Parser::compare_conversions(Expr operand, Ty first, int a,
       operand = &converted;
     }
     auto selected = [&](Ty dest) {
-      auto result = select_conversion(operand, dest);
+      // A conversion function can be available for both destinations
+      // but lose to a constructor for one of them. Compare the actual
+      // winning sequences, including deleted candidates.
+      auto result = dest->object() && operand->type->plain != dest->plain
+                        ? select_copy(operand, dest)
+                        : select_conversion(operand, dest);
       return result ? *result : result.error().deleted;
     };
     auto fn = selected(first);
     if (fn != selected(second))
       return Order::equivalent;
     Ty type;
-    if (fn)
+    if (fn && !fn->ctor)
       type = fn->result;
     else {
       // Converting constructors produce a prvalue of the common class.
@@ -751,12 +756,13 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     int cost = rank(argument, parameter, user_conversion, RankUse::Candidate);
     return standard_rank(cost, argument, parameter);
   };
-  // [over.match.oper] Member and non-member operators compete on all
-  // operands. In the mixed set, align the first non-member parameter
-  // with the member's explicit or implicit object parameter.
-  auto free_operator = [&](Function *f) { return object && !f->owner; };
+  // [over.match.oper], [over.match.copy] Align a non-member operator's
+  // or constructor's first parameter with a competing member's object
+  // parameter. A constructor has no implicit object argument.
+  auto aligned = [&](Function *f) { return object && (!f->owner || f->ctor); };
   auto parameters = [&](Function *f) {
-    return f->non_object_parameters().subspan(size_t(free_operator(f)));
+    return f->non_object_parameters().subspan(
+        size_t(aligned(f) && !f->params.empty()));
   };
   auto collect = [&](const Overloads &candidates, Expr object, const Args &args,
                      bool rewritten, bool reversed) {
@@ -778,7 +784,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         reject("object-qualifiers");
         continue;
       }
-      if (free_operator(f) && f->params.empty()) {
+      if (aligned(f) && f->params.empty() && !(f->ctor && f->variadic)) {
         reject("missing-operand");
         continue;
       }
@@ -805,7 +811,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       Ty receiver = nullptr;
       if (object) {
         int r = 0;
-        if (f->explicit_object() || free_operator(f)) {
+        if (f->ctor && f->params.empty()) {
+          r = 8;
+        } else if (f->explicit_object() || aligned(f)) {
           receiver = f->params.front()->type;
           r = conversion_rank(object, receiver);
           if (r >= 99) {
@@ -841,7 +849,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         score.push_back(r);
       }
       int result_rank = 0;
-      if (ok && conversion_target) {
+      if (ok && conversion_target && !f->ctor) {
         Node value{N::Unresolved, object->loc, nullptr};
         call_result(value, f->result);
         result_rank = conversion_rank(&value, conversion_target);
@@ -887,13 +895,14 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     for (size_t i = 0; i < a.score.size(); ++i) {
       // No conversion sequence exists for a static member's object.
       bool comparing_object = object && i == 0;
-      if (comparing_object && (!a.receiver || !b.receiver))
+      if (comparing_object && !conversion_target &&
+          (!a.receiver || !b.receiver))
         continue;
       auto operand =
           comparing_object ? object : args[i - size_t(object != nullptr)];
       auto unqualified = [&](const Match &m) {
-        return object && i == size_t(m.reversed) && m.fn->implicit_object() &&
-               m.fn->ref_qualifier == K::Void;
+        return object && !m.fn->ctor && i == size_t(m.reversed) &&
+               m.fn->implicit_object() && m.fn->ref_qualifier == K::Void;
       };
       auto preference = compare_conversions(
           operand, parameter(a, i), a.score[i], parameter(b, i), b.score[i],
@@ -906,7 +915,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       return true;
     // [over.match.best.general] Compare the final standard conversions
     // only after the implicit object conversions tie.
-    if (conversion_target) {
+    if (conversion_target && !a.fn->ctor && !b.fn->ctor) {
       if (a.result_rank != b.result_rank)
         return a.result_rank < b.result_rank;
       if (better_real_conversion(conversion_target, a.fn->result, b.fn->result))
@@ -917,6 +926,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     b.loss = "non-template-preferred";
     if (a.fn->function_template != b.fn->function_template)
       return !a.fn->function_template;
+    if (a.fn->ctor != b.fn->ctor)
+      return false;
     // A derived constructor wins the tie for matching parameter types
     // at each supplied argument. Defaulted trailing parameters may differ.
     b.loss = "derived-constructor";
@@ -928,7 +939,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         return at(a.fn) == at(b.fn);
       };
       bool corresponding = true;
-      for (size_t i = 0; i < args.size(); ++i)
+      for (size_t i = 0; i < a.score.size(); ++i)
         corresponding &= same(i);
       if (corresponding && a.fn->owner->offset_to(b.fn->owner, false) != -1)
         return true;
@@ -937,8 +948,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     }
     auto order = a.reversed != b.reversed ? FunctionOrder::Reversed
                                           : FunctionOrder::Call;
-    auto count =
-        args.size() + size_t(free_operator(a.fn) && free_operator(b.fn));
+    auto count = args.size() + size_t(aligned(a.fn) && aligned(b.fn));
     if (auto preference = prefer_function(a.fn, b.fn, count, order, b.loss))
       return *preference;
     if (a.rewritten != b.rewritten)

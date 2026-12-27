@@ -4050,3 +4050,11 @@ claim = "Destroy thread-local objects on normal exit before static teardown and 
 support = "partial"
 positive = ["language/thread-local-exit", "library/termination-return"]
 boundary = ["library/termination-thread-nested"]
+
+[copy-competition]
+clause = "over.match.copy"
+claim = "Compare a converting constructor's first parameter and a conversion function's object parameter during class copy-initialization, without a second user-defined conversion."
+support = "partial"
+positive = ["initialization/copy-competition", "initialization/copy-competition-template"]
+negative = ["diagnostics/copy-competition", "diagnostics/copy-competition-deleted", "diagnostics/copy-competition-access", "diagnostics/copy-two-conversions"]
+boundary = ["initialization/copy-competition-unused", "initialization/copy-competition-derived", "diagnostics/copy-competition-outer"]

@@ -146,7 +146,7 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   auto loc = e->loc;
   if (to->k == K::Void && explicit_cast)
     return ctx.make(N::Cast, loc, to, {e});
-  if (e->type->object()) {
+  if (e->type->object() && (!to->object() || explicit_cast)) {
     auto result = select_conversion(e, to, direct);
     if (result) {
       auto f = *result;
@@ -272,9 +272,34 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     return lambda_pointer(e, to);
   }
   if (to->object()) {
-    auto result = construct(to, {e}, loc, !explicit_cast);
-    trace.step("converting-constructor", "class.conv.ctor", result->fn);
-    return result;
+    if (explicit_cast) {
+      auto result = construct(to, {e}, loc);
+      trace.step("converting-constructor", "class.conv.ctor", result->fn);
+      return result;
+    }
+    bool has_constructors;
+    auto selected = select_copy(e, to, &has_constructors);
+    if (!selected) {
+      if (auto f = selected.error().deleted)
+        diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
+      if (selected.error().kind == OverloadFailure::Ambiguous)
+        diagnostic(loc, "ambiguous conversion to '" + to->name + "'",
+                   "E.overload.ambiguous");
+      if (!has_constructors)
+        diagnostic(loc, "no converting constructor for '" + to->name + "'",
+                   "E.type.conversion");
+      diagnostic(loc,
+                 "no viable conversion from '" + from->name + "' to '" +
+                     to->name + "'",
+                 "E.overload.none");
+    }
+    auto f = *selected;
+    if (!f->ctor) {
+      trace.step("conversion-function", "class.conv.fct", f);
+      return convert(invoke(f, {}, e, loc), to);
+    }
+    trace.step("converting-constructor", "class.conv.ctor", f);
+    return invoke_constructor(*to->record, f, {e}, loc);
   }
   if (from->member() || to->member()) {
     auto result = convert_member(e, to, explicit_cast);
