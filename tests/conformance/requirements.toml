@@ -4066,3 +4066,10 @@ support = "partial"
 positive = ["initialization/reference-lvalue-priority", "initialization/reference-competition"]
 negative = ["diagnostics/reference-competition-ambiguous", "diagnostics/reference-competition-deleted"]
 boundary = ["library/reference-conversion-traits", "library/reference-temporary-selection"]
+
+[trait-ctor-arguments]
+clause = "meta.unary.prop"
+claim = "Check conversion, transfer and destruction of constructor parameters and the exception behavior of omitted arguments when probing construction and conversion."
+support = "partial"
+positive = ["library/trait-ctor-omitted", "templates/trait-ctor-argument"]
+boundary = ["library/trait-ctor-parameter", "library/trait-ctor-conversion", "library/trait-convert-result", "language/defaulted-except-argument"]

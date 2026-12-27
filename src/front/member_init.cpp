@@ -494,6 +494,18 @@ void Parser::default_exceptions(Record &record) {
     if (ctor.method &&
         (!ctor.method->defaulted_first() || ctor.method->explicit_noexcept)) {
       ctor.no_throw = is_noexcept(ctor.method);
+      // The exception specification belongs to the function. Omitted
+      // arguments belong to a particular call, including an implicit
+      // default construction of a base or member subobject.
+      if (ctor.no_throw && !ctor.method->params.empty()) {
+        Parser probe(ctx, {});
+        probe.unevaluated = 1;
+        probe.template_depth = template_depth;
+        auto call = probe.form_call(ctor.method, {}, nullptr, r.loc);
+        for (auto arg : call->children)
+          ctor.no_throw &= !probe.can_throw(arg);
+        ctor.no_throw &= !implicit_operation_throws(call);
+      }
       return;
     }
     if (!ctor.no_throw)

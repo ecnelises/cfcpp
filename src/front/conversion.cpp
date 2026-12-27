@@ -301,7 +301,13 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     auto f = *selected;
     if (!f->ctor) {
       trace.step("conversion-function", "class.conv.fct", f);
-      return convert(invoke(f, {}, e, loc), to);
+      // [dcl.init.general] The result directly initializes the destination.
+      // A glvalue can thus select an explicit copy or move constructor.
+      auto result = invoke(f, {}, e, loc);
+      if (!result->lvalue && !result->xvalue &&
+          result->type->plain == to->plain)
+        return result;
+      return construct(to, {result}, loc);
     }
     trace.step("converting-constructor", "class.conv.ctor", f);
     return invoke_constructor(*to->record, f, {e}, loc);

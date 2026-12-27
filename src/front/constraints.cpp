@@ -164,6 +164,11 @@ bool Parser::eligible(Function *method) {
 }
 
 bool Parser::is_noexcept(Function *method) {
+  // An unevaluated call can query a defaulted constructor before any
+  // trait or object definition has requested its subobject initializers.
+  if (method->ctor && method->defaulted_first() && !method->explicit_noexcept &&
+      method->owner->complete && method->owner->default_ctor.method == method)
+    default_exceptions(*method->owner);
   auto pos = ctx.exception_conditions.find(method);
   if (pos == ctx.exception_conditions.end())
     return method->no_throw;

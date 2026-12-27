@@ -139,15 +139,36 @@ Expr Parser::invoke_constructor(Record &target, Function *ctor, Args args,
   return result;
 }
 
-bool Parser::inherited_viable(Record &target, Function *ctor, const Args &args,
-                              const Loc &loc, bool nonthrowing) {
-  if (ctor->owner == &target)
-    return !nonthrowing || is_noexcept(ctor);
+bool Parser::constructor_viable(Record &target, Function *ctor,
+                                const Args &args, const Loc &loc,
+                                bool nonthrowing) {
+  // [meta.unary.prop, meta.rel] Form the complete initialization in an
+  // unrelated context. Even a noexcept constructor may require a throwing
+  // default argument or a deleted copy of a by-value parameter.
   Parser probe(ctx, {});
   probe.unevaluated = 1;
   probe.template_depth = template_depth;
+  probe.unrelated_access = true;
+  if (nonthrowing && !probe.is_noexcept(ctor))
+    return false;
   try {
-    auto expr = probe.invoke_constructor(target, ctor, args, loc);
+    for (auto param : ctor->params) {
+      auto type = param->type;
+      probe.complete_class(type, loc);
+      if (type->object()) {
+        auto dtor = destruction_of(type);
+        if (type->record->abstract || dtor.deleted ||
+            (dtor.method && dtor.method->access != Access::Public))
+          return false;
+      }
+    }
+    if (ctor->owner != &target) {
+      auto expr = probe.invoke_constructor(target, ctor, args, loc);
+      return !nonthrowing || !probe.can_throw(expr);
+    }
+    // Do not require a body or force a deferred exception specification
+    // when the query only asks whether this constructor is viable.
+    auto expr = probe.form_call(ctor, args, nullptr, loc);
     return !nonthrowing || !probe.can_throw(expr);
   } catch (const Error &e) {
     if (!e.notes.empty())

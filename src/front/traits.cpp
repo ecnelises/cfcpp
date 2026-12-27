@@ -236,7 +236,11 @@ Expr Parser::trait() {
   auto arg = [&](Ty u) {
     auto n = ctx.make(N::Unresolved, loc, u->ref() ? u->elem : u);
     n->lvalue = u->k == K::Ref;
-    n->xvalue = u->k == K::RRef;
+    // declval<T>() yields an xvalue for an object T. The C++23
+    // reference-from-temporary traits instead model a prvalue for T.
+    n->xvalue = u->k == K::RRef ||
+                (u->object() && op != "reference_constructs_from_temporary" &&
+                 op != "reference_converts_from_temporary");
     return n;
   };
   // Type traits perform access checking from an unrelated context, even
@@ -290,11 +294,32 @@ Expr Parser::trait() {
     bool trivial = op == "is_trivially_constructible";
     if (!set.implicit(*match))
       return (!trivial || (*match)->defaulted_first()) &&
-             inherited_viable(record, *match, {source}, loc, nonthrowing);
+             constructor_viable(record, *match, {source}, loc, nonthrowing);
     auto plan =
         transfer(dest, !source->lvalue, source->type->is_const, implicit);
     return !plan.deleted && available(plan.selected) &&
            (!trivial || plan.trivial) && (!nonthrowing || plan.no_throw);
+  };
+  // A conversion function can produce a value, or a reference from
+  // which the destination object still has to be initialized.
+  auto converted_value = [&](Ty dest, Function *method, bool nonthrowing) {
+    if (!available(method) || (nonthrowing && !is_noexcept(method)))
+      return false;
+    auto result = method->result;
+    if (!result->ref() && result->plain == dest->plain)
+      return true;
+    auto value = arg(result);
+    if (!result->ref()) {
+      auto dtor = destruction_of(result);
+      if (dtor.deleted || !available(dtor.method) ||
+          (nonthrowing && !dtor.no_throw))
+        return false;
+    }
+    if (auto derived = from_derived(dest, value, false))
+      return *derived;
+    auto plan = transfer(dest, !value->lvalue, value->type->is_const, false);
+    return !plan.deleted && available(plan.selected) &&
+           (!nonthrowing || plan.no_throw);
   };
   // When a reference binds to a converted temporary, the selected
   // constructor and the temporary's destructor both affect viability.
@@ -311,8 +336,8 @@ Expr Parser::trait() {
         return false;
     }
     if (selected->ctor)
-      return inherited_viable(*target->elem->record, selected, {source}, loc,
-                              nonthrowing);
+      return constructor_viable(*target->elem->record, selected, {source}, loc,
+                                nonthrowing);
     return !nonthrowing || is_noexcept(selected);
   };
   auto test = [&]() -> bool {
@@ -458,6 +483,9 @@ Expr Parser::trait() {
       auto expr = arg(t);
       if (dest->array() || dest->k == K::Fn || rank(expr, dest) >= 99)
         return false;
+      if (dest->object() && op == "is_nothrow_convertible" &&
+          !destruction_of(dest).no_throw)
+        return false;
       if (auto result = from_derived(dest, expr, true))
         return *result;
       if (dest->object() && dest->plain == expr->type->plain) {
@@ -478,10 +506,11 @@ Expr Parser::trait() {
             destruction_of(dest).deleted ||
             !available(destruction_of(dest).method))
           return false;
+        bool nonthrowing = op == "is_nothrow_convertible";
         if (!(*match)->ctor)
-          return op == "is_convertible" || is_noexcept(*match);
-        return inherited_viable(*dest->record, *match, {expr}, loc,
-                                op == "is_nothrow_convertible");
+          return converted_value(dest, *match, nonthrowing);
+        return constructor_viable(*dest->record, *match, {expr}, loc,
+                                  nonthrowing);
       }
       if (auto f = conversion_function(expr, dest))
         return available(f) && (op == "is_convertible" || is_noexcept(f));
@@ -563,22 +592,14 @@ Expr Parser::trait() {
       for (auto type : rest)
         args.push_back(arg(type));
       auto set = functions(name, args, loc);
-      if (auto method = direct_conversion(t, args, set)) {
-        if (!available(method) || op == "is_trivially_constructible" ||
-            (op == "is_nothrow_constructible" && !is_noexcept(method)))
-          return false;
-        if (!method->result->ref())
-          return true;
-        auto plan = transfer(t, method->result->k == K::RRef,
-                             method->result->elem->is_const, false);
-        return !plan.deleted && available(plan.selected) &&
-               (op != "is_nothrow_constructible" || plan.no_throw);
-      }
+      if (auto method = direct_conversion(t, args, set))
+        return op != "is_trivially_constructible" &&
+               converted_value(t, method, op == "is_nothrow_constructible");
       if (!set.empty() || ctx.generic.contains(name)) {
         auto match = best_overload(set, args, nullptr);
         return match && available(*match) &&
-               inherited_viable(*t->record, *match, args, loc,
-                                op == "is_nothrow_constructible") &&
+               constructor_viable(*t->record, *match, args, loc,
+                                  op == "is_nothrow_constructible") &&
                (op != "is_trivially_constructible" ||
                 (*match)->defaulted_first());
       }

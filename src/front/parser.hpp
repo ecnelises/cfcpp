@@ -238,8 +238,8 @@ class Parser {
   Overloads converting_constructors(const string &name, const Args &args,
                                     const Loc &loc);
   Expr invoke_constructor(Record &target, Function *ctor, Args args, Loc loc);
-  bool inherited_viable(Record &target, Function *ctor, const Args &args,
-                        const Loc &loc, bool nonthrowing);
+  bool constructor_viable(Record &target, Function *ctor, const Args &args,
+                          const Loc &loc, bool nonthrowing);
   bool import_member(Ty base, const string &name, const Loc &loc,
                      bool type_only);
   void merge_members(Record &record);
