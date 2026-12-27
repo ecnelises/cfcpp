@@ -50,6 +50,53 @@ Tokens TemplateParam::default_tokens(const Template &def) const {
   return default_value ? default_value->canonical_tokens(head) : Tokens{};
 }
 
+// [temp.arg.template] Bind a template name at its declaration site.
+// Parameter references retain the slot in the lexical head. A qualified
+// name with a dependent prefix still needs the ordinary parser.
+std::optional<DependentType> TemplateMatch::template_reference(
+    Context &ctx, const Template &def, const TemplateParam &param,
+    std::span<const Token> tokens, size_t visible) {
+  if (tokens.empty() || param.template_kind == TemplateKind::Variable)
+    return {};
+  DependentType result;
+  result.loc = tokens.front().loc;
+  if (tokens.front().id()) {
+    auto params = std::span(def.params).first(visible);
+    auto p =
+        std::ranges::find(params, tokens.front().text, &TemplateParam::name);
+    if (p != params.end()) {
+      if (tokens.size() != 1 || !p->template_params || p->pack ||
+          p->template_kind != param.template_kind)
+        return {};
+      result.parameter = size_t(p - params.begin());
+      return result;
+    }
+  }
+  bool want_name = !tokens.front().is("::");
+  for (auto &tok : tokens) {
+    if (want_name ? (!tok.id() || keyword(tok.text)) : !tok.is("::"))
+      return {};
+    want_name = !want_name;
+  }
+  if (want_name)
+    return {};
+  Parser lexical(ctx, Tokens(tokens.begin(), tokens.end()));
+  lexical.ns = def.scope;
+  lexical.scopes = def.environment;
+  lexical.owner = def.owner;
+  try {
+    auto t = lexical.template_argument(param);
+    if (t && t->deduction && t->deduction->kind() == param.template_kind &&
+        !t->deduction->owner && lexical.done()) {
+      result.fixed = t;
+      return result;
+    }
+  } catch (const Error &) {
+    // Resolve other dependent or inaccessible names at substitution.
+  }
+  return {};
+}
+
 // Bind a non-dependent class name before the importing context can
 // introduce a different declaration with that spelling. An unbound or
 // dependent nested-name-specifier still requires the full type parser.
@@ -1028,8 +1075,9 @@ struct Substitution {
     } else if (node.parameter) {
       auto index = *node.parameter;
       if (!arguments) {
-        input = TemplateMatch::bound_type(ctx, scope, def.params[index].name,
-                                          node.loc);
+        input = TemplateMatch::bound_type(
+            ctx, scope, def.params[index].name, node.loc,
+            bool(def.params[index].template_params));
       } else if (index < arguments->size())
         input = (*arguments)[index].type;
     }
@@ -1143,10 +1191,16 @@ struct Substitution {
                {"arguments", int(use.arguments.size())}});
     else if (trace)
       (*trace)["expansions_truncated"] = true;
+    // A nested template head owns the scope for its defaults, including
+    // applications of its template parameters. Bind it before substituting
+    // the alias body, even when the alias discards a supplied template.
+    bool bind_head = std::ranges::any_of(
+        use.pattern->params, [](auto &p) { return bool(p.template_params); });
+    size_t count = bind_head ? use.arguments.size() : use.arity();
     vector<TemplateArgument> values;
-    values.reserve(use.arity());
+    values.reserve(count);
     Json::Array defaults;
-    for (size_t i = 0; i < use.arity(); ++i) {
+    for (size_t i = 0; i < count; ++i) {
       bool omitted = i >= use.arguments.size();
       auto saved_access = access;
       if (omitted)
@@ -1179,6 +1233,32 @@ struct Substitution {
       if (!value)
         return std::unexpected(value.error());
       values.push_back(*value);
+    }
+    if (bind_head) {
+      vector<TemplateDefault> omitted;
+      auto value = TemplateMatch::apply_type(ctx, *use.pattern, values, use.loc,
+                                             nullptr, nullptr, &omitted);
+      if (value && trace && entry < expansions.size()) {
+        expansions[entry]["type"] = (*value)->name;
+        for (auto &item : omitted) {
+          if (recorded_defaults >= 64) {
+            (*trace)["defaults_truncated"] = true;
+            break;
+          }
+          ++recorded_defaults;
+          auto &param = use.pattern->params[item.position];
+          defaults.emplace_back(
+              Json{{"position", int(item.position + 1)},
+                   {"location", param.default_site().json()},
+                   {param.type ? "type" : "value", item.identity}});
+        }
+        if (!defaults.empty())
+          expansions[entry]["defaults"] = std::move(defaults);
+      }
+      if (value && use.template_site && !omitted.empty())
+        DefinitionIndex::remember_template_id(ctx, use.template_site, use.loc,
+                                              *use.pattern, std::move(omitted));
+      return value;
     }
     if (!use.pattern->record &&
         (!use.pattern->constraint.empty() || use.pattern->constraint_expr)) {

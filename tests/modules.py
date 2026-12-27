@@ -3180,6 +3180,58 @@ export template<class T> struct Box {
                     (self.path / unit).unlink()
                     self.check_result(*flags, "--module-file=mapping.cfmi", user)
 
+        def test_semantic_template_bindings(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("template-chain", "template-binding", "template-forwarding",
+                         "concept-default"):
+                with self.subTest(name=name):
+                    unit = "semantic_" + name.replace("-", "_") + ".cppm"
+                    user = f"semantic-{name}.cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "bindings.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=bindings.cfmi", user)
+                    image = json.loads((self.path / "bindings.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    items = image["units"][0]["declarations"]["templates"]
+                    params = {t["name"]: t["parameters"] for t in items}
+                    if name == "template-chain":
+                        continue
+                    if name == "template-binding":
+                        ref = params["Wrap"][1]["default_template"]
+                        self.assertEqual(ref["name"], "provider::Slot")
+                        changes = [(ref, {"name": ""}), (ref, {"name": "Missing"}),
+                                   (ref, {"parameter": 0}),
+                                   (params["Wrap"][0], {"default_template": ref})]
+                    elif name == "template-forwarding":
+                        inner = params["Nested"][1]["parameters"][1]
+                        self.assertTrue(inner["outer_default"])
+                        self.assertEqual(inner["default_template"]["parameter"], 0)
+                        ref = params["Forward"][1]["default_template"]
+                        self.assertEqual(ref["parameter"], 0)
+                        self.assertEqual(params["Forward"][2]["default_template"]["parameter"], 1)
+                        changes = [(ref, {"parameter": 1}), (ref, {"parameter": -1}),
+                                   (ref, {"name": "Cell"}),
+                                   (inner["default_template"], {"parameter": 1})]
+                    else:
+                        head = params["Width"]
+                        self.assertEqual(head[1]["default_template"]["name"], "Wide")
+                        ref = head[2]["default_template"]
+                        self.assertEqual(ref["parameter"], 1)
+                        changes = [(ref, {"parameter": 0}), (ref, {"parameter": 2}),
+                                   (head[2], {"kind": "template"})]
+                    for field, change in changes:
+                        with self.subTest(change=change):
+                            saved = field.copy()
+                            field.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            field.clear()
+                            field.update(saved)
+                            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                            "--module-file=bad.cfmi", user)
+
         def test_semantic_deduce_default(self):
             unit = "semantic_deduce_default.cppm"
             user = "semantic-deduce-default.cpp"

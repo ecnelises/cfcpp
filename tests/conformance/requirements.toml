@@ -4163,3 +4163,19 @@ claim = "For modeled binary32 and binary64 values, check exact representability 
 support = "partial"
 positive = ["templates/value-floating-exact"]
 boundary = ["templates/value-floating-round-trip"]
+
+[module-template-defaults]
+clause = "temp.param"
+claim = "Preserve a class or alias template default on import and bind defaults that refer to an earlier template in the same or an enclosing parameter list."
+support = "partial"
+positive = ["modules/semantic-template-binding", "modules/semantic-template-chain"]
+negative = ["diagnostics/template-default-discard"]
+boundary = ["modules/semantic-template-forwarding"]
+
+[module-concept-defaults]
+clause = "temp.arg.template"
+years = [26]
+claim = "Use named and forwarded concept template defaults in an imported constraint and in overload ordering."
+support = "partial"
+positive = ["modules/semantic-concept-default"]
+boundary = ["modules/semantic-concept-argument"]

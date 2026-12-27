@@ -296,8 +296,17 @@ struct ModuleDeclarations {
     bool is_type() const {
       return !template_kind && value_type.empty() && !value_type_desc;
     }
+    struct TemplateDefault {
+      Loc location;
+      string name;
+      std::optional<size_t> parameter;
+    };
+    std::optional<TemplateDefault> default_template;
     std::optional<Pattern> fallback;
     ValuePattern default_value;
+    bool has_default() const {
+      return default_template || fallback || default_value;
+    }
 
     static vector<TemplateParameter>
     capture_all(const Context &ctx, const ModuleScope &scope,

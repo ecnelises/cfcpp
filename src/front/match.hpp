@@ -71,13 +71,18 @@ struct TemplateMatch {
                        const Loc &loc, bool as_template = false);
   static Result<Ty> member_type(Context &ctx, Ty owner, const string &name,
                                 const Loc &loc, const Parser *access = nullptr);
+  static std::optional<DependentType>
+  template_reference(Context &ctx, const Template &def,
+                     const TemplateParam &param, std::span<const Token> tokens,
+                     size_t visible);
   static Expr convert_value(Context &ctx, Ty type, Expr value);
   static Ty fixed_class(Context &ctx, const Template &def,
                         std::span<const Token> &tokens);
   static bool resolved_arguments(const Template &def, size_t arity);
-  static Result<string> bind_resolved(Parser &binding, const Template &def,
-                                      const vector<TemplateArgument> &arguments,
-                                      const Loc &loc);
+  static Result<string>
+  bind_resolved(Parser &binding, const Template &def,
+                const vector<TemplateArgument> &arguments, const Loc &loc,
+                vector<TemplateDefault> *defaults = nullptr);
   static Result<vector<TemplateArgument>>
   resolve_head(Context &ctx, const TemplateParam &head,
                const vector<TemplateArgument> &arguments, const Loc &loc,
@@ -86,7 +91,8 @@ struct TemplateMatch {
                                const vector<TemplateArgument> &arguments,
                                const Loc &loc,
                                const TemplateParam *head = nullptr,
-                               const Scope *outer = nullptr);
+                               const Scope *outer = nullptr,
+                               vector<TemplateDefault> *defaults = nullptr);
   static vector<Tokens> take_arguments(Context &ctx,
                                        std::span<const Token> &tokens);
   static const Template *primary(Parser &scope, std::span<const Token> name);

@@ -4,25 +4,34 @@
 #include <algorithm>
 
 namespace cf::front {
-const Template *ModuleDeclarations::find_type_template(const Context &ctx,
-                                                       const ModuleScope &scope,
-                                                       const string &name) {
+namespace {
+Template *find_template(const Context &ctx, const ModuleScope &scope,
+                        const string &name, TemplateKind kind) {
   // Imported template bindings retain their original owner. Look up a
   // reference relative to this provider, including its own import edges.
   auto it = ctx.generic.find(scope.prefix + "::" + name);
   if (it == ctx.generic.end())
     return nullptr;
-  const Template *found = nullptr;
+  Template *found = nullptr;
   for (auto *def : it->second) {
-    if (def->params.empty() || def->partial ||
-        (!def->alias_type && !def->class_pattern) ||
-        ModuleVisibility::relative(def->name) != name)
+    if (def->params.empty() || def->partial || def->owner ||
+        def->kind() != kind || ModuleVisibility::relative(def->name) != name)
+      continue;
+    if (kind == TemplateKind::Type ? !def->alias_type && !def->class_pattern
+                                   : !def->constraint_expr)
       continue;
     if (found)
       return nullptr;
     found = def;
   }
   return found;
+}
+} // namespace
+
+const Template *ModuleDeclarations::find_type_template(const Context &ctx,
+                                                       const ModuleScope &scope,
+                                                       const string &name) {
+  return find_template(ctx, scope, name, TemplateKind::Type);
 }
 namespace {
 [[noreturn]] void invalid(const Loc &loc, string feature) {
@@ -113,8 +122,7 @@ ModuleDeclarations::TemplateParameter::capture_all(
   vector<TemplateParameter> out;
   out.reserve(params.size());
   for (const auto &param : params) {
-    if (param.has_default() && (param.template_params ||
-                                (!param.default_type && !param.default_value)))
+    if (param.has_default() && !param.default_type && !param.default_value)
       unsupported(loc, "a type template parameter or default");
     TemplateParameter item;
     item.name = param.name;
@@ -161,7 +169,21 @@ ModuleDeclarations::TemplateParameter::capture_all(
       }
     }
     item.default_value = param.default_value;
-    if (param.default_type)
+    if (param.template_params && param.default_type) {
+      auto &ref = *param.default_type;
+      auto &saved = item.default_template.emplace();
+      saved.location = ref.loc;
+      saved.parameter = ref.parameter;
+      if (!ref.parameter) {
+        auto target = ref.fixed ? ref.fixed->deduction : nullptr;
+        if (!target)
+          unsupported(ref.loc, "a dependent template default");
+        saved.name = ModuleVisibility::relative(target->name);
+        if (find_template(ctx, scope, saved.name, param.template_kind) !=
+            target)
+          unsupported(ref.loc, "an unbound template default");
+      }
+    } else if (param.default_type)
       item.fallback = Pattern::capture(ctx, scope, *param.default_type);
     out.push_back(std::move(item));
   }
@@ -497,8 +519,9 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
            !(t.func_pattern && t.func_pattern->trailing_constraint)) ||
           arity > t.params.size())
         return false;
-      for (auto &p : t.params) {
-        if (p.pack || p.template_params)
+      for (size_t i = 0; i < t.params.size(); ++i) {
+        auto &p = t.params[i];
+        if (p.pack || (p.template_params && i < arity))
           return false;
         if (!p.type) {
           bool pending_struct = p.value_type && p.value_type->plain->object() &&
@@ -539,8 +562,8 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
   out.reserve(params.size());
   for (size_t pi = 0; pi < params.size(); ++pi) {
     auto &item = params[pi];
-    if (item.is_pack && ((!function && pi + 1 != params.size()) ||
-                         item.fallback || item.default_value))
+    if (item.is_pack &&
+        ((!function && pi + 1 != params.size()) || item.has_default()))
       invalid(loc, "invalid template parameter pack");
     auto &param = out.emplace_back();
     param.name = item.name;
@@ -611,7 +634,20 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
       }
       param.default_value = rebind_enums(item.default_value, ctx, scope);
     }
-    if (item.fallback)
+    if (item.default_template) {
+      const auto &saved = *item.default_template;
+      auto ref = std::make_shared<DependentType>();
+      ref->loc = saved.location;
+      ref->parameter = saved.parameter;
+      if (!saved.parameter) {
+        auto target =
+            find_template(ctx, scope, saved.name, param.template_kind);
+        if (!target)
+          invalid(saved.location, "unresolved template default");
+        ref->fixed = target->placeholder(ctx.types);
+      }
+      param.default_type = std::move(ref);
+    } else if (item.fallback)
       param.default_type =
           std::make_shared<DependentType>(item.fallback->intern(ctx, scope));
   }

@@ -552,6 +552,18 @@ contains earlier parameters from each enclosing list in lexical order,
 followed by the inner ones. For an inner `I + M + N` inside heads that
 introduce `N`, `M` and then `I`, the three indices are 2, 1 and 0.
 The reader checks each default against only declarations visible there.
+For [template defaults](../tests/conformance/cases/modules/semantic-template-binding.cpp),
+the image stores either the provider-relative name of a class template,
+alias template or [C++26 concept](../tests/conformance/cases/modules/semantic-concept-default.cpp),
+or the position of a matching template parameter. For example, in
+`template<template<class> class A, template<class> class B = A>` the
+default of `B` refers to position zero. The importer rejects references
+to later parameters, ordinary types and templates of the wrong kind.
+A [nested alias](../tests/conformance/cases/modules/semantic-template-chain.cpp)
+binds its own head before substituting a default such as `U = C<T>`.
+This also checks the argument when the alias drops `C` from its result.
+Dependent qualified names and variable template defaults still need replay.
+
 An `outer_constraint` flag gives a head constraint access to the same
 prefix. The constraint can use all of its own parameters, including
 ones bound by default, before the supplied template is applied. The

@@ -199,9 +199,13 @@ library requirement with a reproducible example.
    nested template-ids and multiple independent transformations such as
    `C<const Ts*..., Ts&...>` and `C<(Ns - 1)..., 0, (Ns + 1)...>`.
    Imported nested template template parameters now accept forwarded
-   templates. The inner head binds its own type and integer defaults
-   before applying the argument. Defaults can refer to type and integer
-   parameters from multiple enclosing lists. A head constraint can use
+   templates. The inner head binds its own type, integer and
+   [template defaults](../tests/conformance/cases/modules/semantic-template-forwarding.cpp)
+   before applying the argument. Defaults can refer to parameters from
+   multiple enclosing lists. Named defaults preserve the provider's
+   [class or alias template](../tests/conformance/cases/modules/semantic-template-binding.cpp)
+   or [C++26 concept](../tests/conformance/cases/modules/semantic-concept-default.cpp).
+   A head constraint can use
    the outer bindings and the inner defaults together. Imported
    [concept arguments](../tests/conformance/cases/modules/semantic-concept-types.cpp)
    retain qualified member types, pointer and reference layers.

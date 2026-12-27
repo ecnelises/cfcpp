@@ -574,6 +574,15 @@ Json template_parameters(const Parameters &head) {
       item["default_value"] = param.default_value->json();
     if (param.fallback)
       item["default_type"] = describe(*param.fallback);
+    if (param.default_template) {
+      const auto &ref = *param.default_template;
+      Json saved{{"location", site(ref.location)}};
+      if (ref.parameter)
+        saved["parameter"] = int64_t(*ref.parameter);
+      else
+        saved["name"] = ref.name;
+      item["default_template"] = std::move(saved);
+    }
     params.push_back(std::move(item));
   }
   return params;
@@ -682,9 +691,10 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
                                    p.get("outer_constraint").null()));
     Parameters combined;
     if (!p.get("outer_default").null()) {
-      require(
-          outer && !outer->empty() && p.at("outer_default").boolean() &&
-          (!p.get("default_type").null() || !p.get("default_value").null()));
+      require(outer && !outer->empty() && p.at("outer_default").boolean() &&
+              (!p.get("default_type").null() ||
+               !p.get("default_value").null() ||
+               !p.get("default_template").null()));
       combined = *outer;
       combined.insert(combined.end(), visible.begin(), visible.end());
       item.outer_default = true;
@@ -698,9 +708,25 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
       require(!item.is_type() && !item.template_kind);
       item.default_value = value(p.at("default_value"), context);
     }
-    require(!item.is_pack || ((function || pi + 1 == params.size()) &&
-                              !item.fallback && !item.default_value));
-    if (item.fallback || item.default_value)
+    if (!p.get("default_template").null()) {
+      require(item.template_kind.has_value());
+      const auto &ref = p.at("default_template");
+      auto &saved = item.default_template.emplace();
+      saved.location = site(ref);
+      if (!ref.get("parameter").null()) {
+        auto i = ref.at("parameter").integer();
+        require(ref.get("name").null() && i >= 0 &&
+                size_t(i) < context.size() &&
+                context[size_t(i)].template_kind == item.template_kind);
+        saved.parameter = size_t(i);
+      } else {
+        saved.name = ref.at("name").str();
+        require(!saved.name.empty() && !item.outer_default);
+      }
+    }
+    require(!item.is_pack ||
+            ((function || pi + 1 == params.size()) && !item.has_default()));
+    if (item.has_default())
       defaults = true;
     else
       require(function || item.is_pack || !defaults);
@@ -1582,7 +1608,7 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     require(!head.empty());
     require(head.back().is_pack || args.size() <= head.size());
     for (size_t i = args.size(); i < head.size(); ++i)
-      require(head[i].is_pack || head[i].fallback || head[i].default_value);
+      require(head[i].is_pack || head[i].has_default());
     for (size_t i = 0; i < args.size(); ++i) {
       auto &arg = args[i];
       bool is_value = arg.at("kind").str() == "value";

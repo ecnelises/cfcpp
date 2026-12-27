@@ -259,10 +259,11 @@ void resolve_parameter_defaults(Context &ctx, Template &def,
   // rename these parameters, so retain positions and declaration sites.
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
-    if (param.pack || param.template_params || param.fallback.empty())
+    if (param.pack || param.fallback.empty())
       continue;
     auto hidden = std::span(def.params).subspan(i);
-    if (std::ranges::any_of(param.fallback, [&](const auto &token) {
+    if (!param.template_params &&
+        std::ranges::any_of(param.fallback, [&](const auto &token) {
           return token.id() &&
                  std::ranges::find(hidden, token.text, &TemplateParam::name) !=
                      hidden.end();
@@ -270,7 +271,15 @@ void resolve_parameter_defaults(Context &ctx, Template &def,
       continue;
     param.default_context = context_for(param.fallback);
     const auto &context = param.default_context ? *param.default_context : def;
-    if (param.type) {
+    if (param.template_params) {
+      if (auto ref = TemplateMatch::template_reference(
+              ctx, context, param, param.fallback,
+              context.params.size() - hidden.size())) {
+        if (ref->fixed)
+          param.default_context.reset();
+        param.default_type = std::make_shared<DependentType>(std::move(*ref));
+      }
+    } else if (param.type) {
       if (auto type = DependentType::parse(ctx, context, param.fallback))
         param.default_type = std::make_shared<DependentType>(std::move(*type));
     } else if (DependentValue::supported(param))

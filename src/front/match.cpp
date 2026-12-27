@@ -307,14 +307,17 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
 bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
   if (def.owner || def.partial ||
       (!def.constraint.empty() && !def.constraint_expr) ||
-      !def.trailing.empty() ||
-      !std::ranges::all_of(def.params, [&](const auto &p) {
-        if (p.template_params)
-          return def.is_concept && p.template_kind == TemplateKind::Concept &&
-                 !p.pack && !p.has_default();
-        return p.type || DependentValue::supported(p);
-      }))
+      !def.trailing.empty())
     return false;
+  for (size_t i = 0; i < def.params.size(); ++i) {
+    const auto &p = def.params[i];
+    if (p.template_params) {
+      if (p.pack || (i < arity && !(def.is_concept &&
+                                    p.template_kind == TemplateKind::Concept)))
+        return false;
+    } else if (!p.type && !DependentValue::supported(p))
+      return false;
+  }
   auto count = def.params.size();
   if (count && def.params.back().pack)
     --count;
@@ -332,12 +335,16 @@ bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
 Result<string>
 TemplateMatch::bind_resolved(Parser &binding, const Template &def,
                              const vector<TemplateArgument> &arguments,
-                             const Loc &loc) {
+                             const Loc &loc,
+                             vector<TemplateDefault> *defaults) {
   binding.ns = def.scope;
   binding.push();
   string key;
   try {
-    key = binding.bind(def, TemplateArguments(arguments), {}, loc, binding);
+    Parser::FunctionDeduction state{false};
+    state.defaults = defaults;
+    key = binding.bind(def, TemplateArguments(arguments), {}, loc, binding,
+                       nullptr, defaults ? &state : nullptr);
   } catch (const Error &error) {
     // A probe can fail while forming an omitted type. Preserve the
     // operator location and propagate errors in required definitions.
@@ -382,7 +389,8 @@ TemplateMatch::resolve_head(Context &ctx, const TemplateParam &head,
 Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
                                      const vector<TemplateArgument> &arguments,
                                      const Loc &loc, const TemplateParam *head,
-                                     const Scope *outer) {
+                                     const Scope *outer,
+                                     vector<TemplateDefault> *defaults) {
   if (head) {
     auto values = resolve_head(ctx, *head, arguments, loc, outer);
     if (!values)
@@ -391,7 +399,7 @@ Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
   }
   Parser binding(ctx, def.record || def.alias_type ? Tokens{} : def.body);
   binding.template_depth = 1;
-  auto key = bind_resolved(binding, def, arguments, loc);
+  auto key = bind_resolved(binding, def, arguments, loc, defaults);
   if (!key)
     return std::unexpected(key.error());
   if (def.record)
