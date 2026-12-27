@@ -319,6 +319,12 @@ registrations from both compilers on the initial thread and two fresh
 workers. SDK-linked Microsoft x64 objects use VCRuntime's TLS directory
 and register through `__tlregdtor`. The [thread runtime](threads.md#ir-and-target-representations)
 handles recursive destruction and normal versus immediate termination.
+The [initializer test](../tests/abi/msvc_tls_init.cpp) reads a peer's
+namespace-scope variable before calling into its defining object. Both
+compilers take turns defining the variable, with both link orders at
+O0 and O2. The EXE starts new workers. The DLL also serves a thread
+that was already running when `LoadLibraryW` loaded the module.
+
 The driver selects this runtime for a hosted Microsoft profile with the
 SDK. Embedders select it explicitly with `CompileRequest::windows_sdk`.
 Use consistent runtime settings for all objects in a link.

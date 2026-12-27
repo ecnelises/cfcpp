@@ -34,7 +34,7 @@ uint16_t kind(Target t, Reloc r) {
 constexpr string_view names[] = {".text",    ".rdata",   ".data",    ".CRT$XCU",
                                  ".CRT$XPU", ".tls$CF",  "",         ".tls",
                                  ".tls$ZZZ", ".CRT$XCA", ".CRT$XCZ", ".CRT$XPA",
-                                 ".CRT$XPZ", ".CRT$XLB"};
+                                 ".CRT$XPZ", ".CRT$XLB", ".CRT$XDU"};
 static_assert(std::size(names) == Undefined);
 struct Part {
   Section section;
@@ -313,7 +313,7 @@ string coff(const Image &im) {
                      : part.section == RoData ? (0x40000040 | align_bits)
                                               : (0xc0000040 | align_bits);
     if (part.section == InitArray || part.section == FiniArray ||
-        part.section == ThreadCallbacks ||
+        part.section == ThreadCallbacks || part.section == ThreadInitializers ||
         (part.section >= InitStart && part.section <= FiniEnd))
       flags = 0x40400040;
     if (part.name == ".drectve")

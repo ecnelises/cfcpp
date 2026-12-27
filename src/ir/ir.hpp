@@ -156,7 +156,10 @@ struct Function {
   bool weak = false;
   bool variadic = false;
   bool constant = false;
-  int startup = 0;      // +1 for initialization, -1 for termination.
+  // +1 and -1 are process initialization and termination. A Microsoft
+  // x64 TLS initializer runs once per thread through the SDK's XD list.
+  static constexpr int thread_startup = 2;
+  int startup = 0;
   bool library = false; // Attribute preconditions to the enclosing user call.
   // Indirect calls must select the initial storage category before the
   // caller constructs a by-value class parameter in its argument slot.

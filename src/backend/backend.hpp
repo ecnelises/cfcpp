@@ -56,6 +56,7 @@ enum Section {
   FiniStart,
   FiniEnd,
   ThreadCallbacks,
+  ThreadInitializers,
   Undefined
 };
 enum Reloc {

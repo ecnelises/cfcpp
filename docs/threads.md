@@ -140,8 +140,9 @@ with six callers, including visibility of subobjects after a retry.
   the same thread object. A pointer into that object cannot become a
   link-time relocation, including inside an aggregate.
 * For [dynamic initialization](https://eel.is/c++draft/basic.start.dynamic)
-  of non-block variables the implementation uses deferred initialization.
-  Access to a thread variable can run the defining unit's group of
+  of non-block variables most targets use deferred initialization.
+  The Microsoft x64 SDK profile also registers the initializers for
+  thread startup. Access to a thread variable can run the defining unit's group of
   initializers, in declaration order, once on that thread. A per-thread
   guard allows the later initializers to use earlier objects in the group.
   Separate guards keep inline definitions shared across units. An external
@@ -186,8 +187,17 @@ EXE startup registers a UCRT callback for normal process exit. A DLL
 instead drains the caller's live entries when the loader unloads the DLL.
 
 On x64 with the Microsoft profile and an SDK, VCRuntime owns the PE TLS
-directory and its list of destructors. Each cfcpp registration adds one
-callback to that list. The callback drains the newest cfcpp entry and
+directory. CFIR marks a unit's guarded `void()` thread initializer with
+`"startup": 2`. The COFF emitter adds it to `.CRT$XDU` so both compilers'
+initializers run on the initial thread and at thread attach. When a
+DLL loads after a thread has started, a cfcpp access to an external TLS
+variable with no defining cfcpp hook calls `__dyn_tls_on_demand_init`.
+This covers the same case as MSVC's
+[/Zc:tlsGuards](https://learn.microsoft.com/en-us/cpp/build/reference/zc-tlsguards).
+Block-scope initializers still run on first entry.
+
+Each cfcpp registration adds one callback to VCRuntime's per-thread
+destructor list. The callback drains the newest cfcpp entry and
 [any objects constructed by its destructor](../tests/conformance/cases/library/termination-thread-nested.cpp).
 It stops before the previous entry so MSVC destructors registered between
 the two still run in order. A loader callback in `.CRT$XLB` marks process

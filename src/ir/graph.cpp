@@ -269,8 +269,10 @@ void Module::verify() const {
     if (tls.contains(f.name))
       reject("function used as thread storage '" + f.name + "'");
     decls[f.name] = &f;
-    if (f.startup && ((f.startup != 1 && f.startup != -1) || f.result != Void ||
-                      !f.params.empty() || f.variadic))
+    bool thread_init = f.startup == Function::thread_startup &&
+                       target.windows_x64() && target.abi == Target::MSVC;
+    if (f.startup && ((f.startup != 1 && f.startup != -1 && !thread_init) ||
+                      f.result != Void || !f.params.empty() || f.variadic))
       reject("invalid static lifetime routine");
     if (f.local && f.weak)
       reject("a local definition cannot be weak");

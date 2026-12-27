@@ -154,17 +154,23 @@ def supports_explicit_object(reference):
         return b"explicit_object_supported" in output
 
 
-def check_objects(compiler, reference, name, year=20):
+def check_objects(compiler, reference, name, year=20, *, dll=False):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
         exe = Path("client.exe").resolve()
         target = "--target=x86_64-windows-msvc"
+        if dll:
+            run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                "/MD", "/DLOADER", source, "/Feclient.exe")
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             for provider in (False, True):
                 mode = "/std:c++20" if year == 20 else "/std:c++latest"
                 cl = [reference, "/nologo", mode, "/permissive-", "/utf-8",
                       "/MD", "/GS-", level, "/Ob0", "/c", source, "/Fopeer.obj"]
                 cf = [compiler, target, f"-std=c++{year}", opt, "-c", source, "-o", "test.obj"]
+                if dll:
+                    cl.append("/DBUILD_DLL")
+                    cf.append("-DBUILD_DLL")
                 if provider:
                     cf.append("-DPROVIDER")
                 else:
@@ -172,7 +178,10 @@ def check_objects(compiler, reference, name, year=20):
                 run(*cl)
                 run(*cf)
                 for order in (("peer.obj", "test.obj"), ("test.obj", "peer.obj")):
-                    run(compiler, target, *order, "-o", exe)
+                    if dll:
+                        run(compiler, target, *order, "-shared", "-o", "peer.dll")
+                    else:
+                        run(compiler, target, *order, "-o", exe)
                     run(exe, expected=42)
 
 
@@ -235,6 +244,9 @@ if __name__ == "__main__":
     print("8 mixed x64 packed layout executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_threads.cpp")
     print("8 mixed x64 TLS destructor executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_tls_init.cpp")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_tls_init.cpp", dll=True)
+    print("16 mixed x64 EXE and DLL TLS initializer executions passed")
     if supports_explicit_object(args.reference):
         check_objects(args.compiler.resolve(), args.reference, "msvc_explicit.cpp", 23)
         print("8 mixed x64 explicit object executions passed")

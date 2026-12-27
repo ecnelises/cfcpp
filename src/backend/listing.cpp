@@ -37,6 +37,8 @@ string Image::assembly() const {
       text += ".section __DATA,__thread_vars,thread_local_variables\n";
     else if (i == ThreadCallbacks)
       text += ".section .CRT$XLB,\"dr\"\n";
+    else if (i == ThreadInitializers)
+      text += ".section .CRT$XDU,\"dr\"\n";
     else if (i == ThreadStart || i == ThreadEnd)
       text += i == ThreadStart ? ".section .tls,\"dw\"\n"
                                : ".section .tls$ZZZ,\"dw\"\n";
@@ -58,7 +60,7 @@ string Image::assembly() const {
               : win    ? ".section .rdata,\"dr\"\n"
                        : ".section .rodata\n";
     text += i == InitArray || i == FiniArray || i == ThreadVars ||
-                    i == ThreadCallbacks
+                    i == ThreadCallbacks || i == ThreadInitializers
                 ? ".p2align 3\n"
                 : ".p2align 4\n";
     std::map<uint32_t, string> labels;

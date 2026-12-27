@@ -147,7 +147,7 @@ void wrap_main(Module &m) {
       thread_exit = true;
     if (f.name == "main")
       main = &f;
-    if (f.startup == 1)
+    if (f.startup == 1 || f.startup == Function::thread_startup)
       before.push_back(f.name);
     if (f.startup == -1)
       after.push_back(f.name);

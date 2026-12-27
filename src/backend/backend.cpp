@@ -281,6 +281,11 @@ Image generate(const Module &m, bool listing) {
           {s.pos() + uint32_t(r.offset), Absolute, r.symbol, r.addend});
     s.data += d.bytes;
   }
+  bool thread_init = std::ranges::any_of(m.functions, [](const Function &f) {
+    return f.startup == Function::thread_startup;
+  });
+  if (thread_init)
+    im.directives += " /INCLUDE:__dyn_tls_on_demand_init";
   if (m.target.os == Target::Windows && !im.seg[ThreadData].data.empty()) {
     auto has = [&](string_view name) {
       return std::ranges::find(m.functions, name, &Function::name) !=
@@ -288,14 +293,17 @@ Image generate(const Module &m, bool listing) {
     };
     if (has("__cf_tls_sdk_callback"))
       windows_sdk_tls(im);
-    else
+    else if (!thread_init)
       windows_tls(im, has("__cf_tls_callback"));
   }
   for (auto &f : m.functions) {
     if (m.dll_exports.contains(f.name))
       im.directives += " /EXPORT:" + f.name;
     if (f.startup) {
-      auto &table = im.seg[f.startup == 1 ? InitArray : FiniArray];
+      auto &table =
+          im.seg[f.startup == Function::thread_startup ? ThreadInitializers
+                 : f.startup == 1                      ? InitArray
+                                                       : FiniArray];
       table.ref(Absolute, f.name);
       table.u64(0);
     }

@@ -1073,6 +1073,10 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
     ir::Builder b{hook};
     if (definition)
       b.emit(ir::Call, ir::Void, {}, 0, 0, ".Lcf.thread.init");
+    else if (use_sdk_tls(ctx.opt))
+      // An external variable can belong to cl. A DLL loaded after this
+      // thread started has not necessarily seen DLL_THREAD_ATTACH.
+      b.emit(ir::Call, ir::Void, {}, 0, 0, "__dyn_tls_on_demand_init");
     b.emit(ir::Ret);
   }
   if (!begin.empty()) {

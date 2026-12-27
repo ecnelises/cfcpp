@@ -270,6 +270,27 @@ __declspec(dllexport) inline int extra() { return 42; }
                     error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
                     self.assertIn("E.ir.verify", error)
 
+        def test_windows_sdk_thread_initializers(self):
+            # The lifecycle tag must survive optimization and round trip
+            # through CFIR even on hosts without an installed Windows SDK.
+            f = {"name": "init", "return": "void", "params": [], "startup": 2, "code": [{"op": "ret"}]}
+            m = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=[f])
+            optimized = tool("opt", "-O2", "-", input=json.dumps(m))
+            self.assertEqual(json.loads(optimized)["functions"][0]["startup"], 2)
+            listing = tool("codegen", "-S", "-o", "-", input=optimized)
+            self.assertIn(".CRT$XDU", listing)
+            self.assertIn("/INCLUDE:__dyn_tls_on_demand_init", listing)
+            self.assertNotIn(".CRT$XPU", listing)
+            for change in (
+                dict(target="x86_64-windows"),
+                dict(target="x86_64-linux"),
+                dict(functions=[f | dict(startup=3)]),
+                dict(functions=[f | dict(params=["i32"])]),
+            ):
+                with self.subTest(change=change):
+                    error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
+                    self.assertIn("invalid static lifetime routine", error)
+
         def test_windows_x64_unwind(self):
             # Cover a saved RBP alone, both sides of the 128 and 512K
             # encoding thresholds and a probed frame in a separate COMDAT.

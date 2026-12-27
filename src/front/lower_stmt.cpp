@@ -232,6 +232,8 @@ void Lower::globals(const Vars &vars) {
 void Lower::thread_init(const Vars &vars) {
   out.name = ".Lcf.thread.init";
   out.local = true;
+  if (use_sdk_tls(ctx.opt))
+    out.startup = ir::Function::thread_startup;
   int guard = b.emit(ir::ThreadAddr, ir::Ptr, {}, 0, 0, ".Lcf.thread.guard");
   int init = b.label(), done = b.label();
   int ready = b.emit(ir::Load, ir::U8, {guard});
