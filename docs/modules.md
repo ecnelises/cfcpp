@@ -614,8 +614,20 @@ The [import step](../src/front/module_local.cpp) ends the affected
 bindings after processing the provider. A mixed overload set retains
 the other candidates. Entities already bound in the provider stay alive
 for constant evaluation. Its [dynamic initialization](../tests/conformance/cases/modules/unit-local-init.cpp)
-runs with the defining unit. These checks do not cover all restrictions
-on exposing translation-unit-local entities in templates and inline bodies.
+runs with the defining unit. At a permitted non-odr-use in a template,
+a [provider constant](../tests/conformance/cases/modules/module-exposure-bindings.cpp)
+can be read by value even after a different declaration with the same
+name appears in the consumer. The binding belongs to that template.
+An implementation unit cannot look up the provider's internal object.
+
+The interface check walks explicit arguments in nested type patterns
+without instantiating the enclosing template. It also checks default
+arguments, head constraints and simple lexical bindings in inline
+template bodies. An address can expose a constant even when its value
+alone is usable. The [lexical scan](../src/front/lexical.hpp) distinguishes
+block, lambda and requirement parameters. Complex declarators, mixed
+overload sets and expressions whose odr-use depends on substitution
+still need additional checks.
 
 ## Header visibility
 

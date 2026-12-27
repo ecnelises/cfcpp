@@ -1,3 +1,4 @@
+#include "front/lexical.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
@@ -177,7 +178,7 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
         (e->var->is_static || e->var->name.contains("__anonymous")) &&
         in_owner(e->var->name)) {
       bool const_usable =
-          !addr_of && e->var->type->is_const &&
+          !addr_of && e->var->type->is_const && !e->var->type->is_volatile &&
           (e->var->type->integral() || e->var->type->k == K::Enum) &&
           e->var->folded;
       if (!const_usable)
@@ -198,82 +199,88 @@ void Parser::check_body_exposure(const Loc &loc, Expr root,
   walk(walk, root, initial_addr_of);
 }
 
-void Parser::check_template_body_exposure(Template &def) const {
+void Parser::check_template_exposure(Template &def) const {
   if (!module_scope || !module_scope->interface ||
       module_scope->private_fragment || def.unit_local ||
       def.scope.contains("__anonymous") ||
       (def.owner && def.owner->type->unit_local))
     return;
   def.interface_template = true;
-  if (def.record || def.alias || def.variable || def.guide ||
-      def.friend_class || def.forward || def.body.empty())
-    return;
-  if (ctx.modules && ctx.modules->headers.contains(def.loc.file))
+  if (def.friend_class ||
+      (ctx.modules && ctx.modules->headers.contains(def.loc.file)))
     return;
   string prefix = module_scope->prefix + "::";
   if (!def.name.starts_with(prefix))
     return;
-  const auto &body = def.body;
-  size_t body_open = body.size();
-  std::unordered_set<string> locals;
-  for (auto &p : def.params)
-    if (!p.name.empty())
-      locals.insert(p.name);
-  // Locate the function parameter list (...) and opening '{' of the body.
-  size_t open_paren = body.size();
-  for (size_t i = 0; i < body.size(); ++i) {
-    if (body[i].is("(")) {
-      open_paren = i;
-      break;
-    }
-  }
-  if (open_paren < body.size()) {
-    int depth = 1;
-    size_t close_paren = open_paren + 1;
-    for (; close_paren < body.size() && depth; ++close_paren) {
-      if (body[close_paren].is("("))
-        ++depth;
-      else if (body[close_paren].is(")"))
-        --depth;
-      else if (depth == 1 && body[close_paren].id() &&
-               !keyword(body[close_paren].text) &&
-               (close_paren + 1 < body.size()) &&
-               (body[close_paren + 1].is(",") ||
-                body[close_paren + 1].is(")") ||
-                body[close_paren + 1].is("="))) {
-        locals.insert(body[close_paren].text);
-      }
-    }
-    for (size_t i = close_paren; i < body.size(); ++i) {
-      if (body[i].is("{")) {
-        body_open = i;
-        break;
-      }
-    }
-  }
-  if (body_open >= body.size())
-    return;
-  auto match_brace = [&](size_t open) -> size_t {
-    int d = 1;
-    for (size_t i = open + 1; i < body.size() && d; ++i) {
-      if (body[i].is("{"))
-        ++d;
-      else if (body[i].is("}") && --d == 0)
-        return i;
-    }
-    return body.size();
+  auto exposed = [this](const Loc &loc) {
+    diagnostic(
+        loc,
+        "declaration in module interface exposes translation-unit-local entity",
+        "E.module.exposure");
   };
-  size_t body_close = match_brace(body_open);
-  auto check_key = [&](const string &key, const Loc &loc, bool addr_of) {
+  // Visit explicit type arguments at their declaration sites. Omitted
+  // arguments belong to the named template, whose defaults are checked
+  // in its own scope. Never instantiate a dependent specialization here.
+  auto check_type = [&](auto &&visit, const DependentType &type) -> void {
+    if (type.fixed)
+      check_exposure(type.loc, type.fixed);
+    auto arguments = [&](const auto &args) {
+      for (const auto &arg : args)
+        if (auto nested = std::get_if<DependentType>(&arg))
+          visit(visit, *nested);
+    };
+    if (type.nested) {
+      auto &pattern = *type.nested->pattern;
+      if ((pattern.unit_local || pattern.scope.contains("__anonymous")) &&
+          pattern.name.starts_with(prefix))
+        exposed(type.nested->loc);
+      arguments(type.nested->arguments);
+    }
+    arguments(type.ttp_args);
+  };
+  auto check_declaration = [&](const auto &function) {
+    check_type(check_type, function.result);
+    for (const auto &parameter : function.params)
+      check_type(check_type, parameter.type);
+  };
+  auto check_class = [&](auto &&visit, const DependentClass &record) -> void {
+    for (const auto &base : record.bases)
+      check_type(check_type, base.type);
+    for (const auto &field : record.fields)
+      check_type(check_type, field.type);
+    for (const auto &object : record.statics)
+      check_type(check_type, object.type);
+    for (const auto &alias : record.aliases)
+      check_type(check_type, alias.type);
+    for (const auto &ctor : record.ctors)
+      for (const auto &parameter : ctor.params)
+        check_type(check_type, parameter.type);
+    for (const auto &method : record.methods)
+      check_declaration(method);
+    for (const auto &method : record.member_templates)
+      check_declaration(method);
+    for (const auto &nested : record.nested_classes)
+      if (nested.pattern)
+        visit(visit, *nested.pattern);
+  };
+  if (def.class_pattern)
+    check_class(check_class, *def.class_pattern);
+  if (def.var_pattern)
+    check_type(check_type, def.var_pattern->type);
+  if (def.func_pattern)
+    check_declaration(*def.func_pattern);
+  if (exporting && def.alias_type)
+    check_type(check_type, *def.alias_type);
+
+  Scope constants;
+  auto check_key = [&](const string &key, const string &spelling, const Loc &loc,
+                       bool addr_of) {
     if (!key.starts_with(prefix))
       return false;
     if (auto it = ctx.names.find(key); it != ctx.names.end()) {
       auto t = it->second->plain;
       if (t->unit_local && t->name.starts_with(prefix))
-        diagnostic(loc,
-                   "declaration in module interface exposes "
-                   "translation-unit-local entity",
-                   "E.module.exposure");
+        exposed(loc);
       return true;
     }
     if (auto it = ctx.globals.find(key); it != ctx.globals.end()) {
@@ -281,14 +288,18 @@ void Parser::check_template_body_exposure(Template &def) const {
       if (v->storage == Storage::Global && !v->owner && !v->block_static &&
           (v->is_static || v->name.contains("__anonymous")) &&
           v->name.starts_with(prefix)) {
-        bool const_usable = !addr_of && v->type->is_const &&
-                            (v->type->integral() || v->type->k == K::Enum) &&
-                            v->folded;
+        bool const_usable =
+            !addr_of && v->type->is_const && !v->type->is_volatile &&
+            (v->type->integral() || v->type->k == K::Enum) && v->folded;
         if (!const_usable)
-          diagnostic(loc,
-                     "declaration in module interface exposes "
-                     "translation-unit-local entity",
-                     "E.module.exposure");
+          exposed(loc);
+        // [basic.link] The value is usable by a non-odr-use even after
+        // finish_import retires its provider's namespace binding. Keep
+        // this binding on the template only, behind its own parameters.
+        constants.vars.emplace(spelling, v);
+        // Qualified lookup can replace the written namespace with the
+        // provider's canonical prefix before the expression is replayed.
+        constants.vars.emplace("::" + key, v);
       }
       return true;
     }
@@ -303,82 +314,122 @@ void Parser::check_template_body_exposure(Template &def) const {
           any_nonlocal = true;
       }
       if (any_local && !any_nonlocal)
-        diagnostic(loc,
-                   "declaration in module interface exposes "
-                   "translation-unit-local entity",
-                   "E.module.exposure");
+        exposed(loc);
+      return true;
+    }
+    if (auto it = ctx.generic.find(key); it != ctx.generic.end()) {
+      if (!it->second.empty() && std::ranges::all_of(it->second, [](auto *t) {
+            return t->unit_local || t->scope.contains("__anonymous");
+          }))
+        exposed(loc);
       return true;
     }
     return false;
   };
   auto check_scope = [&](const string &scope, const string &name,
-                         const Loc &loc, bool addr_of) {
-    if (check_key(scope + "::" + name, loc, addr_of))
+                         const Loc &loc, bool addr_of, bool global) {
+    auto spelling = global ? "::" + name : name;
+    if (check_key(scope + "::" + name, spelling, loc, addr_of))
       return true;
     // Also inspect unnamed namespaces attached to this scope.
     if (auto uses = ctx.namespace_uses.find(scope);
         uses != ctx.namespace_uses.end()) {
       for (auto &use : uses->second) {
         if (use.contains("__anonymous") &&
-            check_key(use + "::" + name, loc, addr_of))
+            check_key(use + "::" + name, spelling, loc, addr_of))
           return true;
       }
     }
     return false;
   };
-  for (size_t i = body_open + 1; i < body_close; ++i) {
-    auto &tok = body[i];
-    if (i > body_open + 1 &&
-        (body[i - 1].is(".") || body[i - 1].is("->") || body[i - 1].is("::")))
-      continue;
-    if (!tok.id() || keyword(tok.text))
-      continue;
-    // Skip simple local variable names declared immediately after a type/param.
-    if (i > body_open + 1 &&
-        (body[i - 1].id() || body[i - 1].is("*") || body[i - 1].is("&") ||
-         body[i - 1].is(">")) &&
-        i + 1 < body_close &&
-        (body[i + 1].is("=") || body[i + 1].is("{") || body[i + 1].is(";") ||
-         body[i + 1].is(","))) {
-      locals.insert(tok.text);
-      continue;
+  // Replay-only expressions can name entities that no longer occur in
+  // the result type, e.g. &object or decltype(object). Respect the scope
+  // of each declaration, including a nested lambda or requirement body.
+  auto check_tokens = [&](const Tokens &tokens, const FileSet &bound,
+                          bool function, bool reference = false) {
+    if (tokens.empty())
+      return;
+    LexicalUses uses(tokens);
+    size_t id = tokens.size();
+    if (function) {
+      const auto name = unqualified(def.name);
+      size_t width = 1 + def.conversion_type.size();
+      for (size_t i = 0; i + width < tokens.size(); ++i)
+        if (tokens[i].is(name) && tokens[i + width].is("(")) {
+          auto open = i + width;
+          if (uses.ends[open] == tokens.size())
+            return;
+          id = i;
+          uses.parameters(open, uses.ends[open], tokens.size());
+          break;
+        }
     }
-    if (locals.contains(tok.text))
-      continue;
-    bool addr_of = i > body_open + 1 && body[i - 1].is("&");
-    if (i + 1 < body_close && body[i + 1].is("::")) {
-      string q = tok.text;
-      size_t k = i;
-      while (k + 2 < body_close && body[k + 1].is("::") && body[k + 2].id()) {
-        q += "::" + body[k + 2].text;
-        k += 2;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      auto &tok = tokens[i];
+      if (i == id || !tok.id() || keyword(tok.text) ||
+          (i && (tokens[i - 1].is(".") || tokens[i - 1].is("->"))))
+        continue;
+      bool global = i && tokens[i - 1].is("::");
+      if (global && i > 1 &&
+          (tokens[i - 2].is(">") || tokens[i - 2].is(">>") ||
+           tokens[i - 2].is(")") ||
+           (tokens[i - 2].id() && !keyword(tokens[i - 2].text))))
+        continue;
+      size_t start = i - size_t(global);
+      bool hidden = !global && (bound.contains(tok.text) || uses.shadowed[i]);
+      string name = tok.text;
+      while (i + 2 < tokens.size() && tokens[i + 1].is("::") &&
+             tokens[i + 2].id()) {
+        name += "::" + tokens[i + 2].text;
+        i += 2;
       }
-      string cur = def.scope;
-      while (cur.starts_with(module_scope->prefix)) {
-        if (check_scope(cur, q, tok.loc, addr_of))
+      if (hidden)
+        continue;
+      while (start && tokens[start - 1].is("("))
+        --start;
+      bool address =
+          reference ||
+          (start && tokens[start - 1].is("&") &&
+           (start < 2 ||
+            !(tokens[start - 2].is(")") || tokens[start - 2].is("]") ||
+              tokens[start - 2].kind == Kind::Number ||
+              (tokens[start - 2].id() && !keyword(tokens[start - 2].text)))));
+      string cur = global ? module_scope->prefix : def.scope;
+      while (cur == module_scope->prefix || cur.starts_with(prefix)) {
+        if (check_scope(cur, name, tok.loc, address, global) ||
+            cur == module_scope->prefix)
           break;
-        if (cur == module_scope->prefix)
-          break;
-        auto next = scope_of(cur);
-        if (next.size() < module_scope->prefix.size())
-          break;
-        cur = std::move(next);
+        cur = scope_of(cur);
       }
-      i = k;
-      continue;
     }
-    string cur = def.scope;
-    while (cur.starts_with(module_scope->prefix)) {
-      if (check_scope(cur, tok.text, tok.loc, addr_of))
-        break;
-      if (cur == module_scope->prefix)
-        break;
-      auto next = scope_of(cur);
-      if (next.size() < module_scope->prefix.size())
-        break;
-      cur = std::move(next);
+  };
+  auto check_head = [&](auto &&visit, const vector<TemplateParam> &params,
+                        FileSet bound) -> FileSet {
+    for (const auto &param : params) {
+      check_exposure(def.loc, param.value_type);
+      if (param.default_type)
+        check_type(check_type, *param.default_type);
+      else if (!param.fallback.empty())
+        check_tokens(param.fallback, bound, false,
+                     param.value_type && param.value_type->ref());
+      if (param.template_params) {
+        auto nested = visit(visit, *param.template_params, bound);
+        check_tokens(param.template_constraint, nested, false);
+      }
+      bound.insert(param.name);
     }
-  }
+    return bound;
+  };
+  auto bound = check_head(check_head, def.params, {});
+  check_tokens(def.constraint, bound, false);
+  if (def.is_concept)
+    check_tokens(def.body, bound, false);
+  else if (def.alias && exporting && !def.alias_type && def.body.size() >= 4)
+    check_tokens(Tokens(def.body.begin() + 3, def.body.end()), bound, false);
+  else if (!def.record && !def.alias && !def.variable && !def.guide)
+    check_tokens(def.body, bound, true);
+  if (!constants.vars.empty())
+    def.environment.insert(def.environment.begin(), std::move(constants));
 }
 
 void Parser::publish(const string &name, Ty type, Variable *value,

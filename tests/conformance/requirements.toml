@@ -3847,7 +3847,14 @@ positive = ["templates/lookup-literal-adl", "templates/lookup-late-adl"]
 clause = "basic.link"
 claim = "An exported template cannot expose a translation-unit-local class through a nested default type."
 support = "partial"
-negative = ["diagnostics/module-exposure-nested-default"]
+negative = ["diagnostics/module-exposure-nested-default", "diagnostics/module-exposure-argument-default", "diagnostics/module-exposure-applied-head", "diagnostics/module-exposure-applied-alias", "diagnostics/module-exposure-applied-field"]
+
+[module-template-local-binding]
+clause = "basic.link"
+claim = "Keep non-odr-uses of usable internal constants bound to the module provider while rejecting addresses or references to TU-local names in template declarations and inline bodies."
+support = "partial"
+positive = ["modules/module-exposure-bindings", "modules/module-exposure-template-arg"]
+negative = ["diagnostics/module-exposure-default-address", "diagnostics/module-exposure-default-callback", "diagnostics/module-exposure-head-requires", "diagnostics/module-exposure-default-replay", "diagnostics/module-exposure-block-reference", "diagnostics/module-exposure-qualified-reference"]
 
 [module-template-head-order]
 clause = "temp.arg.template"

@@ -102,7 +102,7 @@ class Parser {
                            bool initial_addr_of = false,
                            const Function *enclosing_fn = nullptr,
                            string_view owner_module_prefix = {}) const;
-  void check_template_body_exposure(Template &def) const;
+  void check_template_exposure(Template &def) const;
   friend struct TemplateMatch;
   friend struct DependentValue;
   friend struct DeductionGuide;

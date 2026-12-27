@@ -6867,6 +6867,19 @@ int f(){return next(41);}""")
                     self.write("bad.cpp", f"module {name};\nint inspect(){{return {expr};}}")
                     self.diagnostic("E.lookup.name", "-fsyntax-only", "--module-path=.", "bad.cpp")
 
+        def test_template_local_constants(self):
+            self.fixture("exposure_bindings.cppm")
+            self.fixture("module-exposure-bindings.cpp")
+            self.invoke("", "-std=c++20", "-c", "exposure_bindings.cppm",
+                        "--module-import-only", "--module-output=api.cfmi", "-o", "api.o")
+            (self.path / "exposure_bindings.cppm").unlink()
+            self.invoke("", "-std=c++20", "-O2", "--module-file=api.cfmi",
+                        "module-exposure-bindings.cpp", "api.o", "-o", "app")
+            self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+            self.write("bad.cpp", "module exposure_bindings; int other() { return mask; }")
+            self.diagnostic("E.lookup.name", "-std=c++20", "-fsyntax-only",
+                            "--module-file=api.cfmi", "bad.cpp")
+
         def test_namespace_members_in_images(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("ledger", "ledger_extension", "ledger_peer"):
