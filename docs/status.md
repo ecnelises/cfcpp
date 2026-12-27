@@ -334,7 +334,11 @@ belongs to one instantiation, and a `continue` can target an enclosing loop.
   An array wrapper can supply a fixed distance even when a
   [runtime factory](../tests/conformance/cases/language/expand-array-call.cpp)
   supplies the values. Each instantiation uses an offset from the original
-  begin iterator. The current limit is 65,536 iterations and the evaluator
+  begin iterator. The index directly list-initializes
+  `decltype(begin - begin)`, so an [explicit difference constructor](../tests/conformance/cases/language/expand-explicit-difference.cpp)
+  can be selected and [narrowing](../tests/conformance/cases/diagnostics/expand-narrowing-difference.cpp)
+  is diagnosed at the expansion. The subtraction is unevaluated.
+  The current limit is 65,536 iterations and the evaluator
   also enforces its step and memory limits.
 * Other objects use the [structured binding implementation](../src/front/binding.cpp),
   including built-in arrays, tuple accessors and record members.

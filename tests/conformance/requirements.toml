@@ -3910,3 +3910,11 @@ clause = "optional.assign"
 claim = "Constrain optional value assignment using construction from an accessible and unambiguous base subobject, including nontrivial member transfers."
 support = "partial"
 positive = ["library/optional-derived-assignment"]
+
+[expansion-iterator-difference]
+clause = "stmt.expand"
+claim = "Direct-list-initialize each iterating expansion offset using the unevaluated subtraction type."
+support = "partial"
+years = [26]
+positive = ["language/expand-explicit-difference"]
+negative = ["diagnostics/expand-narrowing-difference"]

@@ -386,9 +386,18 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
     check_empty();
   if (n) {
     auto start = ctx.use(first->var, loc);
-    auto diff = binary("-", start, start, loc)->type;
+    // [stmt.expand] begin + decltype(begin - begin){i} uses the
+    // subtraction only for its type. Direct-list-initialization admits
+    // explicit constructors and diagnoses narrowing for each index.
+    ++unevaluated;
+    auto difference = binary("-", start, start, loc);
+    --unevaluated;
+    auto diff = difference->type;
+    if (difference->lvalue || difference->xvalue)
+      diff = ty.ref(diff, difference->xvalue);
     for (uint64_t i = 0; i < n; ++i) {
-      auto index = initialize(diff, ctx.literal(loc, ty.diff_type(), i));
+      auto value = ctx.literal(loc, ty.diff_type(), i);
+      auto index = direct_list(diff, ctx.make(N::Init, loc, nullptr, {value}));
       auto advance = binary("+", start, index, loc);
       auto iter = local(".expand.iter", ty.decay(advance->type), advance,
                         spec.constant);
