@@ -797,6 +797,27 @@ std::shared_ptr<DependentValue> PatternReader::value(
     --remaining;
     auto node = std::make_shared<DependentValue>();
     node->loc = site(part);
+    auto read_argument =
+        [&](const Json &arg,
+            bool allow_decltype) -> DependentValue::ConceptArg {
+      auto &kind = arg.at("kind").str();
+      if (kind == "type-parameter") {
+        auto i = arg.at("index").integer();
+        require(i >= 0 && vis_param_ok(size_t(i), true));
+        return {DependentValue::LocalType{size_t(i)}};
+      }
+      if (kind == "scalar" || kind == "type") {
+        auto type =
+            read_local_type(visible, kind == "type" ? arg.at("type") : arg);
+        bool compound = type.is_const || type.ref_or_ptr != K::Void ||
+                        !type.member_path.empty();
+        require(compound == (kind == "type"));
+        return {std::move(type)};
+      }
+      require(kind == "value" || (allow_decltype && kind == "decltype"));
+      return {std::nullopt, self(self, arg.at("expression"), depth + 1),
+              kind == "decltype"};
+    };
     auto &kind = part.at("kind").str();
     require(part.get("direct").null() || kind == "init" ||
             kind == "designated-init");
@@ -983,24 +1004,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
       if (!part.get("template_args").null()) {
         auto &targs = part.at("template_args").array();
         require(!targs.empty() && targs.size() <= 16);
-        for (auto &arg : targs) {
-          auto &ak = arg.at("kind").str();
-          if (ak == "type-parameter") {
-            auto i = arg.at("index").integer();
-            require(i >= 0 && vis_param_ok(size_t(i), true));
-            node->callee_template_args.push_back(
-                {size_t(i), std::nullopt, nullptr});
-          } else if (ak == "scalar") {
-            auto sk = DependentValue::scalar_kind(arg.at("type").str());
-            require(sk.has_value() && *sk != K::Null);
-            node->callee_template_args.push_back({std::nullopt, *sk, nullptr});
-          } else {
-            require(ak == "value");
-            node->callee_template_args.push_back(
-                {std::nullopt, std::nullopt,
-                 self(self, arg.at("expression"), depth + 1)});
-          }
-        }
+        for (auto &arg : targs)
+          node->callee_template_args.push_back(read_argument(arg, false));
       }
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
@@ -1054,29 +1059,9 @@ std::shared_ptr<DependentValue> PatternReader::value(
             require(!cname.empty());
             req.return_concept = cname;
             if (!rrow.get("concept_args").null()) {
-              for (const auto &arg : rrow.at("concept_args").array()) {
-                auto &ak = arg.at("kind").str();
-                if (ak == "type-parameter") {
-                  auto i = arg.at("index").integer();
-                  require(i >= 0 && vis_param_ok(size_t(i), true));
-                  req.return_concept_args.push_back(
-                      {size_t(i), std::nullopt, nullptr});
-                } else if (ak == "scalar") {
-                  auto sk = DependentValue::scalar_kind(arg.at("type").str());
-                  require(sk.has_value() && *sk != K::Null);
-                  req.return_concept_args.push_back(
-                      {std::nullopt, *sk, nullptr});
-                } else if (ak == "decltype") {
-                  req.return_concept_args.push_back(
-                      {std::nullopt, std::nullopt, nullptr,
-                       self(self, arg.at("expression"), depth + 1)});
-                } else {
-                  require(ak == "value");
-                  req.return_concept_args.push_back(
-                      {std::nullopt, std::nullopt,
-                       self(self, arg.at("expression"), depth + 1)});
-                }
-              }
+              auto &args = rrow.at("concept_args").array();
+              for (const auto &arg : args)
+                req.return_concept_args.push_back(read_argument(arg, true));
             }
           }
         }
@@ -1090,27 +1075,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
       require(!args.empty() && args.size() <= 16);
       node->op = "concept";
       node->concept_name = cname;
-      for (auto &arg : args) {
-        auto &ak = arg.at("kind").str();
-        if (ak == "type-parameter") {
-          auto i = arg.at("index").integer();
-          require(i >= 0 && vis_param_ok(size_t(i), true));
-          node->concept_args.push_back({size_t(i), std::nullopt, nullptr});
-        } else if (ak == "scalar") {
-          auto sk = DependentValue::scalar_kind(arg.at("type").str());
-          require(sk.has_value() && *sk != K::Null);
-          node->concept_args.push_back({std::nullopt, *sk, nullptr});
-        } else if (ak == "decltype") {
-          node->concept_args.push_back(
-              {std::nullopt, std::nullopt, nullptr,
-               self(self, arg.at("expression"), depth + 1)});
-        } else {
-          require(ak == "value");
-          node->concept_args.push_back(
-              {std::nullopt, std::nullopt,
-               self(self, arg.at("expression"), depth + 1)});
-        }
-      }
+      for (auto &arg : args)
+        node->concept_args.push_back(read_argument(arg, true));
     } else if (kind == "type-member") {
       auto i = part.at("index").integer();
       require(i >= 0 && vis_param_ok(size_t(i), true));

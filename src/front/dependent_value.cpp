@@ -276,6 +276,17 @@ Json DependentValue::LocalType::json() const {
   return tr;
 }
 
+Json DependentValue::ConceptArg::json() const {
+  if (type) {
+    if (type->is_const || type->ref_or_ptr != K::Void ||
+        !type->member_path.empty())
+      return Json{{"kind", "type"}, {"type", type->json()}};
+    return type->json();
+  }
+  return Json{{"kind", is_decltype ? "decltype" : "value"},
+              {"expression", expression->json()}};
+}
+
 Json DependentValue::json(bool field_initializer) const {
   auto site = loc;
   site.site = 0;
@@ -365,20 +376,8 @@ Json DependentValue::json(bool field_initializer) const {
         if (!req.return_concept.empty()) {
           rr["concept"] = req.return_concept;
           Json::Array cargs;
-          for (const auto &a : req.return_concept_args) {
-            if (a.type_param)
-              cargs.emplace_back(Json{{"kind", "type-parameter"},
-                                      {"index", int(*a.type_param)}});
-            else if (a.scalar_type)
-              cargs.emplace_back(Json{{"kind", "scalar"},
-                                      {"type", scalar_name(*a.scalar_type)}});
-            else if (a.decltype_expr)
-              cargs.emplace_back(Json{{"kind", "decltype"},
-                                      {"expression", a.decltype_expr->json()}});
-            else
-              cargs.emplace_back(
-                  Json{{"kind", "value"}, {"expression", a.value->json()}});
-          }
+          for (const auto &a : req.return_concept_args)
+            cargs.push_back(a.json());
           rr["concept_args"] = std::move(cargs);
         }
       }
@@ -389,20 +388,8 @@ Json DependentValue::json(bool field_initializer) const {
     result["requirements"] = std::move(rs);
   } else if (op == "concept" && !concept_name.empty()) {
     Json::Array args;
-    for (auto &a : concept_args) {
-      if (a.type_param)
-        args.emplace_back(
-            Json{{"kind", "type-parameter"}, {"index", int(*a.type_param)}});
-      else if (a.scalar_type)
-        args.emplace_back(
-            Json{{"kind", "scalar"}, {"type", scalar_name(*a.scalar_type)}});
-      else if (a.decltype_expr)
-        args.emplace_back(Json{{"kind", "decltype"},
-                               {"expression", a.decltype_expr->json()}});
-      else
-        args.emplace_back(
-            Json{{"kind", "value"}, {"expression", a.value->json()}});
-    }
+    for (auto &a : concept_args)
+      args.push_back(a.json());
     result["kind"] = "concept-id";
     result["name"] = concept_name;
     result["arguments"] = std::move(args);
@@ -558,17 +545,8 @@ Json DependentValue::json(bool field_initializer) const {
     result["callee"] = callee_name;
     if (!is_member_call && !callee_template_args.empty()) {
       Json::Array targs;
-      for (auto &a : callee_template_args) {
-        if (a.type_param)
-          targs.emplace_back(
-              Json{{"kind", "type-parameter"}, {"index", int(*a.type_param)}});
-        else if (a.scalar_type)
-          targs.emplace_back(
-              Json{{"kind", "scalar"}, {"type", scalar_name(*a.scalar_type)}});
-        else
-          targs.emplace_back(
-              Json{{"kind", "value"}, {"expression", a.value->json()}});
-      }
+      for (auto &a : callee_template_args)
+        targs.push_back(a.json());
       result["template_args"] = std::move(targs);
     }
     result["arguments"] = std::move(args);
@@ -980,6 +958,7 @@ Expr DependentValue::parse_float(Context &ctx, const Token &token) {
 
 namespace {
 struct ValueReader : ValueScope {
+  using LocalType = DependentValue::LocalType;
   Context &ctx;
   const Template &def;
   std::span<const Token> input;
@@ -1381,28 +1360,16 @@ struct ValueReader : ValueScope {
               auto &as = extra_args[ai];
               auto &cp = c->params[std::min(ai + 1, c->params.size() - 1)];
               if (cp.type) {
-                if (as.size() == 1 && as[0].id()) {
-                  auto tp = std::ranges::find(def.params, as[0].text,
-                                              &TemplateParam::name);
-                  if (tp != def.params.end() && tp->type && !tp->pack) {
-                    req.return_concept_args.push_back(
-                        {size_t(tp - def.params.begin()), std::nullopt,
-                         nullptr});
-                    continue;
-                  }
-                }
-                if (auto sk = DependentValue::parse_scalar_type(as)) {
-                  req.return_concept_args.push_back(
-                      {std::nullopt, *sk, nullptr});
-                  continue;
-                }
-                return {};
+                auto type = LocalType::parse(def, as);
+                if (!type)
+                  return {};
+                req.return_concept_args.push_back({std::move(type)});
               } else {
                 auto val = parse_with_params(as);
                 if (!val)
                   return {};
                 req.return_concept_args.push_back(
-                    {std::nullopt, std::nullopt, std::move(val)});
+                    {std::nullopt, std::move(val)});
               }
             }
           } else if (tail != rspan.size()) {
@@ -1818,8 +1785,7 @@ struct ValueReader : ValueScope {
                             (!tp->pack ||
                              record_pack(size_t(tp - def.params.begin())))) {
                           parsed_cargs.push_back(
-                              {size_t(tp - def.params.begin()), std::nullopt,
-                               nullptr});
+                              {LocalType{size_t(tp - def.params.begin())}});
                           continue;
                         }
                       }
@@ -1843,14 +1809,14 @@ struct ValueReader : ValueScope {
                               ok = false;
                               break;
                             }
-                            parsed_cargs.push_back({std::nullopt, std::nullopt,
-                                                    nullptr, std::move(val)});
+                            parsed_cargs.push_back(
+                                {std::nullopt, std::move(val), true});
                             continue;
                           }
                         }
                       }
-                      if (auto sk = DependentValue::parse_scalar_type(as)) {
-                        parsed_cargs.push_back({std::nullopt, *sk, nullptr});
+                      if (auto type = LocalType::parse(def, as)) {
+                        parsed_cargs.push_back({std::move(type)});
                         continue;
                       }
                       ok = false;
@@ -1861,8 +1827,7 @@ struct ValueReader : ValueScope {
                         ok = false;
                         break;
                       }
-                      parsed_cargs.push_back(
-                          {std::nullopt, std::nullopt, std::move(val)});
+                      parsed_cargs.push_back({std::nullopt, std::move(val)});
                     }
                   }
                   if (!ok)
@@ -1893,13 +1858,16 @@ struct ValueReader : ValueScope {
                             (!tp->pack ||
                              record_pack(size_t(tp - def.params.begin())))) {
                           parsed_targs.push_back(
-                              {size_t(tp - def.params.begin()), std::nullopt,
-                               nullptr});
+                              {LocalType{size_t(tp - def.params.begin())}});
                           continue;
                         }
                       }
-                      if (auto sk = DependentValue::parse_scalar_type(as)) {
-                        parsed_targs.push_back({std::nullopt, *sk, nullptr});
+                      // Without a known parameter kind, an unmarked T::member
+                      // is a value, while typename T::member is a type.
+                      if (auto type = LocalType::parse(def, as);
+                          type && (type->member_path.empty() ||
+                                   as.front().is("typename"))) {
+                        parsed_targs.push_back({std::move(type)});
                         continue;
                       }
                       auto val = parse_sub(as, depth);
@@ -1907,8 +1875,7 @@ struct ValueReader : ValueScope {
                         ok = false;
                         break;
                       }
-                      parsed_targs.push_back(
-                          {std::nullopt, std::nullopt, std::move(val)});
+                      parsed_targs.push_back({std::nullopt, std::move(val)});
                     }
                     if (ok) {
                       input = input.subspan(close_a + 2);
@@ -3281,37 +3248,58 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return std::unexpected(e);
       }
     }
-    if (node.op == "requires") {
-      auto resolve_req_type = [&](const DependentValue::LocalType &rt,
-                                  const Loc &rloc) -> Result<Ty> {
-        Ty t = nullptr;
-        if (rt.type_param) {
-          auto index = *rt.type_param;
-          if (index >= def.params.size())
-            return failure("unbound type template parameter", "E.template",
-                           rloc);
-          t = bound_type(index, node.loc);
-        } else if (rt.scalar_type) {
-          t = ctx.types[*rt.scalar_type];
-        }
+    auto resolve_type = [&](const LocalType &rt,
+                            const Loc &where) -> Result<Ty> {
+      Ty t = rt.type_param ? bound_type(*rt.type_param, where)
+                           : ctx.types[*rt.scalar_type];
+      if (!t)
+        return failure("unbound type in template argument", "E.template",
+                       where);
+      for (const auto &mem : rt.member_path) {
+        auto next = TemplateMatch::member_type(ctx, t, mem, where, &p);
+        if (!next)
+          return next;
+        t = *next;
+      }
+      if (rt.is_const)
+        t = ctx.types.qualify(t, true, false);
+      if (rt.ref_or_ptr != K::Void)
+        return ctx.types.indirect(t, rt.ref_or_ptr, where);
+      return t;
+    };
+    auto form_argument = [&](const ConceptArg &a, const Loc &where,
+                             const vector<TemplateArgument> *locals =
+                                 nullptr) -> Result<TemplateArgument> {
+      if (a.type) {
+        auto t = resolve_type(*a.type, where);
         if (!t)
-          return failure("unbound type in requirement", "E.template", rloc);
-        for (const auto &mem : rt.member_path) {
-          auto next = TemplateMatch::member_type(ctx, t, mem, rloc, &p);
-          if (!next)
-            return next;
-          t = *next;
-        }
-        if (rt.is_const)
-          t = ctx.types.qualify(t, true, false);
-        if (rt.ref_or_ptr == K::Ptr)
-          t = ctx.types.ptr(t);
-        else if (rt.ref_or_ptr == K::Ref)
-          t = ctx.types.ref(t, false);
-        else if (rt.ref_or_ptr == K::RRef)
-          t = ctx.types.ref(t, true);
-        return t;
-      };
+          return std::unexpected(t.error());
+        return TemplateArgument{*t};
+      }
+      auto operand = env;
+      if (locals)
+        operand.parameters = locals;
+      if (a.is_decltype)
+        operand.unevaluated = true;
+      auto value = locals || a.is_decltype ? a.expression->substitute(operand)
+                                           : self_fn(self_fn, *a.expression);
+      if (!value)
+        return std::unexpected(value.error());
+      Expr e = *value;
+      if (!a.is_decltype)
+        return TemplateArgument{e->type, e};
+      if (!e->parenthesized &&
+          ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
+        return TemplateArgument{e->var->type};
+      if (!e->type)
+        return failure("decltype of unresolved overloaded function",
+                       "E.type.decltype", where);
+      if ((!e->parenthesized && e->kind == N::Function) ||
+          (!e->lvalue && !e->xvalue))
+        return TemplateArgument{e->type};
+      return TemplateArgument{ctx.types.ref(e->type, e->xvalue)};
+    };
+    if (node.op == "requires") {
       p.scopes = {scope};
       p.ns = def.scope;
       p.template_depth = 1;
@@ -3319,7 +3307,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       if (method_bindings)
         local_bindings = *method_bindings;
       for (const auto &rp : node.req_params) {
-        auto tr = resolve_req_type(rp.type, rp.loc);
+        auto tr = resolve_type(rp.type, rp.loc);
         if (!tr || !*tr || (*tr)->k == K::Void)
           return ctx.literal(node.loc, ctx.types[K::Bool], 0);
         auto *v = ctx.variable(rp.name, *tr, rp.loc, Storage::Parameter);
@@ -3328,7 +3316,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       }
       for (const auto &req : node.requirements) {
         if (req.kind == DependentValue::Requirement::Kind::Type) {
-          auto tr = resolve_req_type(req.type, req.loc);
+          auto tr = resolve_type(req.type, req.loc);
           if (!tr)
             return ctx.literal(node.loc, ctx.types[K::Bool], 0);
           continue;
@@ -3381,23 +3369,10 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
             vector<TemplateArgument> cargs;
             cargs.push_back({res_t});
             for (const auto &a : req.return_concept_args) {
-              if (a.type_param) {
-                auto index = *a.type_param;
-                Ty t = nullptr;
-                t = bound_type(index, node.loc);
-                if (!t)
-                  return ctx.literal(node.loc, ctx.types[K::Bool], 0);
-                cargs.push_back({t});
-              } else if (a.scalar_type) {
-                cargs.push_back({ctx.types[*a.scalar_type]});
-              } else {
-                auto argument = env;
-                argument.parameters = &local_bindings;
-                auto val = a.value->substitute(argument);
-                if (!val)
-                  return ctx.literal(node.loc, ctx.types[K::Bool], 0);
-                cargs.push_back({(*val)->type, *val});
-              }
+              auto arg = form_argument(a, req.loc, &local_bindings);
+              if (!arg)
+                return ctx.literal(node.loc, ctx.types[K::Bool], 0);
+              cargs.push_back(*arg);
             }
             try {
               Expr ok =
@@ -3434,46 +3409,10 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       vector<TemplateArgument> args;
       args.reserve(node.concept_args.size());
       for (auto &a : node.concept_args) {
-        if (a.type_param) {
-          auto index = *a.type_param;
-          if (index >= def.params.size())
-            return failure("unbound type template parameter", "E.template",
-                           node.loc);
-          Ty t = nullptr;
-          t = bound_type(index, node.loc);
-          if (!t)
-            return failure("unbound type template parameter", "E.template",
-                           node.loc);
-          args.push_back({t});
-        } else if (a.scalar_type) {
-          args.push_back({ctx.types[*a.scalar_type]});
-        } else if (a.decltype_expr) {
-          auto operand = env;
-          operand.unevaluated = true;
-          auto val = a.decltype_expr->substitute(operand);
-          if (!val)
-            return val;
-          Expr e = *val;
-          Ty t = nullptr;
-          if (!e->parenthesized &&
-              ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
-            t = e->var->type;
-          else if (!e->parenthesized && e->kind == N::Function && e->type)
-            t = e->type;
-          else if (!e->type)
-            return failure("decltype of unresolved overloaded function",
-                           "E.type.decltype", node.loc);
-          else if (e->lvalue || e->xvalue)
-            t = ctx.types.ref(e->type, e->xvalue);
-          else
-            t = e->type;
-          args.push_back({t});
-        } else {
-          auto val = self_fn(self_fn, *a.value);
-          if (!val)
-            return val;
-          args.push_back({(*val)->type, *val});
-        }
+        auto arg = form_argument(a, node.loc);
+        if (!arg)
+          return std::unexpected(arg.error());
+        args.push_back(*arg);
       }
       try {
         return p.apply_variable(*c, node.loc, TemplateArguments(args), p, 0);
@@ -3687,25 +3626,10 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
           vector<TemplateArgument> targs;
           targs.reserve(node.callee_template_args.size());
           for (auto &a : node.callee_template_args) {
-            if (a.type_param) {
-              auto idx = *a.type_param;
-              if (idx >= def.params.size())
-                return failure("unbound type template parameter", "E.template",
-                               node.loc);
-              Ty t = nullptr;
-              t = bound_type(idx, node.loc);
-              if (!t)
-                return failure("unbound type template parameter", "E.template",
-                               node.loc);
-              targs.push_back({t});
-            } else if (a.scalar_type) {
-              targs.push_back({ctx.types[*a.scalar_type]});
-            } else {
-              auto val = self_fn(self_fn, *a.value);
-              if (!val)
-                return val;
-              targs.push_back({(*val)->type, *val});
-            }
+            auto arg = form_argument(a, node.loc);
+            if (!arg)
+              return std::unexpected(arg.error());
+            targs.push_back(*arg);
           }
           set = p.specialize(full, TemplateArguments(std::move(targs)),
                              eval_args, node.loc);

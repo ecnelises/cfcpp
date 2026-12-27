@@ -373,16 +373,7 @@ struct DependentValue {
   string callee_name;
   bool is_member_call = false;
   vector<ValuePattern> call_args;
-  struct ConceptArg {
-    std::optional<size_t> type_param;
-    std::optional<K> scalar_type;
-    ValuePattern value;
-    ValuePattern decltype_expr;
-  };
-  vector<ConceptArg> callee_template_args;
-  string concept_name;
-  vector<ConceptArg> concept_args;
-  // Requires-expression parameters and lambda signatures use the same
+  // Template arguments, requirements and lambda signatures share
   // restricted type-ids, with positional references into a template head.
   struct LocalType {
     std::optional<size_t> type_param;
@@ -395,6 +386,15 @@ struct DependentValue {
     Json json() const;
     DependentType pattern(Context &ctx, const Loc &loc) const;
   };
+  struct ConceptArg {
+    std::optional<LocalType> type;
+    ValuePattern expression;
+    bool is_decltype = false;
+    Json json() const;
+  };
+  vector<ConceptArg> callee_template_args;
+  string concept_name;
+  vector<ConceptArg> concept_args;
   struct LocalParameter {
     string name;
     Loc loc;

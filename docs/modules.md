@@ -577,6 +577,15 @@ specialization cache entries. A named refinement wins in either
 declaration order. Two separately defined concepts with identical
 bodies still produce distinct atomic constraints.
 
+The [type argument fixture](../tests/conformance/cases/modules/semantic-concept-types.cpp)
+also exercises type arguments in concept-ids, compound requirements and
+explicit function template calls. These share the representation used
+for local parameter types, including a dependent member path, optional
+`const` and a pointer or reference layer. The image reader checks the
+parameter position and indirection kind. Invalid substitutions, including
+forming a pointer to a reference, can make the constraint unsatisfied.
+The representation does not yet cover arbitrary declarators here.
+
 The [provider](../tests/conformance/cases/modules/units/semantic_concept_id.cppm)
 also constrains a template template parameter. The parameter's lexical
 scope supplies the module during parsing, before it has an entity name.

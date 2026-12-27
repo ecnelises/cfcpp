@@ -3941,3 +3941,10 @@ support = "partial"
 positive = ["templates/constraint-mapping-alias", "templates/constraint-mapping-cv"]
 boundary = ["modules/semantic-alias-mapping"]
 negative = ["diagnostics/constraint-mapping-pointee", "diagnostics/constraint-mapping-distinct"]
+
+[module-concept-compound-type]
+clause = "module.interface"
+claim = "Import concept-ids, compound requirements and explicit calls with qualified, indirect or dependent member type arguments through a standalone semantic module interface."
+support = "partial"
+positive = ["modules/semantic-concept-types"]
+boundary = ["modules/semantic-alias-mapping", "modules/semantic-concept-id"]

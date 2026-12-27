@@ -3149,6 +3149,30 @@ export template<class T> struct Box {
             (self.path / unit).unlink()
             self.check_result(*flags, "--module-file=aliases.cfmi", user)
 
+        def test_semantic_concept_types(self):
+            unit = "semantic_concept_types.cppm"
+            user = "semantic-concept-types.cpp"
+            self.fixture(unit)
+            self.fixture(user)
+            flags = ("--target=vm", "-std=c++23")
+            self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                        "-o", "types.cfmi")
+            (self.path / unit).unlink()
+            self.check_result(*flags, "--module-file=types.cfmi", user)
+            saved = json.loads((self.path / "types.cfmi").read_text())
+            self.assertNotIn("tokens", saved["units"][0])
+            for key, value in (("index", 9), ("ref", "invalid"), ("members", ["x::y"])):
+                image = copy.deepcopy(saved)
+                templates = image["units"][0]["declarations"]["templates"]
+                concept = next(item for item in templates if item["name"] == "Indirect")
+                arg = concept["constraint"]["arguments"][0]
+                self.assertEqual(arg["kind"], "type")
+                self.assertEqual(arg["type"]["ref"], "pointer")
+                arg["type"][key] = value
+                self.write("bad.cfmi", json.dumps(image))
+                self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                "--module-file=bad.cfmi", user)
+
         def test_semantic_concept_id(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_concept_id.cppm",

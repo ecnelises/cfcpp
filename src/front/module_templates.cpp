@@ -44,26 +44,15 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
   }
   for (auto &a : node->call_args)
     a = rebind_enums(a, ctx, scope);
-  for (auto &a : node->callee_template_args) {
-    if (a.value)
-      a.value = rebind_enums(a.value, ctx, scope);
-    if (a.decltype_expr)
-      a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
-  }
-  for (auto &a : node->concept_args) {
-    if (a.value)
-      a.value = rebind_enums(a.value, ctx, scope);
-    if (a.decltype_expr)
-      a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
-  }
+  auto rebind_arguments = [&](auto &args) {
+    for (auto &a : args)
+      a.expression = rebind_enums(a.expression, ctx, scope);
+  };
+  rebind_arguments(node->callee_template_args);
+  rebind_arguments(node->concept_args);
   for (auto &req : node->requirements) {
     req.expr = rebind_enums(req.expr, ctx, scope);
-    for (auto &a : req.return_concept_args) {
-      if (a.value)
-        a.value = rebind_enums(a.value, ctx, scope);
-      if (a.decltype_expr)
-        a.decltype_expr = rebind_enums(a.decltype_expr, ctx, scope);
-    }
+    rebind_arguments(req.return_concept_args);
   }
   for (auto &el : node->elements)
     el.value = rebind_enums(el.value, ctx, scope);
