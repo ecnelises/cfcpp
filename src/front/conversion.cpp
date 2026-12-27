@@ -147,14 +147,19 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   if (to->k == K::Void && explicit_cast)
     return ctx.make(N::Cast, loc, to, {e});
   if (e->type->object() && (!to->object() || explicit_cast)) {
-    auto result = select_conversion(e, to, direct);
+    auto result = to->ref() ? select_initialization(e, to, direct)
+                            : select_conversion(e, to, direct);
     if (result) {
       auto f = *result;
+      if (f->ctor) {
+        trace.step("converting-constructor", "class.conv.ctor", f);
+        return convert(invoke_constructor(*to->elem->record, f, {e}, loc), to);
+      }
       trace.step("conversion-function", "class.conv.fct", f);
       return convert(invoke(f, {}, e, loc), to,
                      list ? Conversion::CopyList : Conversion::Implicit);
     }
-    if (!(to->ref() ? to->elem : to)->object()) {
+    if (!to->object()) {
       if (auto f = result.error().deleted)
         diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
       if (result.error().kind == OverloadFailure::Ambiguous)
@@ -277,8 +282,8 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
       trace.step("converting-constructor", "class.conv.ctor", result->fn);
       return result;
     }
-    bool has_constructors;
-    auto selected = select_copy(e, to, &has_constructors);
+    bool has_constructors = false;
+    auto selected = select_initialization(e, to, false, &has_constructors);
     if (!selected) {
       if (auto f = selected.error().deleted)
         diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");

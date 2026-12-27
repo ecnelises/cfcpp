@@ -306,12 +306,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       if (args.size() == 1 && value->text != "designated") {
         auto arg = args.front();
         auto source = arg->type;
-        if (value->text == "direct") {
-          if (source && source->object())
-            if (auto conversion = conversion_function(arg, type, true))
-              arg = invoke(conversion, {}, arg, arg->loc);
-          return convert(arg, type);
-        }
+        if (value->text == "direct")
+          return convert(arg, type, Conversion::Direct);
         // [dcl.init.list] A single reference-related element binds
         // directly. Otherwise copy-list-initialize a result object, so
         // aggregate initialization, narrowing and explicit constructors

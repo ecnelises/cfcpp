@@ -4058,3 +4058,11 @@ support = "partial"
 positive = ["initialization/copy-competition", "initialization/copy-competition-template"]
 negative = ["diagnostics/copy-competition", "diagnostics/copy-competition-deleted", "diagnostics/copy-competition-access", "diagnostics/copy-two-conversions"]
 boundary = ["initialization/copy-competition-unused", "initialization/copy-competition-derived", "diagnostics/copy-competition-outer"]
+
+[reference-conversion-selection]
+clause = "dcl.init.ref"
+claim = "Try a compatible lvalue binding before constructing a class temporary, and share overload, access and exception checks with reference traits."
+support = "partial"
+positive = ["initialization/reference-lvalue-priority", "initialization/reference-competition"]
+negative = ["diagnostics/reference-competition-ambiguous", "diagnostics/reference-competition-deleted"]
+boundary = ["library/reference-conversion-traits", "library/reference-temporary-selection"]

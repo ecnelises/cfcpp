@@ -700,9 +700,10 @@ std::partial_ordering Parser::compare_conversions(Expr operand, Ty first, int a,
       // A conversion function can be available for both destinations
       // but lose to a constructor for one of them. Compare the actual
       // winning sequences, including deleted candidates.
-      auto result = dest->object() && operand->type->plain != dest->plain
-                        ? select_copy(operand, dest)
-                        : select_conversion(operand, dest);
+      auto result =
+          dest->ref() || (dest->object() && operand->type->plain != dest->plain)
+              ? select_initialization(operand, dest)
+              : select_conversion(operand, dest);
       return result ? *result : result.error().deleted;
     };
     auto fn = selected(first);

@@ -150,16 +150,51 @@ Parser::Selection Parser::select_conversion(Expr object, Ty target,
 // the first constructor parameter and the conversion function's object
 // parameter against the same initializer. Neither may use another
 // user-defined conversion, even when there is only one candidate.
-Parser::Selection Parser::select_copy(Expr source, Ty target,
-                                      bool *has_constructors) {
-  complete_class(target, source->loc);
-  auto &name = target->record->name;
+Parser::Selection Parser::select_initialization(Expr source, Ty target,
+                                                bool direct,
+                                                bool *has_constructors) {
+  auto dest = target->ref() ? target->elem : target;
+  auto methods =
+      conversion_candidates(source, target, direct, IntegralContext::None);
+  if (target->ref()) {
+    auto related = [&](Ty type) {
+      if (similar_types(type, dest))
+        return true;
+      if (!type->object() || !dest->object())
+        return false;
+      complete_class(type, source->loc);
+      return type->record->offset_to(dest->record, false) != -1;
+    };
+    if (related(source->type))
+      return std::unexpected(Rejection{OverloadFailure::NoMatch});
+    // [dcl.init.ref] Direct binding to a compatible lvalue precedes
+    // constructing a temporary. An lvalue of an unrelated scalar type
+    // would still require a converted temporary.
+    if (target->k == K::Ref) {
+      Overloads lvalues;
+      for (auto f : methods)
+        if (f->result->k == K::Ref && related(f->result->elem))
+          lvalues.push_back(f);
+      auto match = best_overload(lvalues, {}, source, false, nullptr, target);
+      if (match || match.error().kind != OverloadFailure::NoMatch ||
+          !dest->is_const || dest->is_volatile)
+        return match;
+    }
+    auto binding = best_overload(methods, {}, source, false, nullptr, target);
+    if (!dest->object() || (binding && (*binding)->result->k == K::RRef))
+      return binding;
+    // For an indirectly bound class temporary, enumerate non-explicit
+    // constructors even when direct reference initialization also admits
+    // explicit conversion functions.
+  }
+  complete_class(dest, source->loc);
+  if (!dest->object() || dest->incomplete())
+    return best_overload(methods, {}, source, false, nullptr, target);
+  auto &name = dest->record->name;
   auto choices = converting_constructors(name + "::" + unqualified(name),
                                          {source}, source->loc);
   if (has_constructors)
     *has_constructors = !choices.empty();
-  auto methods =
-      conversion_candidates(source, target, false, IntegralContext::None);
   if (methods.empty())
     return best_overload(choices, {source}, nullptr, false);
   choices.insert(choices.end(), methods.begin(), methods.end());
@@ -405,9 +440,13 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   }
   Ty from = e->type;
   bool reference = to->ref();
-  if (user_conversion && reference && from->object() &&
-      viable(select_conversion(e, to)))
-    return 4;
+  if (user_conversion && reference && from->object()) {
+    auto match = select_initialization(e, to);
+    if (viable(match))
+      return 4;
+    if (match.error().kind != OverloadFailure::NoMatch)
+      return 99;
+  }
   if (to->ref()) {
     auto t = to->elem;
     bool same = similar_types(from, t);
@@ -497,13 +536,9 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   // operator T&() bind to T&& via an invented copy ([dcl.init.ref]).
   complete_class(to, e->loc);
   if (to->object() && !to->incomplete()) {
-    if (!reference)
-      return viable(select_copy(e, to)) ? 4 : 99;
-    const auto &record = to->record->name;
-    auto set = converting_constructors(record + "::" + unqualified(record), {e},
-                                       e->loc);
-    if (viable(best_overload(set, {e}, nullptr, false)))
-      return 4;
+    if (reference && from->object())
+      return 99;
+    return viable(select_initialization(e, to)) ? 4 : 99;
   } else if (!reference && from->object() && viable(select_conversion(e, to)))
     return 4;
   return 99;

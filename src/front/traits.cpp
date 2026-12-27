@@ -296,6 +296,25 @@ Expr Parser::trait() {
     return !plan.deleted && available(plan.selected) &&
            (!trivial || plan.trivial) && (!nonthrowing || plan.no_throw);
   };
+  // When a reference binds to a converted temporary, the selected
+  // constructor and the temporary's destructor both affect viability.
+  // A direct binding to an existing object needs no destructor.
+  auto reference_conversion = [&](Expr source, Ty target, Function *selected,
+                                  bool nonthrowing) {
+    if (!available(selected))
+      return false;
+    auto result = selected->ctor ? target->elem : selected->result;
+    if (result->object()) {
+      auto destroy = destruction_of(result);
+      if (result->record->abstract || destroy.deleted ||
+          !available(destroy.method) || (nonthrowing && !destroy.no_throw))
+        return false;
+    }
+    if (selected->ctor)
+      return inherited_viable(*target->elem->record, selected, {source}, loc,
+                              nonthrowing);
+    return !nonthrowing || is_noexcept(selected);
+  };
   auto test = [&]() -> bool {
     if (op == "is_from_primary") {
       // [iterator.assoc.types] Selecting an iterator_traits specialization
@@ -448,8 +467,13 @@ Expr Parser::trait() {
                !destruction_of(dest).deleted &&
                (op == "is_convertible" || plan.no_throw);
       }
+      if (dest->ref() && rank(expr, dest, false) >= 99) {
+        auto match = select_initialization(expr, dest);
+        return match && reference_conversion(expr, dest, *match,
+                                             op == "is_nothrow_convertible");
+      }
       if (dest->object() && rank(expr, dest, false) >= 99) {
-        auto match = select_copy(expr, dest);
+        auto match = select_initialization(expr, dest);
         if (!match || !available(*match) || dest->record->abstract ||
             destruction_of(dest).deleted ||
             !available(destruction_of(dest).method))
@@ -470,10 +494,12 @@ Expr Parser::trait() {
         return false;
       auto expr = arg(source);
       bool direct = op == "reference_constructs_from_temporary";
-      if (auto method = conversion_function(expr, t, direct))
-        source = method->result;
-      else if (rank(expr, t) >= 99)
-        return false;
+      if (rank(expr, t, false) >= 99) {
+        auto match = select_initialization(expr, t, direct);
+        if (!match || !reference_conversion(expr, t, *match, false))
+          return false;
+        source = (*match)->ctor ? t->elem : (*match)->result;
+      }
       if (!source->ref())
         return source->k != K::Fn;
       auto origin = source->elem;
@@ -506,6 +532,12 @@ Expr Parser::trait() {
         auto value = arg(rest.front());
         if (t->k == K::Bool && value->type->k == K::Null)
           return true;
+        if (t->ref() && rank(value, t, false) >= 99) {
+          auto match = select_initialization(value, t, true);
+          return match && op != "is_trivially_constructible" &&
+                 reference_conversion(value, t, *match,
+                                      op == "is_nothrow_constructible");
+        }
         if (auto method = conversion_function(value, t, true))
           return available(method) && op != "is_trivially_constructible" &&
                  (op != "is_nothrow_constructible" || is_noexcept(method));
@@ -615,7 +647,7 @@ Expr Parser::trait() {
         if (rank(source, dest) >= 99)
           return false;
         if (rank(source, dest, false) >= 99) {
-          auto selected = select_copy(source, dest);
+          auto selected = select_initialization(source, dest);
           if (trivial_only || !selected || !available(*selected))
             return false;
           if (nonthrowing && !is_noexcept(*selected))
