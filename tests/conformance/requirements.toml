@@ -4065,14 +4065,27 @@ claim = "Try a compatible lvalue binding before constructing a class temporary, 
 support = "partial"
 positive = ["initialization/reference-lvalue-priority", "initialization/reference-competition"]
 negative = ["diagnostics/reference-competition-ambiguous", "diagnostics/reference-competition-deleted"]
-boundary = ["library/reference-conversion-traits", "library/reference-temporary-selection"]
+boundary = ["library/reference-conversion-traits"]
+
+[reference-temporary-overloads]
+clause = "meta.unary.prop"
+years = [23, 26]
+claim = "Distinguish a materialized class temporary, compatible glvalue binding and invalid conversion in the reference-from-temporary traits."
+support = "partial"
+boundary = ["library/reference-temporary-selection"]
 
 [trait-ctor-arguments]
 clause = "meta.unary.prop"
 claim = "Check conversion, transfer and destruction of constructor parameters and the exception behavior of omitted arguments when probing construction and conversion."
 support = "partial"
 positive = ["library/trait-ctor-omitted", "templates/trait-ctor-argument"]
-boundary = ["library/trait-ctor-parameter", "library/trait-ctor-conversion", "library/trait-convert-result", "language/defaulted-except-argument"]
+boundary = ["library/trait-ctor-parameter", "library/trait-ctor-conversion", "language/defaulted-except-argument"]
+
+[trait-conversion-transfer]
+clause = "meta.rel"
+claim = "Check the transfer of a conversion function result and any required temporary destruction in convertibility traits."
+support = "partial"
+boundary = ["library/trait-convert-result"]
 
 [parenthesized-aggregate]
 clause = "dcl.init"
@@ -4080,7 +4093,14 @@ claim = "Distinguish parenthesized aggregate and array initialization from brace
 support = "partial"
 positive = ["initialization/paren-aggregate-order", "initialization/paren-aggregate-default"]
 negative = ["diagnostics/paren-aggregate-elision", "diagnostics/paren-array-elision", "diagnostics/paren-aggregate-copy-list", "diagnostics/paren-aggregate-narrow"]
-boundary = ["initialization/aggregate-paren-temporary", "initialization/aggregate-nested-temporary", "library/trait-aggregate-elements", "library/trait-array-elements"]
+boundary = ["initialization/aggregate-paren-temporary", "library/trait-aggregate-elements", "library/trait-array-elements"]
+
+[aggregate-temporary-duration]
+clause = "class.temporary"
+claim = "Track reference member temporaries and initializer list backing arrays across braced and parenthesized aggregate initialization."
+support = "partial"
+positive = ["initialization/aggregate-nested-temporary"]
+boundary = ["initialization/aggregate-paren-temporary", "initialization/initializer-list-aggregate-lifetime"]
 
 [aggregate-element-copy-list]
 clause = "dcl.init.list"
@@ -4091,11 +4111,17 @@ negative = ["diagnostics/aggregate-omitted-explicit", "diagnostics/array-nested-
 
 [parenthesized-list-argument]
 clause = "over.match.ctor"
-claim = "Consider implicit copy and move constructors for a single braced argument in parentheses, and keep list-initialization phase two distinct."
+claim = "Consider implicit copy and move constructors for a single braced argument in parentheses."
 support = "partial"
 positive = ["initialization/paren-single-list", "initialization/paren-list-overload", "initialization/initializer-list-paren"]
-negative = ["diagnostics/initializer-list-paren-pack", "diagnostics/initializer-list-paren-scalar", "diagnostics/paren-list-explicit", "diagnostics/list-second-phase-copy"]
-boundary = ["initialization/initializer-list-aggregate-lifetime"]
+negative = ["diagnostics/initializer-list-paren-pack", "diagnostics/initializer-list-paren-scalar", "diagnostics/paren-list-explicit"]
+
+[nested-list-copy-parameter]
+clause = "over.ics.list"
+claim = "Distinguish a single braced argument in parentheses from the second phase of list-initialization when converting to a copy parameter."
+support = "partial"
+positive = ["initialization/paren-single-list", "initialization/paren-list-overload"]
+negative = ["diagnostics/list-second-phase-copy"]
 
 [constraint-concept-argument]
 clause = "temp.constr.normal"

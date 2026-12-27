@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "A parenthesized aggregate accepts narrowing, initializes elements in order and uses default member initializers."
-clauses = ["dcl.init", "dcl.init.aggr", "intro.execution"]
+clauses = ["dcl.init", "dcl.init.aggr", "dcl.init.list", "intro.execution"]
 mode = "run"
 result = 42
 */
