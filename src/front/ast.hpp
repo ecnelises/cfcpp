@@ -654,8 +654,11 @@ struct TemplateParam {
   TemplateKind template_kind = TemplateKind::Type;
   Tokens template_constraint;
   ValuePattern template_constraint_expr;
-  // A nested default can number its parameters after the enclosing head.
+  // A nested default or constraint can index earlier parameters of
+  // several enclosing heads. Store the lexical order with its expression.
   std::shared_ptr<const Template> default_context;
+  std::shared_ptr<const Template> template_constraint_context;
+  Template parameter_head(const Loc &loc) const;
   string template_scope;
   Record *template_owner = nullptr;
   std::shared_ptr<const DependentType> default_type;
@@ -679,6 +682,7 @@ struct Template {
   vector<TemplateParam> params;
   Tokens body, constraint, trailing, conversion_type;
   ValuePattern constraint_expr;
+  std::shared_ptr<const Template> constraint_context;
   // A declaration image supplies canonical tokens for ordering and linkage.
   // Satisfaction still substitutes the bound expression, without lookup.
   bool semantic_constraint = false;

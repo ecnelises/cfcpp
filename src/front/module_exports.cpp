@@ -69,6 +69,8 @@ Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
       param["declaration"] = spell(p.declared);
     if (p.default_context)
       param["outer_default"] = true;
+    if (p.template_constraint_context)
+      param["outer_constraint"] = true;
     if (p.template_constraint_expr &&
         (semantic || p.template_constraint.empty()))
       param["head_constraint"] = p.template_constraint_expr->json();

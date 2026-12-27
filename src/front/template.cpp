@@ -169,6 +169,20 @@ Ty Parser::template_argument(const TemplateParam &param) {
   return nullptr;
 }
 
+Template TemplateParam::parameter_head(const Loc &loc) const {
+  Template head;
+  head.name = name;
+  head.loc = loc;
+  head.record = true;
+  head.params = *template_params;
+  head.constraint = template_constraint;
+  head.constraint_expr = template_constraint_expr;
+  head.constraint_context = template_constraint_context;
+  head.scope = template_scope;
+  head.owner = template_owner;
+  return head;
+}
+
 // [temp.param, temp.names] Bind the arguments against the parameter
 // before applying the supplied template. Its own scope determines the
 // defaults, conversions and constraints. Pass the resulting bindings to
@@ -197,15 +211,7 @@ std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
         std::ranges::all_of(
             params, [](auto &p) { return p.type && !p.template_params; }))
       break;
-    Template head;
-    head.name = name;
-    head.loc = loc;
-    head.record = true;
-    head.params = params;
-    head.constraint = param.template_constraint;
-    head.constraint_expr = param.template_constraint_expr;
-    head.scope = param.template_scope;
-    head.owner = param.template_owner;
+    auto head = param.parameter_head(loc);
     head.environment.assign(scopes.begin(), scope.base());
     auto use = std::make_unique<Parser>(ctx, Tokens{});
     use->template_depth = template_depth + 1;
@@ -228,8 +234,27 @@ std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
 }
 namespace {
 void resolve_parameter_defaults(Context &ctx, Template &def,
-                                const Template *outer = nullptr) {
+                                std::span<const TemplateParam> outer = {}) {
   std::shared_ptr<Template> combined;
+  auto context_for =
+      [&](const Tokens &tokens) -> std::shared_ptr<const Template> {
+    // A lexical binding takes precedence over a namespace declaration
+    // with the same spelling. Inner-only expressions retain local indices.
+    if (outer.empty() || !std::ranges::any_of(tokens, [&](const Token &token) {
+          return token.id() &&
+                 std::ranges::find(outer, token.text, &TemplateParam::name) !=
+                     outer.end();
+        }))
+      return {};
+    if (!combined) {
+      combined = std::make_shared<Template>(def);
+      combined->params.insert(combined->params.begin(), outer.begin(),
+                              outer.end());
+    }
+    return combined;
+  };
+  if (!outer.empty())
+    def.constraint_context = context_for(def.constraint);
   // Each default has its own context. A later redeclaration may
   // rename these parameters, so retain positions and declaration sites.
   for (size_t i = 0; i < def.params.size(); ++i) {
@@ -243,20 +268,7 @@ void resolve_parameter_defaults(Context &ctx, Template &def,
                      hidden.end();
         }))
       continue;
-    // Resolve the lexical parameter before considering namespace classes
-    // with the same spelling. Inner-only defaults retain local indices.
-    if (outer && std::ranges::any_of(param.fallback, [&](const Token &token) {
-          return token.id() &&
-                 std::ranges::find(outer->params, token.text,
-                                   &TemplateParam::name) != outer->params.end();
-        })) {
-      if (!combined) {
-        combined = std::make_shared<Template>(def);
-        combined->params.insert(combined->params.begin(), outer->params.begin(),
-                                outer->params.end());
-      }
-      param.default_context = combined;
-    }
+    param.default_context = context_for(param.fallback);
     const auto &context = param.default_context ? *param.default_context : def;
     if (param.type) {
       if (auto type = DependentType::parse(ctx, context, param.fallback))
@@ -307,7 +319,8 @@ void check_template_binding(const Template &def, const Token &name) {
          "E.template.shadow");
 }
 
-void Parser::template_parameters(Template &def) {
+void Parser::template_parameters(Template &def,
+                                 std::span<const TemplateParam> outer) {
   auto loc = def.loc;
   auto parameters = template_args();
   for (auto &part : parameters) {
@@ -325,10 +338,12 @@ void Parser::template_parameters(Template &def) {
       signature.loc = loc;
       signature.scope = scope_name();
       signature.owner = owner;
-      nested.template_parameters(signature);
-      resolve_parameter_defaults(ctx, signature, &def);
+      vector<TemplateParam> enclosing(outer.begin(), outer.end());
+      enclosing.insert(enclosing.end(), def.params.begin(), def.params.end());
+      nested.template_parameters(signature, enclosing);
       if (nested.is("requires"))
         nested.add_constraint(signature, nested.requires_clause());
+      resolve_parameter_defaults(ctx, signature, enclosing);
       if (nested.is("auto") || nested.is("concept")) {
         since(26, nested.peek().loc, "variable or concept template parameter");
         param.template_kind =
@@ -339,9 +354,14 @@ void Parser::template_parameters(Template &def) {
                      "E.template.parameter");
       } else if (!nested.is("class") && !nested.is("typename"))
         nested.error("expected a template parameter kind");
-      if (!signature.constraint.empty())
+      if (!signature.constraint.empty()) {
+        param.template_constraint_context = signature.constraint_context;
+        const auto &context = signature.constraint_context
+                                  ? *signature.constraint_context
+                                  : signature;
         param.template_constraint_expr =
-            DependentValue::parse(ctx, signature, signature.constraint);
+            DependentValue::parse(ctx, context, signature.constraint);
+      }
       param.template_constraint = std::move(signature.constraint);
       param.template_scope = scope_name();
       param.template_owner = owner;
@@ -2583,10 +2603,10 @@ string Parser::bind(const Template &def, TemplateArguments args,
   // as the signature and body, including defaults supplied by reflection.
   const auto *member =
       def.func_pattern ? def.func_pattern->member_context.get() : nullptr;
-  if (!def.environment.empty() &&
-      (member || std::ranges::any_of(def.params, [](auto &p) {
-         return bool(p.default_context);
-       }))) {
+  if (!def.environment.empty() && (member || def.constraint_context ||
+                                   std::ranges::any_of(def.params, [](auto &p) {
+                                     return bool(p.default_context);
+                                   }))) {
     const auto &outer = def.environment.back();
     auto &scope = scopes.back();
     scope.names.insert(outer.names.begin(), outer.names.end());

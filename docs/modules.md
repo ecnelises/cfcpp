@@ -539,12 +539,17 @@ the supplied template declares a different default for its second
 parameter. Integer defaults can also refer to earlier parameters
 of the same head. For defaults such as `Y = const Outer*` and
 `J = N + I`, the image marks the combined parameter list. Its prefix
-contains the preceding outer parameters, followed by the inner ones.
-The reader checks default indices against just the declarations visible
-at that point. A head constraint such as `requires (J > I)` has its own
-expression tree and is evaluated before applying the supplied template.
-More distant enclosing bindings and constraints outside the supported
-expression grammar still require replay.
+contains earlier parameters from each enclosing list in lexical order,
+followed by the inner ones. For an inner `I + M + N` inside heads that
+introduce `N`, `M` and then `I`, the three indices are 2, 1 and 0.
+The reader checks each default against only declarations visible there.
+An `outer_constraint` flag gives a head constraint access to the same
+prefix. The constraint can use all of its own parameters, including
+ones bound by default, before the supplied template is applied. The
+[nested tests](../tests/conformance/cases/modules/semantic-ttp.cpp)
+also distinguish defaults on a receiving template from defaults written
+on the forwarding head. Constraints outside the supported expression
+grammar still require replay.
 
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for declarators, bodies,

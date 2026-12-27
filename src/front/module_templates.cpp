@@ -120,6 +120,7 @@ ModuleDeclarations::TemplateParameter::capture_all(
     item.name = param.name;
     item.is_pack = param.pack;
     item.outer_default = bool(param.default_context);
+    item.outer_constraint = bool(param.template_constraint_context);
     item.head_constraint = param.template_constraint_expr;
     if (param.template_params) {
       item.is_template = true;
@@ -532,7 +533,8 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
 
 vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
     Context &ctx, const ModuleScope &scope,
-    std::span<const TemplateParameter> params, const Loc &loc, bool function) {
+    std::span<const TemplateParameter> params, const Loc &loc, bool function,
+    std::span<const TemplateParam> outer) {
   vector<TemplateParam> out;
   out.reserve(params.size());
   for (size_t pi = 0; pi < params.size(); ++pi) {
@@ -548,24 +550,27 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
       if (item.is_pack || item.template_params.empty() || item.fallback ||
           item.default_value)
         invalid(loc, "invalid template template parameter");
+      vector<TemplateParam> enclosing(outer.begin(), outer.end());
+      enclosing.insert(enclosing.end(), out.begin(), out.end() - 1);
       param.template_params =
-          intern_all(ctx, scope, item.template_params, loc, false);
+          intern_all(ctx, scope, item.template_params, loc, false, enclosing);
       param.template_scope = scope.prefix;
       param.template_constraint_expr =
           rebind_enums(item.head_constraint, ctx, scope);
-      std::shared_ptr<Template> combined;
-      for (size_t i = 0; i < item.template_params.size(); ++i) {
-        if (!item.template_params[i].outer_default)
-          continue;
-        if (!combined) {
-          combined = std::make_shared<Template>();
-          combined->scope = scope.prefix;
-          combined->params.assign(out.begin(), out.end() - 1);
-          combined->params.insert(combined->params.end(),
-                                  param.template_params->begin(),
-                                  param.template_params->end());
-        }
-        (*param.template_params)[i].default_context = combined;
+      if (item.outer_constraint ||
+          std::ranges::any_of(item.template_params,
+                              &TemplateParameter::outer_default)) {
+        auto combined = std::make_shared<Template>();
+        combined->scope = scope.prefix;
+        combined->params = std::move(enclosing);
+        combined->params.insert(combined->params.end(),
+                                param.template_params->begin(),
+                                param.template_params->end());
+        if (item.outer_constraint)
+          param.template_constraint_context = combined;
+        for (size_t i = 0; i < item.template_params.size(); ++i)
+          if (item.template_params[i].outer_default)
+            (*param.template_params)[i].default_context = combined;
       }
     } else if (!item.is_type()) {
       if (item.value_type_desc) {

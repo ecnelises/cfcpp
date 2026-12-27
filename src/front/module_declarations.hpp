@@ -289,6 +289,7 @@ struct ModuleDeclarations {
     bool is_pack = false;
     bool is_template = false;
     bool outer_default = false;
+    bool outer_constraint = false;
     ValuePattern head_constraint;
     vector<TemplateParameter> template_params;
     std::optional<Type> value_type_desc;
@@ -305,7 +306,7 @@ struct ModuleDeclarations {
     static vector<TemplateParam>
     intern_all(Context &ctx, const ModuleScope &scope,
                std::span<const TemplateParameter> params, const Loc &loc,
-               bool function);
+               bool function, std::span<const TemplateParam> outer = {});
   };
   struct ClassTemplate {
     struct TemplateBase {

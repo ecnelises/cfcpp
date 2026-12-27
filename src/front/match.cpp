@@ -292,15 +292,15 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
   if ((param.template_constraint.empty() && !param.template_constraint_expr) ||
       argument->deduction->constraint.empty())
     return true;
-  Template head;
-  head.params = *param.template_params;
-  head.constraint = param.template_constraint;
-  head.loc = def.loc;
+  auto head = param.parameter_head(def.loc);
   head.scope = param.template_scope.empty() ? def.scope : param.template_scope;
   head.owner = def.owner;
   head.environment = def.environment;
-  if (head.constraint.empty())
-    add_constraint(head, param.template_constraint_expr->canonical_tokens(head));
+  if (head.constraint.empty()) {
+    const auto &context =
+        head.constraint_context ? *head.constraint_context : head;
+    add_constraint(head, head.constraint_expr->canonical_tokens(context));
+  }
   return more_constrained(head, *argument->deduction, false);
 }
 
@@ -360,18 +360,16 @@ Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
   // defaults on that parameter. Resolve them before binding the actual
   // template, which can have different defaults of its own.
   if (head) {
-    Template signature;
-    signature.name = head->name;
-    signature.loc = loc;
-    signature.record = true;
-    signature.params = *head->template_params;
-    signature.scope = head->template_scope;
-    signature.constraint_expr = head->template_constraint_expr;
-    if (outer && std::ranges::any_of(signature.params, [](auto &p) {
-          return bool(p.default_context);
-        }))
+    auto signature = head->parameter_head(loc);
+    // Semantic substitution must not reparse source tokens for a head
+    // that already has a bound constraint expression.
+    if (signature.constraint_expr)
+      signature.semantic_constraint = true;
+    if (outer && (signature.constraint_context ||
+                  std::ranges::any_of(signature.params, [](auto &p) {
+                    return bool(p.default_context);
+                  })))
       signature.environment.push_back(*outer);
-    signature.owner = head->template_owner;
     Parser use(ctx, {});
     auto key = bind_resolved(use, signature, arguments, loc);
     if (!key)

@@ -553,6 +553,8 @@ Json template_parameters(const Parameters &head) {
     if (param.outer_default)
       item["outer_default"] = true;
     if (param.is_template) {
+      if (param.outer_constraint)
+        item["outer_constraint"] = true;
       if (param.head_constraint)
         item["head_constraint"] = param.head_constraint->json();
       item["kind"] = "template";
@@ -635,11 +637,23 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
               p.get("value_type").null());
       item.is_template = true;
       FileSet inner_names;
+      Parameters enclosing;
+      if (outer)
+        enclosing = *outer;
+      enclosing.insert(enclosing.end(), visible.begin(), visible.end());
       item.template_params = template_head(p.at("parameters"), inner_names,
-                                           false, {}, depth + 1, &visible);
+                                           false, {}, depth + 1, &enclosing);
+      if (!p.get("outer_constraint").null()) {
+        require(!enclosing.empty() && p.at("outer_constraint").boolean() &&
+                !p.get("head_constraint").null());
+        item.outer_constraint = true;
+        enclosing.insert(enclosing.end(), item.template_params.begin(),
+                         item.template_params.end());
+      }
       if (!p.get("head_constraint").null())
         item.head_constraint =
-            value(p.at("head_constraint"), item.template_params);
+            value(p.at("head_constraint"),
+                  item.outer_constraint ? enclosing : item.template_params);
     } else if (!p.get("type_desc").null()) {
       require(p.get("value_type").null());
       item.value_type_desc = type(p.at("type_desc"));
@@ -655,7 +669,8 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
                 DependentValue::scalar_kind(vname).has_value());
       item.value_type = vname;
     }
-    require(item.is_template || p.get("head_constraint").null());
+    require(item.is_template || (p.get("head_constraint").null() &&
+                                 p.get("outer_constraint").null()));
     Parameters combined;
     if (!p.get("outer_default").null()) {
       require(

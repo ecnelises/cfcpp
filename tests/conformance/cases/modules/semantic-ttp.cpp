@@ -54,3 +54,13 @@ int main() {
 static_assert(std::is_same_v<OuterType<long, Pair>, Pair<int, const long*>>);
 static_assert(std::is_same_v<OuterValue<40, Count>, Count<2, 42>>);
 static_assert(std::is_same_v<Checked<Count, 42>, Count<1, 42>>);
+
+// The receiving template's own defaults govern its use of the forwarded F.
+static_assert(std::is_same_v<DeepType<long, WrapPair, Pair>, Pair<int, long>>);
+static_assert(std::is_same_v<DeepValue<4, WrapCount, Count>, Count<2, 6>>);
+template <int L, int I>
+concept Accepted = requires { typename Above<L, Count, I>; };
+static_assert(Accepted<41, 41>);
+static_assert(!Accepted<42, 41>);
+static_assert(!Accepted<43, 41>);
+static_assert(std::is_same_v<Above<41, Count, 41>, Count<41, 42>>);

@@ -3796,7 +3796,7 @@ positive = ["language/reflect-injected-base"]
 
 [nested-template-head-import]
 clause = "temp.arg.template"
-claim = "An imported class template parameter forwards another template to a nested head. Its own type and integer defaults bind earlier parameters before applying the supplied template."
+claim = "Imported nested template heads retain type and integer defaults from multiple enclosing lists and check constraints using the enclosing bindings before applying the supplied template."
 support = "partial"
 positive = ["modules/semantic-ttp"]
 negative = ["diagnostics/template-nested-head-kind"]

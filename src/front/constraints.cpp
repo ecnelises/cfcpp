@@ -346,7 +346,10 @@ bool Parser::satisfies(const Template &def, string_view key) {
       ~Leave() { ctx.active_constraints.pop_back(); }
     } leave{ctx};
     try {
-      return decision.satisfied(satisfies_pattern(def, *def.constraint_expr));
+      const auto &context =
+          def.constraint_context ? *def.constraint_context : def;
+      return decision.satisfied(
+          satisfies_pattern(context, *def.constraint_expr));
     } catch (const Error &error) {
       decision.reject(error);
       throw;

@@ -193,10 +193,14 @@ library requirement with a reproducible example.
    `C<const Ts*..., Ts&...>` and `C<(Ns - 1)..., 0, (Ns + 1)...>`.
    Imported nested template template parameters now accept forwarded
    templates. The inner head binds its own type and integer defaults
-   before applying the argument. Defaults can also use the immediately
-   enclosing type or integer parameters. A nested arithmetic constraint
-   is checked during substitution. Extend constraint subsumption across
-   imports and lookup through multiple enclosing heads.
+   before applying the argument. Defaults can refer to type and integer
+   parameters from multiple enclosing lists. A head constraint can use
+   the outer bindings and the inner defaults together. Imported
+   [concept arguments](../tests/conformance/cases/modules/semantic-concept-types.cpp)
+   retain qualified member types, pointer and reference layers.
+   [Alias mappings](../tests/conformance/cases/modules/semantic-alias-mapping.cpp)
+   support composition and defaults in overload ordering. Extend
+   subsumption to more nested constraints and non-type parameter mappings.
    Continue with declarations outside the
    [supported grammar](modules.md#declaration-only-interfaces).
 4. The [reflection](reflection.md) evaluation context keeps staged

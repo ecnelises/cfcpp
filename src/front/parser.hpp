@@ -489,7 +489,8 @@ class Parser {
   void finish_closure(Record &closure);
   Expr lambda();
   Expr lambda_pointer(Expr e, Ty dest);
-  void template_parameters(Template &def);
+  void template_parameters(Template &def,
+                           std::span<const TemplateParam> outer = {});
   Ty template_argument(const TemplateParam &param);
   bool accepts_argument(const Template &def, const TemplateParam &param,
                         Ty argument) const;

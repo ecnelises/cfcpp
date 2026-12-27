@@ -10,6 +10,26 @@ models by digest. The subsequent trace and namespace lookup changes had
 separate checks below. See the [roadmap](ROADMAP.md) for next steps
 and the [implementation guide](status.md) for feature limits.
 
+## Windows x64 handoff
+
+An MSVC Release build of `6139fbd2` on x64 Windows passed all 52,006 VM
+observations from 11,817 sources. C++20 accounted for 14,457, C++23 for
+16,756 and C++26 for 20,793. Both `-O0` and `-O2` ran for executable
+cases. The total includes 2,920 VM-specific checks for undefined,
+erroneous and implementation-policy behavior. These cases do not enter
+the native or reference runs.
+
+The module, ODR, constraint and template parameter check at `9e4b5f3d`
+passed 2,388 observations on each of the VM and two Windows targets
+from 622 sources. The native profiles each executed 1,702 programs.
+The other 686 observations per target checked translation. Independent
+compilation also exercised four declaration-only module interfaces
+after removing their sources, using the provider object and semantic
+image with both optimization levels in all three editions.
+
+Focused suites overlap the full matrix. Counts describe observed
+configurations and do not measure the fraction of a standard implemented.
+
 ## Imported template packs and injected names
 
 The Apple Silicon check based on `e0bafc3a` exercised

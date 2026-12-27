@@ -2254,6 +2254,17 @@ int main(){return first + *second;}""")
             self.assertTrue(outer["outer_default"])
             self.assertEqual(outer["default_value"]["right"]["index"], 1)
             constraint = templates["Checked"]["parameters"][0]["head_constraint"]
+            deep = templates["DeepValue"]["parameters"][1]["parameters"][1]
+            total = deep["parameters"][1]["default_value"]
+            # Outer N, middle M and inner I are visible at this point.
+            self.assertEqual([total["right"]["index"],
+                              total["left"]["right"]["index"],
+                              total["left"]["left"]["index"]], [0, 1, 2])
+            above = templates["Above"]["parameters"][1]
+            self.assertTrue(above["outer_constraint"])
+            check = above["head_constraint"]
+            self.assertEqual(check["left"]["index"], 2)
+            self.assertEqual(check["right"]["index"], 0)
             self.write("invalid.cpp", "import semantic_ttp; using Bad = Checked<Count, 1>;")
             self.diagnostic("E.template", *flags, "-fsyntax-only",
                             "--module-file=semantic_ttp.cfmi", "invalid.cpp")
@@ -2272,6 +2283,11 @@ int main(){return first + *second;}""")
             self.write("import.cpp", "import semantic_ttp;")
             for item, key, value in (
                 (outer, "outer_default", None),
+                (deep["parameters"][1], "outer_default", None),
+                (total["left"]["left"], "index", 3),
+                (above, "outer_constraint", None),
+                (check["right"], "index", 3),
+                (higher["parameters"][0], "outer_constraint", True),
                 (constraint["left"], "index", 2),
                 (higher["target"]["arguments"][0], "index", 2),
                 (nested, "parameters", []),

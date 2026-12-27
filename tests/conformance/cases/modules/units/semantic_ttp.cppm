@@ -76,3 +76,21 @@ export template <int N, template <int I, int J = N + I> class C>
 using OuterValue = C<2>;
 export template <template <int I, int J> requires (J > I) class C, int N>
 using Checked = C<1, N>;
+
+export template <class U, template <class, class = U> class F>
+using WrapPair = F<int>;
+export template <int V, template <int I, int = I + V> class F>
+using WrapCount = F<2>;
+export template <class T,
+                 template <class A, template <class X, class = T*> class F> class W,
+                 template <class, class> class F>
+using DeepType = W<T, F>;
+export template <int N,
+                 template <int M, template <int I, int = I + M + N> class F> class W,
+                 template <int, int> class F>
+using DeepValue = W<N, F>;
+
+export template <int Limit,
+                 template <int I, int J = I + 1> requires (J > Limit) class C,
+                 int K>
+using Above = C<K>;
