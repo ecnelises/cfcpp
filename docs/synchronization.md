@@ -1,5 +1,16 @@
 # Waiting and synchronization
 
+## Integral deadlines
+
+The [timeout helpers](../lib/c++/include/__cf/timeout) scale integral
+clock readings to a common tick period in two unsigned words before
+comparing them. This avoids a signed overflow when comparing an
+[extreme deadline](../tests/conformance/cases/library/condition-any-extreme-time.cpp)
+in seconds with a clock in nanoseconds. Positive waits round up at
+nanosecond precision. After a bounded wait the caller consults the clock
+again. Floating and user-defined clock representations follow the
+ordinary duration arithmetic path.
+
 ## Atomic operations
 
 The [atomic interface](../lib/c++/include/atomic) provides ordinary

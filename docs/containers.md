@@ -1,5 +1,17 @@
 # Containers
 
+## Packed vector range insertion
+
+The [packed specialization](../lib/c++/include/__cf/vector_bool) uses
+available bits before growing during `append_range`. When the input
+exceeds capacity, it copies the filled words into temporary storage
+using the same allocator and commits only after consuming the range.
+A [throwing conversion](../tests/conformance/cases/library/vector-bool-append-rollback.cpp)
+restores the old size, clears unused tail bits and leaves existing
+proxies in the original allocation. A high C++26 reserve hint alone
+does not trigger growth. This check covers appending, including a
+non-common range. Middle insertion follows a separate path.
+
 ## Deque
 
 [`std::deque`](../lib/c++/include/deque) stores elements in blocks indexed by a circular table, where both the block width and table length are powers of two. The unsigned coordinate of the first element can wrap around from zero, and indices are decomposed into a block number and an offset within the block. Table growth only transfers block pointers, preserving references to elements. Inserting a single element at either end constructs only one `T`. The table occasionally requires allocating and copying multiple pointers, resulting in an amortized constant amount of machine work for endpoint operations. Middle insertions buffer the input, grow at the nearer end, and rotate the adjacent interval. Middle deletions move elements toward the nearer end, with the number of assignments not exceeding the smaller of the counts of elements retained on either side.

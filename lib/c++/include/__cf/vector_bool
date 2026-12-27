@@ -419,16 +419,41 @@ public:
     requires __cf::ContainerRange<R, bool>
   constexpr void append_range(R &&rg) {
     auto hint = __cf::container_hint(rg);
-    if (hint && hint <= max_size() - __size)
-      reserve(__size + hint);
     size_t old = __size;
+    if constexpr (ranges::sized_range<R>) {
+      if (hint > max_size() - old)
+        throw length_error("vector<bool>::append_range");
+    }
+    // A hint may overestimate the input. Keep current proxies valid until
+    // growth is necessary and all potentially throwing conversions succeed.
+    vector next(get_allocator());
+    bool growing = false;
     try {
-      for (auto &&value : rg)
-        push_back(static_cast<decltype(value) &&>(value));
+      for (auto &&value : rg) {
+        if (!growing && __size == capacity()) {
+          auto limit = max_size();
+          if (__size == limit)
+            throw length_error("vector<bool>::append_range");
+          size_t cap = __size > limit / 2 ? limit : __size * 2;
+          if (hint <= limit - old && old + hint > cap)
+            cap = old + hint;
+          next.reserve(cap);
+          for (auto word : __words)
+            next.__words.push_back(word);
+          next.__size = __size;
+          growing = true;
+        }
+        if (growing)
+          next.push_back(static_cast<decltype(value) &&>(value));
+        else
+          push_back(static_cast<decltype(value) &&>(value));
+      }
     } catch (...) {
       resize(old);
       throw;
     }
+    if (growing)
+      swap(next);
   }
   template <class R>
     requires __cf::ContainerRange<R, bool>

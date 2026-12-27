@@ -3856,6 +3856,20 @@ support = "partial"
 positive = ["library/condition-any-release"]
 boundary = ["library/condition-any-expired-notify"]
 
+[condition-integral-timeout]
+clause = "thread.req.timing"
+claim = "Compare integral deadlines and round positive waiting intervals without overflowing the common duration."
+support = "partial"
+boundary = ["library/condition-any-extreme-time"]
+
+[packed-vector-append]
+clause = "vector.bool"
+claim = "Preserve capacity and the packed prefix after throwing input conversions, including a high reserve hint."
+support = "partial"
+years = [23, 26]
+positive = ["library/vector-bool-ranges"]
+boundary = ["library/vector-bool-append-rollback"]
+
 [istream-copy-advance]
 clause = "istream.unformatted"
 claim = "A throwing source advance after successful insertion does not trigger the zero-insertions failure."

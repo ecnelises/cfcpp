@@ -4,18 +4,41 @@
 #include <limits>
 
 namespace std::__cf {
+// Convert positive ticks without first multiplying the whole duration by
+// a billion. Round any fractional nanosecond up and saturate at the OS wait
+// interface's signed limit.
+template <class Period> long long wait_nanoseconds(uintmax_t ticks) {
+  constexpr uintmax_t limit = numeric_limits<long long>::max();
+  if constexpr (Period::num == 1 && Period::den == 1000000000)
+    return ticks > limit ? limit : ticks;
+  auto scaled = ratio_product(ticks, Period::num);
+  if (scaled.high >= static_cast<uintmax_t>(Period::den))
+    return limit;
+  auto seconds = ratio_divmod(scaled, Period::den);
+  if (seconds.quotient > limit / 1000000000)
+    return limit;
+  auto fraction =
+      ratio_divmod(ratio_product(seconds.remainder, 1000000000), Period::den);
+  auto ns = seconds.quotient * 1000000000 + fraction.quotient +
+            (fraction.remainder != 0);
+  return ns > limit ? limit : ns;
+}
+
 template <class Rep, class Period>
 long long timeout_ns(const chrono::duration<Rep, Period> &delay) {
   if (!(delay > delay.zero()))
     return 0;
-  // Compare before converting to an integral representation, including
-  // for an infinite floating timeout or a very large unit count.
-  if constexpr (is_arithmetic_v<Rep>)
-    if (static_cast<double>(delay.count()) * Period::num / Period::den >=
-        9223372036.854775808)
-      return numeric_limits<long long>::max();
-  auto n = chrono::ceil<chrono::nanoseconds>(delay).count();
-  return n > 0 ? n : 1;
+  if constexpr (is_integral_v<Rep>) {
+    return wait_nanoseconds<Period>(static_cast<uintmax_t>(delay.count()));
+  } else {
+    // An infinite floating timeout cannot be cast to an integral count.
+    if constexpr (is_arithmetic_v<Rep>)
+      if (static_cast<double>(delay.count()) * Period::num / Period::den >=
+          9223372036.854775808)
+        return numeric_limits<long long>::max();
+    auto n = chrono::ceil<chrono::nanoseconds>(delay).count();
+    return n > 0 ? n : 1;
+  }
 }
 template <class Rep, class Period>
 chrono::steady_clock::time_point
@@ -30,9 +53,38 @@ deadline(const chrono::duration<Rep, Period> &delay) {
 template <class Clock, class D>
 long long remaining(const chrono::time_point<Clock, D> &end) {
   auto now = Clock::now();
-  if (end <= now)
-    return 0;
-  return timeout_ns(end - now);
+  using Native = typename decltype(now)::duration;
+  if constexpr (is_integral_v<typename D::rep> &&
+                is_integral_v<typename Native::rep>) {
+    // Comparing time_points can itself overflow in the common duration.
+    // Scale the magnitudes separately, including the most negative tick.
+    using P = typename common_type_t<D, Native>::period;
+    using A = ratio_divide<typename D::period, P>;
+    using B = ratio_divide<typename Native::period, P>;
+    auto a = end.time_since_epoch().count();
+    auto b = now.time_since_epoch().count();
+    if (a < 0 && b >= 0)
+      return 0;
+    auto x = static_cast<uintmax_t>(a);
+    auto y = static_cast<uintmax_t>(b);
+    auto lhs = ratio_product(a < 0 ? 0 - x : x, A::num);
+    auto rhs = ratio_product(b < 0 ? 0 - y : y, B::num);
+    RatioWide delta{};
+    if (a >= 0 && b < 0)
+      delta = ratio_sum(lhs, rhs);
+    else if (a < 0 && ratio_before(lhs, rhs))
+      delta = ratio_difference(rhs, lhs);
+    else if (a >= 0 && ratio_before(rhs, lhs))
+      delta = ratio_difference(lhs, rhs);
+    else
+      return 0;
+    // All callers recheck the clock after each bounded wait.
+    return wait_nanoseconds<P>(delta.high ? UINTMAX_MAX : delta.low);
+  } else {
+    if (end <= now)
+      return 0;
+    return timeout_ns(end - now);
+  }
 }
 template <class Try> void wait_for_success(const void *key, Try attempt) {
   while (!attempt()) {
