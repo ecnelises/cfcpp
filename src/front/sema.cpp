@@ -296,10 +296,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     }
     if (to->k == K::Ref && target->array() && !target->elem->is_const)
       return 99;
-    if (target->object() &&
-        target->plain->name.starts_with("std::initializer_list<") &&
-        !target->record->fields.empty() &&
-        target->record->fields[0]->type->ptr()) {
+    if (auto elem = initializer_list_element(target)) {
       // [over.ics.list] A temporary list cannot bind to a non-const
       // lvalue reference. A braced list object may bind directly.
       if (to->k == K::Ref && (!target->is_const || target->is_volatile)) {
@@ -308,7 +305,6 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
           return 99;
         return rank(e->arg(), to, user_conversion, use);
       }
-      auto elem = target->record->fields[0]->type->elem;
       int worst = 0;
       for (auto arg : e->children)
         worst = std::max(worst, rank(arg, elem, user_conversion, use));

@@ -1,5 +1,6 @@
 #pragma once
 #include "front/lookup.hpp"
+#include <compare>
 
 namespace cf::front {
 // Attributes on a simple-declaration apply to each declarator. Keep
@@ -566,6 +567,10 @@ class Parser {
   enum class RankUse { Conversion, Candidate };
   int rank(Expr arg, Ty to, bool user_conversion = true,
            RankUse use = RankUse::Conversion);
+  std::partial_ordering compare_conversions(Expr operand, Ty first, int a,
+                                            Ty second, int b,
+                                            bool compare_category = true,
+                                            bool user_conversion = true);
   bool better_standard_conversion(Expr arg, Ty first, Ty second) const;
   enum class OverloadFailure { NoMatch, Ambiguous, Deleted };
   struct Rejection {

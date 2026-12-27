@@ -648,22 +648,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
   auto better = [&](const Candidate &a, const Candidate &b) {
     bool less = false;
     for (size_t i = 0; i < a.rank.size(); ++i) {
-      if (a.rank[i] > b.rank[i])
-        return false;
-      if (a.rank[i] < b.rank[i]) {
-        less = true;
-        continue;
-      }
-      auto x = a.parameters[i], y = b.parameters[i];
-      if (!x || !y || a.rank[i] == 4)
-        continue;
-      if (better_standard_conversion(args[i], y, x))
-        return false;
-      if (better_standard_conversion(args[i], x, y)) {
-        less = true;
-        continue;
-      }
-      auto preference = order_references(x, y);
+      auto preference = compare_conversions(args[i], a.parameters[i], a.rank[i],
+                                            b.parameters[i], b.rank[i]);
       if (preference < 0)
         return false;
       less |= preference > 0;

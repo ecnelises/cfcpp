@@ -3955,3 +3955,17 @@ claim = "Import concept-ids, compound requirements and explicit calls with quali
 support = "partial"
 positive = ["modules/semantic-concept-types"]
 boundary = ["modules/semantic-alias-mapping", "modules/semantic-concept-id"]
+
+[list-element-sequence]
+clause = "over.ics.list"
+claim = "Retain the worst element's source when comparing array and initializer_list conversions, and compare the final standard conversion when both use the same conversion function."
+support = "partial"
+positive = ["initialization/overload-list-sequence", "initialization/overload-list-pointer"]
+negative = ["diagnostics/overload-list-distinct-elements", "diagnostics/overload-braced-value-ref", "diagnostics/overload-braced-class-ref"]
+
+[guide-user-conversion-ranking]
+clause = "over.match.class.deduct"
+claim = "Compare conversion function identity, results and reference bindings for fictional deduction guide overloads."
+support = "partial"
+positive = ["templates/guide-user-conversion-order"]
+negative = ["diagnostics/guide-distinct-conversions"]

@@ -621,6 +621,115 @@ std::optional<bool> Parser::prefer_function(Function *a, Function *b,
   return {};
 }
 
+// [over.ics.rank] A positive result favors the first sequence. This
+// comparison is shared by real overloads and fictional deduction guides.
+std::partial_ordering Parser::compare_conversions(Expr operand, Ty first, int a,
+                                                  Ty second, int b,
+                                                  bool compare_category,
+                                                  bool user_conversion) {
+  using Order = std::partial_ordering;
+  if (!operand->type && operand->kind == N::Init && first && second) {
+    auto left = first->ref() ? first->elem : first;
+    auto right = second->ref() ? second->elem : second;
+    auto x = initializer_list_element(left);
+    auto y = initializer_list_element(right);
+    if (bool(x) != bool(y))
+      return x ? Order::greater : Order::less;
+
+    // Compare initialized counts before the worst element conversion.
+    // An array of unknown bound initializes exactly the supplied elements.
+    if (left->array() && right->array() && left->elem == right->elem &&
+        left->count != right->count) {
+      auto length = [&](Ty t) {
+        return t->count ? size_t(t->count) : operand->children.size();
+      };
+      bool better = length(left) != length(right) ? length(left) < length(right)
+                                                  : bool(left->count);
+      return better ? Order::greater : Order::less;
+    }
+    if (left->array())
+      x = left->elem;
+    if (right->array())
+      y = right->elem;
+    if (a == b && x && y) {
+      // [over.ics.list] Keep the sequence for the worst element, including
+      // its source expression. A numeric rank alone loses the identity
+      // of a conversion function and its final standard conversion.
+      if (x != y && !operand->children.empty()) {
+        auto worst = [&](Ty elem) -> Expr {
+          for (auto item : operand->children)
+            if (rank(item, elem, user_conversion, RankUse::Candidate) == a)
+              return item;
+          // Only the omitted array elements required the worst conversion.
+          return nullptr;
+        };
+        auto item = worst(x);
+        if (item && item == worst(y)) {
+          auto order =
+              compare_conversions(item, x, a, y, b, true, user_conversion);
+          if (order != 0)
+            return order;
+        }
+      }
+      return order_references(first, second, compare_category);
+    }
+  }
+  if (a != b)
+    return a < b ? Order::greater : Order::less;
+  if (!first || !second || first == second)
+    return Order::equivalent;
+
+  // Only the same user-defined conversion allows comparison of the
+  // final standard sequences. Its result determines the value category.
+  Node converted{N::Unresolved, operand->loc};
+  if (a == 4) {
+    auto scalar = [](Ty t) { return (t->ref() ? t->elem : t)->scalar(); };
+    if (!operand->type && operand->kind == N::Init &&
+        operand->children.size() == 1 && operand->arg()->type &&
+        scalar(first) && scalar(second))
+      operand = operand->arg();
+    if (!operand->type) {
+      auto left = first->ref() ? first->elem : first;
+      auto right = second->ref() ? second->elem : second;
+      if (!left->object() || left->plain != right->plain)
+        return Order::equivalent;
+      converted.type = left->plain;
+      operand = &converted;
+    }
+    auto selected = [&](Ty dest) {
+      auto result = select_conversion(operand, dest);
+      return result ? *result : result.error().deleted;
+    };
+    auto fn = selected(first);
+    if (fn != selected(second))
+      return Order::equivalent;
+    Ty type;
+    if (fn)
+      type = fn->result;
+    else {
+      // Converting constructors produce a prvalue of the common class.
+      auto left = first->ref() ? first->elem : first;
+      auto right = second->ref() ? second->elem : second;
+      if (!left->object() || left->plain != right->plain)
+        return Order::equivalent;
+      type = left->plain;
+    }
+    call_result(converted, type);
+    operand = &converted;
+    auto final_rank = [&](Ty dest) {
+      return standard_rank(rank(operand, dest, false), operand, dest);
+    };
+    int left = final_rank(first), right = final_rank(second);
+    if (left != right)
+      return left < right ? Order::greater : Order::less;
+  }
+  if (better_standard_conversion(operand, second, first))
+    return Order::less;
+  if (better_standard_conversion(operand, first, second))
+    return Order::greater;
+  return order_references(first, second, compare_category);
+}
+
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
                                         Expr object, bool user_conversion,
                                         Rewrites *rewrites,
@@ -776,131 +885,19 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     b.loss = "conversion-sequence";
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
-      // [over.ics.rank] prefers list-initialization of an initializer_list.
-      if (i >= size_t(object != nullptr)) {
-        auto index = i - size_t(object != nullptr);
-        if (args[index]->kind == N::Init && !args[index]->type) {
-          auto list = [&](Function *f) {
-            if (index >= parameters(f).size())
-              return false;
-            auto t = parameters(f)[index]->type;
-            if (t->ref())
-              t = t->elem;
-            return t->object() &&
-                   t->plain->name.starts_with("std::initializer_list<");
-          };
-          if (list(a.fn) != list(b.fn)) {
-            if (list(b.fn))
-              return false;
-            less = true;
-            continue;
-          }
-          // [over.ics.rank] Compare initialized element counts before
-          // comparing the worst individual conversions. Unknown bounds
-          // initialize exactly the supplied elements.
-          auto array = [&](Function *f) -> Ty {
-            if (index >= parameters(f).size())
-              return nullptr;
-            auto t = parameters(f)[index]->type;
-            return t->ref() && t->elem->array() ? t->elem : nullptr;
-          };
-          auto left = array(a.fn), right = array(b.fn);
-          if (left && right && left->elem == right->elem &&
-              left->count != right->count) {
-            auto length = [&](Ty t) {
-              return t->count ? size_t(t->count) : args[index]->children.size();
-            };
-            if (length(left) != length(right) ? length(left) > length(right)
-                                              : !left->count)
-              return false;
-            less = true;
-            continue;
-          }
-        }
-      }
       // No conversion sequence exists for a static member's object.
       bool comparing_object = object && i == 0;
       if (comparing_object && (!a.receiver || !b.receiver))
         continue;
-      if (a.score[i] > b.score[i])
-        return false;
-      if (a.score[i] < b.score[i]) {
-        less = true;
-        continue;
-      }
-      // [over.ics.rank] prefers the rvalue reference binding when
-      // both candidates bind references to an rvalue object.
-      auto first = parameter(a, i), second = parameter(b, i);
-      if (!first || !second)
-        continue;
       auto operand =
           comparing_object ? object : args[i - size_t(object != nullptr)];
-      // [over.ics.rank] The final standard sequences are comparable
-      // only after the same user-defined conversion. Reference binding
-      // depends on the category produced by that conversion.
-      Node converted{N::Unresolved, operand->loc};
-      if (a.score[i] == 4) {
-        // [over.ics.list] Scalar destinations use the conversion of the
-        // sole list element, including the conversion function's result.
-        auto scalar = [](Ty t) { return (t->ref() ? t->elem : t)->scalar(); };
-        if (!operand->type && operand->kind == N::Init &&
-            operand->children.size() == 1 && operand->arg()->type &&
-            scalar(first) && scalar(second))
-          operand = operand->arg();
-        if (!operand->type) {
-          // A braced list can materialize the same class temporary
-          // for either reference binding. Compare those bindings too.
-          auto left = first->ref() ? first->elem : first;
-          auto right = second->ref() ? second->elem : second;
-          if (!left->object() || left->plain != right->plain)
-            continue;
-          converted.type = left->plain;
-          operand = &converted;
-        }
-        auto selected = [&](Ty dest) {
-          auto result = select_conversion(operand, dest);
-          return result ? *result : result.error().deleted;
-        };
-        auto fn = selected(first);
-        if (fn != selected(second))
-          continue;
-        Ty t;
-        if (fn)
-          t = fn->result;
-        else {
-          // Conversion by a constructor of the common destination
-          // class produces a prvalue, even from an lvalue argument.
-          auto a = first->ref() ? first->elem : first;
-          auto b = second->ref() ? second->elem : second;
-          if (!a->object() || a->plain != b->plain)
-            continue;
-          t = a->plain;
-        }
-        call_result(converted, t);
-        operand = &converted;
-        auto final_rank = [&](Ty dest) {
-          return standard_rank(rank(operand, dest, false), operand, dest);
-        };
-        int left = final_rank(first), right = final_rank(second);
-        if (left > right)
-          return false;
-        if (left < right) {
-          less = true;
-          continue;
-        }
-      }
-      if (better_standard_conversion(operand, second, first))
-        return false;
-      if (better_standard_conversion(operand, first, second)) {
-        less = true;
-        continue;
-      }
       auto unqualified = [&](const Match &m) {
         return object && i == size_t(m.reversed) && m.fn->implicit_object() &&
                m.fn->ref_qualifier == K::Void;
       };
-      bool compare_category = !unqualified(a) && !unqualified(b);
-      auto preference = order_references(first, second, compare_category);
+      auto preference = compare_conversions(
+          operand, parameter(a, i), a.score[i], parameter(b, i), b.score[i],
+          !unqualified(a) && !unqualified(b), user_conversion);
       if (preference < 0)
         return false;
       less |= preference > 0;

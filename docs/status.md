@@ -278,6 +278,16 @@ can outrank the copy candidate. During deduction a class parameter in
 `T&&` keeps its rvalue requirement. A constructor template parameter
 can form a [forwarding reference](https://timsong-cpp.github.io/cppwp/n4950/temp.deduct.call).
 
+Ordinary overloads and [deduction guides](../tests/conformance/cases/templates/guide-user-conversion-order.cpp)
+share the comparison of user-defined conversion sequences. When both
+use the same conversion function, its result can favor one parameter
+through a better standard conversion. [List conversions](../tests/conformance/cases/initialization/overload-list-sequence.cpp)
+to arrays and `initializer_list` retain an element of the worst rank so
+that comparison can use its source type, pointer adjustment and
+conversion function. For heterogeneous lists with several elements of
+equal worst rank, the first such element is used. More complex ties
+still need review.
+
 For C++20 aliases and [C++23 inherited constructors](https://timsong-cpp.github.io/cppwp/n4950/over.match.class.deduct),
 the [projection](../src/front/guide_projection.cpp) substitutes symbolic
 arguments into a guide before ranking conversions. It matches the

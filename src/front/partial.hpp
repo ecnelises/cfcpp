@@ -4,10 +4,22 @@
 
 namespace cf::front {
 class Parser;
+inline Ty initializer_list_element(Ty target) {
+  if (!target->object() ||
+      !target->plain->name.starts_with("std::initializer_list<") ||
+      target->record->fields.empty())
+    return nullptr;
+  auto begin = target->record->fields.front()->type;
+  return begin->ptr() ? begin->elem : nullptr;
+}
+
 // [over.ics.rank] Binding a reference to a cv-qualified version of the
 // same type is an exact match. Compare qualifications only between two
 // reference bindings, not between a reference and a value parameter.
 inline int standard_rank(int rank, Expr argument, Ty parameter) {
+  if (!argument->type && argument->kind == N::Init &&
+      argument->children.size() == 1)
+    argument = argument->arg();
   if (rank == 1 && argument->type && parameter->ref() &&
       argument->type->plain == parameter->elem->plain)
     return 0;
