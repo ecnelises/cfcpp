@@ -323,6 +323,19 @@ in an address argument shares name and parameter back references with
 its enclosing template-id. The linkage of a static member follows its
 class. Subobject addresses and local symbols still use internal names.
 
+The [structural argument test](../tests/abi/msvc_structural.cpp) exercises
+class values in fixed and deduced parameters, including bases, nested
+records, arrays, bit-fields, named union alternatives, enums, floating
+point members and references to external objects and functions. Two
+separately named functions in different compilers return the address of
+the same template parameter object. Its external name has a fresh table
+of back references. Character arrays still use internal names because
+MSVC 19.52 can encode a string literal and an equivalent element list
+differently. The [cross-unit case](../tests/conformance/cases/templates/identity-parameter-subobjects.cpp)
+checks that these initializers still produce one parameter object in
+cfcpp. Pointer-to-member fields and anonymous unions are also outside the
+mixed structural subset.
+
 The [member constant test](../tests/abi/msvc_member_values.cpp)
 passes non-static data members and methods as template arguments. It
 covers fixed and deduced parameter types, repeated name references,
@@ -407,7 +420,7 @@ python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets 
 
 The Microsoft name encoder falls back to cfcpp's internal names for
 unsupported signatures, including constrained function templates and
-class-valued template arguments. Keep these specializations, other member
+structural arguments outside the tested subset. Keep these specializations, other member
 pointer representations, virtual dispatch, RTTI, exceptions and standard
 library objects on one side of the compiler boundary. Neither profile
 promises general binary compatibility with another C++ library.

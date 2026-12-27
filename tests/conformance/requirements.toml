@@ -4036,3 +4036,10 @@ claim = "Keep Windows root separator runs as one native component and exclude a 
 support = "partial"
 positive = ["library/filesystem-root-separators"]
 boundary = ["library/filesystem-stream-extension"]
+
+[parameter-object-identity]
+clause = "temp.type"
+claim = "Share parameter objects for equivalent structural arguments across translation units and preserve the active union alternative, bit-fields and linkage of referenced objects."
+support = "partial"
+positive = ["templates/identity-parameter-subobjects", "templates/identity-member-address"]
+boundary = ["templates/identity-local-structural"]

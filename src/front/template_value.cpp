@@ -1,4 +1,5 @@
 #include "front/match.hpp"
+#include "front/msvc.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
 
@@ -149,6 +150,9 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
       temp.inline_storage = data.weak = false;
     }
     temp.symbol = data.name = "_ZTA" + hex_bytes(type->name) + "_" + key;
+    if (!local && type->object() && ctx.opt.target.abi == Target::MSVC)
+      if (auto name = msvc_parameter_object(ctx, type, data))
+        temp.symbol = data.name = std::move(*name);
     canonical = &ctx.variables.emplace_back(std::move(temp));
     canonical->folded = nullptr;
   }

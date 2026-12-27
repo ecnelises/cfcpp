@@ -293,8 +293,11 @@ struct Decoration {
       return;
     }
     out += "1?";
-    auto &symbol = value->text;
-    if (value->type->elem->k == K::Fn) {
+    template_referent(value->text, value->type->elem->k == K::Fn);
+  }
+
+  void template_referent(const string &symbol, bool function) {
+    if (function) {
       template_function(symbol);
     } else {
       auto v = std::ranges::find(ctx.variables, symbol, &Variable::symbol);
@@ -356,6 +359,127 @@ struct Decoration {
       number(0);
   }
 
+  void template_number(Ty t, uint64_t value) {
+    // MSVC encodes the IEEE representation, including signed zero.
+    if (t->k == K::Float || t->k == K::Double || t->k == K::LongDouble) {
+      bool single = t->k == K::Float;
+      out += single ? 'A' : 'B';
+      number(single ? uint32_t(value) : value);
+      return;
+    }
+    if (!t->integral() && t->k != K::Enum) {
+      valid = false;
+      return;
+    }
+    out += '0';
+    auto bits = ir::normalize(value, t->ir_type());
+    if (int64_t(bits) < 0) {
+      out += '?';
+      bits = 0 - bits;
+    }
+    number(bits);
+  }
+
+  // A structural argument is encoded from its evaluated subobjects in
+  // declaration order. Do not include padding, or the inactive variants
+  // of a union. Arrays carry a common element type instead of repeating
+  // the type before every scalar.
+  void subobject(Ty t, const ir::Data &data, int at, bool typed,
+                 const Variable *field = nullptr) {
+    if (!valid || t->unit_local || at < 0) {
+      valid = false;
+      return;
+    }
+    if (t->object()) {
+      auto &r = *t->record;
+      if (!r.complete || r.lambda || r.enclosing_function ||
+          r.anonymous_union) {
+        valid = false;
+        return;
+      }
+      out += r.is_union ? '7' : '2';
+      type(t->plain);
+      if (r.is_union) {
+        auto member = std::ranges::find_if(data.active, [&](const auto &m) {
+          return m.offset == at && m.type == r.name;
+        });
+        if (member == data.active.end() ||
+            size_t(member->index) >= r.fields.size()) {
+          valid = false;
+          return;
+        }
+        auto f = r.fields[member->index];
+        out += f->name + "@";
+        subobject(f->type, data, at + f->offset, false, f);
+      } else {
+        for (auto f : r.fields) {
+          if (!valid)
+            return;
+          subobject(f->type, data, at + f->offset, true, f);
+        }
+      }
+      out += '@';
+      return;
+    }
+    if (t->array()) {
+      auto elem = t->elem;
+      // A string literal initializer can encode a different type and
+      // bound from an equivalent element list. The image has no such
+      // provenance. Retain a single internal spelling in that case.
+      if (t->count <= 0 || elem->k == K::Char || elem->k == K::Char8 ||
+          elem->k == K::Char16 || elem->k == K::Char32 || elem->k == K::WChar) {
+        valid = false;
+        return;
+      }
+      out += '3';
+      template_type(elem);
+      for (int i = 0; valid && i < t->count; ++i) {
+        subobject(elem, data, at + i * elem->size(), false);
+        out += '@';
+      }
+      out += '@';
+      return;
+    }
+    if (typed)
+      template_type(t);
+    int width = t->ref() ? 8 : t->size();
+    if (!valid || width <= 0 || width > 8 ||
+        size_t(at) + width > data.bytes.size()) {
+      valid = false;
+      return;
+    }
+    uint64_t bits = 0;
+    for (int i = 0; i < width; ++i)
+      bits |= uint64_t(uint8_t(data.bytes[at + i])) << (8 * i);
+    if (t->ref() || t->ptr() || t->k == K::Null) {
+      auto fix = std::ranges::find(data.fixups, at, &ir::Fixup::offset);
+      if (bits || (fix == data.fixups.end() && t->ref())) {
+        valid = false;
+      } else if (fix == data.fixups.end()) {
+        out += "0A@";
+      } else if (fix->addend || fix->hi >= 0 || !fix->path.empty() ||
+                 !fix->erased_type.empty() || !t->elem) {
+        valid = false;
+      } else {
+        out += "E?";
+        template_referent(fix->symbol, t->elem->k == K::Fn);
+      }
+      return;
+    }
+    if (field && field->is_bit_field()) {
+      int n = field->value_bits();
+      if (n <= 0 || n + field->bit_shift > width * 8) {
+        valid = false;
+        return;
+      }
+      auto mask = UINT64_MAX >> (64 - n);
+      bits = (bits >> field->bit_shift) & mask;
+      if (ir::sign(t->ir_type()) && (bits >> (n - 1)))
+        bits |= ~mask;
+    }
+    template_number(t, bits);
+  }
+
   void template_value(const TemplateArgument &arg, bool deduced) {
     if (!arg.value) {
       valid = false;
@@ -364,7 +488,11 @@ struct Decoration {
     out += '$';
     if (deduced) {
       out += 'M';
-      template_type(arg.type->ref() ? arg.type->elem : arg.type);
+      // A class parameter denotes a const object. Its top-level const
+      // is not part of the type deduced for a by-value placeholder.
+      template_type(arg.type->ref()      ? arg.type->elem
+                    : arg.type->object() ? arg.type->plain
+                                         : arg.type);
     }
     if (arg.type->ptr() || arg.type->ref() || arg.type->k == K::Null) {
       template_address(arg.value);
@@ -374,29 +502,17 @@ struct Decoration {
       template_member(arg.type, arg.value);
       return;
     }
-    if (arg.value->kind != N::Literal) {
+    if (arg.type->object()) {
+      if (arg.value->kind != N::Name || !arg.value->var ||
+          !arg.value->var->image) {
+        valid = false;
+        return;
+      }
+      subobject(arg.type, *arg.value->var->image, 0, false);
+    } else if (arg.value->kind == N::Literal)
+      template_number(arg.type, arg.value->bits);
+    else
       valid = false;
-      return;
-    }
-    // MSVC encodes the IEEE representation, including signed zero.
-    if (arg.type->k == K::Float || arg.type->k == K::Double ||
-        arg.type->k == K::LongDouble) {
-      bool single = arg.type->k == K::Float;
-      out += single ? 'A' : 'B';
-      number(single ? uint32_t(arg.value->bits) : arg.value->bits);
-      return;
-    }
-    if (!arg.type->integral() && arg.type->k != K::Enum) {
-      valid = false;
-      return;
-    }
-    out += '0';
-    auto bits = ir::normalize(arg.value->bits, arg.type->ir_type());
-    if (int64_t(bits) < 0) {
-      out += '?';
-      bits = 0 - bits;
-    }
-    number(bits);
   }
 
   // The template-id has its own name and parameter tables. In the
@@ -559,6 +675,16 @@ std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
   d.data_name(v);
   if (!d.valid)
     return std::nullopt;
+  return std::move(d.out);
+}
+
+std::optional<string> msvc_parameter_object(const Context &ctx, Ty type,
+                                            const ir::Data &image) {
+  Decoration d{ctx, "??__N"};
+  d.subobject(type, image, 0, false);
+  if (!d.valid)
+    return std::nullopt;
+  d.out += '@';
   return std::move(d.out);
 }
 } // namespace cf::front
