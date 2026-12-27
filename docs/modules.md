@@ -566,6 +566,26 @@ Changing a hidden alias default can also change an instantiation in
 another module. The builder tracks that dependency even if the export
 index is unchanged.
 
+### Ordering imported constraints
+
+The [semantic concept fixture](../tests/conformance/cases/modules/semantic-concept-id.cpp)
+overloads functions on both leading and trailing requires-clauses. The
+importer uses the bound expression for satisfaction and reconstructs
+the constraint spelling used by template identity and partial ordering.
+This keeps overloads with identical parameter types in distinct
+specialization cache entries. A named refinement wins in either
+declaration order. Two separately defined concepts with identical
+bodies still produce distinct atomic constraints.
+
+The [provider](../tests/conformance/cases/modules/units/semantic_concept_id.cppm)
+also constrains a template template parameter. The parameter's lexical
+scope supplies the module during parsing, before it has an entity name.
+Matching checks subsumption before applying the argument. The
+[negative case](../tests/conformance/cases/modules/template-argument-constraint.cpp)
+rejects a stricter argument even though the concrete type would satisfy
+both constraints. Nested mappings across several re-exports and arbitrary
+dependent expressions need more coverage.
+
 ## Internal linkage across module units
 
 An [implementation unit](../tests/conformance/cases/modules/units/local_impl.cppu)

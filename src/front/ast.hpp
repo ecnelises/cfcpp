@@ -672,6 +672,9 @@ struct Template {
   vector<TemplateParam> params;
   Tokens body, constraint, trailing, conversion_type;
   ValuePattern constraint_expr;
+  // A declaration image supplies canonical tokens for ordering and linkage.
+  // Satisfaction still substitutes the bound expression, without lookup.
+  bool semantic_constraint = false;
   Loc no_return;
   void capture_lookup(unsigned epoch);
   vector<Tokens> pattern;

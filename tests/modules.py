@@ -3156,6 +3156,16 @@ export template<class T> struct Box {
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_concept_id.cfmi",
                         "semantic-concept-id.cpp")
+            self.write("ambiguous.cpp", "import semantic_concept_id;\n"
+                       "int f() { return unrelated(1); }\n")
+            self.diagnostic("E.overload.ambiguous", *flags, "-fsyntax-only",
+                            "--module-file=semantic_concept_id.cfmi",
+                            "ambiguous.cpp")
+            self.write("restrictive.cpp", "import semantic_concept_id;\n"
+                       "using Wrong = AcceptWide<VeryWideBox>;\n")
+            self.diagnostic("E.template", *flags, "-fsyntax-only",
+                            "--module-file=semantic_concept_id.cfmi",
+                            "restrictive.cpp")
             self.fixture("semantic_concept_id.cppm")
             self.invoke("", "-c", "semantic_concept_id.cppm", "-o", "scid.o",
                         "--module-semantic-only",

@@ -7,6 +7,21 @@
 #include <climits>
 
 namespace cf::front {
+namespace {
+// A template template parameter has no qualified entity name while its
+// head is parsed. Its lexical scope still identifies the owning module.
+string_view value_module(const Template &def, const Record *owner = nullptr) {
+  auto prefix = [](string_view path) {
+    return path.starts_with("__cf_module_") ? path.substr(0, path.find("::"))
+                                            : string_view{};
+  };
+  auto name = prefix(def.name);
+  if (name.empty() && owner)
+    name = prefix(owner->name);
+  return name.empty() ? prefix(def.scope) : name;
+}
+} // namespace
+
 string_view DependentValue::integral_name(K kind) {
   switch (kind) {
   case K::Bool:
@@ -1237,13 +1252,7 @@ struct ValueReader : ValueScope {
         nodes = r.nodes;
         return (v && r.input.empty()) ? v : nullptr;
       };
-      auto mod_prefix_of = [](string_view path) -> string_view {
-        if (!path.starts_with("__cf_module_"))
-          return {};
-        auto end = path.find("::");
-        return end == string_view::npos ? string_view{} : path.substr(0, end);
-      };
-      auto mod_prefix = mod_prefix_of(def.name);
+      auto mod_prefix = value_module(def);
       size_t rpos = 0;
       while (rpos < body.size()) {
         size_t semi = rpos;
@@ -1727,14 +1736,7 @@ struct ValueReader : ValueScope {
               next();
               spelling += "::" + next().text;
             }
-            auto module_prefix_of = [](string_view path) -> string_view {
-              if (!path.starts_with("__cf_module_"))
-                return {};
-              auto end = path.find("::");
-              return end == string_view::npos ? string_view{}
-                                              : path.substr(0, end);
-            };
-            auto mod_prefix = module_prefix_of(def.name);
+            auto mod_prefix = value_module(def);
             bool parsed_concept = false;
             if (!input.empty() && input.front().is("<") &&
                 !mod_prefix.empty()) {
@@ -3243,15 +3245,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       return nullptr;
     return TemplateMatch::bound_type(ctx, scope, def.params[index].name, loc);
   };
-  auto module_prefix_of = [](string_view path) -> string_view {
-    if (!path.starts_with("__cf_module_"))
-      return {};
-    auto end = path.find("::");
-    return end == string_view::npos ? string_view{} : path.substr(0, end);
-  };
-  auto mod_prefix = module_prefix_of(!def.name.empty() ? string_view(def.name)
-                                     : owner ? string_view(owner->name)
-                                             : string_view{});
+  auto mod_prefix = value_module(def, owner);
   auto form_inner = [&](auto &&self_fn,
                         const DependentValue &node) -> Result<Expr> {
     if (node.is_init)

@@ -319,7 +319,7 @@ bool Parser::satisfies_pattern(const Template &def,
 }
 
 bool Parser::satisfies(const Template &def, string_view key) {
-  if (def.constraint.empty() && def.constraint_expr) {
+  if (def.constraint_expr && (def.constraint.empty() || def.semantic_constraint)) {
     SemanticEvent decision(ctx, "constraint.check", "temp.constr.decl",
                            def.constraint_expr->loc, &def, true);
     auto &stack = ctx.active_constraints;

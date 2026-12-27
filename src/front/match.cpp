@@ -289,16 +289,18 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
     return false;
   // [temp.arg.template] Ignore constraints on the argument if the
   // corresponding template template parameter is unconstrained.
-  if (param.template_constraint.empty() ||
+  if ((param.template_constraint.empty() && !param.template_constraint_expr) ||
       argument->deduction->constraint.empty())
     return true;
   Template head;
   head.params = *param.template_params;
   head.constraint = param.template_constraint;
   head.loc = def.loc;
-  head.scope = def.scope;
+  head.scope = param.template_scope.empty() ? def.scope : param.template_scope;
   head.owner = def.owner;
   head.environment = def.environment;
+  if (head.constraint.empty())
+    add_constraint(head, param.template_constraint_expr->canonical_tokens(head));
   return more_constrained(head, *argument->deduction, false);
 }
 

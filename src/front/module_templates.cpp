@@ -1,5 +1,6 @@
 #include "front/match.hpp"
 #include "front/modules.hpp"
+#include "front/parser.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -681,6 +682,13 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.constraint_expr = rebind_enums(entry.constraint, ctx, scope);
     def.params = TemplateParameter::intern_all(ctx, scope, entry.parameters,
                                                entry.location, fn_template);
+    // The predicate of a concept is its definition, not a constraint on
+    // the concept itself. For other declarations restore the same grouped
+    // head used by signature comparison and partial ordering in source.
+    if (!def.is_concept && def.constraint_expr) {
+      Parser::add_constraint(def, def.constraint_expr->canonical_tokens(def));
+      def.semantic_constraint = true;
+    }
     if (entry.record) {
       auto restore_class =
           [&](auto &&self_rc, const ClassTemplate &body, const Loc &dloc,
@@ -974,6 +982,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       fp->deletion_message = ft.deletion_message;
       fp->noexcept_expr = rebind_enums(ft.noexcept_expr, ctx, scope);
       def.body = fp->canonical_signature(def);
+      if (fp->trailing_constraint)
+        def.trailing = fp->trailing_constraint->canonical_tokens(def);
       def.func_pattern = std::move(fp);
     } else {
       def.alias_location = entry.declaration;

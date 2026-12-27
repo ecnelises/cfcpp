@@ -3849,6 +3849,13 @@ claim = "An exported template cannot expose a translation-unit-local class throu
 support = "partial"
 negative = ["diagnostics/module-exposure-nested-default"]
 
+[module-template-head-order]
+clause = "temp.arg.template"
+claim = "Match an imported template template parameter against an argument constrained by the same concept or a named refinement."
+support = "partial"
+positive = ["modules/semantic-concept-id"]
+negative = ["modules/template-argument-constraint"]
+
 [condition-expired-notification]
 clause = "thread.condvarany.wait"
 claim = "Check deadline expiry even when a waiter receives a notification during unlock."

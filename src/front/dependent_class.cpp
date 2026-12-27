@@ -3056,6 +3056,10 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
     out.push_back({Kind::Punct, ")", loc});
   } else if (is_noexcept)
     emit_canonical_id(out, "noexcept", loc);
+  if (trailing_constraint) {
+    emit_canonical_id(out, "requires", trailing_constraint->loc);
+    emit_canonical_value(out, def, *trailing_constraint);
+  }
   out.push_back({Kind::Punct, ";", loc});
   return out;
 }

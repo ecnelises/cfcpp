@@ -646,7 +646,7 @@ class Parser {
   Tokens applied_constraint(Tokens prefix, const Token &param, bool pack);
   Ty placeholder_argument(Ty pattern, Ty type);
   void constrain_deduction(const Tokens &prefix, Ty pattern, Ty type, Loc loc);
-  void add_constraint(Template &def, Tokens predicate);
+  static void add_constraint(Template &def, Tokens predicate);
   bool satisfies(const Template &def, string_view key);
   bool check_constraint(const Template *pattern, string_view key);
   bool constraint_expression(const Tokens &source);
