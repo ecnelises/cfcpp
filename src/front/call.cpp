@@ -1395,7 +1395,8 @@ Function *Parser::direct_conversion(Ty target, const Args &args,
              : nullptr;
 }
 
-Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
+Expr Parser::construct(Ty t, Args args, Loc loc, Conversion mode) {
+  bool implicit = mode == Conversion::Implicit;
   complete_class(t, loc);
   if (t->incomplete())
     diagnostic(loc, "cannot construct incomplete type '" + t->name + "'");
@@ -1405,6 +1406,36 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
     string name = t->record->name + "::" + unqualified(t->record->name);
     auto set = implicit ? converting_constructors(name, args, loc)
                         : functions(name, args, loc);
+    // [over.match.ctor] A single braced argument in parentheses can
+    // initialize the parameter of an implicit copy/move constructor.
+    // Consider those overloads before falling back to aggregate elements.
+    if (args.size() == 1 && args[0]->kind == N::Init && !args[0]->type) {
+      if (mode == Conversion::Direct) {
+        SpecialMemberCandidates candidates(ty, t, SpecialOperation::Construct,
+                                           set);
+        auto match = best_overload(candidates.all(), args, nullptr);
+        if (match) {
+          auto ctor = *match;
+          if (!candidates.implicit(ctor))
+            return invoke_constructor(*t->record, ctor, std::move(args), loc);
+          auto source = copy_initialize(ctor->params.front()->type, args[0]);
+          return construct(t, {source}, loc);
+        }
+        if (match.error().kind != OverloadFailure::NoMatch)
+          resolve(candidates.all(), args, nullptr, loc, name);
+      } else if (mode == Conversion::DirectList) {
+        // [over.best.ics] During phase two of list-initialization a nested
+        // list cannot itself use a user-defined conversion to this class
+        // to supply the first parameter of a constructor.
+        std::erase_if(set, [&](Function *candidate) {
+          if (candidate->params.empty())
+            return false;
+          auto first = candidate->params.front()->type;
+          auto dest = first->ref() ? first->elem : first;
+          return dest->plain == t->plain && rank(args[0], first) == 4;
+        });
+      }
+    }
     if (args.size() == 1 && args.front()->type &&
         args.front()->type->plain == t->plain) {
       auto arg = args.front();
@@ -1455,13 +1486,11 @@ Expr Parser::construct(Ty t, Args args, Loc loc, bool implicit) {
       auto f = resolve(set, args, nullptr, loc, name);
       return invoke_constructor(*t->record, f, std::move(args), loc);
     }
-    if (!args.empty() && !t->record->aggregate())
+    if (!t->record->aggregate())
       diagnostic(loc, "class '" + t->name + "' is not an aggregate",
                  "E.init.aggregate");
+    return initialize_aggregate(t, args, loc, true);
   }
-  return initialize(t,
-                    ctx.make(N::Init, loc, nullptr, std::move(args),
-                             t->object() ? "direct" : ""),
-                    false);
+  return initialize(t, ctx.make(N::Init, loc, nullptr, std::move(args)), false);
 }
 } // namespace cf::front

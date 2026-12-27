@@ -1,5 +1,6 @@
 #include "front/character.hpp"
 #include "front/parser.hpp"
+#include "front/partial.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -102,11 +103,57 @@ Ty Parser::array_bound(Ty type, Expr init, const Loc &loc) {
   return ty.array(type->elem, bound, loc);
 }
 
-Expr Parser::copy_initialize(Ty type, Expr value) {
+Expr Parser::copy_initialize(Ty type, Expr value, bool list) {
   // Copy-list-initialization must reject a selected explicit constructor.
   if (value->kind == N::Init && !value->type)
     return convert(value, type);
-  return initialize(type, value);
+  return initialize(type, value, list);
+}
+
+Expr Parser::initialize_aggregate(Ty type, const Args &args, const Loc &loc,
+                                  bool parens) {
+  auto &r = *type->record;
+  // [dcl.init.aggr] Potential invocation is checked at the use site.
+  for (auto field : r.fields)
+    if (!field->anonymous_union)
+      require_destructor(field->type, loc);
+  if (r.is_union && args.empty())
+    for (auto field : r.fields)
+      if (field->has_initializer()) {
+        auto result =
+            ctx.make(N::Init, loc, type, {member_default(field, loc)});
+        result->var = field;
+        return result;
+      }
+  size_t max =
+      r.is_union ? std::min<size_t>(r.fields.size(), 1) : r.fields.size();
+  size_t consumed = 0;
+  Args members;
+  for (size_t i = 0; i < max; ++i) {
+    auto f = r.fields[i];
+    // [dcl.init.general] Parentheses have one expression per element.
+    // Only braced lists appertain to subobjects through brace elision.
+    Expr init = parens ? (consumed < args.size() ? args[consumed++] : nullptr)
+                       : aggregate_clause(f->type, args, consumed);
+    if (!init && f->has_initializer()) {
+      members.push_back(member_default(f, loc));
+      continue;
+    }
+    if (!init && f->type->ref())
+      diagnostic(loc,
+                 "missing initializer for reference member '" + f->name + "'");
+    if (!init && parens) {
+      members.push_back(default_initialize(f->type, loc, true));
+      continue;
+    }
+    if (!init)
+      init = ctx.make(N::Init, loc);
+    members.push_back(copy_initialize(f->type, init, !parens));
+  }
+  if (consumed < args.size())
+    diagnostic(loc, "too many initializers for '" + type->name + "'");
+  return ctx.make(N::Init, loc, type, std::move(members),
+                  parens ? "direct" : "");
 }
 
 Expr Parser::direct_list(Ty type, Expr value) {
@@ -302,13 +349,6 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
   if (value->kind == N::Init && !value->type) {
     auto &args = value->children;
     bool parens = value->text == "direct";
-    // Aggregate elements use copy-initialization. A nested braced list
-    // still rejects an explicit constructor inside a parenthesized list.
-    auto element_init = [&](Ty element, Expr clause) {
-      if (clause->kind == N::Init && !clause->type)
-        return convert(clause, element);
-      return initialize(element, clause, list_init);
-    };
     if (type->ref()) {
       auto target = type->elem;
       if (args.size() == 1 && value->text != "designated") {
@@ -395,20 +435,20 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       auto &r = *type->record;
       if (!r.complete)
         diagnostic(loc, "initializer for incomplete class '" + r.name + "'");
-      if (r.name.starts_with("std::initializer_list<") &&
-          r.fields.size() == 2 && r.fields[0]->type->ptr()) {
+      if (parens)
+        return construct(type, args, loc);
+      if (auto element = initializer_list_element(type)) {
         if (args.size() == 1 && args.front()->type &&
             args.front()->type->plain == type->plain)
           return args.front();
         // [dcl.init.list] A nonempty backing array owns its elements.
-        auto element = r.fields[0]->type->elem;
         if (!args.empty()) {
           complete_class(element, loc);
           require_destructor(element, loc);
         }
         Args items;
         for (auto child : args)
-          items.push_back(element_init(element, child));
+          items.push_back(copy_initialize(element, child, true));
         return ctx.make(N::Init, loc, type, std::move(items),
                         "initializer_list");
       }
@@ -426,11 +466,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
             return invoke_constructor(r, selected, {list}, loc);
           }
         }
-        return construct(type, args, loc);
+        return construct(type, args, loc, Conversion::DirectList);
       }
-      if (value->text == "direct")
-        if (auto method = direct_conversion(type, args, {}))
-          return construct(type, {invoke(method, {}, args[0], loc)}, loc);
       if (args.size() == 1 && args[0]->type && args[0]->type->object()) {
         auto source = args[0]->type;
         complete_class(source, loc);
@@ -444,48 +481,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
                      "E.init.aggregate");
         return default_initialize(type, loc, true);
       }
-      // [dcl.init.aggr] Potential invocation is checked at the use site.
-      for (auto field : r.fields)
-        if (!field->anonymous_union)
-          require_destructor(field->type, loc);
-      if (r.is_union && args.empty())
-        for (auto field : r.fields)
-          if (field->has_initializer()) {
-            auto result =
-                ctx.make(N::Init, loc, type, {member_default(field, loc)});
-            result->var = field;
-            return result;
-          }
-      size_t max =
-          r.is_union ? std::min<size_t>(r.fields.size(), 1) : r.fields.size();
-      size_t consumed = 0;
-      Args members;
-      for (size_t i = 0; i < max; ++i) {
-        auto f = r.fields[i];
-        // [dcl.init.general] Parentheses have one expression per element.
-        // Only braced lists appertain to subobjects through brace elision.
-        Expr init = parens
-                        ? (consumed < args.size() ? args[consumed++] : nullptr)
-                        : aggregate_clause(f->type, args, consumed);
-        if (!init && f->has_initializer()) {
-          members.push_back(member_default(f, loc));
-          continue;
-        }
-        if (!init && f->type->ref())
-          diagnostic(loc, "missing initializer for reference member '" +
-                              f->name + "'");
-        if (!init && parens) {
-          members.push_back(default_initialize(f->type, loc, true));
-          continue;
-        }
-        if (!init)
-          init = ctx.make(N::Init, loc);
-        members.push_back(element_init(f->type, init));
-      }
-      if (consumed < args.size())
-        diagnostic(loc, "too many initializers for '" + type->name + "'");
-      return ctx.make(N::Init, loc, type, std::move(members),
-                      parens ? "direct" : "");
+      return initialize_aggregate(type, args, loc, false);
     }
     if (type->array()) {
       type = array_bound(type, value, loc);
@@ -498,7 +494,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
           diagnostic(loc, "too many array elements");
         auto arg =
             parens ? args[used++] : aggregate_clause(type->elem, args, used);
-        elements.push_back(element_init(type->elem, arg));
+        elements.push_back(copy_initialize(type->elem, arg, list_init));
       }
       auto missing = type->count - int(elements.size());
       auto result = ctx.make(N::Init, loc, type, std::move(elements));
@@ -534,7 +530,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       value->type->plain != type->plain) {
     complete_class(value->type, loc);
     if (base_offset(value->type->record, type->record) >= 0)
-      return construct(type, {value}, loc, true);
+      return construct(type, {value}, loc, Conversion::Implicit);
   }
   auto result = convert(value, type,
                         list_init && type->scalar() ? Conversion::CopyList

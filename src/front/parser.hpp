@@ -440,7 +440,9 @@ class Parser {
   Ty array_bound(Ty type, Expr init, const Loc &loc);
   Expr direct_list(Ty type, Expr value);
   Expr direct_paren(Ty type, Args args, const Loc &loc);
-  Expr copy_initialize(Ty type, Expr value);
+  Expr copy_initialize(Ty type, Expr value, bool list = false);
+  Expr initialize_aggregate(Ty type, const Args &args, const Loc &loc,
+                            bool parens);
   Expr initialize(Ty type, Expr value, bool list = false);
   Expr braced();
   Expr aggregate_clause(Ty type, const Args &clauses, size_t &consumed);
@@ -525,7 +527,6 @@ class Parser {
   Expr form_call(Function *f, Args args, Expr object, Loc loc,
                  const BlockFunctions *block = nullptr,
                  Record *lookup = nullptr);
-  Expr construct(Ty type, Args args, Loc loc, bool implicit = false);
   Expr default_initialize(Ty type, const Loc &loc, bool zero = false);
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
                         bool const_source, const Loc &loc, Expr use = nullptr);
@@ -545,6 +546,8 @@ class Parser {
     DirectList,
     CopyList
   };
+  Expr construct(Ty type, Args args, Loc loc,
+                 Conversion mode = Conversion::Direct);
   void check_narrowing(Ty type, Expr value);
   struct ConversionEvent;
   Expr convert(Expr value, Ty to, Conversion mode = Conversion::Implicit);

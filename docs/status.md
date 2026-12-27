@@ -286,6 +286,19 @@ destruction without reading the dangling reference. Static storage,
 anonymous unions and multiple levels of mixed braced and parenthesized
 initialization need additional lifetime checks.
 
+For `T value({args...})` the parentheses supply [one braced argument](../tests/conformance/cases/initialization/paren-single-list.cpp).
+Overload resolution considers implicit copy and move constructors together
+with declared candidates before falling back to aggregate elements.
+[List-initialization phase two](../tests/conformance/cases/diagnostics/list-second-phase-copy.cpp)
+separately restricts user-defined conversions for the inner list.
+For a [parenthesized aggregate member](../tests/conformance/cases/initialization/initializer-list-aggregate-lifetime.cpp),
+the backing array of an initializer list dies at the full-expression.
+One related lifetime question remains open in the implementation survey.
+With `using L = std::initializer_list<Item>` and `L x({Item{1}})`,
+cfcpp and Clang 19 destroy the element before the next statement,
+while GCC 14 keeps it until scope exit. These observations use destructor
+side effects only.
+
 ## Inherited constructors
 
 [Constructor using-declarations](../src/front/inherited.cpp) record direct

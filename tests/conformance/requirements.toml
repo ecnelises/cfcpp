@@ -4088,3 +4088,11 @@ claim = "Apply the explicit-constructor restriction to nested copy-list-initiali
 support = "partial"
 positive = ["initialization/paren-aggregate-order"]
 negative = ["diagnostics/aggregate-omitted-explicit", "diagnostics/array-nested-explicit", "diagnostics/list-nested-explicit", "diagnostics/paren-aggregate-copy-list"]
+
+[parenthesized-list-argument]
+clause = "over.match.ctor"
+claim = "Consider implicit copy and move constructors for a single braced argument in parentheses, and keep list-initialization phase two distinct."
+support = "partial"
+positive = ["initialization/paren-single-list", "initialization/paren-list-overload", "initialization/initializer-list-paren"]
+negative = ["diagnostics/initializer-list-paren-pack", "diagnostics/initializer-list-paren-scalar", "diagnostics/paren-list-explicit", "diagnostics/list-second-phase-copy"]
+boundary = ["initialization/initializer-list-aggregate-lifetime"]
