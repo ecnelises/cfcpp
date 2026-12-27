@@ -146,16 +146,25 @@ def check_error_conditions(compiler, reference):
                     raise AssertionError((target, opt, actual.items() ^ expected.items()))
 
 
-def check_objects(compiler, reference, name):
+def supports_explicit_object(reference):
+    with tempfile.TemporaryDirectory(prefix="cfcpp explicit object ") as tmp, chdir(tmp):
+        Path("feature.cpp").write_text("#if __cpp_explicit_this_parameter >= 202110L\n"
+                                       "explicit_object_supported\n#endif\n")
+        output = run(reference, "/nologo", "/std:c++latest", "/EP", "feature.cpp")
+        return b"explicit_object_supported" in output
+
+
+def check_objects(compiler, reference, name, year=20):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
         exe = Path("client.exe").resolve()
         target = "--target=x86_64-windows-msvc"
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             for provider in (False, True):
-                cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                mode = "/std:c++20" if year == 20 else "/std:c++latest"
+                cl = [reference, "/nologo", mode, "/permissive-", "/utf-8",
                       "/MD", "/GS-", level, "/Ob0", "/c", source, "/Fopeer.obj"]
-                cf = [compiler, target, "-std=c++20", opt, "-c", source, "-o", "test.obj"]
+                cf = [compiler, target, f"-std=c++{year}", opt, "-c", source, "-o", "test.obj"]
                 if provider:
                     cf.append("-DPROVIDER")
                 else:
@@ -219,6 +228,11 @@ if __name__ == "__main__":
     print("8 mixed x64 member function pointer executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_fields.cpp")
     print("8 mixed x64 data member pointer executions passed")
+    if supports_explicit_object(args.reference):
+        check_objects(args.compiler.resolve(), args.reference, "msvc_explicit.cpp", 23)
+        print("8 mixed x64 explicit object executions passed")
+    else:
+        print("Skipping mixed explicit object tests without reference support")
     check_unwind(args.compiler.resolve(), args.reference)
     print("8 Windows x64 stack walks passed")
     check_dll(args.compiler.resolve(), args.reference)

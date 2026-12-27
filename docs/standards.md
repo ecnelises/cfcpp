@@ -344,6 +344,65 @@ The reference installation did not provide `<meta>`.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:language|library|diagnostics)/member-field-|^language/member-method-array$'
 ~~~
 
+## Member function templates and explicit object parameters
+
+The [declaration deduction tests](../tests/conformance/cases/templates/member-instance-order.cpp)
+match the whole function type under
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.deduct.decl),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/temp.deduct.decl)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.decl).
+Address selection and explicit specializations use the same ordering
+of matching function types. In a
+[nested specialization](../tests/conformance/cases/templates/member-instance-three-heads.cpp),
+each class template being specialized contributes a `template<>`.
+A [previously specialized class](../tests/conformance/cases/templates/member-instance-full-class.cpp)
+behaves like an ordinary class for its own members. See
+[explicit specialization](https://timsong-cpp.github.io/cppwp/n5050/temp.expl.spec).
+
+The [access exemption](https://timsong-cpp.github.io/cppwp/n4950/temp.spec.general)
+covers names in template arguments, parameter and return types and
+exception specifications. The function body and member specification
+retain their normal access checks. The
+[qualified friend](../tests/conformance/cases/language/explicit-object-friend.cpp)
+names an existing member and grants it access to the private fields of the class
+that declares the friend. [CWG 2846](https://cplusplus.github.io/CWG/issues/2846.html)
+applies to C++23 out-of-class definitions and explicit instantiations
+and specializations with explicit object parameters. Their
+[function pointers](https://timsong-cpp.github.io/cppwp/n5050/expr.unary.op)
+take the object as an ordinary argument. See also the
+[Windows object tests](windows.md).
+
+All 208 VM checks across 73 sources passed. MSVC 19.52 matched 188
+of them, including all seven additional controls for argument lookup,
+nesting, ordering and instantiation after specialization.
+
+The reference compiler accepted the
+[duplicate instantiation](../tests/conformance/cases/diagnostics/member-instance-duplicate.cpp),
+[specialization after instantiation](../tests/conformance/cases/diagnostics/member-instance-after.cpp),
+[missing definition](../tests/conformance/cases/diagnostics/member-instance-undefined.cpp)
+and [exception specification mismatch](../tests/conformance/cases/diagnostics/member-instance-noexcept.cpp)
+in all three modes. It also accepted the
+[missing object specifier](../tests/conformance/cases/diagnostics/member-instance-object.cpp)
+in both applicable modes. Repeating these five compilations with
+`/std:c++23 /W4` produced no warnings.
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.spec)
+does not require a diagnostic for the first two cases.
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/temp.spec.general)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.spec)
+limit that exception to mutually unreachable declarations.
+
+In each mode MSVC reported C2248 for the private
+[alias](../tests/conformance/cases/templates/member-instance-access.cpp)
+and the private
+[exception condition](../tests/conformance/cases/templates/member-instance-access-special.cpp).
+The corresponding [free function](../tests/conformance/cases/templates/member-instance-access-free.cpp)
+and [class specialization](../tests/conformance/cases/templates/member-instance-class-access-special.cpp)
+were accepted.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(?:(?:templates|diagnostics)/member-instance-|(?:language|diagnostics)/friend-grant-|language/explicit-object-(?:friend|repeat|offset|pointer|user-conversion)$|diagnostics/explicit-object-friend-)'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

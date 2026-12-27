@@ -121,6 +121,9 @@ class Parser {
   Access member_access = Access::Public;
   Record *initializing_base = nullptr;
   bool unrelated_access = false;
+  // [temp.spec] Access is relaxed for the names written in an explicit
+  // instantiation or specialization, including its template arguments.
+  bool specialization_declarator = false;
   // A leading decl-specifier can name a private type before the parser
   // reaches the qualified declarator that supplies its access context.
   struct TypeAccess {
@@ -326,6 +329,7 @@ class Parser {
   std::optional<bool> prefer_function(Function *a, Function *b, size_t count,
                                       FunctionOrder order, string_view &loss);
   Function *select_address(Expr expression, Ty target = nullptr);
+  Function *select_signature(const Overloads &selected);
   Expr resolved_address(Expr expression, Function *function);
   bool explicit_address(Expr expression) const;
   Expr undeduced_address(Expr expression);
@@ -590,6 +594,7 @@ class Parser {
            written_instantiation != Instantiation::Implicit;
   }
   const Template *written_specialization = nullptr;
+  unsigned specialization_heads = 0;
   Function *specialization_target(const Function &current,
                                   const Template &declaration);
   bool external_member = false;

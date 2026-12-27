@@ -1,8 +1,17 @@
 #include "front/match.hpp"
 #include <algorithm>
+#include <utility>
 
 namespace cf::front {
 namespace {
+// Keep argument lookup in the written scope. In particular, binding the
+// first argument must not hide a name in a later argument.
+struct SpecializationDeclarator {
+  bool &active;
+  bool previous = std::exchange(active, true);
+  ~SpecializationDeclarator() { active = previous; }
+};
+
 void bind_specialization(Context &ctx, TemplateInstance &instance,
                          Template &def) {
   instance.explicit_class = &def;
@@ -61,7 +70,11 @@ void Parser::register_explicit_class(Template &def) {
   binding.scopes = scopes;
   binding.push();
   binding.template_depth = template_depth + 1;
-  auto key = binding.bind(*primary, def.pattern, {}, def.loc, *this);
+  string key;
+  {
+    SpecializationDeclarator access{specialization_declarator};
+    key = binding.bind(*primary, def.pattern, {}, def.loc, *this);
+  }
   if (key.empty())
     diagnostic(def.loc,
                "invalid arguments for specialization of '" + def.name + "'",
@@ -129,45 +142,48 @@ Function *Parser::specialization_target(const Function &current,
                candidate->params, current.params,
                [](auto a, auto b) { return a->type->plain == b->type->plain; });
   };
-  if (current.owner) {
-    // [temp.expl.spec] Non-template members of implicit class
-    // specializations can be specialized independently of their siblings.
-    auto instance = ctx.instances.find(current.owner->type);
+  // [temp.expl.spec] A member of an explicitly specialized class is
+  // declared like the member of an ordinary class. Each enclosing
+  // implicit specialization needs its own template<> instead.
+  unsigned enclosing = 0;
+  for (auto owner = current.owner; owner; owner = owner->enclosing) {
+    auto instance = ctx.instances.find(owner->type);
     if (instance != ctx.instances.end() &&
-        !instance->second.explicit_specialization) {
-      auto methods = current.owner->methods;
-      for (auto method : methods)
-        if (method->name == name && !method->function_template &&
-            compatible(method) && eligible(method))
-          matches.push_back(method);
-    }
-  } else {
-    auto candidates =
-        specialize(name, declaration.pattern, args, loc, nullptr, nullptr,
-                   signature, false, 0, nullptr, TemplateLookup::Declarator);
-    for (auto f : candidates) {
-      if (f->owner || !compatible(f))
-        continue;
-      matches.push_back(f);
-    }
+        !instance->second.explicit_specialization)
+      ++enclosing;
   }
-  Function *target = nullptr;
-  if (matches.size() == 1)
-    target = matches.front();
-  else if (!matches.empty()) {
-    auto selected = best_overload(matches, args, nullptr);
-    if (selected)
-      target = *selected;
-    else if (selected.error().kind == OverloadFailure::Deleted)
-      target = selected.error().deleted;
-    else
-      diagnostic(loc, "ambiguous explicit specialization of '" + name + "'",
-                 "E.template.specialization");
+  if (current.owner && !ns.empty() &&
+      !current.owner->name.starts_with(ns + "::"))
+    diagnostic(loc, "specialization outside an enclosing namespace",
+               "E.template.scope");
+  if (enclosing && !declaration.partial && specialization_heads <= enclosing) {
+    auto methods = current.owner->methods;
+    for (auto method : methods)
+      if (method->name == name && !method->function_template &&
+          compatible(method) && eligible(method))
+        matches.push_back(method);
   }
+  if (matches.empty() && (!current.owner || ctx.generic.contains(name))) {
+    auto lookup =
+        current.owner ? TemplateLookup::Reference : TemplateLookup::Declarator;
+    auto candidates = specialize(name, declaration.pattern, args, loc, nullptr,
+                                 nullptr, signature, false, 0, nullptr, lookup);
+    for (auto f : candidates)
+      if (f->owner == current.owner && compatible(f))
+        matches.push_back(f);
+  }
+  auto target = select_signature(matches);
+  if (!target && !matches.empty())
+    diagnostic(loc, "ambiguous explicit specialization of '" + name + "'",
+               "E.template.specialization");
   if (!target)
     diagnostic(loc,
                "no function template matches the specialization of '" + name +
                    "'",
+               "E.template.specialization");
+  if (written_instantiation == Instantiation::Implicit &&
+      specialization_heads != enclosing + unsigned(target->function_template))
+    diagnostic(loc, "wrong number of template<> heads for '" + name + "'",
                "E.template.specialization");
   // N4861 [temp.explicit] limits the placement of an unqualified
   // instantiation after lookup and deduction. N4950 [dcl.meaning]
@@ -224,10 +240,15 @@ void Parser::instantiate_definition(Function &target, Instantiation kind,
 
 void Parser::instantiate_record(Instantiation kind, Loc loc) {
   bool is_union = pop().is("union");
-  auto name = qualified_id();
-  if (!is("<"))
-    diagnostic(loc, "expected a class template-id", "E.template.instantiation");
-  auto type = template_type(name, loc);
+  Ty type;
+  {
+    SpecializationDeclarator access{specialization_declarator};
+    auto name = qualified_id();
+    if (!is("<"))
+      diagnostic(loc, "expected a class template-id",
+                 "E.template.instantiation");
+    type = template_type(name, loc);
+  }
   need(";");
   if (!type->object() || !ctx.instances.contains(type) ||
       type->record->is_union != is_union || !type->record->complete)

@@ -1467,7 +1467,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                "E.allocation.scope");
   current.is_static = owner && (spec.is_static || storage_operator);
   if (current.explicit_object()) {
-    if (!owner || block || ctor || dtor || spec.friend_decl)
+    // A qualified friend can redeclare an existing member function.
+    // A non-member friend has no owner and cannot declare an object.
+    if (!owner || block || ctor || dtor)
       diagnostic(d.loc, "explicit object parameter requires a member function",
                  "E.object.context");
     if (current.is_static || spec.is_virtual || is("const") || is("volatile") ||
@@ -1643,6 +1645,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   } else if (exception_condition) {
     Parser condition(ctx, std::move(*exception_condition));
     condition.scopes = scopes;
+    condition.specialization_declarator = specialization_declarator;
     condition.ns = ns;
     condition.owner = owner;
     condition.friend_class = friend_class;
@@ -1677,6 +1680,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (storage_operator)
     check_storage_operator(current);
   bool defined = is("{") || is(":") || is("=") || is("try");
+  // [class.friend] A qualified friend can grant access to an existing
+  // function, but cannot provide its definition here.
+  if (defined && spec.friend_decl && friend_class &&
+      (d.name.contains("::") || friend_class->enclosing_function))
+    diagnostic(d.loc,
+               "a friend definition requires an unqualified name "
+               "in a non-local class",
+               "E.friend.definition");
   if (current.contracts) {
     if (current.is_virtual || current.is_override || current.is_final ||
         (is("=") && (is("delete", 1) || is("0", 1))))
@@ -1722,6 +1733,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "invalid explicit instantiation of a function",
                  "E.template.instantiation");
     target = specialization_target(current, *written);
+    specialization_declarator = false;
     if (action != Instantiation::Implicit) {
       need(";");
       instantiate_definition(*target, action, d.loc);

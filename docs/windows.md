@@ -205,14 +205,24 @@ Overload resolution keeps separate template identities even when two
 [candidates](../tests/conformance/cases/diagnostics/address-function-split.cpp)
 would produce the same decorated name.
 
+The [C++23 explicit object test](../tests/abi/msvc_explicit.cpp) runs
+when the reference compiler advertises explicit object parameters.
+MSVC decorates these members like static functions with a `_V` prefix
+on the object parameter. That parameter occupies its own back-reference
+slot even if a later parameter has the same type. A pointer to such a
+function has an ordinary function type. The test covers references,
+by-value objects, operators, an explicitly instantiated member template
+and both register and indirect returns across the object boundary.
+
 The [calling convention](../src/front/calling.cpp) classifies parameter
 and result types separately. Eligible records of 1, 2, 4 or 8 bytes travel
 as integers, even when the only member is a float. An empty class still
 occupies a register slot. Its return cannot overwrite a
 [`[[no_unique_address]]` sibling](../tests/conformance/cases/language/no-unique-result.cpp).
-Other records use an aligned copy. A non-static member returning a class
-receives its result address immediately after `this`. Free and static functions that need
-result storage receive its address first. The mixed tests check both
+Other records use an aligned copy. A member with an implicit object
+receives its class result address immediately after `this`. Free, static
+and explicit object functions that need result storage receive its
+address first. The mixed tests check both
 orders, constructor return values, copy construction and parameter
 destruction. User-provided destructors perform member and base cleanup
 before returning. The [destructor test](../tests/abi/msvc_destruct.cpp)

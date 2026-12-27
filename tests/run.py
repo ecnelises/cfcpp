@@ -854,6 +854,38 @@ int main() { Item obj; return int(obj.get({42.0f}).n); }
             result = tool("vm", level, input=json.dumps(module))
             self.assertEqual(json.loads(result)["result"], 42)
 
+    def test_microsoft_explicit_object(self):
+        # An explicit object is the first ordinary parameter for lowering.
+        # The decorated type has its own _V slot in the back-reference table.
+        src = ROOT / "tests/abi/msvc_explicit.cpp"
+        target = "--target=x86_64-windows-msvc"
+        for year in (23, 26):
+            with self.subTest(year=year):
+                flags = (target, f"-std=c++{year}")
+                m = json.loads(tool("fe", *flags, "-DPROVIDER", src))
+                signatures = {f["name"]: (f["return"], f["params"]) for f in m["functions"]
+                              if f["name"].startswith("?")}
+                self.assertEqual(signatures, {
+                    "?read@Counter@objects@@SAH_VAEBU12@H@Z": ("i32", ["ptr", "i32"]),
+                    "?edit@Counter@objects@@SAH_VAEAU12@H@Z": ("i32", ["ptr", "i32"]),
+                    "?take@Counter@objects@@SAH_V$$QEAU12@@Z": ("i32", ["ptr"]),
+                    "?copy@Counter@objects@@SAH_VU12@U12@1@Z": ("i32", ["u32"] * 3),
+                    "?refs@Counter@objects@@SAH_VAEBU12@AEBU12@1@Z": ("i32", ["ptr"] * 3),
+                    "??RCounter@objects@@SAH_VU01@H@Z": ("i32", ["u32", "i32"]),
+                    "??ACounter@objects@@SAH_VAEBU01@H@Z": ("i32", ["ptr", "i32"]),
+                    "??BCounter@objects@@SAH_VU01@@Z": ("i32", ["u32"]),
+                    "?small@Counter@objects@@SA?AUPair@2@_VU12@U32@@Z": ("u64", ["u32", "u64"]),
+                    "?large@Counter@objects@@SA?AUWide@2@_VAEBU12@U32@@Z": ("ptr", ["ptr"] * 3),
+                    "??$total@UCounter@objects@@@Counter@objects@@SAH_VAEAU01@AEAU01@1@Z":
+                        ("i32", ["ptr"] * 3),
+                })
+                data = {d["name"] for d in m["data"] if d["name"].startswith("?")}
+                self.assertEqual(data, {"?reader@objects@@3P6AHAEBUCounter@1@H@ZEA",
+                                        "?mover@objects@@3P6AH$$QEAUCounter@1@@_EEA"})
+                client = json.loads(tool("fe", *flags, src))
+                self.assertTrue(data | signatures.keys() <= {i.get("symbol") for f in client["functions"]
+                                                             for i in f["code"]})
+
     def test_microsoft_method_pointers(self):
         # A single-inheritance member function pointer fits in a register.
         # Multiple inheritance adds an adjustment and a hidden result.

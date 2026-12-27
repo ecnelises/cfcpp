@@ -589,6 +589,12 @@ Function *Parser::select_address(Expr e, Ty target) {
   if (std::ranges::any_of(selected,
                           [](auto f) { return !f->function_template; }))
     std::erase_if(selected, [](auto f) { return f->function_template; });
+  return select_signature(selected);
+}
+
+// [over.over] and [temp.deduct.decl] order matching function types
+// without forming a call or requiring an implicit object argument.
+Function *Parser::select_signature(const Overloads &selected) {
   Function *chosen = nullptr;
   string_view reason;
   for (auto f : selected) {

@@ -3582,6 +3582,70 @@ positive = ["templates/abbreviated-array", "templates/abbreviated-callback", "te
 negative = ["diagnostics/abbreviated-callback", "diagnostics/abbreviated-alias", "diagnostics/abbreviated-typedef", "diagnostics/abbreviated-nested", "diagnostics/abbreviated-nested-lambda", "diagnostics/abbreviated-decltype", "diagnostics/abbreviated-decltype-head", "diagnostics/abbreviated-decltype-lambda"]
 boundary = ["templates/abbreviated-trailing"]
 
+[member-function-instantiation]
+clause = "temp.explicit"
+claim = "An explicit instantiation can select a member function template by written or deduced arguments. Its definition must be present and may be instantiated explicitly only once."
+support = "partial"
+positive = ["templates/member-instance-explicit", "templates/member-instance-deduced", "templates/member-instance-static", "templates/member-instance-nttp", "templates/member-instance-qualified", "templates/member-instance-outside"]
+negative = ["diagnostics/member-instance-duplicate", "diagnostics/member-instance-undefined", "diagnostics/member-instance-scope-explicit"]
+boundary = ["templates/member-instance-auto", "templates/member-instance-class", "templates/member-instance-class-deduced", "templates/member-instance-nested"]
+
+[member-function-specialization]
+clause = "temp.expl.spec"
+claim = "An explicit member function specialization uses the primary's identity and must precede uses that would instantiate that member."
+support = "partial"
+positive = ["templates/member-instance-special", "templates/member-instance-address", "templates/member-instance-scope"]
+negative = ["diagnostics/member-instance-after", "diagnostics/member-instance-late", "diagnostics/member-instance-default", "diagnostics/member-instance-namespace", "diagnostics/member-instance-scope", "diagnostics/member-instance-noexcept"]
+boundary = ["templates/member-instance-coexist", "templates/member-instance-alias", "templates/member-instance-ignored"]
+
+[member-specialization-heads]
+clause = "temp.expl.spec"
+claim = "Count a specialization head for the member template and each enclosing class template being specialized. A previously specialized class acts as an ordinary enclosing class."
+support = "partial"
+positive = ["templates/member-instance-two-heads", "templates/member-instance-two-deduced", "templates/member-instance-three-heads", "templates/member-instance-full-class"]
+negative = ["diagnostics/member-instance-head", "diagnostics/member-instance-head-missing", "diagnostics/member-instance-head-ordinary", "diagnostics/member-instance-extra-head", "diagnostics/member-instance-head-class", "diagnostics/member-instance-head-variable", "diagnostics/member-instance-head-function"]
+boundary = ["templates/member-instance-nested-special", "templates/member-instance-nested-ordinary", "templates/member-instance-ordinary"]
+
+[member-declaration-deduction]
+clause = "temp.deduct.decl"
+claim = "Match the whole declared function type, including the result and object qualification, and order viable templates without call conversions."
+support = "partial"
+positive = ["templates/member-instance-cv", "templates/member-instance-order", "templates/member-instance-constraint", "templates/member-instance-deduced"]
+negative = ["diagnostics/member-instance-const", "diagnostics/member-instance-result", "diagnostics/member-instance-ambiguous", "diagnostics/member-instance-ordinary"]
+boundary = ["templates/member-instance-address", "templates/member-instance-two-deduced"]
+
+[specialization-access]
+clause = "temp.spec"
+claim = "The access exemption for names in explicit instantiations and specializations includes written arguments and function declarators. It ends before the function body or class member specification."
+support = "partial"
+positive = ["templates/member-instance-access", "templates/member-instance-access-free", "templates/member-instance-access-special", "templates/member-instance-access-value"]
+negative = ["diagnostics/member-instance-access-body", "diagnostics/member-instance-access-class", "diagnostics/member-instance-access-instantiated", "diagnostics/member-instance-access-use"]
+boundary = ["templates/member-instance-class-access", "templates/member-instance-class-access-special", "templates/member-instance-lookup-class", "templates/member-instance-lookup-function"]
+
+[qualified-friend-declarations]
+clause = "class.friend"
+claim = "A qualified friend can grant access to an existing member. An in-class friend function definition requires an unqualified name and a non-local class."
+support = "partial"
+positive = ["language/friend-grant-member"]
+negative = ["diagnostics/friend-grant-definition", "diagnostics/friend-grant-local"]
+
+[explicit-object-declarations]
+clause = "dcl.fct"
+claim = "Retain an explicit object parameter in a member redeclaration, friend declaration, explicit instantiation or explicit specialization."
+support = "partial"
+years = [23, 26]
+positive = ["language/explicit-object-friend", "templates/member-instance-object", "templates/member-instance-object-special"]
+negative = ["diagnostics/explicit-object-friend-free", "diagnostics/explicit-object-friend-match", "diagnostics/explicit-object-friend-definition", "diagnostics/member-instance-object"]
+boundary = ["language/explicit-object-offset", "language/explicit-object-user-conversion"]
+
+[explicit-object-address]
+clause = "expr.unary.op"
+claim = "Taking the address of an explicit object member function forms an ordinary function pointer with its object as the first argument."
+support = "partial"
+years = [23, 26]
+positive = ["language/explicit-object-pointer", "language/explicit-object-repeat"]
+boundary = ["language/explicit-object-friend", "templates/member-instance-object-special"]
+
 [abbreviated-members]
 clause = "temp.mem"
 claim = "Match abbreviated class members to out-of-class definitions with the correct enclosing bindings. Reject virtual member templates and repeated declarations."

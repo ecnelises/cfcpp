@@ -1813,8 +1813,17 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     def.declared_at = ++owner->declaration_count;
   if (owner)
     def.environment = scopes;
-  if (!abbreviated && action == Instantiation::Implicit)
+  unsigned heads = 0;
+  if (!abbreviated && action == Instantiation::Implicit) {
     template_parameters(def);
+    if (!owner && def.params.empty()) {
+      heads = 1;
+      while (is("template") && is("<", 1) && is(">", 2)) {
+        pos += 3;
+        ++heads;
+      }
+    }
+  }
   if (owner && is("friend"))
     if (auto separator = friend_list(tokens, pos))
       diagnostic(separator->loc, "a template can declare only one friend type",
@@ -1841,13 +1850,23 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         continue;
       for (auto primary : found->second) {
         if (primary->partial || primary->variable != def.variable ||
-            primary->record != def.record || primary->owner)
+            primary->record != def.record)
+          continue;
+        if (primary->owner &&
+            (def.variable || def.record || !def.params.empty()))
           continue;
         if (!ns.empty() && primary->scope != ns &&
             !primary->scope.starts_with(ns + "::"))
           diagnostic(loc, "specialization outside an enclosing namespace",
                      "E.template.scope");
         def.name = path;
+        if (primary->owner) {
+          // Replay a member declarator with its class qualifier intact.
+          // This also puts the parameter list in the scope of the class.
+          qualified_member = true;
+          def.partial = omitted != 0;
+          return;
+        }
         def.scope = primary->scope;
         if (!def.variable && !def.record && def.params.empty()) {
           // Keep the written lookup context. An initial path through a
@@ -2083,8 +2102,24 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         match >= start + 2 && tokens[match - 1].is("::") &&
         tokens[match - 2].id() && !keyword(tokens[match - 2].text))
       def.partial = true;
-    qualified_member =
-        !owner && !def.partial && first > start && tokens[first - 1].is("::");
+    // In A<T>::B::f<U> the template-id to the left of :: belongs to
+    // the class. Keep the whole nested-name-specifier for the declarator.
+    auto qualifier_start = first;
+    if (!owner && def.partial)
+      while (qualifier_start > start && tokens[qualifier_start - 1].is("::")) {
+        --qualifier_start;
+        if (qualifier_start == start || !tokens[qualifier_start - 1].id() ||
+            keyword(tokens[qualifier_start - 1].text))
+          break;
+        --qualifier_start;
+      }
+    bool class_id = qualifier_start > start && qualifier_start < first &&
+                    (tokens[qualifier_start - 1].is(">") ||
+                     tokens[qualifier_start - 1].is(">>"));
+    qualified_member = !owner && first > start && tokens[first - 1].is("::") &&
+                       (!def.partial || (!def.variable && class_id));
+    if (qualified_member && def.params.empty() && !def.variable)
+      def.partial = omitted != 0;
     if (!owner && !qualified_member && module_scope) {
       def.unit_local =
           ns.contains("__anonymous") ||
@@ -2117,20 +2152,13 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     def.name = def.friend_class
                    ? (ns.empty() ? "" : ns + "::") + tokens[match].text
                    : qualify(tokens[match].text);
-    if (!owner && def.partial && match > start && tokens[match - 1].is("::")) {
-      auto first = match;
-      while (first > start && tokens[first - 1].is("::")) {
-        --first;
-        if (first == start || !tokens[first - 1].id() ||
-            keyword(tokens[first - 1].text))
-          break;
-        --first;
-      }
+    if (!owner && !qualified_member && def.partial && match > start &&
+        tokens[match - 1].is("::")) {
       auto saved = pos;
-      pos = first;
+      pos = qualifier_start;
       auto name = qualified_id();
       pos = saved;
-      qualified_specialization(first, match, name);
+      qualified_specialization(qualifier_start, match, name);
     }
     bool deleted_constructor = false;
     if (qualified_member && !def.variable && is("(")) {
@@ -2187,6 +2215,9 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
+  if (heads > 1 && (def.alias || def.record || def.variable))
+    diagnostic(loc, "unexpected extra template<> head",
+               "E.template.specialization");
   if (action != Instantiation::Implicit && (def.alias || def.variable))
     diagnostic(loc, "unsupported explicit instantiation",
                "E.template.instantiation");
@@ -2203,6 +2234,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     declaration.scopes = scopes;
     declaration.external_member = qualified_member;
     declaration.written_specialization = &def;
+    declaration.specialization_heads = heads;
+    declaration.specialization_declarator = true;
     declaration.written_instantiation = action;
     declaration.written_qualified = qualified_member || qualifier_size != 0;
     declaration.translation_unit();
@@ -2466,6 +2499,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
     input.fn = use.fn;
     input.in_contract = use.in_contract;
     input.specifier_access = use.specifier_access;
+    input.specialization_declarator = use.specialization_declarator;
   };
   // Semantic member templates number their parameters after those of
   // the enclosing specialization. Defaults need exactly the same bindings

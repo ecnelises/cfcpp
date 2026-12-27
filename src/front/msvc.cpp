@@ -196,13 +196,25 @@ struct Decoration {
     type(t);
   }
 
-  void arguments(const Types &types, bool variadic, bool no_throw = false) {
+  void arguments(const Types &types, bool variadic, bool no_throw = false,
+                 bool explicit_object = false) {
     if (types.empty() && !variadic)
       out += 'X';
     else {
       for (auto t : types) {
         if (!t->ptr() && !t->member())
           t = t->plain;
+        if (explicit_object) {
+          // _V is part of the parameter encoding. It consumes a
+          // back-reference slot, even for a built-in type, but an
+          // ordinary parameter of the same type cannot reuse it.
+          out += "_V";
+          type(t);
+          if (parameters.size() < 10)
+            parameters.push_back(nullptr);
+          explicit_object = false;
+          continue;
+        }
         auto pos = std::ranges::find(parameters, t);
         if (pos != parameters.end()) {
           out += char('0' + (pos - parameters.begin()));
@@ -349,7 +361,7 @@ struct Decoration {
 std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
                                   const Template *pattern,
                                   const Scope *binding) {
-  if (f.explicit_object() || f.constrained || (f.owner && f.owner->lambda))
+  if (f.constrained || (f.owner && f.owner->lambda))
     return std::nullopt;
   Decoration d{ctx};
   if (f.function_template) {
@@ -371,8 +383,9 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
     char access = f.access == Access::Public      ? 'Q'
                   : f.access == Access::Protected ? 'I'
                                                   : 'A';
-    d.out += char(access + (f.is_static ? 2 : f.is_virtual ? 4 : 0));
-    if (!f.is_static)
+    // An explicit object is a regular first argument in the x64 ABI.
+    d.out += char(access + (!f.implicit_object() ? 2 : f.is_virtual ? 4 : 0));
+    if (f.implicit_object())
       d.this_type(f.is_const, f.is_volatile, f.ref_qualifier);
   }
   d.out += 'A';
@@ -387,7 +400,7 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
   Types params;
   for (auto v : f.params)
     params.push_back(v->type);
-  d.arguments(params, f.variadic);
+  d.arguments(params, f.variadic, false, f.explicit_object());
   if (!d.valid)
     return std::nullopt;
   return std::move(d.out);

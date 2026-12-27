@@ -180,6 +180,8 @@ bool Parser::import_member(Ty base, const string &name, const Loc &loc,
 void Parser::require_access(Record *declaring, Access access, string_view name,
                             const Loc &where, Record *through,
                             Record *lookup) const {
+  if (specialization_declarator)
+    return;
   if (!lookup)
     lookup = through;
   if (lookup && declaring && !lookup->bases.empty() && lookup != declaring) {
@@ -218,7 +220,7 @@ void Parser::require_access(const Variable &v, const Loc &loc, Record *through,
 }
 
 void Parser::require_type_access(const string &name, const Loc &loc) const {
-  if (ctx.type_access.empty())
+  if (specialization_declarator || ctx.type_access.empty())
     return;
   // A local typedef or template parameter can hide a class member.
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
