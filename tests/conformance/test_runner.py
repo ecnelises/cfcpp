@@ -35,7 +35,7 @@ from upstream import (DATA, cached, catch_amalgamation, expectation,
                       rename_template_macro, unpack)
 from runner.audit import verdict as audit_verdict
 from runner.execute import (Invocation, Translation, Verdict, compare, diagnostic,
-                            negative_reference, outcome, run_one, runtime_dir)
+                            native_command, negative_reference, outcome, run_one, runtime_dir)
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import (bounded_map, counts, junit, probe_reference, progress, schedule, sweeps, runtime_roots,
                  report_row, reference_mode, reference_skip, write)
@@ -150,6 +150,23 @@ class TestHarness(unittest.TestCase):
             self.assertEqual(self.verdict(json.dumps(self.record).encode()), "FAIL")
             self.record["notes"] = [{}]
             self.assertEqual(self.verdict(json.dumps(self.record).encode()), "ERROR")
+
+    def test_emulator_imports_keep_snapshot_immutable(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            models = root / "models"
+            models.mkdir()
+            (models / "runtime_model.py").write_text("status = 42\n", encoding="utf-8")
+            (models / "emulate.py").write_text(
+                "import runtime_model, sys\nprint(runtime_model.status, sys.dont_write_bytecode)\n",
+                encoding="utf-8")
+            with patch("runner.execute.importlib.util.find_spec", return_value=object()):
+                cmd, reason = native_command("x86_64-linux", "aarch64-darwin",
+                                             root / "app", None, models)
+            self.assertFalse(reason)
+            result = subprocess.run(cmd, cwd=root, check=True, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.stdout.strip(), "42 True")
+            self.assertEqual(sorted(p.name for p in models.iterdir()), ["emulate.py", "runtime_model.py"])
 
     def test_snapshot_isolated(self):
         with TemporaryDirectory() as work:

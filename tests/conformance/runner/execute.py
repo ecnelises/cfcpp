@@ -186,7 +186,9 @@ def native_command(host, target, program, sysroot, models):
     if not importlib.util.find_spec("unicorn"):
         return [], "Unicorn CPU emulator is unavailable"
     import sys
-    return [sys.executable, models / "emulate.py", program, target, "--json", "--stdin"], ""
+    # The model directory is a verified input snapshot. Importing its
+    # helpers must not add __pycache__ files during a cross-target run.
+    return [sys.executable, "-B", models / "emulate.py", program, target, "--json", "--stdin"], ""
 
 
 def runtime_dir(tmp):

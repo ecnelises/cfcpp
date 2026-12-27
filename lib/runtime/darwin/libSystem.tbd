@@ -23,6 +23,7 @@ exports:
       _abort,
       _aligned_alloc,
       _arc4random,
+      _at_quick_exit,
       _atexit,
       _atof,
       _atoi,

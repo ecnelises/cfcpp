@@ -310,8 +310,14 @@ def execute_report(path, target, stdin=b''):
     if runtime.termination in runtime.exit_callbacks:
         callbacks = runtime.exit_callbacks[runtime.termination]
         runtime.status = None
-        if runtime.termination == "exit" and runtime.exit_thread_callback:
-            invoke(runtime, runtime.exit_thread_callback, 0, 0, 0)
+        if runtime.termination == "exit":
+            if runtime.exit_thread_callback:
+                invoke(runtime, runtime.exit_thread_callback, 0, 0, 0)
+            # Calling exit bypasses the wrapper around main. Darwin's
+            # initial thread still runs its TLV destructors before atexit.
+            while runtime.thread_finalizers and runtime.status is None:
+                callback, context = runtime.thread_finalizers.pop()
+                invoke(runtime, callback, context)
         while callbacks and runtime.status is None:
             invoke(runtime, callbacks.pop())
         if runtime.status is not None:
