@@ -546,6 +546,7 @@ bool default_argument_throws(Expr e);
 Transfer implicit_transfer(Ty type, bool rvalue, bool const_source);
 bool transfer_member(const Function &f);
 Transfer transfer_for(Ty type, bool assignment, bool rvalue, bool const_source);
+bool trivially_copyable(Ty type);
 // A declaration at block scope denotes the same function for linkage,
 // but supplies a separate set of default arguments ([dcl.fct.default]).
 struct BlockFunctions {

@@ -63,6 +63,23 @@ Expr Parser::atomic_expression(Loc loc) {
     orders(args);
     return ctx.make(N::Atomic, loc, ty[K::Void], std::move(args), op);
   }
+  if (op == "snapshot") {
+    need(",");
+    auto source = expression(2);
+    need(")");
+    auto type = source->type;
+    complete_class(type, loc);
+    if (!type->object() || type->incomplete() || type->is_volatile ||
+        !trivially_copyable(type))
+      diagnostic(loc, "expected a non-volatile trivially copyable class",
+                 "E.atomic");
+    // [atomics.ref.ops] Materialize a same-type prvalue under the
+    // caller's value lock. No reinterpretation is involved, even for
+    // pointers. Use the storage copy to retain their VM provenance.
+    auto result = ctx.make(N::BitCast, loc, type->plain, {source});
+    result->bits = 1;
+    return result;
+  }
   if (op != "load" && op != "store" && op != "exchange" && op != "compare" &&
       op != "equal" && op != "copy")
     diagnostic(loc, "unsupported atomic operation", "E.atomic");

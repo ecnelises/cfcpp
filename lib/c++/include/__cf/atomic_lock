@@ -6,6 +6,15 @@ namespace std::__cf {
 template <class T>
 inline constexpr bool atomic_word = is_scalar_v<T> && sizeof(T) <= 8;
 
+// A trivial assignment can make the type trivially copyable even when
+// constructing it from an lvalue or xvalue is ill-formed.
+template <class T> constexpr T atomic_value(const T &value) noexcept {
+  if constexpr (is_copy_constructible_v<T>)
+    return value;
+  else
+    return __builtin_cfcpp_atomic(snapshot, value);
+}
+
 // [atomics.ref.generic] References in different translation units must
 // serialize through the same lock. Never hold a value lock across a wait,
 // a wake, or a user callback. The wait queues use independent locks.

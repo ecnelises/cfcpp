@@ -3976,3 +3976,10 @@ claim = "Preserve original references, iterators and endpoints on allocation or 
 support = "partial"
 positive = ["library/deque-end-throw", "library/deque-range-rollback"]
 boundary = ["library/deque-allocation-failure", "library/deque-constexpr-rollback"]
+
+[atomic-reference-value-transfer]
+clause = "atomics.ref.ops"
+claim = "Wait, exchange, assign and compare trivially copyable records through atomic_ref when copy and move construction are deleted. Retain pointer provenance in C++26 constant evaluation."
+support = "partial"
+positive = ["library/atomic-ref-noncopyable"]
+boundary = ["library/atomic-ref-pointer-copy", "library/atomic-record-pointer"]

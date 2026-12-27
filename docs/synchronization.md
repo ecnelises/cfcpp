@@ -64,6 +64,14 @@ shared by all translation units. These locks protect the value only.
 Waiting and notification use separate queues. Constant evaluation needs
 no shared lock. A volatile `atomic_ref` requires lock-free operations.
 
+An [atomic reference](../tests/conformance/cases/library/atomic-ref-noncopyable.cpp)
+can refer to a trivially copyable record whose copy and move constructors
+are deleted. The wait predicate and compare-exchange helpers borrow their
+arguments. To return such a value, the atomic operation materializes a
+prvalue of the same type. The storage copy retains [pointer members](../tests/conformance/cases/library/atomic-ref-pointer-copy.cpp)
+during C++26 constant evaluation. The ordinary `bit_cast` restriction on
+pointer subobjects remains in force.
+
 [The front end](../src/front/atomic.cpp) lowers a value representation
 comparison into integer comparisons, bit-field extractions and counted
 loops over array elements. It ignores padding that never participates

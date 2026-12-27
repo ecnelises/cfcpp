@@ -17,6 +17,8 @@ bool aggregate(Ty t) {
     return true;
   return t->object() && t->record->aggregate();
 }
+} // namespace
+
 // [class.prop] Test eligible special members, independently of the
 // constructors and assignment templates instantiated so far. In particular,
 // a user-provided converting constructor does not affect triviality.
@@ -57,6 +59,8 @@ bool trivially_copyable(Ty type) {
     }
   return eligible;
 }
+
+namespace {
 // [meta.unary.prop] Every bit must contribute to the value, for every
 // active member of a union. The layout engine has already accounted for
 // alignment, anonymous bit-fields and tail padding in the total size.

@@ -575,6 +575,25 @@ int main() { return *address; }
             error = tool("opt", "--verify", "--json", "-", input=json.dumps(ir), ok=False)
             self.assertEqual(json.loads(error)["code"], "E.ir.verify")
 
+    def test_atomic_snapshot(self):
+        source = """
+struct Item {
+    int n;
+    constexpr Item(int v) : n(v) {}
+    Item(const Item &) = delete;
+    Item &operator=(const Item &) = default;
+};
+constexpr Item x(42);
+static_assert(__builtin_cfcpp_atomic(snapshot, x).n == 42);
+"""
+        tool("", "-std=c++26", "-fsyntax-only", "-", input=source)
+        for decl in ("int v", "volatile Item v{1}",
+                     "struct X { ~X() {} } v", "struct X { int a; X(const X &) {} }; extern X v"):
+            with self.subTest(decl=decl):
+                bad = source + decl + "; auto bad = __builtin_cfcpp_atomic(snapshot, v);"
+                error = tool("", "-std=c++26", "-fsyntax-only", "-", input=bad, ok=False)
+                self.assertIn("E.atomic", error)
+
     def test_atomic_orders(self):
         source = """
 int main() {
