@@ -308,8 +308,11 @@ bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
   if (def.owner || def.partial ||
       (!def.constraint.empty() && !def.constraint_expr) ||
       !def.trailing.empty() ||
-      !std::ranges::all_of(def.params, [](const auto &p) {
-        return !p.template_params && (p.type || DependentValue::supported(p));
+      !std::ranges::all_of(def.params, [&](const auto &p) {
+        if (p.template_params)
+          return def.is_concept && p.template_kind == TemplateKind::Concept &&
+                 !p.pack && !p.has_default();
+        return p.type || DependentValue::supported(p);
       }))
     return false;
   auto count = def.params.size();
@@ -349,6 +352,30 @@ TemplateMatch::bind_resolved(Parser &binding, const Template &def,
   return key;
 }
 
+// [temp.param] A use of a template template parameter sees the
+// defaults on that parameter. Resolve them before binding the actual
+// template, which can have different defaults of its own.
+Result<vector<TemplateArgument>>
+TemplateMatch::resolve_head(Context &ctx, const TemplateParam &head,
+                            const vector<TemplateArgument> &arguments,
+                            const Loc &loc, const Scope *outer) {
+  auto signature = head.parameter_head(loc);
+  // Semantic substitution must not reparse source tokens for a head
+  // that already has a bound constraint expression.
+  if (signature.constraint_expr)
+    signature.semantic_constraint = true;
+  if (outer && (signature.constraint_context ||
+                std::ranges::any_of(signature.params, [](auto &p) {
+                  return bool(p.default_context);
+                })))
+    signature.environment.push_back(*outer);
+  Parser use(ctx, {});
+  auto key = bind_resolved(use, signature, arguments, loc);
+  if (!key)
+    return std::unexpected(key.error());
+  return template_instance(signature, use.scopes.back()).args;
+}
+
 // [temp.inst] A class specialization can remain incomplete. An alias
 // needs its denoted type now, including the enclosing bindings of a
 // member alias supplied as a template template argument.
@@ -356,26 +383,11 @@ Result<Ty> TemplateMatch::apply_type(Context &ctx, const Template &def,
                                      const vector<TemplateArgument> &arguments,
                                      const Loc &loc, const TemplateParam *head,
                                      const Scope *outer) {
-  // [temp.param] A use of a template template parameter sees the
-  // defaults on that parameter. Resolve them before binding the actual
-  // template, which can have different defaults of its own.
   if (head) {
-    auto signature = head->parameter_head(loc);
-    // Semantic substitution must not reparse source tokens for a head
-    // that already has a bound constraint expression.
-    if (signature.constraint_expr)
-      signature.semantic_constraint = true;
-    if (outer && (signature.constraint_context ||
-                  std::ranges::any_of(signature.params, [](auto &p) {
-                    return bool(p.default_context);
-                  })))
-      signature.environment.push_back(*outer);
-    Parser use(ctx, {});
-    auto key = bind_resolved(use, signature, arguments, loc);
-    if (!key)
-      return std::unexpected(key.error());
-    return apply_type(
-        ctx, def, template_instance(signature, use.scopes.back()).args, loc);
+    auto values = resolve_head(ctx, *head, arguments, loc, outer);
+    if (!values)
+      return std::unexpected(values.error());
+    return apply_type(ctx, def, *values, loc);
   }
   Parser binding(ctx, def.record || def.alias_type ? Tokens{} : def.body);
   binding.template_depth = 1;

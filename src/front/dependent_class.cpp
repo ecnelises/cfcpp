@@ -2698,9 +2698,17 @@ void emit_canonical_value(Tokens &out, const Template &def,
     else if (rt.ref_or_ptr == K::RRef)
       out.push_back({Kind::Punct, "&&", l});
   };
+  auto emit_concept = [&](const DependentValue::ConceptRef &ref, const Loc &l) {
+    if (ref.parameter)
+      emit_canonical_id(out, def.params[*ref.parameter].name, l, true);
+    else
+      emit_canonical_qualified(out, ref.name, l);
+  };
   auto emit_argument = [&](const DependentValue::ConceptArg &a, const Loc &l) {
     if (a.type)
       emit_type(*a.type, l);
+    else if (!a.concept_ref.empty())
+      emit_concept(a.concept_ref, l);
     else if (a.is_decltype) {
       emit_canonical_id(out, "decltype", l);
       out.push_back({Kind::Punct, "(", l});
@@ -2808,7 +2816,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
           emit_canonical_id(out, "noexcept", req.loc);
         if (!req.return_concept.empty()) {
           out.push_back({Kind::Punct, "->", req.loc});
-          emit_canonical_qualified(out, req.return_concept, req.loc);
+          emit_concept(req.return_concept, req.loc);
           if (!req.return_concept_args.empty()) {
             out.push_back({Kind::Punct, "<", req.loc});
             for (size_t i = 0; i < req.return_concept_args.size(); ++i) {
@@ -2825,8 +2833,8 @@ void emit_canonical_value(Tokens &out, const Template &def,
       out.push_back({Kind::Punct, ";", req.loc});
     }
     out.push_back({Kind::Punct, "}", v.loc});
-  } else if (v.op == "concept" && !v.concept_name.empty()) {
-    emit_canonical_qualified(out, v.concept_name, v.loc);
+  } else if (v.op == "concept" && !v.concept_ref.empty()) {
+    emit_concept(v.concept_ref, v.loc);
     out.push_back({Kind::Punct, "<", v.loc});
     for (size_t i = 0; i < v.concept_args.size(); ++i) {
       if (i)

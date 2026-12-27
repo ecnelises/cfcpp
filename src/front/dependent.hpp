@@ -386,14 +386,22 @@ struct DependentValue {
     Json json() const;
     DependentType pattern(Context &ctx, const Loc &loc) const;
   };
+  // A concept can be a declaration in the owning module or a slot
+  // in the enclosing template head. Keep those namespaces separate.
+  struct ConceptRef {
+    string name;
+    std::optional<size_t> parameter;
+    bool empty() const { return name.empty() && !parameter; }
+  };
   struct ConceptArg {
     std::optional<LocalType> type;
     ValuePattern expression;
     bool is_decltype = false;
+    ConceptRef concept_ref;
     Json json() const;
   };
   vector<ConceptArg> callee_template_args;
-  string concept_name;
+  ConceptRef concept_ref;
   vector<ConceptArg> concept_args;
   struct LocalParameter {
     string name;
@@ -425,7 +433,7 @@ struct DependentValue {
     ValuePattern expr;
     LocalType type;
     bool is_noexcept = false;
-    string return_concept;
+    ConceptRef return_concept;
     vector<ConceptArg> return_concept_args;
   };
   vector<LocalParameter> req_params;
@@ -480,10 +488,10 @@ struct DependentValue {
   static bool lookup_callable(Context &ctx, const Template &def,
                               string_view mod_prefix, const string &spelling,
                               string &resolved_rel, bool require_template);
-  static const Template *lookup_concept(Context &ctx, const Template &def,
-                                        string_view mod_prefix,
-                                        const string &spelling, size_t arity,
-                                        string &resolved_rel);
+  static std::span<const TemplateParam>
+  lookup_concept(Context &ctx, const Template &def, string_view mod_prefix,
+                 const string &spelling, ConceptRef &resolved,
+                 size_t arity = std::dynamic_extent);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,

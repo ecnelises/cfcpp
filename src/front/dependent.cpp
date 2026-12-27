@@ -22,7 +22,8 @@ bool supported_template_parameters(std::span<const TemplateParam> params,
     if (param.pack || param.template_params->empty() ||
         (!param.template_constraint.empty() && !param.template_constraint_expr))
       return false;
-    if (param.template_kind != TemplateKind::Type ||
+    if ((param.template_kind != TemplateKind::Type &&
+         param.template_kind != TemplateKind::Concept) ||
         !supported_template_parameters(*param.template_params))
       return false;
     for (auto &inner : *param.template_params)
@@ -161,7 +162,8 @@ DependentType::parse(Context &ctx, const Template &def,
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
   if (param != def.params.end()) {
     if (param->template_params) {
-      if (param->pack || param->template_params->empty() || tokens.size() < 3 ||
+      if (param->template_kind != TemplateKind::Type || param->pack ||
+          param->template_params->empty() || tokens.size() < 3 ||
           !tokens[1].is("<"))
         return {};
       tokens = tokens.subspan(1);
@@ -188,7 +190,8 @@ DependentType::parse(Context &ctx, const Template &def,
             return {};
           auto source = std::ranges::find(def.params, arg.front().text,
                                           &TemplateParam::name);
-          if (source == def.params.end() || !source->template_params)
+          if (source == def.params.end() || !source->template_params ||
+              source->template_kind != tp.template_kind)
             return {};
           DependentType ref;
           ref.loc = arg.front().loc;

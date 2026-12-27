@@ -56,9 +56,11 @@ Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
   Json::Array result;
   for (auto &p : params) {
     Json param{{"name", p.name},
-               {"kind", p.template_params ? "template"
-                        : p.type          ? "type"
-                                          : "value"},
+               {"kind", p.template_kind == TemplateKind::Concept
+                            ? "concept-template"
+                        : p.template_params ? "template"
+                        : p.type            ? "type"
+                                            : "value"},
                {"pack", p.pack}};
     if (p.template_params)
       param["parameters"] = parameters(*p.template_params, domains, semantic);

@@ -78,6 +78,10 @@ struct TemplateMatch {
   static Result<string> bind_resolved(Parser &binding, const Template &def,
                                       const vector<TemplateArgument> &arguments,
                                       const Loc &loc);
+  static Result<vector<TemplateArgument>>
+  resolve_head(Context &ctx, const TemplateParam &head,
+               const vector<TemplateArgument> &arguments, const Loc &loc,
+               const Scope *outer);
   static Result<Ty> apply_type(Context &ctx, const Template &def,
                                const vector<TemplateArgument> &arguments,
                                const Loc &loc,

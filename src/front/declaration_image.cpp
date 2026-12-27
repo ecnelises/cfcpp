@@ -552,12 +552,14 @@ Json template_parameters(const Parameters &head) {
       item["pack"] = true;
     if (param.outer_default)
       item["outer_default"] = true;
-    if (param.is_template) {
+    if (param.template_kind) {
       if (param.outer_constraint)
         item["outer_constraint"] = true;
       if (param.head_constraint)
         item["head_constraint"] = param.head_constraint->json();
-      item["kind"] = "template";
+      item["kind"] = *param.template_kind == TemplateKind::Concept
+                         ? "concept-template"
+                         : "template";
       item["parameters"] = template_parameters(param.template_params);
     } else if (!param.is_type()) {
       if (param.value_type_desc)
@@ -632,10 +634,17 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
     if (!p.get("pack").null())
       item.is_pack = p.at("pack").boolean();
     if (!p.get("kind").null()) {
-      require(p.at("kind").str() == "template");
+      auto &kind = p.at("kind").str();
       require(!item.is_pack && p.get("type_desc").null() &&
               p.get("value_type").null());
-      item.is_template = true;
+      if (kind == "concept-template") {
+        require(dialect.year >= 26 && p.get("head_constraint").null() &&
+                p.get("outer_constraint").null());
+        item.template_kind = TemplateKind::Concept;
+      } else {
+        require(kind == "template");
+        item.template_kind = TemplateKind::Type;
+      }
       FileSet inner_names;
       Parameters enclosing;
       if (outer)
@@ -669,8 +678,8 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
                 DependentValue::scalar_kind(vname).has_value());
       item.value_type = vname;
     }
-    require(item.is_template || (p.get("head_constraint").null() &&
-                                 p.get("outer_constraint").null()));
+    require(item.template_kind || (p.get("head_constraint").null() &&
+                                   p.get("outer_constraint").null()));
     Parameters combined;
     if (!p.get("outer_default").null()) {
       require(
@@ -686,7 +695,7 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
       item.fallback = pattern(p.at("default_type"), context);
     }
     if (!p.get("default_value").null()) {
-      require(!item.is_type() && !item.is_template);
+      require(!item.is_type() && !item.template_kind);
       item.default_value = value(p.at("default_value"), context);
     }
     require(!item.is_pack || ((function || pi + 1 == params.size()) &&
@@ -762,12 +771,34 @@ std::shared_ptr<DependentValue> PatternReader::value(
     return true;
   };
   auto param_ok = [&](size_t i, bool want_type) {
-    return i < cur_visible.size() && cur_visible[i].is_type() == want_type &&
+    return i < cur_visible.size() && !cur_visible[i].template_kind &&
+           cur_visible[i].is_type() == want_type &&
            (!cur_visible[i].is_pack || pack_ok(i));
   };
   auto vis_param_ok = [&](size_t i, bool want_type) {
-    return i < visible.size() && visible[i].is_type() == want_type &&
+    return i < visible.size() && !visible[i].template_kind &&
+           visible[i].is_type() == want_type &&
            (!visible[i].is_pack || pack_ok(i));
+  };
+  auto read_concept = [&](const Json &name, const Json &index) {
+    DependentValue::ConceptRef ref;
+    if (!index.null()) {
+      auto i = index.integer();
+      require(name.null() && i >= 0 && size_t(i) < visible.size() &&
+              visible[size_t(i)].template_kind == TemplateKind::Concept);
+      ref.parameter = size_t(i);
+    } else {
+      ref.name = name.str();
+      size_t start = 0;
+      for (;;) {
+        auto end = ref.name.find("::", start);
+        identifier(ref.name.substr(start, end - start), dialect);
+        if (end == string::npos)
+          break;
+        start = end + 2;
+      }
+    }
+    return ref;
   };
   auto read_local_type = [&](const Parameters &params,
                              const Json &trow) -> DependentValue::LocalType {
@@ -816,6 +847,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
         [&](const Json &arg,
             bool allow_decltype) -> DependentValue::ConceptArg {
       auto &kind = arg.at("kind").str();
+      if (kind == "concept") {
+        require(allow_decltype && dialect.year >= 26);
+        DependentValue::ConceptArg result;
+        result.concept_ref =
+            read_concept(arg.get("name"), arg.get("parameter"));
+        return result;
+      }
       if (kind == "type-parameter") {
         auto i = arg.at("index").integer();
         require(i >= 0 && vis_param_ok(size_t(i), true));
@@ -1069,10 +1107,10 @@ std::shared_ptr<DependentValue> PatternReader::value(
           req.expr = self(self, rrow.at("expression"), depth + 1);
           if (!rrow.get("noexcept").null())
             req.is_noexcept = rrow.at("noexcept").boolean();
-          if (!rrow.get("concept").null()) {
-            auto &cname = rrow.at("concept").str();
-            require(!cname.empty());
-            req.return_concept = cname;
+          if (!rrow.get("concept").null() ||
+              !rrow.get("concept_parameter").null()) {
+            req.return_concept = read_concept(rrow.get("concept"),
+                                              rrow.get("concept_parameter"));
             if (!rrow.get("concept_args").null()) {
               auto &args = rrow.at("concept_args").array();
               for (const auto &arg : args)
@@ -1084,12 +1122,10 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       cur_mp = saved_mp;
     } else if (kind == "concept-id") {
-      auto &cname = part.at("name").str();
-      require(!cname.empty());
       auto &args = part.at("arguments").array();
       require(!args.empty() && args.size() <= 16);
       node->op = "concept";
-      node->concept_name = cname;
+      node->concept_ref = read_concept(part.get("name"), part.get("parameter"));
       for (auto &arg : args)
         node->concept_args.push_back(read_argument(arg, true));
     } else if (kind == "type-member") {
@@ -1539,7 +1575,7 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
   } else if (kind == "template-param") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
-            visible[size_t(index)].is_template);
+            visible[size_t(index)].template_kind == TemplateKind::Type);
     result.ttp_param = size_t(index);
     auto &args = row.at("arguments").array();
     const auto &head = visible[size_t(index)].template_params;
@@ -1555,13 +1591,13 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       require(!expand || (head.back().is_pack && i >= head.size() - 1));
       auto &packs = result.ttp_expansions.emplace_back();
       PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion};
-      if (slot.is_template) {
+      if (slot.template_kind) {
         require(!expand && arg.at("kind").str() == "parameter" &&
                 !arg.at("const").boolean() && !arg.at("volatile").boolean() &&
                 arg.at("layers").array().empty() && arg.get("members").null());
         auto source = arg.at("index").integer();
         require(source >= 0 && size_t(source) < visible.size() &&
-                visible[size_t(source)].is_template);
+                visible[size_t(source)].template_kind == slot.template_kind);
         auto &ref = result.arguments.emplace_back();
         ref.location = site(arg);
         ref.parameter = size_t(source);

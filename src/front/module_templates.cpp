@@ -123,7 +123,7 @@ ModuleDeclarations::TemplateParameter::capture_all(
     item.outer_constraint = bool(param.template_constraint_context);
     item.head_constraint = param.template_constraint_expr;
     if (param.template_params) {
-      item.is_template = true;
+      item.template_kind = param.template_kind;
       item.template_params =
           capture_all(ctx, scope, *param.template_params, loc, false);
     } else if (!param.type) {
@@ -544,9 +544,10 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
       invalid(loc, "invalid template parameter pack");
     auto &param = out.emplace_back();
     param.name = item.name;
-    param.type = item.is_type() || item.is_template;
+    param.type = item.is_type() || item.template_kind;
     param.pack = item.is_pack;
-    if (item.is_template) {
+    if (item.template_kind) {
+      param.template_kind = *item.template_kind;
       if (item.is_pack || item.template_params.empty() || item.fallback ||
           item.default_value)
         invalid(loc, "invalid template template parameter");

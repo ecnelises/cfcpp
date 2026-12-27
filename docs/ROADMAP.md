@@ -205,6 +205,11 @@ library requirement with a reproducible example.
    the outer bindings and the inner defaults together. Imported
    [concept arguments](../tests/conformance/cases/modules/semantic-concept-types.cpp)
    retain qualified member types, pointer and reference layers.
+   [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
+   retain their heads and positional uses in imported constraints.
+   [Concrete concept packs](../tests/conformance/cases/templates/constraint-concept-pack.cpp)
+   participate in ordering from source. Extend the standalone image to
+   represent these packs.
    [Alias mappings](../tests/conformance/cases/modules/semantic-alias-mapping.cpp)
    support composition and defaults in overload ordering. Extend
    subsumption to more nested constraints and non-type parameter mappings.

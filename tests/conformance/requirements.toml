@@ -4105,3 +4105,11 @@ support = "partial"
 positive = ["templates/constraint-concept-argument", "templates/constraint-concept-default", "templates/constraint-concept-pack"]
 negative = ["diagnostics/constraint-concept-different", "diagnostics/constraint-concept-dependent"]
 boundary = ["templates/constraint-concept-pack-nested"]
+
+[module-concept-parameters]
+clause = "module.interface"
+years = [26]
+claim = "Keep a single concept parameter distinct from a module-relative concept when binding imported predicates, compound requirements and the inner defaults of a template head."
+support = "partial"
+positive = ["modules/semantic-concept-argument", "modules/semantic-concept-result"]
+boundary = ["modules/semantic-concept-head"]

@@ -3180,6 +3180,51 @@ export template<class T> struct Box {
                     (self.path / unit).unlink()
                     self.check_result(*flags, "--module-file=mapping.cfmi", user)
 
+        def test_semantic_concept_arguments(self):
+            flags = ("--target=vm", "-std=c++26")
+            for name in ("argument", "head", "result"):
+                with self.subTest(name=name):
+                    unit = f"semantic_concept_{name}.cppm"
+                    user = f"semantic-concept-{name}.cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "concepts.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=concepts.cfmi", user)
+                    image = json.loads((self.path / "concepts.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    if name != "argument":
+                        continue
+                    items = image["units"][0]["declarations"]["templates"]
+                    apply = next(t for t in items if t["name"] == "Apply")
+                    forward = next(t for t in items if t["name"] == "Forward")
+                    head = apply["parameters"][1]
+                    use = apply["constraint"]
+                    arg = forward["constraint"]["arguments"][1]
+                    self.assertEqual(head["kind"], "concept-template")
+                    self.assertEqual(use["parameter"], 1)
+                    self.assertEqual(arg, {"kind": "concept", "parameter": 0})
+                    # Reject stale indices, a type in a concept slot, or two
+                    # competing representations of a single reference.
+                    for field, change in (
+                            (head, {"kind": "template"}),
+                            (head, {"head_constraint": use}),
+                            (use, {"parameter": 0}),
+                            (use, {"parameter": 999}),
+                            (use, {"name": "Small"}),
+                            (arg, {"parameter": 1}),
+                            (arg, {"parameter": -1}),
+                            (arg, {"name": "Sized"})):
+                        with self.subTest(change=change):
+                            saved = field.copy()
+                            field.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            field.clear()
+                            field.update(saved)
+                            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                            "--module-file=bad.cfmi", user)
+
         def test_semantic_concept_types(self):
             unit = "semantic_concept_types.cppm"
             user = "semantic-concept-types.cpp"

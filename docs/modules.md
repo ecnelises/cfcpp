@@ -600,6 +600,20 @@ parameter position and indirection kind. Invalid substitutions, including
 forming a pointer to a reference, can make the constraint unsatisfied.
 The representation does not yet cover arbitrary declarators here.
 
+In C++26 a [concept template parameter](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
+has its own parameter head in a declaration-only image. A reference
+to this parameter records its position. A named concept supplied by
+the provider records its module-relative name. This distinction lets
+the importer forward a local concept and preserves shadowing when a
+parameter has the same name as a provider declaration.
+[Defaults in the head](../tests/conformance/cases/modules/semantic-concept-head.cpp)
+are bound before applying the supplied concept, including defaults that
+refer to an enclosing integer parameter. [Compound requirements](../tests/conformance/cases/modules/semantic-concept-result.cpp)
+use the same representation for their return-type constraints.
+The decoder checks the dialect, kind and parameter index and rejects a
+reference with both an index and a name. Concept parameter packs still
+require replay.
+
 The [provider](../tests/conformance/cases/modules/units/semantic_concept_id.cppm)
 also constrains a template template parameter. The parameter's lexical
 scope supplies the module during parsing, before it has an entity name.
