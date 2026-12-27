@@ -88,14 +88,16 @@ private:
       table[(start + i) % cap] = __table()[(start + i) % __capacity];
     return result;
   }
-  constexpr void __replace_table(Map next, size_t slots) noexcept {
-    __free_table(__map, __capacity);
+  constexpr void __replace_table(Map next, size_t slots,
+                                 size_t retain = 0) noexcept {
+    if (__capacity != retain)
+      __free_table(__map, __capacity);
     __map = next;
     __capacity = slots;
   }
 
   template <bool Front, class... Args>
-  constexpr T &__emplace_edge(Args &&...args) {
+  constexpr T &__emplace_edge(size_t retain, Args &&...args) {
     if (__size == max_size())
       throw length_error("deque capacity");
     size_t pos = Front ? __first - 1 : __first + __size;
@@ -125,7 +127,7 @@ private:
       // Commit only after construction. A failed insertion leaves even the
       // old iterators valid when it would have grown the block table.
       if (grow)
-        __replace_table(new_map, slots);
+        __replace_table(new_map, slots, retain);
       __table()[__slot(pos)] = block;
     }
     if constexpr (Front)
@@ -160,16 +162,45 @@ private:
     std::swap(__width, other.__width);
   }
 
-  template <class I, class S> constexpr void __append(I first, S last) {
-    auto old = __size;
+  // [deque.modifiers] Iterators store the block table. Popping just the
+  // new elements cannot restore them once that table has been freed.
+  // Capacities only increase during a batch, so retain the original map
+  // across the first growth and release intermediate maps normally.
+  template <class F> constexpr void __batch(bool front, F fill) {
+    Map saved = __map;
+    size_t slots = __capacity;
+    size_t old = __size;
     try {
-      for (; first != last; ++first)
-        emplace_back(*first);
+      fill(slots);
     } catch (...) {
-      while (__size > old)
-        pop_back();
+      while (__size > old) {
+        if (front)
+          __pop_edge<true>();
+        else
+          __pop_edge<false>();
+      }
+      if (__capacity != slots) {
+        // New blocks may have occupied spare slots before the first
+        // growth. They have been released through the replacement map.
+        size_t count = __blocks();
+        if (count < slots) {
+          pointer *table = std::to_address(saved);
+          size_t first = __first / __width;
+          for (size_t i = count; i < slots; ++i)
+            table[(first + i) % slots] = pointer{};
+        }
+        __replace_table(saved, slots);
+      }
       throw;
     }
+    if (__capacity != slots)
+      __free_table(saved, slots);
+  }
+  template <class I, class S> constexpr void __append(I first, S last) {
+    __batch(false, [&](size_t slots) {
+      for (; first != last; ++first)
+        __emplace_edge<false>(slots, *first);
+    });
   }
   template <class... Args>
   constexpr void __resize(size_t n, const Args &...args) {
@@ -177,15 +208,10 @@ private:
       throw length_error("deque::resize");
     while (__size > n)
       pop_back();
-    auto old = __size;
-    try {
+    __batch(false, [&](size_t slots) {
       while (__size < n)
-        emplace_back(args...);
-    } catch (...) {
-      while (__size > old)
-        pop_back();
-      throw;
-    }
+        __emplace_edge<false>(slots, args...);
+    });
   }
 
   constexpr size_t __offset(const_iterator pos) const noexcept {
@@ -219,23 +245,15 @@ private:
       throw length_error("deque::insert");
     size_t old = __size;
     bool front = pos < old - pos;
-    try {
+    __batch(front, [&](size_t slots) {
       if (front) {
         for (size_t i = count; i; --i)
-          emplace_front(static_cast<T &&>(values[i - 1]));
+          __emplace_edge<true>(slots, static_cast<T &&>(values[i - 1]));
       } else {
         for (size_t i = 0; i < count; ++i)
-          emplace_back(static_cast<T &&>(values[i]));
+          __emplace_edge<false>(slots, static_cast<T &&>(values[i]));
       }
-    } catch (...) {
-      while (__size > old) {
-        if (front)
-          pop_front();
-        else
-          pop_back();
-      }
-      throw;
-    }
+    });
     if (front)
       __rotate(0, count, count + pos);
     else
@@ -398,10 +416,10 @@ public:
   __CF_DEQUE_CX T &back() { return (*this)[__size - 1]; }
   __CF_DEQUE_CX const T &back() const { return (*this)[__size - 1]; }
   template <class... Args> __CF_DEQUE_CX T &emplace_front(Args &&...args) {
-    return __emplace_edge<true>(static_cast<Args &&>(args)...);
+    return __emplace_edge<true>(0, static_cast<Args &&>(args)...);
   }
   template <class... Args> __CF_DEQUE_CX T &emplace_back(Args &&...args) {
-    return __emplace_edge<false>(static_cast<Args &&>(args)...);
+    return __emplace_edge<false>(0, static_cast<Args &&>(args)...);
   }
   __CF_DEQUE_CX void push_front(const T &x) { emplace_front(x); }
   __CF_DEQUE_CX void push_front(T &&x) { emplace_front(static_cast<T &&>(x)); }
@@ -520,26 +538,16 @@ public:
     if constexpr (ranges::bidirectional_range<R> && ranges::common_range<R>) {
       auto first = ranges::begin(r);
       auto last = ranges::end(r);
-      size_t old = __size;
-      try {
+      __batch(true, [&](size_t slots) {
         while (first != last)
-          emplace_front(*--last);
-      } catch (...) {
-        while (__size > old)
-          pop_front();
-        throw;
-      }
+          __emplace_edge<true>(slots, *--last);
+      });
     } else {
       deque values(from_range, static_cast<R &&>(r), __alloc);
-      size_t old = __size;
-      try {
+      __batch(true, [&](size_t slots) {
         for (size_t i = values.size(); i; --i)
-          emplace_front(static_cast<T &&>(values[i - 1]));
-      } catch (...) {
-        while (__size > old)
-          pop_front();
-        throw;
-      }
+          __emplace_edge<true>(slots, static_cast<T &&>(values[i - 1]));
+      });
     }
   }
 #endif

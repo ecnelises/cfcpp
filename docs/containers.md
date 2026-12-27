@@ -20,6 +20,16 @@ non-common range. Middle insertion follows a separate path.
 
 Use `allocator_traits` to obtain the element and table storage, rebinding the table's allocator during construction. If the construction of a single endpoint element fails, the uncommitted table and new block are discarded. This covers propagation, non-propagation, moves to unequal allocators, and `pmr::deque`. Complex custom pointers, all exception combinations for multi-element operations, and implementation limits still require verification. C++23 enables `from_range` and range modification, while C++26 constant evaluation covers allocation, insertion, deletion, shrinkage, and deallocation.
 
+For batches that grow either end, the deque retains its original block
+table until the last construction succeeds. If conversion, input
+traversal or allocation fails during growth, it releases the new
+elements and blocks, then restores the saved table. This keeps old
+iterators usable even after [multiple reallocations](../tests/conformance/cases/library/deque-range-rollback.cpp).
+The tests cover [allocation failure](../tests/conformance/cases/library/deque-allocation-failure.cpp)
+on both sides and [constant evaluation](../tests/conformance/cases/library/deque-constexpr-rollback.cpp).
+The rollback ends before rotating a middle insertion. No additional
+guarantee is assumed for throwing move assignments during rotation.
+
 ## Hive
 
 [C++26 `hive`](../lib/c++/include/hive) stores elements in separately

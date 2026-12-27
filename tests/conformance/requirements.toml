@@ -3969,3 +3969,10 @@ claim = "Compare conversion function identity, results and reference bindings fo
 support = "partial"
 positive = ["templates/guide-user-conversion-order"]
 negative = ["diagnostics/guide-distinct-conversions"]
+
+[deque-batch-rollback]
+clause = "deque.modifiers"
+claim = "Preserve original references, iterators and endpoints on allocation or converting-constructor failure during multi-block growth at either end."
+support = "partial"
+positive = ["library/deque-end-throw", "library/deque-range-rollback"]
+boundary = ["library/deque-allocation-failure", "library/deque-constexpr-rollback"]
