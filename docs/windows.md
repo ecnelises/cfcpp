@@ -301,8 +301,19 @@ objects, static members, free and static functions, null pointers, and
 floating-point values including negative zero. A declaration embedded
 in an address argument shares name and parameter back references with
 its enclosing template-id. The linkage of a static member follows its
-class. Subobject addresses, local symbols and pointers to member
-functions are outside this part of the encoding.
+class. Subobject addresses and local symbols still use internal names.
+
+The [member constant test](../tests/abi/msvc_member_values.cpp)
+passes non-static data members and methods as template arguments. It
+covers fixed and deduced parameter types, repeated name references,
+null method pointers, and direct methods of single and multiple
+inheritance classes. The latter include an explicit zero adjustment.
+Converted method pointers requiring a nonzero adjustment still use
+internal names. MSVC 19.52 emits the same argument spelling for a null
+data member pointer and a first field at offset zero. To preserve
+[specialization identity](../tests/conformance/cases/templates/member-value-identity.cpp),
+cfcpp keeps the null data member specialization under an internal name.
+Do not pass that specialization across a mixed-compiler boundary.
 
 The [C++23 explicit object test](../tests/abi/msvc_explicit.cpp) runs
 when the reference compiler advertises explicit object parameters.

@@ -265,6 +265,19 @@ struct Decoration {
   // An address argument contains a nested decorated declaration. Re-emit
   // it with the current tables so repeated names and parameter types can
   // refer back to earlier arguments in the same template-id.
+  void template_function(const string &symbol, Record *owner = nullptr) {
+    auto f = std::ranges::find(ctx.functions, symbol, &Function::symbol);
+    if (f == ctx.functions.end() || f->unit_local() || f->function_template ||
+        f->constrained || f->implicit_object() != bool(owner) ||
+        (owner && f->owner != owner) ||
+        (!f->c_link && !symbol.starts_with("?"))) {
+      valid = false;
+      return;
+    }
+    function_id(*f);
+    function_signature(*f);
+  }
+
   void template_address(Expr value) {
     if (value->kind == N::Deref)
       value = value->arg();
@@ -282,15 +295,7 @@ struct Decoration {
     out += "1?";
     auto &symbol = value->text;
     if (value->type->elem->k == K::Fn) {
-      auto f = std::ranges::find(ctx.functions, symbol, &Function::symbol);
-      if (f == ctx.functions.end() || f->unit_local() || f->function_template ||
-          f->constrained || f->implicit_object() ||
-          (!f->c_link && !symbol.starts_with("?"))) {
-        valid = false;
-        return;
-      }
-      function_id(*f);
-      function_signature(*f);
+      template_function(symbol);
     } else {
       auto v = std::ranges::find(ctx.variables, symbol, &Variable::symbol);
       if (v == ctx.variables.end() || v->storage != Storage::Global ||
@@ -301,6 +306,54 @@ struct Decoration {
       }
       data_name(*v);
     }
+  }
+
+  void template_member(Ty t, Expr value) {
+    if (!t->ms_member) {
+      valid = false;
+      return;
+    }
+    if (!t->member_function()) {
+      // A null data member pointer and a field at offset zero can have
+      // the same external spelling in MSVC. Keep null specializations
+      // internal to avoid merging distinct C++ entities.
+      if (value->kind != N::Literal || int32_t(value->bits) < 0) {
+        valid = false;
+        return;
+      }
+      out += '0';
+      number(uint32_t(value->bits));
+      return;
+    }
+    // The constant evaluator represents a member function pointer as
+    // an object with a code relocation and an optional this adjustment.
+    // Only a direct member of this class has no adjustment to encode.
+    if (value->kind != N::Name || !value->var || !value->var->image) {
+      valid = false;
+      return;
+    }
+    const auto &image = *value->var->image;
+    if (image.bytes.size() != size_t(t->bytes) ||
+        std::ranges::any_of(image.bytes, [](char c) { return c != 0; }) ||
+        image.fixups.size() > 1) {
+      valid = false;
+      return;
+    }
+    if (image.fixups.empty()) {
+      out += "0A@";
+      return;
+    }
+    const auto &fix = image.fixups.front();
+    if (fix.offset || fix.addend || fix.hi >= 0 || !fix.path.empty() ||
+        !fix.erased_type.empty()) {
+      valid = false;
+      return;
+    }
+    bool multiple = t->bytes == 16;
+    out += multiple ? "H?" : "1?";
+    template_function(fix.symbol, t->record);
+    if (multiple)
+      number(0);
   }
 
   void template_value(const TemplateArgument &arg, bool deduced) {
@@ -315,6 +368,10 @@ struct Decoration {
     }
     if (arg.type->ptr() || arg.type->ref() || arg.type->k == K::Null) {
       template_address(arg.value);
+      return;
+    }
+    if (arg.type->member()) {
+      template_member(arg.type, arg.value);
       return;
     }
     if (arg.value->kind != N::Literal) {

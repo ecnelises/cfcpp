@@ -224,6 +224,7 @@ if __name__ == "__main__":
     print("5 mixed x64 large COFF executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_templates.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_template_values.cpp")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_member_values.cpp")
     print("8 mixed x64 template executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_methods.cpp")
     print("8 mixed x64 member function pointer executions passed")
