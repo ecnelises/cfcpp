@@ -35,7 +35,7 @@ from upstream import (DATA, cached, catch_amalgamation, expectation,
                       rename_template_macro, unpack)
 from runner.audit import verdict as audit_verdict
 from runner.execute import (Invocation, Translation, Verdict, compare, diagnostic,
-                            negative_reference, outcome, run_one)
+                            negative_reference, outcome, run_one, runtime_dir)
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import (bounded_map, counts, junit, probe_reference, progress, schedule, sweeps, runtime_roots,
                  report_row, reference_mode, reference_skip, write)
@@ -51,6 +51,19 @@ class TestHarness(unittest.TestCase):
     def verdict(self, data, rc=1):
         p = CompletedProcess([], rc, b"", data)
         return diagnostic(p, "check", self.case, True).status
+
+    def test_canonical_runtime_directory(self):
+        with TemporaryDirectory() as temp:
+            parent = Path(temp) / "MixedCase"
+            parent.mkdir()
+            alias = parent / ".." / "MixedCase"
+            if (parent / ".." / "mixedcase").is_dir():
+                alias = parent / ".." / "mixedcase"
+            cwd = runtime_dir(alias)
+            self.assertTrue(cwd.is_dir())
+            # WindowsPath equality would ignore spelling differences.
+            self.assertEqual(str(cwd), str((parent / "runtime").resolve(strict=True)))
+            self.assertEqual(list(cwd.iterdir()), [])
 
     def test_odr_comparison(self):
         self.case = replace(self.case, code="E.odr.ifndr.lookup", clauses=("basic.def.odr",),

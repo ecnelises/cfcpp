@@ -194,7 +194,10 @@ def runtime_dir(tmp):
     # running binary can fail with ETXTBSY or crash a user-mode emulator.
     cwd = tmp / "runtime"
     cwd.mkdir()
-    return cwd
+    # GetCurrentDirectoryW preserves the spelling passed to CreateProcess.
+    # Use the directory's actual name even when TEMP has different casing
+    # or names a junction. Keep lexical path comparisons case-sensitive.
+    return cwd.resolve(strict=True)
 
 
 def native(job, exe, host, tmp, timeout, models):
