@@ -186,6 +186,48 @@ The VM and MSVC 19.52.37032 each passed all 99 edition checks on the
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^library/error-code-'
 ~~~
 
+## Abbreviated function templates
+
+The equivalence to an ordinary function template in
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/dcl.fct),
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/dcl.fct) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/dcl.fct) applies to
+redeclarations too. The tests use [both](../tests/conformance/cases/templates/abbreviated-invented.cpp)
+[orders](../tests/conformance/cases/templates/abbreviated-written.cpp) and
+check a [qualified constructor definition](../tests/conformance/cases/templates/abbreviated-ctor-class.cpp).
+The declaration still obeys the rules for
+[member templates](https://timsong-cpp.github.io/cppwp/n5050/temp.mem).
+
+In [C++20](https://timsong-cpp.github.io/cppwp/n4861/dcl.spec.auto) and
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/dcl.spec.auto), the
+`auto` introducing a trailing return type does not itself contribute a
+generic parameter. The [fixed callback result](../tests/conformance/cases/templates/abbreviated-trailing.cpp)
+checks this in all three editions. The [C++26 wording](https://timsong-cpp.github.io/cppwp/n5050/dcl.spec.auto)
+also covers a [placeholder in the trailing return type](../tests/conformance/cases/templates/abbreviated-trailing-auto.cpp).
+See [CWG 2476](https://cplusplus.github.io/CWG/issues/2476.html).
+
+The [default argument test](../tests/conformance/cases/diagnostics/abbreviated-default.cpp)
+adds a default after a function template declaration. The permission to
+add defaults on a later declaration applies to non-template functions
+in [C++20](https://timsong-cpp.github.io/cppwp/n4861/dcl.fct.default),
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/dcl.fct.default) and
+[C++26](https://timsong-cpp.github.io/cppwp/n5050/dcl.fct.default).
+
+The VM passed 157 edition checks on 54 sources. MSVC 19.52.37032 agreed
+on 145. In each mode it accepted the late default argument and rejected
+three deductions. These involve a [dependent array bound](../tests/conformance/cases/templates/abbreviated-dependent-size.cpp),
+a [member in a decltype operand](../tests/conformance/cases/templates/abbreviated-dependent-decltype.cpp)
+and a [const member function pointer](../tests/conformance/cases/templates/abbreviated-member-callback.cpp).
+With explicit template heads the same three deductions compiled and ran
+in all modes. The [control program](../tests/conformance/cases/templates/deduced-parameter-controls.cpp)
+combines those checks. MSVC also accepted the late default with an
+explicit head. The C++26 comparison uses draft mode.
+
+~~~powershell
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(templates|diagnostics)/abbreviated-'
+python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^templates/deduced-parameter-controls$'
+~~~
+
 ## Historical VM run
 
 All 22,901 observations passed in the strict VM run, with no skips or

@@ -248,7 +248,14 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
         (!parentheses(form, i, fn.exception) || fn.exception.empty()))
       return {};
   }
-  if (i != form.size() && !at("="))
+  if (at("->")) {
+    if (fn.result.size() != 1 || !fn.result.front().is("auto"))
+      return {};
+    fn.result.assign(form.begin() + i + 1, form.end());
+    fn.result.erase(parameter_default(fn.result), fn.result.end());
+    if (fn.result.empty())
+      return {};
+  } else if (i != form.size() && !at("="))
     return {};
   auto &params = fn.parameters;
   params = split_arguments(args);

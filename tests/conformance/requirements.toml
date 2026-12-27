@@ -3447,3 +3447,66 @@ claim = "Obtain the message and default condition through the associated categor
 support = "partial"
 positive = ["library/error-code-message", "library/error-code-system-message"]
 boundary = ["library/error-code-system-files"]
+
+[abbreviated-functions]
+clause = "dcl.fct"
+claim = "Construct a function template with one invented type parameter per generic placeholder, after any written parameters and with the same constraints and packs."
+support = "partial"
+positive = ["templates/abbreviated-explicit", "templates/abbreviated-constraint", "templates/abbreviated-pack", "templates/abbreviated-array", "templates/abbreviated-member-pointer"]
+negative = ["diagnostics/abbreviated-block", "diagnostics/abbreviated-decltype"]
+boundary = ["templates/abbreviated-specialization", "templates/abbreviated-call-overload", "templates/abbreviated-friend"]
+
+[abbreviated-redeclaration]
+clause = "temp.over.link"
+claim = "Compare written and abbreviated template heads by parameter position, including renamed declarations and trailing constraints."
+support = "partial"
+positive = ["templates/abbreviated-forward", "templates/abbreviated-written", "templates/abbreviated-invented", "templates/abbreviated-requires"]
+negative = ["diagnostics/abbreviated-redefinition", "diagnostics/abbreviated-mixed-redefinition", "diagnostics/abbreviated-exception"]
+boundary = ["templates/abbreviated-rebind", "templates/abbreviated-using", "templates/abbreviated-namespace"]
+
+[abbreviated-parameters]
+clause = "dcl.spec.auto"
+claim = "Distinguish generic parameters from nested function types, typedefs, decltype(auto) and the introducer of a trailing return type."
+support = "partial"
+positive = ["templates/abbreviated-array", "templates/abbreviated-callback", "templates/abbreviated-member-callback"]
+negative = ["diagnostics/abbreviated-callback", "diagnostics/abbreviated-alias", "diagnostics/abbreviated-typedef", "diagnostics/abbreviated-nested", "diagnostics/abbreviated-nested-lambda", "diagnostics/abbreviated-decltype", "diagnostics/abbreviated-decltype-head", "diagnostics/abbreviated-decltype-lambda"]
+boundary = ["templates/abbreviated-trailing"]
+
+[abbreviated-members]
+clause = "temp.mem"
+claim = "Match abbreviated class members to out-of-class definitions with the correct enclosing bindings. Reject virtual member templates and repeated declarations."
+support = "partial"
+positive = ["templates/abbreviated-member", "templates/abbreviated-static", "templates/abbreviated-operator", "templates/abbreviated-ctor", "templates/abbreviated-ctor-qualified", "templates/abbreviated-class", "templates/abbreviated-enclosing"]
+negative = ["diagnostics/abbreviated-virtual", "diagnostics/abbreviated-virtual-head", "diagnostics/abbreviated-repeat", "diagnostics/abbreviated-repeat-head", "diagnostics/abbreviated-mismatch"]
+boundary = ["templates/abbreviated-ctor-class", "templates/abbreviated-virtual-base"]
+
+[abbreviated-deduction]
+clause = "temp.deduct.call"
+claim = "Substitute the types of earlier parameters into later declarators and match placeholders in function, member pointer and array reference parameters."
+support = "partial"
+positive = ["templates/abbreviated-array", "templates/abbreviated-callback", "templates/abbreviated-member-pointer", "templates/abbreviated-member-callback", "templates/abbreviated-dependent-size", "templates/abbreviated-dependent-decltype"]
+boundary = ["templates/abbreviated-substitution", "templates/abbreviated-trailing", "templates/deduced-parameter-controls"]
+
+[abbreviated-defaults]
+clause = "dcl.fct.default"
+claim = "A later function template definition inherits the original default argument and cannot add a new one."
+support = "partial"
+positive = ["templates/abbreviated-prior-default"]
+negative = ["diagnostics/abbreviated-default", "diagnostics/redeclare-late-default"]
+boundary = ["templates/abbreviated-default"]
+
+[abbreviated-expression]
+clause = "dcl.spec.auto"
+claim = "A placeholder used for an explicit type conversion in a default argument or a template argument does not create a template parameter."
+support = "partial"
+years = [23, 26]
+positive = ["templates/abbreviated-default-cast"]
+boundary = ["templates/abbreviated-cast-template"]
+
+[abbreviated-trailing-return]
+clause = "dcl.spec.auto"
+claim = "The trailing return type of a callback parameter can contain the generic placeholder itself."
+support = "partial"
+years = [26]
+positive = ["templates/abbreviated-trailing-auto"]
+boundary = ["templates/abbreviated-trailing"]

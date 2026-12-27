@@ -120,6 +120,21 @@ as well as
 Class operands with non-explicit conversion functions also compete against
 [built-in comparison operators](../tests/conformance/cases/language/comparison-rewrite-builtin.cpp).
 
+## Abbreviated function templates
+
+The [declaration parser](../src/front/decl.cpp) uses the ordinary template
+declaration path after identifying a generic parameter. A [prior call](../tests/conformance/cases/templates/abbreviated-rebind.cpp)
+can use a declaration whose parameter names are supplied by a later
+definition. A written template head and its equivalent abbreviated
+declaration share the same specializations. Class members retain the
+[enclosing template bindings](../tests/conformance/cases/templates/abbreviated-enclosing.cpp)
+when defined out of class.
+
+The [invented parameters](../src/front/template.cpp) follow the written
+parameters in declaration order. Later parameter declarations may depend
+on the earlier types. See the [edition comparisons](standards.md#abbreviated-function-templates)
+for the scope of the checks.
+
 ## Deducing nested template arguments
 
 The [matcher](../src/front/match.cpp) checks fixed arguments of a

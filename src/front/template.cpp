@@ -671,7 +671,11 @@ void Parser::check_definition_names(const Template &def,
                !t.is("&&") && &t != &decl.back())
         has_other_type = true;
     }
-    if (decl.back().id() && !keyword(decl.back().text)) {
+    if (auto id = parameter_id(decl); id < decl.size()) {
+      all_params.insert(decl[id].text);
+      if (!dependent && has_builtin && !has_other_type)
+        nondep_params.insert(decl[id].text);
+    } else if (decl.back().id() && !keyword(decl.back().text)) {
       all_params.insert(decl.back().text);
       if (!dependent && has_builtin && !has_other_type)
         nondep_params.insert(decl.back().text);
@@ -1537,6 +1541,40 @@ void Parser::check_definition_names(const Template &def,
   }
 }
 
+namespace {
+// [dcl.spec.auto] Only a parameter's type can introduce a placeholder.
+// In auto (*p)() -> R the first auto introduces the trailing return
+// type. A default argument or a nested expression can have its own auto.
+std::optional<size_t> parameter_placeholder(std::span<const Token> form) {
+  std::optional<size_t> result;
+  int depth = 0, angles = 0;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto &t = form[i];
+    if (!depth && t.is("<") && template_opener(form.first(i)))
+      ++angles;
+    else if (!depth && angles && (t.is(">") || t.is(">>")))
+      angles -= t.is(">>") && angles > 1 ? 2 : 1;
+    if (!depth && !angles) {
+      if (t.is("="))
+        break;
+      if (t.is("decltype") && i + 3 < form.size() && form[i + 1].is("(") &&
+          form[i + 2].is("auto") && form[i + 3].is(")"))
+        fail(t.loc, "decltype(auto) cannot declare a function parameter",
+             "E.template.placeholder");
+      if (t.is("auto"))
+        result = i;
+      if (t.is("->"))
+        result.reset();
+    }
+    if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
+      ++depth;
+    if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
+      --depth;
+  }
+  return result;
+}
+} // namespace
+
 void Parser::invent_parameters(Template &def, size_t body) {
   if (def.record || def.variable || def.alias)
     return;
@@ -1575,9 +1613,23 @@ void Parser::invent_parameters(Template &def, size_t body) {
         diagnostic(tokens[i].loc, "unclosed function parameter list");
       auto forms = split_arguments(
           Tokens(tokens.begin() + i + 2, tokens.begin() + end - 1));
+      vector<std::pair<size_t, bool>> placeholders;
+      size_t first = i + 2;
       for (auto &form : forms) {
+        if (auto index = parameter_placeholder(form))
+          placeholders.emplace_back(first + *index, expands_parameter(form));
+        first += form.size() + 1;
         if (auto attr = strip_parameter_attributes(form))
           since(26, attr, "[[indeterminate]]");
+        // A parameter of a nested function type cannot introduce a
+        // template parameter of the enclosing function or lambda.
+        if (std::ranges::find(form, "auto", &Token::text) != form.end())
+          if (auto callback = FunctionPattern::parse(form))
+            for (auto &param : callback->parameters)
+              if (auto index = parameter_placeholder(param))
+                diagnostic(param[*index].loc,
+                           "placeholder parameter in a function type",
+                           "E.template.placeholder");
         if (auto id = parameter_id(form); id < form.size())
           check_template_binding(def, form[id]);
       }
@@ -1639,19 +1691,12 @@ void Parser::invent_parameters(Template &def, size_t body) {
             depth -= 2;
         }
       }
-      int depth = 1;
-      for (i += 2; i < tokens.size() && depth; ++i) {
+      size_t removed = 0;
+      for (auto [index, pack] : placeholders) {
+        i = index - removed;
         auto &t = tokens[i];
-        if (t.is("("))
-          ++depth;
-        if (t.is(")"))
-          --depth;
-        if (depth != 1 || !t.is("auto"))
-          continue;
         t.text = "__cf_auto_" + to_string(def.params.size());
         t.template_parameter = true;
-        bool pack = (i + 1 < tokens.size() && tokens[i + 1].is("...")) ||
-                    (i + 2 < tokens.size() && tokens[i + 2].is("..."));
         def.params.push_back({t.text, true, pack});
         // The type-constraint belongs to the invented parameter,
         // not to the spelling of its instantiated function parameter.
@@ -1682,7 +1727,7 @@ void Parser::invent_parameters(Template &def, size_t body) {
                                                      tokens.begin() + i),
                                               t, pack));
             tokens.erase(tokens.begin() + start, tokens.begin() + i);
-            i = start;
+            removed += i - start;
           }
         }
       }
@@ -1738,14 +1783,15 @@ void Template::capture_lookup(unsigned epoch) {
     stamp(param.fallback);
 }
 
-void Parser::template_decl(bool external) {
+void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   auto prefix = pos;
-  auto loc = need("template").loc;
-  if (c_link && !owner && is("<"))
+  bool abbreviated = !external && !is("template");
+  auto loc = abbreviated ? peek().loc : need("template").loc;
+  if (c_link && !owner && (abbreviated || is("<")))
     diagnostic(loc, "a template cannot have C language linkage",
                "E.linkage.template");
   auto action = Instantiation::Implicit;
-  if (!is("<")) {
+  if (!abbreviated && !is("<")) {
     if (owner || fn || exporting || is("["))
       diagnostic(loc, "invalid explicit instantiation",
                  "E.template.instantiation");
@@ -1767,7 +1813,7 @@ void Parser::template_decl(bool external) {
     def.declared_at = ++owner->declaration_count;
   if (owner)
     def.environment = scopes;
-  if (action == Instantiation::Implicit)
+  if (!abbreviated && action == Instantiation::Implicit)
     template_parameters(def);
   if (owner && is("friend"))
     if (auto separator = friend_list(tokens, pos))
@@ -1783,6 +1829,7 @@ void Parser::template_decl(bool external) {
   size_t body_start = 0;
   size_t qualifier = 0, qualifier_size = 0;
   bool qualified_member = false;
+  bool abbreviated_member = false;
   // A namespace-qualified specialization can be written in an enclosing
   // namespace. Resolve the template-id here, then replay the declaration
   // without its qualifier in the scope of the selected primary template.
@@ -1822,7 +1869,6 @@ void Parser::template_decl(bool external) {
   };
   // Dependent annotations remain unevaluated. Declaration attributes
   // already constrain the first declaration of an unused template.
-  DeclarationAttributes prefix_attrs;
   auto skip_attributes = [&](bool declaration = false) {
     while (is("[") && is("[", 1)) {
       auto list = group("[", "]");
@@ -1846,7 +1892,7 @@ void Parser::template_decl(bool external) {
     }
   };
   skip_attributes(true);
-  def.record = is("struct") || is("class") || is("union");
+  def.record = !abbreviated && (is("struct") || is("class") || is("union"));
   def.alias = is("using");
   if (def.record || def.alias) {
     pop();
@@ -1884,6 +1930,9 @@ void Parser::template_decl(bool external) {
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
     while (!is(";") && !is("{") && !is("=")) {
+      if (owner && is("virtual"))
+        diagnostic(peek().loc, "a member function template cannot be virtual",
+                   "E.template.virtual");
       if (take("alignas")) {
         group("(", ")");
         continue;
@@ -2030,9 +2079,9 @@ void Parser::template_decl(bool external) {
     auto first = match;
     if (first > start && tokens[first - 1].is("~"))
       --first;
-    if (!owner && def.params.empty() && !def.variable && match >= start + 2 &&
-        tokens[match - 1].is("::") && tokens[match - 2].id() &&
-        !keyword(tokens[match - 2].text))
+    if (!owner && !abbreviated && def.params.empty() && !def.variable &&
+        match >= start + 2 && tokens[match - 1].is("::") &&
+        tokens[match - 2].id() && !keyword(tokens[match - 2].text))
       def.partial = true;
     qualified_member =
         !owner && !def.partial && first > start && tokens[first - 1].is("::");
@@ -2084,8 +2133,15 @@ void Parser::template_decl(bool external) {
       qualified_specialization(first, match, name);
     }
     bool deleted_constructor = false;
-    if (qualified_member && !def.variable && is("("))
-      check_parameters(def, group("(", ")"));
+    if (qualified_member && !def.variable && is("(")) {
+      auto params = group("(", ")");
+      check_parameters(def, params);
+      for (auto form : split_argument_views(params))
+        if (parameter_placeholder(form)) {
+          abbreviated_member = true;
+          break;
+        }
+    }
     while (!is(";") && (def.variable || (!is("{") && !is("try")))) {
       if (def.constructor && is("=") && peek(1).is("delete"))
         deleted_constructor = true;
@@ -2137,8 +2193,8 @@ void Parser::template_decl(bool external) {
   // A concrete class specialization supplies the declaration of an
   // ordinary member. Bind it now, before the generic out-of-class
   // definition path tries to match an enclosing template-head.
-  if (!owner && def.params.empty() && !def.record && !def.alias &&
-      !def.variable) {
+  if (!owner && !abbreviated && def.params.empty() && !def.record &&
+      !def.alias && !def.variable) {
     if (exporting)
       diagnostic(loc, "an explicit specialization cannot be exported",
                  "E.module.export");
@@ -2159,7 +2215,7 @@ void Parser::template_decl(bool external) {
   check_requirements(def, def.trailing);
   if ((qualified_member || def.record) && body_start)
     check_definition_names(def, {}, body_start, true);
-  if (qualified_member && member_definition(def, prefix))
+  if (qualified_member && member_definition(def, prefix, abbreviated_member))
     return;
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
@@ -2181,6 +2237,9 @@ void Parser::template_decl(bool external) {
     }
   }
   invent_parameters(def, body_start);
+  if (abbreviated && def.params.empty())
+    diagnostic(loc, "invalid placeholder in a function parameter",
+               "E.template.placeholder");
   if (!def.owner && !def.partial && !def.friend_class) {
     // Each default has its own context. A later redeclaration may
     // rename these parameters, so retain positions and declaration sites.

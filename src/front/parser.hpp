@@ -31,6 +31,12 @@ struct Declarator {
   Vars params;
   bool function = false, variadic = false;
   DeclarationAttributes attrs;
+  bool abbreviated() const {
+    for (auto v : params)
+      if (v->type->placeholder())
+        return true;
+    return false;
+  }
 };
 // A using-declaration can change access without changing the declaring
 // class of the base member or the type of the object expression.
@@ -336,7 +342,7 @@ class Parser {
   Spec member_specifiers();
   void conversion_declaration(Spec spec, size_t start);
   bool abbreviated_declaration(const Declarator &d, const Spec &spec,
-                               size_t start, Tokens conversion = {});
+                               size_t start);
   void skip_ctor_initializers();
   Ty enumeration(bool define);
   void finish_record(Ty type, const Loc &loc, bool unnamed, bool define,
@@ -571,7 +577,8 @@ class Parser {
   Function *resolve(const Overloads &set, const Args &args, Expr object,
                     Loc loc, string name, const BlockFunctions *block = nullptr,
                     OverloadProbe *probe = nullptr);
-  void template_decl(bool external = false);
+  void template_decl(bool external = false,
+                     DeclarationAttributes prefix_attrs = {});
   void register_explicit_class(Template &def);
   void instantiate_record(Instantiation kind, Loc loc);
   void instantiate_definition(Function &target, Instantiation kind, Loc loc);
@@ -604,7 +611,8 @@ class Parser {
            item->owner == static_initializer->owner &&
            item->declared_at > static_initializer->declared_at;
   }
-  bool member_definition(const Template &head, size_t prefix);
+  bool member_definition(const Template &head, size_t prefix,
+                         bool abbreviated_member);
   void register_class_members(const Template &def, Ty type);
   Variable *require_static(Variable *data, const Loc &use);
   void define_member(const MemberDefinition &definition, Ty type,

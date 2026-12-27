@@ -389,6 +389,7 @@ Vars Parser::parameters(bool &variadic) {
   // the parameter-clause, including nested function declarators.
   auto outer = std::exchange(annotations, {});
   push();
+  auto opening = pos - 1;
   for (;;) {
     if (take("...")) {
       variadic = true;
@@ -408,6 +409,9 @@ Vars Parser::parameters(bool &variadic) {
                    "E.object.position");
     }
     Ty base = specifiers(spec, false, true);
+    if (base->plain == ty.decltype_auto)
+      diagnostic(start, "decltype(auto) cannot declare a function parameter",
+                 "E.template.placeholder");
     auto d = declarator(base, true);
     if (spec.aligned)
       diagnostic(start, "alignas cannot apply to a function parameter",
@@ -436,6 +440,14 @@ Vars Parser::parameters(bool &variadic) {
                    t.is("typename") || t.is("...");
           });
     declare(v);
+    params.push_back(v);
+    if (v->type->placeholder()) {
+      // Parse the rest with the invented parameters in scope. Both
+      // later declarators and defaults can depend on this parameter.
+      pos = opening;
+      group("(", ")");
+      break;
+    }
     if (take("=")) {
       // [class.mem.general] A default argument is a complete-class
       // context. [temp.inst] An unused default is not instantiated
@@ -446,7 +458,6 @@ Vars Parser::parameters(bool &variadic) {
       else
         parameter_default(v, v->loc);
     }
-    params.push_back(v);
     if (take(")"))
       break;
     if (!is("..."))
@@ -641,6 +652,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
                      "E.object.context");
         Types params;
         for (auto v : d.params) {
+          if (v->type->placeholder())
+            diagnostic(v->loc, "placeholder parameter in a function type",
+                       "E.template.placeholder");
           if (v->has_initializer())
             diagnostic(v->loc,
                        "a function type cannot specify default arguments",

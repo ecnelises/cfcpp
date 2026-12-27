@@ -200,10 +200,8 @@ void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
 
 void Parser::conversion_declaration(Spec spec, size_t start) {
   auto loc = need("operator").loc;
-  auto type_start = pos;
   Spec out;
   Ty result = pointer_ops(specifiers(out));
-  auto type_end = pos;
   need("(");
   Declarator d{result, "operator " + result->name, loc};
   if (owner->complete && !instantiating_function)
@@ -217,10 +215,7 @@ void Parser::conversion_declaration(Spec spec, size_t start) {
   if (spec.is_static)
     diagnostic(loc, "a conversion function cannot be static",
                "E.conversion.declaration");
-  if (!d.params.empty() &&
-      abbreviated_declaration(
-          d, spec, start,
-          Tokens(tokens.begin() + type_start, tokens.begin() + type_end)))
+  if (abbreviated_declaration(d, spec, start))
     return;
   function(d, spec);
 }
@@ -416,7 +411,8 @@ void Parser::record_body(Record *r) {
       need("(");
       Declarator d{ty[K::Void], destructor ? "~" + name : name, loc};
       d.params = parameters(d.variadic);
-      function(d, spec, !destructor, destructor);
+      if (destructor || !abbreviated_declaration(d, spec, saved))
+        function(d, spec, !destructor, destructor);
     } else if (is("operator") && (peek(1).id() || is("::", 1) || is("[:", 1))) {
       conversion_declaration(spec, saved);
     } else {

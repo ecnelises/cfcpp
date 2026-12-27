@@ -566,7 +566,8 @@ void Parser::item(bool direct_linkage) {
             owner->name + (dtor ? "::~" : "::") + unqualified(owner->name);
         Declarator d{ty[K::Void], name, loc};
         d.params = parameters(d.variadic);
-        function(d, spec, !dtor, dtor);
+        if (dtor || !abbreviated_declaration(d, spec, start))
+          function(d, spec, !dtor, dtor);
       }
       owner = nullptr;
       return;
@@ -580,71 +581,26 @@ void Parser::item(bool direct_linkage) {
   declaration(true, false, false, std::move(prefix), direct_linkage);
 }
 bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
-                                     size_t declaration_start,
-                                     Tokens conversion) {
-  bool abbreviated = false;
-  for (auto v : d.params) {
-    auto t = v->type;
-    while (t->ptr() || t->ref())
-      t = t->elem;
-    if (t->k == K::Auto)
-      abbreviated = true;
-  }
-  if (!abbreviated)
+                                     size_t start) {
+  if (!d.abbreviated())
     return false;
-  if (c_link && !owner)
-    diagnostic(d.loc, "a template cannot have C language linkage",
-               "E.linkage.template");
 
-  auto &def = ctx.templates.emplace_back();
-  def.first_declaration = ++ctx.declarations.epoch;
-  def.name = qualify(conversion.empty() ? d.name : "operator");
-  def.no_return = d.attrs.no_return ? d.attrs.no_return : spec.attrs.no_return;
-  def.conversion_type = std::move(conversion);
-  def.scope = scope_name();
-  def.owner = owner;
-  def.access = member_access;
-  if (owner)
-    def.environment = scopes;
-  def.loc = d.loc;
-  while (!is(";") && !is("{")) {
-    if (is("requires"))
-      def.trailing = requires_clause();
-    else if (is("("))
-      group("(", ")");
-    else
-      pop();
-  }
-  if (!take(";"))
-    group("{", "}");
-  def.body = Tokens(tokens.begin() + declaration_start, tokens.begin() + pos);
-  if (def.conversion_type.empty() && d.name.starts_with("operator")) {
-    auto op = std::ranges::find(def.body, "operator", &Token::text);
-    if (op != def.body.end()) {
-      auto n = d.name == "operator()" || d.name == "operator[]" ? 2 : 1;
-      op->text = d.name;
-      def.body.erase(op + 1, op + 1 + n);
-    }
-  }
-  invent_parameters(def);
-  if (!def.owner && !def.partial && !def.friend_class && !def.params.empty() &&
-      def.conversion_type.empty()) {
-    def.func_pattern = DependentFunction::parse(ctx, def);
-    if (def.func_pattern && !def.constraint.empty() &&
-        (def.trailing.empty() || def.func_pattern->trailing_constraint))
-      def.constraint_expr = DependentValue::parse(ctx, def, def.constraint);
-  }
-  def.capture_lookup(ctx.declarations.epoch);
-  if (def.params.empty())
-    diagnostic(d.loc, "unsupported abbreviated template", "E.template");
-  if (definitions && !owner && !fn)
-    definitions->add(
-        ctx, def,
-        std::span(tokens).subspan(declaration_start, pos - declaration_start),
-        !module_prefix().empty());
-  ctx.generic[def.name].push_back(&def);
-  publish(def.name, nullptr, nullptr, nullptr, &def);
-
+  // [dcl.fct] The invented template parameters belong to an ordinary
+  // function template. Replay its declaration in the same scope as a
+  // written template-head, including for friends and qualified members.
+  auto previous = owner;
+  auto enclosing = friend_class;
+  if (spec.friend_decl)
+    owner = std::exchange(friend_class, nullptr);
+  else if (owner && owner->complete)
+    owner = nullptr;
+  auto attrs = spec.attrs;
+  if (d.attrs.no_return)
+    attrs.no_return = d.attrs.no_return;
+  pos = start;
+  template_decl(false, attrs);
+  owner = previous;
+  friend_class = enclosing;
   return true;
 }
 namespace {
@@ -834,6 +790,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     if (spec.mutable_field)
       check_mutable(d.type, d.loc, d.function);
     if (typedef_decl) {
+      if (d.function && d.abbreviated())
+        diagnostic(d.loc, "a typedef cannot declare a function template",
+                   "E.template.placeholder");
       if (d.function &&
           std::ranges::any_of(d.params, &Variable::has_initializer))
         diagnostic(d.loc, "a typedef cannot specify default arguments",
@@ -847,6 +806,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         diagnostic(d.loc, "a function cannot have thread storage duration",
                    "E.decl.thread");
       if (!global) {
+        if (d.abbreviated())
+          diagnostic(d.loc, "a template cannot be declared at block scope",
+                     "E.template.scope");
         if (decision || spec.is_static || spec.inline_decl || spec.constant ||
             spec.immediate || d.name.contains("::") ||
             scopes.back().vars.contains(d.name))

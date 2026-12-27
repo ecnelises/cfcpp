@@ -37,7 +37,8 @@ bool match_class_head(const Template &record, const Template &head,
 }
 } // namespace
 
-bool Parser::member_definition(const Template &head, size_t prefix) {
+bool Parser::member_definition(const Template &head, size_t prefix,
+                               bool abbreviated_member) {
   auto &body = head.body;
   auto id = unqualified(head.name);
   size_t member = 0;
@@ -140,14 +141,17 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
                  "expected a class or namespace name '" + name + "'",
                  "E.lookup.name");
     in_scope(space ? *space : scope_of(type->plain->name));
-    auto saved = pos;
-    pos = prefix;
-    need("template");
-    template_args();
-    if (is("requires"))
-      requires_clause();
-    Tokens full(tokens.begin() + prefix, tokens.begin() + pos);
-    pos = saved;
+    Tokens full;
+    if (tokens[prefix].is("template")) {
+      auto saved = pos;
+      pos = prefix;
+      need("template");
+      template_args();
+      if (is("requires"))
+        requires_clause();
+      full.assign(tokens.begin() + prefix, tokens.begin() + pos);
+      pos = saved;
+    }
     if (space) {
       // [namespace.def] Match an existing namespace member in that
       // namespace, retaining the original parameter list and definition.
@@ -192,8 +196,11 @@ bool Parser::member_definition(const Template &head, size_t prefix) {
                    "no member named '" + id + "' in '" + record->name + "'",
                    "E.member.definition");
       auto &members = ctx.class_members[record];
+      // An abbreviated member has its own template parameters even
+      // when the only written template-head belongs to the class.
       auto &def = members.definitions.emplace_back(MemberDefinition{
-          body, start, member, body.front().is("template"), head.variable,
+          body, start, member,
+          body.front().is("template") || abbreviated_member, head.variable,
           (member - 1 - last) / 2, record, &head});
       // A specialization may already exist when its definition is read.
       // New specializations see this definition via register_class_members.

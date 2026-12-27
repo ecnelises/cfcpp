@@ -1046,7 +1046,7 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
 }
 
 namespace {
-bool merge_function_template(Template &previous, Template &def) {
+bool merge_function_template(Template &previous, Template &def, bool in_class) {
   auto &kept = def.forward ? previous : def;
   auto &other = def.forward ? def : previous;
   const auto &loc = def.loc;
@@ -1058,6 +1058,9 @@ bool merge_function_template(Template &previous, Template &def) {
   if (!left || !right || left->value != right->value ||
       left->ends.size() != right->ends.size())
     return false;
+  if (in_class)
+    fail(loc, "duplicate declaration of member template '" + def.name + "'",
+         "E.template.redecl");
   if (def.no_return && !previous.no_return)
     fail(def.no_return,
          "noreturn must appear on the first declaration of '" + def.name + "'",
@@ -1256,14 +1259,13 @@ bool Parser::merge_redeclaration(Template &def,
         is_deleted_or_defaulted = true;
     }
     def.forward = n && def.body.back().is(";") && !is_deleted_or_defaulted;
-    if (def.owner && !external_member)
-      return false;
     for (auto previous : declarations) {
       if (previous->owner != def.owner || previous->record || previous->alias ||
           previous->variable || previous->guide || previous->friend_class ||
           previous->scope != def.scope)
         continue;
-      if (!merge_function_template(*previous, def))
+      if (!merge_function_template(*previous, def,
+                                   def.owner && !external_member))
         continue;
       if (exporting && !previous->exported)
         diagnostic(loc,
