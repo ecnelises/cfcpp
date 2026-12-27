@@ -3926,3 +3926,10 @@ support = "partial"
 positive = ["templates/lookup-cast-adl", "templates/lookup-query-adl", "templates/lookup-explicit-adl", "templates/lookup-constant-adl"]
 boundary = ["templates/lookup-expansion-adl"]
 negative = ["diagnostics/lookup-cast-adl-late"]
+
+[filebuf-eof-checkpoint]
+clause = "filebuf.virtuals"
+claim = "After putback following an EOF probe, positioning and synchronizing input use the external position of the retained character."
+support = "partial"
+positive = ["library/fstream-putback", "library/fstream-lookahead"]
+boundary = ["library/fstream-putback-eof", "library/fstream-wide-putback-eof"]

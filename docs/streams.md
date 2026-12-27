@@ -76,6 +76,10 @@ C buffering strategy unchanged. Binary `char` streams use `fread` and
 when the conversion facet guarantees identity. Reads first consume
 any lookahead and retain the last byte for putback. Text streams keep
 the position returned by the C runtime for each decoded character.
+After an unsuccessful lookahead at EOF, putback still refers to the
+last decoded character. Tests cover [single and block reads](../tests/conformance/cases/library/fstream-putback-eof.cpp)
+and [multibyte input](../tests/conformance/cases/library/fstream-wide-putback-eof.cpp)
+followed by positioning or synchronization.
 
 When unread input remains, `sync` tries to seek back to the saved
 position. A position inside a decoded UTF-16 surrogate pair can lack

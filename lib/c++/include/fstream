@@ -172,14 +172,14 @@ private:
     }
     return true;
   }
-  int __input() {
+  int __input(C *first) {
     auto &cv = __encoding();
     if constexpr (is_same_v<C, char>) {
       if (cv.always_noconv()) {
         int c = std::fgetc(__data.file);
         if (c == EOF)
           return 0;
-        __data.chars[0] = static_cast<char>(c);
+        first[0] = static_cast<char>(c);
         return 1;
       }
     }
@@ -200,7 +200,6 @@ private:
       bytes[n - 1] = static_cast<char>(c);
       State state = __data.conversion;
       const char *next = bytes;
-      C *first = __data.chars;
       C *last = first;
       auto result =
           cv.in(state, bytes, bytes + n, next, first, first + 2, last);
@@ -367,11 +366,18 @@ protected:
       return Traits::eof();
     __data.started = true;
     __data.reading = true;
-    __data.start = __cf::file_tell(__data.file);
-    __data.saved = __data.conversion;
-    int count = __input();
+    // A failed lookahead leaves the old get area available to sungetc.
+    // Commit the corresponding byte position and conversion state only
+    // when there is a replacement character, possibly a surrogate pair.
+    auto start = __cf::file_tell(__data.file);
+    State saved = __data.conversion;
+    C decoded[2]{};
+    int count = __input(decoded);
     if (!count)
       return Traits::eof();
+    __data.start = start;
+    __data.saved = saved;
+    Traits::copy(__data.chars, decoded, count);
     __area(0, count);
     return Traits::to_int_type(__data.chars[0]);
   }
