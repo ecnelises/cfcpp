@@ -131,6 +131,7 @@ class Parser {
     Access access;
     string name;
     Loc loc;
+    Record *lookup = nullptr;
   };
   vector<TypeAccess> *specifier_access = nullptr;
   Variable *self = nullptr;
@@ -246,6 +247,7 @@ class Parser {
   int base_offset(Record *derived, Record *base) const;
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
+  bool accessible_base(Record *derived, Record *base) const;
   vector<string> paths(const string &name, bool as_template = false) const;
   vector<string> inline_namespace_set(const string &root) const;
   vector<Template *> nominable_templates(const string &name) const;
@@ -584,7 +586,12 @@ class Parser {
                     OverloadProbe *probe = nullptr);
   void template_decl(bool external = false,
                      DeclarationAttributes prefix_attrs = {});
-  void register_explicit_class(Template &def);
+  void register_explicit_class(Template &def, unsigned heads);
+  void register_explicit_member_class(Template &def, const string &name,
+                                      unsigned heads, size_t qualifier,
+                                      size_t qualifier_size);
+  bool encloses_namespace(string_view target_scope) const;
+  unsigned enclosing_template_heads(const Record *record) const;
   void instantiate_record(Instantiation kind, Loc loc);
   void instantiate_definition(Function &target, Instantiation kind, Loc loc);
   Instantiation written_instantiation = Instantiation::Implicit;
@@ -687,6 +694,19 @@ class Parser {
                        ReflectedFunctions *reflected = nullptr);
 
 public:
+  Record *access_owner() const { return friend_class ? friend_class : owner; }
+  Function *access_function() const { return fn; }
+  bool access_exempt() const {
+    return specialization_declarator || unrelated_access;
+  }
+  bool ignores_access() const { return unrelated_access; }
+  bool permits_member(Record *declaring, Access access) const {
+    return accessible(declaring, access);
+  }
+  void set_access_context(const Template &def, bool unrelated = false) {
+    owner = def.friend_class ? def.friend_class : def.owner;
+    unrelated_access = unrelated;
+  }
   static bool parse_template_head(Context &ctx, const Template &def,
                                   std::span<const Token> tokens,
                                   Template &inner_def, size_t &consumed);

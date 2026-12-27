@@ -3230,7 +3230,11 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
   };
   Parser p(ctx, {});
   p.unevaluated = unevaluated;
-  p.owner = owner ? owner : scope.parameter_owner;
+  p.owner = owner ? owner
+                  : (scope.parameter_owner ? scope.parameter_owner
+                                           : (def.friend_class ? def.friend_class
+                                                               : def.owner));
+  p.fn = enclosing_function;
   p.self = self;
   auto bound_type = [&](size_t index, const Loc &loc) -> Ty {
     if (bindings && index < bindings->size())
@@ -3299,7 +3303,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         if (!t)
           return failure("unbound type in requirement", "E.template", rloc);
         for (const auto &mem : rt.member_path) {
-          auto next = TemplateMatch::member_type(ctx, t, mem, rloc);
+          auto next = TemplateMatch::member_type(ctx, t, mem, rloc, &p);
           if (!next)
             return next;
           t = *next;

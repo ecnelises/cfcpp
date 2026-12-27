@@ -13,7 +13,8 @@ void Parser::instantiate_parameters(
   ValueSubstitution signature{ctx, def, scope, nullptr, f.owner};
   for (auto &tp : params) {
     auto add = [&](const Scope &binding, string name) {
-      auto pt = require_input(tp.type.substitute(ctx, def, binding, self_type));
+      auto pt =
+          require_input(tp.type.substitute(ctx, def, binding, self_type, this));
       if (!pt || pt->k == K::Void || pt->array())
         diagnostic(tp.loc,
                    f.ctor ? "invalid parameter type in template constructor"

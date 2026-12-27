@@ -3743,3 +3743,17 @@ support = "partial"
 years = [26]
 positive = ["templates/abbreviated-trailing-auto"]
 boundary = ["templates/abbreviated-trailing"]
+
+[template-member-type-access]
+clause = "class.access"
+claim = "Enforce member type and base-class access during dependent type substitution, alias and class template instantiation, overload SFINAE, and friend access."
+support = "partial"
+positive = ["templates/template-access-sfinae-default", "templates/template-access-sfinae-private-base", "templates/template-access-sfinae-non-transitive", "templates/template-access-friend-class", "templates/template-access-friend-template", "templates/template-access-friend-hidden"]
+negative = ["diagnostics/template-access-alias", "diagnostics/template-access-class-default", "diagnostics/template-access-class-field", "diagnostics/template-access-private-base", "diagnostics/template-access-non-transitive"]
+
+[member-class-template-specialization]
+clause = "temp.expl.spec"
+claim = "Support explicit specialization, partial specialization, and explicit instantiation of nested member class templates and member classes, including multi-level template heads, default arguments, access rules, namespace checks, and module import."
+support = "partial"
+positive = ["templates/member-class-spec-ordinary", "templates/member-class-spec-two-heads", "templates/member-class-spec-three-heads", "templates/member-class-spec-default", "templates/member-class-spec-partial", "templates/member-class-spec-member", "templates/member-class-spec-access", "templates/member-class-spec-forward", "templates/member-class-inst-nested", "modules/nested-member-class-spec"]
+negative = ["diagnostics/member-class-spec-head-missing", "diagnostics/member-class-spec-head-extra", "diagnostics/member-class-spec-after", "diagnostics/member-class-spec-redef", "diagnostics/member-class-spec-scope", "diagnostics/member-class-inst-scope", "diagnostics/member-class-spec-access-body"]

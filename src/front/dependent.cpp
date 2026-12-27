@@ -67,6 +67,9 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
   if (t->k == K::Enum) {
     if (t->unit_local || t->name.contains(".__local."))
       return nullptr;
+    if (auto it = ctx.type_access.find(t->name);
+        it != ctx.type_access.end() && it->second.second != Access::Public)
+      return nullptr;
     tokens = tokens.subspan(end);
     return t;
   }
@@ -492,43 +495,77 @@ Ty TemplateMatch::bound_type(Context &ctx, const Scope &scope,
 }
 
 Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
-                                      const string &name, const Loc &loc) {
+                                      const string &name, const Loc &loc,
+                                      const Parser *access) {
   if (!owner || !owner->object())
     return failure("cannot resolve member type '" + name +
                        "' on non-class type",
                    "E.lookup.type", loc);
   Parser(ctx, {}).complete_class(owner, loc);
-  auto direct = ctx.names.find(owner->record->name + "::" + name);
-  if (direct != ctx.names.end() && direct->second)
-    return direct->second;
   Ty found = nullptr;
-  vector<const Record *> queue;
-  std::unordered_set<const Record *> visited;
-  visited.insert(owner->record);
-  for (auto *base : owner->record->bases)
-    if (base->type && base->type->object() &&
-        visited.insert(base->type->record).second)
-      queue.push_back(base->type->record);
-  for (size_t qi = 0; qi < queue.size(); ++qi) {
-    const Record *cur = queue[qi];
-    auto it = ctx.names.find(cur->name + "::" + name);
-    if (it != ctx.names.end() && it->second) {
-      if (found && found != it->second)
-        return failure("ambiguous member type '" + name + "' in '" +
-                           owner->name + "'",
-                       "E.lookup.ambiguous", loc);
-      found = it->second;
-      continue;
-    }
-    for (auto *base : cur->bases)
+  Record *declaring = nullptr;
+  auto direct = ctx.names.find(owner->record->name + "::" + name);
+  if (direct != ctx.names.end() && direct->second) {
+    found = direct->second;
+    declaring = owner->record;
+  } else {
+    vector<const Record *> queue;
+    std::unordered_set<const Record *> visited;
+    visited.insert(owner->record);
+    for (auto *base : owner->record->bases)
       if (base->type && base->type->object() &&
           visited.insert(base->type->record).second)
         queue.push_back(base->type->record);
+    for (size_t qi = 0; qi < queue.size(); ++qi) {
+      const Record *cur = queue[qi];
+      auto it = ctx.names.find(cur->name + "::" + name);
+      if (it != ctx.names.end() && it->second) {
+        if (found && found != it->second)
+          return failure("ambiguous member type '" + name + "' in '" +
+                             owner->name + "'",
+                         "E.lookup.ambiguous", loc);
+        found = it->second;
+        declaring = const_cast<Record *>(cur);
+        continue;
+      }
+      for (auto *base : cur->bases)
+        if (base->type && base->type->object() &&
+            visited.insert(base->type->record).second)
+          queue.push_back(base->type->record);
+    }
   }
   if (!found)
     return failure("no member type named '" + name + "' in '" + owner->name +
                        "'",
                    "E.lookup.type", loc);
+  if (!(access &&
+        (access->specialization_declarator || access->unrelated_access))) {
+    Parser default_access(ctx, {});
+    const Parser &checker = access ? *access : default_access;
+    auto full = declaring->name + "::" + name;
+    Record *acc_declaring = declaring;
+    Access member_acc = Access::Public;
+    if (auto it = ctx.type_access.find(full); it != ctx.type_access.end()) {
+      acc_declaring = it->second.first;
+      member_acc = it->second.second;
+    }
+    if (owner->record != declaring) {
+      Record *target_base = declaring;
+      if (auto entry = member_introduction(owner->record, declaring, name)) {
+        target_base = entry->scope;
+        acc_declaring = entry->scope;
+        member_acc = entry->access;
+      }
+      if (!checker.accessible_base(owner->record, target_base))
+        return failure("'" + full + "' is inaccessible through '" +
+                           owner->record->name + "'",
+                       "E.member.access", loc);
+    }
+    if (acc_declaring && !checker.accessible(acc_declaring, member_acc))
+      return failure("'" + full + "' is a " + string(access_name(member_acc)) +
+                         " member of '" + acc_declaring->name + "'",
+                     "E.member.access", loc);
+  }
   return found;
 }
 
@@ -834,6 +871,7 @@ struct Substitution {
   const Scope &scope;
   Json *trace = nullptr;
   Ty self = nullptr;
+  const Parser *access = nullptr;
   Json::Array expansions;
   size_t remaining = 100000, recorded_defaults = 0;
 
@@ -898,6 +936,10 @@ struct Substitution {
       ValueSubstitution operand{ctx, def, scope};
       operand.bindings = arguments;
       operand.unevaluated = true;
+      operand.owner =
+          access ? access->access_owner()
+                 : (def.friend_class ? def.friend_class : def.owner);
+      operand.enclosing_function = access ? access->access_function() : nullptr;
       auto expr_res = node.decltype_expr->substitute(operand);
       if (!expr_res)
         return std::unexpected(expr_res.error());
@@ -943,7 +985,7 @@ struct Substitution {
     if (!t)
       return failure("unbound template type parameter", "E.template", node.loc);
     for (const auto &mem : node.member_path) {
-      auto next = TemplateMatch::member_type(ctx, t, mem, node.loc);
+      auto next = TemplateMatch::member_type(ctx, t, mem, node.loc, access);
       if (!next)
         return next;
       t = *next;
@@ -1028,6 +1070,18 @@ struct Substitution {
     if (!remaining || depth >= 96)
       fail(use.loc, "template substitution limit exceeded", "E.template");
     --remaining;
+    if (use.pattern->owner && !(access && access->access_exempt())) {
+      Parser default_access(ctx, {});
+      const Parser &checker = access ? *access : default_access;
+      if (!checker.permits_member(use.pattern->owner, use.pattern->access))
+        return failure("'" + use.pattern->name + "' is a " +
+                           string(access_name(use.pattern->access)) +
+                           " member of '" + use.pattern->owner->name + "'",
+                       "E.member.access", use.loc);
+    }
+    Parser pattern_access(ctx, {});
+    pattern_access.set_access_context(*use.pattern,
+                                      access && access->ignores_access());
     size_t entry = expansions.size();
     if (trace && entry < 64)
       expansions.emplace_back(
@@ -1042,7 +1096,11 @@ struct Substitution {
     Json::Array defaults;
     for (size_t i = 0; i < use.arity(); ++i) {
       bool omitted = i >= use.arguments.size();
+      auto saved_access = access;
+      if (omitted)
+        access = &pattern_access;
       auto value = argument(use, i, omitted ? &values : bindings, depth + 1);
+      access = saved_access;
       if (omitted && trace && entry < expansions.size()) {
         if (recorded_defaults < 64) {
           ++recorded_defaults;
@@ -1078,10 +1136,15 @@ struct Substitution {
       if (!checked)
         return std::unexpected(checked.error());
     }
-    auto value =
-        use.pattern->record
-            ? TemplateMatch::apply_type(ctx, *use.pattern, values, use.loc)
-            : type(*use.pattern->alias_type, &values, depth + 1);
+    Result<Ty> value = nullptr;
+    if (use.pattern->record) {
+      value = TemplateMatch::apply_type(ctx, *use.pattern, values, use.loc);
+    } else {
+      auto saved_access = access;
+      access = &pattern_access;
+      value = type(*use.pattern->alias_type, &values, depth + 1);
+      access = saved_access;
+    }
     if (value && use.template_site && use.arguments.size() < values.size()) {
       // The typed path passes a full argument list to apply_type. Keep
       // the omitted suffix here, including defaults erased by an alias.
@@ -1103,8 +1166,15 @@ struct Substitution {
 } // namespace
 
 Result<Ty> DependentType::substitute(Context &ctx, const Template &def,
-                                     const Scope &scope, Ty self) const {
-  return Substitution{ctx, def, scope, nullptr, self}.type(*this, nullptr, 0);
+                                     const Scope &scope, Ty self,
+                                     const Parser *access) const {
+  if (access)
+    return Substitution{ctx, def, scope, nullptr, self, access}.type(
+        *this, nullptr, 0);
+  Parser lexical(ctx, {});
+  lexical.set_access_context(def);
+  return Substitution{ctx, def, scope, nullptr, self, &lexical}.type(
+      *this, nullptr, 0);
 }
 
 // Project only the shape needed by deduction. The unmodified application
@@ -1212,9 +1282,14 @@ DependentApplication::bind(Context &ctx, const Template &def,
 }
 
 Result<Ty> DependentApplication::substitute(Context &ctx, const Template &def,
-                                            const Scope &scope,
-                                            Json *trace) const {
-  Substitution substitution{ctx, def, scope, trace};
+                                            const Scope &scope, Json *trace,
+                                            const Parser *access) const {
+  Parser lexical(ctx, {});
+  if (!access) {
+    lexical.set_access_context(def);
+    access = &lexical;
+  }
+  Substitution substitution{ctx, def, scope, trace, nullptr, access};
   auto result = substitution.call(*this, nullptr, 0);
   if (trace &&
       (substitution.expansions.size() > 1 || substitution.recorded_defaults))

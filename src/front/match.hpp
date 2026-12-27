@@ -70,7 +70,7 @@ struct TemplateMatch {
   static Ty bound_type(Context &ctx, const Scope &scope, const string &name,
                        const Loc &loc, bool as_template = false);
   static Result<Ty> member_type(Context &ctx, Ty owner, const string &name,
-                                const Loc &loc);
+                                const Loc &loc, const Parser *access = nullptr);
   static Expr convert_value(Context &ctx, Ty type, Expr value);
   static Ty fixed_class(Context &ctx, const Template &def,
                         std::span<const Token> &tokens);

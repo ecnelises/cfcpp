@@ -1822,6 +1822,13 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         pos += 3;
         ++heads;
       }
+      if (is("template") && is("<", 1)) {
+        auto saved = pos;
+        ++pos;
+        template_parameters(def);
+        if (def.params.empty())
+          pos = saved;
+      }
     }
   }
   if (owner && is("friend"))
@@ -1852,15 +1859,22 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         if (primary->partial || primary->variable != def.variable ||
             primary->record != def.record)
           continue;
-        if (primary->owner &&
-            (def.variable || def.record || !def.params.empty()))
+        if (primary->owner && !def.record &&
+            (def.variable || !def.params.empty()))
           continue;
-        if (!ns.empty() && primary->scope != ns &&
-            !primary->scope.starts_with(ns + "::"))
+        if (!encloses_namespace(primary->scope))
           diagnostic(loc, "specialization outside an enclosing namespace",
                      "E.template.scope");
         def.name = path;
         if (primary->owner) {
+          if (def.record) {
+            def.scope = primary->scope;
+            def.owner = primary->owner;
+            def.access = primary->access;
+            qualifier = first - start;
+            qualifier_size = last - first;
+            return;
+          }
           // Replay a member declarator with its class qualifier intact.
           // This also puts the parameter list in the scope of the class.
           qualified_member = true;
@@ -1913,6 +1927,11 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   skip_attributes(true);
   def.record = !abbreviated && (is("struct") || is("class") || is("union"));
   def.alias = is("using");
+  if (heads > 0 && !def.params.empty() && !def.record)
+    diagnostic(loc, "unexpected template<> head before a non-class template",
+               "E.template.specialization");
+  string raw_name;
+  size_t member_qual = 0, member_qual_size = 0;
   if (def.record || def.alias) {
     pop();
     skip_attributes();
@@ -1923,7 +1942,23 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       skip_attributes();
     }
     auto first = pos;
-    auto name = qualified_id();
+    string name;
+    {
+      bool prev_decl = specialization_declarator;
+      if (!owner && def.record && heads > 0)
+        specialization_declarator = true;
+      struct RestoreDecl {
+        bool &slot;
+        bool prev;
+        ~RestoreDecl() { slot = prev; }
+      } restore_decl{specialization_declarator, prev_decl};
+      name = qualified_id();
+    }
+    raw_name = name;
+    if (pos > first + 1) {
+      member_qual = first - start;
+      member_qual_size = (pos - 1) - first;
+    }
     check_template_binding(def, tokens[pos - 1]);
     def.name = qualify(name);
     if (def.record && is("<")) {
@@ -2201,8 +2236,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
                                                           : DeclTarget::Other);
   def.no_return = prefix_attrs.no_return;
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
-  bool full_class =
-      def.record && def.partial && !def.owner && def.params.empty();
+  bool full_class = def.record && def.partial && !owner && def.params.empty();
   if (!full_class)
     def.capture_lookup(ctx.declarations.epoch);
   if (def.record && ctx.opt.dialect.year < 26)
@@ -2215,9 +2249,19 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
-  if (heads > 1 && (def.alias || def.record || def.variable))
+  if (heads > 1 && (def.alias || def.variable))
     diagnostic(loc, "unexpected extra template<> head",
                "E.template.specialization");
+  if (!owner && def.record && def.partial && !def.params.empty() &&
+      heads != enclosing_template_heads(def.owner))
+    diagnostic(loc,
+               "wrong number of template<> heads for '" + def.name + "'",
+               "E.template.specialization");
+  if (!owner && def.record && !def.partial && def.params.empty() && heads > 0) {
+    register_explicit_member_class(def, raw_name, heads, member_qual,
+                                   member_qual_size);
+    return;
+  }
   if (action != Instantiation::Implicit && (def.alias || def.variable))
     diagnostic(loc, "unsupported explicit instantiation",
                "E.template.instantiation");
@@ -2398,7 +2442,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     definitions->add(ctx, def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());
   if (full_class) {
-    register_explicit_class(def);
+    register_explicit_class(def, heads);
     return;
   }
   auto &declarations = ctx.generic[def.name];
@@ -2804,10 +2848,14 @@ string Parser::bind(const Template &def, TemplateArguments args,
     if (typed_default || value_default ||
         (i < explicit_count && !args.resolved.empty())) {
       TemplateArgument argument;
-      if (typed_default)
+      if (typed_default) {
+        Parser lexical(ctx, {});
+        lexical.owner = def.friend_class ? def.friend_class : def.owner;
+        lexical.unrelated_access = unrelated_access;
         argument.type = require_input(param.default_type->substitute(
             ctx, member ? *member : def, scopes.back(),
-            def.owner ? def.owner->type : nullptr));
+            def.owner ? def.owner->type : nullptr, &lexical));
+      }
       else if (value_default)
         argument.value = require_input(param.default_value->substitute(
             ctx, member ? *member : def, scopes.back()));
@@ -3214,7 +3262,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
     res = fp.deduced_result == DeducedType::DecltypeAuto ? ty.decltype_auto
                                                          : ty[K::Auto];
   } else {
-    res = require_input(fp.result.substitute(ctx, sdef, sscope, self_ty));
+    res = require_input(fp.result.substitute(ctx, sdef, sscope, self_ty, this));
     if (!res || res->is_volatile || res->array() || res->k == K::Fn)
       diagnostic(fp.loc, "invalid return type in semantic function template");
   }

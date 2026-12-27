@@ -8,6 +8,7 @@ bool supported_template_parameters(std::span<const TemplateParam> params,
 
 struct DependentApplication;
 struct FunctionBindings;
+class Parser;
 // One ellipsis can expand template and function parameters together.
 // Indices belong to their respective parameter lists.
 struct PackExpansion {
@@ -64,7 +65,7 @@ struct DependentType {
   declarator(Context &ctx, const Template &def, DependentType specifiers,
              std::span<const Token> operators);
   Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
-                        Ty self = nullptr) const;
+                        Ty self = nullptr, const Parser *access = nullptr) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
                                           size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;
@@ -559,6 +560,7 @@ struct DependentApplication {
        const vector<Tokens> &args, unsigned depth = 0,
        PackExpansion *expansion = nullptr);
   Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
-                        Json *trace = nullptr) const;
+                        Json *trace = nullptr,
+                        const Parser *access = nullptr) const;
 };
 } // namespace cf::front

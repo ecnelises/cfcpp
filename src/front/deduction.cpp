@@ -35,7 +35,7 @@ Parser::select_specialization(const Template &primary,
     // A full class specialization for another argument list cannot
     // participate in deduction or constrain the ordinary primary.
     TemplateMatch match{*this, *candidate};
-    if ((candidate->record && !candidate->owner && candidate->params.empty()) ||
+    if ((candidate->record && candidate->explicit_specialization) ||
         !match.template_id(candidate->pattern, instance)) {
       if (attempt)
         trace->candidate(attempt, candidate->loc, "pattern-mismatch");
@@ -305,7 +305,7 @@ Ty Parser::instantiate_class(const Template &def, const string &key, Loc loc) {
     auto &type = *def.alias_type;
     Ty t = nullptr;
     try {
-      t = require_input(type.substitute(ctx, def, scopes.back()));
+      t = require_input(type.substitute(ctx, def, scopes.back(), nullptr, this));
     } catch (Error &error) {
       alias.reject(error, "substitution-failed");
       if (error.code == "E.static_assert")

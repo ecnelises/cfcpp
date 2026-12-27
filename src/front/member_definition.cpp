@@ -350,8 +350,8 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
 Ty Parser::constant_type(const Template &def, const DependentType &pattern,
                          Expr &auto_init, bool direct, Ty &replacement,
                          const Loc &loc) {
-  auto type = require_input(pattern.substitute(ctx, def, scopes.back(),
-                                               owner ? owner->type : nullptr));
+  auto type = require_input(pattern.substitute(
+      ctx, def, scopes.back(), owner ? owner->type : nullptr, this));
   if (pattern.deduced())
     type = deduce_variable(type, auto_init, direct, replacement, loc);
   if (type->k == K::Void || type->k == K::RRef)

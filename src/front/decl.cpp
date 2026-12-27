@@ -656,9 +656,21 @@ Expr Parser::declaration(bool global, bool field, bool decision,
        spec.thread_storage || spec.immediate))
     diagnostic(loc, "invalid DLL declaration", "E.windows.dll");
   auto check_access = [&](Record *context, Function *function = nullptr) {
-    for (auto &use : accesses)
-      if (!use.declaring->permits(use.access, context, function))
+    if (accesses.empty())
+      return;
+    Parser probe(ctx, {});
+    probe.owner = context;
+    probe.fn = function;
+    for (auto &use : accesses) {
+      if (use.lookup && use.declaring && use.lookup != use.declaring &&
+          !probe.accessible_base(use.lookup, use.declaring))
+        diagnostic(use.loc,
+                   "'" + use.name + "' is inaccessible through '" +
+                       use.lookup->name + "'",
+                   "E.member.access");
+      if (use.declaring && !use.declaring->permits(use.access, context, function))
         require_access(use.declaring, use.access, use.name, use.loc);
+    }
   };
   if (spec.friend_decl) {
     if (!global || !friend_class)

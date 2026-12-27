@@ -441,6 +441,8 @@ struct Record {
   bool has_provided_constructor_template = false;
   bool has_constexpr_constructor_template = false;
   bool is_final = false, abstract = false, virtual_destructor = false;
+  bool explicit_specialization = false;
+  Instantiation instantiation = Instantiation::Implicit;
   Function *deallocation = nullptr;
   SpecialMember default_ctor, destructor;
   bool const_default = false;
@@ -680,6 +682,7 @@ struct Template {
   std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);
   bool partial = false, forward = false, unit_local = false;
+  bool explicit_specialization = false;
   bool is_concept = false, guide = false, constructor = false;
   bool explicit_object = false;
   bool interface_template = false;

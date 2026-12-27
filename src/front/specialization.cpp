@@ -1,4 +1,5 @@
 #include "front/match.hpp"
+#include "front/modules.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -14,12 +15,45 @@ struct SpecializationDeclarator {
 
 void bind_specialization(Context &ctx, TemplateInstance &instance,
                          Template &def) {
+  def.explicit_specialization = true;
   instance.explicit_class = &def;
   instance.explicit_specialization = true;
   instance.from_primary = false;
   ctx.generic[def.name].push_back(&def);
 }
+
+bool is_union_body(const Tokens &body) {
+  for (auto &token : body)
+    if (token.is("class") || token.is("struct") || token.is("union"))
+      return token.is("union");
+  return false;
+}
 } // namespace
+
+bool Parser::encloses_namespace(string_view target_scope) const {
+  auto bare = [&](string_view path) {
+    return ctx.modules ? ModuleVisibility::relative(path) : path;
+  };
+  auto outer = bare(ns);
+  auto inner = bare(target_scope);
+  return outer.empty() || inner == outer ||
+         (inner.size() > outer.size() && inner.starts_with(outer) &&
+          inner.substr(outer.size(), 2) == "::");
+}
+
+unsigned Parser::enclosing_template_heads(const Record *record) const {
+  unsigned count = 0;
+  for (auto r = record; r; r = r->enclosing) {
+    if (r->explicit_specialization)
+      break;
+    if (auto it = ctx.instances.find(r->type); it != ctx.instances.end()) {
+      if (it->second.explicit_specialization)
+        break;
+      ++count;
+    }
+  }
+  return count;
+}
 
 // The template arguments of a restored or injected class have already
 // been bound. Attach its declaration to the same canonical instance used
@@ -44,27 +78,51 @@ Template &declare_specialization(Context &ctx, Ty type, const Loc &loc,
   def.partial = true;
   def.forward = forward;
   bind_specialization(ctx, info, def);
+  type->record->explicit_specialization = true;
   return def;
 }
 
 // [temp.expl.spec] A full class specialization declares a class, not
 // a pattern to deduce at each use. Bind the primary's arguments here,
 // including defaults. Equivalent type-ids must reach the same class.
-void Parser::register_explicit_class(Template &def) {
+void Parser::register_explicit_class(Template &def, unsigned heads) {
   const Template *primary = nullptr;
-  for (auto candidate : nominable_templates(def.name)) {
-    if (!candidate->record || candidate->partial || candidate->owner)
-      continue;
-    if (primary)
-      diagnostic(def.loc, "ambiguous class template '" + def.name + "'",
-                 "E.template.specialization");
-    primary = candidate;
+  if (def.owner) {
+    if (auto found = ctx.generic.find(def.name); found != ctx.generic.end()) {
+      for (auto candidate : found->second) {
+        if (!candidate->record || candidate->partial ||
+            candidate->owner != def.owner)
+          continue;
+        if (primary)
+          diagnostic(def.loc, "ambiguous class template '" + def.name + "'",
+                     "E.template.specialization");
+        primary = candidate;
+      }
+    }
+  } else {
+    for (auto candidate : nominable_templates(def.name)) {
+      if (!candidate->record || candidate->partial || candidate->owner)
+        continue;
+      if (primary)
+        diagnostic(def.loc, "ambiguous class template '" + def.name + "'",
+                   "E.template.specialization");
+      primary = candidate;
+    }
   }
   if (!primary)
     diagnostic(def.loc, "no primary class template for '" + def.name + "'",
                "E.template.specialization");
+  if (!encloses_namespace(primary->scope))
+    diagnostic(def.loc, "specialization outside an enclosing namespace",
+               "E.template.scope");
+  if (heads != enclosing_template_heads(primary->owner) + 1)
+    diagnostic(def.loc,
+               "wrong number of template<> heads for '" + def.name + "'",
+               "E.template.specialization");
   def.name = primary->name;
   def.scope = primary->scope;
+  def.owner = primary->owner;
+  def.access = primary->access;
   Parser binding(ctx, {});
   binding.ns = scope_name();
   binding.scopes = scopes;
@@ -86,6 +144,9 @@ void Parser::register_explicit_class(Template &def) {
     diagnostic(def.loc,
                "specialization does not name a class template instance",
                "E.template.specialization");
+  if (type->record->is_union != is_union_body(def.body))
+    diagnostic(def.loc, "class key does not match primary template",
+               "E.template.specialization");
   auto &info = found->second;
   auto &exact = info.explicit_class;
   if (exact) {
@@ -95,6 +156,7 @@ void Parser::register_explicit_class(Template &def) {
       diagnostic(def.loc, "redefinition of class specialization '" + key + "'",
                  "E.template.redecl");
     def.first_declaration = exact->first_declaration;
+    def.explicit_specialization = true;
     *exact = def;
   } else {
     if (type->record->complete || !ctx.pending_classes.contains(type))
@@ -103,11 +165,78 @@ void Parser::register_explicit_class(Template &def) {
                  "E.template.specialization");
     bind_specialization(ctx, info, def);
   }
+  type->record->explicit_specialization = true;
   publish(def.name, nullptr, nullptr, nullptr, exact);
   // Check ordinary members, default arguments and assertions immediately.
   // A declaration alone continues to suppress implicit instantiation.
   if (!def.forward)
     complete_class(type, def.loc);
+}
+
+void Parser::register_explicit_member_class(Template &def, const string &name,
+                                            unsigned heads, size_t qualifier,
+                                            size_t qualifier_size) {
+  Ty target = nullptr;
+  {
+    SpecializationDeclarator access{specialization_declarator};
+    target = lookup_type(name);
+  }
+  if (!target || !target->object() || !target->record->enclosing)
+    diagnostic(def.loc,
+               "explicit specialization does not name a member class of a "
+               "class template",
+               "E.template.specialization");
+  unsigned enclosing = enclosing_template_heads(target->record->enclosing);
+  if (!enclosing)
+    diagnostic(def.loc,
+               "explicit specialization requires an enclosing class template "
+               "specialization",
+               "E.template.specialization");
+  if (!encloses_namespace(target->record->name))
+    diagnostic(def.loc, "specialization outside an enclosing namespace",
+               "E.template.scope");
+  if (heads != enclosing)
+    diagnostic(def.loc,
+               "wrong number of template<> heads for '" + target->name + "'",
+               "E.template.specialization");
+  if (target->record->is_union != is_union_body(def.body))
+    diagnostic(def.loc, "class key does not match member class declaration",
+               "E.template.specialization");
+  if (target->record->complete)
+    diagnostic(def.loc,
+               target->record->explicit_specialization
+                   ? "redefinition of class specialization '" + target->name +
+                         "'"
+                   : "explicit specialization of '" + target->name +
+                         "' after instantiation",
+               target->record->explicit_specialization
+                   ? "E.template.redecl"
+                   : "E.template.specialization");
+  ctx.pending_member_classes.erase(target);
+  target->record->explicit_specialization = true;
+  if (def.forward)
+    return;
+  if (qualifier_size)
+    def.body.erase(def.body.begin() + qualifier,
+                   def.body.begin() + qualifier + qualifier_size);
+  Parser body(ctx, def.body);
+  body.scopes = scopes;
+  body.owner = target->record->enclosing;
+  body.ns = scope_of(body.owner->name);
+  for (auto r = body.owner->enclosing; r; r = r->enclosing)
+    body.ns = scope_of(r->name);
+  if (auto it = ctx.type_access.find(target->record->name);
+      it != ctx.type_access.end())
+    body.member_access = it->second.second;
+  body.specialization.clear();
+  body.specialization_declarator = false;
+  body.template_depth = template_depth + 1;
+  body.translation_unit();
+  if (!target->record->complete)
+    diagnostic(def.loc,
+               "failed to define member class specialization '" + target->name +
+                   "'",
+               "E.template.specialization");
 }
 
 // [temp.deduct.decl] Deduce against the entire declared function type.
@@ -145,15 +274,8 @@ Function *Parser::specialization_target(const Function &current,
   // [temp.expl.spec] A member of an explicitly specialized class is
   // declared like the member of an ordinary class. Each enclosing
   // implicit specialization needs its own template<> instead.
-  unsigned enclosing = 0;
-  for (auto owner = current.owner; owner; owner = owner->enclosing) {
-    auto instance = ctx.instances.find(owner->type);
-    if (instance != ctx.instances.end() &&
-        !instance->second.explicit_specialization)
-      ++enclosing;
-  }
-  if (current.owner && !ns.empty() &&
-      !current.owner->name.starts_with(ns + "::"))
+  unsigned enclosing = enclosing_template_heads(current.owner);
+  if (current.owner && !encloses_namespace(current.owner->name))
     diagnostic(loc, "specialization outside an enclosing namespace",
                "E.template.scope");
   if (enclosing && !declaration.partial && specialization_heads <= enclosing) {
@@ -240,18 +362,46 @@ void Parser::instantiate_definition(Function &target, Instantiation kind,
 
 void Parser::instantiate_record(Instantiation kind, Loc loc) {
   bool is_union = pop().is("union");
-  Ty type;
+  Ty type = nullptr;
   {
     SpecializationDeclarator access{specialization_declarator};
     auto name = qualified_id();
-    if (!is("<"))
-      diagnostic(loc, "expected a class template-id",
-                 "E.template.instantiation");
-    type = template_type(name, loc);
+    if (is("<")) {
+      type = template_type(name, loc);
+    } else {
+      type = lookup_type(name);
+      if (!type || !type->object() || !type->record->enclosing ||
+          !enclosing_template_heads(type->record->enclosing))
+        diagnostic(loc, "expected a class template-id",
+                   "E.template.instantiation");
+    }
   }
   need(";");
-  if (!type->object() || !ctx.instances.contains(type) ||
-      type->record->is_union != is_union || !type->record->complete)
+  if (!type->object() || type->record->is_union != is_union)
+    diagnostic(loc, "explicit instantiation requires a defined class template",
+               "E.template.instantiation");
+  if (!encloses_namespace(type->record->name))
+    diagnostic(loc, "explicit instantiation outside an enclosing namespace",
+               "E.template.scope");
+  if (!ctx.instances.contains(type)) {
+    complete_class(type, loc);
+    if (!type->record->complete)
+      diagnostic(loc,
+                 "explicit instantiation requires a defined class template",
+                 "E.template.instantiation");
+    if (type->record->explicit_specialization)
+      return;
+    check_instantiation(type->record->instantiation, kind, loc);
+    type->record->instantiation = kind;
+    auto methods = type->record->methods;
+    for (auto f : methods)
+      if (!f->function_template && !f->is_deleted && !f->defaulted &&
+          !f->pure && (kind == Instantiation::Declaration || f->defined) &&
+          eligible(f))
+        instantiate_definition(*f, kind, loc);
+    return;
+  }
+  if (!type->record->complete)
     diagnostic(loc, "explicit instantiation requires a defined class template",
                "E.template.instantiation");
   auto &instance = ctx.instances.at(type);

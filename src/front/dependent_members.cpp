@@ -15,20 +15,6 @@ void Parser::instantiate_members(const Template &def,
   record.is_class = pattern.is_class;
   record.is_union = pattern.is_union;
   record.is_final = pattern.is_final;
-  if (!pattern.bases.empty()) {
-    if (record.is_union || record.complete || !record.bases.empty())
-      diagnostic(record.loc, "invalid base clause", "E.class.base");
-    for (auto &b : pattern.bases) {
-      auto t = require_input(b.type.substitute(ctx, def, scopes.back()));
-      complete_class(t, b.loc);
-      auto base = add_base(&record, t, b.loc, b.access, b.is_virtual);
-      base->dependent_base = !b.type.fixed;
-    }
-    finish_bases(&record);
-    if (record.primary_template)
-      scopes.back().parameter_owner = &record;
-  }
-
   struct Restore {
     Parser &parser;
     Record *owner;
@@ -39,13 +25,29 @@ void Parser::instantiate_members(const Template &def,
     }
   } restore{*this, owner, member_access};
   owner = &record;
+  if (!pattern.bases.empty()) {
+    if (record.is_union || record.complete || !record.bases.empty())
+      diagnostic(record.loc, "invalid base clause", "E.class.base");
+    for (auto &b : pattern.bases) {
+      auto t = require_input(
+          b.type.substitute(ctx, def, scopes.back(), nullptr, this));
+      complete_class(t, b.loc);
+      auto base = add_base(&record, t, b.loc, b.access, b.is_virtual);
+      base->dependent_base = !b.type.fixed;
+    }
+    finish_bases(&record);
+    if (record.primary_template)
+      scopes.back().parameter_owner = &record;
+  }
+
   instantiate_nested_types(def, pattern, record);
   instantiate_fields(def, pattern, record);
   complete_layout(record);
   instantiate_methods(def, pattern, record);
 
   for (auto &mu : pattern.member_usings) {
-    auto base = require_input(mu.base.substitute(ctx, def, scopes.back()));
+    auto base = require_input(
+        mu.base.substitute(ctx, def, scopes.back(), nullptr, this));
     if (!base || (!base->object() && base->k != K::Enum))
       diagnostic(mu.loc, "invalid base in using-declaration");
     if (base->object()) {
@@ -143,7 +145,8 @@ void Parser::instantiate_nested_types(const Template &def,
             nc.pattern.get()});
   }
   for (auto &a : pattern.aliases) {
-    auto type = require_input(a.type.substitute(ctx, def, scopes.back()));
+    auto type = require_input(
+        a.type.substitute(ctx, def, scopes.back(), nullptr, this));
     member_access = a.access;
     alias(a.name, type, a.loc);
   }
@@ -193,7 +196,8 @@ void Parser::instantiate_fields(const Template &def,
     record.using_enums.push_back({ue.type, ue.loc, ue.access});
   }
   for (auto &field : pattern.fields) {
-    auto type = require_input(field.type.substitute(ctx, def, scopes.back()));
+    auto type = require_input(
+        field.type.substitute(ctx, def, scopes.back(), nullptr, this));
     auto &loc = field.loc;
     if (field.mutable_field)
       check_mutable(type, loc);
@@ -459,7 +463,7 @@ void Parser::instantiate_methods(const Template &def,
                                                            : ty[K::Auto];
     } else {
       res = require_input(
-          tm.result.substitute(ctx, def, scopes.back(), record.type));
+          tm.result.substitute(ctx, def, scopes.back(), record.type, this));
       if (!res || res->is_volatile || res->array() || res->k == K::Fn ||
           (tm.is_conversion && res->k == K::Void))
         diagnostic(tm.loc, "invalid return type in template member function");

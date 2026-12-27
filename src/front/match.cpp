@@ -566,7 +566,7 @@ bool TemplateMatch::default_arguments(const Template &primary,
         return false;
       Parser value(parser.ctx, param.default_type ? Tokens{} : param.fallback);
       value.ns = primary.scope;
-      value.owner = primary.owner;
+      value.owner = primary.friend_class ? primary.friend_class : primary.owner;
       value.scopes = primary.environment;
       value.scopes.push_back(bound);
       value.template_depth = parser.template_depth;
@@ -574,7 +574,7 @@ bool TemplateMatch::default_arguments(const Template &primary,
         if (param.type) {
           auto type = param.default_type
                           ? require_input(param.default_type->substitute(
-                                parser.ctx, primary, bound))
+                                parser.ctx, primary, bound, nullptr, &value))
                           : value.template_argument(param);
           if (type != arg.type)
             return false;

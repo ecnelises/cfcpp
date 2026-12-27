@@ -101,6 +101,57 @@ int main() {
                         del record["fields"][1]["packing"]
                     reject(bad)
 
+        def test_nested_member_class_specialization(self):
+            self.write("nested.cppm", """export module nested;
+export template <class T = int> struct Outer {
+  template <class U = T> struct Inner {
+    static constexpr int value = 1;
+    int read() const { return value; }
+  };
+};
+template <> template <> struct Outer<int>::Inner<long> {
+  static constexpr int value = 20;
+  int read() const { return value; }
+};
+namespace api {
+export template <class T = int> struct Box {
+  template <class U = T> struct Cell {
+    static constexpr int value = 2;
+  };
+};
+}""")
+            self.write("use.cpp", """import nested;
+template <> template <> struct Outer<>::Inner<> {
+  static constexpr int value = 10;
+  int read() const { return value; }
+};
+namespace api {
+template <> template <> struct Box<long>::Cell<short> {
+  static constexpr int value = 11;
+};
+}
+template struct Outer<short>::Inner<int>;
+int main() {
+  Outer<int>::Inner<long> a;
+  Outer<>::Inner<> b;
+  Outer<short>::Inner<int> c;
+  return a.read() + b.read() + c.read() + api::Box<long>::Cell<short>::value;
+}""")
+            self.write("bad.cpp", """import nested;
+namespace other {
+template <> template <> struct api::Box<int>::Cell<long> {
+  static constexpr int value = 42;
+};
+}""")
+            for std in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                with self.subTest(std=std):
+                    flags = ("--target=vm", std)
+                    image = self.invoke("", *flags, "--precompile", "nested.cppm")
+                    self.write("nested.cfmi", image)
+                    self.check_result(*flags, "--module-file=nested.cfmi", "use.cpp")
+                    self.diagnostic("E.template.scope", *flags, "-fsyntax-only",
+                                    "--module-file=nested.cfmi", "bad.cpp")
+
         def test_definition_index(self):
             # Compare diagnoses for one job, a cached dependency and a
             # merge which no longer has access to either C++ source.

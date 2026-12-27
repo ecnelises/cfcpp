@@ -79,6 +79,19 @@ bool Parser::accessible(Record *declaring, Access access,
                             through);
 }
 
+bool Parser::accessible_base(Record *derived, Record *base) const {
+  if (!derived || !base || derived == base)
+    return true;
+  for (auto edge : derived->bases) {
+    auto next = edge->type->record;
+    if (next->offset_to(base, false) == -1)
+      continue;
+    if (accessible(derived, edge->access) && accessible_base(next, base))
+      return true;
+  }
+  return false;
+}
+
 int Parser::base_offset(Record *derived, Record *base) const {
   int delta = derived->offset_to(base, false);
   if (delta < 0 || derived == base)
@@ -220,20 +233,74 @@ void Parser::require_access(const Variable &v, const Loc &loc, Record *through,
 }
 
 void Parser::require_type_access(const string &name, const Loc &loc) const {
-  if (specialization_declarator || ctx.type_access.empty())
+  if (specialization_declarator || unrelated_access)
+    return;
+  if (ctx.type_access.empty() && !name.contains("::"))
     return;
   // A local typedef or template parameter can hide a class member.
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
     if (it->names.contains(name))
       return;
+  Record *lookup_record = owner;
+  if (name.contains("::")) {
+    lookup_record = nullptr;
+    if (auto scope = lookup_type(scope_of(name)); scope && scope->object())
+      lookup_record = scope->record;
+  }
   for (const auto &path : paths(name)) {
     if (!ctx.names.contains(path))
       continue;
+    Record *declaring = nullptr;
+    Access access = Access::Public;
     if (auto it = ctx.type_access.find(path); it != ctx.type_access.end()) {
-      auto [declaring, access] = it->second;
+      declaring = it->second.first;
+      access = it->second.second;
+    } else if (path.contains("::")) {
+      if (auto it2 = ctx.names.find(scope_of(path));
+          it2 != ctx.names.end() && it2->second->object())
+        declaring = it2->second->record;
+    }
+    if (lookup_record && declaring && lookup_record != declaring) {
+      if (!name.contains("::")) {
+        Record *holder = nullptr;
+        for (auto r = lookup_record; r; r = r->enclosing) {
+          if (r == declaring)
+            break;
+          if (r->offset_to(declaring, false) != -1) {
+            holder = r;
+            break;
+          }
+        }
+        lookup_record = holder;
+      } else if (lookup_record->offset_to(declaring, false) == -1) {
+        lookup_record = nullptr;
+      }
+    }
+    if (lookup_record && declaring && lookup_record != declaring) {
+      Record *target_base = declaring;
+      if (auto entry =
+              member_introduction(lookup_record, declaring, unqualified(path))) {
+        target_base = entry->scope;
+        declaring = entry->scope;
+        access = entry->access;
+      }
+      if (!accessible_base(lookup_record, target_base)) {
+        if (specifier_access && !owner && !fn && !friend_class)
+          specifier_access->push_back(
+              {declaring, access, path, loc, lookup_record});
+        else
+          diagnostic(loc,
+                     "'" + path + "' is inaccessible through '" +
+                         lookup_record->name + "'",
+                     "E.member.access");
+        break;
+      }
+    }
+    if (declaring) {
       if (specifier_access && !owner && !fn && !friend_class &&
           access != Access::Public)
-        specifier_access->push_back({declaring, access, path, loc});
+        specifier_access->push_back(
+            {declaring, access, path, loc, lookup_record});
       else
         require_access(declaring, access, path, loc);
     }
