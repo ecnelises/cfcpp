@@ -5404,6 +5404,86 @@ positive = ["modules/semantic-outer-same", "modules/semantic-outer-forward", "mo
 negative = ["diagnostics/module-outer-fixed", "diagnostics/module-outer-reference", "diagnostics/module-outer-wrapped", "diagnostics/module-outer-positions", "diagnostics/module-outer-member-positions", "diagnostics/module-outer-depth", "diagnostics/module-outer-depth-alias", "diagnostics/module-outer-constant", "diagnostics/module-outer-size-position", "diagnostics/module-outer-size", "diagnostics/module-outer-alignment", "diagnostics/module-outer-constant-positions", "diagnostics/module-outer-auto", "diagnostics/module-outer-template", "diagnostics/module-outer-template-positions", "diagnostics/module-outer-static", "diagnostics/module-outer-ctor"]
 boundary = ["modules/semantic-outer-identity", "modules/semantic-outer-size-concept"]
 
+[module-member-mapping-types]
+clause = "temp.constr.atomic"
+claim = "Compare imported class aliases by their defining dependent types and apply each qualifier to the complete aliased type."
+support = "partial"
+positive = ["modules/semantic-member-map-member-alias", "modules/semantic-member-map-alias-chain", "modules/semantic-member-map-alias-cv", "modules/semantic-member-map-alias-pointer", "modules/semantic-member-map-alias-reference", "modules/semantic-member-map-alias-array", "modules/semantic-member-map-alias-template-id", "modules/semantic-member-map-alias-nested", "modules/semantic-member-map-alias-composed", "modules/semantic-member-map-member-type", "modules/semantic-member-map-argument"]
+negative = ["diagnostics/module-member-map-alias-position", "diagnostics/module-member-map-alias", "diagnostics/module-member-map-fixed-alias", "diagnostics/module-member-map-fixed-type"]
+boundary = ["modules/semantic-member-map-alias-const-pointer", "modules/semantic-member-map-alias-collapse", "modules/semantic-member-map-fixed", "modules/semantic-member-map-pointer-chain", "modules/semantic-member-map-chain-argument"]
+
+[module-member-mapping-expressions]
+clause = "temp.constr.order"
+claim = "Keep enclosing parameters symbolic in casts, bounds and type queries using class aliases."
+support = "partial"
+positive = ["modules/semantic-member-map-alias-size", "modules/semantic-member-map-alias-query", "modules/semantic-member-map-dependent-bound", "modules/semantic-member-map-cast", "modules/semantic-member-map-align"]
+negative = ["diagnostics/module-member-map-dependent-bound"]
+boundary = ["modules/semantic-member-map-scalar", "modules/semantic-member-map-pointer-query"]
+
+[module-member-mapping-typedef]
+clause = "module.import"
+claim = "Restore class typedefs used in imported constraints with the declarator belonging to each name."
+support = "partial"
+positive = ["modules/semantic-member-map-typedef", "modules/semantic-member-map-typedef-pointer", "modules/semantic-member-map-typedef-array"]
+negative = ["diagnostics/module-member-map-typedef"]
+boundary = ["modules/semantic-member-map-typedef-reference", "modules/semantic-member-map-typedef-list"]
+
+[module-member-mapping-functions]
+clause = "temp.constr.order"
+claim = "Use class aliases in the constraints of imported ordinary members, member templates and constructors."
+support = "partial"
+positive = ["modules/semantic-member-map-static", "modules/semantic-member-map-call", "modules/semantic-member-map-conversion", "modules/semantic-member-map-alias-forward", "modules/semantic-member-map-static-template", "modules/semantic-member-map-leading", "modules/semantic-member-map-trailing"]
+negative = ["diagnostics/module-member-map-alias-position", "diagnostics/module-member-map-alias"]
+boundary = ["modules/semantic-member-map-copy", "modules/semantic-member-map-default-ctor", "modules/semantic-member-map-ctor", "modules/semantic-member-map-reversed"]
+
+[module-member-type-declarators]
+clause = "dcl.typedef"
+claim = "Apply the alias to every declarator, keeping pointer, array and reference operators from one declarator separate from the next."
+support = "partial"
+positive = ["modules/semantic-member-type-field", "modules/semantic-member-type-pointers", "modules/semantic-member-type-references", "modules/semantic-member-type-arrays", "modules/semantic-member-type-typedef"]
+negative = ["diagnostics/module-member-type-pointers", "diagnostics/module-member-type-references", "diagnostics/module-member-type-arrays", "diagnostics/module-member-type-typedef", "diagnostics/module-member-type-qualified"]
+boundary = ["modules/semantic-member-type-pointer-list", "modules/semantic-member-type-qualified", "modules/semantic-member-type-collapse"]
+
+[module-member-type-data]
+clause = "temp.inst"
+claim = "Bind earlier aliases in data member bounds, bit-field widths, initializers, assertions and class constants."
+support = "partial"
+positive = ["modules/semantic-member-type-bound", "modules/semantic-member-type-width", "modules/semantic-member-type-initializer", "modules/semantic-member-type-constant"]
+negative = ["diagnostics/module-member-type-constant"]
+boundary = ["modules/semantic-member-type-assert"]
+
+[module-member-type-signatures]
+clause = "module.import"
+claim = "Substitute an alias in member signatures, exception and explicit specifiers, and default arguments after importing a class template."
+support = "partial"
+positive = ["modules/semantic-member-type-signature", "modules/semantic-member-type-indirect", "modules/semantic-member-type-noexcept", "modules/semantic-member-type-explicit", "modules/semantic-member-type-conversion", "modules/semantic-member-type-template", "modules/semantic-member-type-default-argument"]
+negative = ["diagnostics/module-member-type-indirect", "diagnostics/module-member-type-explicit", "diagnostics/module-member-type-noexcept", "diagnostics/module-member-type-template"]
+boundary = ["modules/semantic-member-type-default-type", "modules/semantic-member-type-default-value"]
+
+[module-member-type-body]
+clause = "module.import"
+claim = "Preserve member alias targets in method bodies and respect a parameter hiding the alias."
+support = "partial"
+positive = ["modules/semantic-member-type-cast", "modules/semantic-member-type-fixed-cast", "modules/semantic-member-type-size", "modules/semantic-member-type-alignment", "modules/semantic-member-type-local", "modules/semantic-member-type-functional"]
+negative = ["diagnostics/module-member-type-query"]
+boundary = ["modules/semantic-member-type-parameter", "modules/semantic-member-type-template-parameter"]
+
+[module-member-type-requirements]
+clause = "temp.inst"
+claim = "Use class aliases in requirements while binding requirement parameters at their own declaration points."
+support = "partial"
+positive = ["modules/semantic-member-type-requirement", "modules/semantic-member-type-requirement-query", "modules/semantic-member-type-nested-requirement"]
+negative = ["diagnostics/module-member-type-requirement"]
+boundary = ["modules/semantic-member-type-requirement-parameter"]
+
+[module-member-type-lookup]
+clause = "dcl.typedef"
+claim = "Resolve dependent members through earlier aliases without exposing a private alias name in the importer."
+support = "partial"
+positive = ["modules/semantic-member-type-lookup", "modules/semantic-member-type-path"]
+negative = ["diagnostics/module-member-type-access"]
+boundary = ["modules/semantic-member-type-dependent"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

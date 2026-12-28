@@ -987,6 +987,25 @@ Expr DependentValue::parse_float(Context &ctx, const Token &token) {
 }
 
 namespace {
+// A direct alias of a parameter or scalar uses the same compact
+// representation as its defining type. Keep declarators in type_use.
+std::optional<DependentValue::LocalType>
+compact_alias(const Template &def, const ValueScope &names,
+              std::span<const Token> tokens) {
+  if (tokens.size() != 1 || !tokens.front().id())
+    return {};
+  auto t = names.type_alias(def, tokens.front().text);
+  if (!t || !t->layers.empty() || t->cv != DependentType::Cv{} ||
+      !t->member_path.empty() || t->pack_index)
+    return {};
+  if (t->parameter)
+    return DependentValue::LocalType{t->parameter};
+  if (t->fixed && t->fixed->k != K::Null &&
+      !DependentValue::scalar_name(t->fixed->k).empty())
+    return DependentValue::LocalType{std::nullopt, t->fixed->k};
+  return {};
+}
+
 struct ValueReader : ValueScope {
   using LocalType = DependentValue::LocalType;
   Context &ctx;
@@ -996,6 +1015,13 @@ struct ValueReader : ValueScope {
   size_t count = 0;
   size_t nodes = 0;
 
+  std::optional<LocalType> local_type(std::span<const Token> tokens,
+                                      PackExpansion *active = nullptr) const {
+    if (auto type = compact_alias(def, *this, tokens))
+      return type;
+    return LocalType::parse(def, tokens, active);
+  }
+
   // A dependent class/alias application must keep its template arguments
   // and the identity of the template until substitution.
   DependentValue::TypePattern type_use(std::span<const Token> tokens,
@@ -1004,7 +1030,7 @@ struct ValueReader : ValueScope {
                                        bool query = false) {
     bool is_template = slot && slot->template_params;
     if (type_depth >= 16 || prefix.empty() || tokens.empty() ||
-        (!query && !is_template &&
+        (!query && !is_template && !type_alias(def, tokens.front().text) &&
          std::ranges::find(tokens, "<", &Token::text) == tokens.end()))
       return {};
     try {
@@ -1123,15 +1149,16 @@ struct ValueReader : ValueScope {
         return true;
       // A known type slot admits a qualified type. Otherwise T::member
       // without 'typename' denotes an expression here.
-      if (auto type = LocalType::parse(def, as, expansion);
+      if (auto type = local_type(as, expansion);
           type &&
           (slot || type->member_path.empty() || as.front().is("typename"))) {
         out.push_back({std::move(type)});
         return true;
       }
       if (auto t = type_use(as, prefix, nullptr, true);
-          t && (slot || DependentValue::pattern_type(t).member_path.empty() ||
-                as.front().is("typename"))) {
+          t &&
+          (slot || DependentValue::pattern_type(t).member_path.empty() ||
+           as.front().is("typename") || type_alias(def, as.front().text))) {
         out.emplace_back().pattern = std::move(t);
         return true;
       }
@@ -1521,7 +1548,7 @@ struct ValueReader : ValueScope {
             return {};
           auto type = part.first(part.size() - 1);
           DependentValue::LocalParameter param{name_tok.text, name_tok.loc};
-          if (auto rt = LocalType::parse(def, type))
+          if (auto rt = local_type(type))
             param.type = std::move(*rt);
           else if (auto use = type_use(type, value_module(def), nullptr, true))
             param.type_pattern = std::move(use);
@@ -1552,15 +1579,10 @@ struct ValueReader : ValueScope {
       auto body = input.subspan(1, close_br - 1);
       auto after_req = input.subspan(close_br + 1);
       auto parse_with_params = [&](std::span<const Token> sub) -> ValuePattern {
-        ValueReader r{{.fields = fields,
-                       .method_params = extended_params,
-                       .methods = methods},
-                      ctx,
-                      def,
-                      sub,
-                      false,
-                      count,
-                      nodes};
+        auto r = *this;
+        r.method_params = extended_params;
+        r.input = sub;
+        r.allow_assign = false;
         auto v = r.conditional(depth + 1);
         count = r.count;
         nodes = r.nodes;
@@ -1603,7 +1625,7 @@ struct ValueReader : ValueScope {
             if (!type.layers.empty() || type.cv != DependentType::Cv{})
               return {};
           } else {
-            auto rt = DependentValue::LocalType::parse(def, name);
+            auto rt = local_type(name);
             if (!rt || (!rt->type_param && !rt->scalar_type))
               return {};
             req.type = std::move(*rt);
@@ -1782,6 +1804,13 @@ struct ValueReader : ValueScope {
           return node;
         }
       }
+      if (auto alias = compact_alias(def, *this, inner)) {
+        input = after;
+        node->op = token.text;
+        node->type_query_param = alias->type_param;
+        node->cast_kind = alias->scalar_type;
+        return node;
+      }
       if (auto sk = DependentValue::parse_scalar_type(inner);
           sk && *sk != K::Null) {
         input = after;
@@ -1793,6 +1822,7 @@ struct ValueReader : ValueScope {
         // A dependent member after :: can name a value in sizeof.
         // Only a type-id can be the operand of alignof.
         if (token.is("alignof") || inner.front().is("typename") ||
+            type_alias(def, inner.front().text) ||
             DependentValue::pattern_type(type).member_path.empty()) {
           input = after;
           node->op = token.text;
@@ -1862,6 +1892,9 @@ struct ValueReader : ValueScope {
         if (tp->pack && !record_pack(slot))
           return {};
         node->cast_param = slot;
+      } else if (auto alias = compact_alias(def, *this, target_toks)) {
+        node->cast_param = alias->type_param;
+        node->cast_kind = alias->scalar_type;
       } else if (target_toks.size() == 1 && target_toks.front().is("void")) {
         node->cast_kind = K::Void;
       } else if (auto sk = DependentValue::parse_scalar_type(target_toks)) {
@@ -1886,29 +1919,27 @@ struct ValueReader : ValueScope {
     } else if (token.id() || token.is("::")) {
       bool is_func_cast = false;
       if (!input.empty() && input.front().is("(")) {
-        if (auto sk = DependentValue::parse_scalar_type(std::span(&token, 1))) {
-          is_func_cast = true;
-          next();
-          auto inner = conditional(depth + 1);
-          if (!inner || input.empty() || !next().is(")"))
-            return {};
-          node->op = "cast";
+        auto target = source.first(1);
+        if (auto alias = compact_alias(def, *this, target)) {
+          node->cast_param = alias->type_param;
+          node->cast_kind = alias->scalar_type;
+        } else if (auto sk = DependentValue::parse_scalar_type(target)) {
           node->cast_kind = *sk;
-          node->left = std::move(inner);
         } else if (std::ranges::find(method_params, token.text) ==
                    method_params.end()) {
           auto tp =
               std::ranges::find(def.params, token.text, &TemplateParam::name);
-          if (tp != def.params.end() && tp->type && !tp->pack) {
-            is_func_cast = true;
-            next();
-            auto inner = conditional(depth + 1);
-            if (!inner || input.empty() || !next().is(")"))
-              return {};
-            node->op = "cast";
+          if (tp != def.params.end() && tp->type && !tp->pack &&
+              !tp->template_params)
             node->cast_param = size_t(tp - def.params.begin());
-            node->left = std::move(inner);
-          }
+        }
+        if (node->cast_param || node->cast_kind) {
+          is_func_cast = true;
+          next();
+          node->left = conditional(depth + 1);
+          if (!node->left || input.empty() || !next().is(")"))
+            return {};
+          node->op = "cast";
         }
       }
       if (!is_func_cast) {
@@ -1942,6 +1973,18 @@ struct ValueReader : ValueScope {
             } else if (!DependentValue::supported(*p) ||
                        !indexed_value(*node, size_t(p - def.params.begin()),
                                       depth))
+              return {};
+          } else if (type_alias(def, token.text) && input.size() >= 2 &&
+                     input[0].is("::") && input[1].id() &&
+                     !keyword(input[1].text)) {
+            auto alias = compact_alias(def, *this, source.first(1));
+            if (alias && alias->type_param &&
+                (input.size() == 2 || !input[2].is("::"))) {
+              node->op = "::";
+              node->type_query_param = alias->type_param;
+              node->field_name = input[1].text;
+              input = input.subspan(2);
+            } else if (!qualified_member(*node, source, input))
               return {};
           } else if (p != def.params.end() && p->type && input.size() >= 2 &&
                      input[0].is("::") && input[1].id() &&
@@ -2356,6 +2399,34 @@ DependentValue::parse_return_body(Context &ctx, const Template &def,
   };
   auto class_name = body.class_name;
   auto self_name = body.returns_self ? class_name : string_view{};
+  // Local declarations and for-range declarations admit the same
+  // scalar, parameter and injected-class-name specifiers.
+  auto local_specifier = [&](DependentValue &node,
+                             std::span<const Token> tokens,
+                             const vector<string> &params) {
+    auto names = body.names;
+    names.method_params = params;
+    if (tokens.size() == 1 && tokens[0].is("auto"))
+      return true;
+    if (!class_name.empty() && tokens.size() == 1 && tokens[0].is(class_name)) {
+      node.let_self = true;
+    } else if (auto alias = compact_alias(def, names, tokens)) {
+      node.cast_param = alias->type_param;
+      node.cast_kind = alias->scalar_type;
+    } else if (auto sk = DependentValue::parse_scalar_type(tokens)) {
+      node.cast_kind = *sk;
+    } else if (tokens.size() == 1 && tokens[0].id()) {
+      auto tp =
+          std::ranges::find(def.params, tokens[0].text, &TemplateParam::name);
+      if (tp == def.params.end() || !tp->type || tp->pack ||
+          tp->template_params)
+        return false;
+      node.cast_param = size_t(tp - def.params.begin());
+    } else {
+      return false;
+    }
+    return true;
+  };
   bool allow_deduced = body.allow_deduced;
   auto find_match = [&](std::span<const Token> toks, size_t start,
                         string_view open, string_view close) -> size_t {
@@ -2532,21 +2603,8 @@ DependentValue::parse_return_body(Context &ctx, const Template &def,
     node->field_name = name_tok.text;
     node->let_const = is_const;
     node->let_decl = decl_kind;
-    if (type_toks.size() == 1 && type_toks[0].is("auto")) {
-    } else if (!class_name.empty() && type_toks.size() == 1 &&
-               type_toks[0].is(class_name)) {
-      node->let_self = true;
-    } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
-      node->cast_kind = *sk;
-    } else if (type_toks.size() == 1 && type_toks[0].id()) {
-      auto tp = std::ranges::find(def.params, type_toks[0].text,
-                                  &TemplateParam::name);
-      if (tp == def.params.end() || !tp->type || tp->pack)
-        return {};
-      node->cast_param = size_t(tp - def.params.begin());
-    } else {
+    if (!local_specifier(*node, type_toks, cur_params))
       return {};
-    }
     bool direct = decl_toks[eq].is("{");
     auto init_toks = decl_toks.subspan(eq + !direct);
     bool typed = node->let_self || node->cast_kind || node->cast_param;
@@ -3168,21 +3226,8 @@ DependentValue::parse_return_body(Context &ctx, const Template &def,
         rf_node->field_name = vname_tok.text;
         rf_node->let_const = is_const;
         rf_node->let_decl = decl_kind;
-        if (type_toks.size() == 1 && type_toks[0].is("auto")) {
-        } else if (!class_name.empty() && type_toks.size() == 1 &&
-                   type_toks[0].is(class_name)) {
-          rf_node->let_self = true;
-        } else if (auto sk = DependentValue::parse_scalar_type(type_toks)) {
-          rf_node->cast_kind = *sk;
-        } else if (type_toks.size() == 1 && type_toks[0].id()) {
-          auto tp = std::ranges::find(def.params, type_toks[0].text,
-                                      &TemplateParam::name);
-          if (tp == def.params.end() || !tp->type || tp->pack)
-            return {};
-          rf_node->cast_param = size_t(tp - def.params.begin());
-        } else {
+        if (!local_specifier(*rf_node, type_toks, cur_params))
           return {};
-        }
         rf_node->left = parse_value(range_toks, cur_params);
         if (!rf_node->left)
           return {};

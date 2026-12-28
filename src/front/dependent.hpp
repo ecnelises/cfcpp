@@ -65,7 +65,7 @@ struct DependentType {
   parse(Context &ctx, const Template &def, std::span<const Token> tokens,
         unsigned depth = 0, string_view self_name = {},
         PackExpansion *expansion = nullptr, bool allow_placeholder = false,
-        const ValueScope *names = nullptr);
+        const ValueScope *names = nullptr, DependentType *specifiers = nullptr);
   static std::optional<DependentType>
   declarator(Context &ctx, const Template &def, DependentType specifiers,
              std::span<const Token> operators,
@@ -350,6 +350,9 @@ struct ValueScope {
   std::span<const string> captures;
   PackExpansion *expansion = nullptr;
   unsigned type_depth = 0;
+  // Only aliases declared before this use can contribute to a signature.
+  std::span<const DependentClass::Alias> aliases;
+  const DependentType *type_alias(const Template &def, string_view name) const;
 };
 enum class ValueForm { Expression, Assignment, CopyInit, DirectInit };
 struct BodyContext {

@@ -346,8 +346,10 @@ library requirement with a reproducible example.
    retains its type. Member ordering now distinguishes [enclosing and
    inner parameters](../tests/conformance/cases/diagnostics/constraint-outer-depth.cpp)
    and keeps a [forwarded enclosing concept](../tests/conformance/cases/diagnostics/module-enclosing-forward.cpp)
-   dependent. Check further combinations of nested aliases, folds and
-   class partial specializations.
+   dependent. A [member alias](../tests/conformance/cases/modules/semantic-member-map-pointer-chain.cpp)
+   in a declaration image preserves its original parameter positions,
+   qualifiers and declarator layers. Extend this to function types,
+   nested folds and further class partial specializations.
    Continue with declarations outside the
    [supported grammar](modules.md#declaration-only-interfaces).
 4. The [reflection](reflection.md) evaluation context keeps staged

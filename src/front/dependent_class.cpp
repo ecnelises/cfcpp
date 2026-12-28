@@ -17,7 +17,7 @@ struct DataDeclarator {
   ValuePattern bit_width;
 };
 
-enum class DataKind { Field, Constant };
+enum class DataKind { Field, Constant, Alias };
 
 void check_method_binding(const Template &def, std::span<const Token> head) {
   if (std::ranges::find(head, "operator", &Token::text) == head.end() &&
@@ -44,8 +44,9 @@ std::optional<DataDeclarator>
 parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
            DataKind kind, string_view self_name = {},
            const FileSet *locals = nullptr,
-           const DependentType *shared = nullptr,
-           std::span<const string> earlier_fields = {}) {
+           std::optional<DependentType> *specifiers = nullptr,
+           std::span<const string> earlier_fields = {}, ValueScope names = {}) {
+  bool shared = specifiers && specifiers->has_value();
   size_t init = 0, suffix = decl.size();
   int depth = 0, angles = 0;
   for (; init < decl.size(); ++init) {
@@ -78,7 +79,7 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
     return {};
   const auto &name = decl[end - 1];
   if (!name.id() || keyword(name.text) ||
-      (kind == DataKind::Constant && locals && locals->contains(name.text)))
+      (kind != DataKind::Field && locals && locals->contains(name.text)))
     return {};
   DataDeclarator data{name};
   Tokens type(decl.begin(), decl.begin() + end - 1);
@@ -86,23 +87,27 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
     if (kind != DataKind::Field || end + 1 == init)
       return {};
     data.bit_width =
-        DependentValue::parse(ctx, def, decl.subspan(end + 1, init - end - 1));
+        DependentValue::parse(ctx, def, decl.subspan(end + 1, init - end - 1),
+                              ValueForm::Expression, names);
     if (!data.bit_width)
       return {};
   } else {
     type.insert(type.end(), decl.begin() + end, decl.begin() + init);
   }
-  // An injected class name or an earlier member can hide a namespace
-  // binding. Leave those type names to the class-scope parser.
+  // An earlier alias has a bound type. Other class-scope names still
+  // need ordinary lookup and may hide a namespace binding.
   if (locals)
     for (size_t i = 0; i < type.size(); ++i)
       if (type[i].id() && locals->contains(type[i].text) &&
-          (!i || !type[i - 1].is("::")))
+          (!i || !type[i - 1].is("::")) && !names.type_alias(def, type[i].text))
         return {};
-  auto pattern = shared
-                     ? DependentType::declarator(ctx, def, *shared, type)
-                     : DependentType::parse(ctx, def, type, 0, self_name, nullptr,
-                                            kind == DataKind::Constant);
+  auto pattern =
+      shared
+          ? DependentType::declarator(ctx, def, **specifiers, type, nullptr,
+                                      &names)
+          : DependentType::parse(ctx, def, type, 0, self_name, nullptr,
+                                 kind == DataKind::Constant, &names,
+                                 specifiers ? &specifiers->emplace() : nullptr);
   if (!pattern)
     return {};
   check_template_binding(def, name);
@@ -118,9 +123,9 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
         return {};
   }
   data.type = std::move(*pattern);
-  if (init == decl.size() && kind == DataKind::Field)
+  if (init == decl.size() && kind != DataKind::Constant)
     return data;
-  if (init + 1 >= decl.size())
+  if (kind == DataKind::Alias || init + 1 >= decl.size())
     return {};
   data.init_loc = decl[init].loc;
   bool direct = decl[init].is("{");
@@ -129,7 +134,8 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
   data.value = DependentValue::parse(ctx, def, tokens, form,
                                      {.fields = earlier_fields,
                                       .allow_this = kind == DataKind::Field,
-                                      .allow_lambda = true});
+                                      .allow_lambda = true,
+                                      .aliases = names.aliases});
   if (!data.value)
     return {};
   return data;
@@ -196,7 +202,8 @@ bool parse_trailing_ret(std::span<const Token> toks, size_t &pos,
 
 bool parse_requires_expr(Context &ctx, const Template &def,
                          std::span<const Token> toks, size_t &pos,
-                         ValuePattern &out, bool stop_on_colon) {
+                         ValuePattern &out, bool stop_on_colon,
+                         ValueScope names) {
   if (pos >= toks.size() || !toks[pos].is("requires"))
     return false;
   ++pos;
@@ -222,7 +229,8 @@ bool parse_requires_expr(Context &ctx, const Template &def,
   }
   if (pd || bd || brd || pos <= start)
     return false;
-  out = DependentValue::parse(ctx, def, toks.subspan(start, pos - start));
+  out = DependentValue::parse(ctx, def, toks.subspan(start, pos - start),
+                              ValueForm::Expression, names);
   return bool(out);
 }
 
@@ -256,7 +264,7 @@ struct ParameterNames {
 
   bool parse(Context &ctx, const Template &def, std::span<const Token> tokens,
              vector<DependentParameter> &params, ParameterForm form,
-             string_view self_name = {}) {
+             string_view self_name = {}, ValueScope scope = {}) {
     if (tokens.size() == 1 && tokens.front().is("void"))
       return true;
     FileSet seen;
@@ -295,7 +303,7 @@ struct ParameterNames {
         if (object || dots || end + 1 == part.size())
           return false;
         value = DependentValue::parse(ctx, def, part.subspan(end + 1),
-                                      ValueForm::CopyInit);
+                                      ValueForm::CopyInit, scope);
         if (!value)
           return false;
         defaults = true;
@@ -322,8 +330,9 @@ struct ParameterNames {
       if (!name.empty() && !seen.insert(name).second)
         return false;
       PackExpansion expanded;
-      auto type = DependentType::parse(ctx, def, type_tokens, 0, self_name,
-                                       dots ? &expanded : nullptr);
+      auto type =
+          DependentType::parse(ctx, def, type_tokens, 0, self_name,
+                               dots ? &expanded : nullptr, false, &scope);
       if (!type || (dots && expanded.empty()))
         return false;
       if (dots)
@@ -512,6 +521,7 @@ DependentClass::parse(Context &ctx, const Template &def,
     return true;
   };
   while (!members.empty()) {
+    ValueScope visible{.aliases = result->aliases};
     if (members.front().is(";")) {
       members = members.subspan(1);
       continue;
@@ -669,7 +679,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (part.size() > 1) {
           if (!part[1].is("=") || part.size() == 2)
             return {};
-          eval = DependentValue::parse(ctx, def, part.subspan(2));
+          eval = DependentValue::parse(ctx, def, part.subspan(2),
+                                       ValueForm::Expression, visible);
           if (!eval)
             return {};
         }
@@ -684,6 +695,25 @@ DependentClass::parse(Context &ctx, const Template &def,
         local.insert(ne.name);
       result->nested_enums.push_back(std::move(ne));
       members = members.subspan(close_b + 2);
+      continue;
+    }
+    if (members.front().is("typedef")) {
+      auto end = data_end(members);
+      if (end == members.end() || end - members.begin() < 3)
+        return {};
+      auto parts = split_argument_views(std::span(members.begin() + 1, end));
+      std::optional<DependentType> specifiers;
+      for (auto part : parts) {
+        auto data =
+            parse_data(ctx, def, part, DataKind::Alias, body[1].text, &local,
+                       &specifiers, {}, {.aliases = result->aliases});
+        if (!data)
+          return {};
+        result->aliases.push_back({data->name.text, data->name.loc,
+                                   std::move(data->type), current_access});
+        local.insert(data->name.text);
+      }
+      members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
     }
     if (members.size() >= 5 && members[0].is("using") && members[1].id() &&
@@ -703,10 +733,12 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (i + 1 < rhs.size() && rhs[i].is("[") && rhs[i + 1].is("["))
           return {};
         if (rhs[i].id() && local.contains(rhs[i].text) &&
-            !(i > 0 && rhs[i - 1].is("::")))
+            !(i > 0 && rhs[i - 1].is("::")) &&
+            !visible.type_alias(def, rhs[i].text))
           return {};
       }
-      auto pattern = DependentType::parse(ctx, def, rhs, 0, body[1].text);
+      auto pattern = DependentType::parse(ctx, def, rhs, 0, body[1].text,
+                                          nullptr, false, &visible);
       if (!pattern)
         return {};
       result->aliases.push_back(
@@ -765,7 +797,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (cond_toks.empty())
         return {};
       auto cond = DependentValue::parse(
-          ctx, def, cond_toks, ValueForm::Expression, {.fields = static_data});
+          ctx, def, cond_toks, ValueForm::Expression,
+          {.fields = static_data, .aliases = result->aliases});
       if (!cond)
         return {};
       string msg;
@@ -896,16 +929,16 @@ DependentClass::parse(Context &ctx, const Template &def,
                                          : std::span(members.begin() + s, end);
         auto parts = split_argument_views(decl);
         if (!parts.empty() && !parts.front().empty()) {
+          std::optional<DependentType> specifiers;
           auto data = parse_data(ctx, def, parts.front(), DataKind::Constant,
-                                 body[1].text, &local, nullptr, static_data);
+                                 body[1].text, &local, &specifiers, static_data,
+                                 visible);
           if (data) {
-            auto first = result->statics.size();
             for (size_t i = 0; i < parts.size(); ++i) {
               if (i) {
-                auto &head = result->statics[first];
-                data =
-                    parse_data(ctx, def, parts[i], DataKind::Constant,
-                               body[1].text, &local, &head.type, static_data);
+                data = parse_data(ctx, def, parts[i], DataKind::Constant,
+                                  body[1].text, &local, &specifiers,
+                                  static_data, visible);
                 if (!data)
                   return {};
               }
@@ -1027,7 +1060,8 @@ DependentClass::parse(Context &ctx, const Template &def,
           if (tail < limit && members[tail].is("noexcept")) {
             ++tail;
             if (tail < limit && members[tail].is("(")) {
-              if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+              if (!parse_paren_value(ctx, def, members, tail, noexcept_expr,
+                                     visible))
                 return {};
             } else {
               is_noexcept = true;
@@ -1036,7 +1070,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           ValuePattern constraint_expr;
           if (tail < limit && members[tail].is("requires")) {
             if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                     false))
+                                     false, visible))
               return {};
           }
           if (tail + 2 != limit || !members[tail].is("=") ||
@@ -1072,13 +1106,15 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (!param.has_default())
           continue;
         if (param.type) {
-          auto dt = DependentType::parse(ctx, combined_def, param.fallback, 0,
-                                         body[1].text);
+          auto dt =
+              DependentType::parse(ctx, combined_def, param.fallback, 0,
+                                   body[1].text, nullptr, false, &visible);
           if (!dt)
             return {};
           param.default_type = std::make_shared<DependentType>(std::move(*dt));
         } else {
-          auto dv = DependentValue::parse(ctx, combined_def, param.fallback);
+          auto dv = DependentValue::parse(ctx, combined_def, param.fallback,
+                                          ValueForm::Expression, visible);
           if (!dv)
             return {};
           param.default_value = std::move(dv);
@@ -1159,7 +1195,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ++tail;
         if (tail < members.size() && members[tail].is("(")) {
           if (!parse_paren_value(ctx, combined_def, members, tail,
-                                 noexcept_expr))
+                                 noexcept_expr, visible))
             return {};
         } else {
           is_noexcept = true;
@@ -1177,14 +1213,15 @@ DependentClass::parse(Context &ctx, const Template &def,
       ValuePattern constraint_expr;
       if (!inner_def.constraint.empty()) {
         constraint_expr =
-            DependentValue::parse(ctx, combined_def, inner_def.constraint);
+            DependentValue::parse(ctx, combined_def, inner_def.constraint,
+                                  ValueForm::Expression, visible);
         if (!constraint_expr)
           return {};
       }
       if (tail < members.size() && members[tail].is("requires")) {
         ValuePattern extra;
-        if (!parse_requires_expr(ctx, combined_def, members, tail, extra,
-                                 false))
+        if (!parse_requires_expr(ctx, combined_def, members, tail, extra, false,
+                                 visible))
           return {};
         if (constraint_expr) {
           auto both = std::make_shared<DependentValue>();
@@ -1225,8 +1262,9 @@ DependentClass::parse(Context &ctx, const Template &def,
                  ret_type_toks[2].is("auto") && ret_type_toks[3].is(")")) {
         deduced_result = DeducedType::DecltypeAuto;
       } else {
-        auto res_type = DependentType::parse(ctx, combined_def, ret_type_toks,
-                                             0, body[1].text);
+        auto res_type =
+            DependentType::parse(ctx, combined_def, ret_type_toks, 0,
+                                 body[1].text, nullptr, false, &visible);
         if (!res_type)
           return {};
         parsed_res = std::move(*res_type);
@@ -1249,7 +1287,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       pmt.combined_def = std::move(combined_def);
       auto plist = members.subspan(open_p + 1, close_p - (open_p + 1));
       if (!pmt.params.parse(ctx, pmt.combined_def, plist, pmt.mt.params,
-                            ParameterForm::MemberTemplate, body[1].text))
+                            ParameterForm::MemberTemplate, body[1].text,
+                            visible))
         return {};
       pmt.ret_tokens.assign(members.begin() + tail + 1,
                             members.begin() + close_b);
@@ -1278,7 +1317,8 @@ DependentClass::parse(Context &ctx, const Template &def,
           }
           if (s + 1 < members.size() && members[s + 1].is("(")) {
             ++s;
-            if (!parse_paren_value(ctx, def, members, s, explicit_expr))
+            if (!parse_paren_value(ctx, def, members, s, explicit_expr,
+                                   visible))
               return {};
             continue;
           }
@@ -1306,7 +1346,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (tail < members.size() && members[tail].is("noexcept")) {
           ++tail;
           if (tail < members.size() && members[tail].is("(")) {
-            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr,
+                                   visible))
               return {};
           } else {
             is_noexcept = true;
@@ -1315,7 +1356,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   false))
+                                   false, visible))
             return {};
         }
         if (tail < members.size() && members[tail].is("{")) {
@@ -1409,7 +1450,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (tail < members.size() && members[tail].is("noexcept")) {
           ++tail;
           if (tail < members.size() && members[tail].is("(")) {
-            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr,
+                                   visible))
               return {};
           } else {
             is_noexcept = true;
@@ -1418,7 +1460,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   false))
+                                   false, visible))
             return {};
         }
         string del_reason;
@@ -1466,7 +1508,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (tail < members.size() && members[tail].is("noexcept")) {
           ++tail;
           if (tail < members.size() && members[tail].is("(")) {
-            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+            if (!parse_paren_value(ctx, def, members, tail, noexcept_expr,
+                                   visible))
               return {};
           } else {
             is_noexcept = true;
@@ -1475,7 +1518,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   true))
+                                   true, visible))
             return {};
         }
         string del_reason;
@@ -1532,7 +1575,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           pc.ctor.noexcept_expr = std::move(noexcept_expr);
           pc.ctor.constraint_expr = std::move(constraint_expr);
           if (!pc.params.parse(ctx, def, plist, pc.ctor.params,
-                               ParameterForm::Ordinary, body[1].text))
+                               ParameterForm::Ordinary, body[1].text, visible))
             return {};
           if (members[tail].is(":")) {
             ++tail;
@@ -1714,7 +1757,8 @@ DependentClass::parse(Context &ctx, const Template &def,
           }
           if (s + 1 < members.size() && members[s + 1].is("(")) {
             ++s;
-            if (!parse_paren_value(ctx, def, members, s, explicit_expr))
+            if (!parse_paren_value(ctx, def, members, s, explicit_expr,
+                                   visible))
               return {};
             continue;
           }
@@ -1741,7 +1785,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (type_end > s + 1 && type_end + 1 < members.size() &&
             members[type_end].is("(") && members[type_end + 1].is(")")) {
           auto target_toks = members.subspan(s + 1, type_end - (s + 1));
-          auto target_type = DependentType::parse(ctx, def, target_toks);
+          auto target_type = DependentType::parse(ctx, def, target_toks, 0, {},
+                                                  nullptr, false, &visible);
           if (!target_type ||
               (target_type->fixed && target_type->fixed->k == K::Void &&
                target_type->layers.empty()) ||
@@ -1765,7 +1810,8 @@ DependentClass::parse(Context &ctx, const Template &def,
           if (tail < members.size() && members[tail].is("noexcept")) {
             ++tail;
             if (tail < members.size() && members[tail].is("(")) {
-              if (!parse_paren_value(ctx, def, members, tail, noexcept_expr))
+              if (!parse_paren_value(ctx, def, members, tail, noexcept_expr,
+                                     visible))
                 return {};
             } else {
               is_noexcept = true;
@@ -1774,7 +1820,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           ValuePattern constraint_expr;
           if (tail < members.size() && members[tail].is("requires")) {
             if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                     false))
+                                     false, visible))
               return {};
           }
           if (tail + 3 < members.size() && members[tail].is("{")) {
@@ -1947,8 +1993,8 @@ DependentClass::parse(Context &ctx, const Template &def,
               if (tail < members.size() && members[tail].is("noexcept")) {
                 ++tail;
                 if (tail < members.size() && members[tail].is("(")) {
-                  if (!parse_paren_value(ctx, def, members, tail,
-                                         noexcept_expr))
+                  if (!parse_paren_value(ctx, def, members, tail, noexcept_expr,
+                                         visible))
                     return {};
                 } else {
                   is_noexcept = true;
@@ -1966,7 +2012,7 @@ DependentClass::parse(Context &ctx, const Template &def,
               ValuePattern constraint_expr;
               if (tail < members.size() && members[tail].is("requires")) {
                 if (!parse_requires_expr(ctx, def, members, tail,
-                                         constraint_expr, false))
+                                         constraint_expr, false, visible))
                   return {};
               }
               string del_reason;
@@ -1978,7 +2024,8 @@ DependentClass::parse(Context &ctx, const Template &def,
                         ? members.subspan(tr_start, tr_end - tr_start)
                         : members.subspan(s, name_start - s);
                 auto res_type = DependentType::parse(ctx, def, ret_type_toks, 0,
-                                                     body[1].text);
+                                                     body[1].text, nullptr,
+                                                     false, &visible);
                 if (!res_type)
                   return {};
                 Method dm;
@@ -2005,7 +2052,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                 auto form = allow_obj ? ParameterForm::ExplicitObject
                                       : ParameterForm::Ordinary;
                 if (!params.parse(ctx, def, plist, dm.params, form,
-                                  body[1].text))
+                                  body[1].text, visible))
                   return {};
                 result->methods.push_back(std::move(dm));
                 members = members.subspan(del_next);
@@ -2042,7 +2089,8 @@ DependentClass::parse(Context &ctx, const Template &def,
                     deduced_result = DeducedType::DecltypeAuto;
                   } else {
                     auto res_type = DependentType::parse(
-                        ctx, def, ret_type_toks, 0, body[1].text);
+                        ctx, def, ret_type_toks, 0, body[1].text, nullptr,
+                        false, &visible);
                     if (!res_type)
                       return {};
                     parsed_res = std::move(*res_type);
@@ -2069,7 +2117,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                   auto form = allow_obj ? ParameterForm::ExplicitObject
                                         : ParameterForm::Ordinary;
                   if (!pm.params.parse(ctx, def, plist, pm.method.params, form,
-                                       body[1].text))
+                                       body[1].text, visible))
                     return {};
                   pm.ret_tokens.assign(members.begin() + tail + 1,
                                        members.begin() + close_b);
@@ -2115,7 +2163,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (depth != 0 || close == 2)
           return {};
         align_expr =
-            DependentValue::parse(ctx, def, members.subspan(2, close - 2));
+            DependentValue::parse(ctx, def, members.subspan(2, close - 2),
+                                  ValueForm::Expression, visible);
         if (!align_expr)
           return {};
         members = members.subspan(close + 1);
@@ -2131,13 +2180,11 @@ DependentClass::parse(Context &ctx, const Template &def,
     auto end = data_end(members);
     if (end == members.end() || end - members.begin() < 2)
       return {};
-    auto first = result->fields.size();
+    std::optional<DependentType> specifiers;
     for (auto part : split_argument_views(std::span(members.begin(), end))) {
       auto data = parse_data(
-          ctx, def, part, DataKind::Field, body[1].text, &local,
-          result->fields.size() == first ? nullptr
-                                         : &result->fields[first].type,
-          result->is_union ? static_data : visible_data);
+          ctx, def, part, DataKind::Field, body[1].text, &local, &specifiers,
+          result->is_union ? static_data : visible_data, visible);
       if (!data || (data->bit_width && (align_expr || no_unique_address)))
         return {};
       if (result->is_union && data->value && ++initialized_fields > 1)
@@ -2213,7 +2260,8 @@ DependentClass::parse(Context &ctx, const Template &def,
             .methods = object ? member_methods : static_methods,
             .allow_this_fields = object && has_bases,
             .allow_this = object,
-            .method_packs = params.packs};
+            .method_packs = params.packs,
+            .aliases = result->aliases};
   };
   for (auto &pc : pending_ctors) {
     auto names = member_scope(pc.params, true);

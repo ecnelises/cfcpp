@@ -697,6 +697,17 @@ specialization cache entries. A named refinement wins in either
 declaration order. Two separately defined concepts with identical
 bodies still produce distinct atomic constraints.
 
+A member type alias binds its type at the point of declaration.
+Later [aliases](../tests/conformance/cases/modules/semantic-member-map-chain-argument.cpp),
+[fields](../tests/conformance/cases/modules/semantic-member-type-pointer-list.cpp),
+[member template defaults](../tests/conformance/cases/modules/semantic-member-type-default-type.cpp)
+and constraints can reuse that type. Each declarator adds its own
+layers to the shared specifiers, including in a [class typedef](../tests/conformance/cases/modules/semantic-member-type-typedef.cpp).
+The importer checks parameter positions in both the alias and its uses.
+A [requirement parameter](../tests/conformance/cases/modules/semantic-member-type-requirement-parameter.cpp)
+can hide an alias with the same name. More complex declarators such as
+typedefs for function pointers can still require source replay.
+
 An imported member compares the [positions of enclosing parameters](../tests/conformance/cases/diagnostics/module-outer-positions.cpp)
 even if two arguments of the class have the same type. A class
 [concept parameter](../tests/conformance/cases/diagnostics/module-enclosing-forward.cpp)

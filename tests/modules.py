@@ -3511,6 +3511,53 @@ export template<class... Ts>
                     self.diagnostic("E.overload.ambiguous", *flags, "-fsyntax-only",
                                     "--module-file=api.cfmi", "use.cpp")
 
+        def test_semantic_member_type_aliases(self):
+            for name in ("map-alias-const-pointer", "map-alias-collapse",
+                         "map-alias-composed", "map-dependent-bound", "map-leading",
+                         "type-typedef", "type-pointer-list", "type-noexcept",
+                         "type-default-type", "type-requirement-parameter"):
+                with self.subTest(case=name):
+                    case = "semantic-member-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+
+            flags = ("--target=vm", "-std=c++20")
+            for name, use, code in (
+                    ("assert", "X<long long> x;", "E.static_assert"),
+                    ("dependent", "X<int> x;", "E.lookup.type"),
+                    ("path", "X<int> x;", "E.lookup.type"),
+                    ("default-type", "int main() { X<void>{}.f(); }", "E.return"),
+                    ("references", "X<void> x;", "E.type.reference")):
+                with self.subTest(case=name):
+                    module = "semantic_member_type_" + name.replace("-", "_")
+                    unit = module + ".cppm"
+                    self.fixture(unit)
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                unit, "-o", "types.cfmi")
+                    (self.path / unit).unlink()
+                    self.write("use.cpp", f"import {module};\n{use}")
+                    self.diagnostic(code, *flags, "-fsyntax-only",
+                                    "--module-file=types.cfmi", "use.cpp")
+
+        def test_semantic_member_alias_positions(self):
+            self.check_semantic_program("semantic_member_type_pointer_list",
+                                        "semantic-member-type-pointer-list", years=(20,))
+            image = json.loads((self.path / "api.cfmi").read_text())
+            cls, = image["units"][0]["declarations"]["templates"]
+            record = cls["record"]
+            alias, = record["aliases"]
+            first, second = record["fields"]
+            for item, layers in ((alias, 1), (first, 2), (second, 1)):
+                with self.subTest(name=item["name"]):
+                    use = item["type"]
+                    self.assertEqual((use["kind"], use["index"]), ("parameter", 0))
+                    self.assertEqual([p["kind"] for p in use["layers"]], ["pointer"] * layers)
+                    use["index"] = 1
+                    self.write("bad.cfmi", json.dumps(image))
+                    use["index"] = 0
+                    self.write("unused.cpp", "import semantic_member_type_pointer_list;")
+                    self.diagnostic("E.module.image", "--target=vm", "-std=c++20",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", "unused.cpp")
+
         def test_semantic_empty_concept_id(self):
             for case, year in (("semantic-query-default", 20),
                                ("semantic-empty-head-implicit", 26)):

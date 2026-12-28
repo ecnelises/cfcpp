@@ -163,7 +163,19 @@ ValueScope operand_scope(const ValueScope *names, PackExpansion *active) {
   ++result.type_depth;
   return result;
 }
+void append(DependentType &base, const DependentType &outer);
 } // namespace
+
+const DependentType *ValueScope::type_alias(const Template &def,
+                                            string_view name) const {
+  if (aliases.empty() ||
+      std::ranges::find(method_params, name) != method_params.end() ||
+      std::ranges::find(def.params, name, &TemplateParam::name) !=
+          def.params.end())
+    return nullptr;
+  auto it = std::ranges::find(aliases, name, &DependentClass::Alias::name);
+  return it == aliases.end() ? nullptr : &it->type;
+}
 
 // Use the ordinary template argument parser so that nested closing
 // angles, grouped shifts and braced expressions have identical boundaries.
@@ -179,7 +191,8 @@ std::optional<DependentType>
 DependentType::parse(Context &ctx, const Template &def,
                      std::span<const Token> tokens, unsigned depth,
                      string_view self_name, PackExpansion *expansion,
-                     bool allow_placeholder, const ValueScope *names) {
+                     bool allow_placeholder, const ValueScope *names,
+                     DependentType *specifiers) {
   if (depth >= 96)
     return {};
   DependentType result;
@@ -192,6 +205,8 @@ DependentType::parse(Context &ctx, const Template &def,
     tokens = tokens.subspan(1);
     if (!qualifiers(tokens, result.cv))
       return {};
+    if (specifiers)
+      *specifiers = result;
     return declarator(ctx, def, std::move(result), tokens, expansion, names);
   }
   if (allow_placeholder && tokens.size() == 4 && result.cv == Cv{} &&
@@ -199,6 +214,8 @@ DependentType::parse(Context &ctx, const Template &def,
       tokens[3].is(")")) {
     result.loc = tokens.front().loc;
     result.placeholder = DeducedType::DecltypeAuto;
+    if (specifiers)
+      *specifiers = result;
     return result;
   }
   if (tokens.front().is("typename")) {
@@ -216,6 +233,7 @@ DependentType::parse(Context &ctx, const Template &def,
            w == "char" || w == "int" || w == "double" ||
            ctx.types.sized_integer(w);
   };
+  const DependentType *alias = nullptr;
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
   if (param != def.params.end()) {
     if (param->template_params) {
@@ -309,6 +327,8 @@ DependentType::parse(Context &ctx, const Template &def,
       result.parameter = param - def.params.begin();
       tokens = tokens.subspan(1);
     }
+  } else if (names && (alias = names->type_alias(def, leaf.text))) {
+    tokens = tokens.subspan(1);
   } else if (!self_name.empty() && leaf.is(self_name)) {
     if (tokens.size() >= 2 && tokens[1].is("<")) {
       if (def.partial)
@@ -474,6 +494,23 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   if (!qualifiers(tokens, result.cv))
     return {};
+  if (alias) {
+    // Apply use-site qualifiers to the aliased type, before adding
+    // declarator operators. Preserve the defining parameter positions.
+    auto base = *alias;
+    if (!result.member_path.empty()) {
+      if (base.fixed || !base.layers.empty() || base.cv != Cv{})
+        return {};
+      base.member_path.insert(base.member_path.end(),
+                              result.member_path.begin(),
+                              result.member_path.end());
+    }
+    append(base, result);
+    result = std::move(base);
+    result.loc = leaf.loc;
+  }
+  if (specifiers)
+    *specifiers = result;
   return declarator(ctx, def, std::move(result), tokens, expansion, names);
 }
 
@@ -481,9 +518,10 @@ DependentType::parse(Context &ctx, const Template &def,
 // specifiers. Each declarator contributes its own pointer and array layers.
 std::optional<DependentType>
 DependentType::declarator(Context &ctx, const Template &def,
-                          DependentType result, std::span<const Token> tokens,
+                          DependentType specifiers,
+                          std::span<const Token> tokens,
                           PackExpansion *expansion, const ValueScope *names) {
-  result.layers.clear();
+  DependentType result;
   auto pointer = [&](vector<Layer> &layers) {
     auto &op = tokens.front();
     tokens = tokens.subspan(1);
@@ -539,7 +577,8 @@ DependentType::declarator(Context &ctx, const Template &def,
   }
   result.layers.insert(result.layers.end(), bounds.rbegin(), bounds.rend());
   result.layers.insert(result.layers.end(), inner.begin(), inner.end());
-  return result;
+  append(specifiers, result);
+  return specifiers;
 }
 
 // [temp.local] After the base-clause a non-dependent base can hide a
