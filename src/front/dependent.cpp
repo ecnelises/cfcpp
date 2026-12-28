@@ -1081,8 +1081,8 @@ struct Substitution {
       auto idx_res = node.pack_index->substitute(ctx, def, scope, arguments);
       if (!idx_res)
         return std::unexpected(idx_res.error());
-      auto pos =
-          checked_pack_index(ctx, *idx_res, pit->second.names.size(), node.loc);
+      auto pos = Parser::checked_pack_index(
+          ctx, *idx_res, pit->second.names.size(), node.loc, access);
       if (!pos)
         return std::unexpected(pos.error());
       auto nit = scope.names.find(pit->second.names[*pos]);

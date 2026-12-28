@@ -30,6 +30,26 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## C++26 pack indexing
+
+Both [pack-index-expressions](https://timsong-cpp.github.io/cppwp/n5050/expr.prim.pack.index)
+and [pack-index-specifiers](https://timsong-cpp.github.io/cppwp/n5050/dcl.type.pack.index)
+require a converted constant expression of type `std::size_t`. The
+[shared check](../src/front/pack.cpp) verifies the edition, performs
+the implicit conversion and checks the resulting value against the
+pack size. A class index can select a
+[conversion function](../tests/conformance/cases/templates/pack-index-rank.cpp).
+An explicit-only, ambiguous or inaccessible conversion can make a
+[requirement](../tests/conformance/cases/templates/pack-index-requirement.cpp)
+unsatisfied. Six edition comparisons cover aliases, member initializers
+and pack expressions that previously bypassed the version check.
+
+Clang 19 in C++2c mode returned 42 for all seven new conversion examples
+and rejected all eight negative cases. MSVC 19.52 in latest mode and
+GCC 14 in C++2c mode rejected even the basic expression syntax in the
+control program. These comparisons do not establish support for every
+dependent constant expression or complex declarator.
+
 ## Composed constraint mappings
 
 The [ordering pass](../src/front/order.cpp) compares the template arguments

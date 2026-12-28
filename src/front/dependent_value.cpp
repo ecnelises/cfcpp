@@ -3842,8 +3842,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       auto idx_res = self_fn(self_fn, *node.left);
       if (!idx_res)
         return idx_res;
-      auto pos = checked_pack_index(ctx, *idx_res, method_pack_bindings->size(),
-                                    node.loc);
+      auto pos = Parser::checked_pack_index(
+          ctx, *idx_res, method_pack_bindings->size(), node.loc, &p);
       if (!pos)
         return std::unexpected(pos.error());
       return (*method_pack_bindings)[*pos];
@@ -3858,8 +3858,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       auto idx_res = self_fn(self_fn, *node.left);
       if (!idx_res)
         return idx_res;
-      auto pos =
-          checked_pack_index(ctx, *idx_res, pit->second.names.size(), node.loc);
+      auto pos = Parser::checked_pack_index(
+          ctx, *idx_res, pit->second.names.size(), node.loc, &p);
       if (!pos)
         return std::unexpected(pos.error());
       auto vit = scope.vars.find(pit->second.names[*pos]);

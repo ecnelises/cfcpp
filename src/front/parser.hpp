@@ -12,8 +12,6 @@ struct DeclarationAttributes {
   void add(const Token &name, const Token &after, int year);
 };
 struct NormalizedArguments;
-Result<size_t> checked_pack_index(Context &ctx, Expr index, size_t count,
-                                  const Loc &loc);
 struct Spec {
   bool constant = false, immediate = false, inline_decl = false,
        is_static = false, external = false;
@@ -729,6 +727,9 @@ public:
     owner = def.friend_class ? def.friend_class : def.owner;
     unrelated_access = unrelated;
   }
+  static Result<size_t> checked_pack_index(Context &ctx, Expr index,
+                                           size_t count, const Loc &loc,
+                                           const Parser *access);
   static bool parse_template_head(Context &ctx, const Template &def,
                                   std::span<const Token> tokens,
                                   Template &inner_def, size_t &consumed);

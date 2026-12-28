@@ -1,4 +1,5 @@
 #include "front/constraints.hpp"
+#include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
@@ -19,22 +20,41 @@ string Parser::pack_index(const string &name, Loc loc) {
   need("]");
   auto &elements = *pack(name);
   return elements[require_input(
-      checked_pack_index(ctx, index, elements.size(), loc))];
+      checked_pack_index(ctx, index, elements.size(), loc, this))];
 }
 
-// [expr.prim.pack.index] Apply the same bounds and type checks to a
-// type pack, a non-type pack and a function parameter pack. Preserve
-// substitution failure in a deduction context.
-Result<size_t> checked_pack_index(Context &ctx, Expr index, size_t count,
-                                  const Loc &loc) {
+// [expr.prim.pack.index], [dcl.type.pack.index] Check type, constant and
+// function parameter packs together. Preserve substitution failure in
+// a deduction context.
+Result<size_t> Parser::checked_pack_index(Context &ctx, Expr index,
+                                          size_t count, const Loc &loc,
+                                          const Parser *access) {
   // Typed template substitution can reach this check without reparsing
   // the original pack-index-expression or pack-index-specifier.
   if (ctx.opt.dialect.year < 26)
     return failure("pack indexing requires C++26", "E.version", loc);
-  auto type = index->type;
-  if (!type || (!type->integral() && !(type->k == K::Enum && !type->scoped)))
-    return failure("pack index must be integral or unscoped enumeration",
-                   "E.template.pack.index", loc);
+  // [expr.const.const] Form the implicit conversion before evaluation. A
+  // class index may select a conversion function with access depending on
+  // the enclosing declaration, including inside a compound requirement.
+  if (!index->type)
+    return failure("pack index must have a type", "E.template.pack.index", loc);
+  try {
+    Parser conversion(ctx, {});
+    if (access) {
+      conversion.owner = access->access_owner();
+      conversion.fn = access->access_function();
+      conversion.unrelated_access = access->ignores_access();
+      conversion.template_depth = access->template_depth;
+    }
+    index = conversion.convert(index, ctx.types.size_type(),
+                               Conversion::ConvertedConstant);
+  } catch (const Error &e) {
+    if (!invalid_signature(e))
+      throw;
+    return failure(
+        "pack index must be a converted constant expression of type size_t",
+        "E.template.pack.index", loc);
+  }
   auto value = try_constant(ctx, index);
   if (!value || !value->address.empty())
     return failure("pack index must be a constant expression",
