@@ -4,24 +4,84 @@
 #include <limits>
 
 namespace std::__cf {
-// Convert positive ticks without first multiplying the whole duration by
-// a billion. Round any fractional nanosecond up and saturate at the OS wait
-// interface's signed limit.
-template <class Period> long long wait_nanoseconds(uintmax_t ticks) {
+// Split absolute times independently. A common period or the factor
+// converting to it can exceed intmax_t even when the difference is tiny.
+// Keep the fraction of a nanosecond until after subtraction.
+struct WaitMagnitude {
+  RatioWide seconds;
+  long long nanos;
+  uintmax_t remainder;
+  uintmax_t denominator;
+};
+
+constexpr WaitMagnitude split_wait(uintmax_t ticks, uintmax_t num,
+                                   uintmax_t den) {
+  auto value = ratio_product(ticks, num);
+  auto seconds = ratio_divmod({value.high % den, value.low}, den);
+  auto fraction =
+      ratio_divmod(ratio_product(seconds.remainder, 1000000000), den);
+  return {{value.high / den, seconds.quotient},
+          static_cast<long long>(fraction.quotient),
+          fraction.remainder,
+          den};
+}
+
+constexpr long long wait_ns(RatioWide seconds, long long nanos) {
+  constexpr uintmax_t limit = numeric_limits<long long>::max();
+  if (seconds.high)
+    return limit;
+  if (nanos < 0) {
+    if (!seconds.low)
+      return 0;
+    --seconds.low;
+    nanos += 1000000000;
+  }
+  if (seconds.low > limit / 1000000000)
+    return limit;
+  auto total = seconds.low * 1000000000 + static_cast<uintmax_t>(nanos);
+  return total > limit ? limit : total;
+}
+
+constexpr long long wait_difference(WaitMagnitude end, WaitMagnitude now) {
+  if (ratio_before(end.seconds, now.seconds))
+    return 0;
+  auto round = ratio_before(ratio_product(now.remainder, end.denominator),
+                            ratio_product(end.remainder, now.denominator));
+  return wait_ns(ratio_difference(end.seconds, now.seconds),
+                 end.nanos - now.nanos + round);
+}
+
+constexpr long long wait_sum(WaitMagnitude a, WaitMagnitude b) {
+  // The interval crosses the epoch. The two residual fractions may
+  // sum to more than one nanosecond.
+  auto carry =
+      ratio_before(ratio_product(b.denominator - b.remainder, a.denominator),
+                   ratio_product(a.remainder, b.denominator));
+  return wait_ns(ratio_sum(a.seconds, b.seconds),
+                 a.nanos + b.nanos + (a.remainder || b.remainder) + carry);
+}
+
+template <class Period> constexpr long long wait_nanoseconds(uintmax_t ticks) {
   constexpr uintmax_t limit = numeric_limits<long long>::max();
   if constexpr (Period::num == 1 && Period::den == 1000000000)
     return ticks > limit ? limit : ticks;
-  auto scaled = ratio_product(ticks, Period::num);
-  if (scaled.high >= static_cast<uintmax_t>(Period::den))
-    return limit;
-  auto seconds = ratio_divmod(scaled, Period::den);
-  if (seconds.quotient > limit / 1000000000)
-    return limit;
-  auto fraction =
-      ratio_divmod(ratio_product(seconds.remainder, 1000000000), Period::den);
-  auto ns = seconds.quotient * 1000000000 + fraction.quotient +
-            (fraction.remainder != 0);
-  return ns > limit ? limit : ns;
+  else {
+    auto value = split_wait(ticks, Period::num, Period::den);
+    return wait_ns(value.seconds, value.nanos + (value.remainder != 0));
+  }
+}
+
+template <class Period> constexpr long double floating_ns(long double ticks) {
+  return ticks * (1000000000.0L * Period::num / Period::den);
+}
+constexpr long long rounded_timeout(long double ns) {
+  if (!(ns > 0))
+    return 0;
+  // Infinity and values outside the destination range cannot be cast.
+  if (ns >= numeric_limits<long long>::max())
+    return numeric_limits<long long>::max();
+  auto whole = static_cast<long long>(ns);
+  return whole + (whole < ns);
 }
 
 template <class Rep, class Period>
@@ -30,12 +90,10 @@ long long timeout_ns(const chrono::duration<Rep, Period> &delay) {
     return 0;
   if constexpr (is_integral_v<Rep>) {
     return wait_nanoseconds<Period>(static_cast<uintmax_t>(delay.count()));
+  } else if constexpr (is_floating_point_v<Rep>) {
+    auto n = rounded_timeout(floating_ns<Period>(delay.count()));
+    return n > 0 ? n : 1;
   } else {
-    // An infinite floating timeout cannot be cast to an integral count.
-    if constexpr (is_arithmetic_v<Rep>)
-      if (static_cast<double>(delay.count()) * Period::num / Period::den >=
-          9223372036.854775808)
-        return numeric_limits<long long>::max();
     auto n = chrono::ceil<chrono::nanoseconds>(delay).count();
     return n > 0 ? n : 1;
   }
@@ -56,30 +114,35 @@ long long remaining(const chrono::time_point<Clock, D> &end) {
   using Native = typename decltype(now)::duration;
   if constexpr (is_integral_v<typename D::rep> &&
                 is_integral_v<typename Native::rep>) {
-    // Comparing time_points can itself overflow in the common duration.
-    // Scale the magnitudes separately, including the most negative tick.
-    using P = typename common_type_t<D, Native>::period;
-    using A = ratio_divide<typename D::period, P>;
-    using B = ratio_divide<typename Native::period, P>;
     auto a = end.time_since_epoch().count();
     auto b = now.time_since_epoch().count();
-    if (a < 0 && b >= 0)
-      return 0;
     auto x = static_cast<uintmax_t>(a);
     auto y = static_cast<uintmax_t>(b);
-    auto lhs = ratio_product(a < 0 ? 0 - x : x, A::num);
-    auto rhs = ratio_product(b < 0 ? 0 - y : y, B::num);
-    RatioWide delta{};
-    if (a >= 0 && b < 0)
-      delta = ratio_sum(lhs, rhs);
-    else if (a < 0 && ratio_before(lhs, rhs))
-      delta = ratio_difference(rhs, lhs);
-    else if (a >= 0 && ratio_before(rhs, lhs))
-      delta = ratio_difference(lhs, rhs);
-    else
-      return 0;
-    // All callers recheck the clock after each bounded wait.
-    return wait_nanoseconds<P>(delta.high ? UINTMAX_MAX : delta.low);
+    using A = typename D::period;
+    using B = typename Native::period;
+    if constexpr (is_same_v<D, Native>) {
+      // Unsigned subtraction also handles the most negative tick.
+      return a > b ? wait_nanoseconds<A>(x - y) : 0;
+    } else {
+      if (a < 0 && b >= 0)
+        return 0;
+      auto lhs = split_wait(a < 0 ? 0 - x : x, A::num, A::den);
+      auto rhs = split_wait(b < 0 ? 0 - y : y, B::num, B::den);
+      if (a < 0)
+        return wait_difference(rhs, lhs);
+      if (b < 0)
+        return wait_sum(lhs, rhs);
+      return wait_difference(lhs, rhs);
+    }
+  } else if constexpr (is_arithmetic_v<typename D::rep> &&
+                       is_arithmetic_v<typename Native::rep>) {
+    using A = typename D::period;
+    using B = typename Native::period;
+    long double a = end.time_since_epoch().count();
+    long double b = now.time_since_epoch().count();
+    if constexpr (is_same_v<A, B>)
+      return rounded_timeout(floating_ns<A>(a - b));
+    return rounded_timeout(floating_ns<A>(a) - floating_ns<B>(b));
   } else {
     if (end <= now)
       return 0;

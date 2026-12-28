@@ -137,6 +137,15 @@ saturate large positive durations and recheck the requested clock after
 an interruption or an early wake. Kernel timeouts use nanoseconds on
 Linux, microseconds on Darwin and milliseconds on Windows.
 
+Integral absolute times are split into whole seconds, nanoseconds and
+an exact residual fraction. This permits [different clock periods](../tests/conformance/cases/library/condition-coprime-deadline.cpp)
+whose common denominator exceeds `intmax_t`. Subtracting before rounding
+keeps large, nearby deadlines distinct. The [interval tests](../tests/programs/wait_deadlines.cpp)
+check two-word seconds, signed and unsigned counts, borrowing and saturation
+independently of scheduling. [Floating timeouts](../tests/conformance/cases/library/thread-fractional-period.cpp)
+scale in floating point and clamp before integer conversion. Floating
+absolute times remain subject to rounding at the clock's epoch.
+
 A [latch](../lib/c++/include/latch) opens when its count first reaches
 zero and stays open. Each [barrier](../lib/c++/include/barrier) arrival
 instead belongs to a phase. The last arrival runs the completion step,

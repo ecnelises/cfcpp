@@ -939,7 +939,7 @@ static_assert(Y<int>::a == 42);
             with tempfile.TemporaryDirectory() as tmp:
                 for name in ("atomic_waiters", "atomic_records", "atomic_smart",
                              "barrier_threads", "mutex_threads", "condition_threads",
-                             "future_threads"):
+                             "future_threads", "wait_deadlines"):
                     src = ROOT / f"tests/programs/{name}.cpp"
                     exe = Path(tmp) / name
                     for opt in ("-O0", "-O2"):

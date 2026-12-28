@@ -3873,9 +3873,10 @@ boundary = ["library/condition-any-expired-notify"]
 
 [condition-integral-timeout]
 clause = "thread.req.timing"
-claim = "Compare integral deadlines and round positive waiting intervals without overflowing the common duration."
+claim = "Compare integral deadlines and round positive waiting intervals even when the common period or a conversion factor cannot be represented."
 support = "partial"
-boundary = ["library/condition-any-extreme-time"]
+positive = ["library/condition-distant-wake"]
+boundary = ["library/condition-any-extreme-time", "library/condition-coprime-deadline", "library/semaphore-expired-period"]
 
 [packed-vector-append]
 clause = "vector.bool"
