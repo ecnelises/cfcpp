@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/modules.hpp"
 #include <algorithm>
 #include <charconv>
@@ -2919,8 +2920,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         m.no_return = mrow.at("noreturn").boolean();
         m.dll_import =
             !mrow.get("dllimport").null() && mrow.at("dllimport").boolean();
+        bool deallocation = is_storage_operator(m.name) &&
+                            m.name.starts_with("operator delete");
+        if (deallocation && !m.explicit_noexcept)
+          require(m.no_throw);
         require(!m.no_throw || m.explicit_noexcept || m.is_defaulted ||
-                m.is_dtor);
+                m.is_dtor || deallocation);
         if (m.is_ctor || m.is_dtor)
           require(!m.is_static && !m.is_const && !m.is_volatile &&
                   !m.is_conversion && !m.is_consteval && !m.is_inline &&
@@ -2934,6 +2939,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         } else if (m.is_conversion) {
           require(m.name == "operator" && !m.is_ctor && !m.is_static &&
                   !m.variadic && mrow.at("parameters").array().empty());
+        } else if (is_storage_operator(m.name)) {
+          require(m.is_static && !m.is_const && !m.is_volatile &&
+                  !m.is_explicit && mrow.get("ref").null());
+        } else if (m.name == "operator co_await") {
+          require(!m.is_static && !m.is_explicit && !m.variadic);
         } else {
           identifier(m.name, dialect, true);
         }
@@ -2981,6 +2991,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             require(!saw_default);
           m.parameters.push_back(std::move(item));
         }
+        if (m.name == "operator co_await")
+          require(m.parameters.empty() || (m.parameters.size() == 1 &&
+                                           m.parameters[0].is_object_param));
         if (!mrow.get("initializers").null()) {
           require(m.is_ctor && m.is_constexpr && !m.is_defaulted);
           for (auto &in : mrow.at("initializers").array()) {

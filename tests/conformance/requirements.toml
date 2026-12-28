@@ -4317,6 +4317,15 @@ positive = ["language/class-new-destroying-inherited", "language/class-new-destr
 negative = ["diagnostics/class-new-destroying-repeat", "diagnostics/class-new-destroying-private"]
 boundary = ["language/class-new-destroying-shared"]
 
+[module-storage-operators]
+clause = "module.interface"
+claim = "Preserve class-specific allocation and deallocation functions as static operators in module declarations. Reconstruct their signatures, implicit exception specifications, virtual deletion and placement cleanup."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-storage", "modules/semantic-array-storage"]
+negative = ["diagnostics/module-storage-deleted"]
+boundary = ["modules/semantic-placement"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

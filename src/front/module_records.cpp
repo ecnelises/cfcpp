@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/modules.hpp"
@@ -990,7 +991,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       entry.name =
           "~" + string(unqualified(r.primary_template ? r.primary_template->name
                                                       : r.name));
-    } else if (unqual.starts_with("operator ")) {
+    } else if (unqual.starts_with("operator ") &&
+               !is_storage_operator(unqual) && unqual != "operator co_await") {
       entry.is_conversion = true;
       entry.name = "operator";
     } else {
@@ -1643,6 +1645,18 @@ void ModuleDeclarations::define_records(
             ctx.variable(p.name, ptype, p.location, Storage::Parameter);
         param->object_parameter = p.is_object_param;
         f.params.push_back(param);
+      }
+      if (is_storage_operator(m.name)) {
+        // Read the parameter types before validating a storage operator.
+        // Defaults are restored later, so check the size parameter here.
+        if (m.name.starts_with("operator new") && !m.parameters.empty() &&
+            m.parameters.front().has_default)
+          invalid(m.location, "default allocation size");
+        try {
+          parser.check_storage_operator(f);
+        } catch (const Error &e) {
+          invalid(m.location, e.what());
+        }
       }
       if (defaulted_assign) {
         if (!transfer_member(f) ||

@@ -1475,8 +1475,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   // Class-specific allocation and deallocation functions are static
   // even if their declarations omit the static specifier.
   auto id = unqualified(d.name);
-  bool storage_operator = id == "operator new" || id == "operator new[]" ||
-                          id == "operator delete" || id == "operator delete[]";
+  bool storage_operator = is_storage_operator(id);
   if (storage_operator && !owner && (!ns.empty() || spec.is_static))
     diagnostic(d.loc,
                "a global allocation or deallocation function must have "

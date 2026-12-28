@@ -321,6 +321,16 @@ the provider for construction and cleanup, including unwinding after a
 later constructor throws. Non-constexpr inline constructor bodies and
 user-written inline destructor bodies still need source replay.
 
+Class [allocation and deallocation operators](../tests/conformance/cases/modules/semantic-storage.cpp)
+retain their static signatures, including an implicit non-throwing
+exception specification on a deallocator. After restoring parameter types,
+the importer checks the storage signatures and selects the deallocation
+function for virtual destruction. Tests also cover
+[sized array deletion](../tests/conformance/cases/modules/semantic-array-storage.cpp)
+and [matching placement cleanup](../tests/conformance/cases/modules/semantic-placement.cpp).
+The image distinguishes [`operator co_await`](../tests/conformance/cases/modules/semantic-await-op.cpp)
+from a conversion function that returns the same type.
+
 For [in-class definitions](https://timsong-cpp.github.io/cppwp/n5050/dcl.inline)
 and [friend definitions](https://timsong-cpp.github.io/cppwp/n5050/class.friend),
 implicit inline from the class context applies in the global module.

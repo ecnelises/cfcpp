@@ -4,6 +4,10 @@
 namespace cf::front {
 Ty allocation_alignment(TypeSystem &types);
 void declare_storage(Context &ctx);
+inline bool is_storage_operator(string_view id) {
+  return id == "operator new" || id == "operator new[]" ||
+         id == "operator delete" || id == "operator delete[]";
+}
 inline bool replaceable_allocation(const Function &op) {
   if (op.owner || op.function_template || op.variadic)
     return false;

@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/constraints.hpp"
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
@@ -1750,8 +1751,7 @@ void Parser::invent_parameters(Template &def, size_t body) {
       }
       check_definition_names(def, forms, body ? body : end,
                              body && body != end);
-      if (name == "operator new" || name == "operator new[]" ||
-          name == "operator delete" || name == "operator delete[]") {
+      if (is_storage_operator(name)) {
         auto dependent = [&](const Token &t) {
           return t.is("auto") ||
                  std::ranges::any_of(def.params, [&](const TemplateParam &p) {

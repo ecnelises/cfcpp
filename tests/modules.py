@@ -5591,6 +5591,49 @@ export template<class T> struct Box {
                     self.diagnostic("E.module.image", "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_named_operators(self):
+            for unit in ("semantic_storage", "semantic_array_storage",
+                         "semantic_placement", "semantic_await_op"):
+                with self.subTest(unit=unit):
+                    provider = unit + ".cppm"
+                    client = unit.replace("_", "-") + ".cpp"
+                    self.fixture(provider)
+                    self.fixture(client)
+                    self.invoke("", "-c", provider, "-o", "api.o",
+                                "--module-semantic-only", "--module-output=api.cfmi")
+                    (self.path / provider).unlink()
+                    self.invoke("", "-O2", "--module-file=api.cfmi", client,
+                                "api.o", "-o", "ops-app")
+                    result = subprocess.run([self.path / "ops-app"], timeout=15)
+                    self.assertEqual(result.returncode, 42)
+
+        def test_semantic_storage_validation(self):
+            self.fixture("semantic_storage.cppm")
+            flags = ("--target=vm", "-std=c++20")
+            self.invoke("", *flags, "--precompile", "semantic_storage.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_storage.cppm").unlink()
+            self.write("use.cpp", "import semantic_storage;")
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
+            saved = json.loads((self.path / "api.cfmi").read_text())
+            for name, change in (
+                ("operator new", {"static": False}),
+                ("operator new", {"parameters": []}),
+                ("operator new", {"name": "operator new []"}),
+                ("operator delete", {"noexcept": False}),
+                ("operator delete", {"conversion": True}),
+                ("operator delete", {"name": "operator new[]"}),
+            ):
+                with self.subTest(name=name, change=change):
+                    image = copy.deepcopy(saved)
+                    records = image["units"][0]["declarations"]["records"]
+                    record = next(r for r in records if r["name"] == "Item")
+                    method = next(m for m in record["methods"] if m["name"] == name)
+                    method.update(change)
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_virtual_slots(self):
             for file in ("semantic_virtual_slots.cppm", "semantic-virtual-slots.cpp"):
                 self.fixture(file)
