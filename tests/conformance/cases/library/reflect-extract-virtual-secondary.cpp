@@ -1,5 +1,5 @@
 /* cf-test
-purpose = "Extract a virtual override as a derived member pointer when the declaring class and the original virtual method both have nonzero offsets."
+purpose = "Require the declaring class before adjusting virtual pointers through two nonzero base offsets."
 clauses = ["meta.reflection.extract", "conv.mem", "class.virtual", "expr.mptr.oper"]
 years = [26]
 mode = "run"
@@ -18,8 +18,17 @@ struct Value : Pad, Pair {
   constexpr int read(int x) const override { return n + 2 * x; }
 };
 using Method = int (Value::*)(int) const;
-constexpr auto p = std::meta::extract<Method>(^^Pair::read);
-constexpr auto q = std::meta::extract<Method>(^^Right::read);
+consteval bool rejects(std::meta::info member) {
+  try {
+    (void)std::meta::extract<Method>(member);
+    return false;
+  } catch (const std::meta::exception &) { return true; }
+}
+static_assert(rejects(^^Pair::read) && rejects(^^Right::read));
+constexpr Method p =
+    std::meta::extract<int (Pair::*)(int) const>(^^Pair::read);
+constexpr Method q =
+    std::meta::extract<int (Right::*)(int) const>(^^Right::read);
 constexpr int check(const Value &v) {
   if ((v.*p)(1) != 22) return 1;
   return (v.*q)(11);
