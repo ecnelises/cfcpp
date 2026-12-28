@@ -723,7 +723,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
       DispatchLayout layout{ctx};
       int entry = offset(table, layout.function(e->fn->vslot.index));
       int code = b.emit(ir::Load, ir::Ptr, {entry});
-      if (layout.caller_adjusts(eval, e->fn->variadic, e->fn->dtor)) {
+      if (layout.caller_adjusts(eval, e->fn->dtor)) {
         int delta =
             b.emit(ir::Load, ir::I64,
                    {offset(table, layout.adjustment(e->fn->vslot.index))});

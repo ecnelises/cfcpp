@@ -260,8 +260,7 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
     auto adjustment = method - displacement + (eval ? 0 : f->vslot.offset);
     integer_at(d.bytes, point + layout.adjustment(int(i)), adjustment);
     if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body))) {
-      auto delta =
-          layout.caller_adjusts(eval, f->variadic, f->dtor) ? 0 : adjustment;
+      auto delta = layout.caller_adjusts(eval, f->dtor) ? 0 : adjustment;
       d.fixups.push_back(slot_fixup(point + layout.function(int(i)), f,
                                     slot.return_type, delta));
     }
@@ -334,32 +333,22 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
         ".Lcf.thisthunk." + hex_bytes(code) + "." + to_string(adjustment);
     if (!emitted_thunks.insert(name).second)
       return {offset, name};
-    Lower thunk(ctx, module, eval);
-    thunk.source = f;
-    thunk.out.name = name;
-    thunk.out.constant = eval;
-    thunk.out.local = true;
-    thunk.b.loc = f->loc;
+    auto &thunk = module.functions.emplace_back();
+    thunk.name = name;
+    thunk.local = true;
+    thunk.variadic = f->variadic;
     CallingConvention convention{module.target};
     auto result = convention.result(*f);
-    thunk.out.result = result.type;
-    vector<int> args;
-    auto argument = [&](ir::Type type) {
-      int index = int(args.size());
-      thunk.out.params.push_back(type);
-      args.push_back(thunk.b.emit(ir::Arg, type, {}, index));
-    };
-    if (result.hidden && !result.after_this)
-      argument(ir::Ptr);
-    argument(ir::Ptr);
-    args.back() = thunk.offset(args.back(), adjustment);
-    if (result.after_this)
-      argument(ir::Ptr);
+    thunk.result = result.type;
+    thunk.params.push_back(ir::Ptr);
+    if (result.hidden)
+      thunk.params.push_back(ir::Ptr);
     for (auto p : f->params)
-      argument(convention.parameter(p->type));
-    int ret = thunk.b.emit(ir::Call, result.type, std::move(args), 0, 0, code);
-    thunk.b.emit(ir::Ret, ir::Void,
-                 result.type == ir::Void ? vector<int>{} : vector<int>{ret});
+      thunk.params.push_back(convention.parameter(p->type));
+    ir::Builder b{thunk};
+    b.loc = f->loc;
+    b.emit(ir::AdjustThis, ir::Void, {}, adjustment,
+           result.hidden && !result.after_this, code);
     return {offset, name};
   };
   for (auto &r : ctx.records) {

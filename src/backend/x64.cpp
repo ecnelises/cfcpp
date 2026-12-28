@@ -263,6 +263,16 @@ struct X64 : Encoder {
         save(x.dst);
       }
   }
+  void direct(const Inst &x, bool jump) {
+    if (image.dll_imports.contains(x.symbol)) {
+      bytes({0xff, jump ? 0x25u : 0x15u}); // jmp/call [rip + IAT slot]
+      out.ref(Pc32, "__imp_" + x.symbol);
+    } else {
+      out.u8(jump ? 0xe9 : 0xe8);
+      out.ref(CallTarget, x.symbol);
+    }
+    out.u32(0);
+  }
   void call(const Inst &x) {
     auto sig = frame.call(x);
     bool win = target.os == Target::Windows;
@@ -282,16 +292,9 @@ struct X64 : Encoder {
     }
     if (!win && x.extra)
       literal(sig.fp);
-    if (x.op == Call) {
-      if (image.dll_imports.contains(x.symbol)) {
-        bytes({0xff, 0x15}); // call [rip + IAT slot]
-        out.ref(Pc32, "__imp_" + x.symbol);
-      } else {
-        out.u8(0xe8);
-        out.ref(CallTarget, x.symbol);
-      }
-      out.u32(0);
-    } else {
+    if (x.op == Call)
+      direct(x, false);
+    else {
       get(x.args[0], 11);
       bytes({0x41, 0xff, 0xd3});
     }
@@ -553,6 +556,17 @@ struct X64 : Encoder {
       out.u32(frame.bytes);
   }
   void run() {
+    if (auto &x = frame.fn.code.front(); x.op == AdjustThis) {
+      // No prologue or new home area. RCX holds the receiver unless a
+      // hidden result precedes it. Leave all other registers and stack
+      // arguments exactly as the caller supplied them.
+      note(x);
+      int receiver = frame.incoming.args[x.extra].reg;
+      bytes({0x48, 0x8d}); // lea receiver, [receiver+displacement]
+      memory(receiver, receiver, int(x.imm));
+      direct(x, true);
+      return;
+    }
     auto start = out.pos();
     bytes({0x55, 0x48, 0x89, 0xe5}); // push rbp; mov rbp,rsp
     if (target.os == Target::Windows && frame.bytes >= 4096)

@@ -66,11 +66,11 @@ struct DispatchLayout {
     return {};
   }
 
-  // Constant evaluation uses virtual_address to restore object bounds.
-  // A fixed signature cannot forward an ellipsis. The deleting entry
-  // performs its own adjustment outside the ordinary call path.
-  bool caller_adjusts(bool eval, bool variadic, bool destructor) const {
-    return !microsoft || eval || source_run || variadic || destructor;
+  // Evaluation uses virtual_address to restore object bounds. Native
+  // Microsoft entries receive their selected subobject directly, even
+  // for an ellipsis. Deleting entries use a separate adjustment path.
+  bool caller_adjusts(bool eval, bool destructor) const {
+    return !microsoft || eval || source_run || destructor;
   }
 };
 } // namespace cf::front

@@ -102,6 +102,9 @@ enum Op {
   Branch,
   Ret,
   RestoreContext,
+  // A Microsoft x64 leaf thunk. Adjust a pointer parameter by imm and
+  // transfer all arguments, including the unnamed ones, to symbol.
+  AdjustThis,
   Trap
 };
 string_view name(Op op);

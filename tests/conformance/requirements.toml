@@ -5189,6 +5189,14 @@ positive = ["language/virtual-dtor-ordered", "language/virtual-dtor-reverse", "l
 negative = ["diagnostics/virtual-dtor-private", "diagnostics/virtual-dtor-access", "diagnostics/virtual-dtor-deleted", "diagnostics/virtual-dtor-privatedirect", "diagnostics/virtual-dtor-final", "diagnostics/virtual-dtor-over", "diagnostics/virtual-dtor-exception", "diagnostics/virtual-dtor-abstract"]
 boundary = ["language/virtual-dtor-handler", "language/virtual-dtor-base", "language/virtual-dtor-replacement", "language/virtual-dtor-partial", "language/virtual-dtor-delegated", "language/virtual-dtor-explicit"]
 
+[virtual-variadic-overrides]
+clause = "class.virtual"
+claim = "Call a variadic final overrider through secondary bases with promoted arguments, copied va_lists and references or class results."
+support = "partial"
+positive = ["language/virtual-variadic-stack", "language/virtual-variadic-pmf", "language/virtual-variadic-float", "language/virtual-variadic-chain", "language/virtual-variadic-copy"]
+negative = ["diagnostics/virtual-variadic-add", "diagnostics/virtual-variadic-drop", "diagnostics/virtual-variadic-result", "diagnostics/virtual-variadic-qualifier", "diagnostics/virtual-variadic-final", "diagnostics/virtual-variadic-exception"]
+boundary = ["language/virtual-variadic-zero", "language/virtual-variadic-large", "language/virtual-variadic-result", "language/virtual-variadic-throw", "language/virtual-variadic-ref", "language/virtual-variadic-member-result"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

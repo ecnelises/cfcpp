@@ -31,7 +31,8 @@ void privatize(Module &m, Names &used, size_t unit) {
   };
   for (auto &f : m.functions)
     for (auto &op : f.code)
-      if (op.op == Call || op.op == Addr || op.op == ThreadAddr)
+      if (op.op == Call || op.op == AdjustThis || op.op == Addr ||
+          op.op == ThreadAddr)
         rewrite(op.symbol);
   for (auto &d : m.data)
     for (auto &ref : d.fixups)

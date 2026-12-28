@@ -71,6 +71,7 @@ constexpr string_view ops[] = {"nop",
                                "branch",
                                "ret",
                                "restore_context",
+                               "adjust_this",
                                "trap"};
 static_assert(std::size(types) == F64 + 1 && std::size(ops) == Trap + 1);
 bool flag(const Json &node, string_view key) {

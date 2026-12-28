@@ -281,9 +281,8 @@ entry uses the jump supplied by the
 It preserves the receiver, hidden result address, register arguments and
 all stack arguments. The [variadic test](../tests/abi/msvc_virtual_varargs.cpp)
 passes promoted floats, integers, a pointer and an indirect result across
-this boundary. This checks tables created by the client. Variadic
-overrides requiring receiver adjustment in a foreign table need separate
-verification.
+this boundary. The [secondary base test](../tests/abi/msvc_virtual_adjust.cpp)
+also calls through tables built on the other side of the boundary.
 
 CFIR marks these eight-byte code references with `import_thunk`. They
 require a declared DLL import with no addend, bounds or subobject path.
@@ -628,6 +627,26 @@ a qualified call to an override. In one case a single definition serves
 two secondary bases. Its ABI receiver is the first of these bases and
 the other entry adjusts to that address. These tests use fixed-arity
 methods without virtual bases or virtual destructors.
+
+For a Microsoft table, a caller passes the address of the selected
+subobject directly. A secondary entry can use a CFIR `adjust_this`
+instruction. It occupies an entire local function with the destination's
+signature. The signed byte offset in `imm` adjusts one pointer argument,
+selected by `extra`. That pointer is in RCX, or in RDX when a hidden result
+buffer precedes the receiver. The x64 encoder uses a leaf jump, leaving
+the other registers and all stack arguments in place. There is no
+additional frame to unwind. Native CFIR replay forwards the original
+argument list and result destination.
+
+The [mixed test](../tests/abi/msvc_virtual_adjust.cpp) passes three
+different base pointers from one compiler to the other, including a
+member-pointer call and a class result. The
+[member-pointer result case](../tests/conformance/cases/language/virtual-variadic-member-result.cpp)
+checks an indirect return before the receiver. In a separate MSVC 19.52
+control the body took the receiver in RDX, but its secondary entry adjusted
+RCX. The MSVC-only executable failed the result check. Keep that case
+separate from the mixed results. Variadic overrides requiring a covariant
+return adjustment remain unsupported.
 
 The [array allocation test](../tests/abi/msvc_array_delete.cpp) allocates
 in one compiler and calls `delete[]` in the other, across object files

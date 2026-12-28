@@ -352,7 +352,8 @@ void Module::verify() const {
       }
       if (x.op >= End && x.op <= Guard && target.arch != Target::VM)
         bad("checked operation requires the VM target");
-      if (x.op == Addr || x.op == Call || x.op == ThreadAddr) {
+      if (x.op == Addr || x.op == Call || x.op == AdjustThis ||
+          x.op == ThreadAddr) {
         symbol(x.symbol);
         if (tls.contains(x.symbol) != (x.op == ThreadAddr))
           bad("inconsistent thread storage for '" + x.symbol + "'");
@@ -596,6 +597,25 @@ void Module::verify() const {
         check(t == arg(0) && t != Ptr && (x.op != Not || !floating(t)),
               "invalid unary operand");
         break;
+      case AdjustThis:
+        arity(0);
+        check(target.windows_x64() && target.abi == Target::MSVC && f.local &&
+                  !f.startup && n == 1 && !t && !f.constant,
+              "invalid this-adjusting thunk");
+        check((x.extra == 0 || x.extra == 1) &&
+                  size_t(x.extra) < f.params.size() && f.params[0] == Ptr &&
+                  f.params[x.extra] == Ptr && x.imm &&
+                  std::in_range<int>(x.imm),
+              "invalid receiver adjustment");
+        check(x.symbol != f.name, "recursive receiver adjustment");
+        if (auto it = decls.find(x.symbol); it != decls.end()) {
+          const auto &callee = *it->second;
+          check(callee.result == f.result && callee.params == f.params &&
+                    callee.variadic == f.variadic,
+                "receiver thunk signature mismatch");
+        } else
+          check(!defs.contains(x.symbol), "cannot forward to a data object");
+        break;
       case Call:
       case Indirect: {
         int first = x.op == Indirect;
@@ -647,7 +667,7 @@ Json analyze(const Module &m) {
     Json::Array blocks, calls;
     int64_t storage = 0;
     for (auto &x : f.code) {
-      if (x.op == Call)
+      if (x.op == Call || x.op == AdjustThis)
         calls.emplace_back(x.symbol);
       if (x.op == Alloc)
         storage += x.imm;

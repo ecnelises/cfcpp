@@ -264,7 +264,7 @@ std::pair<int, int> Lower::member_callee(Expr e) {
       b.emit(ir::Add, ir::Ptr, {offset(table, layout.function(0)), bytes});
   auto fn = b.emit(ir::Load, ir::Ptr, {entry});
   b.emit(ir::Store, ir::Void, {target, fn});
-  if (layout.caller_adjusts(eval, type->elem->variadic, false)) {
+  if (layout.caller_adjusts(eval, false)) {
     if (layout.microsoft)
       bytes = b.emit(ir::Neg, ir::I64, {bytes});
     auto address =

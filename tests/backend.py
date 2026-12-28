@@ -346,6 +346,70 @@ int fn() { Base b; return b.Base::sum(2, 5, 7) + use(&b); }
                     error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
                     self.assertIn("E.ir.verify", error)
 
+        def test_msvc_receiver_thunk(self):
+            # The callee must still see the caller's original unnamed argument.
+            # Both bodies are local, so merging CFIR has to rewrite the jump.
+            target = "x86_64-windows-msvc"
+            sig = {"params": ["ptr"], "return": "i32", "local": True, "variadic": True}
+            body = dict(sig, name="read", code=[
+                dict(op="arg", type="ptr", id=1, imm=0),
+                dict(op="load", type="i32", id=2, args=[1]),
+                dict(op="alloc", type="ptr", id=3, imm=8, extra=8),
+                dict(op="va_start", args=[3]),
+                dict(op="va_arg", type="i32", id=4, args=[3]),
+                dict(op="va_end", args=[3]),
+                dict(op="add", type="i32", id=5, args=[2, 4]),
+                dict(op="ret", args=[5])])
+            thunk = dict(sig, name="adjust", code=[dict(op="adjust_this", symbol="read", imm=-4)])
+            code = [dict(op="addr", type="ptr", id=1, symbol="data"),
+                    dict(op="const", type="i64", id=2, imm=4),
+                    dict(op="add", type="ptr", id=3, args=[1, 2]),
+                    dict(op="const", type="i32", id=4, imm=17),
+                    dict(op="call", symbol="adjust", type="i32", id=5, args=[3, 4], extra=2),
+                    dict(op="ret", args=[5])]
+            main = {"name": "main", "params": [], "return": "i32", "code": code}
+            data = [dict(name="data", bytes="1900000000000000", align=8, local=True)]
+            module = dict(format="cfcpp.ir/1", target=target, functions=[body, thunk, main], data=data)
+            with tempfile.TemporaryDirectory() as tmp:
+                first, second = Path(tmp) / "main.cfir", Path(tmp) / "peers.cfir"
+                first.write_text(json.dumps(module))
+                second.write_text(json.dumps(module | dict(functions=[body, thunk])))
+                merged = tool("", "--emit-ir", first, second)
+                for opt in ("-O0", "-O2"):
+                    with self.subTest(opt=opt):
+                        ir = tool("opt", opt, "-", input=merged)
+                        self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+                        fs = json.loads(ir)["functions"]
+                        jumps = [f for f in fs if f["code"][0]["op"] == "adjust_this"]
+                        self.assertEqual(len(jumps), 2)
+                        self.assertEqual(len({f["code"][0]["symbol"] for f in jumps}), 2)
+                        listing = tool("codegen", "-S", "-o", "-", input=ir)
+                        self.assertEqual(listing.count(".seh_proc "), len(fs) - 2)
+                        for f in jumps:
+                            self.assertNotIn(".seh_proc " + f["name"], listing)
+
+        def test_invalid_receiver_thunks(self):
+            op = dict(op="adjust_this", imm=-8, symbol="callee")
+            fn = {"name": "adjust", "params": ["ptr"], "return": "void", "local": True, "code": [op]}
+            m = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=[fn])
+            invalid = [dict(target=t) for t in ("vm", "x86_64-windows", "x86_64-linux", "aarch64-windows")]
+            invalid.extend(dict(functions=[fn | x]) for x in (
+                dict(local=False), dict(constexpr=True), dict(params=[]), dict(params=["i64"]),
+                dict(params=["ptr", "i32"], code=[op | dict(extra=1)]),
+                dict(params=["i64", "ptr"], code=[op | dict(extra=1)]),
+                dict(code=[dict(op="nop"), op]), dict(code=[op, dict(op="ret")])))
+            invalid.extend(dict(functions=[fn | dict(code=[op | x])]) for x in (
+                dict(symbol="adjust"), dict(extra=1), dict(extra=-1), dict(imm=0),
+                dict(imm=1 << 31), dict(imm=-(1 << 31) - 1), dict(type="ptr", id=1)))
+            invalid.append(dict(data=[dict(name="callee", bytes="00", align=1)]))
+            peer = dict(fn, name="callee", code=[dict(op="ret")])
+            invalid.extend(dict(functions=[fn, peer | x]) for x in (
+                dict(params=["i32"]), dict(variadic=True), {"return": "i32", "code": [dict(op="trap")]}))
+            for change in invalid:
+                with self.subTest(change=change):
+                    error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
+                    self.assertIn("E.ir.verify", error)
+
         def test_msvc_rtti_replay(self):
             source = """#include <typeinfo>
 struct A { virtual int a() const { return 17; } };

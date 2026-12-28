@@ -2153,6 +2153,20 @@ void VM::execute_frame() {
         detector->access(x, steps, current->id, a.bits, x.imm, true);
       put(a, string(x.imm, char(b.bits)), {});
       continue;
+    case AdjustThis: {
+      // Native CFIR replay follows the same transfer as the leaf jump.
+      // Keep the original vararg descriptors and the caller's result slot.
+      auto it = fns.find(x.symbol);
+      if (it == fns.end())
+        error("undefined thunk target '" + x.symbol + "'");
+      auto params = std::move(args);
+      params[x.extra].bits += x.imm;
+      auto tags = frame.variadic_types;
+      int destination = frame.destination;
+      leave_frame(false);
+      enter(*current, *it->second, std::move(params), destination, tags);
+      return;
+    }
     case Call:
     case Indirect: {
       if (x.exception_site)
