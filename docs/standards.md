@@ -30,6 +30,24 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Composed constraint mappings
+
+The [ordering pass](../src/front/order.cpp) compares the template arguments
+in each [parameter mapping](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.atomic).
+Nested class and alias arguments use the same [converted value](https://timsong-cpp.github.io/cppwp/n5050/temp.type)
+as a specialization, including the deduced type of an `auto` parameter.
+A [dependent sum](../tests/conformance/cases/templates/constraint-alias-group.cpp)
+substituted for `N` in `2 * N` remains a single operand.
+[Removing the grouping](../tests/conformance/cases/diagnostics/constraint-alias-group-distinct.cpp)
+leaves the overloads incomparable.
+
+For `int` parameters, MSVC 19.52 and GCC 14 selected the more constrained
+overload in the grouped C++20 example. Clang 19 reported ambiguity.
+All three rejected the ungrouped comparison. In a separate comparison of
+[`auto` arguments with equal magnitudes](../tests/conformance/cases/diagnostics/constraint-deduced-value-type.cpp),
+GCC and Clang distinguished `2u` from `2`. MSVC selected a winner.
+These controls do not settle every case of [dependent expression equivalence](https://timsong-cpp.github.io/cppwp/n5050/temp.over.link).
+
 ## Virtual destruction on Windows x64
 
 Five scalar deletion cases ran 90 times across the three editions, three

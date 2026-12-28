@@ -3297,7 +3297,8 @@ export template<class T> struct Box {
 
         def test_semantic_value_mappings(self):
             flags = ("--target=vm", "-std=c++20")
-            for name in ("semantic-value-mapping", "semantic-argument-values"):
+            for name in ("semantic-value-mapping", "semantic-argument-values",
+                         "semantic-bound-size", "semantic-bound-width"):
                 with self.subTest(name=name):
                     unit = name.replace("-", "_") + ".cppm"
                     user = name + ".cpp"

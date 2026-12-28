@@ -606,7 +606,14 @@ void Parser::template_parameters(Template &def,
           if (tokens_copy[ti].is("(") && tokens_copy[ti + 1].is("*") &&
               tokens_copy[ti + 2].is(")"))
             has_fn_ptr = true;
-        if (has_fn_ptr && !param.pack &&
+        // A non-dependent decltype-specifier can supply the same fixed
+        // constant parameter type as a typedef. Names from either head
+        // must stay dependent until their own arguments are available.
+        bool decltype_type =
+            tokens_copy.front().is("decltype") &&
+            std::ranges::none_of(tokens_copy,
+                                 [](const Token &t) { return t.is("auto"); });
+        if (((has_fn_ptr && !param.pack) || decltype_type) &&
             std::ranges::none_of(tokens_copy, [&](const auto &tok) {
               return tok.id() && std::ranges::find(def.params, tok.text,
                                                    &TemplateParam::name) !=
@@ -619,6 +626,12 @@ void Parser::template_parameters(Template &def,
             probe.owner = owner;
             probe.template_depth = template_depth;
             Ty parsed = probe.type_id();
+            if (probe.done() && parsed && decltype_type) {
+              auto t = parsed->plain;
+              if (t->integral() || t->real() || t->k == K::Null ||
+                  (t->k == K::Enum && !t->unit_local))
+                return t;
+            }
             if (probe.done() && parsed && parsed->plain->k == K::Ptr &&
                 parsed->plain->elem && parsed->plain->elem->k == K::Fn)
               return parsed->plain;

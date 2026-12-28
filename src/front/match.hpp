@@ -33,9 +33,10 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
 struct NormalizedArguments {
   Map<Tokens> tokens;
   Map<vector<Tokens>> packs;
-  void append_types(const Parser &parser, const Template &head,
-                    const Tokens &arg, unsigned depth,
-                    vector<Tokens> &result) const;
+  // Converted constants remain available to later defaults and to
+  // expressions in an alias or concept composed with this mapping.
+  Map<Variable *> constants;
+  Map<vector<Variable *>> constant_packs;
 };
 
 struct TemplateValue {
@@ -50,6 +51,24 @@ bool equivalent_values(Context &ctx, Expr left, Expr right);
 // Ordinary call parameters permit implicit conversions. The arguments
 // inside a deduced template-id must match the corresponding specialization.
 struct TemplateMatch {
+  // Scope of an explicitly written argument, or the declaring scope
+  // of a default. The destination accumulates earlier parameters.
+  struct Normalizer {
+    const Parser &parser;
+    const Template &head;
+    const Template *target;
+    NormalizedArguments &mapped;
+    unsigned depth = 0;
+
+    std::optional<Token> constant(const Tokens &tokens,
+                                  const NormalizedArguments &source,
+                                  const TemplateParam &param) const;
+    Tokens project(const Tokens &tokens, const NormalizedArguments &source,
+                   const TemplateParam *param) const;
+    void append(const Tokens &arg, const NormalizedArguments &source,
+                const TemplateParam *param, vector<Tokens> &result) const;
+  };
+
   // The guide matcher still consumes declarator tokens. Project only
   // the bound type it needs, independently of a source template body.
   static std::optional<Tokens>

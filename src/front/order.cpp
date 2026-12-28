@@ -8,9 +8,6 @@
 namespace cf::front {
 namespace {
 struct Mapping : NormalizedArguments {
-  // An inner mapping or a default may compute another constant using
-  // one already converted by an enclosing concept-id.
-  Map<Variable *> constants;
   // A null entry denotes an unresolved concept template parameter.
   Map<const Template *> concepts;
   Map<vector<const Template *>> concept_packs;
@@ -27,26 +24,24 @@ string spelling(View expression) {
   return result;
 }
 
-Tokens substitute(View expression, const Mapping &arguments,
-                  bool atom = false) {
+string atomic_mapping(View expression, const Mapping &arguments) {
   Tokens result;
   bool qualified = false;
   for (auto &token : expression) {
     auto it = arguments.tokens.find(token.text);
     if (qualified || it == arguments.tokens.end())
       result.push_back(token);
-    else if (atom) {
+    else {
       // Compare individual mapping targets. Flattening an expression
       // A-B would conflate the pairs <X-Y,Z> and <X,Y-Z>.
       auto key = spelling(it->second);
       result.push_back(
           {Kind::Id, to_string(key.size()) + ":" + key, token.loc});
-    } else
-      result.insert(result.end(), it->second.begin(), it->second.end());
+    }
     qualified = token.is("::") || token.is(".") || token.is("->") ||
                 (qualified && token.is("template"));
   }
-  return result;
+  return spelling(result);
 }
 
 // Repeated use of a named concept retains the identity of the original
@@ -145,48 +140,6 @@ bool Parser::more_constrained(const Template &a, const Template &b,
                                 (!strict || !unconstrained(a)));
   size_t count = 0;
   std::unordered_map<const Template *, Tokens> synthesized;
-  auto map_constant = [&](const Template &head, const Tokens &tokens,
-                          const Mapping &arguments, const Template &target,
-                          const TemplateParam &param,
-                          Mapping &mapped) -> std::optional<Token> {
-    // [temp.type] Fixed arguments compare after conversion to the
-    // parameter type. An auto parameter also retains the deduced type.
-    // Never evaluate a dependent expression with the call's arguments.
-    if (tokens.empty() ||
-        (!param.value_type &&
-         !(param.declared.size() == 1 && param.declared.front().is("auto"))))
-      return {};
-    for (auto &tok : tokens)
-      if (tok.is("...") || (arguments.tokens.contains(tok.text) &&
-                            !arguments.constants.contains(tok.text)))
-        return {};
-    try {
-      Parser input(ctx, tokens);
-      input.ns = head.scope;
-      input.owner = head.owner;
-      input.scopes = head.environment;
-      input.template_depth = template_depth + 1;
-      if (!arguments.constants.empty())
-        input.scopes.push_back({.vars = arguments.constants});
-      auto expr = input.expression();
-      if (!input.done() || !expr->type)
-        return {};
-      Parser binding(ctx, {});
-      binding.template_depth = input.template_depth;
-      binding.scopes.push_back({.vars = mapped.constants});
-      string key;
-      TemplateMatch{binding, target}.bind_value(param, param.name, expr,
-                                                tokens.front().loc, key);
-      if (!param.pack)
-        mapped.constants[param.name] =
-            binding.scopes.back().vars.at(param.name);
-      return Token{Kind::Id, "$value(" + key + ")", tokens.front().loc};
-    } catch (const Error &) {
-      // Preserve the dependent spelling if this isolated expression
-      // needs additional bindings. Satisfaction checks it separately.
-      return {};
-    }
-  };
   // [temp.constr.normal] Bind a concrete concept in the argument's
   // lexical context. Forwarding or a default can name a concept parameter
   // of the surrounding constraint. Do not use call-site substitutions.
@@ -325,10 +278,10 @@ bool Parser::more_constrained(const Template &a, const Template &b,
         auto args = lookup.template_args();
         if (!lookup.done())
           return {Normal::Atom, source.data(),
-                  spelling(substitute(source, arguments, true))};
+                  atomic_mapping(source, arguments)};
         if (!named)
           return {Normal::Dependent, source.data(),
-                  spelling(substitute(source, arguments, true))};
+                  atomic_mapping(source, arguments)};
         auto &target = *named;
         Mapping mapped;
         size_t i = 0;
@@ -336,36 +289,7 @@ bool Parser::more_constrained(const Template &a, const Template &b,
           // [temp.constr.atomic] Compare the template arguments named by
           // the composed mapping, expanding aliases in their own lexical
           // context. Do not substitute the concrete call arguments here.
-          auto project = [&](const Template &head, const Tokens &tokens,
-                             const Mapping &bindings) {
-            if (param.type && !param.template_params)
-              return normalize_template_type(head, tokens, 0, &bindings);
-            if (param.template_params &&
-                param.template_kind == TemplateKind::Type && !tokens.empty() &&
-                !bindings.tokens.contains(tokens.front().text)) {
-              auto ref = TemplateMatch::template_reference(
-                  ctx, head, param, tokens, head.params.size());
-              if (ref && ref->fixed)
-                return Tokens{{Kind::Id, ref->fixed->deduction->name,
-                               tokens.front().loc}};
-            }
-            if (!param.type) {
-              if (auto value = map_constant(head, tokens, bindings, target,
-                                            param, mapped))
-                return Tokens{std::move(*value)};
-              // Substitution composes expression trees. Preserve grouping
-              // before inserting a compound argument into another concept,
-              // even when neither expression can be evaluated yet.
-              if (tokens.size() > 1 && !tokens.back().is("...")) {
-                auto expr = DependentValue::parse(ctx, head, tokens);
-                if (expr && expr->right &&
-                    (expr->op == "?:" ||
-                     DependentValue::operation(expr->op, false)))
-                  return substitute(expr->canonical_tokens(head), bindings);
-              }
-            }
-            return substitute(tokens, bindings);
-          };
+          TemplateMatch::Normalizer normalize{*this, def, &target, mapped};
           auto &value = mapped.tokens[param.name];
           if (param.template_kind == TemplateKind::Concept) {
             if (param.pack) {
@@ -405,12 +329,8 @@ bool Parser::more_constrained(const Template &a, const Template &b,
           }
           if (param.pack) {
             auto &items = mapped.packs[param.name];
-            for (; i < args.size(); ++i) {
-              if (param.type && !param.template_params)
-                arguments.append_types(*this, def, args[i], 0, items);
-              else
-                items.push_back(project(def, args[i], arguments));
-            }
+            for (; i < args.size(); ++i)
+              normalize.append(args[i], arguments, &param, items);
             for (auto &item : items) {
               if (!value.empty())
                 value.push_back({Kind::Punct, ",", target.loc});
@@ -420,9 +340,12 @@ bool Parser::more_constrained(const Template &a, const Template &b,
               value.insert(value.end(), item.begin(), end);
             }
           } else if (i < args.size())
-            value = project(def, args[i++], arguments);
-          else
-            value = project(target, param.default_tokens(target), mapped);
+            value = normalize.project(args[i++], arguments, &param);
+          else {
+            TemplateMatch::Normalizer defaults{*this, target, &target, mapped};
+            value =
+                defaults.project(param.default_tokens(target), mapped, &param);
+          }
         }
         const Tokens *tbody = &target.body;
         if (tbody->empty() && target.constraint_expr) {
@@ -436,8 +359,7 @@ bool Parser::more_constrained(const Template &a, const Template &b,
                      mapped, depth + 1);
       }
     }
-    return {Normal::Atom, source.data(),
-            spelling(substitute(source, arguments, true))};
+    return {Normal::Atom, source.data(), atomic_mapping(source, arguments)};
   };
   auto normalized = [&](const Template &def) {
     Mapping parameters;
