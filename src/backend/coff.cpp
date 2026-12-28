@@ -265,13 +265,17 @@ string coff(const Image &im) {
     if (fallback) {
       symbol(s.name, {}, 0, 105, 1); // IMAGE_SYM_CLASS_WEAK_EXTERNAL
       symbols.u32(index[s.name] + 2);
-      symbols.u32(3); // IMAGE_WEAK_EXTERN_SEARCH_ALIAS
+      // SEARCH_LIBRARY lets a real definition in an archive satisfy
+      // an optional reference. SEARCH_ALIAS also redirects strong
+      // references in other objects and can suppress archive lookup.
+      symbols.u32(s.library_fallback ? 2 : 3);
       symbols.pad(width - 8);
     }
     auto loc =
         s.section == Undefined ? Location{} : layout.locations.at(s.name);
     if (fallback)
-      symbol(".weak." + s.name, loc, 0x20, 2, 0);
+      symbol((s.library_fallback ? ".fallback." : ".weak.") + s.name, loc, 0x20,
+             2, 0);
     else
       symbol(s.name, loc, s.section == Text ? 0x20 : 0, s.local ? 3 : 2, 0);
   }

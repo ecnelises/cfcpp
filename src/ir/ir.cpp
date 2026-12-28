@@ -240,6 +240,7 @@ Json Module::json() const {
             {"code", std::move(code)}};
     put(fn, "local", f.local);
     put(fn, "weak", f.weak);
+    put(fn, "library_fallback", f.library_fallback);
     put(fn, "variadic", f.variadic);
     put(fn, "constexpr", f.constant);
     put(fn, "library", f.library);
@@ -418,6 +419,7 @@ Module Module::parse(const Json &j) {
     f.result = parse_type(v.at("return").str());
     f.local = flag(v, "local");
     f.weak = flag(v, "weak");
+    f.library_fallback = flag(v, "library_fallback");
     f.variadic = flag(v, "variadic");
     f.constant = flag(v, "constexpr");
     f.library = flag(v, "library");

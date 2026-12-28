@@ -245,6 +245,14 @@ check the weak fallback and its strong replacement. With a function in
 section 65,536, the [client](../tests/abi/bigobj.cpp) asks Windows to
 locate its unwind entry after unreferenced COMDATs have been discarded.
 
+A weak CFIR function may set `library_fallback` on COFF targets. This
+selects `IMAGE_WEAK_EXTERN_SEARCH_LIBRARY` for its [weak external record](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#auxiliary-format-3-weak-externals).
+Microsoft LINK can then pull a strong definition from a static library.
+A separate object that directly references the symbol still needs a real
+definition. [The link tests](../tests/msvc.py) check both object orders
+with and without the archive, and check the unresolved direct call.
+Ordinary weak functions keep the alias mode used by inline definitions.
+
 CFIR data can mix ordinary eight-byte pointer fixups with four-byte
 image-relative integers. Set `rva` to `true` on the latter. The object
 writer emits the [PE/COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)

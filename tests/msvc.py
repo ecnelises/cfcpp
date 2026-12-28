@@ -5,6 +5,7 @@ import json
 from contextlib import chdir
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 
 from backend import large_coff
@@ -38,6 +39,37 @@ def check_bigobj(compiler, reference):
         run(reference, "/nologo", "/Febig.exe", "bigobj.obj", "high.obj",
             "/link", "/INCREMENTAL:NO", "/OPT:REF")
         run(exe, expected=42)
+
+
+def check_library_fallback(compiler, reference, librarian):
+    # A weak COFF library search must find an otherwise unreferenced
+    # archive member. It must not redirect ordinary unresolved calls.
+    with tempfile.TemporaryDirectory(prefix="cfcpp optional ") as tmp, chdir(tmp):
+        codegen = compiler.with_name("cfcpp-codegen.exe")
+        functions = [
+            {"name": "answer", "params": [], "return": "i32", "weak": True,
+             "library_fallback": True,
+             "code": [dict(op="const", type="i32", id=1, imm=17), dict(op="ret", args=[1])]},
+            {"name": "invoke", "params": [], "return": "i32",
+             "code": [dict(op="call", type="i32", id=1, symbol="answer"), dict(op="ret", args=[1])]}]
+        module = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=functions)
+        run(codegen, "-o", "optional.obj", data=json.dumps(module).encode())
+        Path("provider.cpp").write_text('extern "C" int answer() { return 42; }\n')
+        Path("client.cpp").write_text('extern "C" int invoke(); int main() { return invoke(); }\n')
+        Path("direct.cpp").write_text('extern "C" int answer(); int main() { return answer(); }\n')
+        run(reference, "/nologo", "/c", "/MD", "provider.cpp", "client.cpp", "direct.cpp")
+        run(librarian, "/nologo", "/out:provider.lib", "provider.obj")
+        exe = Path("test.exe").resolve()
+        for objs in (("optional.obj", "client.obj"), ("client.obj", "optional.obj")):
+            for libs, expected in (((), 17), (("provider.lib",), 42)):
+                run(reference, "/nologo", *objs, *libs, "/Fetest.exe", "/link", "/INCREMENTAL:NO")
+                run(exe, expected=expected)
+        for objs in (("optional.obj", "direct.obj"), ("direct.obj", "optional.obj")):
+            link = subprocess.run([reference, "/nologo", *objs, "/Febad.exe", "/link",
+                                   "/INCREMENTAL:NO"], capture_output=True, timeout=60)
+            output = link.stdout + link.stderr
+            if not link.returncode or b"answer" not in output or b"LNK20" not in output:
+                raise AssertionError((link.returncode, output[:1000]))
 
 
 def check_dll(compiler, reference):
@@ -253,6 +285,8 @@ if __name__ == "__main__":
     print("8 mixed x64 C++ executions passed")
     check_bigobj(args.compiler.resolve(), args.reference)
     print("5 mixed x64 large COFF executions passed")
+    check_library_fallback(args.compiler.resolve(), args.reference, args.lib)
+    print("4 COFF library fallback executions and 2 unresolved-reference checks passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_templates.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_template_values.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_member_values.cpp")

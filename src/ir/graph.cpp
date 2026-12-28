@@ -280,6 +280,8 @@ void Module::verify() const {
       reject("invalid static lifetime routine");
     if (f.local && f.weak)
       reject("a local definition cannot be weak");
+    if (f.library_fallback && (!f.weak || target.os != Target::Windows))
+      reject("a library fallback requires a weak COFF function");
     if (f.code.empty() || f.code.size() > 4000000)
       reject("invalid function size in '" + f.name + "'");
     if (f.params.size() > 4096 ||

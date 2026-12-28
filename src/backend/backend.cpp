@@ -326,8 +326,8 @@ Image generate(const Module &m, bool listing) {
       rv64(im, f);
       break;
     }
-    im.symbols.push_back(
-        {f.name, Text, start, code.pos() - start, f.local, f.weak});
+    im.symbols.push_back({f.name, Text, start, code.pos() - start, f.local,
+                          f.weak, f.library_fallback});
   }
   im.finish();
   return im;

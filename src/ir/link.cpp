@@ -128,7 +128,7 @@ Module merge(vector<Module> modules) {
           f.params != other.params || f.variadic != other.variadic ||
           f.startup != other.startup)
         conflict(f.name);
-      if (!f.weak)
+      if (!f.weak || (other.library_fallback && !f.library_fallback))
         other = std::move(f);
     }
   }

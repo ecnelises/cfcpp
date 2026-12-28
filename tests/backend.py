@@ -148,6 +148,41 @@ def make_suite(tool, loop):
                         self.assertIn("invalid label", error)
                 inst["imm"] = original
 
+        def test_coff_library_fallback(self):
+            normal = {"name": "ordinary", "weak": True, "params": [], "return": "void",
+                      "code": [dict(op="ret")]}
+            fallback = normal | dict(name="optional", library_fallback=True)
+            module = dict(format="cfcpp.ir/1", functions=[normal, fallback])
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "weak.obj"
+                for target in ("x86_64-windows", "x86_64-windows-msvc", "aarch64-windows"):
+                    with self.subTest(target=target):
+                        ir = json.dumps(module | dict(target=target))
+                        optimized = tool("opt", "-O2", "-", input=ir)
+                        self.assertTrue(json.loads(optimized)["functions"][1]["library_fallback"])
+                        tool("codegen", "-o", obj, input=optimized)
+                        image = obj.read_bytes()
+                        start, count = struct.unpack_from("<II", image, 8)
+                        modes = {}
+                        index = 0
+                        while index < count:
+                            pos = start + 18 * index
+                            kind, aux = image[pos+16:pos+18]
+                            if kind == 105:  # IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                                self.assertEqual(aux, 1)
+                                default, search = struct.unpack_from("<II", image, pos + 18)
+                                self.assertEqual(default, index + 2)
+                                modes[image[pos:pos+8].rstrip(b"\0")] = search
+                            index += 1 + aux
+                        self.assertEqual(modes, {b"ordinary": 3, b"optional": 2})
+            for target, weak in (("x86_64-windows-msvc", False), ("x86_64-linux", True),
+                                 ("aarch64-darwin", True), ("vm", True)):
+                with self.subTest(target=target, weak=weak):
+                    bad = module | dict(target=target, functions=[fallback | dict(weak=weak)])
+                    error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
+                    self.assertIn("E.ir.verify", error)
+                    self.assertIn("library fallback", error)
+
         def test_coff_section_limits(self):
             cases = [(0xfeff, "x86_64-windows"), (0xff00, "x86_64-windows-msvc"),
                      (0x10003, "x86_64-windows")]

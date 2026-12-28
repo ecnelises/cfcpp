@@ -91,6 +91,7 @@ struct Symbol {
   Section section;
   uint32_t offset = 0, size = 0;
   bool local = false, weak = false;
+  bool library_fallback = false;
 };
 struct Segment : Bytes {
   vector<Reference> refs;

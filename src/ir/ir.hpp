@@ -154,6 +154,9 @@ struct Function {
   vector<Inst> code;
   bool local = false;
   bool weak = false;
+  // COFF weak external that searches archives before using this body.
+  // A strong reference from another unit still requires a definition.
+  bool library_fallback = false;
   bool variadic = false;
   bool constant = false;
   // +1 and -1 are process initialization and termination. A Microsoft
