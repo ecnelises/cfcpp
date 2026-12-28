@@ -743,6 +743,28 @@ The image reader verifies the pack positions from the type in an enclosing
 [fold](../tests/conformance/cases/modules/semantic-qualified-pack.cpp)
 or [call expansion](../tests/conformance/cases/modules/semantic-qualified-arg.cpp).
 
+An unqualified free `call` records its ordinary provider binding and
+`unqualified`. At instantiation the importer can add candidates by
+[argument-dependent lookup](../tests/conformance/cases/modules/semantic-lookup-friend.cpp).
+[Qualified calls](../tests/conformance/cases/modules/semantic-lookup-qualified.cpp)
+use only the recorded binding. Namespace functions and templates share
+a dense `order` within each interface. A template first declared before
+a [later definition](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
+can carry a distinct `definition_order`. The reader validates these
+positions and maps them into the importer's declaration index. This
+preserves the ordinary overloads visible at the definition even when
+[another template](../tests/conformance/cases/modules/semantic-lookup-late-template.cpp)
+is declared later. Calls with no ordinary binding and some calls through
+using-directives can still require replay.
+
+A declaration and its definition share a function pattern after merging
+[default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).
+A lone `void` denotes an empty parameter list. Substitution adjusts
+[array](../tests/conformance/cases/modules/semantic-parameter-matrix.cpp)
+and [function](../tests/conformance/cases/modules/semantic-parameter-function-type.cpp)
+parameters to pointers, preserving inner bounds and
+[references to arrays](../tests/conformance/cases/modules/semantic-parameter-array-reference.cpp).
+
 For calls such as `x.template read<T, N>()` the `dot-call` and
 `arrow-call` nodes preserve the receiver and an optional `template_args`
 array. A present but empty array excludes non-template overloads for

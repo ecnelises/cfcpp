@@ -1174,13 +1174,16 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
   if (callee->kind == N::Function) {
     string name = callee->text;
     auto object = callee->children.empty() ? nullptr : callee->arg();
-    auto explicit_list = explicit_template_args.contains(callee)
-                             ? &explicit_template_args.at(callee)
-                             : nullptr;
+    auto written = explicit_template_args.find(callee);
+    TemplateArguments explicit_list =
+        resolved ? TemplateArguments(*resolved)
+                 : TemplateArguments(written == explicit_template_args.end()
+                                         ? nullptr
+                                         : &written->second);
     auto block =
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
     bool spliced = callee->bits == 2 && callee->fn;
-    if (object && !resolved && !explicit_list && !spliced && !block &&
+    if (object && !explicit_list.specified && !spliced && !block &&
         name.ends_with("::operator=") && !ctx.overloads.contains(name) &&
         !ctx.generic.contains(name)) {
       if (args.size() != 1)
@@ -1223,21 +1226,11 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
     auto limit = definition_epoch();
     auto pinned = pinned_templates.find(callee);
     auto candidates = [&](const string &path) {
-      // A semantic member template-id has no tokens to reparse. Keep it
-      // on the ordinary member-call path for access and object handling.
-      if (resolved) {
-        if (!ctx.generic.contains(path))
-          return Overloads{};
-        return specialize(path, TemplateArguments(*resolved), args, loc,
-                          nullptr, object, nullptr, false, limit, probe,
-                          TemplateLookup::Ordinary, defaults);
-      }
       if (pinned != pinned_templates.end() && pinned->second) {
         ReflectedFunctions rf{pinned->second};
-        return specialize(path,
-                          explicit_list ? *explicit_list : TemplateArguments{},
-                          args, loc, nullptr, object, nullptr, false, limit,
-                          probe, TemplateLookup::Ordinary, defaults, &rf);
+        return specialize(path, explicit_list, args, loc, nullptr, object,
+                          nullptr, false, limit, probe,
+                          TemplateLookup::Ordinary, defaults, &rf);
       }
       return functions(path, args, loc, explicit_list, nullptr, object, nullptr,
                        false, limit, probe, TemplateLookup::Ordinary, defaults);

@@ -73,6 +73,7 @@ struct DependentType {
   std::optional<DependentType> projection(Context &ctx, const Template &def,
                                           size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;
+  bool dependent(const Template &def) const;
   Tokens canonical_tokens(const Template &def) const;
 };
 
@@ -383,6 +384,7 @@ struct DependentValue {
   string object_name;
   string callee_name;
   bool is_member_call = false;
+  bool unqualified_call = false;
   vector<ValuePattern> call_args;
   // Template arguments, requirements and lambda signatures share
   // restricted type-ids, with positional references into a template head.

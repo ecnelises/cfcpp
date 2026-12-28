@@ -1591,6 +1591,11 @@ bool Parser::merge_redeclaration(Template &def,
                    "export follows non-exported function template declaration",
                    "E.module.redeclaration");
       if (!def.forward) {
+        // The merge can insert defaults with renamed parameters, or
+        // carry attributes and contracts from the first declaration.
+        // Bind the effective signature before publishing the definition.
+        if (def.func_pattern)
+          def.func_pattern = DependentFunction::parse(ctx, def);
         // A specialization can be used between its declaration and the
         // definition. Keep its identity, even if parameter names change.
         auto old_params = previous->params;

@@ -68,8 +68,10 @@ library requirement with a reproducible example.
    namespace names and calls with strictly non-dependent arguments.
    [Mixed fixed parameters and literals](../tests/conformance/cases/templates/lookup-literal-adl.cpp)
    retain the definition-time ADL candidates, including built-in
-   arithmetic on fixed operands. Casts, queries and expanded function
-   arguments retain type dependence across folding. Check additional
+   arithmetic on fixed operands. [Nested template arguments](../tests/conformance/cases/templates/lookup-parameter-mixed.cpp)
+   preserve dependence even if the fixed and dependent specializations
+   coincide after substitution. Casts, queries and expanded
+   function arguments retain type dependence across folding. Check additional
    dependent operators and qualified lookup in nested instantiations.
    Conversion ranking covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp),
    [competing constructors and conversion functions](status.md#class-and-reference-initialization)
@@ -253,6 +255,11 @@ library requirement with a reproducible example.
    retain their [definitions](../tests/conformance/cases/modules/semantic-ordinary-plain.cpp)
    across independent imports. Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
    preserve qualification, argument packs, and virtual dispatch.
+   Rebuild definition-time [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
+   and add [ADL candidates](../tests/conformance/cases/modules/semantic-lookup-explicit-type.cpp)
+   for unqualified calls. Imported parameter types preserve
+   [adjustment](../tests/conformance/cases/modules/semantic-parameter-array-alias.cpp)
+   and [inherited defaults](../tests/conformance/cases/modules/semantic-parameter-default-type.cpp).
    [Explicit member template calls](../tests/conformance/cases/modules/semantic-memberid-ordered.cpp)
    now resolve against the substituted receiver. An
    [empty argument list](../tests/conformance/cases/modules/semantic-memberid-empty.cpp)

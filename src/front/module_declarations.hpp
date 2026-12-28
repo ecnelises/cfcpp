@@ -137,6 +137,7 @@ struct ModuleDeclarations {
     vector<string> hidden_in;
     string ordering;
     bool dll_import = false;
+    unsigned order = 0;
   };
   struct Field {
     string name;
@@ -559,6 +560,7 @@ struct ModuleDeclarations {
     std::optional<FunctionTemplate> function;
     ValuePattern constraint;
     vector<TemplateParameter> parameters;
+    unsigned order = 0, definition_order = 0;
   };
   struct Specialization {
     string primary;
@@ -654,7 +656,7 @@ struct ModuleDeclarations {
   void restore_friends(Context &ctx, const ModuleScope &scope,
                        const vector<Record *> &spec_records = {}) const;
   void capture_templates(const Context &ctx, const ModuleScope &scope);
-  void restore_templates(Context &ctx, ModuleScope &scope) const;
+  void restore_templates(Context &ctx, ModuleScope &scope, unsigned base) const;
   void capture_specializations(Context &ctx, const ModuleScope &scope);
   vector<Record *> declare_specializations(Context &ctx,
                                            ModuleScope &scope) const;

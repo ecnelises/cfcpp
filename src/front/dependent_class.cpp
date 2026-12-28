@@ -230,56 +230,19 @@ std::span<const Token> split_param_declarator(const Template &def,
                                               Tokens &ptype_buf) {
   pname.clear();
   ploc = decl_part.front().loc;
-  if (auto id = parameter_id(decl_part); id < decl_part.size())
-    check_template_binding(def, decl_part[id]);
-  for (size_t lp = 0; lp < decl_part.size(); ++lp) {
-    if (!decl_part[lp].is("("))
-      continue;
-    size_t rp = lp + 1;
-    int pd = 1;
-    while (rp < decl_part.size() && pd) {
-      if (decl_part[rp].is("("))
-        ++pd;
-      else if (decl_part[rp].is(")"))
-        --pd;
-      if (pd)
-        ++rp;
-    }
-    if (pd || rp + 1 >= decl_part.size() || !decl_part[rp + 1].is("[") ||
-        rp <= lp + 1)
-      continue;
-    bool ok = true;
-    for (size_t k = lp + 1; k + 1 < rp; ++k) {
-      const auto &t = decl_part[k];
-      if (!t.is("*") && !t.is("&") && !t.is("&&") && !t.is("const") &&
-          !t.is("volatile")) {
-        ok = false;
-        break;
-      }
-    }
-    const auto &cand = decl_part[rp - 1];
-    if (ok && cand.id() && !keyword(cand.text) &&
-        std::ranges::find(def.params, cand.text, &TemplateParam::name) ==
-            def.params.end()) {
-      pname = cand.text;
-      ploc = cand.loc;
-      ptype_buf.clear();
-      ptype_buf.reserve(decl_part.size() - 1);
-      for (size_t k = 0; k < decl_part.size(); ++k)
-        if (k != rp - 1)
-          ptype_buf.push_back(decl_part[k]);
-      return ptype_buf;
-    }
-  }
-  if (decl_part.size() >= 2 && decl_part.back().id() &&
-      !keyword(decl_part.back().text) &&
-      std::ranges::find(def.params, decl_part.back().text,
-                        &TemplateParam::name) == def.params.end()) {
-    pname = decl_part.back().text;
-    ploc = decl_part.back().loc;
-    return decl_part.first(decl_part.size() - 1);
-  }
-  return decl_part;
+  auto id = parameter_id(decl_part);
+  if (id == decl_part.size())
+    return decl_part;
+  // Keep array bounds and parenthesized declarators around the same
+  // identifier that deduction and redeclaration matching remove.
+  check_template_binding(def, decl_part[id]);
+  pname = decl_part[id].text;
+  ploc = decl_part[id].loc;
+  if (id + 1 == decl_part.size())
+    return decl_part.first(id);
+  ptype_buf.assign(decl_part.begin(), decl_part.end());
+  ptype_buf.erase(ptype_buf.begin() + id);
+  return ptype_buf;
 }
 
 // The same parameter declarations feed the signature and positional
@@ -292,6 +255,8 @@ struct ParameterNames {
   bool parse(Context &ctx, const Template &def, std::span<const Token> tokens,
              vector<DependentParameter> &params, ParameterForm form,
              string_view self_name = {}) {
+    if (tokens.size() == 1 && tokens.front().is("void"))
+      return true;
     FileSet seen;
     auto parts = split_argument_views(tokens);
     bool defaults = false;
@@ -2934,8 +2899,13 @@ void emit_canonical_value(Tokens &out, const Template &def,
       if (v.callee_template_args)
         emit_canonical_id(out, "template", v.loc);
       emit_canonical_id(out, v.callee_name, v.loc);
-    } else
+    } else if (v.unqualified_call)
+      emit_canonical_id(out, unqualified(v.callee_name), v.loc);
+    else {
+      if (!v.callee_name.contains("::"))
+        out.push_back({Kind::Punct, "::", v.loc});
       emit_canonical_qualified(out, v.callee_name, v.loc);
+    }
     if (v.callee_template_args) {
       const auto &args = *v.callee_template_args;
       out.push_back({Kind::Punct, "<", v.loc});
@@ -3098,6 +3068,18 @@ Tokens DependentValue::canonical_tokens(const Template &def) const {
   Tokens out;
   emit_canonical_value(out, def, *this);
   return out;
+}
+
+bool DependentType::dependent(const Template &def) const {
+  if (parameter || ttp_param || self_type || deduced())
+    return true;
+  if (fixed &&
+      std::ranges::none_of(layers, [](auto &l) { return bool(l.bound); }))
+    return false;
+  // Test the pattern, before substitution erases the distinction between
+  // an argument such as Box<Box<int>> and Box<Box<T>> for T = int.
+  return std::ranges::any_of(canonical_tokens(def),
+                             &Token::dependent_component);
 }
 
 Tokens DependentType::canonical_tokens(const Template &def) const {

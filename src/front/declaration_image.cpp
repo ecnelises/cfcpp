@@ -1011,6 +1011,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
         args.push_back(read_argument(arg, false));
     };
     auto &kind = part.at("kind").str();
+    require(part.get("unqualified").null() || kind == "call");
     require(part.get("template_args").null() || kind == "call" ||
             kind == "dot-call" || kind == "arrow-call");
     require(part.get("direct").null() || kind == "init" ||
@@ -1195,6 +1196,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
       auto &cname = part.at("callee").str();
       require(!cname.empty());
       node->callee_name = cname;
+      if (!part.get("unqualified").null())
+        node->unqualified_call = part.at("unqualified").boolean();
       read_template_arguments();
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
@@ -2271,6 +2274,8 @@ Json ModuleDeclarations::json() const {
               {"noexcept", f.no_throw},
               {"explicit_noexcept", f.explicit_noexcept},
               {"noreturn", f.no_return}};
+    if (f.order)
+      frow["order"] = f.order;
     if (f.c_link)
       frow["c_link"] = true;
     if (f.dll_import)
@@ -2306,6 +2311,11 @@ Json ModuleDeclarations::json() const {
              {"declaration", site(def.declaration)},
              {"exported", def.exported},
              {"parameters", template_parameters(def.parameters)}};
+    if (def.order) {
+      row["order"] = def.order;
+      if (def.definition_order != def.order)
+        row["definition_order"] = def.definition_order;
+    }
     if (def.constraint)
       row["constraint"] = def.constraint->json();
     if (def.is_partial) {
@@ -3356,9 +3366,30 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           {primary, site(srow), read_arguments(srow.at("arguments").array(), 0),
            std::move(v)});
     }
+  // Older images have no order metadata. For ordered images require a
+  // permutation, never an epoch or an index supplied by another unit.
+  size_t count = stored.at("templates").array().size() +
+                 stored.at("functions").array().size();
+  std::unordered_set<unsigned> positions;
+  auto read_order = [&](const Json &row) -> unsigned {
+    if (row.get("order").null())
+      return 0;
+    auto order = row.at("order").integer();
+    require(order > 0 && size_t(order) <= count &&
+            positions.insert(unsigned(order)).second);
+    return unsigned(order);
+  };
   for (auto &row : stored.at("templates").array()) {
     TypeTemplate entry{qualified(row), site(row), site(row, "declaration"),
                        row.at("exported").boolean()};
+    entry.order = read_order(row);
+    entry.definition_order = entry.order;
+    if (!row.get("definition_order").null()) {
+      auto point = row.at("definition_order").integer();
+      require(entry.order && point > 0 && size_t(point) >= entry.order &&
+              size_t(point) <= count);
+      entry.definition_order = unsigned(point);
+    }
     FileSet seen;
     entry.parameters = reader.template_head(row.at("parameters"), seen,
                                             !row.get("function").null());
@@ -4114,8 +4145,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     }
     require(!(is_constexpr || is_consteval || is_inline) || f.is_defaulted ||
             bool(f.return_expr));
+    f.order = read_order(row);
     result.functions.push_back(std::move(f));
   }
+  require(positions.empty() || positions.size() == count);
   if (!stored.get("using_directives").null())
     for (auto &row : stored.at("using_directives").array()) {
       auto &sp = row.at("space").str();

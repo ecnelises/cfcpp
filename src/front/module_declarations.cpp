@@ -593,8 +593,28 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       }
       signature.parameters.push_back(std::move(item));
     }
+    signature.order = f.first_declaration;
     result.functions.push_back(std::move(signature));
   }
+  // The image groups templates and functions separately. Compress their
+  // interleaved declaration points so an importer can reconstruct the
+  // ordinary overload set at each definition, independent of its own epoch.
+  vector<unsigned> points;
+  for (auto &entry : result.templates)
+    points.push_back(entry.order);
+  for (auto &fn : result.functions)
+    points.push_back(fn.order);
+  std::ranges::sort(points);
+  auto rank = [&](unsigned epoch) {
+    return unsigned(std::upper_bound(points.begin(), points.end(), epoch) -
+                    points.begin());
+  };
+  for (auto &entry : result.templates) {
+    entry.order = rank(entry.order);
+    entry.definition_order = rank(entry.definition_order);
+  }
+  for (auto &fn : result.functions)
+    fn.order = rank(fn.order);
   for (auto &ue : result.using_enums) {
     auto it = result.enums.find(ue.enum_name);
     if (it == result.enums.end() || !it->second.defined)
@@ -1356,7 +1376,12 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   }
   declare_records(ctx, scope);
   restore_enums(ctx, scope);
-  restore_templates(ctx, scope);
+  auto base = ctx.declarations.epoch;
+  auto count = functions.size() + templates.size();
+  if (count > UINT_MAX - base)
+    fail({}, "too many declarations in module interface", "E.module.image");
+  ctx.declarations.epoch += unsigned(count);
+  restore_templates(ctx, scope, base);
   auto spec_records = declare_specializations(ctx, scope);
   define_records(ctx, scope, spec_records);
   restore_nested_aliases(ctx, scope, spec_records);
@@ -1497,6 +1522,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         ctx.globals.contains(f.name))
       fail(loc, "conflicting module declarations", "E.module.image");
     auto entry = ctx.introduce_function(std::move(f));
+    if (signature.order)
+      entry->first_declaration = base + signature.order;
     ctx.check_c_name(*entry, entry->defined, loc);
     if (signature.dll_import)
       ctx.dll_linkage(entry->symbol, DllStorage::Import, loc,

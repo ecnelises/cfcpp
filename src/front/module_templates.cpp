@@ -340,6 +340,11 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
   for (auto def : ordered) {
     TypeTemplate entry{def->name.substr(prefix.size()), def->loc,
                        def->alias_location, def->exported && !def->partial};
+    entry.order = def->first_declaration;
+    entry.definition_order =
+        !def->body.empty() && def->body.front().lookup_epoch
+            ? def->body.front().lookup_epoch
+            : entry.order;
     entry.constraint = def->constraint_expr;
     if (def->partial && def->partial_pattern) {
       entry.is_partial = true;
@@ -744,8 +749,8 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
   return out;
 }
 
-void ModuleDeclarations::restore_templates(Context &ctx,
-                                           ModuleScope &scope) const {
+void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
+                                           unsigned base) const {
   // Parameter order and the permitted forms were checked when reading
   // the declaration. Rebind each type and default in its provider scope.
   auto restore_parameters =
@@ -797,7 +802,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.loc = entry.location;
     def.name = id;
     def.scope = scope_of(id);
-    def.first_declaration = ++ctx.declarations.epoch;
+    def.first_declaration =
+        entry.order ? base + entry.order : ++ctx.declarations.epoch;
     def.is_concept = entry.is_concept;
     def.partial = entry.is_partial;
     def.record = entry.record.has_value();
@@ -1135,6 +1141,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       }
       def.partial_pattern = std::move(pp);
     }
+    if (entry.definition_order && def.func_pattern)
+      def.capture_lookup(base + entry.definition_order);
     ctx.generic[id].push_back(&def);
     if (entry.exported && !entry.is_partial)
       scope.publish_template(ctx, id, def);

@@ -68,10 +68,20 @@ struct OverloadProbe {
 struct TemplateArguments {
   std::span<const Tokens> syntax;
   std::span<const TemplateArgument> resolved;
+  // An explicit empty list excludes non-template candidates, including
+  // any found through argument-dependent lookup.
+  bool specified = false;
   TemplateArguments() = default;
-  TemplateArguments(const vector<Tokens> &input) : syntax(input) {}
+  TemplateArguments(const vector<Tokens> *input) {
+    if (input) {
+      syntax = *input;
+      specified = true;
+    }
+  }
+  TemplateArguments(const vector<Tokens> &input)
+      : syntax(input), specified(true) {}
   explicit TemplateArguments(const vector<TemplateArgument> &input)
-      : resolved(input) {}
+      : resolved(input), specified(true) {}
   size_t size() const { return syntax.size() + resolved.size(); }
 };
 
@@ -293,7 +303,7 @@ class Parser {
   using CandidateDefaults =
       std::unordered_map<const Function *, vector<TemplateDefault>>;
   Overloads functions(const string &name, const Args &args, Loc loc,
-                      const vector<Tokens> *explicit_list = nullptr,
+                      TemplateArguments explicit_list = {},
                       const AssociatedClasses *associated = nullptr,
                       Expr object = nullptr, Ty address_target = nullptr,
                       bool implicit = false, unsigned limit = 0,
@@ -301,7 +311,7 @@ class Parser {
                       TemplateLookup lookup = TemplateLookup::Ordinary,
                       CandidateDefaults *defaults = nullptr);
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
-                            const vector<Tokens> *explicit_list = nullptr,
+                            TemplateArguments explicit_list = {},
                             Overloads initial = {},
                             OverloadProbe *probe = nullptr,
                             CandidateDefaults *defaults = nullptr,
@@ -646,8 +656,9 @@ class Parser {
   const Variable *namespace_initializer = nullptr;
   // [temp.dep.candidate] Only ordinary namespace lookup is limited to
   // the definition context. ADL also searches at instantiation.
+  unsigned semantic_epoch = 0;
   unsigned definition_epoch() const {
-    return tokens.empty() ? 0 : tokens.front().lookup_epoch;
+    return tokens.empty() ? semantic_epoch : tokens.front().lookup_epoch;
   }
   SemanticContext semantic_context() const {
     return {ctx.declarations,       definition_epoch(),

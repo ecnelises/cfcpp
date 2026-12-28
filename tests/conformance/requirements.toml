@@ -4768,6 +4768,41 @@ positive = ["modules/semantic-memberid-scalar", "modules/semantic-memberid-type"
 negative = ["diagnostics/disambiguate-member-template-not-template"]
 boundary = ["modules/semantic-memberid-empty", "modules/semantic-memberid-receiver", "modules/semantic-memberid-staticcall", "modules/semantic-memberid-nested", "modules/semantic-memberid-ordered", "modules/semantic-memberid-chain", "modules/semantic-memberid-requirement", "modules/semantic-memberid-freeempty", "modules/semantic-memberid-argpack"]
 
+[semantic-module-call-lookup]
+clause = "temp.dep.candidate"
+claim = "Preserve the ordinary candidate set at the definition of an imported template, extending only unqualified calls by argument-dependent lookup, including explicit template-ids."
+support = "partial"
+positive = ["modules/semantic-lookup-ordinary", "modules/semantic-lookup-friend", "modules/semantic-lookup-nontemplate", "modules/semantic-lookup-namespace", "modules/semantic-lookup-explicit-type", "modules/semantic-lookup-overload", "modules/semantic-lookup-default", "modules/semantic-lookup-definition", "modules/semantic-lookup-explicit-value", "modules/semantic-lookup-constrained"]
+boundary = ["modules/semantic-lookup-qualified", "modules/semantic-lookup-empty", "modules/semantic-lookup-late", "modules/semantic-lookup-late-function", "modules/semantic-lookup-late-template", "modules/semantic-lookup-qualified-late", "modules/semantic-lookup-conversion", "modules/semantic-lookup-mixed", "modules/semantic-lookup-late-explicit"]
+
+[semantic-parameter-defaults]
+clause = "dcl.fct.default"
+claim = "Merge function parameter defaults when forming a module template pattern, retaining bindings across parameter renaming."
+support = "partial"
+positive = ["modules/semantic-parameter-prior-default", "modules/semantic-parameter-default-type", "modules/semantic-parameter-renamed"]
+boundary = ["modules/semantic-parameter-unnamed"]
+
+[semantic-parameter-adjustment]
+clause = "dcl.fct"
+claim = "Adjust array or function parameters of imported templates after substitution while preserving references, inner extents and overload order."
+support = "partial"
+positive = ["modules/semantic-parameter-array", "modules/semantic-parameter-matrix", "modules/semantic-parameter-array-alias"]
+boundary = ["modules/semantic-parameter-void", "modules/semantic-parameter-array-unnamed", "modules/semantic-parameter-array-order", "modules/semantic-parameter-array-type", "modules/semantic-parameter-function-type", "modules/semantic-parameter-array-reference"]
+
+[parameter-operator-lookup-point]
+clause = "temp.dep.candidate"
+claim = "Keep definition-time operator lookup for a fixed class template specialization while allowing later ADL candidates for dependent operands with the same substituted type."
+support = "partial"
+positive = ["templates/lookup-parameter-nested", "templates/lookup-parameter-value", "templates/lookup-parameter-ref"]
+boundary = ["templates/lookup-parameter-mixed", "templates/lookup-parameter-expr", "templates/lookup-parameter-alias"]
+
+[semantic-dependent-call-id]
+clause = "temp.dep.candidate"
+claim = "Determine ADL visibility for imported explicit template-ids from type and value patterns before substitution."
+support = "partial"
+positive = ["modules/semantic-lookup-fixed-type", "modules/semantic-lookup-fixed-value", "modules/semantic-lookup-fixed-scalar"]
+boundary = ["modules/semantic-lookup-fixed-nested", "modules/semantic-lookup-fixed-mixed"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

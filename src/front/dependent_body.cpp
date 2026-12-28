@@ -15,13 +15,19 @@ void Parser::instantiate_parameters(
     auto add = [&](const Scope &binding, string name) {
       auto pt =
           require_input(tp.type.substitute(ctx, def, binding, self_type, this));
-      if (!pt || pt->k == K::Void || pt->array())
+      if (!pt || pt->k == K::Void)
         diagnostic(tp.loc,
                    f.ctor ? "invalid parameter type in template constructor"
                           : "invalid parameter type in function template");
+      // [dcl.fct] Substitute first. An alias or a type parameter can
+      // itself denote an array or a function.
+      if (pt->array() || pt->k == K::Fn)
+        pt = ty.decay(pt);
       auto *param =
           ctx.variable(std::move(name), pt, tp.loc, Storage::Parameter);
       param->object_parameter = tp.is_object_param;
+      param->nondependent_parameter =
+          !f.owner && tp.expansion.empty() && !tp.type.dependent(def);
       if (tp.default_value)
         save_default(param, signature.defer(tp.default_value, template_depth));
       f.params.push_back(param);

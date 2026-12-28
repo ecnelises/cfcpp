@@ -3393,6 +3393,61 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_call_lookup(self):
+            def inspect(name, items):
+                if name not in ("lookup-ordinary", "lookup-qualified", "lookup-definition"):
+                    return []
+                entry = items["run"]
+                call = entry["function"]["return_expr"]
+                self.assertEqual(call["kind"], "call")
+                if name == "lookup-qualified":
+                    self.assertNotIn("unqualified", call)
+                else:
+                    self.assertIs(call["unqualified"], True)
+                changes = [(entry, {"order": 0}), (entry, {"order": 99}),
+                           (entry, {"definition_order": 99}),
+                           (call, {"unqualified": "true"}),
+                           (call["arguments"][0], {"unqualified": True})]
+                if name == "lookup-definition":
+                    self.assertEqual(entry["order"], 1)
+                    self.assertEqual(entry["definition_order"], 2)
+                    changes += [(entry, {"order": 2}), (entry, {"definition_order": 0})]
+                else:
+                    self.assertEqual(entry["order"], 2)
+                    changes += [(entry, {"definition_order": 1})]
+                return changes
+
+            self.check_template_bindings(
+                ("lookup-ordinary", "lookup-friend", "lookup-nontemplate",
+                 "lookup-qualified", "lookup-namespace", "lookup-explicit-type",
+                 "lookup-empty", "lookup-overload", "lookup-late", "lookup-late-function",
+                 "lookup-late-template", "lookup-default", "lookup-definition",
+                 "lookup-qualified-late", "lookup-explicit-value", "lookup-conversion",
+                 "lookup-mixed", "lookup-late-explicit", "lookup-constrained",
+                 "parameter-prior-default", "parameter-default-type", "parameter-renamed",
+                 "parameter-unnamed", "parameter-void", "parameter-array",
+                 "parameter-array-unnamed", "parameter-matrix", "parameter-array-alias",
+                 "parameter-array-order", "parameter-array-type", "parameter-function-type",
+                 "parameter-array-reference", "lookup-fixed-value", "lookup-fixed-type",
+                 "lookup-fixed-scalar", "lookup-fixed-mixed", "lookup-fixed-nested"),
+                inspect)
+
+        def test_semantic_lookup_deleted(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_lookup_ordinary.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_lookup_ordinary.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_lookup_ordinary.cppm").unlink()
+            self.write("use.cpp", """import semantic_lookup_ordinary;
+namespace N {
+struct X { operator long() const { return 42; } };
+int pick(X) = delete;
+}
+int main() { return run(N::X{}); }
+""")
+            self.diagnostic("E.overload.deleted", *flags, "-fsyntax-only",
+                            "--module-file=api.cfmi", "use.cpp")
+
         def test_semantic_member_template_id(self):
             def inspect(name, items):
                 if name not in ("memberid-scalar", "memberid-type", "memberid-value",

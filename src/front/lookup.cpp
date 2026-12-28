@@ -451,7 +451,7 @@ Overloads Parser::converting_constructors(const string &name, const Args &args,
 }
 
 Overloads Parser::functions(const string &name, const Args &args, Loc loc,
-                            const vector<Tokens> *explicit_list,
+                            TemplateArguments explicit_list,
                             const AssociatedClasses *associated, Expr object,
                             Ty address_target, bool implicit, unsigned limit,
                             OverloadProbe *probe, TemplateLookup lookup,
@@ -469,8 +469,8 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
     for (auto f : it->second) {
       if (later_member(f) ||
           context.later(name, f, limit, excluded.limit ? &excluded : nullptr) ||
-          f->block_only || explicit_list || (implicit && f->explicit_ctor) ||
-          (generic && f->function_template))
+          f->block_only || explicit_list.specified ||
+          (implicit && f->explicit_ctor) || (generic && f->function_template))
         continue;
       if ((f->hidden_in.empty() && (!foreign || f->exported)) ||
           (associated && std::ranges::any_of(f->hidden_in, [&](auto r) {
@@ -483,9 +483,8 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
     probe->exclude(excluded.excluded, true);
   if (generic) {
     auto selected =
-        specialize(name, explicit_list ? *explicit_list : vector<Tokens>{},
-                   args, loc, associated, object, address_target, implicit,
-                   limit, probe, lookup, defaults);
+        specialize(name, explicit_list, args, loc, associated, object,
+                   address_target, implicit, limit, probe, lookup, defaults);
     result.insert(result.end(), selected.begin(), selected.end());
   }
   if (!args.empty() && !ctx.inheriting.empty()) {
@@ -720,7 +719,7 @@ struct Associations {
 } // namespace
 
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
-                                  const vector<Tokens> *explicit_list,
+                                  TemplateArguments explicit_list,
                                   Overloads initial, OverloadProbe *probe,
                                   CandidateDefaults *defaults,
                                   bool expanded_pack) {
@@ -745,9 +744,9 @@ Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
         e->children, [&](Expr arg) { return arg && visit(visit, arg); });
   };
   auto dependent_id = [&] {
-    return explicit_list && std::ranges::any_of(*explicit_list, [](auto &part) {
-             return std::ranges::any_of(part, &Token::dependent_component);
-           });
+    return std::ranges::any_of(explicit_list.syntax, [](auto &part) {
+      return std::ranges::any_of(part, &Token::dependent_component);
+    });
   };
   if (limit &&
       (expanded_pack || dependent_id() ||

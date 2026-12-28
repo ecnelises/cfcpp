@@ -555,6 +555,8 @@ Json DependentValue::json(bool field_initializer) const {
       args.push_back(a->json());
     result["kind"] = is_member_call ? "member-call" : "call";
     result["callee"] = callee_name;
+    if (unqualified_call)
+      result["unqualified"] = true;
     result["arguments"] = std::move(args);
   } else if ((op == "sizeof" || op == "alignof") && cast_kind) {
     result["kind"] = op + "-scalar";
@@ -2040,6 +2042,7 @@ struct ValueReader : ValueScope {
                       vector<ValuePattern> parsed_args;
                       if (call_arguments(parsed_args, depth)) {
                         node->callee_name = std::move(rel_fn);
+                        node->unqualified_call = !spelling.contains("::");
                         node->callee_template_args = std::move(parsed_targs);
                         node->call_args = std::move(parsed_args);
                         parsed_id = true;
@@ -2067,6 +2070,7 @@ struct ValueReader : ValueScope {
                 node->is_member_call = true;
                 node->callee_name = spelling;
               } else if (!mod_prefix.empty()) {
+                node->unqualified_call = !spelling.contains("::");
                 string rel_fn;
                 if (DependentValue::lookup_function(
                         ctx, def, mod_prefix, spelling, parsed_args.size(),
@@ -3381,6 +3385,9 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                                                                : def.owner));
   p.fn = enclosing_function;
   p.self = self;
+  p.ns = def.scope;
+  if (!def.body.empty())
+    p.semantic_epoch = def.body.front().lookup_epoch;
   auto bound_type = [&](size_t index, const Loc &loc,
                         bool as_template = false) -> Ty {
     if (bindings && index < bindings->size())
@@ -3870,39 +3877,34 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       Args eval_args;
       if (auto result = call_arguments(eval_args); !result)
         return std::unexpected(result.error());
-      if (!node.callee_template_args && !ctx.generic.contains(full)) {
-        auto it = ctx.overloads.find(full);
-        if (it != ctx.overloads.end() && it->second.size() == 1) {
-          auto *f = it->second.front();
-          if (f->owner || f->local || f->variadic || f->is_deleted)
-            return failure("invalid module function '" + node.callee_name + "'",
-                           "E.init.member", node.loc);
-          if (f->params.size() != eval_args.size())
-            return failure("argument count mismatch calling '" +
-                               node.callee_name + "'",
-                           "E.init.member", node.loc);
-          return p.invoke(f, std::move(eval_args), nullptr, node.loc);
-        }
-      }
       try {
-        Overloads set;
+        // Ordinary lookup is bound in the defining module. Only an
+        // unqualified call can add candidates from associated namespaces.
+        auto callee = ctx.make(N::Function, node.loc, nullptr, {}, full);
+        if (node.unqualified_call)
+          p.unqualified_calls.insert(callee);
+        vector<TemplateArgument> targs;
         if (node.callee_template_args) {
           if (!ctx.generic.contains(full))
             return failure("expected a function template", "E.template",
                            node.loc);
-          vector<TemplateArgument> targs;
           auto r =
               append_arguments(targs, *node.callee_template_args, node.loc);
           if (!r)
             return std::unexpected(r.error());
-          set =
-              p.specialize(full, TemplateArguments(targs), eval_args, node.loc);
-        } else {
-          set = p.functions(full, eval_args, node.loc);
+          for (auto &arg : *node.callee_template_args) {
+            if ((arg.pattern && pattern_type(arg.pattern).dependent(def)) ||
+                (arg.type && arg.type->type_param) ||
+                (arg.expression &&
+                 std::ranges::any_of(arg.expression->canonical_tokens(def),
+                                     &Token::dependent_component))) {
+              callee->type_dependence = TypeDependence::Dependent;
+              break;
+            }
+          }
         }
-        auto *chosen =
-            p.resolve(set, eval_args, nullptr, node.loc, node.callee_name);
-        return p.invoke(chosen, std::move(eval_args), nullptr, node.loc);
+        return p.call(callee, std::move(eval_args), node.loc,
+                      node.callee_template_args ? &targs : nullptr);
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
                        node.loc);
