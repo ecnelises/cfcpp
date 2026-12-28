@@ -45,8 +45,11 @@ translation unit at a time and compares both objects and executables.
 
 ### Rebuilding and running module tests
 
-The MSVC Release build at `231fccb7` passed 14/14 CTest entries including
-253/253 module tests. Two additional comparisons exercised independent
+The MSVC Release builds at `231fccb7`, `362dca8a` and `d15fd097` each
+passed all 14 CTest entries, including 253 module tests. At `d15fd097`
+the compiler also emitted Microsoft x64 objects for all six changed
+frontend sources. This targeted check omitted the link step.
+Two additional comparisons at `231fccb7` exercised independent
 compilation with both Windows targets and the VM. Providers emitted
 semantic images without source tokens and separate COFF objects or VM
 CFIR. Consumers compiled after removal of the provider sources. Positive

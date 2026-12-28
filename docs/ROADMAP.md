@@ -125,7 +125,10 @@ library requirement with a reproducible example.
    Extend dependency tracking to changes in
    lookup results before reusing instantiations across translations.
    Keep the original class pack in a [trailing constraint](../tests/conformance/cases/diagnostics/member-pack-order-pair.cpp)
-   for partial ordering. Expand the bound pack for satisfaction. An
+   and its [member aliases](../tests/conformance/cases/templates/constraint-member-pack-empty.cpp)
+   for partial ordering. Check the [current instantiation](../tests/conformance/cases/diagnostics/constraint-current-reversed.cpp)
+   by argument position before selecting qualified aliases. Expand the
+   bound pack for satisfaction. An
    [imported transfer declaration](../tests/conformance/cases/modules/semantic-transfer-constraint-move-inhibit-copy.cpp)
    can still suppress an implicit copy when its requirement is false.
    Extend the same separation of declaration, eligibility and selection

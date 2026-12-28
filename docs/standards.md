@@ -33,16 +33,16 @@ configurations and do not measure the fraction of a standard implemented.
 ## Class template constraints and aliases on Windows
 
 The [inventory](../tests/conformance/README.md#standards-inventory)
-at `231fccb7` contains 14,437 independent test files. Of 751 reviewed
-requirements, 140 are marked implemented and 611 partial. The following
+at `d15fd097` contains 14,595 independent test files. Of 768 reviewed
+requirements, 140 are marked implemented and 628 partial. The following
 counts describe the examples and the draft labels they cite. Each file
 can apply to more than one edition.
 
 | Edition | Applicable sources | Distinct labels cited / indexed |
 | --- | ---: | ---: |
-| C++20 | 10,444 | 1,555 / 2,464 |
-| C++23 | 11,717 | 1,779 / 3,003 |
-| C++26 | 14,331 | 2,140 / 3,460 |
+| C++20 | 10,602 | 1,555 / 2,464 |
+| C++23 | 11,875 | 1,779 / 3,003 |
+| C++26 | 14,489 | 2,140 / 3,460 |
 
 At `406654dc`, 172 sources exercised ordering with parameters of the
 enclosing template. Each of the VM and the two Windows profiles passed
@@ -58,6 +58,28 @@ It accepted five negative cases in all three modes, including two
 [distinct enclosing parameters](../tests/conformance/cases/diagnostics/module-member-map-alias-position.cpp)
 bound to the same type. GCC 14 and Clang 19 rejected those cases in
 C++20 mode.
+
+At `362dca8a`, 61 files exercised abstract declarators in constraints.
+The VM and both Windows profiles each passed 276 executions and 45
+diagnostics. A wider VM check passed 23,571 observations from
+5,858 sources, with some overlap. GCC 14 and Clang 19 agreed with
+all 61 in C++20. MSVC 19.52 agreed on 171 of 183 observations
+across three editions. In each mode it
+accepted two negative cases with a fixed argument or element type and
+reported ambiguity for pointers to [array](../tests/conformance/cases/templates/constraint-declarator-member-array.cpp)
+and [function](../tests/conformance/cases/templates/constraint-declarator-member-function.cpp)
+members.
+
+At `d15fd097`, 97 more files covered the current instantiation and
+class packs in aliases. Each of the three cfcpp targets passed 432
+executions and 75 diagnostic checks. In C++20 Clang 19 agreed on all
+97 and GCC 14 on 96. GCC accepted the [parenthesized constant](../tests/conformance/cases/diagnostics/constraint-current-parenthesized.cpp).
+The [current instantiation rules](https://timsong-cpp.github.io/cppwp/n5050/temp.dep.type)
+distinguish `X<(N)>` from `X<N>` in this example.
+MSVC 19.52 matched 108 of 291 expectations. In each mode it accepted
+18 negative cases, reported ambiguity for 41 positive cases and reported
+C7752 on one positive case and at an unexpected location on one negative
+case. The two Windows target runs use cfcpp for overload resolution.
 
 ## Constrained special members and immediate signatures
 
@@ -108,10 +130,21 @@ is required. These outcomes depend on language and library availability,
 diagnostic locations and target behavior. Each discrepancy needs separate
 review before changing a test or drawing conclusions about conformance.
 
-On the same tree, a GCC 14 build under WSL passed all 56,470
-`x86_64-linux` observations from 12,782 sources, including 48,578
-executions. An earlier Windows VM run at `c266b77b` passed all
-57,875 observations from 13,074 sources.
+On the same tree each native target used 12,782 sources.
+Each row includes 6,310 translation checks, 1,582
+verification checks and 48,578 attempted executions.
+
+| Target | C++20 | C++23 | C++26 | All editions |
+| --- | ---: | ---: | ---: | ---: |
+| `x86_64-windows` | 15,958/15,958 | 18,175/18,175 | 22,337/22,337 | 56,470/56,470 |
+| `x86_64-windows-msvc` | 15,951/15,958 | 18,168/18,175 | 22,330/22,337 | 56,449/56,470 |
+| `x86_64-linux` | 15,958/15,958 | 18,175/18,175 | 22,337/22,337 | 56,470/56,470 |
+
+The Linux run used GCC 14 under WSL. The same 21 Windows launch errors
+and 72 denied symbolic link operations documented [below](#matrices-at-fe974738)
+recurred. No other Windows observations failed or were skipped.
+An earlier Windows VM run at `c266b77b` passed all 57,875 observations
+from 13,074 sources.
 
 ## Matrices at `fe974738`
 

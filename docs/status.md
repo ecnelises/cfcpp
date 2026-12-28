@@ -691,8 +691,20 @@ in [`using Q = T*; Q *a, b;`](../tests/conformance/cases/modules/semantic-member
 the shared type of both declarators already has one pointer layer.
 The [type reader](../src/front/dependent.cpp) applies cv-qualification
 and reference collapsing to that shared type before adding the declarator
-layers. Complex function-pointer aliases and qualified names in nested
-classes still need additional coverage.
+layers.
+
+For [constraint mappings](../src/front/redeclaration.cpp), an alias
+preserves the position at which a declarator would supply a name.
+With `using A = T[4]`, the argument `A*` denotes `T(*)[4]`. Likewise a
+pointer to an alias for a function keeps its parameter types, return
+type and exception specification. The enclosing class contributes its
+own template arguments, including the [partial specialization pattern](../tests/conformance/cases/templates/constraint-current-partial.cpp).
+`X<T,U>::P` and `X<U,T>::P` can have different mappings even when a
+caller supplies the same type twice. For a [typedef with several
+declarators](../tests/conformance/cases/templates/constraint-member-pack-list-callback.cpp)
+the parser keeps the original pack between declaration boundaries before
+expansion. This also works when the pack has no elements. Strict semantic
+module import still has limits for callbacks and qualified member types.
 
 For C++26 [constraint normalization](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.normal),
 the [ordering pass](../src/front/order.cpp) substitutes a known concept
