@@ -223,8 +223,11 @@ void Record::layout_dispatch(Target target) {
     virtual_destructor |= r->virtual_destructor;
   }
   auto first = std::ranges::find(bases, false, &Variable::is_virtual_base);
-  if (dynamic &&
-      (first == bases.end() || !(*first)->type->record->polymorphic())) {
+  bool primary = first != bases.end() && (*first)->type->record->polymorphic();
+  if (microsoft && virtual_bases.empty() && !bases.empty() &&
+      (dynamic || !standard_layout(type)))
+    primary = place_microsoft_bases(*this, target);
+  if (dynamic && !primary) {
     // This record introduces its own primary dispatch pointer.
     align = std::max(pointer_align, align);
     auto shift = std::max(8, align);

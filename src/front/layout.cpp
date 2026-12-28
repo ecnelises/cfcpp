@@ -264,7 +264,7 @@ bool incoming_conflicts(const Record &record, const Variable *stop, Ty incoming,
   if (incoming->array()) {
     if (incoming->count <= 0 || incoming->elem->size() <= 0)
       return false;
-    int limit = std::max(1, record.size);
+    int limit = record.size + 1;
     int stride = incoming->elem->size();
     for (int i = 0; i < incoming->count && incoming_offset + i * stride < limit;
          ++i)
@@ -470,6 +470,83 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
   event.finish("complete");
 }
 
+static void reflow_members(Record &record, const Target &target) {
+  record.used_bits = record.unit_bytes = 0;
+  for (auto field : declarations(&record))
+    place_field(record, *field, target);
+}
+
+// A chain of single empty bases contributes no bytes when embedded.
+// Consecutive empty bases, however, already occupy distinct positions.
+static bool zero_size_base(Ty type) {
+  if (!empty_class(type))
+    return false;
+  while (!type->record->bases.empty()) {
+    if (type->record->bases.size() != 1)
+      return false;
+    type = type->record->bases.front()->type;
+  }
+  return true;
+}
+
+static bool leading_empty_base(Ty type) {
+  while (!type->record->bases.empty() && !type->record->polymorphic())
+    type = type->record->bases.front()->type;
+  return empty_class(type);
+}
+
+// In Microsoft's default layout an empty base can share the next member's
+// storage. Keep a gap when the previous base itself ends in an empty
+// subobject and the next one starts with an empty base.
+static bool trailing_empty_object(Ty type) {
+  for (;;) {
+    Ty last = nullptr;
+    int offset = -1;
+    for (auto field : type->record->fields) {
+      auto t = field->type;
+      while (t->array())
+        t = t->elem;
+      if (t->object() && field->offset >= offset) {
+        offset = field->offset;
+        last = t;
+      }
+    }
+    if (!last)
+      return empty_class(type);
+    type = last;
+  }
+}
+
+bool place_microsoft_bases(Record &record, const Target &target) {
+  // Only change physical offsets. Construction and destruction still
+  // traverse the declared base list in [class.base.init] order.
+  bool primary = false;
+  Ty previous = nullptr;
+  record.size = 0;
+  for (bool dynamic : {true, false}) {
+    for (auto base : record.bases) {
+      auto t = base->type;
+      if (t->record->polymorphic() != dynamic)
+        continue;
+      primary |= dynamic;
+      bool trailing = !dynamic && previous && trailing_empty_object(previous);
+      int gap = trailing && leading_empty_base(t);
+      base->offset = int(align_up(record.size + gap, base->alignment));
+      if (trailing)
+        while (incoming_conflicts(record, base, t, base->offset))
+          base->offset = int(align_up(base->offset + 1, base->alignment));
+      int bytes = zero_size_base(t) ? 0 : t->record->base_size();
+      if (int64_t(base->offset) + bytes > INT_MAX / 2)
+        fail(base->loc, "class size exceeds implementation limit",
+             "E.class.size");
+      record.size = base->offset + bytes;
+      previous = t;
+    }
+  }
+  reflow_members(record, target);
+  return primary;
+}
+
 static void place_empty_bases(Record &record, const Target &target) {
   if (record.bases.empty() || !standard_layout(record.type))
     return;
@@ -482,9 +559,7 @@ static void place_empty_bases(Record &record, const Target &target) {
       size = base->type->record->base_size();
   }
   record.size = size;
-  record.used_bits = record.unit_bytes = 0;
-  for (auto field : declarations(&record))
-    place_field(record, *field, target);
+  reflow_members(record, target);
 }
 
 void finish_layout(Record &record, const Target &target) {
@@ -492,6 +567,7 @@ void finish_layout(Record &record, const Target &target) {
   // Microsoft lays out the non-virtual part of a base before rounding
   // for an alignment on the class itself. A derived member can use
   // that final padding, but not padding required by an aligned field.
+  int natural = record.align;
   auto requested = record.declared_alignment.requested;
   if (target.abi == Target::MSVC && requested > record.align) {
     if (!record.embedded_size)
@@ -506,6 +582,26 @@ void finish_layout(Record &record, const Target &target) {
     stride = std::max({std::min(stride, int(record.end_packing)), requested,
                        record.required_alignment});
   record.size = int(align_up(std::max(1, record.size), stride));
+  // [intro.object] Even a zero-size base needs an address inside
+  // the object. MSVC adjusts a trailing empty base to the last byte
+  // of the non-virtual part, before class alignment is applied.
+  if (target.windows_x64() && target.abi == Target::MSVC &&
+      record.virtual_bases.empty()) {
+    int end = record.base_size();
+    for (auto base : record.bases) {
+      if (base->offset != end || !zero_size_base(base->type))
+        continue;
+      if (!incoming_conflicts(record, nullptr, base->type, end - 1)) {
+        base->offset = end - 1;
+        base->alignment = 1;
+      } else {
+        // Never give two subobjects of the same type one address.
+        if (record.embedded_size)
+          record.embedded_size = int(align_up(end + 1, natural));
+        record.size = std::max(record.size, int(align_up(end + 1, stride)));
+      }
+    }
+  }
   record.complete = true;
 }
 } // namespace cf::front

@@ -42,6 +42,29 @@ automatic object to the CFIR allocation. The [IR regression](../tests/run.py)
 checks the emitted requests for the VM, x86-64, AArch64, RISC-V and
 WebAssembly.
 
+## Non-virtual bases on Microsoft x64
+
+On `x86_64-windows-msvc`, classes without virtual bases place the
+bases with a leading virtual function pointer first, in declaration
+order within each group. The first such base supplies the primary
+pointer. The [mixed object and DLL test](../tests/abi/msvc_virtual_layout.cpp)
+compares pointers, ordinary and bit-field members, array strides and
+calls through both dispatch tables. [Construction and destruction](../tests/conformance/cases/language/polymorphic-base-order.cpp)
+still follow the order prescribed by [class.base.init](https://timsong-cpp.github.io/cppwp/n5050/class.base.init).
+
+An empty base can share storage with the next member. Consecutive
+empty bases can require padding. A [trailing empty base](../tests/conformance/cases/language/empty-base-trailing.cpp)
+must have an address inside the complete object. In the single-pointer
+example MSVC 19.52 gave the constructor and static conversion byte 7,
+but returned byte 8 from an RTTI cross-cast. cfcpp uses byte 7 for all
+three operations. Avoid exchanging RTTI for such classes across runtimes.
+
+cfcpp preserves the common address of the bases of a standard-layout
+class, and keeps [similar subobjects](../tests/conformance/cases/language/empty-base-distinct-array.cpp)
+distinct, including nested array elements. Some MSVC layouts differ
+on these boundaries. See [intro.object](https://timsong-cpp.github.io/cppwp/n5050/intro.object)
+and [class.mem.general](https://timsong-cpp.github.io/cppwp/n5050/class.mem.general).
+
 ## Implementation-defined choice for bit-field
 
 All current targets use little-endian byte order. Allocation units utilize the storage size and alignment of the declared type, with enumerations using their underlying type. Adjacent non-zero-width bit-fields within the same structure share a single unit if their sizes are consistent and sufficient remaining bits are available, placed from least significant to most significant bits. A single field does not span across units. An anonymous zero-width field terminates the current unit and aligns the subsequent starting position to the type of that field. Bits exceeding the capacity of the declared type serve as padding. During writes, the storable low-order bits are preserved, and signed integer fields are read out as two's complement.
