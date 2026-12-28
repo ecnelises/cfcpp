@@ -55,8 +55,11 @@ library requirement with a reproducible example.
    Conversion ranking covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp),
    [competing constructors and conversion functions](status.md#class-and-reference-initialization)
    and [heterogeneous lists with several worst conversions](SEMANTIC-ARCHITECTURE.md#compare-lists-with-several-worst-conversions).
-   Track CWG 2492 and extend ordering checks to alternative conversion
-   templates with different constraints.
+   [Conversion templates](../tests/conformance/cases/templates/conversion-template-subsumption.cpp)
+   compare result patterns and corresponding constraints. A specialization
+   must leave an [exact match](../tests/conformance/cases/initialization/conversion-template-result.cpp)
+   even with a fixed return type. Track CWG 2492 and extend deduction
+   through nested declarators and non-deduced return types.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed

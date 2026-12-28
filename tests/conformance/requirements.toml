@@ -4220,6 +4220,14 @@ positive = ["initialization/conversion-function-nearer-source"]
 negative = ["diagnostics/conversion-function-nearer-deleted", "diagnostics/conversion-function-unrelated"]
 boundary = ["initialization/conversion-function-object-first"]
 
+[conversion-template-result]
+clause = "over.ics.user"
+claim = "Require an exact match after a conversion function template, including when the result has no deducible parameter. Allow qualification, function pointer conversions and decay."
+support = "partial"
+positive = ["initialization/conversion-template-result", "initialization/conversion-template-exact-result"]
+negative = ["diagnostics/conversion-template-promotion"]
+boundary = ["initialization/conversion-template-pointer-result"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -14,6 +14,28 @@ bool compatible_ptr(Ty a, Ty b) {
           includes_cv(b->elem, a->elem)) ||
          qualification_value(a, b);
 }
+// [temp.deduct.conv, over.ics.user] After substituting defaults and
+// non-deduced operands the result still has to match the destination.
+// Only exact matches, including qualification and function pointer
+// conversions, can follow a conversion function template.
+bool conversion_template_result(TypeSystem &ty, Ty from, Ty to) {
+  if (from->ref())
+    from = from->elem;
+  if (to->ref())
+    to = to->elem;
+  else
+    from = ty.decay(from);
+  if (qualification_value(from, to))
+    return true;
+  if (!(from->ptr() && to->ptr()) &&
+      !(from->member() && to->member() && from->record == to->record))
+    return false;
+  auto f = from->elem, t = to->elem;
+  return f->k == K::Fn && t->k == K::Fn && f->no_throw && !t->no_throw &&
+         ty.signature(f, f->function_const, f->function_volatile,
+                      f->function_ref, false) == t;
+}
+
 Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
   bool c = a->is_const || b->is_const;
   bool v = a->is_volatile || b->is_volatile;
@@ -235,7 +257,8 @@ Overloads Parser::conversion_candidates(Expr object, Ty target,
       auto pattern = ctx.make(N::Unresolved, object->loc, target);
       for (auto method : specialize(conversions, {}, {pattern}, object->loc,
                                     nullptr, object, nullptr, !explicit_cast))
-        if (std::ranges::find(hidden, method->result) == hidden.end())
+        if (std::ranges::find(hidden, method->result) == hidden.end() &&
+            conversion_template_result(ty, method->result, target))
           methods.push_back(method);
     }
     if (r->bases.empty())
