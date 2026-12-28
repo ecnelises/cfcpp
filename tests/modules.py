@@ -3393,6 +3393,82 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_adl_bindings(self):
+            def inspect(name, items):
+                if name not in ("adl-only", "adl-explicit", "adl-empty", "adl-before",
+                                "adl-near", "adl-hiding", "adl-overloads"):
+                    return []
+                entry = items["run" if name in ("adl-only", "adl-explicit", "adl-empty",
+                                                "adl-before") else "API::run"]
+                call = entry["function"]["return_expr"]
+                self.assertEqual(call["kind"], "call")
+                self.assertIs(call["unqualified"], True)
+                if entry["name"] == "API::run":
+                    self.assertNotIn("adl_only", call)
+                    self.assertEqual(call["callee"], "API::pick")
+                    return [(call, {"adl_only": True})]
+                self.assertIs(call["adl_only"], True)
+                self.assertEqual(call["callee"], "pick")
+                return [(call, {"unqualified": False}), (call, {"adl_only": 1}),
+                        (call, {"callee": "detail::pick"}), (call, {"callee": "int"}),
+                        (call["arguments"][0], {"adl_only": True})]
+
+            self.check_template_bindings(
+                ("adl-only", "adl-friend", "adl-templated", "adl-empty", "adl-explicit",
+                 "adl-value", "adl-publicbase", "adl-assoc", "adl-nest", "adl-pack",
+                 "adl-fold", "adl-cond", "adl-before", "adl-near", "adl-hiding",
+                 "adl-overloads", "adl-over", "using-alias", "using-aliasid", "using-plain",
+                 "using-template", "using-late", "using-fallback", "using-mixed",
+                 "using-repeated", "using-split", "using-indirect", "using-adl",
+                 "using-def", "using-latetemplate", "using-during", "using-after",
+                 "using-both", "using-earlynested"),
+                inspect)
+
+        def test_semantic_adl_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_adl_only.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_adl_only.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_adl_only.cppm").unlink()
+            for decl, arg, code in (
+                    ("int pick(int);", "1", "E.lookup.name"),
+                    ("namespace N { struct X {}; int pick(X) = delete; }",
+                     "N::X{}", "E.overload.deleted"),
+                    ("namespace N { struct X {}; int pick(X, int); }",
+                     "N::X{}", "E.overload.none")):
+                with self.subTest(decl=decl):
+                    self.write("use.cpp", f"import semantic_adl_only; {decl}\n"
+                               f"int main() {{ return run({arg}); }}")
+                    self.diagnostic(code, *flags, "-fsyntax-only", "--module-file=api.cfmi",
+                                    "use.cpp")
+
+        def test_semantic_using_positions(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_using_repeated.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_using_repeated.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_using_repeated.cppm").unlink()
+            self.write("use.cpp", "import semantic_using_repeated;")
+            image = json.loads((self.path / "api.cfmi").read_text())
+            decls = image["units"][0]["declarations"]
+            a, b = decls["using_declarations"]
+            first, last = decls["templates"]
+            self.assertLess(a["entity"], a["order"])
+            self.assertLess(a["order"], first["order"])
+            self.assertLess(first["order"], b["entity"])
+            self.assertLess(b["entity"], b["order"])
+            self.assertLess(b["order"], last["order"])
+            for update in ({"order": 0}, {"order": first["order"]},
+                           {"entity": -1}, {"entity": first["order"]},
+                           {"entity": b["order"]}, {"kind": "object"},
+                           {"kind": "template"}, {"target": "API::first"}):
+                with self.subTest(update=update):
+                    bad = copy.deepcopy(image)
+                    bad["units"][0]["declarations"]["using_declarations"][1].update(update)
+                    self.write("bad.cfmi", json.dumps(bad))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_call_lookup(self):
             def inspect(name, items):
                 if name not in ("lookup-ordinary", "lookup-qualified", "lookup-definition"):

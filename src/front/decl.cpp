@@ -353,7 +353,8 @@ void Parser::using_decl() {
                 if (record_using) {
                   if (f->name.starts_with(module_scope->prefix + "::"))
                     module_scope->using_decls.push_back(
-                        {qualify(id), f->name, "function", loc, exporting});
+                        {qualify(id), f->name, "function", loc, exporting,
+                         f->first_declaration});
                   else
                     module_scope->unsupported_using = loc;
                 }
@@ -366,7 +367,8 @@ void Parser::using_decl() {
                 if (record_using) {
                   if (def->name.starts_with(module_scope->prefix + "::"))
                     module_scope->using_decls.push_back(
-                        {qualify(id), def->name, "template", loc, exporting});
+                        {qualify(id), def->name, "template", loc, exporting,
+                         def->first_declaration});
                   else
                     module_scope->unsupported_using = loc;
                 }

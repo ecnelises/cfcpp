@@ -380,14 +380,26 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       unsupported(u.loc, "external using-declarations");
     auto rel_name = u.name.substr(prefix.size());
     auto rel_target = u.target.substr(prefix.size());
-    bool dup =
-        std::ranges::any_of(result.using_declarations, [&](const auto &prev) {
-          return prev.name == rel_name && prev.target == rel_target &&
-                 prev.kind == u.kind;
+    if (u.entity && u.name == u.target)
+      continue;
+    auto prev =
+        std::ranges::find_if(result.using_declarations, [&](const auto &entry) {
+          return entry.name == rel_name && entry.target == rel_target &&
+                 entry.kind == u.kind && entry.entity == u.entity;
         });
-    if (!dup)
-      result.using_declarations.push_back(
-          {rel_name, rel_target, u.kind, u.loc, u.exported});
+    if (prev != result.using_declarations.end()) {
+      prev->exported |= u.exported;
+      continue;
+    }
+    unsigned order = 0;
+    if (u.entity) {
+      auto it = index.introductions.find(u.name);
+      if (it == index.introductions.end() || !it->second.contains(u.entity))
+        unsupported(u.loc, "a missing using-declaration binding");
+      order = it->second.at(u.entity).epoch;
+    }
+    result.using_declarations.push_back(
+        {rel_name, rel_target, u.kind, u.loc, u.exported, u.entity, order});
     if (u.kind == "type")
       using_type_names.insert(rel_name);
     if (u.kind == "function" || u.kind == "template")
@@ -596,14 +608,17 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     signature.order = f.first_declaration;
     result.functions.push_back(std::move(signature));
   }
-  // The image groups templates and functions separately. Compress their
-  // interleaved declaration points so an importer can reconstruct the
-  // ordinary overload set at each definition, independent of its own epoch.
+  // Serialize interleaved declarations and introductions in relative
+  // order. A using-declaration introduces each overload visible at its
+  // own point, even when a later declaration adds another overload.
   vector<unsigned> points;
   for (auto &entry : result.templates)
     points.push_back(entry.order);
   for (auto &fn : result.functions)
     points.push_back(fn.order);
+  for (auto &u : result.using_declarations)
+    if (u.order)
+      points.push_back(u.order);
   std::ranges::sort(points);
   auto rank = [&](unsigned epoch) {
     return unsigned(std::upper_bound(points.begin(), points.end(), epoch) -
@@ -621,6 +636,10 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       unsupported(ue.location, "using enum target '" + ue.enum_name + "'");
   }
   for (auto &u : result.using_declarations) {
+    if (u.order) {
+      u.entity = rank(u.entity);
+      u.order = rank(u.order);
+    }
     if (u.kind == "type") {
       if (!result.enums.contains(u.target) &&
           !result.records.contains(u.target) &&
@@ -644,12 +663,12 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         unsupported(u.location, "using-declaration target '" + u.target + "'");
     } else if (u.kind == "function") {
       if (!std::ranges::any_of(result.functions, [&](const auto &f) {
-            return f.name == u.target;
+            return f.name == u.target && f.order == u.entity;
           }))
         unsupported(u.location, "using-declaration target '" + u.target + "'");
     } else if (u.kind == "template") {
       if (!std::ranges::any_of(result.templates, [&](const auto &t) {
-            return t.name == u.target;
+            return t.name == u.target && t.order == u.entity;
           }))
         unsupported(u.location, "using-declaration target '" + u.target + "'");
     } else {
@@ -1378,6 +1397,9 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   restore_enums(ctx, scope);
   auto base = ctx.declarations.epoch;
   auto count = functions.size() + templates.size();
+  for (auto &u : using_declarations)
+    if (u.order)
+      ++count;
   if (count > UINT_MAX - base)
     fail({}, "too many declarations in module interface", "E.module.image");
   ctx.declarations.epoch += unsigned(count);
@@ -1649,29 +1671,47 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       if (it == ctx.overloads.end() || it->second.empty())
         fail(u.location, "unknown function in using-declaration",
              "E.module.image");
+      auto &source = it->second;
       auto &dest = ctx.overloads[id];
-      for (auto *f : it->second) {
+      bool found = false;
+      for (auto *f : source) {
+        if (u.entity && f->first_declaration != base + u.entity)
+          continue;
+        found = true;
         if (std::ranges::find(dest, f) == dest.end()) {
           dest.push_back(f);
-          ctx.declarations.introduce(id, f->first_declaration, u.location);
+          ctx.declarations.introduce(id, f->first_declaration, u.location,
+                                     u.order ? base + u.order : 0);
         }
         if (u.exported)
           scope.publish_function(ctx, id, *f);
       }
+      if (!found)
+        fail(u.location, "unknown function in using-declaration",
+             "E.module.image");
     } else if (u.kind == "template") {
       auto it = ctx.generic.find(target);
       if (it == ctx.generic.end() || it->second.empty())
         fail(u.location, "unknown template in using-declaration",
              "E.module.image");
+      auto &source = it->second;
       auto &dest = ctx.generic[id];
-      for (auto *def : it->second) {
+      bool found = false;
+      for (auto *def : source) {
+        if (u.entity && def->first_declaration != base + u.entity)
+          continue;
+        found = true;
         if (std::ranges::find(dest, def) == dest.end()) {
           dest.push_back(def);
-          ctx.declarations.introduce(id, def->first_declaration, u.location);
+          ctx.declarations.introduce(id, def->first_declaration, u.location,
+                                     u.order ? base + u.order : 0);
         }
         if (u.exported)
           scope.publish_template(ctx, id, *def);
       }
+      if (!found)
+        fail(u.location, "unknown template in using-declaration",
+             "E.module.image");
     } else {
       fail(u.location, "invalid using-declaration kind in module interface",
            "E.module.image");

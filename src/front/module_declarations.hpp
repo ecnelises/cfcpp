@@ -613,6 +613,9 @@ struct ModuleDeclarations {
     string kind;
     Loc location;
     bool exported = false;
+    // Snapshot the selected overload and its point of introduction.
+    // A later declaration in the target namespace is not introduced.
+    unsigned entity = 0, order = 0;
   };
   struct UsingEnum {
     string space;

@@ -1011,7 +1011,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
         args.push_back(read_argument(arg, false));
     };
     auto &kind = part.at("kind").str();
-    require(part.get("unqualified").null() || kind == "call");
+    require((part.get("unqualified").null() && part.get("adl_only").null()) ||
+            kind == "call");
     require(part.get("template_args").null() || kind == "call" ||
             kind == "dot-call" || kind == "arrow-call");
     require(part.get("direct").null() || kind == "init" ||
@@ -1196,8 +1197,16 @@ std::shared_ptr<DependentValue> PatternReader::value(
       auto &cname = part.at("callee").str();
       require(!cname.empty());
       node->callee_name = cname;
-      if (!part.get("unqualified").null())
-        node->unqualified_call = part.at("unqualified").boolean();
+      using CallLookup = DependentValue::CallLookup;
+      if (!part.get("unqualified").null() && part.at("unqualified").boolean())
+        node->call_lookup = CallLookup::Unqualified;
+      if (!part.get("adl_only").null()) {
+        require(part.at("adl_only").boolean() &&
+                node->call_lookup == CallLookup::Unqualified &&
+                !visible.empty() && !ordinary_params);
+        identifier(cname, dialect);
+        node->call_lookup = CallLookup::AdlOnly;
+      }
       read_template_arguments();
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
@@ -2761,12 +2770,18 @@ Json ModuleDeclarations::json() const {
                                       {"enum", ue.enum_name},
                                       {"location", site(ue.location)},
                                       {"exported", ue.exported}});
-  for (auto &u : using_declarations)
-    using_decl_list.emplace_back(Json{{"name", u.name},
-                                      {"target", u.target},
-                                      {"kind", u.kind},
-                                      {"location", site(u.location)},
-                                      {"exported", u.exported}});
+  for (auto &u : using_declarations) {
+    Json row{{"name", u.name},
+             {"target", u.target},
+             {"kind", u.kind},
+             {"location", site(u.location)},
+             {"exported", u.exported}};
+    if (u.entity) {
+      row["entity"] = u.entity;
+      row["order"] = u.order;
+    }
+    using_decl_list.push_back(std::move(row));
+  }
   if (!using_dirs.empty())
     result["using_directives"] = std::move(using_dirs);
   if (!spec_list.empty())
@@ -3370,6 +3385,10 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
   // permutation, never an epoch or an index supplied by another unit.
   size_t count = stored.at("templates").array().size() +
                  stored.at("functions").array().size();
+  if (!stored.get("using_declarations").null())
+    for (auto &row : stored.at("using_declarations").array())
+      if (!row.get("order").null())
+        ++count;
   std::unordered_set<unsigned> positions;
   auto read_order = [&](const Json &row) -> unsigned {
     if (row.get("order").null())
@@ -4148,7 +4167,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     f.order = read_order(row);
     result.functions.push_back(std::move(f));
   }
-  require(positions.empty() || positions.size() == count);
   if (!stored.get("using_directives").null())
     for (auto &row : stored.at("using_directives").array()) {
       auto &sp = row.at("space").str();
@@ -4174,9 +4192,24 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       require(!target.empty() &&
               (kind == "type" || kind == "object" || kind == "enumerator" ||
                kind == "function" || kind == "template"));
-      result.using_declarations.push_back(
-          {id, target, kind, site(row), row.at("exported").boolean()});
+      UsingDeclaration u{id, target, kind, site(row),
+                         row.at("exported").boolean()};
+      if (!row.get("entity").null() || !row.get("order").null()) {
+        require((kind == "function" || kind == "template") && id != target);
+        u.order = read_order(row);
+        auto entity = row.at("entity").integer();
+        require(entity > 0 && size_t(entity) < u.order);
+        u.entity = unsigned(entity);
+        auto selected = [&](const auto &item) {
+          return item.order == u.entity && item.name == target;
+        };
+        require(kind == "function"
+                    ? std::ranges::any_of(result.functions, selected)
+                    : std::ranges::any_of(result.templates, selected));
+      }
+      result.using_declarations.push_back(std::move(u));
     }
+  require(positions.empty() || positions.size() == count);
   return result;
 }
 } // namespace cf::front

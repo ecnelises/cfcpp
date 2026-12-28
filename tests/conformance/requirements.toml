@@ -4803,6 +4803,27 @@ support = "partial"
 positive = ["modules/semantic-lookup-fixed-type", "modules/semantic-lookup-fixed-value", "modules/semantic-lookup-fixed-scalar"]
 boundary = ["modules/semantic-lookup-fixed-nested", "modules/semantic-lookup-fixed-mixed"]
 
+[semantic-adl-only]
+clause = "temp.dep.candidate"
+claim = "Represent an empty ordinary lookup set in imported dependent calls, retaining explicit template arguments, pack expansions and substitution failure in requirements."
+support = "partial"
+positive = ["modules/semantic-adl-only", "modules/semantic-adl-friend", "modules/semantic-adl-templated", "modules/semantic-adl-explicit", "modules/semantic-adl-value", "modules/semantic-adl-publicbase", "modules/semantic-adl-assoc", "modules/semantic-adl-nest"]
+boundary = ["modules/semantic-adl-empty", "modules/semantic-adl-cond", "modules/semantic-adl-pack", "modules/semantic-adl-fold", "modules/semantic-adl-before"]
+
+[semantic-nearest-overload-set]
+clause = "basic.lookup.unqual"
+claim = "Bind an imported call in the nearest provider namespace with a declaration and preserve the selected overload set."
+support = "partial"
+positive = ["modules/semantic-adl-near", "modules/semantic-adl-overloads", "modules/semantic-using-fallback"]
+boundary = ["modules/semantic-adl-hiding", "modules/semantic-using-split"]
+
+[semantic-using-functions]
+clause = "namespace.udecl"
+claim = "Preserve the selected functions and templates at each namespace using-declaration across module import, including distinct introduction points for repeated declarations."
+support = "partial"
+positive = ["modules/semantic-using-alias", "modules/semantic-using-aliasid", "modules/semantic-using-plain", "modules/semantic-using-template", "modules/semantic-using-mixed", "modules/semantic-using-indirect", "modules/semantic-using-def", "modules/semantic-using-adl"]
+boundary = ["modules/semantic-using-late", "modules/semantic-using-latetemplate", "modules/semantic-using-during", "modules/semantic-using-after", "modules/semantic-using-repeated", "modules/semantic-using-both", "modules/semantic-using-earlynested"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

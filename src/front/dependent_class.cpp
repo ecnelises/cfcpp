@@ -2899,7 +2899,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
       if (v.callee_template_args)
         emit_canonical_id(out, "template", v.loc);
       emit_canonical_id(out, v.callee_name, v.loc);
-    } else if (v.unqualified_call)
+    } else if (v.call_lookup != DependentValue::CallLookup::Qualified)
       emit_canonical_id(out, unqualified(v.callee_name), v.loc);
     else {
       if (!v.callee_name.contains("::"))

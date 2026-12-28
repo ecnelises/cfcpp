@@ -255,9 +255,11 @@ library requirement with a reproducible example.
    retain their [definitions](../tests/conformance/cases/modules/semantic-ordinary-plain.cpp)
    across independent imports. Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
    preserve qualification, argument packs, and virtual dispatch.
-   Rebuild definition-time [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
-   and add [ADL candidates](../tests/conformance/cases/modules/semantic-lookup-explicit-type.cpp)
-   for unqualified calls. Imported parameter types preserve
+   Imported templates retain [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
+   and [using-declaration positions](../tests/conformance/cases/modules/semantic-using-both.cpp).
+   An unqualified call can add [ADL candidates](../tests/conformance/cases/modules/semantic-lookup-explicit-type.cpp)
+   even when [ordinary lookup was empty](../tests/conformance/cases/modules/semantic-adl-empty.cpp).
+   Imported parameter types preserve
    [adjustment](../tests/conformance/cases/modules/semantic-parameter-array-alias.cpp)
    and [inherited defaults](../tests/conformance/cases/modules/semantic-parameter-default-type.cpp).
    [Explicit member template calls](../tests/conformance/cases/modules/semantic-memberid-ordered.cpp)

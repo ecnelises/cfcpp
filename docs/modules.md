@@ -754,8 +754,17 @@ can carry a distinct `definition_order`. The reader validates these
 positions and maps them into the importer's declaration index. This
 preserves the ordinary overloads visible at the definition even when
 [another template](../tests/conformance/cases/modules/semantic-lookup-late-template.cpp)
-is declared later. Calls with no ordinary binding and some calls through
-using-directives can still require replay.
+is declared later. A call with no ordinary binding records `adl_only`.
+It can find a [hidden friend](../tests/conformance/cases/modules/semantic-adl-friend.cpp)
+or an [explicit template-id](../tests/conformance/cases/modules/semantic-adl-value.cpp)
+at instantiation. An unrelated overload in the importer stays out of scope.
+
+A namespace `using` declaration records an `entity` and an introduction
+`order` for each selected function or template. Later overloads stay
+outside that set until a [second using-declaration](../tests/conformance/cases/modules/semantic-using-repeated.cpp)
+introduces them. This applies to [exported names](../tests/conformance/cases/modules/semantic-using-plain.cpp)
+and [chains of declarations](../tests/conformance/cases/modules/semantic-using-earlynested.cpp).
+Several namespaces nominated by using-directives can still require replay.
 
 A declaration and its definition share a function pattern after merging
 [default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).

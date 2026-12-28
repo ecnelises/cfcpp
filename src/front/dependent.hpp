@@ -384,7 +384,8 @@ struct DependentValue {
   string object_name;
   string callee_name;
   bool is_member_call = false;
-  bool unqualified_call = false;
+  enum class CallLookup { Qualified, Unqualified, AdlOnly };
+  CallLookup call_lookup = CallLookup::Qualified;
   vector<ValuePattern> call_args;
   // Template arguments, requirements and lambda signatures share
   // restricted type-ids, with positional references into a template head.
@@ -501,13 +502,8 @@ struct DependentValue {
   static Variable *lookup_object(Context &ctx, const Template &def,
                                  string_view mod_prefix, const string &spelling,
                                  const Loc &loc, string &resolved_rel);
-  static Function *lookup_function(Context &ctx, const Template &def,
-                                   string_view mod_prefix,
-                                   const string &spelling, size_t arity,
-                                   string &resolved_rel);
-  static bool lookup_callable(Context &ctx, const Template &def,
-                              string_view mod_prefix, const string &spelling,
-                              string &resolved_rel, bool require_template);
+  bool bind_call(Context &ctx, const Template &def, string_view mod_prefix,
+                 const string &spelling);
   static std::span<const TemplateParam>
   lookup_concept(Context &ctx, const Template &def, string_view mod_prefix,
                  const string &spelling, ConceptRef &resolved, size_t arity,

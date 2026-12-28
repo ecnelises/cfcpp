@@ -1169,8 +1169,9 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
 Expr Parser::call(Expr callee, Args args, Loc loc,
                   const vector<TemplateArgument> *resolved) {
   if (resolved &&
-      (callee->kind != N::Function || !ctx.generic.contains(callee->text)))
-    diagnostic(loc, "expected a member template-id", "E.template");
+      (callee->kind != N::Function || (!ctx.generic.contains(callee->text) &&
+                                       !unqualified_calls.contains(callee))))
+    diagnostic(loc, "expected a function template-id", "E.template");
   if (callee->kind == N::Function) {
     string name = callee->text;
     auto object = callee->children.empty() ? nullptr : callee->arg();

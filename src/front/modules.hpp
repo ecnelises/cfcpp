@@ -61,6 +61,7 @@ struct ModuleScope {
     string kind;
     Loc loc;
     bool exported = false;
+    unsigned entity = 0;
   };
   struct UsingEnumRecord {
     string space;

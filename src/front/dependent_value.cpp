@@ -555,8 +555,10 @@ Json DependentValue::json(bool field_initializer) const {
       args.push_back(a->json());
     result["kind"] = is_member_call ? "member-call" : "call";
     result["callee"] = callee_name;
-    if (unqualified_call)
+    if (call_lookup != CallLookup::Qualified)
       result["unqualified"] = true;
+    if (call_lookup == CallLookup::AdlOnly)
+      result["adl_only"] = true;
     result["arguments"] = std::move(args);
   } else if ((op == "sizeof" || op == "alignof") && cast_kind) {
     result["kind"] = op + "-scalar";
@@ -845,91 +847,45 @@ Variable *DependentValue::lookup_object(Context &ctx, const Template &def,
   return found;
 }
 
-Function *DependentValue::lookup_function(Context &ctx, const Template &def,
-                                          string_view mod_prefix,
-                                          const string &spelling, size_t arity,
-                                          string &resolved_rel) {
-  if (mod_prefix.empty())
-    return nullptr;
-  Parser parser(ctx, {});
-  parser.ns = def.scope;
-  auto prefix = string(mod_prefix) + "::";
-  Function *callee = nullptr;
-  string found_rel;
-  for (auto &path : parser.paths(spelling)) {
-    if (!path.starts_with(prefix))
-      continue;
-    auto it = ctx.overloads.find(path);
-    if (it == ctx.overloads.end() || it->second.size() != 1)
-      continue;
-    auto *f = it->second.front();
-    if (f->owner || f->local || f->variadic || f->is_deleted || !f->result ||
-        !f->result->scalar() || f->params.size() != arity)
-      continue;
-    bool ok_params = true;
-    for (auto *param : f->params) {
-      if (!param->type ||
-          !(param->type->scalar() ||
-            (param->type->k == K::Ref && param->type->elem->scalar()))) {
-        ok_params = false;
-        break;
-      }
-    }
-    if (!ok_params)
-      continue;
-    if (callee && callee != f)
-      return nullptr;
-    callee = f;
-    found_rel = path.substr(prefix.size());
-  }
-  if (callee)
-    resolved_rel = std::move(found_rel);
-  return callee;
-}
-
-bool DependentValue::lookup_callable(Context &ctx, const Template &def,
-                                     string_view mod_prefix,
-                                     const string &spelling,
-                                     string &resolved_rel,
-                                     bool require_template) {
+bool DependentValue::bind_call(Context &ctx, const Template &def,
+                               string_view mod_prefix, const string &spelling) {
   if (mod_prefix.empty())
     return false;
   Parser parser(ctx, {});
   parser.ns = def.scope;
-  auto prefix = string(mod_prefix) + "::";
-  string found;
-  for (auto &path : parser.paths(spelling)) {
-    if (!path.starts_with(prefix))
-      continue;
-    bool match = false;
-    if (auto it = ctx.generic.find(path); it != ctx.generic.end()) {
-      for (auto *t : it->second) {
-        if (!t->record && !t->alias && !t->variable && !t->is_concept &&
-            !t->owner && !t->guide && !t->constructor) {
-          match = true;
-          break;
-        }
-      }
-    }
-    if (!match && !require_template) {
-      if (auto it = ctx.overloads.find(path); it != ctx.overloads.end()) {
-        for (auto *f : it->second) {
-          if (!f->owner && !f->local && !f->variadic && !f->is_deleted) {
-            match = true;
-            break;
-          }
-        }
-      }
-    }
-    if (!match)
-      continue;
-    if (!found.empty() && found != path)
+  if (!def.body.empty())
+    parser.semantic_epoch = def.body.front().lookup_epoch;
+  bool simple = !spelling.contains("::");
+  if (parser.lookup(spelling))
+    return false;
+  // Stop at the first scope containing a declaration, exactly as in
+  // Parser::named. A scalar overload in a parent scope can be hidden by
+  // an overload set or a template in the nearer namespace.
+  auto paths = parser.function_paths(spelling);
+  if (paths.empty()) {
+    if (!simple || def.params.empty() || def.kind() != TemplateKind::Function ||
+        def.owner || def.friend_class || spelling == unqualified(def.name) ||
+        keyword(spelling) || parser.lookup_type(spelling))
       return false;
-    found = path;
+    // An empty ordinary lookup result is a binding too. Reopening the
+    // name at instantiation could introduce an unrelated overload.
+    callee_name = spelling;
+    call_lookup = CallLookup::AdlOnly;
+    return true;
   }
-  if (found.empty())
+  auto prefix = string(mod_prefix) + "::";
+  if (paths.size() != 1 || !paths.front().starts_with(prefix))
     return false;
-  resolved_rel = found.substr(prefix.size());
+  auto &path = paths.front();
+  auto callable = [&](auto *t) {
+    return t->kind() == TemplateKind::Function && !t->owner && !t->guide &&
+           !t->constructor;
+  };
+  if (auto it = ctx.generic.find(path);
+      it != ctx.generic.end() && std::ranges::none_of(it->second, callable))
+    return false;
+  callee_name = path.substr(prefix.size());
+  call_lookup = simple ? CallLookup::Unqualified : CallLookup::Qualified;
   return true;
 }
 
@@ -2031,22 +1987,16 @@ struct ValueReader : ValueScope {
                   node->concept_ref = std::move(ref);
                   node->concept_args = std::move(parsed_cargs);
                   parsed_id = true;
-                } else {
-                  string rel_fn;
-                  if (!rest.empty() && rest.front().is("(") &&
-                      DependentValue::lookup_callable(ctx, def, mod_prefix,
-                                                      spelling, rel_fn, true)) {
-                    vector<DependentValue::ConceptArg> parsed_targs;
-                    if (template_arguments(args, depth, parsed_targs)) {
-                      input = rest.subspan(1);
-                      vector<ValuePattern> parsed_args;
-                      if (call_arguments(parsed_args, depth)) {
-                        node->callee_name = std::move(rel_fn);
-                        node->unqualified_call = !spelling.contains("::");
-                        node->callee_template_args = std::move(parsed_targs);
-                        node->call_args = std::move(parsed_args);
-                        parsed_id = true;
-                      }
+                } else if (!rest.empty() && rest.front().is("(")) {
+                  vector<DependentValue::ConceptArg> parsed_targs;
+                  if (template_arguments(args, depth, parsed_targs)) {
+                    input = rest.subspan(1);
+                    vector<ValuePattern> parsed_args;
+                    if (call_arguments(parsed_args, depth) &&
+                        node->bind_call(ctx, def, mod_prefix, spelling)) {
+                      node->callee_template_args = std::move(parsed_targs);
+                      node->call_args = std::move(parsed_args);
+                      parsed_id = true;
                     }
                   }
                 }
@@ -2069,20 +2019,7 @@ struct ValueReader : ValueScope {
                   std::ranges::find(methods, spelling) != methods.end()) {
                 node->is_member_call = true;
                 node->callee_name = spelling;
-              } else if (!mod_prefix.empty()) {
-                node->unqualified_call = !spelling.contains("::");
-                string rel_fn;
-                if (DependentValue::lookup_function(
-                        ctx, def, mod_prefix, spelling, parsed_args.size(),
-                        rel_fn)) {
-                  node->callee_name = std::move(rel_fn);
-                } else if (DependentValue::lookup_callable(
-                               ctx, def, mod_prefix, spelling, rel_fn, false)) {
-                  node->callee_name = std::move(rel_fn);
-                } else {
-                  return {};
-                }
-              } else {
+              } else if (!node->bind_call(ctx, def, mod_prefix, spelling)) {
                 return {};
               }
               node->call_args = std::move(parsed_args);
@@ -3873,7 +3810,9 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       if (mod_prefix.empty())
         return failure("unresolved module function '" + node.callee_name + "'",
                        "E.init.member", node.loc);
-      auto full = string(mod_prefix) + "::" + node.callee_name;
+      bool adl_only = node.call_lookup == CallLookup::AdlOnly;
+      auto full = adl_only ? node.callee_name
+                           : string(mod_prefix) + "::" + node.callee_name;
       Args eval_args;
       if (auto result = call_arguments(eval_args); !result)
         return std::unexpected(result.error());
@@ -3881,13 +3820,12 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         // Ordinary lookup is bound in the defining module. Only an
         // unqualified call can add candidates from associated namespaces.
         auto callee = ctx.make(N::Function, node.loc, nullptr, {}, full);
-        if (node.unqualified_call)
+        if (node.call_lookup != CallLookup::Qualified)
           p.unqualified_calls.insert(callee);
+        if (adl_only)
+          p.block_calls[callee] = {};
         vector<TemplateArgument> targs;
         if (node.callee_template_args) {
-          if (!ctx.generic.contains(full))
-            return failure("expected a function template", "E.template",
-                           node.loc);
           auto r =
               append_arguments(targs, *node.callee_template_args, node.loc);
           if (!r)
