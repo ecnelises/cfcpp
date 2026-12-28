@@ -512,7 +512,7 @@ struct Record {
     return !virtual_bases.empty() && virtual_bases.front()->vbtable_index != 0;
   }
   Variable *virtual_base(const Record *base) const;
-  Variable *virtual_at(int displacement) const;
+  Variable *virtual_at(int displacement, const Record *target = nullptr) const;
   vector<DispatchTable> tables;
   bool polymorphic() const { return !tables.empty(); }
   int offset_to(const Record *base, bool public_only = true) const;

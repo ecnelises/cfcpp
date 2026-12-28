@@ -151,8 +151,9 @@ int Lower::base_conversion(Expr e, int address) {
         "__cf_downcast$" + similar_type_id(dst), ir::Ptr,
         {address, b.literal(-delta, ir::U64), b.literal(pointer, ir::Bool)});
   }
-  auto result = pointer ? adjust_pointer(address, delta, src->record)
-                        : subobject_address(address, src->record, delta);
+  auto result =
+      pointer ? adjust_pointer(address, delta, src->record, dst->record)
+              : subobject_address(address, src->record, delta, dst->record);
   return src->record == dst->record ? result : base_bounds(result, dst);
 }
 int Lower::variable(Variable *v) {

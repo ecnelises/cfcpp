@@ -470,7 +470,8 @@ void Lower::release_storage(Function *function, int storage, Ty type, int bytes,
     // even when inherited by a larger object. Only the address is adjusted.
     if (function->owner != type->record) {
       int delta = type->record->offset_to(function->owner, false);
-      args.front() = subobject_address(storage, type->record, delta);
+      args.front() =
+          subobject_address(storage, type->record, delta, function->owner);
     }
     auto tag = function->params[1]->type;
     auto pt = CallingConvention{module.target}.parameter(tag);

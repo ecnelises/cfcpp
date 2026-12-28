@@ -413,6 +413,11 @@ access or a successful laundering operation to the replacement.
   pointer fails even if the next object occupies that address.
   [Global initializers](../tests/conformance/cases/language/base-stride-global.cpp)
   preserve the original object's identity across evaluations.
+  On Microsoft x64 an empty base can have `lo == hi`. The evaluator
+  checks the declared type and containing object before accepting
+  a [virtual base at an array boundary](../tests/conformance/cases/language/virtual-base-empty-global.cpp).
+  Its pointer can move one stride and back. Even at the base address
+  its storage range authorizes no byte access.
 * [Array decay](https://timsong-cpp.github.io/cppwp/n4950/conv.array)
   narrows pointer arithmetic to the current row. A `bounds` instruction
   with `extra` equal to 1 preserves metadata on an already exact range.

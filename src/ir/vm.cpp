@@ -1025,14 +1025,14 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       p = pointer(p.bits);
     auto [region, at] = resolve(p, 8, false, 1, true);
     auto start = at + args[1].bits;
-    if (start >= region->bytes.size())
+    if (start > region->bytes.size())
       ub("bounds", "virtual base adjustment leaves the enclosing object");
     p.origin.lo = p.origin.owner;
     p.origin.hi = p.origin.owner + region->bytes.size();
     p.origin.base_stride = 0;
     p.bits = p.origin.owner + start;
     if (strict && !object_type.empty()) {
-      if (auto result = downcast(p, object_type, 0))
+      if (auto result = downcast(p, object_type, 0, true))
         return *result;
       error(
           "virtual base adjustment does not designate the requested subobject");
@@ -1043,8 +1043,8 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       ((strict && args.size() == 2) || args.size() == 3)) {
     auto p = args[0];
     if (p.bits) {
-      if (args.size() == 3 && (!args[1].bits || args[2].bits <= args[1].bits ||
-                               args[2].bits > INT_MAX))
+      if (args.size() == 3 &&
+          (args[2].bits <= args[1].bits || args[2].bits > INT_MAX))
         error("invalid embedded base stride");
       // [expr.add] A base is a single subobject even when the derived
       // object is an array element. Keep its union and lifetime identity.
@@ -1065,7 +1065,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
   if (strict && operation == "__cf_dynamic_target" && args.size() == 1) {
     if (!args[0].bits)
       return args[0];
-    if (auto result = downcast(args[0], object_type, 0))
+    if (auto result = downcast(args[0], object_type, 0, true))
       return *result;
     error("dynamic adjustment does not designate the requested subobject");
   }

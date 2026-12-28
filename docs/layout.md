@@ -88,8 +88,8 @@ in depth-first, left-to-right initialization order. The last virtual
 edge and the ordinary path below it identify a subobject. An ordinary
 base and a virtual base of the same type can coexist.
 
-On `x86_64-windows-msvc`, when all virtual bases are nonempty and
-non-polymorphic, the [layout pass](../src/front/layout.cpp) reuses
+On `x86_64-windows-msvc`, when every virtual base is non-polymorphic,
+the [layout pass](../src/front/layout.cpp) reuses
 the first available non-virtual base's vbptr or inserts one after the
 ordinary bases. Inherited slots keep their indices even if a new
 virtual base is initialized first. [Lowering](../src/front/dispatch.cpp)
@@ -99,8 +99,17 @@ The other entries are signed 32-bit byte displacements from the
 address of that pointer. A [shared root](../tests/conformance/cases/language/virtual-base-outer-address.cpp)
 can precede both arms in memory.
 
-Other targets and classes with empty or polymorphic virtual bases
-retain private links. A conversion of a null pointer skips the load
+An empty virtual base may share its byte offset with a different
+base. The [conversion](../tests/conformance/cases/language/virtual-base-empty-path.cpp)
+follows the last virtual edge on the selected inheritance path.
+A second most-derived class can put the same two bases at distinct
+offsets, including displacements of opposite signs. On Microsoft x64
+a terminal empty virtual base can have a vbtable offset equal to the
+complete size. No storage is accessible there. The [Windows checks](windows.md)
+describe the limits of this ABI choice.
+
+Other targets and classes with polymorphic virtual bases retain
+private links. A conversion of a null pointer skips the load
 in both representations. The constant evaluator bounds a base by its
 embedded extent and resolves a virtual adjustment against the actual
 containing object. Independent definition indexes compare vbtable

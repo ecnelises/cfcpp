@@ -428,7 +428,8 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
         continue;
       auto address = [&](int p) {
         return field->is_virtual_base
-                   ? subobject_address(p, type->record, field->offset)
+                   ? subobject_address(p, type->record, field->offset,
+                                       field->type->record)
                    : field_address(p, field);
       };
       int target = address(dest);

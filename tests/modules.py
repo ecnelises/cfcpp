@@ -345,6 +345,35 @@ struct Joined : virtual Stamp, Arm { int payload; };""")
             self.invoke("", *flags, "b.cfodr")
             self.diagnostic("E.odr.layout", *flags, "a.cfodr", "b.cfodr")
 
+        def test_definition_empty_virtual_base(self):
+            self.write("a.cpp", """struct Tag {};
+struct Empty : Tag {};
+struct Arm : virtual Empty { int n; };
+struct Counter { int value; };
+struct Joined : virtual Empty, virtual Counter { int m; };""")
+            flags = ("-std=c++26", "--target=x86_64-windows-msvc", "-fsyntax-only")
+            self.invoke("", *flags, "a.cpp", "--odr-output=a.cfodr")
+            self.invoke("", *flags, "a.cfodr", "a.cpp")
+            image = json.loads((self.path / "a.cfodr").read_text())
+            row = image["definitions"]["type:Arm"]
+            layout = row["layout"]
+            self.assertEqual(layout["vbtable"], [1])
+            self.assertEqual(layout["fields"][0][0], layout["size"])
+            joined = image["definitions"]["type:Joined"]["layout"]
+            self.assertEqual(joined["vbtable"], [1, 2])
+            self.assertEqual(joined["fields"][0][0], joined["fields"][1][0])
+            for change in ("ordinary", "overrun", "no-table"):
+                with self.subTest(change=change):
+                    altered = row["layout"] = copy.deepcopy(layout)
+                    if change == "no-table":
+                        del altered["vbtable"]
+                    elif change == "overrun":
+                        altered["fields"][0][0] += 1
+                    else:
+                        altered["fields"][1][0] = layout["size"]
+                    self.write("bad.cfodr", json.dumps(image))
+                    self.diagnostic("E.odr.image", *flags, "bad.cfodr")
+
         def test_definition_output_aliases(self):
             self.write("a.cpp", "inline int id(){return 42;}")
             self.write("out.cfodr", "preserve")

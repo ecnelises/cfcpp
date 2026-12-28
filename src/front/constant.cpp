@@ -1,4 +1,5 @@
 #include "front/immediate.hpp"
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/pp.hpp"
@@ -14,18 +15,29 @@ namespace {
 // A successful cast to an array element also recovers the array bounds.
 // The evaluator resolves active union alternatives before this walk.
 using ObjectRange = std::optional<ir::ObjectRange>;
-ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0,
-                     bool as_base = false) {
+ObjectRange class_at(const Target &target, Ty t, size_t offset,
+                     string_view name, size_t start = 0, bool as_base = false) {
   if (!t || t->incomplete() || t->size() <= 0)
     return {};
-  size_t extent = as_base ? t->record->base_size() : t->size();
-  if (offset >= extent)
+  size_t extent = as_base ? base_extent(t, target) : t->size();
+  if (offset > extent)
     return {};
   if (t->array()) {
-    size_t index = offset - offset % t->elem->size();
+    size_t stride = t->elem->size();
+    size_t index = offset - offset % stride;
+    if (index == offset && index) {
+      // An empty virtual base can be placed at the boundary between
+      // two elements, including the end of the whole array.
+      if (auto tail =
+              class_at(target, t->elem, stride, name, start + index - stride);
+          tail && !tail->size)
+        return tail;
+    }
+    if (offset == extent)
+      return {};
     if (index == offset && t->elem->object() && t->elem->plain->name == name)
       return ir::ObjectRange{start, size_t(t->size())};
-    return class_at(t->elem, offset - index, name, start + index);
+    return class_at(target, t->elem, offset - index, name, start + index);
   }
   if (!t->object())
     return {};
@@ -38,8 +50,8 @@ ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0,
     for (auto field : fields)
       if (!(as_base && field->is_virtual_base) && !field->is_bit_field() &&
           !field->type->ref() && size_t(field->offset) <= offset)
-        if (auto result = class_at(field->type, offset - field->offset, name,
-                                   start + field->offset, field->is_base))
+        if (auto result = class_at(target, field->type, offset - field->offset,
+                                   name, start + field->offset, field->is_base))
           return result;
     return {};
   };
@@ -243,12 +255,12 @@ void EvaluationContext::install(Context &ctx, ir::VM &vm) {
       auto it = std::ranges::find(ctx.variables, symbol, &Variable::symbol);
       if (it == ctx.variables.end())
         return {};
-      return class_at(it->type, offset, unhex(target));
+      return class_at(ctx.opt.target, it->type, offset, unhex(target));
     }
     auto &root = cache[string(type)];
     if (!root)
       root = region_type(ctx, type);
-    return class_at(root, offset, unhex(target));
+    return class_at(ctx.opt.target, root, offset, unhex(target));
   };
   if (ctx.reflections && ctx.reflections->active) {
     store = ctx.reflections.get();

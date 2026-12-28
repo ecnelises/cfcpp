@@ -608,6 +608,21 @@ cfcpp-only DLL runs at the two optimization levels. This checks
 cross-compiler constructor signatures, virtual-base RTTI, deletion and
 [construction displacements](https://learn.microsoft.com/en-us/cpp/build/reference/vd-disable-construction-displacements?view=msvc-170).
 
+The [empty virtual base test](../tests/abi/msvc_virtual_empty.cpp)
+checks pointer identity and array indexing for a terminal base, a
+packed pair and an arm whose two bases coincide only in some complete
+objects. The Microsoft profile follows the MSVC 19.52 vbtable offset
+for a terminal empty virtual base even when it equals the object size.
+This ABI convention can place the address beyond the last byte of
+the complete object described by
+[`intro.object`](https://timsong-cpp.github.io/cppwp/n5050/intro.object#10).
+For a [same-type member and base](../tests/conformance/cases/language/virtual-base-empty-distinct.cpp)
+cfcpp preserves distinct addresses. GCC 14 and Clang 19 agree.
+MSVC 19.52 placed both at byte 16, so exchanging this particular
+layout with MSVC remains unsupported. The separate mixed test passed
+eight object-file runs, four mixed DLL runs and four cfcpp-only DLL
+runs across both optimization levels.
+
 The [descriptor test](../tests/abi/msvc_typeid.cpp) compares and hashes
 18 types in both compiler directions. These include arrays with known
 and unknown bounds, function types with exception specifications, nested

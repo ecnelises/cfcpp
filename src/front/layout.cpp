@@ -225,7 +225,7 @@ BitGroup bit_group(Variable *field) {
 
 namespace {
 bool has_type_at(Ty container, int container_offset, Ty target_plain,
-                 int target_offset) {
+                 int target_offset, bool as_base = false) {
   if (!container || target_offset < container_offset)
     return false;
   if (container->array()) {
@@ -244,8 +244,9 @@ bool has_type_at(Ty container, int container_offset, Ty target_plain,
   if (container->plain == target_plain && container_offset == target_offset)
     return true;
   for (auto f : container->record->fields)
-    if (has_type_at(f->type, container_offset + f->offset, target_plain,
-                    target_offset))
+    if (!(as_base && f->is_virtual_base) &&
+        has_type_at(f->type, container_offset + f->offset, target_plain,
+                    target_offset, f->is_base))
       return true;
   return false;
 }
@@ -256,14 +257,14 @@ bool existing_has_type_at(const Record &record, const Variable *stop,
     if (existing == stop)
       break;
     if (has_type_at(existing->type, existing->offset, target_plain,
-                    target_offset))
+                    target_offset, existing->is_base))
       return true;
   }
   return false;
 }
 
 bool incoming_conflicts(const Record &record, const Variable *stop, Ty incoming,
-                        int incoming_offset) {
+                        int incoming_offset, bool as_base = false) {
   if (!incoming)
     return false;
   if (incoming->array()) {
@@ -283,7 +284,9 @@ bool incoming_conflicts(const Record &record, const Variable *stop, Ty incoming,
   if (existing_has_type_at(record, stop, incoming->plain, incoming_offset))
     return true;
   for (auto f : incoming->record->fields)
-    if (incoming_conflicts(record, stop, f->type, incoming_offset + f->offset))
+    if (!(as_base && f->is_virtual_base) &&
+        incoming_conflicts(record, stop, f->type, incoming_offset + f->offset,
+                           f->is_base))
       return true;
   return false;
 }
@@ -425,7 +428,7 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
     auto t = v.type;
     auto bytes = t->ref() ? 8 : t->size();
     if (v.is_base)
-      bytes = t->record->base_size();
+      bytes = base_extent(t, ctx.opt.target);
     auto align = v.alignment ? v.alignment : t->ref() ? 8 : t->align();
     auto role = v.is_virtual_base                    ? "virtual-base"
                 : v.is_base                          ? "base"
@@ -496,8 +499,16 @@ static bool zero_size_base(Ty type) {
   return true;
 }
 
+int base_extent(Ty type, const Target &target) {
+  if (target.windows_x64() && target.abi == Target::MSVC &&
+      zero_size_base(type))
+    return 0;
+  return type->record->base_size();
+}
+
 static bool leading_empty_base(Ty type) {
-  while (!type->record->bases.empty() && !type->record->polymorphic())
+  while (!type->record->bases.empty() && !type->record->polymorphic() &&
+         !type->record->has_vbptr())
     type = type->record->bases.front()->type;
   return empty_class(type);
 }
@@ -592,7 +603,7 @@ bool place_microsoft_bases(Record &record, const Target &target) {
       if (trailing)
         while (incoming_conflicts(record, base, t, base->offset))
           base->offset = int(align_up(base->offset + 1, base->alignment));
-      int bytes = zero_size_base(t) ? 0 : t->record->base_size();
+      int bytes = base_extent(t, target);
       if (int64_t(base->offset) + bytes > INT_MAX / 2)
         fail(base->loc, "class size exceeds implementation limit",
              "E.class.size");
@@ -605,6 +616,61 @@ bool place_microsoft_bases(Record &record, const Target &target) {
   if (!record.virtual_bases.empty())
     place_vbptr(record, end);
   return primary;
+}
+
+// The address of a trailing ordinary empty base is adjusted to the
+// last byte of the non-virtual part, before final class alignment.
+// Do this before placing any shared bases that follow it.
+static int ordinary_base_end(Record &r, int end) {
+  int extent = end;
+  for (auto base : r.bases) {
+    if (base->is_virtual_base || base->offset != end ||
+        !zero_size_base(base->type))
+      continue;
+    if (incoming_conflicts(r, nullptr, base->type, end - 1)) {
+      extent = end + 1;
+      continue;
+    }
+    base->offset = end - 1;
+    base->alignment = 1;
+  }
+  return extent;
+}
+
+// Microsoft x64 puts the non-virtual part first. A zero-size virtual
+// base can designate its end or coincide with the following base.
+// Consecutive empty bases get a four-byte displacement gap, as do
+// adjacent subobjects that end and start with empty bases.
+void place_virtual_bases(Record &r, const Target &target) {
+  const bool microsoft = r.has_vbptr();
+  r.embedded_size = int(align_up(r.size, r.align));
+  if (microsoft)
+    r.embedded_size =
+        int(align_up(ordinary_base_end(r, r.embedded_size), r.align));
+  r.size = r.embedded_size;
+  Ty previous = nullptr;
+  for (auto field : r.virtual_bases) {
+    auto t = field->type;
+    r.align = std::max(r.align, field->alignment);
+    int a = field_alignment(t, r.packing);
+    bool trailing = microsoft && previous && trailing_empty_object(previous);
+    if (trailing && leading_empty_base(t)) {
+      int gap_align = r.packing ? std::min(4, int(r.packing)) : 4;
+      r.size = int(align_up(r.size, gap_align)) + 4;
+    }
+    field->offset = int(align_up(r.size, a));
+    // Preserve distinct addresses for a base and a nested subobject
+    // of the same type even if one consumes no storage.
+    if (trailing)
+      while (incoming_conflicts(r, field, t, field->offset, true))
+        field->offset = int(align_up(field->offset + 1, a));
+    int bytes = microsoft ? base_extent(t, target) : t->record->base_size();
+    if (int64_t(field->offset) + bytes > INT_MAX / 2)
+      fail(field->loc, "class size exceeds implementation limit",
+           "E.class.size");
+    r.size = field->offset + bytes;
+    previous = t;
+  }
 }
 
 static void place_empty_bases(Record &record, const Target &target) {
@@ -642,25 +708,12 @@ void finish_layout(Record &record, const Target &target) {
     stride = std::max({std::min(stride, int(record.end_packing)), requested,
                        record.required_alignment});
   record.size = int(align_up(std::max(1, record.size), stride));
-  // [intro.object] Even a zero-size base needs an address inside
-  // the object. MSVC adjusts a trailing empty base to the last byte
-  // of the non-virtual part, before class alignment is applied.
   if (target.windows_x64() && target.abi == Target::MSVC &&
       record.virtual_bases.empty()) {
-    int end = record.base_size();
-    for (auto base : record.bases) {
-      if (base->offset != end || !zero_size_base(base->type))
-        continue;
-      if (!incoming_conflicts(record, nullptr, base->type, end - 1)) {
-        base->offset = end - 1;
-        base->alignment = 1;
-      } else {
-        // Never give two subobjects of the same type one address.
-        if (record.embedded_size)
-          record.embedded_size = int(align_up(end + 1, natural));
-        record.size = std::max(record.size, int(align_up(end + 1, stride)));
-      }
-    }
+    int end = ordinary_base_end(record, record.base_size());
+    if (record.embedded_size)
+      record.embedded_size = int(align_up(end, natural));
+    record.size = std::max(record.size, int(align_up(end, stride)));
   }
   record.complete = true;
 }

@@ -1,6 +1,7 @@
 #include "front/dispatch.hpp"
 #include "front/allocation.hpp"
 #include "front/calling.hpp"
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/msvc_rtti.hpp"
 #include "front/union.hpp"
@@ -268,9 +269,9 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       if (ctx.exceptions && !f->no_throw && f->can_propagate)
         thunk.check_exception();
       if (f->result->k == K::Ptr)
-        ret = thunk.adjust_pointer(ret, delta, d_cls);
+        ret = thunk.adjust_pointer(ret, delta, d_cls, b_cls);
       else
-        ret = thunk.subobject_address(ret, d_cls, delta);
+        ret = thunk.subobject_address(ret, d_cls, delta, b_cls);
       ret = thunk.base_bounds(ret, expected->elem);
       thunk.b.emit(ir::Ret, ir::Void, {ret});
     }
@@ -461,10 +462,11 @@ int Lower::vbtable_address(int field, int slot, Ty type) {
   return b.emit(ir::Add, ir::Ptr, {field, delta});
 }
 
-int Lower::subobject_address(int p, const Record *source, int delta) {
+int Lower::subobject_address(int p, const Record *source, int delta,
+                             const Record *target) {
   if (source) {
     p = packed(p, source->packing);
-    if (auto base = source->virtual_at(delta)) {
+    if (auto base = source->virtual_at(delta, target)) {
       int field = offset(p, base->link_offset);
       int address =
           base->vbtable_index
@@ -479,7 +481,7 @@ int Lower::subobject_address(int p, const Record *source, int delta) {
 }
 
 int Lower::base_bounds(int p, Ty type) {
-  int bytes = type->record->base_size();
+  int bytes = base_extent(type, ctx.opt.target);
   if (!eval && (!checked || bytes == type->size()))
     return p;
   // A base excludes shared storage and can omit final alignment
@@ -537,7 +539,8 @@ void Lower::set_dynamic_type(int p, Record *r) {
            {subobject_address(p, r, table.offset), address});
   }
 }
-int Lower::adjust_pointer(int pointer, int64_t delta, const Record *source) {
+int Lower::adjust_pointer(int pointer, int64_t delta, const Record *source,
+                          const Record *target) {
   if (!delta)
     return source ? packed(pointer, source->packing) : pointer;
   // A null pointer remains null under a base pointer conversion.
@@ -547,7 +550,7 @@ int Lower::adjust_pointer(int pointer, int64_t delta, const Record *source) {
   b.branch(cast(pointer, ir::Ptr, ir::Bool), nonnull, done);
   b.mark(nonnull);
   b.emit(ir::Store, ir::Void,
-         {slot, subobject_address(pointer, source, int(delta))});
+         {slot, subobject_address(pointer, source, int(delta), target)});
   b.jump(done);
   b.mark(done);
   return b.emit(ir::Load, ir::Ptr, {slot});

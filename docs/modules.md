@@ -80,7 +80,9 @@ resolved names, default arguments and subobject selections used by the
 For classes using [Microsoft x64 virtual base tables](layout.md#virtual-base-class),
 the optional `layout.vbtable` array gives one slot per shared base in
 initialization order. Slots start at one and form a permutation.
-An invalid slot or inconsistent vbptr position gives `E.odr.image`.
+Two virtual bases can have the same offset. Only an entry in this
+prefix may designate the end of the complete object. An invalid
+slot or inconsistent vbptr position gives `E.odr.image`.
 Two different valid layouts for one definition give `E.odr.layout`.
 
 The output is optional with `-c` and `-fsyntax-only`. For example, these

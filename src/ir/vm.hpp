@@ -70,6 +70,7 @@ class VM {
     uint32_t incarnation = 0;
     const string *erased_type = nullptr;
     int base_stride = 0;
+    bool empty_base() const { return base_stride && lo == hi; }
     bool past_base(uint64_t address) const {
       return base_stride && address - lo == uint64_t(base_stride);
     }
@@ -293,7 +294,8 @@ class VM {
   Value launder(Value p, size_t n, size_t alignment, string_view type);
   bool matches_erased_type(Value p, string_view type) const;
   bool within_lifetime(Value p, uint64_t n);
-  std::optional<Value> downcast(Value p, string_view type, uint64_t delta);
+  std::optional<Value> downcast(Value p, string_view type, uint64_t delta,
+                                bool allow_end = false);
   bool can_designate(string_view actual, string_view requested) const;
   bool array_element(const Region &region, Value p, size_t n,
                      string_view type) const;

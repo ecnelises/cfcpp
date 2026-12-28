@@ -218,10 +218,12 @@ bool VM::matches_erased_type(Value p, string_view type) const {
 // [expr.static.cast] The source is bounded by the base subobject. Only
 // re-expand its bounds after identifying the derived object in the active
 // region. A base does not inherit the surrounding array's arithmetic.
-std::optional<VM::Value> VM::downcast(Value p, string_view type,
-                                      uint64_t delta) {
+std::optional<VM::Value> VM::downcast(Value p, string_view type, uint64_t delta,
+                                      bool allow_end) {
   auto it = memory.find(p.origin.owner);
-  if (it == memory.end() || p.bits < p.origin.lo || p.bits >= p.origin.hi ||
+  allow_end |= p.origin.empty_base();
+  if (it == memory.end() || p.bits < p.origin.lo || p.bits > p.origin.hi ||
+      (p.bits == p.origin.hi && !allow_end) ||
       p.bits < p.origin.owner || p.bits - p.origin.owner < delta)
     return {};
   auto &r = it->second;
@@ -229,9 +231,21 @@ std::optional<VM::Value> VM::downcast(Value p, string_view type,
   using Range = std::optional<ObjectRange>;
   auto match = [&](string_view actual, size_t at, size_t size,
                    size_t stride) -> Range {
-    if (start < at || start - at >= size || !stride)
+    if (start < at || start - at > size || !stride)
       return {};
     auto offset = (start - at) % stride;
+    // A virtual adjustment may designate a zero-byte base at the
+    // very end of the preceding element. Require a matching subobject
+    // in the class layout, never infer one just from the address.
+    if (allow_end && !offset && start > at && constant_subobject) {
+      auto tail = constant_subobject({}, actual, stride, type);
+      if (tail && !tail->size && tail->first == stride) {
+        tail->first = start;
+        return tail;
+      }
+    }
+    if (start - at == size)
+      return {};
     if (!offset && actual == type)
       return ObjectRange{at, size};
     if (!constant_subobject)
@@ -252,21 +266,32 @@ std::optional<VM::Value> VM::downcast(Value p, string_view type,
     if (r.stride)
       if (auto part = match(r.array_element, 0, r.bytes.size(), r.stride))
         return part;
-    auto object = r.complete_at(start);
-    while (object) {
-      auto size = object->end - object->start;
-      if (object->live)
-        if (auto part = match(object->type, object->start, size, size))
-          return part;
-      object = r.complete_at(start, object->incarnation);
-    }
+    auto objects = [&](size_t probe) -> Range {
+      auto object = r.complete_at(probe);
+      while (object) {
+        auto size = object->end - object->start;
+        if (object->live)
+          if (auto part = match(object->type, object->start, size, size))
+            return part;
+        object = r.complete_at(probe, object->incarnation);
+      }
+      return {};
+    };
+    if (auto part = objects(start))
+      return part;
+    if (allow_end && start)
+      if (auto part = objects(start - 1); part && !part->size)
+        return part;
     if (r.storage == Static && constant_subobject)
-      return constant_subobject(symbol_at(p.bits).first, {}, start, type);
+      return constant_subobject(symbol_at(p.bits, p.origin.owner).first, {},
+                                start, type);
     return {};
   };
   auto bounds = enclosing();
   if (!bounds || bounds->first > start ||
-      start - bounds->first >= bounds->size || bounds->size > r.bytes.size() ||
+      (bounds->size ? start - bounds->first >= bounds->size
+                    : start != bounds->first || !bounds->base_stride) ||
+      bounds->size > r.bytes.size() ||
       bounds->first > r.bytes.size() - bounds->size)
     return {};
   p.bits -= delta;
@@ -288,10 +313,14 @@ bool VM::within_lifetime(Value p, uint64_t n) {
   if (strict && (r.unknown_binding || r.enclosing_local ||
                  (r.storage == Static && r.writable)))
     error("lifetime query depends on an object outside constant evaluation");
-  if (p.bits < p.origin.owner || p.bits < p.origin.lo || p.bits >= p.origin.hi)
+  bool empty = p.origin.empty_base() && p.bits == p.origin.lo;
+  if (empty && n == uint64_t(p.origin.base_stride))
+    n = 0;
+  if (p.bits < p.origin.owner || p.bits < p.origin.lo || p.bits > p.origin.hi ||
+      (p.bits == p.origin.hi && !empty))
     return false;
   size_t off = p.bits - p.origin.owner;
-  if (off >= r.bytes.size() || n > r.bytes.size() - off ||
+  if (off > r.bytes.size() || n > r.bytes.size() - off ||
       n > p.origin.hi - p.bits)
     return false;
   for (size_t id = p.origin.path; id; id = paths[id].parent) {
@@ -304,6 +333,11 @@ bool VM::within_lifetime(Value p, uint64_t n) {
   if (p.origin.incarnation) {
     while (object && object->incarnation != p.origin.incarnation)
       object = r.complete_at(off, object->incarnation);
+    if (!object && empty && off) {
+      object = r.complete_at(off - 1);
+      while (object && object->incarnation != p.origin.incarnation)
+        object = r.complete_at(off - 1, object->incarnation);
+    }
     if (!object)
       return false;
   }

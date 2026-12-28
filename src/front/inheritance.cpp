@@ -108,13 +108,6 @@ Variable *Record::virtual_base(const Record *base) const {
   return nullptr;
 }
 
-Variable *Record::virtual_at(int displacement) const {
-  for (auto field : virtual_bases)
-    if (displacement >= field->offset &&
-        displacement - field->offset < field->type->record->base_size())
-      return field;
-  return nullptr;
-}
 
 namespace {
 // Keep a path relative to the last virtual edge it traverses. Paths to
@@ -170,6 +163,39 @@ int Record::offset_to(const Record *target, bool public_only) const {
   }
   return path.delta;
 }
+// Distinct virtual bases can share one offset. An adjustment to a
+// particular type must follow its path, even if the two bases have
+// different displacements in another most-derived object.
+Variable *Record::virtual_at(int displacement, const Record *target) const {
+  if (virtual_bases.empty() || displacement < base_size())
+    return nullptr;
+  if (target) {
+    if (auto direct = virtual_base(target);
+        direct && direct->offset == displacement)
+      return direct;
+    auto path = find_base(this, target);
+    if (!path.shared)
+      return nullptr;
+    auto field = virtual_base(path.shared);
+    return field && field->offset + path.delta == displacement ? field
+                                                               : nullptr;
+  }
+  // Untyped probes (such as a vfptr inside a virtual base) prefer
+  // a base that contributes storage at the requested address.
+  Variable *empty = nullptr;
+  for (auto field : virtual_bases) {
+    auto t = field->type;
+    if (displacement < field->offset ||
+        displacement - field->offset >= t->record->base_size())
+      continue;
+    if (!field->vbtable_index || !empty_class(t))
+      return field;
+    if (displacement == field->offset)
+      empty = field;
+  }
+  return empty;
+}
+
 namespace {
 bool overrides(Function *f, Function *base) {
   if (f->dtor || base->dtor)
@@ -226,11 +252,10 @@ void Record::layout_dispatch(Target target) {
   bool primary = first != bases.end() && (*first)->type->record->polymorphic();
   // Polymorphic virtual bases also require construction vfptrs and
   // vtordisps. Keep their private links until both are representable.
-  bool vbptr =
-      microsoft && !virtual_bases.empty() &&
-      std::ranges::none_of(virtual_bases, [](auto field) {
-        return field->type->record->polymorphic() || empty_class(field->type);
-      });
+  bool vbptr = microsoft && !virtual_bases.empty() &&
+               std::ranges::none_of(virtual_bases, [](auto field) {
+                 return field->type->record->polymorphic();
+               });
   if (vbptr || (microsoft && virtual_bases.empty() && !bases.empty() &&
                 (dynamic || !standard_layout(type))))
     primary = place_microsoft_bases(*this, target);
@@ -262,18 +287,7 @@ void Record::layout_dispatch(Target target) {
             size += 8;
       }
     }
-    embedded_size = int(align_up(size, align));
-    size = embedded_size;
-    for (auto field : virtual_bases) {
-      align = std::max(align, field->alignment);
-      field->offset =
-          int(align_up(size, field_alignment(field->type, packing)));
-      int bytes = field->type->record->base_size();
-      if (int64_t(field->offset) + bytes > INT_MAX / 2)
-        fail(field->loc, "class size exceeds implementation limit",
-             "E.class.size");
-      size = field->offset + bytes;
-    }
+    place_virtual_bases(*this, target);
   }
   for (auto base : bases) {
     if (base->is_virtual_base)

@@ -153,7 +153,7 @@ void DefinitionIndex::read(const CompileRequest &request, const string &path) {
             fail(loc, "invalid field layout in index", "E.odr.image");
           auto &field = r.fields.emplace_back(natural(f[0]), natural(f[1]),
                                               natural(f[2]), natural(f[3]));
-          if (field.offset >= r.size || field.shift > 63 ||
+          if (field.offset > r.size || field.shift > 63 ||
               (!field.width && field.shift) ||
               (field.link && field.link > r.size - 8))
             fail(loc, "invalid field position in index", "E.odr.image");
@@ -179,6 +179,11 @@ void DefinitionIndex::read(const CompileRequest &request, const string &path) {
             field.vbtable_index = slot;
           }
         }
+        // Only a Microsoft virtual base can be placed at the end of
+        // its enclosing object without requiring another byte.
+        for (auto &field : r.fields)
+          if (field.offset == r.size && !field.vbtable_index)
+            fail(loc, "invalid field position in index", "E.odr.image");
       } else if (key.starts_with("layout:"))
         fail(loc, "missing record layout in index", "E.odr.image");
       if (auto &sequence = value.get("characteristic"); !sequence.null()) {

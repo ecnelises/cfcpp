@@ -4624,6 +4624,30 @@ positive = ["language/catch-pointer-constant", "language/catch-pointer-constant-
 negative = ["diagnostics/catch-pointer-base-bound", "diagnostics/catch-pointer-wrong-type"]
 boundary = ["language/catch-pointer-constant-stride", "language/catch-pointer-constant-identity"]
 
+[class-empty-virtual-base]
+clause = "class.mi"
+claim = "Select a shared base by its inheritance path even when two bases have the same byte displacement, including construction, assignment, covariant returns and handler matching."
+support = "partial"
+positive = ["language/virtual-base-empty-path", "language/virtual-base-empty-lifetime", "language/virtual-base-empty-assignment"]
+boundary = ["language/virtual-base-empty-distinct", "language/virtual-base-empty-covariant", "language/virtual-base-empty-handler"]
+
+[constant-empty-virtual-base]
+clause = "expr.const"
+claim = "Preserve the identity and pointer stride of an empty virtual base in local and global arrays, active union members and lifetime queries."
+support = "partial"
+years = [26]
+positive = ["language/virtual-base-empty-constexpr", "language/virtual-base-empty-global", "language/virtual-base-empty-shared"]
+negative = ["diagnostics/virtual-base-empty-overrun", "diagnostics/virtual-base-empty-one-past"]
+boundary = ["language/virtual-base-empty-union", "library/lifetime-empty-virtual"]
+
+[immediate-results-subobjects]
+clause = "expr.const"
+claim = "Preserve a returned pointer or reference to a subobject through an immediate invocation used at run time, including its arithmetic bounds and active union member."
+support = "partial"
+positive = ["language/immediate-origin-ordinary", "language/immediate-origin-scalar", "language/immediate-origin-array", "language/immediate-origin-lref", "language/immediate-origin-base-ref", "language/immediate-origin-nested"]
+negative = ["diagnostics/immediate-origin-null"]
+boundary = ["language/immediate-origin-union", "language/immediate-origin-rref", "language/immediate-origin-fn", "vm/immediate-origin-pointer", "vm/immediate-origin-reference"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

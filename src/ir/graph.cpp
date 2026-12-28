@@ -240,8 +240,10 @@ void Module::verify() const {
            r.addend > INT_MAX || r.lo || r.hi != -1 || !r.path.empty() ||
            r.packing || r.base_stride || !r.erased_type.empty()))
         reject("invalid image-relative relocation in '" + d.name + "'");
+      // A compressed empty base has an address and a stride but no
+      // readable storage, so its physical range can be empty.
       if (r.base_stride &&
-          (r.lo < 0 || r.hi <= r.lo || r.hi - r.lo >= r.base_stride ||
+          (r.lo < 0 || r.hi < r.lo || r.hi - r.lo >= r.base_stride ||
            r.addend < r.lo ||
            (r.addend != r.lo && r.addend - r.lo != r.base_stride)))
         reject("invalid base stride in '" + d.name + "'");
