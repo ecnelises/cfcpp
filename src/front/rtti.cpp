@@ -375,7 +375,7 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
       emit_microsoft_hierarchy(module, r);
     };
     for (auto &r : ctx.records)
-      if (r.complete && r.polymorphic() && r.virtual_bases.empty())
+      if (r.complete && r.polymorphic())
         include(include, r);
   }
   std::unordered_set<string> strings;

@@ -592,9 +592,32 @@ null results, `dynamic_cast<void*>`, equality and hashing of `typeid`
 results. The object stays owned by its provider. On this target cfcpp's
 `type_info::name()` returns the decorated spelling at run time.
 
-These RTTI checks cover supported decorated class names and non-virtual
-inheritance. Source execution with `--run` can use the Microsoft data
-layout without linking VCRuntime. The exception matcher and constant
+The [virtual hierarchy test](../tests/abi/msvc_virtual_rtti.cpp)
+covers a shared diamond, two distinct roots, a secondary vfptr inside
+a shared base and a mix of private and public paths. The Microsoft
+hierarchy records each path in declaration order. A vbtable slot
+selects the last shared base. A separate displacement selects the
+subobject within it. Access through either path can make a shared
+base visible without making a private edge public.
+
+The [construction test](../tests/abi/msvc_virtual_construction.cpp)
+calls a consumer from the arm's constructor and destructor. The two
+outer classes move the shared base in opposite directions. Both
+compilers recovered the active object from the primary and secondary
+vfptrs using the signed construction displacement. These two tests
+passed 16 mixed object runs, eight mixed DLL runs and eight cfcpp-only
+DLL runs across the two optimization levels. Construction with a
+moved vfptr and no displacement field still uses private tables.
+
+In a separate MSVC 19.52 comparison, 47 of 48 locator and base-list
+observations matched at each optimization level. For one trailing
+empty base MSVC produced byte 7 for a direct conversion and byte 8
+in the RTTI descriptor. cfcpp uses byte 7 for both. See the
+[language test](../tests/conformance/cases/language/rtti-virtual-empty-tail.cpp)
+for the remaining mixed-compiler limitation.
+
+Source execution with `--run` can use the Microsoft data layout
+without linking VCRuntime. The exception matcher and constant
 evaluator retain private type records.
 
 The [virtual inheritance test](../tests/abi/msvc_virtual_bases.cpp)

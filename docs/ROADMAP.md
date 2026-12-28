@@ -46,8 +46,11 @@ library requirement with a reproducible example.
 * [x] Exercise [Microsoft x64 dispatch](windows.md) through empty
   and polymorphic virtual bases. Check secondary vfptrs, covariant
   returns and the active constructor in a shared diamond.
-* [ ] Verify Microsoft RTTI through virtual bases and deletion across
-  compiler boundaries. Check special member entry points and exception
+* [x] Check [Microsoft virtual-base RTTI](windows.md) through shared
+  and repeated subobjects, including callbacks during construction
+  and destruction with signed displacements.
+* [ ] Verify deletion through a virtual base across compiler
+  boundaries. Check special member entry points and exception
   unwinding between runtimes independently.
 
 ## P0 · Improve frontend analysis

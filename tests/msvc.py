@@ -323,6 +323,10 @@ if __name__ == "__main__":
     check_objects(args.compiler.resolve(), args.reference, "msvc_typeid.cpp")
     check_dll_classes(args.compiler.resolve(), args.reference, "msvc_rtti.cpp")
     print("16 mixed object and 8 DLL RTTI executions passed")
+    for fixture in ("msvc_virtual_rtti.cpp", "msvc_virtual_construction.cpp"):
+        check_objects(args.compiler.resolve(), args.reference, fixture)
+        check_dll_classes(args.compiler.resolve(), args.reference, fixture)
+    print("16 mixed object and 16 DLL virtual base RTTI executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_fields.cpp")
     print("8 mixed x64 data member pointer executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_pack.cpp")

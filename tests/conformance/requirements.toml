@@ -4680,6 +4680,13 @@ positive = ["language/constant-result-virtual-root", "language/constant-result-v
 negative = ["diagnostics/constant-result-virtual-overrun"]
 boundary = ["language/constant-result-virtual-rows"]
 
+[dynamic-shared-subobject]
+clause = "expr.dynamic.cast"
+claim = "Distinguish repeated paths to one public virtual base from distinct occurrences of a base, including cross-casts through secondary vfptrs and casts during construction."
+support = "partial"
+positive = ["language/rtti-virtual-secondary", "language/rtti-virtual-side", "language/rtti-virtual-visible"]
+boundary = ["language/rtti-virtual-repeated", "language/rtti-virtual-nonunique", "language/rtti-virtual-hidden", "language/rtti-virtual-bad", "language/rtti-virtual-mixed", "language/rtti-virtual-phase"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

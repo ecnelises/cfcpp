@@ -3,6 +3,7 @@
 #include "front/lower.hpp"
 #include "front/msvc.hpp"
 #include <algorithm>
+#include <map>
 
 namespace cf::front {
 string microsoft_descriptor(Ty t) {
@@ -11,6 +12,13 @@ string microsoft_descriptor(Ty t) {
 
 string microsoft_locator(const DispatchTable &table) {
   return table.symbol + ".locator";
+}
+
+int microsoft_cd_offset(const Record &r, const DispatchTable &table) {
+  if (table.virtual_base)
+    if (auto base = r.virtual_at(table.offset); base && base->vtordisp)
+      return 4 + table.offset - base->offset;
+  return 0;
 }
 
 namespace {
@@ -30,38 +38,55 @@ string hierarchy(const Record &r) {
   return ".Lcf.ms.hierarchy." + hex_bytes(r.name);
 }
 
+// PMD.mdisp is relative to the last shared subobject on the path.
+// Using a slot and an inner offset as the identity also distinguishes
+// different virtual bases that happen to start at the same address.
+using BaseLocation = std::pair<int, int>;
 struct Subobject {
   const Record *record;
+  const Variable *shared;
   int offset, flags, descendants;
+
+  BaseLocation location() const {
+    return {shared ? shared->vbtable_index : 0, offset};
+  }
 };
 } // namespace
 
 void emit_microsoft_hierarchy(ir::Module &module, const Record &r) {
   // The base array is a preorder traversal, including the complete
   // object. Each entry covers itself followed by its descendants.
-  constexpr int multiple = 1, ambiguous = 4;
+  constexpr int multiple = 1, virtual_inheritance = 2, ambiguous = 4;
   constexpr int hidden = 1, repeated = 2, private_edge = 4, private_path = 8,
-                has_hierarchy = 64;
+                virtual_edge = 16, has_hierarchy = 64;
   vector<Subobject> bases;
-  std::unordered_map<const Record *, int> counts;
+  std::unordered_map<const Record *, std::map<BaseLocation, bool>> paths;
   int attributes = 0;
-  auto visit = [&](auto &&self, const Record &part, int delta,
-                   int flags) -> void {
+  auto visit = [&](auto &&self, const Record &part, const Variable *shared,
+                   int delta, int flags) -> void {
     auto start = bases.size();
-    bases.push_back({&part, delta, flags, 0});
+    bases.push_back({&part, shared, delta, flags, 0});
+    auto &visible = paths[&part][bases.back().location()];
+    visible = visible || !(flags & hidden);
     if (part.bases.size() > 1)
       attributes |= multiple;
-    if (++counts[&part] > 1)
-      attributes |= ambiguous;
     for (auto edge : part.bases) {
       int next = flags & (hidden | private_path);
       if (edge->access != Access::Public)
         next |= hidden | private_edge | private_path;
-      self(self, *edge->type->record, delta + edge->offset, next);
+      auto parent = edge->type->record;
+      if (edge->is_virtual_base)
+        self(self, *parent, r.virtual_base(parent), 0, next | virtual_edge);
+      else
+        self(self, *parent, shared, delta + edge->offset, next);
     }
     bases[start].descendants = int(bases.size() - start - 1);
   };
-  visit(visit, r, 0, 0);
+  visit(visit, r, nullptr, 0, 0);
+  // The CRT distinguishes virtual from non-virtual multiple inheritance.
+  // A single chain uses the simple walk even when it has a vbptr.
+  if ((attributes & multiple) && !r.virtual_bases.empty())
+    attributes |= virtual_inheritance;
   auto name = hierarchy(r);
   ir::Data array{name + ".bases", string(4 * (bases.size() + 1), 0), 4, true,
                  true};
@@ -72,9 +97,19 @@ void emit_microsoft_hierarchy(ir::Module &module, const Record &r) {
     relative(descriptor, 0, microsoft_descriptor(base.record->type));
     word(descriptor, 4, base.descendants);
     word(descriptor, 8, base.offset);
-    word(descriptor, 12, -1); // PMD.pdisp, no virtual base pointer
-    if (counts.at(base.record) > 1)
+    word(descriptor, 12, base.shared ? base.shared->link_offset : -1);
+    if (base.shared)
+      word(descriptor, 16, 4 * base.shared->vbtable_index);
+    // A repeated path to one shared base leaves it unambiguous. A
+    // private edge keeps its own marker even when there is another
+    // public path from the complete object to that subobject.
+    auto &locations = paths.at(base.record);
+    if (locations.size() > 1) {
       base.flags |= repeated;
+      attributes |= ambiguous;
+    }
+    if (locations.at(base.location()))
+      base.flags &= ~(hidden | private_path);
     word(descriptor, 20, base.flags | has_hierarchy);
     relative(descriptor, 24, hierarchy(*base.record));
     relative(array, int(i * 4), descriptor.name);
@@ -90,6 +125,7 @@ void emit_microsoft_hierarchy(ir::Module &module, const Record &r) {
     ir::Data locator{microsoft_locator(table), string(24, 0), 4, true, true};
     word(locator, 0, 1); // COL_SIG_REV1
     word(locator, 4, table.offset);
+    word(locator, 8, microsoft_cd_offset(r, table));
     relative(locator, 12, microsoft_descriptor(r.type));
     relative(locator, 16, name);
     relative(locator, 20, locator.name);
@@ -116,8 +152,8 @@ void emit_microsoft_type(Context &ctx, ir::Module &module, Ty type,
       object.fixups.push_back(info.fixups.front());
   }
   // The private descriptor still carries the canonical name and base
-  // list. Refer to the public object from its first word for evaluation
-  // and classes that use the private virtual-base layout.
+  // list. Its first word points to the public object for evaluation and
+  // cfcpp's construction tables.
   if (info.fixups.front().offset == 0)
     info.fixups.erase(info.fixups.begin());
   info.fixups.push_back({0, object.name});
@@ -186,6 +222,22 @@ void microsoft_cast(Lower &code, int pointer, int receiver, int table, Ty from,
     int delta =
         b.emit(ir::Neg, ir::I64, {code.cast(displacement, ir::U32, ir::I64)});
     adjusted = b.emit(ir::Add, ir::Ptr, {receiver, delta});
+    // COL.cdOffset points back from this vfptr to a signed vtordisp.
+    // A secondary vfptr can be well past the start of the virtual base.
+    int cd = b.emit(ir::Load, ir::U32, {code.offset(locator, 8)});
+    int adjust = b.label(), fixed = b.label();
+    b.branch(code.cast(cd, ir::U32, ir::Bool), adjust, fixed);
+    b.mark(adjust);
+    int offset = code.cast(cd, ir::U32, ir::I64);
+    int back = b.emit(ir::Neg, ir::I64, {offset});
+    int field = b.emit(ir::Add, ir::Ptr, {receiver, back});
+    int value = b.emit(ir::Load, ir::I32, {code.packed(field, 1)});
+    int correction =
+        b.emit(ir::Neg, ir::I64, {code.cast(value, ir::I32, ir::I64)});
+    int top = b.emit(ir::Add, ir::Ptr, {adjusted, correction});
+    b.emit(ir::Store, ir::Void, {result, top});
+    b.jump(done);
+    b.mark(fixed);
   }
   b.emit(ir::Store, ir::Void, {result, adjusted});
   b.jump(done);

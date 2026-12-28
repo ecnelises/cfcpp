@@ -239,7 +239,11 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
   auto displacement = relative(table.offset);
   integer_at(d.bytes, header, -displacement);
   d.fixups.push_back({header + 16, info_symbol(r.type), 0});
-  if (layout.microsoft && !eval && r.virtual_bases.empty())
+  // A construction table can use the class's ordinary locator if
+  // the receiver has its usual offset or a vtordisp supplies the
+  // difference. Otherwise only our signed private header describes it.
+  if (layout.microsoft && !eval &&
+      (displacement == table.offset || microsoft_cd_offset(r, table)))
     d.fixups.push_back({point - 8, microsoft_locator(table), 0});
   if (!destructor.empty())
     d.fixups.push_back({header + 8, destructor, 0});

@@ -40,9 +40,11 @@ the identity of zero-size bases. [Virtual inheritance](layout.md#virtual-base-cl
 uses Microsoft vbptrs for empty and nonempty shared bases. The
 [polymorphic test](../tests/abi/msvc_virtual_polymorphic.cpp) checks
 dispatch through a shared root, including a secondary vfptr and
-covariant returns. The provider still owns construction and destruction.
-Mixed RTTI for virtual inheritance and exception propagation across
-runtimes remain outside the verified scope.
+covariant returns. Mixed [RTTI](windows.md) covers shared and
+repeated bases, including callbacks during construction where the
+active class supplies a displacement field. The provider still
+owns construction and destruction in these tests. Exception
+propagation between runtimes remains unverified.
 
 ## Predefined language macros
 

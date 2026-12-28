@@ -145,6 +145,15 @@ and a [static downcast](../tests/conformance/cases/language/constant-result-down
 during constant initialization. All three rejected a
 [downcast to an unrelated object](../tests/conformance/cases/diagnostics/constant-result-unrelated.cpp).
 
+The [runtime cast rules](https://timsong-cpp.github.io/cppwp/n5050/expr.dynamic.cast)
+depend on subobject identity. A [shared root](../tests/conformance/cases/language/rtti-virtual-visible.cpp)
+can be public along a different path, while [distinct roots](../tests/conformance/cases/language/rtti-virtual-repeated.cpp)
+can make a target ambiguous. MSVC 19.52, GCC 14 and Clang 19 agreed
+on these C++20 tests. The [empty tail](../tests/conformance/cases/language/rtti-virtual-empty-tail.cpp)
+case separately requires a cross-cast and a direct base conversion to
+agree. GCC and Clang returned 42. MSVC returned 1. The Microsoft x64
+profile preserves the direct base address in both operations.
+
 ## Class initialization on Windows x64
 
 These focused runs covered the VM, `x86_64-windows` and
