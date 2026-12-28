@@ -35,6 +35,18 @@ inline bool qualification_value(Ty from, Ty to) {
          qualification_conversion(from->plain, to->plain);
 }
 
+// [conv.fctptr] Function signatures can lose noexcept without changing
+// the parameter types, result, cv-qualifiers or ref-qualifier. This is
+// also the pointer conversion used for reference compatibility.
+inline bool function_compatible(TypeSystem &ty, Ty from, Ty to) {
+  if (from->k != K::Fn || to->k != K::Fn)
+    return false;
+  return from == to ||
+         (from->no_throw && !to->no_throw &&
+          ty.signature(from, from->function_const, from->function_volatile,
+                       from->function_ref, false) == to);
+}
+
 // [conv.qual] Similar types have matching qualification decompositions.
 // An unknown array bound can match a known one at the same level.
 // Pointer-to-member components must name the same class.

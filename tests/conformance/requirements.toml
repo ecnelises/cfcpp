@@ -4242,6 +4242,22 @@ support = "partial"
 positive = ["templates/deduction-function-alias-reference"]
 boundary = ["templates/deduction-function-alias-order"]
 
+[function-reference-noexcept]
+clause = "conv.fctptr"
+claim = "A non-throwing function can bind to a reference to the corresponding potentially throwing function. Preserve its address and check the exception specification of the selected overload."
+support = "partial"
+positive = ["initialization/function-reference-noexcept", "initialization/function-reference-conversion"]
+negative = ["diagnostics/function-reference-add-noexcept"]
+boundary = ["initialization/address-result-order"]
+
+[function-reference-ranking]
+clause = "over.ics.ref"
+claim = "Count a function pointer conversion for direct reference binding that loses noexcept, including the second standard sequence of a conversion function."
+support = "partial"
+years = [26]
+positive = ["initialization/function-reference-order"]
+negative = ["diagnostics/function-reference-equal-loss"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

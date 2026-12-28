@@ -253,6 +253,21 @@ glvalue, its [result directly initializes the destination](../tests/conformance/
 For a reference, the compiler first looks for a [compatible lvalue](../tests/conformance/cases/initialization/reference-lvalue-priority.cpp)
 before considering a converted temporary.
 
+Binding a [function reference](../tests/conformance/cases/initialization/function-reference-noexcept.cpp)
+can discard `noexcept` while retaining the original address. The
+[selected signature](../tests/conformance/cases/initialization/address-result-order.cpp)
+also contributes to the conversion sequence when the argument names
+an overload set. The default ranking follows [CWG 2815](https://cplusplus.github.io/CWG/issues/2815.html),
+accepted as a defect report in November 2024. It treats loss of
+`noexcept` on reference binding as a function pointer conversion.
+The C++20 and C++23 modes apply this correction to the earlier
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/over.ics.ref) and
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/over.ics.ref) wording.
+The [ranking](../tests/conformance/cases/initialization/function-reference-order.cpp)
+and [ambiguity](../tests/conformance/cases/diagnostics/function-reference-equal-loss.cpp)
+cases are counted under C++26. GCC 14, Clang 19 and MSVC 19.52 still
+report ambiguity for the two reference overloads in C++23 mode.
+
 The [construction and conversion traits](../src/front/traits.cpp)
 probe the selected constructor in an unrelated context. They check
 access, deleted copies and by-value parameter destruction. A

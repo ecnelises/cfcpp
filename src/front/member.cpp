@@ -327,10 +327,7 @@ std::optional<int> Parser::member_delta(Ty from, Ty to,
   auto source = from->elem, target = to->elem;
   if (source != target) {
     if (from->member_function() && to->member_function()) {
-      if (!source->no_throw || target->no_throw ||
-          ty.signature(target, target->function_const,
-                       target->function_volatile, target->function_ref,
-                       true) != source)
+      if (!function_compatible(ty, source, target))
         return {};
     } else if (!qualification_conversion(source, target))
       return {};

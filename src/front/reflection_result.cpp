@@ -15,21 +15,11 @@ void encode(ir::Data &image, size_t at, uint64_t bits, int bytes) {
   for (int i = 0; i < bytes; ++i)
     image.bytes.at(at + i) = char(bits >> (8 * i));
 }
-bool fn_ptr_convertible(TypeSystem &ty, Ty from_fn, Ty to_fn) {
-  if (from_fn == to_fn)
-    return true;
-  if (from_fn->k == K::Fn && to_fn->k == K::Fn && from_fn->no_throw &&
-      !to_fn->no_throw)
-    return ty.signature(from_fn, from_fn->function_const,
-                        from_fn->function_volatile, from_fn->function_ref,
-                        false) == to_fn;
-  return false;
-}
 bool ptr_convertible(TypeSystem &ty, Ty from, Ty to) {
   if (!from->ptr() || !to->ptr())
     return false;
   if (from->elem->k == K::Fn && to->elem->k == K::Fn)
-    return fn_ptr_convertible(ty, from->elem, to->elem);
+    return function_compatible(ty, from->elem, to->elem);
   // [meta.reflection.extract] An ordinary pointer conversion (for
   // example to void*) is insufficient. The types must also be similar.
   return qualification_value(from, to);
@@ -267,7 +257,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     } else if (!dest->ptr()) {
       return error("incompatible function pointer");
     }
-    if (!fn_ptr_convertible(ty, t, dest->elem))
+    if (!function_compatible(ty, t, dest->elem))
       return error("incompatible function pointer");
     auto d = storage(dest);
     if (f->is_virtual) {
@@ -291,7 +281,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
       if (m->ctor || m->dtor || unqualified(m->name) != "operator()")
         continue;
       auto msig = m->type(ty);
-      if (fn_ptr_convertible(ty, msig, target_sig)) {
+      if (function_compatible(ty, msig, target_sig)) {
         if (invoker)
           return error("ambiguous lambda-to-function conversion");
         invoker = m;

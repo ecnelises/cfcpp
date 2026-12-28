@@ -30,10 +30,7 @@ bool conversion_template_result(TypeSystem &ty, Ty from, Ty to) {
   if (!(from->ptr() && to->ptr()) &&
       !(from->member() && to->member() && from->record == to->record))
     return false;
-  auto f = from->elem, t = to->elem;
-  return f->k == K::Fn && t->k == K::Fn && f->no_throw && !t->no_throw &&
-         ty.signature(f, f->function_const, f->function_volatile,
-                      f->function_ref, false) == t;
+  return function_compatible(ty, from->elem, to->elem);
 }
 
 Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
@@ -51,14 +48,9 @@ Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
   if (!outer)
     return nullptr;
   if (a->k == K::Fn || b->k == K::Fn) {
-    if (a->k != b->k || a->no_throw == b->no_throw)
-      return nullptr;
-    if (b->no_throw)
-      std::swap(a, b);
-    if (ty.signature(a, a->function_const, a->function_volatile,
-                     a->function_ref, false) == b)
+    if (function_compatible(ty, a, b))
       return b;
-    return nullptr;
+    return function_compatible(ty, b, a) ? a : nullptr;
   }
   if (a->k == K::Void || b->k == K::Void)
     return ty.qualify(ty[K::Void], c, v);
@@ -195,7 +187,9 @@ Parser::Selection Parser::select_initialization(Expr source, Ty target,
     if (target->k == K::Ref) {
       Overloads lvalues;
       for (auto f : methods)
-        if (f->result->k == K::Ref && related(f->result->elem))
+        if (f->result->k == K::Ref &&
+            (related(f->result->elem) ||
+             function_compatible(ty, f->result->elem, dest)))
           lvalues.push_back(f);
       auto match = best_overload(lvalues, {}, source, false, nullptr, target);
       if (match || match.error().kind != OverloadFailure::NoMatch ||
@@ -360,13 +354,18 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
       auto selected = select_address(e, to);
       if (!selected)
         return 99;
-      if (!selected->implicit_object())
-        return 0;
-      auto actual = member_address_type(*selected);
-      auto target = to->ref() ? to->elem : to;
-      return actual == target->plain        ? 0
-             : member_delta(actual, target) ? 1
-                                            : 99;
+      // [over.over] Selecting a function establishes the source of the
+      // conversion. Rank the chosen signature without odr-using it or
+      // checking deletion and access until the outer call wins.
+      Node value{N::Unresolved, e->loc};
+      if (selected->implicit_object())
+        value.type = member_address_type(*selected);
+      else {
+        value.lvalue = e->kind == N::Function;
+        auto signature = selected->type(ty);
+        value.type = value.lvalue ? signature : ty.ptr(signature);
+      }
+      return rank(&value, to, false, use);
     }
     if (e->kind != N::Init)
       return 99;
@@ -474,6 +473,10 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   }
   if (to->ref()) {
     auto t = to->elem;
+    // [over.ics.ref, CWG 2815] Losing noexcept is a function pointer
+    // conversion, including when the argument binds to a reference.
+    if (function_compatible(ty, from, t))
+      return int(from != t);
     bool same = similar_types(from, t);
     bool derived = from->object() && t->object() &&
                    base_offset(from->record, t->record) >= 0;
@@ -517,9 +520,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
                  : 99;
     for (auto f : from->record->methods)
       if (!f->explicit_object() &&
-          (f->type(ty) == to->elem ||
-           (f->no_throw && ty.signature(f->type(ty), false, false, K::Void,
-                                        false) == to->elem)))
+          function_compatible(ty, f->type(ty), to->elem))
         return 4;
     return 99;
   }
@@ -535,9 +536,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
       includes_cv(to->elem, from->elem) &&
       base_offset(from->elem->record, to->elem->record) >= 0)
     return 2;
-  if (from->ptr() && to->ptr() && from->elem->k == K::Fn &&
-      from->elem->no_throw &&
-      ty.signature(from->elem, false, false, K::Void, false) == to->elem)
+  if (from->ptr() && to->ptr() && function_compatible(ty, from->elem, to->elem))
     return 1;
   if (compatible_ptr(from, to))
     return to->elem->k == K::Void ? 2 : 1;

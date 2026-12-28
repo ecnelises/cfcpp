@@ -602,6 +602,7 @@ Expr Parser::trait() {
       auto origin = source->elem;
       auto target = t->elem;
       return !similar_types(origin, target) &&
+             !function_compatible(ty, origin, target) &&
              !(origin->object() && target->object() &&
                origin->record->offset_to(target->record, true) >= 0);
     }

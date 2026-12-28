@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/reference.hpp"
 #include <algorithm>
 #include <functional>
 
@@ -576,10 +577,7 @@ Function *Parser::select_address(Expr e, Ty target) {
       require_body(f, e->loc);
     is_noexcept(f);
     auto actual = member ? member_address_type(*f)->elem : f->type(ty);
-    if (target && actual != target &&
-        (!f->no_throw || target->no_throw ||
-         ty.signature(target, target->function_const, target->function_volatile,
-                      target->function_ref, true) != actual))
+    if (target && !function_compatible(ty, actual, target))
       continue;
     selected.push_back(f);
   }

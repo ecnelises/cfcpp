@@ -234,11 +234,16 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     // unknown-bound array. Keep the bound for temporary materialization.
     if (t->array() && !t->count && e->type->array())
       t = ty.array(t->elem, e->type->count, loc);
-    // A qualification adjustment can bind to the original pointer
-    // object. Materializing a pointer copy would lose later writes.
+    // [dcl.init.ref] A reference-compatible glvalue retains its
+    // identity, including a function that loses noexcept. Materializing
+    // a converted pointer copy here would lose later writes.
     if ((e->lvalue || e->xvalue) && e->type->plain != t->plain &&
-        similar_types(e->type, t) && qualification_conversion(e->type, t)) {
-      trace.step("qualification", "conv.qual");
+        ((similar_types(e->type, t) && qualification_conversion(e->type, t)) ||
+         function_compatible(ty, e->type, t))) {
+      if (t->k == K::Fn)
+        trace.step("function-pointer", "conv.fctptr");
+      else
+        trace.step("qualification", "conv.qual");
       auto qualified = ctx.make(N::Cast, loc, t, {e}, "reference");
       qualified->lvalue = e->lvalue;
       qualified->xvalue = e->xvalue;
