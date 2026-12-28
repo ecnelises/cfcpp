@@ -12,7 +12,7 @@ bool compatible_ptr(Ty a, Ty b) {
     return false;
   return (b->elem->k == K::Void && a->elem->k != K::Fn &&
           includes_cv(b->elem, a->elem)) ||
-         qualification_conversion(a->elem, b->elem);
+         qualification_value(a, b);
 }
 Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
   bool c = a->is_const || b->is_const;
@@ -253,7 +253,9 @@ Overloads Parser::conversion_candidates(Expr object, Ty target,
       continue;
     auto result = method->result;
     auto type = result->ref() ? result->elem : result;
-    if (method->explicit_ctor && type->plain != dest->plain)
+    // [over.match.conv, over.match.ref] Only qualification conversions
+    // may follow an explicit conversion function in direct initialization.
+    if (method->explicit_ctor && !qualification_value(type, dest))
       continue;
     // [over.match.ref] changed the set of permitted explicit results.
     // N4861 requires a reference result. N4950 admits a prvalue for an

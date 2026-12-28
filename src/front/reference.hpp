@@ -22,6 +22,19 @@ inline bool qualification_conversion(Ty from, Ty to) {
   return false;
 }
 
+// [conv.qual] A value conversion starts outside the decomposition.
+// Top-level cv is immaterial, but every intermediate qualification
+// (including a pointer-to-member component) still has to be safe.
+inline bool qualification_value(Ty from, Ty to) {
+  if (from->plain == to->plain)
+    return true;
+  if ((from->ptr() && to->ptr()) ||
+      (from->member() && to->member() && from->record == to->record))
+    return qualification_conversion(from->elem, to->elem);
+  return from->array() && to->array() &&
+         qualification_conversion(from->plain, to->plain);
+}
+
 // [conv.qual] Similar types have matching qualification decompositions.
 // An unknown array bound can match a known one at the same level.
 // Pointer-to-member components must name the same class.

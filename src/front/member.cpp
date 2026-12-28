@@ -1,5 +1,6 @@
 #include "front/layout.hpp"
 #include "front/parser.hpp"
+#include "front/reference.hpp"
 #include "front/union.hpp"
 #include <algorithm>
 
@@ -331,9 +332,7 @@ std::optional<int> Parser::member_delta(Ty from, Ty to,
                        target->function_volatile, target->function_ref,
                        true) != source)
         return {};
-    } else if (source->plain != target->plain ||
-               (source->is_const && !target->is_const) ||
-               (source->is_volatile && !target->is_volatile))
+    } else if (!qualification_conversion(source, target))
       return {};
   }
   int delta = base_offset(to->record, from->record);

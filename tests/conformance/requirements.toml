@@ -4202,6 +4202,14 @@ positive = ["language/typeid-function-constraint"]
 negative = ["diagnostics/typeid-function-cv", "diagnostics/typeid-function-ref"]
 boundary = ["language/rtti-array-function"]
 
+[explicit-conversion-qualification]
+clause = "conv.qual"
+claim = "Direct initialization can add safe nested qualifications to the result of an explicit conversion, including pointer-to-member types. A mutable intermediate pointer cannot permit a deeper qualification change."
+support = "partial"
+positive = ["initialization/explicit-conversion-qualification", "library/traits-explicit-qualification"]
+negative = ["diagnostics/member-nested-qualification"]
+boundary = ["diagnostics/explicit-qualification-copy"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
