@@ -268,9 +268,14 @@ void Parser::complete_special_members(Record &r) {
   r.const_default = !r.is_union || r.fields.empty() || initialized_union;
   bool all_const = r.is_union && !r.fields.empty();
   for (auto field : r.fields) {
-    if (r.abstract && field->is_virtual_base)
-      continue;
     Ty t = field->type;
+    if (r.abstract && field->is_virtual_base) {
+      // [except.spec] An abstract class does not construct this base,
+      // but a virtual destructor still inherits its exception risk.
+      if (virtual_dtor)
+        dtor.no_throw &= destruction_of(t).no_throw;
+      continue;
+    }
     auto elem = element_type(t);
     auto sub_dtor = destruction_of(t);
     auto unavailable = [&](Function *method, Function *caller) {

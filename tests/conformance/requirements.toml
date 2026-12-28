@@ -4695,6 +4695,14 @@ positive = ["language/delete-shared-diamond", "language/delete-shared-earlier", 
 negative = ["diagnostics/delete-shared-deleted"]
 boundary = ["language/delete-shared-empty", "language/delete-shared-aligned", "language/delete-shared-bypass", "language/delete-shared-attempt"]
 
+[abstract-destructor-exception]
+clause = "except.spec"
+claim = "Include throwing virtual base destructors when computing the implicit exception specification of a virtual destructor, even in an abstract class, and check the resulting override."
+support = "partial"
+positive = ["language/abstract-dtor-direct", "language/abstract-dtor-implicit", "language/abstract-dtor-user", "language/abstract-dtor-indirect"]
+negative = ["diagnostics/abstract-dtor-strict", "diagnostics/abstract-dtor-override"]
+boundary = ["language/abstract-dtor-control", "language/abstract-dtor-explicit", "language/abstract-dtor-dependent", "language/abstract-dtor-caught", "language/abstract-dtor-throw"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

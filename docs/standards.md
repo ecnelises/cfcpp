@@ -113,6 +113,20 @@ Clang 19 agreed with cfcpp. MSVC 19.52 invoked the class deallocator
 on the globally qualified empty path and accepted the deleted member
 in the negative case.
 
+For an [abstract class](../tests/conformance/cases/language/abstract-dtor-direct.cpp),
+a virtual destructor's implicit exception specification includes virtual
+base destructors. A [non-virtual destructor](../tests/conformance/cases/language/abstract-dtor-control.cpp)
+of the same abstract class excludes those bases. The distinction in
+[except.spec](https://timsong-cpp.github.io/cppwp/n5050/except.spec) also
+affects the [override check](../tests/conformance/cases/diagnostics/abstract-dtor-override.cpp).
+All nine positive cases passed in 162 runs across the three editions,
+VM and both Windows profiles at O0 and O2. Both negative cases gave
+the expected diagnostics. In C++20 mode GCC 14 accepted both static
+assertions. MSVC 19.52 rejected the virtual case and Clang 19 rejected
+the non-virtual control. The [array cleanup test](../tests/conformance/cases/language/abstract-dtor-throw.cpp)
+separately checks reverse order and deallocation when a destructor
+throws. GCC 14 and Clang 19 returned 42 and MSVC 19.52 returned 2.
+
 The [base layout test](../tests/abi/msvc_virtual_layout.cpp) checks
 addresses, array strides and dispatch through non-virtual bases. In
 standalone C++20 tests GCC 14 and Clang 19 agreed with cfcpp for
