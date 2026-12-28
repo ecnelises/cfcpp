@@ -353,6 +353,19 @@ They do not establish complete checking of dependent bodies.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(templates|diagnostics)/template-shadow-' --json build-win/template-scope.json
 ~~~
 
+## Exception specifications on pending specializations
+
+A call or [exception query](../tests/conformance/cases/templates/noexcept-rebind-both.cpp)
+can instantiate a function template declaration before its definition
+is available. When the definition arrives, the front end compares the
+two template declarations and retains the exception condition of each
+specialization. This preserves a result already evaluated to `false`
+and keeps the condition of a [discarded candidate](../tests/conformance/cases/templates/noexcept-rebind-discard.cpp)
+unevaluated. An omitted specification and `noexcept(false)` can agree.
+[Different predicates](../tests/conformance/cases/diagnostics/noexcept-rebind-conflict.cpp)
+still produce a diagnostic. See [exception specifications](https://timsong-cpp.github.io/cppwp/n5050/except.spec)
+and [implicit instantiation](https://timsong-cpp.github.io/cppwp/n5050/temp.inst).
+
 ## Class template redeclarations
 
 [Linkage](https://timsong-cpp.github.io/cppwp/n5050/basic.link) requires

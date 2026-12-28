@@ -4957,6 +4957,14 @@ positive = ["modules/attach-global-function", "modules/attach-global-prototype",
 negative = ["diagnostics/module-attach-global-function-twice", "diagnostics/module-attach-global-exception"]
 boundary = ["modules/attach-global-overload", "modules/attach-global-address", "modules/attach-global-early-call"]
 
+[exception-rebind-template]
+clause = "except.spec"
+claim = "Preserve the exception specification of a specialization when completing its function template after use. Check the two declarations for compatible exception specifications."
+support = "partial"
+positive = ["templates/noexcept-rebind-both", "templates/noexcept-rebind-call", "templates/noexcept-rebind-member"]
+negative = ["diagnostics/noexcept-rebind-conflict"]
+boundary = ["templates/noexcept-rebind-explicit", "templates/noexcept-rebind-omitted", "templates/noexcept-rebind-discard"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

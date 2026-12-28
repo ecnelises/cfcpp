@@ -2039,7 +2039,15 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                  "static follows an external declaration of '" + current.name +
                      "'",
                  "E.linkage.storage");
-    if (prev->no_throw != current.no_throw)
+    // A pending function template specialization was formed from the
+    // declaration. merge_function_template already compared the written
+    // specifications. Keep its result (or delayed condition) when the
+    // definition arrives, even if a use has evaluated noexcept to false.
+    if (current.function_template && prev == instance && prev->pattern &&
+        !prev->defined && !prev->explicit_specialization && !target) {
+      current.no_throw = prev->no_throw;
+      delayed_spec.reset();
+    } else if (prev->no_throw != current.no_throw)
       diagnostic(d.loc,
                  "incompatible exception specification for '" + current.name +
                      "'",
