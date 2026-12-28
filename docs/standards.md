@@ -221,6 +221,21 @@ renaming and a changed predicate after removing the interface source.
 This check covers representable heads. It does not decide functional
 equivalence of arbitrary predicates or dependent expressions.
 
+## Dependent template template parameters
+
+For [template argument matching](https://timsong-cpp.github.io/cppwp/n5050/temp.arg.template),
+deduction records the candidate template before checking its full head.
+When binding the parameters in declaration order, cfcpp can then check
+`template<T> class F` even if
+[the argument for F came first](../tests/conformance/cases/templates/template-bound-deduction.cpp).
+A [mixed structural type](../tests/conformance/cases/templates/template-bound-composite.cpp)
+such as `Pair<T, X>` takes `T` from the enclosing head and compares `X`
+by its position in the inner head. The same check applies to C++26
+[variable](../tests/conformance/cases/templates/template-bound-variable.cpp)
+and [concept](../tests/conformance/cases/templates/template-bound-concept.cpp)
+parameters. General partial ordering with convertible constant parameter
+types and arbitrary dependent expressions remains incomplete.
+
 ## Converted constant template arguments
 
 For a scalar constant template parameter, [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.const)

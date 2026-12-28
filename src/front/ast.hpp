@@ -686,7 +686,7 @@ struct TemplateParam {
   }
   const Loc &default_site() const;
   Tokens default_tokens(const Template &def) const;
-  bool accepts(Ty type) const;
+  bool compatible(Ty type) const;
 };
 struct Template {
   string name, scope;

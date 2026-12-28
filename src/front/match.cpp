@@ -94,7 +94,8 @@ string canonical_builtin_int(const Tokens &tokens) {
 std::optional<string> canonical_value_type(const TemplateParam &p,
                                            const Parser *parser,
                                            const Template *owner_def,
-                                           const Map<string> &renames) {
+                                           const Map<string> &renames,
+                                           const Map<Tokens> *bindings) {
   if (!p.value_type && std::ranges::any_of(p.declared, [](const Token &t) {
         return t.is("auto");
       }))
@@ -113,7 +114,7 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
         scope_def.params.push_back(std::move(dummy));
       }
     }
-    toks = parser->normalize_template_type(scope_def, p.declared);
+    toks = parser->normalize_template_type(scope_def, p.declared, 0, bindings);
   } else
     toks = p.declared;
   if (toks.empty())
@@ -213,11 +214,10 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
 }
 
 namespace {
+template <class Compare>
 bool accepts_parameters(const vector<TemplateParam> &expected,
                         const vector<TemplateParam> &provided,
-                        const Parser *parser = nullptr,
-                        const Template *expected_def = nullptr,
-                        const Template *provided_def = nullptr,
+                        const Compare &match_value,
                         Map<string> expected_names = {},
                         Map<string> provided_names = {}) {
   size_t index = 0;
@@ -232,17 +232,10 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
         return false;
       if (arg.template_params &&
           !accepts_parameters(*param.template_params, *arg.template_params,
-                              parser, expected_def, provided_def,
-                              expected_names, provided_names))
+                              match_value, expected_names, provided_names))
         return false;
-      if (!arg.type) {
-        auto a =
-            canonical_value_type(param, parser, expected_def, expected_names);
-        auto b =
-            canonical_value_type(arg, parser, provided_def, provided_names);
-        if (b && (!a || *a != *b))
-          return false;
-      }
+      if (!arg.type && !match_value(param, arg, expected_names, provided_names))
+        return false;
       string slot = "$P" + to_string(pos++);
       if (!param.name.empty())
         expected_names[param.name] = slot;
@@ -259,31 +252,81 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
 }
 } // namespace
 
-bool TemplateParam::accepts(Ty argument) const {
+bool TemplateParam::compatible(Ty argument) const {
   if (!argument)
     return false;
   if (!template_params)
     return argument->k != K::Deduced;
   return argument->k == K::Deduced && argument->deduction &&
-         template_kind == argument->deduction->kind() &&
-         accepts_parameters(*template_params, argument->deduction->params);
+         template_kind == argument->deduction->kind();
 }
 
-bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
-                              Ty argument) const {
-  if (!argument)
+bool TemplateMatch::accepts(const TemplateParam &param, Ty argument,
+                            const Scope &binding) const {
+  if (!param.compatible(argument))
     return false;
   if (!param.template_params)
-    return argument->k != K::Deduced;
-  if (argument->k != K::Deduced || !argument->deduction ||
-      param.template_kind != argument->deduction->kind() ||
-      !accepts_parameters(*param.template_params, argument->deduction->params,
-                          this, &def, argument->deduction))
+    return true;
+  // [temp.arg.template] The argument may have been deduced before the
+  // types in this head. Only the earlier declarations in the outer head
+  // are now bound. Inner parameters still correspond by position.
+  const auto &supplied = *argument->deduction;
+  auto match_value = [&](const TemplateParam &slot, const TemplateParam &actual,
+                         const Map<string> &left, const Map<string> &right) {
+    auto provided = canonical_value_type(actual, &parser, &supplied, right);
+    bool bound = false, inner = false, qualified = false;
+    if (!slot.value_type)
+      for (auto &t : slot.declared) {
+        if (t.is("auto"))
+          return !provided;
+        if (!qualified && t.id()) {
+          if (left.contains(t.text))
+            inner = true;
+          else if (binding.names.contains(t.text) ||
+                   binding.vars.contains(t.text) ||
+                   binding.packs.contains(t.text))
+            bound = true;
+        }
+        qualified = t.is("::") || (qualified && t.is("template"));
+      }
+    if (!bound || inner) {
+      if (!provided)
+        return true;
+      Map<Tokens> mapped;
+      if (bound)
+        for (auto &[name, type] : binding.names)
+          if (!left.contains(name) && type && type->k != K::Deduced)
+            mapped[name] = value_type_tokens(type, {});
+      return canonical_value_type(slot, &parser, &def, left,
+                                  mapped.empty() ? nullptr : &mapped) ==
+             provided;
+    }
+    try {
+      Parser type(parser.ctx, slot.declared);
+      auto formed = declared_type(type, slot, binding);
+      if (!type.done())
+        return false;
+      if (formed->array() || formed->k == K::Fn)
+        formed = parser.ty.decay(formed);
+      if (formed->object())
+        type.complete_class(formed, def.loc);
+      if (!structural(formed))
+        return false;
+      TemplateParam resolved;
+      resolved.type = false;
+      resolved.value_type = formed->plain;
+      return !provided ||
+             canonical_value_type(resolved, &parser, &def, {}) == provided;
+    } catch (const Error &) {
+      return false;
+    }
+  };
+  if (!accepts_parameters(*param.template_params, supplied.params, match_value))
     return false;
   // [temp.arg.template] Ignore constraints on the argument if the
   // corresponding template template parameter is unconstrained.
   if ((param.template_constraint.empty() && !param.template_constraint_expr) ||
-      argument->deduction->constraint.empty())
+      supplied.constraint.empty())
     return true;
   auto head = param.parameter_head(def.loc);
   head.scope = param.template_scope.empty() ? def.scope : param.template_scope;
@@ -292,9 +335,10 @@ bool Parser::accepts_argument(const Template &def, const TemplateParam &param,
   if (head.constraint.empty()) {
     const auto &context =
         head.constraint_context ? *head.constraint_context : head;
-    add_constraint(head, head.constraint_expr->canonical_tokens(context));
+    Parser::add_constraint(head,
+                           head.constraint_expr->canonical_tokens(context));
   }
-  return more_constrained(head, *argument->deduction, false);
+  return parser.more_constrained(head, supplied, false);
 }
 
 bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
@@ -467,8 +511,10 @@ bool TemplateMatch::expansion(const Tokens &form, size_t size) {
   return true;
 }
 bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
+  // Check the kind immediately. Dependent heads need all earlier
+  // arguments, which may come from a later function parameter.
   if (param.type == bool(arg.value) ||
-      (param.type && !parser.accepts_argument(def, param, arg.type)))
+      (param.type && !param.compatible(arg.type)))
     return false;
   if (param.pack) {
     auto &elements = packs[param.name].elements;
@@ -686,13 +732,15 @@ bool TemplateMatch::bind_partial(Scope &binding, const Loc &loc,
       for (size_t i = 0; i < elements.size(); ++i) {
         auto name = "__cf_pack_" + p.name + "_" + to_string(i);
         keys.push_back(name);
-        if (p.type)
+        if (p.type) {
+          if (!accepts(p, elements[i].type, binding))
+            return false;
           binding.bind_type(p, name, elements[i].type);
-        else
+        } else
           put(name, elements[i].value);
       }
     } else if (p.type) {
-      if (!types.contains(p.name))
+      if (!types.contains(p.name) || !accepts(p, types.at(p.name), binding))
         return false;
       binding.bind_type(p, p.name, types.at(p.name));
     } else {

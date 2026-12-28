@@ -496,8 +496,6 @@ class Parser {
   void template_parameters(Template &def,
                            std::span<const TemplateParam> outer = {});
   Ty template_argument(const TemplateParam &param);
-  bool accepts_argument(const Template &def, const TemplateParam &param,
-                        Ty argument) const;
   std::unique_ptr<Parser> parameter_arguments(const string &name,
                                               vector<Tokens> &args,
                                               const Loc &loc) const;

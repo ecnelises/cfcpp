@@ -552,6 +552,13 @@ void Parser::template_parameters(Template &def,
         }
       }
       auto resolve_nontype_param = [&]() -> Ty {
+        // An enclosing template parameter can hide a fixed type of the
+        // same name. Resolve it with the outer arguments at substitution.
+        for (auto &token : param.declared)
+          if (token.id() &&
+              std::ranges::find(outer, token.text, &TemplateParam::name) !=
+                  outer.end())
+            return nullptr;
         Tokens tokens_copy = param.declared;
         // Strip trailing top-level cv-qualifiers on the parameter itself.
         while (!tokens_copy.empty() && (tokens_copy.back().is("const") ||
@@ -2624,6 +2631,22 @@ Expr Parser::constant_argument(Ty type, Expr value) {
   return initialize(type, value, true);
 }
 
+Ty TemplateMatch::declared_type(Parser &type, const TemplateParam &param,
+                                const Scope &binding) const {
+  type.ns = def.scope;
+  type.owner = def.friend_class ? def.friend_class : def.owner;
+  type.scopes = def.environment;
+  type.scopes.push_back(binding);
+  type.template_depth = parser.template_depth;
+  if (param.value_type)
+    return param.value_type;
+  // The type of a parameter following a deduced pack can expand it
+  // independently of any expansion in the function signature.
+  if (!binding.packs.empty())
+    type.expand_packs();
+  return type.type_id();
+}
+
 // [temp.arg.nontype] Use the same conversion and identity for ordinary
 // specializations and non-dependent arguments of a constraint mapping.
 bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
@@ -2637,18 +2660,7 @@ bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
   if (declared || (!param.declared.empty() &&
                    !(param.declared.size() == 1 && deduced_type))) {
     Parser type(ctx, declared ? Tokens{} : param.declared);
-    type.ns = def.scope;
-    type.owner = def.friend_class ? def.friend_class : def.owner;
-    type.scopes = def.environment;
-    type.scopes.push_back(scopes.back());
-    type.template_depth = parser.template_depth;
-    // A template parameter following a deduced pack may expand it
-    // in its type, independently of any expansion in the signature.
-    if (!declared) {
-      if (!scopes.back().packs.empty())
-        type.expand_packs();
-      declared = type.type_id();
-    }
+    declared = declared_type(type, param, scopes.back());
     // [temp.arg.nontype] A placeholder for a deduced class type uses
     // deduction guides before the invented declaration is initialized.
     // The deduced type participates in specialization identity even for
@@ -2917,7 +2929,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
           argument = elements.at(j);
         if (param.type) {
           auto type = argument.type;
-          if (!accepts_argument(def, param, type))
+          if (!deduction.accepts(param, type, scopes.back()))
             return {};
           scopes.back().bind_type(param, name, type);
           key += type->name;
@@ -2980,7 +2992,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
         key += ",";
       if (param.type) {
         auto type = argument.type;
-        if (!accepts_argument(def, param, type))
+        if (!deduction.accepts(param, type, scopes.back()))
           return {};
         scopes.back().bind_type(param, param.name, type);
         key += type->name;
@@ -3042,7 +3054,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
                     ? deduced.at(param.name)
                 : !value.done() ? value.template_argument(param)
                                 : nullptr;
-      if (!accepts_argument(def, param, type) ||
+      if (!deduction.accepts(param, type, scopes.back()) ||
           ((i < explicit_count || param.template_params) && !value.done()))
         return {};
       scopes.back().bind_type(param, param.name, type);

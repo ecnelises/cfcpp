@@ -17,10 +17,10 @@ std::optional<string> template_identity(const Template &def);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);
 string_view class_template_key(const Template &def);
-std::optional<string> canonical_value_type(const TemplateParam &param,
-                                           const Parser *parser,
-                                           const Template *owner,
-                                           const Map<string> &names);
+std::optional<string>
+canonical_value_type(const TemplateParam &param, const Parser *parser,
+                     const Template *owner, const Map<string> &names,
+                     const Map<Tokens> *bindings = nullptr);
 bool equivalent_heads(const Template &a, const Template &b,
                       const Parser *parser = nullptr);
 void rename_parameters(Tokens &tokens, const Map<string> &renames);
@@ -116,6 +116,10 @@ struct TemplateMatch {
             bool exact = false);
   bool template_id(const vector<Tokens> &forms,
                    const TemplateInstance &instance, bool exact = false);
+  bool accepts(const TemplateParam &param, Ty argument,
+               const Scope &binding) const;
+  Ty declared_type(Parser &type, const TemplateParam &param,
+                   const Scope &binding) const;
   bool capture(const TemplateParam &param, TemplateArgument arg);
   bool bind_value(const TemplateParam &param, const string &name, Expr expr,
                   const Loc &loc, string &key) const;
