@@ -454,8 +454,25 @@ order of overload groups, reuse of secondary slots and the receiver of
 a qualified call to an override. In one case a single definition serves
 two secondary bases. Its ABI receiver is the first of these bases and
 the other entry adjusts to that address. These tests use fixed-arity
-methods without virtual bases or virtual destructors. Deletion and RTTI
-still use cfcpp's own metadata.
+methods without virtual bases or virtual destructors.
+
+The [RTTI test](../tests/abi/msvc_rtti.cpp) passes a live object through
+its primary and secondary base pointers. The SDK build of
+`x86_64-windows-msvc` emits a complete object locator at `vfptr[-1]`,
+image-relative class and base records and a writable type descriptor.
+The locator's self-reference identifies the provider's image even across
+a DLL boundary. A typed cast uses
+[`__RTDynamicCast`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/rtdynamiccast?view=msvc-170)
+in pointer mode. A failed reference cast then throws within the caller's
+runtime. The test checks both provider directions, downcasts, cross-casts,
+null results, `dynamic_cast<void*>`, equality and hashing of `typeid`
+results. The object stays owned by its provider. On this target cfcpp's
+`type_info::name()` returns the decorated spelling at run time.
+
+These checks cover supported decorated class names and non-virtual
+inheritance. Virtual bases retain cfcpp's private layout. Source execution
+with `--run` can use the Microsoft data layout without linking VCRuntime.
+The exception matcher and constant evaluator retain private type records.
 
 The [function try block test](../tests/abi/windows_try.cpp) compiles a
 constructor and destructor separately from a client that defines a
@@ -472,6 +489,6 @@ The Microsoft name encoder falls back to cfcpp's internal names for
 unsupported signatures, including constrained function templates and
 structural arguments outside the tested subset. Keep these specializations,
 other member pointer representations, untested virtual layouts, virtual
-destruction, RTTI, exceptions and standard
-library objects on one side of the compiler boundary. Neither profile
+destruction, untested RTTI layouts, exceptions and standard library
+objects on one side of the compiler boundary. Neither profile
 promises general binary compatibility with another C++ library.

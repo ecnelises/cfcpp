@@ -1,5 +1,6 @@
 #include "front/dispatch.hpp"
 #include "front/lower.hpp"
+#include "front/msvc_rtti.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 #include <map>
@@ -29,8 +30,9 @@ Expr Parser::type_id_expression(Loc loc) {
                "E.typeid.incomplete");
   type = type->plain;
   type->needs_info = true;
-  auto result =
-      ctx.make(N::TypeId, loc, ty.qualify(info, true), {}, info_symbol(type));
+  auto symbol = DispatchLayout{ctx}.microsoft ? microsoft_descriptor(type)
+                                              : info_symbol(type);
+  auto result = ctx.make(N::TypeId, loc, ty.qualify(info, true), {}, symbol);
   if (operand && (operand->lvalue || operand->xvalue) && type->object() &&
       type->record->polymorphic())
     result->children.push_back(operand);
@@ -65,6 +67,8 @@ Expr Parser::dynamic_conversion(Expr e, Ty target, Loc loc) {
                "E.cast.polymorphic");
   auto result = ctx.make(N::Cast, loc, ref ? dest : target, {e}, "dynamic");
   if (!to_void) {
+    if (DispatchLayout{ctx}.microsoft && ctx.opt.windows_sdk)
+      dest->plain->needs_info = true;
     Quoted q;
     q.bytes = dest->plain->name;
     result->children.push_back(ctx.string_node({Kind::String, "", loc}, q));
@@ -131,6 +135,23 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
     if (t.needs_info ||
         (t.object() && t.record->complete && t.record->polymorphic()))
       entries.emplace(t.plain->name, t.plain);
+  DispatchLayout layout{ctx};
+  if (layout.microsoft && !eval) {
+    // Non-polymorphic bases also need descriptors in a Microsoft
+    // hierarchy. Traverse in declaration order for reproducible objects.
+    std::unordered_set<const Record *> included;
+    auto include = [&](auto &&self, const Record &r) -> void {
+      if (!included.insert(&r).second)
+        return;
+      entries.emplace(r.name, r.type);
+      for (auto edge : r.bases)
+        self(self, *edge->type->record);
+      emit_microsoft_hierarchy(module, r);
+    };
+    for (auto &r : ctx.records)
+      if (r.complete && r.polymorphic() && r.virtual_bases.empty())
+        include(include, r);
+  }
   std::unordered_set<string> strings;
   auto name_of = [&](Ty type) {
     auto name = ".Lcf.typename." + hex_bytes(type->name);
@@ -149,6 +170,8 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
       }
     }
     d.fixups.push_back({8, name_of(t), 0});
+    if (layout.microsoft)
+      emit_microsoft_type(ctx, module, t, d, eval);
     auto add = [&](Ty base, int64_t delta) {
       int pos = int(d.bytes.size());
       d.fixups.push_back({pos, name_of(base), 0});
@@ -188,6 +211,11 @@ int Lower::dynamic_conversion(Expr e) {
     source_type = source_type->elem;
   int table =
       b.emit(ir::Load, ir::Ptr, {packed(pointer, source_type->align())});
+  if (!eval && DispatchLayout{ctx}.microsoft &&
+      (ctx.opt.windows_sdk || e->children.size() == 1)) {
+    Ty to = e->children.size() == 1 ? nullptr : ref ? e->type : e->type->elem;
+    microsoft_cast(*this, pointer, table, source_type, to, result, done);
+  }
   int top = virtual_address(pointer, table);
   int adjusted = top;
   if (e->children.size() > 1) {

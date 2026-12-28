@@ -2,6 +2,7 @@
 #include "front/dispatch.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
+#include "front/msvc_rtti.hpp"
 #include "front/union.hpp"
 #include "ir/choices.hpp"
 #include <algorithm>
@@ -336,6 +337,8 @@ int Lower::place(Expr e) {
     }
     int table =
         b.emit(ir::Load, ir::Ptr, {packed(address, e->arg()->type->align())});
+    if (DispatchLayout{ctx}.microsoft)
+      return microsoft_typeid(*this, table);
     return b.emit(ir::Load, ir::Ptr,
                   {offset(table, DispatchLayout{ctx}.header() + 16)});
   }

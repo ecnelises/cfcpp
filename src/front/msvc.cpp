@@ -678,6 +678,17 @@ std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
   return std::move(d.out);
 }
 
+string msvc_type_name(const Context &ctx, Ty type) {
+  Decoration name{ctx, "."};
+  type = type->plain;
+  if (type->object() || type->k == K::Enum)
+    name.out += "?A";
+  name.type(type);
+  if (!name.valid)
+    return ".__cf." + hex_bytes(type->name);
+  return std::move(name.out);
+}
+
 std::optional<string> msvc_parameter_object(const Context &ctx, Ty type,
                                             const ir::Data &image) {
   Decoration d{ctx, "??__N"};

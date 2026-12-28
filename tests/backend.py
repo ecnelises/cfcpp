@@ -270,6 +270,25 @@ __declspec(dllexport) inline int extra() { return 42; }
                     error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
                     self.assertIn("E.ir.verify", error)
 
+        def test_msvc_rtti_replay(self):
+            source = """#include <typeinfo>
+struct A { virtual int a() const { return 17; } };
+struct B { virtual int b() const { return 25; } };
+struct C : A, B {};
+int query(B *p) {
+  auto a = dynamic_cast<A *>(p);
+  if (!a || typeid(*p) != typeid(C) || typeid(*a) == typeid(A)) return 1;
+  if (dynamic_cast<void *>(p) != a) return 2;
+  return a->a() + p->b();
+}
+int main() { C c; return query(&c); }
+"""
+            for opt in ("-O0", "-O2"):
+                with self.subTest(opt=opt):
+                    report = tool("", "--target=x86_64-windows-msvc", "--run", "--json",
+                                  opt, "-", input=source)
+                    self.assertEqual(json.loads(report)["result"], 42)
+
         def test_coff_image_relative(self):
             # A pointer and two adjacent RVAs share the same contribution.
             # Moving or discarding a COMDAT must preserve both RVAs.

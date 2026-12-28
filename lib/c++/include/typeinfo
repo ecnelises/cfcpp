@@ -5,21 +5,34 @@
 namespace std {
 class type_info {
   const char *__name;
+#ifdef __CFCPP_MSVC_ABI__
+  // Native type descriptors keep a writable demangling cache before a
+  // variable-length decorated name. Never interpret the cache as the key.
+  char __decorated[1];
+#endif
+  constexpr const char *__key() const noexcept {
+#ifdef __CFCPP_MSVC_ABI__
+    if (!__builtin_is_constant_evaluated())
+      return __decorated;
+#endif
+    return __name;
+  }
 
 public:
   virtual ~type_info() = default;
   type_info(const type_info &) = delete;
   type_info &operator=(const type_info &) = delete;
-  const char *name() const noexcept { return __name; }
+  const char *name() const noexcept { return __key(); }
 #if __cplusplus >= 202302L
   constexpr
 #endif
       bool
       operator==(const type_info &other) const noexcept {
+    auto a = __key(), b = other.__key();
     size_t i = 0;
-    while (__name[i] && __name[i] == other.__name[i])
+    while (a[i] && a[i] == b[i])
       ++i;
-    return __name[i] == other.__name[i];
+    return a[i] == b[i];
   }
 #if __cplusplus >= 202302L
   constexpr
@@ -29,16 +42,17 @@ public:
     return !(*this == other);
   }
   bool before(const type_info &other) const noexcept {
+    auto a = __key(), b = other.__key();
     size_t i = 0;
-    while (__name[i] && __name[i] == other.__name[i])
+    while (a[i] && a[i] == b[i])
       ++i;
-    return static_cast<unsigned char>(__name[i]) <
-           static_cast<unsigned char>(other.__name[i]);
+    return static_cast<unsigned char>(a[i]) < static_cast<unsigned char>(b[i]);
   }
   size_t hash_code() const noexcept {
+    auto a = __key();
     size_t h = 0;
-    for (size_t i = 0; __name[i]; ++i)
-      h = 31 * h + static_cast<unsigned char>(__name[i]);
+    for (size_t i = 0; a[i]; ++i)
+      h = 31 * h + static_cast<unsigned char>(a[i]);
     return h;
   }
 };

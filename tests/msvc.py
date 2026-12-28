@@ -85,14 +85,14 @@ def check_dll(compiler, reference):
                     raise AssertionError("expected zero AddressOfEntryPoint")
 
 
-def check_dll_classes(compiler, reference):
-    source = Path(__file__).resolve().parent / "abi" / "dll_class.cpp"
+def check_dll_classes(compiler, reference, name="dll_class.cpp"):
+    source = Path(__file__).resolve().parent / "abi" / name
     for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
         with tempfile.TemporaryDirectory(prefix="cfcpp dll class ") as tmp, chdir(tmp):
             exe = Path("caller.exe").resolve()
             cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
-                  "/MD", "/GS-", level, "/Ob0", source]
-            cf = [compiler, "--target=x86_64-windows-msvc", "-std=c++20", opt, source]
+                  "/MD", "/GS-", "/EHsc", "/DDLL_TEST", level, "/Ob0", source]
+            cf = [compiler, "--target=x86_64-windows-msvc", "-std=c++20", opt, "-DDLL_TEST", source]
             run(*cl, "/DPROVIDER", "/LD", "/Fepeer.dll", "/link", "/INCREMENTAL:NO")
             run(*cf, "peer.lib", "-o", exe)
             run(exe, expected=42)
@@ -100,7 +100,7 @@ def check_dll_classes(compiler, reference):
             run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", "mine.lib")
             run(exe, expected=42)
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
-                args = [compiler, "--target=" + target, "-std=c++20", opt, source]
+                args = [compiler, "--target=" + target, "-std=c++20", opt, "-DDLL_TEST", source]
                 run(*args, "-DPROVIDER", "-shared", "-o", "self.dll")
                 run(*args, "-L.", "-lself", "-o", exe)
                 run(exe, expected=42)
@@ -241,6 +241,9 @@ if __name__ == "__main__":
     check_objects(args.compiler.resolve(), args.reference, "msvc_virtual.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_virtual_overloads.cpp")
     print("16 mixed x64 virtual member executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_rtti.cpp")
+    check_dll_classes(args.compiler.resolve(), args.reference, "msvc_rtti.cpp")
+    print("8 mixed object and 8 DLL RTTI executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_fields.cpp")
     print("8 mixed x64 data member pointer executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_pack.cpp")

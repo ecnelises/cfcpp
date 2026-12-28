@@ -2,6 +2,7 @@
 #include "front/allocation.hpp"
 #include "front/calling.hpp"
 #include "front/lower.hpp"
+#include "front/msvc_rtti.hpp"
 #include "front/union.hpp"
 
 namespace cf::front {
@@ -69,6 +70,8 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
   auto displacement = relative(table.offset);
   integer_at(d.bytes, header, -displacement);
   d.fixups.push_back({header + 16, info_symbol(r.type), 0});
+  if (layout.microsoft && !eval && r.virtual_bases.empty())
+    d.fixups.push_back({point - 8, microsoft_locator(table), 0});
   if (!destructor.empty())
     d.fixups.push_back({header + 8, destructor, 0});
   for (size_t i = 0; i < table.slots.size(); ++i) {

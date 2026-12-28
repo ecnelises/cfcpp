@@ -369,7 +369,9 @@ Result<void> Options::parse(int argc, char **argv) {
   eager_library |= action == Action::EmitAST || action == Action::Headers;
   cross_linux =
       target.os == Target::Linux && target != Target::host() && sysroot.empty();
-  windows_sdk = uses_windows_sdk(target);
+  // Explicitly selecting a native data layout for --run does not link
+  // the image against VCRuntime or supply its startup and RTTI hooks.
+  windows_sdk = action != Action::Vm && uses_windows_sdk(target);
   warning = [as_json = json](const Json &j) {
     if (as_json)
       std::cerr << j.dump() << '\n';
