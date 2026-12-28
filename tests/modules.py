@@ -3393,6 +3393,51 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_nominated_sets(self):
+            def inspect(name, items):
+                if name not in ("nominate-pair", "nominate-qid", "nominate-three"):
+                    return []
+                call = items["run"]["function"]["return_expr"]
+                paths = call["lookup_paths"]
+                self.assertEqual(set(paths), {"A::pick", "B::pick", "C::pick"}
+                                 if name == "nominate-three" else {"A::pick", "B::pick"})
+                if name == "nominate-qid":
+                    self.assertNotIn("unqualified", call)
+                    self.assertEqual(call["callee"], "API::pick")
+                else:
+                    self.assertIs(call["unqualified"], True)
+                    self.assertEqual(call["callee"], "pick")
+                return [(call, {"lookup_paths": []}), (call, {"lookup_paths": paths[:1]}),
+                        (call, {"lookup_paths": [paths[0], paths[0]]}),
+                        (call, {"lookup_paths": [paths[0], "B::other"]}),
+                        (call, {"lookup_paths": [paths[0], "::pick"]}),
+                        (call, {"lookup_paths": [paths[0], "A::int::pick"]}),
+                        (call, {"adl_only": True}),
+                        (call["arguments"][0], {"lookup_paths": paths})]
+
+            self.check_template_bindings(
+                ("nominate-pair", "nominate-rev", "nominate-three", "nominate-nested",
+                 "nominate-qual", "nominate-abs", "nominate-alias", "nominate-diamond",
+                 "nominate-same", "nominate-inline", "nominate-pointer", "nominate-id",
+                 "nominate-qid", "nominate-empty", "nominate-adlbetter", "nominate-qualno",
+                 "nominate-cycle"),
+                inspect)
+
+        def test_semantic_nominated_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_nominate_pair.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_nominate_pair.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_nominate_pair.cppm").unlink()
+            for decl, code in (("", "E.overload.none"),
+                               ("operator int() const; operator long() const;",
+                                "E.overload.ambiguous")):
+                with self.subTest(decl=decl):
+                    self.write("use.cpp", f"import semantic_nominate_pair; struct X {{ {decl} }};\n"
+                               "int main() { return run(X{}); }")
+                    self.diagnostic(code, *flags, "-fsyntax-only", "--module-file=api.cfmi",
+                                    "use.cpp")
+
         def test_semantic_adl_bindings(self):
             def inspect(name, items):
                 if name not in ("adl-only", "adl-explicit", "adl-empty", "adl-before",

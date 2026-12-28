@@ -764,7 +764,15 @@ A namespace `using` declaration records an `entity` and an introduction
 outside that set until a [second using-declaration](../tests/conformance/cases/modules/semantic-using-repeated.cpp)
 introduces them. This applies to [exported names](../tests/conformance/cases/modules/semantic-using-plain.cpp)
 and [chains of declarations](../tests/conformance/cases/modules/semantic-using-earlynested.cpp).
-Several namespaces nominated by using-directives can still require replay.
+If a call finds several overload sets, `lookup_paths` retains all
+contributing namespaces. The importer checks the spelling of every
+path, then merges candidates by declaration identity. This includes
+[transitive nominations](../tests/conformance/cases/modules/semantic-nominate-nested.cpp),
+[cycles](../tests/conformance/cases/modules/semantic-nominate-cycle.cpp),
+[alias qualifiers](../tests/conformance/cases/modules/semantic-nominate-alias.cpp)
+and [inline namespaces](../tests/conformance/cases/modules/semantic-nominate-inline.cpp).
+A [qualified call](../tests/conformance/cases/modules/semantic-nominate-qualno.cpp)
+still suppresses ADL. Bindings outside the provider can require replay.
 
 A declaration and its definition share a function pattern after merging
 [default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).

@@ -559,6 +559,9 @@ Json DependentValue::json(bool field_initializer) const {
       result["unqualified"] = true;
     if (call_lookup == CallLookup::AdlOnly)
       result["adl_only"] = true;
+    if (!callee_paths.empty())
+      result["lookup_paths"] =
+          Json::Array(callee_paths.begin(), callee_paths.end());
     result["arguments"] = std::move(args);
   } else if ((op == "sizeof" || op == "alignof") && cast_kind) {
     result["kind"] = op + "-scalar";
@@ -856,12 +859,29 @@ bool DependentValue::bind_call(Context &ctx, const Template &def,
   if (!def.body.empty())
     parser.semantic_epoch = def.body.front().lookup_epoch;
   bool simple = !spelling.contains("::");
-  if (parser.lookup(spelling))
+  string name = spelling;
+  if (!simple) {
+    // Resolve namespace aliases one component at a time, including
+    // qualifiers found through a using-directive.
+    size_t first = spelling.starts_with("::") ? 2 : 0;
+    name = spelling.substr(0, first);
+    for (;;) {
+      auto end = spelling.find("::", first);
+      name += spelling.substr(first, end - first);
+      if (end == string::npos)
+        break;
+      if (parser.resolve_qualifier(name, loc))
+        return false;
+      name += "::";
+      first = end + 2;
+    }
+  }
+  if (parser.lookup(name))
     return false;
   // Stop at the first scope containing a declaration, exactly as in
   // Parser::named. A scalar overload in a parent scope can be hidden by
   // an overload set or a template in the nearer namespace.
-  auto paths = parser.function_paths(spelling);
+  auto paths = parser.function_paths(name);
   if (paths.empty()) {
     if (!simple || def.params.empty() || def.kind() != TemplateKind::Function ||
         def.owner || def.friend_class || spelling == unqualified(def.name) ||
@@ -874,17 +894,24 @@ bool DependentValue::bind_call(Context &ctx, const Template &def,
     return true;
   }
   auto prefix = string(mod_prefix) + "::";
-  if (paths.size() != 1 || !paths.front().starts_with(prefix))
-    return false;
-  auto &path = paths.front();
-  auto callable = [&](auto *t) {
+  auto callable = [](auto *t) {
     return t->kind() == TemplateKind::Function && !t->owner && !t->guide &&
            !t->constructor;
   };
-  if (auto it = ctx.generic.find(path);
-      it != ctx.generic.end() && std::ranges::none_of(it->second, callable))
-    return false;
-  callee_name = path.substr(prefix.size());
+  for (auto &path : paths) {
+    if (!path.starts_with(prefix))
+      return false;
+    if (auto it = ctx.generic.find(path);
+        it != ctx.generic.end() && std::ranges::none_of(it->second, callable))
+      return false;
+    path.erase(0, prefix.size());
+  }
+  if (paths.size() == 1)
+    callee_name = std::move(paths.front());
+  else {
+    callee_name = spelling.starts_with("::") ? spelling.substr(2) : spelling;
+    callee_paths = std::move(paths);
+  }
   call_lookup = simple ? CallLookup::Unqualified : CallLookup::Qualified;
   return true;
 }
@@ -3811,8 +3838,11 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return failure("unresolved module function '" + node.callee_name + "'",
                        "E.init.member", node.loc);
       bool adl_only = node.call_lookup == CallLookup::AdlOnly;
+      auto &paths = node.callee_paths;
+      auto prefix = string(mod_prefix) + "::";
       auto full = adl_only ? node.callee_name
-                           : string(mod_prefix) + "::" + node.callee_name;
+                           : prefix + (paths.empty() ? node.callee_name
+                                                     : paths.front());
       Args eval_args;
       if (auto result = call_arguments(eval_args); !result)
         return std::unexpected(result.error());
@@ -3824,6 +3854,11 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
           p.unqualified_calls.insert(callee);
         if (adl_only)
           p.block_calls[callee] = {};
+        if (paths.size() > 1) {
+          auto &extra = p.additional_sets[callee];
+          for (size_t i = 1; i < paths.size(); ++i)
+            extra.push_back(prefix + paths[i]);
+        }
         vector<TemplateArgument> targs;
         if (node.callee_template_args) {
           auto r =

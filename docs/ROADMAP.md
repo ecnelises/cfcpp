@@ -257,6 +257,8 @@ library requirement with a reproducible example.
    preserve qualification, argument packs, and virtual dispatch.
    Imported templates retain [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
    and [using-declaration positions](../tests/conformance/cases/modules/semantic-using-both.cpp).
+   Lookup merges [nominated overload sets](../tests/conformance/cases/modules/semantic-nominate-pointer.cpp)
+   and [duplicate paths](../tests/conformance/cases/modules/semantic-nominate-diamond.cpp).
    An unqualified call can add [ADL candidates](../tests/conformance/cases/modules/semantic-lookup-explicit-type.cpp)
    even when [ordinary lookup was empty](../tests/conformance/cases/modules/semantic-adl-empty.cpp).
    Imported parameter types preserve

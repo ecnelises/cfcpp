@@ -4824,6 +4824,13 @@ support = "partial"
 positive = ["modules/semantic-using-alias", "modules/semantic-using-aliasid", "modules/semantic-using-plain", "modules/semantic-using-template", "modules/semantic-using-mixed", "modules/semantic-using-indirect", "modules/semantic-using-def", "modules/semantic-using-adl"]
 boundary = ["modules/semantic-using-late", "modules/semantic-using-latetemplate", "modules/semantic-using-during", "modules/semantic-using-after", "modules/semantic-using-repeated", "modules/semantic-using-both", "modules/semantic-using-earlynested"]
 
+[semantic-nominated-overloads]
+clause = "module.reach"
+claim = "Restore multiple provider overload sets found through inline namespaces and using-directives, respecting qualification, ordinary lookup and ADL."
+support = "partial"
+positive = ["modules/semantic-nominate-pair", "modules/semantic-nominate-three", "modules/semantic-nominate-nested", "modules/semantic-nominate-qual", "modules/semantic-nominate-alias", "modules/semantic-nominate-inline", "modules/semantic-nominate-pointer", "modules/semantic-nominate-id", "modules/semantic-nominate-qid", "modules/semantic-nominate-adlbetter"]
+boundary = ["modules/semantic-nominate-rev", "modules/semantic-nominate-abs", "modules/semantic-nominate-diamond", "modules/semantic-nominate-same", "modules/semantic-nominate-empty", "modules/semantic-nominate-qualno", "modules/semantic-nominate-cycle"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

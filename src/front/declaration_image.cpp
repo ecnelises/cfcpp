@@ -644,6 +644,17 @@ Json template_parameters(const Parameters &head) {
 void identifier(const string &id, const Dialect &dialect,
                 bool function = false);
 
+void qualified_identifier(const string &name, const Dialect &dialect) {
+  size_t start = 0;
+  for (;;) {
+    auto end = name.find("::", start);
+    identifier(name.substr(start, end - start), dialect);
+    if (end == string::npos)
+      return;
+    start = end + 2;
+  }
+}
+
 struct PatternReader {
   const Dialect &dialect;
   unsigned lambda_depth = 0;
@@ -879,14 +890,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
     } else {
       require(!spread);
       ref.name = name.str();
-      size_t start = 0;
-      for (;;) {
-        auto end = ref.name.find("::", start);
-        identifier(ref.name.substr(start, end - start), dialect);
-        if (end == string::npos)
-          break;
-        start = end + 2;
-      }
+      qualified_identifier(ref.name, dialect);
     }
     return ref;
   };
@@ -1011,8 +1015,9 @@ std::shared_ptr<DependentValue> PatternReader::value(
         args.push_back(read_argument(arg, false));
     };
     auto &kind = part.at("kind").str();
-    require((part.get("unqualified").null() && part.get("adl_only").null()) ||
-            kind == "call");
+    require(kind == "call" ||
+            (part.get("unqualified").null() && part.get("adl_only").null() &&
+             part.get("lookup_paths").null()));
     require(part.get("template_args").null() || kind == "call" ||
             kind == "dot-call" || kind == "arrow-call");
     require(part.get("direct").null() || kind == "init" ||
@@ -1206,6 +1211,21 @@ std::shared_ptr<DependentValue> PatternReader::value(
                 !visible.empty() && !ordinary_params);
         identifier(cname, dialect);
         node->call_lookup = CallLookup::AdlOnly;
+      }
+      if (!part.get("lookup_paths").null()) {
+        auto &paths = part.at("lookup_paths").array();
+        require(paths.size() >= 2 && node->call_lookup != CallLookup::AdlOnly &&
+                (node->call_lookup != CallLookup::Unqualified ||
+                 !cname.contains("::")));
+        qualified_identifier(cname, dialect);
+        FileSet seen;
+        auto name = unqualified(cname);
+        for (auto &item : paths) {
+          auto &path = item.str();
+          qualified_identifier(path, dialect);
+          require(unqualified(path) == name && seen.insert(path).second);
+          node->callee_paths.push_back(path);
+        }
       }
       read_template_arguments();
       auto &args = part.at("arguments").array();

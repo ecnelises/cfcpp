@@ -1168,10 +1168,20 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
 }
 Expr Parser::call(Expr callee, Args args, Loc loc,
                   const vector<TemplateArgument> *resolved) {
-  if (resolved &&
-      (callee->kind != N::Function || (!ctx.generic.contains(callee->text) &&
-                                       !unqualified_calls.contains(callee))))
-    diagnostic(loc, "expected a function template-id", "E.template");
+  if (resolved) {
+    auto can_name_template = [&] {
+      if (unqualified_calls.contains(callee) ||
+          ctx.generic.contains(callee->text))
+        return true;
+      auto extra = additional_sets.find(callee);
+      return extra != additional_sets.end() &&
+             std::ranges::any_of(extra->second, [&](const string &path) {
+               return ctx.generic.contains(path);
+             });
+    };
+    if (callee->kind != N::Function || !can_name_template())
+      diagnostic(loc, "expected a function template-id", "E.template");
+  }
   if (callee->kind == N::Function) {
     string name = callee->text;
     auto object = callee->children.empty() ? nullptr : callee->arg();
@@ -1241,10 +1251,10 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
                        : candidates(name);
     if (auto extra = additional_sets.find(callee);
         extra != additional_sets.end()) {
-      for (auto &path : extra->second) {
-        auto more = candidates(path);
-        set.insert(set.end(), more.begin(), more.end());
-      }
+      for (auto &path : extra->second)
+        for (auto candidate : candidates(path))
+          if (std::ranges::find(set, candidate) == set.end())
+            set.push_back(candidate);
     }
     if (ordinary && !callee->parenthesized) {
       set = argument_lookup(

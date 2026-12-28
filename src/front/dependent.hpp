@@ -386,6 +386,9 @@ struct DependentValue {
   bool is_member_call = false;
   enum class CallLookup { Qualified, Unqualified, AdlOnly };
   CallLookup call_lookup = CallLookup::Qualified;
+  // Multiple nominated namespaces can contribute to the same call.
+  // In that case callee_name preserves the written qualification.
+  vector<string> callee_paths;
   vector<ValuePattern> call_args;
   // Template arguments, requirements and lambda signatures share
   // restricted type-ids, with positional references into a template head.
