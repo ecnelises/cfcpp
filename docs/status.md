@@ -193,8 +193,13 @@ in the same template-id. The explicit argument patterns also preserve
 [array bounds](../tests/conformance/cases/modules/semantic-form-pack-offset.cpp)
 and [unevaluated member calls](../tests/conformance/cases/modules/semantic-form-pack-call-xvalue.cpp).
 An empty expansion in an explicit argument list preserves the
-`<>` and excludes ordinary overloads. Compound declarators built directly on `decltype` can still
-require source replay.
+`<>` and excludes ordinary overloads. Type operands inside an argument
+can use [function parameters](../tests/conformance/cases/modules/semantic-decltype-ptr.cpp)
+and [requirement locals](../tests/conformance/cases/modules/semantic-decltype-local-ref.cpp)
+after import. The image keeps the declarator layers of a
+[pointer to an array](../tests/conformance/cases/modules/semantic-decltype-ptrarray.cpp)
+and handles [reference collapsing](../tests/conformance/cases/modules/semantic-decltype-lvalue.cpp).
+Unsupported expression and declarator forms still require replay.
 
 A [transformed alias pack](../tests/conformance/cases/templates/alias-deduce-nested-pack.cpp)
 projects each supplied argument into the complete expansion pattern.

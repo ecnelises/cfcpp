@@ -138,7 +138,7 @@ struct TemplateMatch {
   static std::shared_ptr<const DependentApplication>
   nested_application(Context &ctx, const Template &def,
                      std::span<const Token> &tokens, unsigned depth,
-                     PackExpansion *expansion);
+                     PackExpansion *expansion, const ValueScope *names);
   const Template *expand_alias(Tokens &form,
                                PendingArgument *written = nullptr) const;
   enum class Use {

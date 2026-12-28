@@ -3979,6 +3979,49 @@ int main() { return run(N::X{}); }
                                     "-fsyntax-only", "--module-file=bad.cfmi",
                                     "semantic-form-pack-" + name + ".cpp")
 
+        def test_semantic_member_pack_match(self):
+            for name in ("member-pair-prefix", "member-pair-separate", "member-pair-expression",
+                         "kind-match-direct", "kind-match-single", "kind-match-cv", "kind-zero"):
+                with self.subTest(case=name):
+                    self.check_semantic_program("semantic_" + name.replace("-", "_"),
+                                                "semantic-" + name, years=(20,))
+
+        def test_semantic_decltype_expansion(self):
+            for name in ("ptr", "inside", "boundcall", "combine", "local-ref", "local-bound",
+                         "innerempty", "arrayref", "nestedmix", "aliasref", "repeat"):
+                with self.subTest(case=name):
+                    case = "semantic-decltype-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+                    if name not in ("ptr", "inside", "boundcall", "combine"):
+                        continue
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    fn, = [t["function"] for t in image["units"][0]["declarations"]["templates"]
+                           if "function" in t]
+                    arg, = fn["return_expr"]["template_args"]
+                    if name == "inside":
+                        nested, = arg["pattern"]["arguments"]
+                        self.assertTrue(nested.pop("expand"))
+                    else:
+                        self.assertEqual(arg["kind"], "pack-expansion")
+                        pattern = arg["pattern"]["pattern"]
+                        if name == "combine":
+                            # The inner ellipsis does not provide an outer expansion.
+                            first, inner = pattern["arguments"]
+                            self.assertTrue(inner["arguments"][0]["expand"])
+                            slot = first["expression"]
+                        elif name == "boundcall":
+                            layer, = pattern["layers"]
+                            slot = layer["bound"]["operand"]
+                        else:
+                            slot = pattern["expression"]
+                        self.assertEqual(slot["kind"], "method-parameter")
+                        self.assertEqual(slot["index"], 1)
+                        # Slot 0 exists but is not a pack. Slot 2 is out of range.
+                        slot["index"] = 2 if name == "boundcall" else 0
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
+
         def test_semantic_call_pack_width(self):
             self.check_semantic_program("semantic_call_pack_zip", "semantic-call-pack-zip")
             for values in ("", "1", "1, 2, 3"):

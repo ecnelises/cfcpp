@@ -1,5 +1,6 @@
 #pragma once
 #include "front/ast.hpp"
+#include <functional>
 #include <variant>
 
 namespace cf::front {
@@ -8,6 +9,8 @@ bool supported_template_parameters(std::span<const TemplateParam> params,
 
 struct DependentApplication;
 struct FunctionBindings;
+struct ValueScope;
+struct ValueSubstitution;
 class Parser;
 // One ellipsis can expand template and function parameters together.
 // Indices belong to their respective parameter lists.
@@ -61,16 +64,19 @@ struct DependentType {
   static std::optional<DependentType>
   parse(Context &ctx, const Template &def, std::span<const Token> tokens,
         unsigned depth = 0, string_view self_name = {},
-        PackExpansion *expansion = nullptr,
-        bool allow_placeholder = false);
+        PackExpansion *expansion = nullptr, bool allow_placeholder = false,
+        const ValueScope *names = nullptr);
   static std::optional<DependentType>
   declarator(Context &ctx, const Template &def, DependentType specifiers,
              std::span<const Token> operators,
-             PackExpansion *expansion = nullptr);
+             PackExpansion *expansion = nullptr,
+             const ValueScope *names = nullptr);
   Result<Ty>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              Ty self = nullptr, const Parser *access = nullptr,
              const vector<TemplateArgument> *bindings = nullptr) const;
+  Result<Ty> substitute(const ValueSubstitution &env,
+                        const Parser &access) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
                                           size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;
@@ -343,6 +349,7 @@ struct ValueScope {
   bool lambda_this = false;
   std::span<const string> captures;
   PackExpansion *expansion = nullptr;
+  unsigned type_depth = 0;
 };
 enum class ValueForm { Expression, Assignment, CopyInit, DirectInit };
 struct BodyContext {
@@ -356,7 +363,6 @@ struct BodyContext {
 // [temp.arg.nontype] Positional integral expressions can be formed without
 // repeating name lookup. The ordinary operators and constant evaluator
 // still determine their types, value and validity at substitution time.
-struct ValueSubstitution;
 struct DependentValue {
   // A class or alias application can occur in several expression contexts.
   // Keep the module representation opaque to the expression reader.
@@ -567,6 +573,9 @@ struct ValueSubstitution {
   string_view specialization;
 
   Expr expression(const DependentValue &node) const;
+  Result<void> for_each_element(
+      const PackExpansion &packs, const Loc &where,
+      const std::function<Result<void>(const ValueSubstitution &)> &emit) const;
   Result<void> expand(const DependentValue &node, Args &out) const;
   Result<void> expand(const DependentValue::ConceptArg &arg, const Loc &where,
                       const Parser &access,
@@ -599,7 +608,7 @@ struct DependentApplication {
   static std::optional<DependentApplication>
   bind(Context &ctx, const Template &def, const Template &alias, Loc loc,
        const vector<Tokens> &args, unsigned depth = 0,
-       PackExpansion *expansion = nullptr);
+       PackExpansion *expansion = nullptr, const ValueScope *names = nullptr);
   Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
                         Json *trace = nullptr,
                         const Parser *access = nullptr) const;

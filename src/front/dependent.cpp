@@ -154,6 +154,15 @@ bool qualifiers(std::span<const Token> &tokens, DependentType::Cv &cv) {
   }
   return true;
 }
+// A type-id can return to the expression grammar through decltype,
+// a bound or a constant argument. Preserve the function's names and
+// record packs at the ellipsis that owns the embedded expression.
+ValueScope operand_scope(const ValueScope *names, PackExpansion *active) {
+  auto result = names ? *names : ValueScope{};
+  result.expansion = active;
+  ++result.type_depth;
+  return result;
+}
 } // namespace
 
 // Use the ordinary template argument parser so that nested closing
@@ -170,7 +179,7 @@ std::optional<DependentType>
 DependentType::parse(Context &ctx, const Template &def,
                      std::span<const Token> tokens, unsigned depth,
                      string_view self_name, PackExpansion *expansion,
-                     bool allow_placeholder) {
+                     bool allow_placeholder, const ValueScope *names) {
   if (depth >= 96)
     return {};
   DependentType result;
@@ -183,7 +192,7 @@ DependentType::parse(Context &ctx, const Template &def,
     tokens = tokens.subspan(1);
     if (!qualifiers(tokens, result.cv))
       return {};
-    return declarator(ctx, def, std::move(result), tokens, expansion);
+    return declarator(ctx, def, std::move(result), tokens, expansion, names);
   }
   if (allow_placeholder && tokens.size() == 4 && result.cv == Cv{} &&
       tokens[0].is("decltype") && tokens[1].is("(") && tokens[2].is("auto") &&
@@ -240,14 +249,14 @@ DependentType::parse(Context &ctx, const Template &def,
             return {};
           result.ttp_args.emplace_back(std::move(*ref));
         } else if (tp.type) {
-          auto at =
-              DependentType::parse(ctx, def, arg, depth + 1, self_name, active);
+          auto at = DependentType::parse(ctx, def, arg, depth + 1, self_name,
+                                         active, false, names);
           if (!at)
             return {};
           result.ttp_args.emplace_back(std::move(*at));
         } else {
           auto av = DependentValue::parse(ctx, def, arg, ValueForm::Expression,
-                                          {.expansion = active});
+                                          operand_scope(names, active));
           if (!av)
             return {};
           result.ttp_args.emplace_back(std::move(av));
@@ -287,8 +296,9 @@ DependentType::parse(Context &ctx, const Template &def,
         }
         if (bd != 0 || pd != 0 || brd != 0 || close <= 3)
           return {};
-        auto idx =
-            DependentValue::parse(ctx, def, tokens.subspan(3, close - 3));
+        auto idx = DependentValue::parse(ctx, def, tokens.subspan(3, close - 3),
+                                         ValueForm::Expression,
+                                         operand_scope(names, expansion));
         if (!idx)
           return {};
         result.parameter = param - def.params.begin();
@@ -370,7 +380,8 @@ DependentType::parse(Context &ctx, const Template &def,
     if (inner.size() == 1 && inner[0].is("nullptr")) {
       result.fixed = ctx.types[K::Null];
     } else {
-      auto expr = DependentValue::parse(ctx, def, inner);
+      auto expr = DependentValue::parse(ctx, def, inner, ValueForm::Expression,
+                                        operand_scope(names, expansion));
       if (!expr)
         return {};
       result.decltype_expr = std::move(expr);
@@ -442,8 +453,8 @@ DependentType::parse(Context &ctx, const Template &def,
     result.fixed = it->second;
     tokens = tokens.subspan(1);
   } else {
-    result.nested =
-        TemplateMatch::nested_application(ctx, def, tokens, depth, expansion);
+    result.nested = TemplateMatch::nested_application(ctx, def, tokens, depth,
+                                                      expansion, names);
     if (!result.nested) {
       result.fixed = TemplateMatch::fixed_class(ctx, def, tokens);
       if (!result.fixed)
@@ -463,7 +474,7 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   if (!qualifiers(tokens, result.cv))
     return {};
-  return declarator(ctx, def, std::move(result), tokens, expansion);
+  return declarator(ctx, def, std::move(result), tokens, expansion, names);
 }
 
 // [dcl.decl.general] A comma-separated declaration shares only its
@@ -471,7 +482,7 @@ DependentType::parse(Context &ctx, const Template &def,
 std::optional<DependentType>
 DependentType::declarator(Context &ctx, const Template &def,
                           DependentType result, std::span<const Token> tokens,
-                          PackExpansion *expansion) {
+                          PackExpansion *expansion, const ValueScope *names) {
   result.layers.clear();
   auto pointer = [&](vector<Layer> &layers) {
     auto &op = tokens.front();
@@ -516,11 +527,9 @@ DependentType::declarator(Context &ctx, const Template &def,
       return {};
     Layer layer{K::Array, loc};
     if (close != tokens.begin()) {
-      ValueScope names;
-      names.expansion = expansion;
-      layer.bound =
-          DependentValue::parse(ctx, def, tokens.first(close - tokens.begin()),
-                                ValueForm::Expression, names);
+      layer.bound = DependentValue::parse(
+          ctx, def, tokens.first(close - tokens.begin()), ValueForm::Expression,
+          operand_scope(names, expansion));
       if (!layer.bound)
         return {};
     } else if (!bounds.empty())
@@ -951,37 +960,32 @@ struct Substitution {
   Json *trace = nullptr;
   Ty self = nullptr;
   const Parser *access = nullptr;
+  const ValueSubstitution *lexical = nullptr;
   Json::Array expansions;
   size_t remaining = 100000, recorded_defaults = 0;
+
+  ValueSubstitution operand(const vector<TemplateArgument> *bindings) const {
+    auto result = lexical ? *lexical : ValueSubstitution{ctx, def, scope};
+    result.bindings = bindings;
+    return result;
+  }
 
   // [temp.variadic] The active element shadows only its own packs. A
   // nested expansion can still take their full lengths from the scope.
   template <class Emit>
   Result<void> expand(const PackExpansion &packs, const Loc &loc,
                       const vector<TemplateArgument> *arguments, Emit emit) {
-    try {
-      if (packs.empty())
-        return emit(*this, arguments);
-      auto count = packs.width(def, scope, loc);
-      if (!count)
-        return {};
-      Scope local = scope;
-      vector<TemplateArgument> values;
-      if (arguments)
-        values = *arguments;
-      Substitution element{ctx, def, local, trace, self, access};
-      element.remaining = remaining;
-      for (size_t pos = 0; pos < count; ++pos) {
-        packs.select(def, local, pos, loc, &values);
-        auto added = emit(element, arguments ? &values : nullptr);
-        remaining = element.remaining;
-        if (!added)
-          return std::unexpected(added.error());
-      }
-      return {};
-    } catch (const Error &e) {
-      return std::unexpected(e);
-    }
+    if (packs.empty())
+      return emit(*this, arguments);
+    return operand(arguments).for_each_element(
+        packs, loc, [&](const ValueSubstitution &selected) -> Result<void> {
+          Substitution element{ctx,  def,    selected.scope, trace,
+                               self, access, &selected};
+          element.remaining = remaining;
+          auto added = emit(element, selected.bindings);
+          remaining = element.remaining;
+          return added;
+        });
   }
 
   Result<Ty> type(const DependentType &node,
@@ -1026,7 +1030,7 @@ struct Substitution {
             eval_args.push_back({*res});
           } else {
             auto formed = std::get<ValuePattern>(node.ttp_args[i])
-                              ->substitute(ctx, def, element.scope, bindings);
+                              ->substitute(element.operand(bindings));
             if (!formed)
               return std::unexpected(formed.error());
             auto value = template_value(ctx, *formed);
@@ -1055,14 +1059,15 @@ struct Substitution {
         return res;
       input = *res;
     } else if (node.decltype_expr) {
-      ValueSubstitution operand{ctx, def, scope};
-      operand.bindings = arguments;
-      operand.unevaluated = true;
-      operand.owner =
-          access ? access->access_owner()
-                 : (def.friend_class ? def.friend_class : def.owner);
-      operand.enclosing_function = access ? access->access_function() : nullptr;
-      auto expr_res = node.decltype_expr->substitute(operand);
+      auto value = operand(arguments);
+      value.unevaluated = true;
+      if (!lexical) {
+        value.owner = access
+                          ? access->access_owner()
+                          : (def.friend_class ? def.friend_class : def.owner);
+        value.enclosing_function = access ? access->access_function() : nullptr;
+      }
+      auto expr_res = node.decltype_expr->substitute(value);
       if (!expr_res)
         return std::unexpected(expr_res.error());
       auto dt = ctx.types.decltype_of(*expr_res, node.loc);
@@ -1074,7 +1079,7 @@ struct Substitution {
       auto pit = scope.packs.find(def.params[index].name);
       if (pit == scope.packs.end())
         return failure("unbound parameter pack", "E.template.pack", node.loc);
-      auto idx_res = node.pack_index->substitute(ctx, def, scope, arguments);
+      auto idx_res = node.pack_index->substitute(operand(arguments));
       if (!idx_res)
         return std::unexpected(idx_res.error());
       auto pos = Parser::checked_pack_index(
@@ -1109,7 +1114,7 @@ struct Substitution {
       if (layer.kind == K::Array) {
         Expr bound = nullptr;
         if (layer.bound) {
-          auto formed = layer.bound->substitute(ctx, def, scope, arguments);
+          auto formed = layer.bound->substitute(operand(arguments));
           if (!formed)
             return std::unexpected(formed.error());
           bound = *formed;
@@ -1134,7 +1139,7 @@ struct Substitution {
                                     const vector<TemplateArgument> &earlier,
                                     unsigned depth) {
     if (auto expr = use.value_argument(index)) {
-      auto formed = expr->substitute(ctx, def, scope, bindings);
+      auto formed = expr->substitute(operand(bindings));
       if (!formed)
         return std::unexpected(formed.error());
       // Even an alias discarding this parameter needs a valid constant.
@@ -1350,6 +1355,13 @@ DependentType::substitute(Context &ctx, const Template &def, const Scope &scope,
       *this, bindings, 0);
 }
 
+Result<Ty> DependentType::substitute(const ValueSubstitution &env,
+                                     const Parser &access) const {
+  return Substitution{env.ctx, env.definition, env.scope, nullptr,
+                      nullptr, &access,        &env}
+      .type(*this, env.bindings, 0);
+}
+
 // Project only the shape needed by deduction. The unmodified application
 // still checks every supplied argument, even when the alias ignores it.
 std::optional<DependentType> DependentType::projection(Context &ctx,
@@ -1431,7 +1443,7 @@ std::optional<DependentApplication>
 DependentApplication::bind(Context &ctx, const Template &def,
                            const Template &alias, Loc loc,
                            const vector<Tokens> &args, unsigned depth,
-                           PackExpansion *expansion) {
+                           PackExpansion *expansion, const ValueScope *names) {
   if ((!alias.record && !alias.alias_type) ||
       !TemplateMatch::resolved_arguments(alias, args.size()))
     return {};
@@ -1453,13 +1465,14 @@ DependentApplication::bind(Context &ctx, const Template &def,
       auto type = param.template_params
                       ? TemplateMatch::template_reference(ctx, def, param, arg,
                                                           def.params.size())
-                      : DependentType::parse(ctx, def, arg, depth, {}, active);
+                      : DependentType::parse(ctx, def, arg, depth, {}, active,
+                                             false, names);
       if (!type)
         return {};
       result.arguments.emplace_back(std::move(*type));
     } else {
       auto value = DependentValue::parse(ctx, def, arg, ValueForm::Expression,
-                                         {.expansion = active});
+                                         operand_scope(names, active));
       if (!value)
         return {};
       result.arguments.emplace_back(std::move(value));

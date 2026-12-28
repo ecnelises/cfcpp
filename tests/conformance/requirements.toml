@@ -5109,6 +5109,30 @@ positive = ["modules/semantic-kind-match-direct", "modules/semantic-kind-match-s
 negative = ["diagnostics/module-explicit-kind-ptr", "diagnostics/module-explicit-kind-cv", "diagnostics/module-explicit-kind-array", "diagnostics/module-explicit-kind-type", "diagnostics/module-explicit-kind-value", "diagnostics/module-explicit-kind-literal", "diagnostics/module-explicit-kind-constant", "diagnostics/module-explicit-kind-more"]
 boundary = ["modules/semantic-kind-zero", "modules/semantic-kind-valzero", "modules/semantic-kind-match-more", "modules/semantic-kind-match-constant"]
 
+[module-decltype-declarator]
+clause = "dcl.type.decltype"
+claim = "Apply cv, indirection, references and array operations to the declared type or value category of a function parameter inside an imported argument expansion."
+support = "partial"
+positive = ["modules/semantic-decltype-ptr", "modules/semantic-decltype-lref", "modules/semantic-decltype-rref", "modules/semantic-decltype-cv", "modules/semantic-decltype-layers", "modules/semantic-decltype-arr", "modules/semantic-decltype-arrayref", "modules/semantic-decltype-ptrarray", "modules/semantic-decltype-boundboth", "modules/semantic-decltype-refcall"]
+negative = ["diagnostics/module-decltype-operand-ref", "diagnostics/module-decltype-operand-arrref", "diagnostics/module-decltype-operand-voidarr", "diagnostics/module-decltype-operand-voidref", "diagnostics/module-decltype-operand-lvalue"]
+boundary = ["modules/semantic-decltype-empty", "modules/semantic-decltype-prefix", "modules/semantic-decltype-suffix", "modules/semantic-decltype-repeat", "modules/semantic-decltype-lvalue", "modules/semantic-decltype-subscript"]
+
+[module-nested-operand]
+clause = "temp.variadic"
+claim = "Retain the selected function arguments across nested type, alias and value applications, separating each inner ellipsis from its enclosing expansion."
+support = "partial"
+positive = ["modules/semantic-decltype-nested", "modules/semantic-decltype-inside", "modules/semantic-decltype-innerptr", "modules/semantic-decltype-innermix", "modules/semantic-decltype-nestedmix", "modules/semantic-decltype-together", "modules/semantic-decltype-alias", "modules/semantic-decltype-val", "modules/semantic-decltype-bound", "modules/semantic-decltype-innerval"]
+negative = ["diagnostics/module-decltype-operand-nested", "diagnostics/module-decltype-operand-inside", "diagnostics/module-decltype-operand-bound", "diagnostics/module-decltype-operand-zerowidth", "diagnostics/module-decltype-operand-wrong"]
+boundary = ["modules/semantic-decltype-combine", "modules/semantic-decltype-innerempty", "modules/semantic-decltype-boundcall", "modules/semantic-decltype-seqalias"]
+
+[module-local-operand]
+clause = "expr.prim.req"
+claim = "Substitute local parameters in type operands inside imported requirements and check access, deletion and result type validity."
+support = "partial"
+positive = ["modules/semantic-decltype-local-ref", "modules/semantic-decltype-local-arrref", "modules/semantic-decltype-local-nested", "modules/semantic-decltype-local-inside", "modules/semantic-decltype-local-bound"]
+negative = ["diagnostics/module-decltype-operand-missing", "diagnostics/module-decltype-operand-deleted", "diagnostics/module-decltype-operand-private", "diagnostics/module-decltype-operand-ordinary"]
+boundary = ["modules/semantic-decltype-local-one", "modules/semantic-decltype-local-zerowidth"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

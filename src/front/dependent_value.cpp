@@ -1000,25 +1000,26 @@ struct ValueReader : ValueScope {
                                        const TemplateParam *slot = nullptr,
                                        bool query = false) {
     bool is_template = slot && slot->template_params;
-    if (prefix.empty() || tokens.empty() ||
+    if (type_depth >= 16 || prefix.empty() || tokens.empty() ||
         (!query && !is_template &&
          std::ranges::find(tokens, "<", &Token::text) == tokens.end()))
       return {};
     try {
-      auto type =
-          is_template
-              ? TemplateMatch::template_reference(ctx, def, *slot, tokens,
-                                                  def.params.size())
-              : DependentType::parse(ctx, def, tokens, 0, {}, expansion);
+      auto type = is_template ? TemplateMatch::template_reference(
+                                    ctx, def, *slot, tokens, def.params.size())
+                              : DependentType::parse(ctx, def, tokens, 0, {},
+                                                     expansion, false, this);
       if (!type)
         return {};
       if (!is_template && !type->nested && !type->ttp_param) {
         // A raw parameter and a scalar have compact forms. A qualified,
         // indirect or array type needs the full declarator.
-        if (!query || (!type->parameter && !type->fixed) ||
+        if (!query ||
+            (!type->parameter && !type->fixed && !type->decltype_expr) ||
             (type->pack_index && ctx.opt.dialect.year < 26) ||
-            (!type->pack_index && type->layers.empty() &&
-             type->member_path.empty() && type->cv == DependentType::Cv{}))
+            (!type->pack_index && !type->decltype_expr &&
+             type->layers.empty() && type->member_path.empty() &&
+             type->cv == DependentType::Cv{}))
           return {};
       }
       return DependentValue::bind_type(ctx, prefix, std::move(*type),
@@ -3472,9 +3473,12 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return failure(e.what(), e.code.empty() ? "E.template" : e.code, where);
       }
     };
-    auto form_type = [&](const TypePattern &pattern) {
-      return pattern_type(pattern).substitute(ctx, def, scope, nullptr, &p,
-                                              bindings);
+    auto form_type = [&](const TypePattern &pattern,
+                         const vector<TemplateArgument> *locals = nullptr) {
+      auto operand = env;
+      if (locals)
+        operand.parameters = locals;
+      return pattern_type(pattern).substitute(operand, p);
     };
     auto query_type = [&](const DependentValue &id) -> Result<Ty> {
       if (id.type_query)
@@ -3495,7 +3499,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return TemplateArgument{c->placeholder(ctx.types)};
       }
       if (a.pattern) {
-        auto t = form_type(a.pattern);
+        auto t = form_type(a.pattern, locals);
         if (!t)
           return std::unexpected(t.error());
         return TemplateArgument{*t};

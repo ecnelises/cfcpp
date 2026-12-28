@@ -433,10 +433,9 @@ const Template *TemplateMatch::primary(Parser &scope,
   return nullptr;
 }
 
-std::shared_ptr<const DependentApplication>
-TemplateMatch::nested_application(Context &ctx, const Template &def,
-                                  std::span<const Token> &tokens,
-                                  unsigned depth, PackExpansion *expansion) {
+std::shared_ptr<const DependentApplication> TemplateMatch::nested_application(
+    Context &ctx, const Template &def, std::span<const Token> &tokens,
+    unsigned depth, PackExpansion *expansion, const ValueScope *names) {
   size_t end = tokens.front().is("::") ? 1 : 0;
   while (end < tokens.size() && tokens[end].id()) {
     if (std::ranges::find(def.params, tokens[end].text, &TemplateParam::name) !=
@@ -459,7 +458,7 @@ TemplateMatch::nested_application(Context &ctx, const Template &def,
     return {};
   auto args = p.template_args();
   auto use = DependentApplication::bind(ctx, def, *alias, tokens[end - 1].loc,
-                                        args, depth + 1, expansion);
+                                        args, depth + 1, expansion, names);
   if (!use)
     return {};
   use->template_site = tokens[end].template_site;

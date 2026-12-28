@@ -661,6 +661,19 @@ struct PatternReader {
   PackExpansion *expansion = nullptr;
   unsigned argument_depth = 0;
 
+  // Type patterns inside an expression retain the visible function
+  // parameters, even through nested template-ids and array declarators.
+  struct OperandScope {
+    std::span<const string> fields;
+    bool calls = false;
+    size_t parameters = 0;
+    bool ordinary = false;
+    bool inherited = false;
+    bool object = false;
+    bool self = false;
+    std::span<const size_t> packs;
+  } operands;
+
   bool record_pack(size_t index) const {
     if (!expansion)
       return false;
@@ -674,6 +687,11 @@ struct PatternReader {
         bool ordinary_params = false, bool allow_inherited_fields = false,
         bool allow_this = false, bool allow_self = false,
         std::span<const size_t> method_packs = {}) const;
+  ValuePattern operand(const Json &row, const Parameters &visible) const {
+    auto &s = operands;
+    return value(row, visible, s.fields, s.calls, s.parameters, false,
+                 s.ordinary, s.inherited, s.object, s.self, s.packs);
+  }
   Pattern pattern(const Json &row, const Parameters &visible,
                   unsigned depth = 0, bool allow_self = false,
                   bool allow_placeholder = false) const;
@@ -955,12 +973,21 @@ std::shared_ptr<DependentValue> PatternReader::value(
         bool fixed = category == "type" && node->callee_index;
         require(fixed || category == "class" || category == "alias" ||
                 category == "template-param" ||
+                (query && category == "decltype") ||
                 (query && category == "pack-index" && dialect.year >= 26) ||
                 (declarator && query));
         auto inner = *this;
         // A type inside a fold or an argument expansion belongs to its
         // innermost pattern, just like a direct value parameter.
         inner.expansion = active;
+        inner.operands = {fields,
+                          allow_member_calls,
+                          cur_mp,
+                          ordinary_params,
+                          allow_inherited_fields,
+                          allow_this,
+                          allow_self,
+                          method_packs};
         require(++inner.argument_depth <= 16);
         use->image = inner.pattern(row, visible);
         if (declarator && !fixed)
@@ -1828,8 +1855,9 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       bool expand = !arg.get("expand").null() && arg.at("expand").boolean();
       require(!expand || (head.back().is_pack && i >= head.size() - 1));
       auto &packs = result.argument_expansions.emplace_back();
-      PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion,
-                           argument_depth};
+      auto reader = *this;
+      if (expand)
+        reader.expansion = &packs;
       if (slot.template_kind) {
         if (auto category = argument_kind(arg)) {
           require(!expand && category == slot.template_kind);
@@ -1852,19 +1880,19 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       require(is_value != slot.is_type());
       if (is_value)
         result.arguments.emplace_back().value =
-            reader.value(arg.at("expression"), visible);
+            reader.operand(arg.at("expression"), visible);
       else
         result.arguments.push_back(reader.pattern(arg, visible, depth + 1));
       require(!expand || !packs.empty());
     }
   } else if (kind == "decltype") {
-    result.decltype_expr = value(row.at("expression"), visible);
+    result.decltype_expr = operand(row.at("expression"), visible);
   } else if (kind == "pack-index") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
             visible[size_t(index)].is_type() && visible[size_t(index)].is_pack);
     result.parameter = size_t(index);
-    result.pack_index = value(row.at("pack_index"), visible);
+    result.pack_index = operand(row.at("pack_index"), visible);
   } else if (kind == "parameter") {
     auto index = row.at("index").integer();
     require(index >= 0 && size_t(index) < visible.size() &&
@@ -1881,15 +1909,16 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     for (auto &arg : row.at("arguments").array()) {
       bool expand = !arg.get("expand").null() && arg.at("expand").boolean();
       auto &packs = result.argument_expansions.emplace_back();
-      PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion,
-                           argument_depth};
+      auto reader = *this;
+      if (expand)
+        reader.expansion = &packs;
       if (auto category = argument_kind(arg)) {
         require(arg.get("expand").null());
         result.arguments.emplace_back().template_argument =
             template_reference(arg, visible, *category);
       } else if (arg.at("kind").str() == "value")
         result.arguments.emplace_back().value =
-            reader.value(arg.at("expression"), visible);
+            reader.operand(arg.at("expression"), visible);
       else
         result.arguments.push_back(reader.pattern(arg, visible, depth + 1));
       require(!expand || !packs.empty());
@@ -1914,8 +1943,9 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     if (layer.at("kind").str() == "array") {
       require(!cv.constant && !cv.vol);
       require(!bound.null() || &layer == &layers.back());
-      result.layers.push_back({K::Array, site(layer), cv,
-                               bound.null() ? nullptr : value(bound, visible)});
+      result.layers.push_back(
+          {K::Array, site(layer), cv,
+           bound.null() ? nullptr : operand(bound, visible)});
     } else {
       require(bound.null());
       auto op = layer_kind(layer);

@@ -944,6 +944,17 @@ The operand stays unevaluated, so a
 [called function](../tests/conformance/cases/modules/semantic-form-pack-call-xvalue.cpp)
 can lack a definition. Lookup, substitution and access checking still apply.
 
+Type and expression substitution share the visible argument slots.
+In `decltype(u)[sizeof(u)]...`, the [element and bound](../tests/conformance/cases/modules/semantic-decltype-boundcall.cpp)
+see the same function argument. An argument such as
+[`Seq<decltype(u), Seq<decltype(u)...>>...`](../tests/conformance/cases/modules/semantic-decltype-combine.cpp)
+selects one element for the outer use while the inner list still sees
+the whole pack. A [requirement-local object](../tests/conformance/cases/modules/semantic-decltype-local-bound.cpp)
+remains in scope through the type-id. The reader checks each function
+slot against the surrounding parameter list and associates each pack
+use with the innermost ellipsis. An out-of-range slot, an unexpanded
+pack or an ellipsis left without a pack makes the image invalid.
+
 A [function template declaration](../tests/conformance/cases/modules/units/semantic_fwd_multiple.cppm)
 sets `declaration_only` in the image's function entry. It carries a
 signature without a return expression. The reader rejects a body or
