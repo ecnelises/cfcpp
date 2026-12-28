@@ -43,6 +43,23 @@ For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
 in place of the shorter limits above. Each invocation compiles one
 translation unit at a time and compares both objects and executables.
 
+### Two-stage x64 builds at `d6581134`
+
+Both targets compiled all 159 C++23 sources twice using
+`--bootstrap-stages 2 --timeout 1800 --memory-mib 3072`. Each compiler
+ran the Unicode-path example through both the VM and native execution.
+All eight executions returned 42. A separate pass recomputed SHA-256
+over each object and compiler in both build directories.
+
+| Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
+| --- | ---: | --- |
+| `x86_64-windows` | 159/159 | `e80a3d63f32e28be3f731dd2b53483a94353b1ca40807e543f588a771bbe10b1` |
+| `x86_64-windows-msvc` | 159/159 | `88acc3e35aed073f25dc4dace78cfb590e5bb38da9b06183104bcdf2dc7359d2` |
+
+The hashes cover one checkout and its toolchain. The two profiles use
+different layouts, so each comparison pairs the same target across
+generations. These tests still use the host linker and Windows SDK.
+
 ### Reproducible x64 build at `67aefba3`
 
 Each target built all 158 C++23 translation units with the MSVC-hosted
