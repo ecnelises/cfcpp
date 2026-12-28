@@ -132,9 +132,17 @@ The [scope tests](../tests/conformance/cases/language/contract-lambda-bindings.c
 also cover nested assertions, explicit lambda template parameters, local
 requirements and simple block declarations. An init-capture hides the
 enclosing name inside the nested lambda. Its [initializer](../tests/conformance/cases/diagnostics/contract-nested-init-use.cpp)
-can still name that enclosing variable. The capture scan is lexical and
-does not handle every dependent declarator, structured binding or
-unevaluated operand. The handler replacement uses the cfcpp C++ ABI.
+can still name that enclosing variable.
+
+[Selection and iteration variables](../tests/conformance/cases/language/contract-control-scope.cpp)
+remain in scope through the controlled statement, including an
+unbraced `else`. [Structured bindings and expansion variables](../tests/conformance/cases/language/contract-binding-scope.cpp)
+also hide an outer name. A [range initializer](../tests/conformance/cases/language/contract-control-capture.cpp)
+can still capture that outer name because it precedes the declaration's
+[locus](https://timsong-cpp.github.io/cppwp/n5050/basic.scope.pdecl).
+The capture scan is lexical and does not resolve every dependent
+declarator, ambiguous type name or unevaluated operand. The handler
+replacement uses the cfcpp C++ ABI.
 
 Run `python3 tests/conformance/run.py --bin build/bin --filter '/contract-'`
 for the clause tests. The frontend regression suite also exercises

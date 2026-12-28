@@ -179,40 +179,178 @@ struct LexicalUses {
     }
   }
 
-  // Recognize simple declarations at block boundaries. In particular,
-  // don't interpret an expression such as a * b as a pointer declaration.
+  size_t after(size_t i) const {
+    if (i >= tokens.size())
+      return tokens.size();
+    if (at(i, "(") || at(i, "[") || at(i, "{"))
+      return ends[i] < tokens.size() ? ends[i] + 1 : tokens.size();
+    return i + 1;
+  }
+
+  size_t attributes(size_t i) const {
+    while (at(i, "[") && at(i + 1, "["))
+      i = after(i);
+    return i;
+  }
+
+  size_t delimiter(size_t start, size_t end, string_view mark) const {
+    for (auto i = start; i < end; i = after(i))
+      if (at(i, mark))
+        return i;
+    return end;
+  }
+
+  // Return the first token outside a substatement, including the else
+  // belonging to an unbraced if. Keep the walk iterative for nested loops.
+  size_t statement_end(size_t i) const {
+    vector<bool> tails;
+    while ((i = attributes(i)) < tokens.size()) {
+      if (at(i, "template") && at(i + 1, "for"))
+        ++i;
+      if (at(i, "if")) {
+        tails.push_back(true);
+        ++i;
+        if (at(i, "constexpr") || at(i, "!"))
+          ++i;
+        i = after(i);
+        continue;
+      }
+      if (at(i, "for") || at(i, "switch") || at(i, "while")) {
+        i = after(i + 1);
+        continue;
+      }
+      if (at(i, "do")) {
+        tails.push_back(false);
+        ++i;
+        continue;
+      }
+      if (at(i, "{"))
+        i = after(i);
+      else if (at(i, "try") && at(i + 1, "{")) {
+        i = after(i + 1);
+        while (at(i, "catch") && at(i + 1, "("))
+          i = after(after(i + 1));
+      } else {
+        i = delimiter(i, tokens.size(), ";");
+        if (i == tokens.size())
+          return i;
+        ++i;
+      }
+      bool more = false;
+      while (!tails.empty()) {
+        bool selection = tails.back();
+        tails.pop_back();
+        if (selection) {
+          if (at(i, "else")) {
+            ++i;
+            more = true;
+            break;
+          }
+        } else if (at(i, "while") && at(i + 1, "(")) {
+          i = after(i + 1);
+          if (at(i, ";"))
+            ++i;
+        }
+      }
+      if (!more)
+        return i;
+    }
+    return tokens.size();
+  }
+
+  // Recognize a declaration only when its type is unambiguous. In
+  // particular a * b may be multiplication. A range declaration takes
+  // effect after the initializer, which can refer to the outer name.
+  void declaration(size_t first, size_t end, size_t last, size_t range = 0) {
+    auto id = attributes(first);
+    bool type = false, deduced = false;
+    while (id < end) {
+      auto &t = tokens[id];
+      if (t.is("auto")) {
+        type = true;
+        deduced = true;
+      } else if (t.is("bool") || t.is("char") || t.is("char8_t") ||
+                 t.is("char16_t") || t.is("char32_t") || t.is("wchar_t") ||
+                 t.is("short") || t.is("int") || t.is("long") ||
+                 t.is("signed") || t.is("unsigned") || t.is("float") ||
+                 t.is("double") || t.is("void"))
+        type = true;
+      else if (!type && t.id() && !keyword(t.text)) {
+        while (id + 2 < end && at(id + 1, "::") && tokens[id + 2].id())
+          id += 2;
+        if (id + 1 >= end || !tokens[id + 1].id())
+          return;
+        type = true;
+      } else if (!t.is("const") && !t.is("volatile") && !t.is("static") &&
+                 !t.is("constexpr") && !t.is("thread_local") &&
+                 !(type && (t.is("*") || t.is("&") || t.is("&&"))))
+        break;
+      ++id;
+    }
+    if (!type || id >= end)
+      return;
+    if (deduced && at(id, "[") && ends[id] < end) {
+      auto close = ends[id];
+      for (auto part : split_argument_views(inside(id, close))) {
+        if (!part.empty() && part.front().is("..."))
+          part = part.subspan(1);
+        if (!part.empty() && part.front().id() && !keyword(part.front().text))
+          hide(size_t(part.data() - tokens.data()), range ? range : close + 1,
+               last);
+      }
+      return;
+    }
+    if (!tokens[id].id() || keyword(tokens[id].text))
+      return;
+    auto parts = std::span<const Token>(tokens).subspan(id, end - id);
+    for (auto part : split_argument_views(parts)) {
+      auto name = size_t(part.data() - tokens.data());
+      auto stop = name + part.size();
+      while (name < stop && (at(name, "*") || at(name, "&") || at(name, "&&") ||
+                             at(name, "const") || at(name, "volatile")))
+        ++name;
+      if (name < stop && tokens[name].id() && !keyword(tokens[name].text))
+        hide(name, range ? range : name, last);
+    }
+  }
+
+  // Selection and iteration statements introduce a scope spanning their
+  // init-statement, condition and controlled substatements.
+  void control(size_t start) {
+    bool loop = at(start, "for");
+    auto open = start + 1;
+    if (at(start, "if") && at(open, "constexpr"))
+      ++open;
+    if (!at(open, "(") || ends[open] == tokens.size())
+      return;
+    auto close = ends[open];
+    auto last = statement_end(start);
+    auto first = open + 1;
+    auto semi = delimiter(first, close, ";");
+    if (semi != close) {
+      declaration(first, semi, last);
+      first = semi + 1;
+      semi = delimiter(first, close, ";");
+    }
+    auto colon = loop && semi == close ? delimiter(first, close, ":") : semi;
+    declaration(first, colon, last, colon == semi ? 0 : close + 1);
+  }
+
   void block_locals() {
     vector<size_t> groups;
     for (size_t i = 0; i < tokens.size(); ++i) {
       while (!groups.empty() && ends[groups.back()] <= i)
         groups.pop_back();
-      if (tokens[i].is("(") || tokens[i].is("{") || tokens[i].is("[")) {
+      if (at(i, "if") || at(i, "switch") || at(i, "for") || at(i, "while"))
+        control(i);
+      if (!groups.empty() && at(groups.back(), "{") &&
+          (at(i - 1, "{") || at(i - 1, ";") || at(i - 1, "}")) &&
+          (tokens[i].id() || (at(i, "[") && at(i + 1, "[")))) {
+        auto last = ends[groups.back()];
+        declaration(i, delimiter(i, last, ";"), last);
+      }
+      if (at(i, "(") || at(i, "{") || at(i, "["))
         groups.push_back(i);
-        continue;
-      }
-      if (groups.empty() || !at(groups.back(), "{") ||
-          !(at(i - 1, "{") || at(i - 1, ";") || at(i - 1, "}")))
-        continue;
-      size_t id = i;
-      bool type = false;
-      while (id < tokens.size()) {
-        auto &t = tokens[id];
-        if ((!type && t.id() && !keyword(t.text) && id + 1 < tokens.size() &&
-             tokens[id + 1].id()) ||
-            t.is("auto") || t.is("bool") || t.is("char") || t.is("char8_t") ||
-            t.is("char16_t") || t.is("char32_t") || t.is("wchar_t") ||
-            t.is("short") || t.is("int") || t.is("long") || t.is("signed") ||
-            t.is("unsigned") || t.is("float") || t.is("double") || t.is("void"))
-          type = true;
-        else if (!t.is("const") && !t.is("volatile") && !t.is("static") &&
-                 !t.is("constexpr") && !t.is("thread_local") &&
-                 !(type && (t.is("*") || t.is("&") || t.is("&&"))))
-          break;
-        ++id;
-      }
-      if (type && id < tokens.size() && tokens[id].id() &&
-          !keyword(tokens[id].text))
-        hide(id, id, ends[groups.back()]);
     }
   }
 };

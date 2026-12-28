@@ -743,6 +743,11 @@ can be read by value even after a different declaration with the same
 name appears in the consumer. The binding belongs to that template.
 An implementation unit cannot look up the provider's internal object.
 
+The lexical check respects [condition, loop and structured binding scopes](../tests/conformance/cases/modules/exposure-control-shadow.cpp).
+It still diagnoses exposure [after the selection](../tests/conformance/cases/diagnostics/module-exposure-control-end.cpp),
+in a [range initializer](../tests/conformance/cases/diagnostics/module-exposure-range-initializer.cpp)
+or through [explicit global qualification](../tests/conformance/cases/diagnostics/module-exposure-control-global.cpp).
+
 The interface check walks explicit arguments in nested type patterns
 without instantiating the enclosing template. It also checks default
 arguments, head constraints and simple lexical bindings in inline

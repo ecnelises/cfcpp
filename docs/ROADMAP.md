@@ -90,6 +90,9 @@ library requirement with a reproducible example.
    also compare contract predicate bindings across translation units.
    Class definitions include member predicates. Nested parameter
    defaults are checked for exposure of translation-unit-local types.
+   The exposure and [contract capture checks](contracts.md) now share the
+   declaration scopes of selections, loops and structured bindings.
+   Resolve ambiguous type names and complex declarators in the parser.
    [Saved definition indexes](modules.md#compare-independently-compiled-definitions)
    apply the same checks to independent compilations. Exercise the
    [incremental builder](modules.md#incremental-native-build) with

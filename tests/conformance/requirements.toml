@@ -4369,6 +4369,24 @@ positive = ["modules/semantic-template-size", "modules/semantic-template-query",
 negative = ["diagnostics/module-type-requirement"]
 boundary = ["modules/semantic-template-alias-requirement", "modules/semantic-template-requirement", "modules/semantic-template-size-default", "modules/semantic-type-value"]
 
+[contract-control-scope]
+clause = "expr.prim.lambda.capture"
+claim = "Distinguish local declarations in selections, loops, structured bindings and expansion statements from references that could require an implicit capture by an enclosing lambda."
+support = "partial"
+years = [26]
+positive = ["language/contract-control-scope", "language/contract-binding-scope"]
+negative = ["diagnostics/contract-control-shadow", "diagnostics/contract-binding-shadow", "diagnostics/contract-range-shadow"]
+boundary = ["language/contract-control-capture"]
+
+[module-control-scope]
+clause = "basic.link"
+claim = "Use the scope of control declarations when checking TU-local names in exported template bodies, including references in range initializers and explicit global qualifications."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/exposure-control-shadow"]
+negative = ["diagnostics/module-exposure-control-end", "diagnostics/module-exposure-control-global"]
+boundary = ["diagnostics/module-exposure-range-initializer"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
