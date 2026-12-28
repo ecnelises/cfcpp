@@ -69,6 +69,15 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
   };
   if (node->callee_template_args)
     rebind_arguments(*node->callee_template_args);
+  // The declaration behind a named concept becomes available when
+  // rebinding the provider. Check omitted arguments against that head.
+  if (node->op == "concept" && !node->concept_ref.parameter) {
+    auto target = find_template(ctx, scope, node->concept_ref.name,
+                                TemplateKind::Concept);
+    if (!target ||
+        !TemplateMatch::resolved_arguments(*target, node->concept_args.size()))
+      invalid(node->loc, "concept arguments");
+  }
   rebind_arguments(node->concept_args);
   for (auto &param : node->req_params)
     rebind_type(param.type_pattern);

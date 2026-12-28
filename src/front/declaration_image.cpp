@@ -1359,9 +1359,18 @@ std::shared_ptr<DependentValue> PatternReader::value(
       cur_mp = saved_mp;
     } else if (kind == "concept-id") {
       auto &args = part.at("arguments").array();
-      require(!args.empty() && args.size() <= 16);
+      require(args.size() <= 16);
       node->op = "concept";
       node->concept_ref = read_concept(part.get("name"), part.get("parameter"));
+      // A concept parameter supplies its own defaults. An empty list is
+      // valid if the head has only defaults or a trailing pack.
+      if (auto slot = node->concept_ref.parameter) {
+        const auto &head = visible[*slot].template_params;
+        require(!head.empty() &&
+                (head.back().is_pack || args.size() <= head.size()));
+        for (size_t i = args.size(); i < head.size(); ++i)
+          require(head[i].is_pack || head[i].has_default());
+      }
       for (auto &arg : args)
         node->concept_args.push_back(read_argument(arg, true));
     } else if (kind == "type-member") {

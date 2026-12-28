@@ -2867,13 +2867,17 @@ void emit_canonical_value(Tokens &out, const Template &def,
       emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
     out.push_back({Kind::Punct, "::", v.loc});
     emit_canonical_id(out, v.field_name, v.loc);
-  } else if ((v.type_query_param || v.type_query) && v.op != "cast") {
+  } else if (((v.type_query_param || v.type_query) && v.op != "cast") ||
+             ((v.op == "sizeof" || v.op == "alignof") && v.cast_kind)) {
     emit_canonical_id(out, v.op, v.loc);
     out.push_back({Kind::Punct, "(", v.loc});
     if (v.type_query)
       emit_pattern(v.type_query);
-    else
+    else if (v.type_query_param)
       emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
+    else
+      emit_canonical_qualified(
+          out, string(DependentValue::scalar_name(*v.cast_kind)), v.loc);
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.op == "decay_copy" && v.left) {
     emit_canonical_id(out, "auto", v.loc);

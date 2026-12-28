@@ -3368,6 +3368,41 @@ export template<class T> struct Box {
                     (self.path / unit).unlink()
                     self.check_result(*flags, "--module-file=mapping.cfmi", user)
 
+        def test_semantic_atomic_mappings(self):
+            for name in ("mapped-alias-mixed", "mapped-alias-pack", "mapped-default-chain",
+                         "mapped-template", "mapped-array", "mapped-arg", "query-alignment",
+                         "query-unsigned", "query-condition", "query-chain", "query-values"):
+                with self.subTest(case=name):
+                    case = "semantic-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+
+        def test_semantic_empty_concept_id(self):
+            for case, year in (("semantic-query-default", 20),
+                               ("semantic-empty-head-implicit", 26)):
+                with self.subTest(case=case):
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(year,))
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    templates = image["units"][0]["declarations"]["templates"]
+                    # A defaulted head accepts C<>. Removing the default must
+                    # invalidate the same reference even before a call is made.
+                    if year == 20:
+                        concept, = [t for t in templates if t["name"] == "Via"]
+                        head = concept["parameters"]
+                        use, = [t["constraint"]["left"] for t in templates
+                                if t.get("constraint", {}).get("operator") == "&&"]
+                        self.assertEqual(use["name"], "Via")
+                    else:
+                        fn, = [t for t in templates if t["name"] == "test"]
+                        head = fn["parameters"][0]["parameters"]
+                        use = fn["constraint"]
+                        self.assertEqual(use["parameter"], 0)
+                    self.assertEqual(use["arguments"], [])
+                    del head[0]["default_type"]
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.write("unused.cpp", "import " + case.replace("-", "_") + ";\n")
+                    self.diagnostic("E.module.image", f"-std=c++{year}", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", "unused.cpp")
+
         def check_template_bindings(self, names, inspect):
             flags = ("--target=vm", "-std=c++26")
             for name in names:

@@ -5221,6 +5221,31 @@ positive = ["modules/semantic-mapped-size", "modules/semantic-mapped-alias", "mo
 negative = ["diagnostics/module-mapped-dependent", "diagnostics/module-mapped-other", "diagnostics/module-mapped-alias", "diagnostics/module-mapped-position", "diagnostics/module-mapped-auto"]
 boundary = ["modules/semantic-mapped-mixed", "modules/semantic-mapped-alias-pack", "modules/semantic-mapped-array", "modules/semantic-mapped-conversion"]
 
+[module-scalar-queries]
+clause = "temp.constr.order"
+claim = "Preserve the operand type and value of scalar size and alignment queries when reconstructing imported constraints."
+support = "partial"
+positive = ["modules/semantic-query-size", "modules/semantic-query-alignment", "modules/semantic-query-addition"]
+negative = ["diagnostics/module-query-scalar", "diagnostics/module-query-deduced", "diagnostics/module-query-alignment"]
+boundary = ["modules/semantic-query-unsigned", "modules/semantic-query-condition"]
+
+[module-empty-concept-id]
+clause = "module.import"
+claim = "Check omitted arguments against a named concept head, including a dependent default and a trailing pack."
+support = "partial"
+positive = ["modules/semantic-query-default", "modules/semantic-query-type", "modules/semantic-query-value", "modules/semantic-query-chain"]
+negative = ["diagnostics/module-query-type", "diagnostics/module-query-value", "diagnostics/module-query-chain", "diagnostics/module-query-empty"]
+boundary = ["modules/semantic-query-wrapped", "modules/semantic-query-types", "modules/semantic-query-values"]
+
+[module-empty-concept-head]
+clause = "temp.constr.concept"
+years = [26]
+claim = "Check an imported dependent concept-id with no arguments using the default arguments of the concept template parameter."
+support = "partial"
+positive = ["modules/semantic-empty-head-implicit", "modules/semantic-empty-head-distinct", "modules/semantic-empty-head-constant", "modules/semantic-empty-head-dependent"]
+negative = ["diagnostics/module-empty-head-distinct", "diagnostics/module-empty-head-constant", "diagnostics/module-empty-head-dependent", "diagnostics/module-empty-head-types", "diagnostics/module-empty-head-values"]
+boundary = ["modules/semantic-empty-head-types", "modules/semantic-empty-head-values"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

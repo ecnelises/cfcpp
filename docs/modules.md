@@ -697,6 +697,14 @@ specialization cache entries. A named refinement wins in either
 declaration order. Two separately defined concepts with identical
 bodies still produce distinct atomic constraints.
 
+An [empty concept-id](../tests/conformance/cases/modules/semantic-query-chain.cpp)
+keeps its empty argument list. The reader checks the omitted arguments
+against the referenced head, including defaults that depend on earlier
+arguments. For an [imported alias](../tests/conformance/cases/modules/semantic-mapped-alias.cpp),
+ordering reconstructs the operands of its value arguments from the
+bound expressions. This includes [scalar alignment queries](../tests/conformance/cases/modules/semantic-query-alignment.cpp)
+and preserves the type of a [deduced constant](../tests/conformance/cases/diagnostics/module-query-deduced.cpp).
+
 The [type argument fixture](../tests/conformance/cases/modules/semantic-concept-types.cpp)
 also exercises type arguments in concept-ids, compound requirements and
 explicit function template calls. These share the representation used
@@ -1005,8 +1013,10 @@ are bound before applying the supplied concept, including defaults that
 refer to an enclosing integer parameter. [Compound requirements](../tests/conformance/cases/modules/semantic-concept-result.cpp)
 use the same representation for their return-type constraints.
 The decoder checks the dialect, kind and parameter index and rejects a
-reference with both an index and a name. Concept parameter packs still
-require replay.
+reference with both an index and a name. For [an empty argument list](../tests/conformance/cases/modules/semantic-empty-head-distinct.cpp)
+the default comes from the parameter's head, even when the supplied
+concept declares another default. A [trailing pack](../tests/conformance/cases/modules/semantic-empty-head-types.cpp)
+can receive no arguments.
 
 For a [dependent constant parameter](../tests/conformance/cases/modules/semantic-value-parameter.cpp)
 such as `template<class T, T V>`, the declaration table records the index of
