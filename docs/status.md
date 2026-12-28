@@ -173,6 +173,15 @@ constraint satisfaction. An [alias template](../tests/conformance/cases/template
 can supply the fixed argument. Ordinary function parameters still admit
 implicit conversions during overload resolution.
 
+An [imported call](../tests/conformance/cases/modules/semantic-call-pack-outer-mixed.cpp)
+may use a pack both as a single element of a fold and as a full list
+in the same template-id. The explicit argument patterns also preserve
+[array bounds](../tests/conformance/cases/modules/semantic-form-pack-offset.cpp)
+and [unevaluated member calls](../tests/conformance/cases/modules/semantic-form-pack-call-xvalue.cpp).
+An empty expansion in an explicit argument list preserves the
+`<>` and excludes ordinary overloads. Compound declarators built directly on `decltype` can still
+require source replay.
+
 A [transformed alias pack](../tests/conformance/cases/templates/alias-deduce-nested-pack.cpp)
 projects each supplied argument into the complete expansion pattern.
 A forwarded pack retains its ellipsis during deduction. The importer

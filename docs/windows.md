@@ -43,6 +43,24 @@ For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
 in place of the shorter limits above. Each invocation compiles one
 translation unit at a time and compares both objects and executables.
 
+### Rebuilding and running module tests
+
+At `972dd54a`, the MSVC-built driver compiled all 160 C++23 translation
+units for each Windows x64 profile. Each resulting first-generation
+compiler passed all 2,388 observations on its matching native target
+from 470 module and diagnostic sources. These included 2,158 executions at O0 and
+O2, 221 translation checks and 9 verification checks. The second
+generation comparison is an independent test.
+
+At `549138d7`, both profiles compiled all 159 translation units in each
+of two stages with `--bootstrap-stages 2 --timeout 1800 --memory-mib 3072`.
+Each compiler passed both the VM and native smoke programs.
+
+| Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
+| --- | ---: | --- |
+| `x86_64-windows` | 159/159 | `9bddbab3e2a3d811172ac4ca56d603009508c8d4c5bc8848b5f40e959c1a4e87` |
+| `x86_64-windows-msvc` | 159/159 | `77179f93cc8dd936ec40a6eedd1a042e4f71a6692f9613592facdcbe5c89d825` |
+
 ### Two-stage x64 builds at `d6581134`
 
 Both targets compiled all 159 C++23 sources twice using
@@ -81,9 +99,12 @@ made the generated instructions reproducible here.
 
 The first-generation MSVC-profile compiler also passed 29,079 VM
 observations from 6,648 non-library sources in the same snapshot
-(`--filter '^(?!library/)'`, levels 0 and 2). These checks still rely
-on the Windows SDK and host linker. The hashes identify this source
-snapshot and toolchain and may change with either.
+(`--filter '^(?!library/)'`, levels 0 and 2). The same compiler passed
+5,212 C++26 library observations in a separate VM run at O2. Of these,
+4,849 ran programs, 344 verified IR and 19 checked translation. This
+leaves other library editions and optimization levels unmeasured by
+that compiler. These builds still rely on the Windows SDK and host
+linker.
 
 For Windows executables, `--stack-reserve=bytes` passes a positive decimal
 size to [LINK /STACK](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations).

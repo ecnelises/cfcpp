@@ -30,6 +30,45 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Matrices at `fe974738`
+
+The Windows Release compiler built with MSVC 19.52 ran the VM and
+both Windows profiles at levels 0 and 2. A separate GCC 14 build of
+the same tree ran the Linux target under WSL. The VM used 12,420
+sources and each native target used 11,845. Entries count passed
+observations out of attempted observations. Each native row includes
+5,743 translation checks, 1,582 verification checks and 44,556
+attempted executions.
+
+| Target | C++20 | C++23 | C++26 | All editions |
+| --- | ---: | ---: | ---: | ---: |
+| VM | 15,331/15,331 | 17,639/17,639 | 21,837/21,837 | 54,807/54,807 |
+| `x86_64-windows` | 14,489/14,489 | 16,705/16,705 | 20,687/20,687 | 51,881/51,881 |
+| `x86_64-windows-msvc` | 14,482/14,489 | 16,698/16,705 | 20,680/20,687 | 51,860/51,881 |
+| `x86_64-linux` | 14,489/14,489 | 16,705/16,705 | 20,687/20,687 | 51,881/51,881 |
+
+Windows prevented 21 Microsoft-profile executions with
+[error 225](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-).
+The affected configurations in each edition were
+`language/catch-copy-uncaught` at O0, `language/unwind-ctorfail` and
+`library/barrier-completion` at O2, and both levels for
+`library/adaptor-not-throw` and `library/exception-wrap-scalar`.
+These remain errors. All five cases passed at both levels on the
+other three targets. Separately, 72 Windows observations recorded
+denied symbolic link creation. Those runs do not verify successful
+link creation.
+
+## Expanded template arguments on Windows
+
+The checks at `129d3560` and `5ab0b996` cover 66 positive and 18
+negative [module](modules.md) cases. The positive cases passed 1,188
+observations with provider source and 1,188 more with the provider
+removed after compiling its semantic image and object or IR. Each
+run covers three editions, three targets (VM and both Windows profiles)
+and two optimization levels. All 162 diagnostic checks matched the
+expected code and line. MSVC 19.52 independently passed 198 executions
+and 54 diagnostic checks using its own module format.
+
 ## Subobjects returned by immediate invocations
 
 An [immediate function](../src/front/immediate.cpp) can return a
