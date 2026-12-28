@@ -169,11 +169,17 @@ bool Parser::array_cookie(Ty type, Loc loc) {
 void Parser::select_virtual_deallocation(Record &r) {
   if (!r.virtual_destructor || r.abstract)
     return;
+  // The Microsoft vfptr entry can be called by delete in a different
+  // translation unit. The defining unit need not contain a new or delete
+  // token, so the parser's lexical fast path may have skipped these.
+  const auto &target = ctx.opt.target;
+  bool scalar_slot = target.windows_x64() && target.abi == Target::MSVC;
+  if (scalar_slot)
+    declare_storage(ctx);
   r.deallocation = select_deallocation(r.type, r.loc, false, false);
   // A Microsoft caller can request ::delete through the same slot.
   // Resolve both operations while the defining scope is available.
-  auto &target = ctx.opt.target;
-  if (target.windows_x64() && target.abi == Target::MSVC)
+  if (scalar_slot)
     r.global_deallocation =
         r.deallocation && r.deallocation->owner
             ? select_deallocation(r.type, r.loc, false, true)

@@ -467,6 +467,14 @@ override in a larger derived class. This does not establish compatibility
 for vector deleting destructors, virtual base layouts or exception
 propagation between runtimes.
 
+A freestanding translation unit can emit a deleting destructor without
+spelling `new` or `delete`. The compiler introduces the implicit global
+deallocation declarations before selecting that entry. The
+[two-unit test](../tests/conformance/cases/language/class-new-virtual-units.cpp)
+defines the constructor and destructor in one unit and deletes through
+a secondary base in the other. This uses the freestanding allocation
+library without requiring a CRT `free` symbol.
+
 The [RTTI test](../tests/abi/msvc_rtti.cpp) passes a live object through
 its primary and secondary base pointers. The SDK build of
 `x86_64-windows-msvc` emits a complete object locator at `vfptr[-1]`,
