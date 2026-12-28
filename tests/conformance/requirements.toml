@@ -5013,6 +5013,22 @@ positive = ["modules/semantic-selected-explicit", "modules/semantic-selected-ded
 negative = ["diagnostics/module-selected-hidden", "diagnostics/module-selected-missing", "diagnostics/module-selected-private-record"]
 boundary = ["modules/semantic-selected-empty", "modules/semantic-selected-empty-values", "modules/semantic-selected-negative", "modules/semantic-selected-real", "modules/semantic-selected-enum", "modules/semantic-selected-array-ref", "modules/semantic-selected-auto", "modules/semantic-selected-null", "modules/semantic-selected-address", "modules/semantic-selected-later-definition", "modules/semantic-selected-ctor-pack", "modules/semantic-selected-const-ref"]
 
+[module-call-type-expansion]
+clause = "temp.arg.explicit"
+claim = "Expand explicit type arguments on a dependent member or provider function, including template-ids that become empty after substitution."
+support = "partial"
+positive = ["modules/semantic-call-pack-types", "modules/semantic-call-pack-free", "modules/semantic-call-pack-pointer", "modules/semantic-call-pack-reference", "modules/semantic-call-pack-member", "modules/semantic-call-pack-nested", "modules/semantic-call-pack-alias", "modules/semantic-call-pack-arrow", "modules/semantic-call-pack-enclosing", "modules/semantic-call-pack-lambda", "modules/semantic-call-pack-constant", "modules/semantic-call-pack-requirement"]
+negative = ["diagnostics/module-call-pack-arity", "diagnostics/module-call-pack-missing", "diagnostics/module-call-pack-private", "diagnostics/module-call-pack-deleted", "diagnostics/module-call-pack-no-type", "diagnostics/module-call-pack-ordinary"]
+boundary = ["modules/semantic-call-pack-empty", "modules/semantic-call-pack-fixed", "modules/semantic-call-pack-repeat", "modules/semantic-call-pack-free-empty", "modules/semantic-call-pack-inside", "modules/semantic-call-pack-no-member", "modules/semantic-call-pack-paired"]
+
+[module-call-value-expansion]
+clause = "temp.variadic"
+claim = "Bind each template-id ellipsis to its own type, value and function packs across folds and nested calls in an imported definition."
+support = "partial"
+positive = ["modules/semantic-call-pack-values", "modules/semantic-call-pack-increment", "modules/semantic-call-pack-forward", "modules/semantic-call-pack-transform", "modules/semantic-call-pack-member-size", "modules/semantic-call-pack-free-sizes", "modules/semantic-call-pack-size-count", "modules/semantic-call-pack-zip"]
+negative = ["diagnostics/module-call-pack-kind", "diagnostics/module-call-pack-arity"]
+boundary = ["modules/semantic-call-pack-zero", "modules/semantic-call-pack-outer-fold", "modules/semantic-call-pack-nested-fold", "modules/semantic-call-pack-folded-sizes", "modules/semantic-call-pack-folded-argument", "modules/semantic-call-pack-outer-mixed", "modules/semantic-call-pack-less", "modules/semantic-call-pack-fold-value"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

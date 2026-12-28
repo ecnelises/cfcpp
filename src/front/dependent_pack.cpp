@@ -65,13 +65,17 @@ void PackExpansion::select(const Template &def, Scope &scope, size_t position,
   }
 }
 
+namespace {
 // An inner expansion sees the enclosing element bindings. Substituting it
 // must leave those bindings intact for the rest of the enclosing pattern.
-Result<void> ValueSubstitution::expand(const DependentValue &node,
-                                       Args &out) const {
+template <class Emit>
+Result<void> expand_elements(const ValueSubstitution &env,
+                             const PackExpansion &packs, const Loc &where,
+                             Emit emit) {
+  const auto &[ctx, definition, scope, self, owner, parameters, arguments,
+               bindings, unevaluated, enclosing_function, specialization] = env;
   try {
-    auto &packs = *node.expansion;
-    auto length = packs.width(definition, scope, node.loc, arguments);
+    auto length = packs.width(definition, scope, where, arguments);
     if (!length)
       return {};
     std::optional<Scope> local;
@@ -93,7 +97,7 @@ Result<void> ValueSubstitution::expand(const DependentValue &node,
                               unevaluated, enclosing_function, specialization};
     for (size_t i = 0; i < length; ++i) {
       if (local)
-        packs.select(definition, *local, i, node.loc, &values);
+        packs.select(definition, *local, i, where, &values);
       for (auto slot : packs.slots) {
         if (!slot.method)
           continue;
@@ -101,14 +105,52 @@ Result<void> ValueSubstitution::expand(const DependentValue &node,
           params.resize(slot.index + 1);
         params[slot.index] = {nullptr, (*arguments->expansion(slot.index))[i]};
       }
-      auto result = node.left->substitute(element);
-      if (!result)
-        return std::unexpected(result.error());
-      out.push_back(*result);
+      if (auto result = emit(element); !result)
+        return result;
     }
     return {};
   } catch (const Error &e) {
     return std::unexpected(e);
   }
+}
+} // namespace
+
+Result<void> ValueSubstitution::expand(const DependentValue &node,
+                                       Args &out) const {
+  return expand_elements(*this, *node.expansion, node.loc,
+                         [&](const ValueSubstitution &element) -> Result<void> {
+                           auto result = node.left->substitute(element);
+                           if (!result)
+                             return std::unexpected(result.error());
+                           out.push_back(*result);
+                           return {};
+                         });
+}
+
+Result<void> ValueSubstitution::expand(const DependentValue::ConceptArg &arg,
+                                       const Loc &where, const Parser &access,
+                                       vector<TemplateArgument> &out) const {
+  std::optional<DependentType> local;
+  if (arg.type)
+    local = arg.type->pattern(ctx, where);
+  return expand_elements(
+      *this, arg.expansion, where,
+      [&](const ValueSubstitution &element) -> Result<void> {
+        if (arg.expression) {
+          auto value = arg.expression->substitute(element);
+          if (!value)
+            return std::unexpected(value.error());
+          out.push_back({(*value)->type, *value});
+        } else {
+          auto &pattern =
+              local ? *local : DependentValue::pattern_type(arg.pattern);
+          auto type = pattern.substitute(ctx, definition, element.scope,
+                                         nullptr, &access, element.bindings);
+          if (!type)
+            return std::unexpected(type.error());
+          out.push_back({*type});
+        }
+        return {};
+      });
 }
 } // namespace cf::front

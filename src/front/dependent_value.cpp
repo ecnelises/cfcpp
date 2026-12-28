@@ -196,8 +196,8 @@ Json DependentValue::member_initializer() const {
 }
 
 std::optional<DependentValue::LocalType>
-DependentValue::LocalType::parse(const Template &def,
-                                 std::span<const Token> ts) {
+DependentValue::LocalType::parse(const Template &def, std::span<const Token> ts,
+                                 PackExpansion *expansion) {
   DependentValue::LocalType rt;
   if (ts.empty())
     return {};
@@ -231,7 +231,7 @@ DependentValue::LocalType::parse(const Template &def,
     return {};
   if (ts[0].id()) {
     auto tp = std::ranges::find(def.params, ts[0].text, &TemplateParam::name);
-    if (tp != def.params.end() && tp->type && !tp->pack &&
+    if (tp != def.params.end() && tp->type && (!tp->pack || expansion) &&
         !tp->template_params) {
       rt.type_param = size_t(tp - def.params.begin());
       size_t k = 1;
@@ -242,6 +242,8 @@ DependentValue::LocalType::parse(const Template &def,
         rt.member_path.push_back(ts[k + 1].text);
         k += 2;
       }
+      if (tp->pack)
+        expansion->add(*rt.type_param);
       return rt;
     }
   }
@@ -692,7 +694,9 @@ Json DependentValue::json(bool field_initializer) const {
   if (callee_template_args) {
     Json::Array targs;
     for (auto &a : *callee_template_args)
-      targs.push_back(a.json());
+      targs.push_back(a.expansion.empty() ? a.json()
+                                          : Json{{"kind", "pack-expansion"},
+                                                 {"pattern", a.json()}});
     result["template_args"] = std::move(targs);
   }
   if (parenthesized)
@@ -1066,7 +1070,7 @@ struct ValueReader : ValueScope {
         spread ? &use : expansion);
     if (head.empty() || (spread && use.empty()))
       return false;
-    arg.expand = spread;
+    arg.expansion = std::move(use);
     out.push_back(std::move(arg));
     return true;
   }
@@ -1080,37 +1084,58 @@ struct ValueReader : ValueScope {
 
   // Both an explicit free template-id and a dependent member use the
   // same argument grammar. The callee's parameter kinds may be unknown.
+  bool template_argument(std::span<const Token> as, string_view prefix,
+                         unsigned depth,
+                         vector<DependentValue::ConceptArg> &out) {
+    if (as.empty())
+      return false;
+    if (as.size() == 1 && as[0].id()) {
+      auto tp = std::ranges::find(def.params, as[0].text, &TemplateParam::name);
+      if (tp != def.params.end() && tp->type) {
+        auto slot = size_t(tp - def.params.begin());
+        if (tp->template_params || (tp->pack && !record_pack(slot)))
+          return false;
+        out.push_back({LocalType{slot}});
+        return true;
+      }
+    }
+    if (type_argument(as, prefix, out))
+      return true;
+    // T::member without 'typename' is an expression here.
+    if (auto type = LocalType::parse(def, as, expansion);
+        type && (type->member_path.empty() || as.front().is("typename"))) {
+      out.push_back({std::move(type)});
+      return true;
+    }
+    auto val = parse_sub(as, depth);
+    if (!val)
+      return false;
+    out.push_back({std::nullopt, std::move(val)});
+    return true;
+  }
+
   bool template_arguments(const vector<Tokens> &args, unsigned depth,
                           vector<DependentValue::ConceptArg> &out) {
     if (args.size() > 16)
       return false;
     auto prefix = value_module(def);
-    for (auto &as : args) {
-      if (as.empty())
-        return false;
-      if (as.size() == 1 && as[0].id()) {
-        auto tp =
-            std::ranges::find(def.params, as[0].text, &TemplateParam::name);
-        if (tp != def.params.end() && tp->type) {
-          auto slot = size_t(tp - def.params.begin());
-          if (tp->template_params || (tp->pack && !record_pack(slot)))
-            return false;
-          out.push_back({LocalType{slot}});
-          continue;
-        }
+    for (auto &arg : args) {
+      std::span<const Token> as(arg);
+      // An ellipsis here owns the uses of packs in this argument only.
+      // A nested expansion cannot provide a pack for an enclosing fold.
+      bool spread = !as.empty() && as.back().is("...");
+      PackExpansion use;
+      auto outer = expansion;
+      if (spread) {
+        expansion = &use;
+        as = as.first(as.size() - 1);
       }
-      if (type_argument(as, prefix, out))
-        continue;
-      // T::member without 'typename' is an expression here.
-      if (auto type = LocalType::parse(def, as);
-          type && (type->member_path.empty() || as.front().is("typename"))) {
-        out.push_back({std::move(type)});
-        continue;
-      }
-      auto val = parse_sub(as, depth);
-      if (!val)
+      bool ok = template_argument(as, prefix, depth, out);
+      expansion = outer;
+      if (!ok || (spread && use.empty()))
         return false;
-      out.push_back({std::nullopt, std::move(val)});
+      if (spread)
+        out.back().expansion = std::move(use);
     }
     return true;
   }
@@ -3510,18 +3535,27 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return TemplateArgument{e->type};
       return TemplateArgument{ctx.types.ref(e->type, e->xvalue)};
     };
-    // An ellipsis in a concept-id expands at this argument list, not at
+    // An ellipsis in a template-id expands at this argument list, not at
     // an enclosing fold. An empty pack contributes no arguments.
     auto append_arguments =
         [&](vector<TemplateArgument> &args, const vector<ConceptArg> &pattern,
             const Loc &where,
             const vector<TemplateArgument> *locals = nullptr) -> Result<void> {
       for (auto &a : pattern) {
-        if (!a.expand) {
+        if (a.expansion.empty()) {
           auto arg = form_argument(a, where, locals);
           if (!arg)
             return std::unexpected(arg.error());
           args.push_back(*arg);
+          continue;
+        }
+        if (a.concept_ref.empty()) {
+          auto source = env;
+          if (locals)
+            source.parameters = locals;
+          auto result = source.expand(a, where, p, args);
+          if (!result)
+            return result;
           continue;
         }
         auto index = *a.concept_ref.parameter;

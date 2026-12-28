@@ -402,7 +402,8 @@ struct DependentValue {
     bool is_const = false;
     K ref_or_ptr = K::Void;
     static std::optional<LocalType> parse(const Template &def,
-                                          std::span<const Token> tokens);
+                                          std::span<const Token> tokens,
+                                          PackExpansion *expansion = nullptr);
     Json json() const;
     DependentType pattern(Context &ctx, const Loc &loc) const;
   };
@@ -418,7 +419,8 @@ struct DependentValue {
     ValuePattern expression;
     bool is_decltype = false;
     ConceptRef concept_ref;
-    bool expand = false;
+    // Each ellipsis owns the unexpanded packs used by this argument.
+    PackExpansion expansion;
     TypePattern pattern;
     Json json() const;
   };
@@ -565,6 +567,9 @@ struct ValueSubstitution {
 
   Expr expression(const DependentValue &node) const;
   Result<void> expand(const DependentValue &node, Args &out) const;
+  Result<void> expand(const DependentValue::ConceptArg &arg, const Loc &where,
+                      const Parser &access,
+                      vector<TemplateArgument> &out) const;
   Expr initializer(const DependentValue &node) const;
   DelayedBody defer(ValuePattern value, int depth) const;
 };

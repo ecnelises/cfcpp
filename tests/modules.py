@@ -3918,6 +3918,52 @@ int main() { return run(N::X{}); }
                     self.assertEqual([f["name"] for f in decls["functions"]], functions)
                     self.assertEqual([t["name"] for t in decls["templates"]], templates)
 
+        def test_semantic_call_pack(self):
+            for name in ("free-empty", "outer-mixed", "nested-fold", "member", "size-count",
+                         "forward", "repeat", "requirement", "lambda", "types"):
+                with self.subTest(case=name):
+                    self.check_semantic_program("semantic_call_pack_" + name.replace("-", "_"),
+                                                "semantic-call-pack-" + name, years=(20,))
+
+            image = json.loads((self.path / "api.cfmi").read_text())
+
+            def args(data):
+                unit, = data["units"]
+                self.assertNotIn("tokens", unit)
+                fn, = unit["declarations"]["templates"]
+                return fn["function"]["return_expr"]["template_args"]
+
+            arg, = args(image)
+            self.assertEqual(arg, {"kind": "pack-expansion",
+                                   "pattern": {"kind": "type-parameter", "index": 1}})
+            for invalid in (arg["pattern"], {"kind": "pack-expansion"},
+                            {"kind": "pack-expansion", "pattern": arg},
+                            {"kind": "pack-expansion", "pattern": {"kind": "scalar", "type": "int"}},
+                            {"kind": "pack-expansion",
+                             "pattern": {"kind": "type-parameter", "index": 0}}):
+                with self.subTest(argument=invalid):
+                    bad = copy.deepcopy(image)
+                    args(bad)[0] = invalid
+                    self.write("bad.cfmi", json.dumps(bad))
+                    self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi",
+                                    "semantic-call-pack-types.cpp")
+
+        def test_semantic_call_pack_width(self):
+            self.check_semantic_program("semantic_call_pack_zip", "semantic-call-pack-zip")
+            for values in ("", "1", "1, 2, 3"):
+                with self.subTest(values=values):
+                    self.write("bad.cpp", f"""
+import semantic_call_pack_zip;
+struct Target {{ template<int... Ns> int run() {{ return 42; }} }};
+int main() {{
+    Target x;
+    return A<int, short>{{}}.eval(x{', ' if values else ''}{values});
+}}
+""")
+                    self.diagnostic("E.template.pack", "-std=c++26", "--target=vm",
+                                    "-fsyntax-only", "--module-file=api.cfmi", "bad.cpp")
+
         def test_semantic_selected_calls(self):
             # The first and second template are viable in the final interface
             # in both examples. Only one was selected at the original call.

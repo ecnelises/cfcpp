@@ -1,0 +1,6 @@
+export module semantic_call_pack_deleted;
+export template<class T, class... U>
+  requires requires(T t) { t.template run<U...>(); }
+int eval(T &x, U...) {
+  return x.template run<U...>();
+}

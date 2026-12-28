@@ -920,6 +920,21 @@ and receiver evaluation. Failure to form a member template-id in a
 makes the requirement false. Qualified base calls, member variable
 template-ids and arbitrary conversion-function-ids can still require replay.
 
+In an explicit argument list each `pack-expansion` wraps one `pattern`.
+When loading the image, the reader reconstructs the pack references
+within that pattern and rejects an expansion with none. A
+[second use](../tests/conformance/cases/modules/semantic-call-pack-repeat.cpp)
+of a pack starts again at the first element. A nested ellipsis owns
+its uses, so [a fold](../tests/conformance/cases/modules/semantic-call-pack-outer-mixed.cpp)
+can select a single type and still pass the entire pack in the same
+call. Packs expanded [together](../tests/conformance/cases/modules/semantic-call-pack-zip.cpp)
+must have equal lengths. The same substitution rules apply to
+[free calls](../tests/conformance/cases/modules/semantic-call-pack-free-sizes.cpp),
+[member calls](../tests/conformance/cases/modules/semantic-call-pack-size-count.cpp)
+and [requirements](../tests/conformance/cases/modules/semantic-call-pack-requirement.cpp).
+A zero-length expansion preserves the explicit `<>` and
+[skips substitution of its pattern](../tests/conformance/cases/modules/semantic-call-pack-no-member.cpp).
+
 A [function template declaration](../tests/conformance/cases/modules/units/semantic_fwd_multiple.cppm)
 sets `declaration_only` in the image's function entry. It carries a
 signature without a return expression. The reader rejects a body or

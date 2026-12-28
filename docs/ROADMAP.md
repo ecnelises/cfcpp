@@ -304,9 +304,13 @@ library requirement with a reproducible example.
    [Explicit member template calls](../tests/conformance/cases/modules/semantic-memberid-ordered.cpp)
    now resolve against the substituted receiver. An
    [empty argument list](../tests/conformance/cases/modules/semantic-memberid-empty.cpp)
-   still selects templates only. In source, [static member variable templates](../tests/conformance/cases/templates/disambiguate-member-variable-once.cpp)
+   still selects templates only after an
+   [empty expansion](../tests/conformance/cases/modules/semantic-call-pack-empty.cpp).
+   Imported calls can use [two packs in lockstep](../tests/conformance/cases/modules/semantic-call-pack-zip.cpp)
+   and [nested expansions in a fold](../tests/conformance/cases/modules/semantic-call-pack-outer-mixed.cpp).
+   In source, [static member variable templates](../tests/conformance/cases/templates/disambiguate-member-variable-once.cpp)
    evaluate the discarded receiver once. Cover distinct destructor
-   qualifiers and additional nested expansions in qualified calls.
+   qualifiers and expansions in qualified base calls.
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).

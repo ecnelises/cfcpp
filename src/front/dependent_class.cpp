@@ -2686,8 +2686,6 @@ void emit_canonical_value(Tokens &out, const Template &def,
       emit_pattern(a.pattern);
     else if (!a.concept_ref.empty()) {
       emit_concept(a.concept_ref, l);
-      if (a.expand)
-        out.push_back({Kind::Punct, "...", l});
     } else if (a.is_decltype) {
       emit_canonical_id(out, "decltype", l);
       out.push_back({Kind::Punct, "(", l});
@@ -2695,6 +2693,8 @@ void emit_canonical_value(Tokens &out, const Template &def,
       out.push_back({Kind::Punct, ")", l});
     } else
       emit_canonical_value(out, def, *a.expression);
+    if (!a.expansion.empty())
+      out.push_back({Kind::Punct, "...", l});
   };
   if (v.is_init) {
     out.push_back({Kind::Punct, "{", v.loc});
