@@ -1,3 +1,4 @@
+#include "front/constraints.hpp"
 #include "front/dependent.hpp"
 #include "front/match.hpp"
 #include "front/parser.hpp"
@@ -698,9 +699,7 @@ Json DependentValue::json(bool field_initializer) const {
   if (callee_template_args) {
     Json::Array targs;
     for (auto &a : *callee_template_args)
-      targs.push_back(a.expansion.empty() ? a.json()
-                                          : Json{{"kind", "pack-expansion"},
-                                                 {"pattern", a.json()}});
+      targs.push_back(a.json());
     result["template_args"] = std::move(targs);
   }
   if (parenthesized)
@@ -1099,36 +1098,45 @@ struct ValueReader : ValueScope {
     return true;
   }
 
-  // Both an explicit free template-id and a dependent member use the
-  // same argument grammar. The callee's parameter kinds may be unknown.
+  // A concept head determines the argument kind. A dependent function
+  // can have an unknown head, in which case the syntax decides.
   bool template_argument(std::span<const Token> as, string_view prefix,
-                         unsigned depth,
+                         unsigned depth, const TemplateParam *slot,
                          vector<DependentValue::ConceptArg> &out) {
     if (as.empty())
       return false;
-    if (as.size() == 1 && as[0].id()) {
-      auto tp = std::ranges::find(def.params, as[0].text, &TemplateParam::name);
-      if (tp != def.params.end() && tp->type) {
-        auto slot = size_t(tp - def.params.begin());
-        if (tp->template_params || (tp->pack && !record_pack(slot)))
-          return false;
-        out.push_back({LocalType{slot}});
+    if (slot && slot->template_params)
+      return type_argument(as, prefix, out, slot);
+    if (!slot || slot->type) {
+      if (as.size() == 1 && as[0].id()) {
+        auto tp =
+            std::ranges::find(def.params, as[0].text, &TemplateParam::name);
+        if (tp != def.params.end() && tp->type) {
+          auto index = size_t(tp - def.params.begin());
+          if (tp->template_params || (tp->pack && !record_pack(index)))
+            return false;
+          out.push_back({LocalType{index}});
+          return true;
+        }
+      }
+      if (decltype_argument(as, depth, out) || type_argument(as, prefix, out))
+        return true;
+      // A known type slot admits a qualified type. Otherwise T::member
+      // without 'typename' denotes an expression here.
+      if (auto type = LocalType::parse(def, as, expansion);
+          type &&
+          (slot || type->member_path.empty() || as.front().is("typename"))) {
+        out.push_back({std::move(type)});
         return true;
       }
-    }
-    if (decltype_argument(as, depth, out) || type_argument(as, prefix, out))
-      return true;
-    // T::member without 'typename' is an expression here.
-    if (auto type = LocalType::parse(def, as, expansion);
-        type && (type->member_path.empty() || as.front().is("typename"))) {
-      out.push_back({std::move(type)});
-      return true;
-    }
-    if (auto t = type_use(as, prefix, nullptr, true);
-        t && (DependentValue::pattern_type(t).member_path.empty() ||
-              as.front().is("typename"))) {
-      out.emplace_back().pattern = std::move(t);
-      return true;
+      if (auto t = type_use(as, prefix, nullptr, true);
+          t && (slot || DependentValue::pattern_type(t).member_path.empty() ||
+                as.front().is("typename"))) {
+        out.emplace_back().pattern = std::move(t);
+        return true;
+      }
+      if (slot)
+        return false;
     }
     auto val = parse_sub(as, depth);
     if (!val)
@@ -1138,22 +1146,35 @@ struct ValueReader : ValueScope {
   }
 
   bool template_arguments(const vector<Tokens> &args, unsigned depth,
-                          vector<DependentValue::ConceptArg> &out) {
+                          vector<DependentValue::ConceptArg> &out,
+                          std::span<const TemplateParam> head = {},
+                          size_t implicit = 0) {
     if (args.size() > 16)
       return false;
     auto prefix = value_module(def);
     for (auto &arg : args) {
       std::span<const Token> as(arg);
+      const TemplateParam *slot =
+          head.empty()
+              ? nullptr
+              : &head[std::min(implicit + out.size(), head.size() - 1)];
+      if (slot && slot->template_kind == TemplateKind::Concept) {
+        if (!concept_argument(as, prefix, out))
+          return false;
+        continue;
+      }
       // An ellipsis here owns the uses of packs in this argument only.
       // A nested expansion cannot provide a pack for an enclosing fold.
       bool spread = !as.empty() && as.back().is("...");
       PackExpansion use;
       auto outer = expansion;
       if (spread) {
+        if (slot && !slot->pack)
+          return false;
         expansion = &use;
         as = as.first(as.size() - 1);
       }
-      bool ok = template_argument(as, prefix, depth, out);
+      bool ok = template_argument(as, prefix, depth, slot, out);
       expansion = outer;
       if (!ok || (spread && use.empty()))
         return false;
@@ -1642,29 +1663,18 @@ struct ValueReader : ValueScope {
             auto head = DependentValue::lookup_concept(
                 ctx, def, mod_prefix, cname, req.return_concept,
                 1 + extra_args.size(), expansion);
-            if (head.empty())
+            if (!type_concept_head(head))
               return {};
-            for (size_t ai = 0; ai < extra_args.size(); ++ai) {
-              auto &as = extra_args[ai];
-              auto &cp = head[std::min(ai + 1, head.size() - 1)];
-              if (cp.template_kind == TemplateKind::Concept) {
-                if (!concept_argument(as, mod_prefix, req.return_concept_args))
-                  return {};
-              } else if (cp.type) {
-                if (type_argument(as, mod_prefix, req.return_concept_args, &cp))
-                  continue;
-                auto type = LocalType::parse(def, as);
-                if (!type || cp.template_params)
-                  return {};
-                req.return_concept_args.push_back({std::move(type)});
-              } else {
-                auto val = parse_with_params(as);
-                if (!val)
-                  return {};
-                req.return_concept_args.push_back(
-                    {std::nullopt, std::move(val)});
-              }
-            }
+            // The return-type constraint supplies its first type implicitly.
+            // Extra arguments can refer to requirement-local parameters.
+            auto reader = *this;
+            reader.method_params = extended_params;
+            reader.allow_assign = false;
+            if (!reader.template_arguments(extra_args, depth,
+                                           req.return_concept_args, head, 1))
+              return {};
+            count = reader.count;
+            nodes = reader.nodes;
           } else if (tail != rspan.size()) {
             return {};
           }
@@ -1983,61 +1993,13 @@ struct ValueReader : ValueScope {
                   return {};
                 parsed_id = true;
               } else if (rest.size() < input.size() && args.size() <= 16) {
-                vector<std::span<const Token>> arg_spans;
-                for (auto &arg : args)
-                  arg_spans.emplace_back(arg);
                 DependentValue::ConceptRef ref;
                 auto head = DependentValue::lookup_concept(
-                    ctx, def, mod_prefix, spelling, ref, arg_spans.size(),
+                    ctx, def, mod_prefix, spelling, ref, args.size(),
                     expansion);
                 if (!head.empty()) {
                   vector<DependentValue::ConceptArg> parsed_cargs;
-                  bool ok = true;
-                  for (size_t ai = 0; ai < arg_spans.size(); ++ai) {
-                    auto &as = arg_spans[ai];
-                    if (as.empty()) {
-                      ok = false;
-                      break;
-                    }
-                    auto &param = head[std::min(ai, head.size() - 1)];
-                    if (param.template_kind == TemplateKind::Concept) {
-                      if (!concept_argument(as, mod_prefix, parsed_cargs))
-                        return {};
-                    } else if (param.type) {
-                      if (type_argument(as, mod_prefix, parsed_cargs, &param))
-                        continue;
-                      if (param.template_params)
-                        return {};
-                      if (as.size() == 1 && as[0].id()) {
-                        auto tp = std::ranges::find(def.params, as[0].text,
-                                                    &TemplateParam::name);
-                        if (tp != def.params.end() && tp->type &&
-                            !tp->template_params &&
-                            (!tp->pack ||
-                             record_pack(size_t(tp - def.params.begin())))) {
-                          parsed_cargs.push_back(
-                              {LocalType{size_t(tp - def.params.begin())}});
-                          continue;
-                        }
-                      }
-                      if (decltype_argument(as, depth, parsed_cargs))
-                        continue;
-                      if (auto type = LocalType::parse(def, as)) {
-                        parsed_cargs.push_back({std::move(type)});
-                        continue;
-                      }
-                      ok = false;
-                      break;
-                    } else {
-                      auto val = parse_sub(as, depth);
-                      if (!val) {
-                        ok = false;
-                        break;
-                      }
-                      parsed_cargs.push_back({std::nullopt, std::move(val)});
-                    }
-                  }
-                  if (!ok)
+                  if (!template_arguments(args, depth, parsed_cargs, head))
                     return {};
                   input = rest;
                   node->op = "concept";

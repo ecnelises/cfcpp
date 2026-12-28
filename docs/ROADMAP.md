@@ -336,11 +336,15 @@ library requirement with a reproducible example.
    [Concrete concept packs](../tests/conformance/cases/templates/constraint-concept-pack.cpp)
    participate in ordering from source and
    [declaration-only interfaces](../tests/conformance/cases/modules/semantic-concept-pack.cpp).
-   Forwarding a pack in a concept-id or compound requirement preserves
-   the inner expansion separately from an enclosing fold.
+   Forwarding a pack in a [concept-id](../tests/conformance/cases/modules/semantic-apply-nested.cpp)
+   or [compound requirement](../tests/conformance/cases/modules/semantic-apply-result-local.cpp)
+   preserves the inner expansion separately from an enclosing fold.
    [Alias mappings](../tests/conformance/cases/modules/semantic-alias-mapping.cpp)
-   support composition and defaults in overload ordering. Extend
-   subsumption to more nested constraints and non-type parameter mappings.
+   support composition and defaults in overload ordering. Compare
+   [expanded constants](../tests/conformance/cases/modules/semantic-order-pack-sizes.cpp)
+   after conversion to the parameter type. A [deduced constant](../tests/conformance/cases/diagnostics/constraint-fixed-auto.cpp)
+   retains its type. Extend ordering to concept-dependent constraints
+   and more nested mappings.
    Continue with declarations outside the
    [supported grammar](modules.md#declaration-only-interfaces).
 4. The [reflection](reflection.md) evaluation context keeps staged

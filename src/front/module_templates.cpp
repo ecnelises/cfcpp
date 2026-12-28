@@ -1,3 +1,4 @@
+#include "front/constraints.hpp"
 #include "front/match.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
@@ -69,22 +70,34 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
   };
   if (node->callee_template_args)
     rebind_arguments(*node->callee_template_args);
-  // The declaration behind a named concept becomes available when
-  // rebinding the provider. Check omitted arguments against that head.
-  if (node->op == "concept" && !node->concept_ref.parameter) {
-    auto target = find_template(ctx, scope, node->concept_ref.name,
-                                TemplateKind::Concept);
-    if (!target ||
-        !TemplateMatch::resolved_arguments(*target, node->concept_args.size()))
-      invalid(node->loc, "concept arguments");
-  }
-  rebind_arguments(node->concept_args);
+  // A provider's concept declaration supplies the head needed to check
+  // omitted arguments and the position of each expansion.
+  auto rebind_concept = [&](const auto &ref, auto &args, size_t implicit,
+                            const Loc &loc) {
+    if (!ref.parameter) {
+      auto target = find_template(ctx, scope, ref.name, TemplateKind::Concept);
+      if (!target ||
+          !TemplateMatch::resolved_arguments(*target, implicit + args.size()))
+        invalid(loc, "concept arguments");
+      auto &head = target->params;
+      if (implicit && !type_concept_head(head))
+        invalid(loc, "return type concept");
+      for (size_t i = 0; i < args.size(); ++i)
+        if (!args[i].expansion.empty() &&
+            (!head.back().pack || implicit + i < head.size() - 1))
+          invalid(loc, "concept argument expansion");
+    }
+    rebind_arguments(args);
+  };
+  if (node->op == "concept")
+    rebind_concept(node->concept_ref, node->concept_args, 0, node->loc);
   for (auto &param : node->req_params)
     rebind_type(param.type_pattern);
   for (auto &req : node->requirements) {
     req.expr = rebind_expression(req.expr, ctx, scope);
     rebind_type(req.type_pattern);
-    rebind_arguments(req.return_concept_args);
+    if (!req.return_concept.empty())
+      rebind_concept(req.return_concept, req.return_concept_args, 1, req.loc);
   }
   for (auto &el : node->elements)
     el.value = rebind_expression(el.value, ctx, scope);

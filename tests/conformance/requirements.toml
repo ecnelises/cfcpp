@@ -5246,6 +5246,63 @@ positive = ["modules/semantic-empty-head-implicit", "modules/semantic-empty-head
 negative = ["diagnostics/module-empty-head-distinct", "diagnostics/module-empty-head-constant", "diagnostics/module-empty-head-dependent", "diagnostics/module-empty-head-types", "diagnostics/module-empty-head-values"]
 boundary = ["modules/semantic-empty-head-types", "modules/semantic-empty-head-values"]
 
+[compound-type-concepts]
+clause = "expr.prim.req.compound"
+claim = "Require a type concept after the arrow and supply the expression type even when no explicit argument remains."
+support = "partial"
+positive = ["templates/return-constraint-explicit", "templates/return-constraint-default", "templates/return-constraint-default-value", "templates/return-constraint-lvalue", "templates/return-constraint-qualified", "templates/return-constraint-using", "templates/return-constraint-pack", "templates/return-constraint-expand", "templates/return-constraint-values", "templates/return-constraint-sequence", "templates/return-constraint-standard"]
+negative = ["diagnostics/return-constraint-variable", "diagnostics/return-constraint-bare", "diagnostics/return-constraint-constant", "diagnostics/return-constraint-class", "diagnostics/return-constraint-alias", "diagnostics/return-constraint-template", "diagnostics/return-constraint-hidden", "diagnostics/return-constraint-namespace", "diagnostics/return-constraint-predicate"]
+boundary = ["templates/return-constraint-false", "templates/return-constraint-noexcept", "templates/return-constraint-void", "templates/return-constraint-xvalue", "templates/return-constraint-mixed"]
+
+[module-concept-type-expansions]
+clause = "temp.variadic"
+claim = "Bind type expansions in imported concept arguments to their own pack, including nested templates and array bounds."
+support = "partial"
+positive = ["modules/semantic-apply-types", "modules/semantic-apply-pointer", "modules/semantic-apply-lvalue", "modules/semantic-apply-rvalue", "modules/semantic-apply-const", "modules/semantic-apply-pointee", "modules/semantic-apply-indirect", "modules/semantic-apply-array", "modules/semantic-apply-query-bound", "modules/semantic-apply-extent", "modules/semantic-apply-member", "modules/semantic-apply-class"]
+negative = ["diagnostics/module-apply-types", "diagnostics/module-apply-tail", "diagnostics/module-apply-empty", "diagnostics/module-apply-repeat", "diagnostics/module-apply-extent", "diagnostics/module-apply-const", "diagnostics/module-apply-member", "diagnostics/module-apply-lvalue", "diagnostics/module-apply-pointer", "diagnostics/module-apply-array", "diagnostics/module-apply-class", "diagnostics/module-apply-nested"]
+boundary = ["modules/semantic-apply-empty", "modules/semantic-apply-repeat", "modules/semantic-apply-inner", "modules/semantic-apply-nested", "modules/semantic-apply-prefix", "modules/semantic-apply-member-empty"]
+
+[module-concept-value-expansions]
+clause = "module.import"
+claim = "Expand expressions in the trailing constant pack of an imported concept and retain the operand and parameter types."
+support = "partial"
+positive = ["modules/semantic-apply-sizes", "modules/semantic-apply-arithmetic", "modules/semantic-apply-constants", "modules/semantic-apply-offset", "modules/semantic-apply-cast"]
+negative = ["diagnostics/module-apply-sizes", "diagnostics/module-apply-size-empty", "diagnostics/module-apply-constants", "diagnostics/module-apply-offset"]
+boundary = ["modules/semantic-apply-size-empty", "modules/semantic-apply-alignment", "modules/semantic-apply-size-count"]
+
+[module-return-constraint-expansions]
+clause = "temp.variadic"
+claim = "Insert the expression type before expanded type or constant arguments in an imported compound requirement."
+support = "partial"
+positive = ["modules/semantic-apply-result", "modules/semantic-apply-result-pointer", "modules/semantic-apply-result-sizes", "modules/semantic-apply-result-local", "modules/semantic-apply-result-decltype"]
+negative = ["diagnostics/module-apply-result", "diagnostics/module-apply-result-sizes", "diagnostics/module-apply-result-empty", "diagnostics/module-apply-result-local"]
+boundary = ["modules/semantic-apply-result-kind", "modules/semantic-apply-result-no-values", "modules/semantic-apply-result-empty"]
+
+[module-nested-concept-expansions]
+clause = "module.import"
+claim = "Distinguish the expansion in an imported concept argument from the fold, local reference or declarator that encloses it."
+support = "partial"
+positive = ["modules/semantic-apply-nested-requirement", "modules/semantic-apply-type-fold", "modules/semantic-apply-value-fold"]
+negative = ["diagnostics/module-apply-nested-requirement", "diagnostics/module-apply-type-fold", "diagnostics/module-apply-value-fold", "diagnostics/module-apply-decltype", "diagnostics/module-apply-declarator"]
+boundary = ["modules/semantic-apply-decltype", "modules/semantic-apply-declarator"]
+
+[module-concept-expansion-order]
+clause = "temp.constr.order"
+claim = "Use the ordered sequence of mapped arguments after expansion when comparing imported atomic constraints."
+support = "partial"
+positive = ["modules/semantic-order-pack-sizes", "modules/semantic-order-pack-types", "modules/semantic-order-pack-values", "modules/semantic-order-pack-pointer", "modules/semantic-order-pack-array", "modules/semantic-order-pack-class"]
+negative = ["diagnostics/module-order-pack-sizes", "diagnostics/module-order-pack-mixed", "diagnostics/module-order-pack-empty", "diagnostics/module-order-pack-types", "diagnostics/module-order-pack-values", "diagnostics/module-order-pack-prefix", "diagnostics/module-order-pack-pointer", "diagnostics/module-order-pack-array", "diagnostics/module-order-pack-class", "diagnostics/module-order-pack-fixed-array"]
+boundary = ["modules/semantic-order-pack-mixed", "modules/semantic-order-pack-empty", "modules/semantic-order-pack-prefix", "modules/semantic-order-pack-fixed-array"]
+
+[module-concept-head-expansions]
+clause = "temp.constr.concept"
+years = [26]
+claim = "Apply a concept supplied as a template argument to an expanded argument list in a semantic interface."
+support = "partial"
+positive = ["modules/semantic-apply-head-types", "modules/semantic-apply-head-references", "modules/semantic-apply-head-arrays", "modules/semantic-apply-head-bounds", "modules/semantic-apply-head-sizes", "modules/semantic-apply-head-values", "modules/semantic-apply-head-arithmetic", "modules/semantic-apply-head-prefix", "modules/semantic-apply-head-classes", "modules/semantic-apply-head-result", "modules/semantic-apply-head-result-sizes"]
+negative = ["diagnostics/module-apply-head-types", "diagnostics/module-apply-head-empty", "diagnostics/module-apply-head-arrays", "diagnostics/module-apply-head-values", "diagnostics/module-apply-head-prefix", "diagnostics/module-apply-head-classes", "diagnostics/module-apply-head-result", "diagnostics/module-apply-head-result-sizes", "diagnostics/module-apply-head-result-empty", "diagnostics/module-apply-head-fold", "diagnostics/module-apply-head-nested"]
+boundary = ["modules/semantic-apply-head-empty", "modules/semantic-apply-head-repeat", "modules/semantic-apply-head-result-empty", "modules/semantic-apply-head-fold", "modules/semantic-apply-head-nested"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

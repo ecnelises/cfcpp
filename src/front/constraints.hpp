@@ -4,6 +4,9 @@
 
 namespace cf::front {
 struct Template;
+struct TemplateParam;
+bool type_concept_head(std::span<const TemplateParam> head);
+
 // Split only at the operators that determine satisfaction. In particular,
 // nested requires-expressions and template arguments are kept intact.
 struct ConstraintForm {

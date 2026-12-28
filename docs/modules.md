@@ -705,6 +705,24 @@ ordering reconstructs the operands of its value arguments from the
 bound expressions. This includes [scalar alignment queries](../tests/conformance/cases/modules/semantic-query-alignment.cpp)
 and preserves the type of a [deduced constant](../tests/conformance/cases/diagnostics/module-query-deduced.cpp).
 
+An argument of a [concept-id](../tests/conformance/cases/modules/semantic-apply-array.cpp)
+can expand into the trailing pack of a named concept or a
+[concept template parameter](../tests/conformance/cases/modules/semantic-apply-head-prefix.cpp).
+The argument owns its ellipsis. In `Box<Ts, Ts...>...`, for example,
+the [outer expansion](../tests/conformance/cases/modules/semantic-apply-nested.cpp)
+uses the first `Ts`, while the second contributes the full pack to
+each specialization. Substitution also preserves the sequence used
+to [compare atomic mappings](../tests/conformance/cases/modules/semantic-order-pack-mixed.cpp).
+
+For a compound requirement the first argument is `decltype((E))`.
+A [constant pack](../tests/conformance/cases/modules/semantic-apply-result-local.cpp)
+can refer to a local parameter of the requires-expression. An
+[empty expansion](../tests/conformance/cases/modules/semantic-apply-result-no-values.cpp)
+leaves just the implicit argument. The importer checks the type
+concept's first parameter and the position of every expansion before
+instantiation. Expansions that would cross a fixed parameter still
+require source replay.
+
 The [type argument fixture](../tests/conformance/cases/modules/semantic-concept-types.cpp)
 also exercises type arguments in concept-ids, compound requirements and
 explicit function template calls. These share the representation used

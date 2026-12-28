@@ -15,7 +15,30 @@ bool substitution_failure(const Error &e) {
     return true;
   return invalid_signature(e);
 }
+
+// [expr.prim.req.compound, temp.param] A type-constraint prepends one
+// implicit argument to the explicit list, which can be empty after
+// expanding a pack. Only insert a comma before an existing argument.
+void insert_constraint_argument(Tokens &tokens, size_t pos, Tokens argument) {
+  auto loc = argument.front().loc;
+  if (pos < tokens.size() && tokens[pos].is("<")) {
+    ++pos;
+    if (pos == tokens.size() || !tokens[pos].is(">"))
+      argument.push_back({Kind::Punct, ",", loc});
+  } else {
+    argument.insert(argument.begin(), {Kind::Punct, "<", loc});
+    argument.push_back({Kind::Punct, ">", loc});
+  }
+  tokens.insert(tokens.begin() + pos, argument.begin(), argument.end());
+}
 } // namespace
+
+// [temp.concept] The prototype parameter must be a type parameter.
+// A type parameter pack is allowed here.
+bool type_concept_head(std::span<const TemplateParam> head) {
+  return !head.empty() && head.front().type && !head.front().template_params;
+}
+
 bool Parser::concept_name(const string &spelling) const {
   // The template parameter scanner also passes type-constraints here
   // before qualified_id has resolved their namespace qualifiers.
@@ -36,12 +59,15 @@ bool Parser::concept_name(const string &spelling) const {
     }
   }
   const auto &name = resolved.empty() ? spelling : resolved;
+  auto type_concept = [](const Template *def) {
+    return def && def->is_concept && type_concept_head(def->params);
+  };
   // [basic.lookup.unqual] A closer declaration can hide an outer concept.
   // Respect the same stopping points when parsing a type-constraint as
   // when deciding whether the token starts a type-id.
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto t = it->names.find(name); t != it->names.end())
-      return t->second->deduction && t->second->deduction->is_concept;
+      return type_concept(t->second->deduction);
     if (it->vars.contains(name) || it->block_functions.contains(name) ||
         it->using_functions.contains(name))
       return false;
@@ -55,7 +81,7 @@ bool Parser::concept_name(const string &spelling) const {
     if (auto found = ctx.generic.find(path); found != ctx.generic.end())
       for (auto candidate : found->second)
         if (!candidate->friend_class && !later_member(candidate))
-          return candidate->is_concept;
+          return type_concept(candidate);
   }
   return false;
 }
@@ -63,15 +89,8 @@ bool Parser::concept_name(const string &spelling) const {
 Tokens Parser::applied_constraint(Tokens prefix, Tokens arg, bool pack) {
   auto loc = arg.front().loc;
   auto angle = std::ranges::find(prefix, "<", &Token::text);
-  if (angle == prefix.end()) {
-    prefix.push_back({Kind::Punct, "<", loc});
-    prefix.insert(prefix.end(), arg.begin(), arg.end());
-    prefix.push_back({Kind::Punct, ">", loc});
-  } else {
-    if (!(angle + 1)->is(">"))
-      arg.push_back({Kind::Punct, ",", loc});
-    prefix.insert(angle + 1, arg.begin(), arg.end());
-  }
+  insert_constraint_argument(prefix, size_t(angle - prefix.begin()),
+                             std::move(arg));
   if (pack) {
     prefix.insert(prefix.begin(), {Kind::Punct, "(", loc});
     prefix.insert(prefix.end(), {{Kind::Punct, "&&", loc},
@@ -661,18 +680,14 @@ bool Parser::requirements() {
         if (take("->")) {
           auto loc = peek().loc;
           auto name = qualified_id();
+          if (!concept_name(name))
+            diagnostic(loc, "return-type-requirement must name a type concept",
+                       "E.constraint.concept");
           Ty result =
               e->lvalue || e->xvalue ? ty.ref(e->type, e->xvalue) : e->type;
           string key = "__cf_constraint_" + to_string(ctx.unique++);
           scopes.back().names[key] = result;
-          Token first{Kind::Id, key, loc};
-          if (is("<"))
-            tokens.insert(tokens.begin() + pos + 1,
-                          {first, {Kind::Punct, ",", loc}});
-          else
-            tokens.insert(
-                tokens.begin() + pos,
-                {{Kind::Punct, "<", loc}, first, {Kind::Punct, ">", loc}});
+          insert_constraint_argument(tokens, pos, {{Kind::Id, key, loc}});
           auto condition = named(name, loc);
           if (!constant(ctx, boolean(condition)))
             return false;

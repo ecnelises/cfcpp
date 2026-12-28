@@ -3368,6 +3368,56 @@ export template<class T> struct Box {
                     (self.path / unit).unlink()
                     self.check_result(*flags, "--module-file=mapping.cfmi", user)
 
+        def test_semantic_concept_expansion(self):
+            for name in ("nested", "prefix", "result-local", "result-kind", "result-no-values",
+                         "offset", "type-fold", "query-bound", "result-decltype", "member-empty"):
+                with self.subTest(case=name):
+                    case = "semantic-apply-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+                    if name not in ("nested", "prefix", "result-local", "result-kind"):
+                        continue
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    templates = image["units"][0]["declarations"]["templates"]
+                    via, = [t["constraint"] for t in templates if t["name"] == "Via"]
+                    if name == "nested":
+                        # An expansion inside Box cannot supply the outer ellipsis.
+                        arg, = via["arguments"]
+                        args = arg["pattern"]["pattern"]["arguments"]
+                        args.pop(0)
+                        self.assertTrue(args[0]["expand"])
+                    elif name == "prefix":
+                        # The length of the expansion cannot fill a fixed slot.
+                        via["arguments"].pop(0)
+                    else:
+                        req, = via["requirements"]
+                        if name == "result-kind":
+                            # All takes only constants, including its first argument.
+                            req["concept"] = "All"
+                        else:
+                            arg, = req["concept_args"]
+                            operand = arg["pattern"]["expression"]["right"]["operand"]
+                            self.assertEqual(operand["kind"], "method-parameter")
+                            operand["index"] = 1
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.write("unused.cpp", "import " + case.replace("-", "_") + ";\n")
+                    self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", "unused.cpp")
+
+        def test_semantic_concept_head_expansion(self):
+            for name in ("prefix", "result", "sizes", "empty", "classes", "fold"):
+                with self.subTest(case=name):
+                    case = "semantic-apply-head-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(26,))
+                    if name == "prefix":
+                        image = json.loads((self.path / "api.cfmi").read_text())
+                        templates = image["units"][0]["declarations"]["templates"]
+                        fn, = [t for t in templates if t["name"] == "eval"]
+                        fn["constraint"]["arguments"].pop(0)
+                        self.write("bad.cfmi", json.dumps(image))
+                        self.write("unused.cpp", "import " + case.replace("-", "_") + ";\n")
+                        self.diagnostic("E.module.image", "-std=c++26", "--target=vm",
+                                        "-fsyntax-only", "--module-file=bad.cfmi", "unused.cpp")
+
         def test_semantic_atomic_mappings(self):
             for name in ("mapped-alias-mixed", "mapped-alias-pack", "mapped-default-chain",
                          "mapped-template", "mapped-array", "mapped-arg", "query-alignment",

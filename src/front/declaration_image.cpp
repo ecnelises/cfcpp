@@ -1015,7 +1015,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       require(arg.get("expand").null());
       if (kind == "type-pattern") {
         DependentValue::ConceptArg result;
-        result.pattern = read_pattern(arg, allow_concept, !allow_concept);
+        result.pattern = read_pattern(arg, allow_concept, true);
         return result;
       }
       if (kind == "type-parameter") {
@@ -1025,7 +1025,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       if (kind == "scalar" || kind == "type") {
         auto type = read_local_type(
-            visible, kind == "type" ? arg.at("type") : arg, !allow_concept);
+            visible, kind == "type" ? arg.at("type") : arg, true);
         bool compound = type.is_const || type.ref_or_ptr != K::Void ||
                         !type.member_path.empty();
         require(compound == (kind == "type"));
@@ -1035,6 +1035,44 @@ std::shared_ptr<DependentValue> PatternReader::value(
       return {std::nullopt, self(self, arg.at("expression"), depth + 1),
               kind == "decltype"};
     };
+    // Each argument owns its ellipsis. Reconstruct the pack slots from
+    // the enclosed pattern, without lending them to an enclosing fold.
+    auto read_expansion = [&](const Json &arg, bool allow_concept) {
+      if (arg.at("kind").str() != "pack-expansion")
+        return read_argument(arg, allow_concept);
+      require(!node->callee_index && !visible.empty() && !ordinary_params &&
+              arg.get("expand").null());
+      PackExpansion use;
+      auto outer = std::exchange(active, &use);
+      auto a = read_argument(arg.at("pattern"), false);
+      active = outer;
+      require(!use.empty());
+      a.expansion = std::move(use);
+      return a;
+    };
+    auto read_concept_arguments = [&](const Json &row, const auto &ref,
+                                      auto &out, size_t implicit) {
+      auto &args = row.array();
+      require(args.size() <= 16);
+      // A concept parameter supplies its own defaults. A compound
+      // requirement supplies its first argument implicitly.
+      const Parameters *head = nullptr;
+      if (ref.parameter) {
+        head = &visible[*ref.parameter].template_params;
+        require(!head->empty() && (head->back().is_pack ||
+                                   implicit + args.size() <= head->size()));
+        require(!implicit || head->front().is_type());
+        for (size_t i = implicit + args.size(); i < head->size(); ++i)
+          require((*head)[i].is_pack || (*head)[i].has_default());
+      }
+      for (auto &arg : args) {
+        auto a = read_expansion(arg, true);
+        if (head && !a.expansion.empty())
+          require(head->back().is_pack &&
+                  implicit + out.size() >= head->size() - 1);
+        out.push_back(std::move(a));
+      }
+    };
     auto read_template_arguments = [&] {
       if (part.get("template_args").null())
         return;
@@ -1042,19 +1080,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       require(targs.size() <= 16);
       auto &args = node->callee_template_args.emplace();
       for (auto &arg : targs) {
-        if (arg.at("kind").str() == "pack-expansion") {
-          require(!node->callee_index && !visible.empty() && !ordinary_params &&
-                  arg.get("expand").null());
-          PackExpansion use;
-          auto outer = std::exchange(active, &use);
-          auto a = read_argument(arg.at("pattern"), false);
-          active = outer;
-          require(!use.empty());
-          a.expansion = std::move(use);
-          args.push_back(std::move(a));
-          continue;
-        }
-        auto a = read_argument(arg, false);
+        auto a = read_expansion(arg, false);
         if (node->callee_index && !a.expression)
           require(a.pattern && a.pattern->image.fixed &&
                   a.pattern->image.layers.empty() &&
@@ -1347,32 +1373,20 @@ std::shared_ptr<DependentValue> PatternReader::value(
               !rrow.get("concept_parameter").null()) {
             req.return_concept = read_concept(rrow.get("concept"),
                                               rrow.get("concept_parameter"));
-            if (!rrow.get("concept_args").null()) {
-              auto &args = rrow.at("concept_args").array();
-              for (const auto &arg : args)
-                req.return_concept_args.push_back(read_argument(arg, true));
-            }
+            if (!rrow.get("concept_args").null())
+              read_concept_arguments(rrow.at("concept_args"),
+                                     req.return_concept,
+                                     req.return_concept_args, 1);
           }
         }
         node->requirements.push_back(std::move(req));
       }
       cur_mp = saved_mp;
     } else if (kind == "concept-id") {
-      auto &args = part.at("arguments").array();
-      require(args.size() <= 16);
       node->op = "concept";
       node->concept_ref = read_concept(part.get("name"), part.get("parameter"));
-      // A concept parameter supplies its own defaults. An empty list is
-      // valid if the head has only defaults or a trailing pack.
-      if (auto slot = node->concept_ref.parameter) {
-        const auto &head = visible[*slot].template_params;
-        require(!head.empty() &&
-                (head.back().is_pack || args.size() <= head.size()));
-        for (size_t i = args.size(); i < head.size(); ++i)
-          require(head[i].is_pack || head[i].has_default());
-      }
-      for (auto &arg : args)
-        node->concept_args.push_back(read_argument(arg, true));
+      read_concept_arguments(part.at("arguments"), node->concept_ref,
+                             node->concept_args, 0);
     } else if (kind == "type-member") {
       node->op = "::";
       if (part.get("index").null()) {
@@ -2044,16 +2058,21 @@ Json DependentValue::ConceptArg::json() const {
   }
   if (!concept_ref.name.empty())
     return Json{{"kind", "concept"}, {"name", concept_ref.name}};
+  Json argument;
   if (pattern)
-    return type_image(pattern);
-  if (type) {
+    argument = type_image(pattern);
+  else if (type) {
     if (type->is_const || type->ref_or_ptr != K::Void ||
         !type->member_path.empty())
-      return Json{{"kind", "type"}, {"type", type->json()}};
-    return type->json();
-  }
-  return Json{{"kind", is_decltype ? "decltype" : "value"},
-              {"expression", expression->json()}};
+      argument = Json{{"kind", "type"}, {"type", type->json()}};
+    else
+      argument = type->json();
+  } else
+    argument = Json{{"kind", is_decltype ? "decltype" : "value"},
+                    {"expression", expression->json()}};
+  if (!expansion.empty())
+    return Json{{"kind", "pack-expansion"}, {"pattern", std::move(argument)}};
+  return argument;
 }
 
 Json ModuleDeclarations::json() const {
