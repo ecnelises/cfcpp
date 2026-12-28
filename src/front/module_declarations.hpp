@@ -686,4 +686,11 @@ struct ModuleDeclarations {
   static ModuleDeclarations read(const Json &stored, const string &name,
                                  const Dialect &dialect);
 };
+
+// Value expressions carry the same type patterns as declarations. Only
+// the module reader and writer need their provider-relative representation.
+struct DependentValue::ConceptArg::TypeUse {
+  ModuleDeclarations::Pattern image;
+  std::optional<DependentType> bound;
+};
 } // namespace cf::front

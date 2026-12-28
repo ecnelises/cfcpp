@@ -4335,6 +4335,15 @@ positive = ["templates/constraint-template-entity", "templates/constraint-class-
 negative = ["diagnostics/constraint-template-entity", "diagnostics/constraint-class-entity", "diagnostics/constraint-head-defaults"]
 boundary = ["templates/constraint-head-defaults"]
 
+[module-concept-application]
+clause = "module.interface"
+claim = "Preserve class and alias template applications, including positional template-template parameters, in imported concepts, return requirements and explicit call arguments."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-concept-class-id", "modules/semantic-concept-template-id", "modules/semantic-concept-return-class", "modules/semantic-call-class-id"]
+negative = ["diagnostics/module-concept-class-argument"]
+boundary = ["modules/semantic-concept-class-head", "modules/semantic-concept-identity"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

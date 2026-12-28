@@ -39,8 +39,8 @@ namespace {
        "E.module.image");
 }
 
-ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
-                          const ModuleScope &scope) {
+ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
+                               const ModuleScope &scope) {
   if (!pattern)
     return {};
   auto node = std::make_shared<DependentValue>(*pattern);
@@ -52,25 +52,54 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
     node->enum_type = found->second->plain;
   }
   for (auto &a : node->call_args)
-    a = rebind_enums(a, ctx, scope);
+    a = rebind_expression(a, ctx, scope);
   auto rebind_arguments = [&](auto &args) {
-    for (auto &a : args)
-      a.expression = rebind_enums(a.expression, ctx, scope);
+    for (auto &a : args) {
+      a.expression = rebind_expression(a.expression, ctx, scope);
+      if (a.pattern) {
+        auto use =
+            std::make_shared<DependentValue::ConceptArg::TypeUse>(*a.pattern);
+        use->bound = use->image.intern(ctx, scope);
+        a.pattern = std::move(use);
+      }
+    }
   };
   rebind_arguments(node->callee_template_args);
   rebind_arguments(node->concept_args);
   for (auto &req : node->requirements) {
-    req.expr = rebind_enums(req.expr, ctx, scope);
+    req.expr = rebind_expression(req.expr, ctx, scope);
     rebind_arguments(req.return_concept_args);
   }
   for (auto &el : node->elements)
-    el.value = rebind_enums(el.value, ctx, scope);
-  node->left = rebind_enums(node->left, ctx, scope);
-  node->right = rebind_enums(node->right, ctx, scope);
-  node->third = rebind_enums(node->third, ctx, scope);
+    el.value = rebind_expression(el.value, ctx, scope);
+  node->left = rebind_expression(node->left, ctx, scope);
+  node->right = rebind_expression(node->right, ctx, scope);
+  node->third = rebind_expression(node->third, ctx, scope);
   return node;
 }
 } // namespace
+
+void DependentValue::ConceptArg::bind_type(Context &ctx, string_view prefix,
+                                           DependentType type,
+                                           bool template_name) {
+  ModuleScope scope;
+  scope.prefix = prefix;
+  auto use = std::make_shared<TypeUse>();
+  if (template_name)
+    use->image.template_argument =
+        ModuleDeclarations::TemplateReference::capture(ctx, scope, type,
+                                                       TemplateKind::Type);
+  else
+    use->image = ModuleDeclarations::Pattern::capture(ctx, scope, type);
+  use->bound = std::move(type);
+  pattern = std::move(use);
+}
+
+const DependentType &DependentValue::ConceptArg::bound_type() const {
+  if (!pattern->bound)
+    invalid(pattern->image.location, "unbound type in an expression");
+  return *pattern->bound;
+}
 
 ModuleDeclarations::TemplateReference
 ModuleDeclarations::TemplateReference::capture(const Context &ctx,
@@ -520,10 +549,10 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   result.cv = cv;
   result.layers = layers;
   for (auto &layer : result.layers)
-    layer.bound = rebind_enums(layer.bound, ctx, scope);
+    layer.bound = rebind_expression(layer.bound, ctx, scope);
   result.parameter = parameter;
-  result.pack_index = rebind_enums(pack_index, ctx, scope);
-  result.decltype_expr = rebind_enums(decltype_expr, ctx, scope);
+  result.pack_index = rebind_expression(pack_index, ctx, scope);
+  result.decltype_expr = rebind_expression(decltype_expr, ctx, scope);
   result.ttp_param = ttp_param;
   result.ttp_expansions = ttp_expansions;
   result.placeholder = placeholder;
@@ -534,7 +563,7 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   if (ttp_param) {
     for (auto &arg : arguments) {
       if (arg.value)
-        result.ttp_args.emplace_back(rebind_enums(arg.value, ctx, scope));
+        result.ttp_args.emplace_back(rebind_expression(arg.value, ctx, scope));
       else
         result.ttp_args.emplace_back(arg.intern(ctx, scope));
     }
@@ -582,7 +611,7 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
            param.template_kind != arg.template_argument->kind))
         invalid(location, "template argument kind");
       if (arg.value)
-        call.arguments.emplace_back(rebind_enums(arg.value, ctx, scope));
+        call.arguments.emplace_back(rebind_expression(arg.value, ctx, scope));
       else
         call.arguments.emplace_back(arg.intern(ctx, scope));
     }
@@ -617,7 +646,7 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
           intern_all(ctx, scope, item.template_params, loc, false, enclosing);
       param.template_scope = scope.prefix;
       param.template_constraint_expr =
-          rebind_enums(item.head_constraint, ctx, scope);
+          rebind_expression(item.head_constraint, ctx, scope);
       if (item.outer_constraint ||
           std::ranges::any_of(item.template_params,
                               &TemplateParameter::outer_default)) {
@@ -669,7 +698,7 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
           invalid(loc, "scalar parameter type");
         param.value_type = found->second->plain;
       }
-      param.default_value = rebind_enums(item.default_value, ctx, scope);
+      param.default_value = rebind_expression(item.default_value, ctx, scope);
     }
     if (item.default_template)
       param.default_type = std::make_shared<DependentType>(
@@ -691,7 +720,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         result.reserve(params.size());
         for (auto &p : params)
           result.push_back({p.name, p.location, p.type.intern(ctx, scope),
-                            rebind_enums(p.default_value, ctx, scope),
+                            rebind_expression(p.default_value, ctx, scope),
                             p.is_object_param, p.expansion});
         return result;
       };
@@ -737,7 +766,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.record = entry.record.has_value();
     def.variable = entry.variable.has_value() || entry.is_concept;
     def.alias = !def.record && !def.variable && !fn_template;
-    def.constraint_expr = rebind_enums(entry.constraint, ctx, scope);
+    def.constraint_expr = rebind_expression(entry.constraint, ctx, scope);
     def.params = TemplateParameter::intern_all(ctx, scope, entry.parameters,
                                                entry.location, fn_template);
     // The predicate of a concept is its definition, not a constraint on
@@ -783,7 +812,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           out.access = ne.access;
           for (auto &e : ne.enumerators)
             out.enumerators.push_back(
-                {e.name, e.location, rebind_enums(e.value, ctx, scope)});
+                {e.name, e.location, rebind_expression(e.value, ctx, scope)});
           pattern->nested_enums.push_back(std::move(out));
         }
         for (auto &nc : body.nested_classes) {
@@ -797,15 +826,16 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           pattern->aliases.push_back(
               {a.name, a.location, a.type.intern(ctx, scope), a.access});
         for (auto &s : body.statics) {
-          pattern->statics.push_back(
-              {s.name, s.location, s.type.intern(ctx, scope),
-               rebind_enums(s.value, ctx, scope), s.access, s.shared_auto});
+          pattern->statics.push_back({s.name, s.location,
+                                      s.type.intern(ctx, scope),
+                                      rebind_expression(s.value, ctx, scope),
+                                      s.access, s.shared_auto});
         }
         for (auto &sa : body.static_asserts) {
           if (!sa.condition)
             invalid(sa.location, "static_assert condition in template");
           pattern->static_asserts.push_back(
-              {sa.location, rebind_enums(sa.condition, ctx, scope),
+              {sa.location, rebind_expression(sa.condition, ctx, scope),
                sa.message});
         }
         for (auto &ue : body.using_enums) {
@@ -841,8 +871,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           pattern->defaulted_eqs.push_back(
               {eq.location, eq.access, eq.is_friend, eq.by_value,
                eq.is_noexcept, eq.is_spaceship, eq.ordering,
-               rebind_enums(eq.noexcept_expr, ctx, scope),
-               rebind_enums(eq.constraint_expr, ctx, scope)});
+               rebind_expression(eq.noexcept_expr, ctx, scope),
+               rebind_expression(eq.constraint_expr, ctx, scope)});
         }
         for (auto &a : body.assigns) {
           if (body.is_union || (a.is_noexcept && a.noexcept_expr) ||
@@ -854,8 +884,8 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           pattern->assigns.push_back(
               {a.location, a.access, a.is_move, a.is_constexpr, a.is_noexcept,
                a.is_defaulted, a.is_deleted, a.deletion_message,
-               rebind_enums(a.noexcept_expr, ctx, scope),
-               rebind_enums(a.constraint_expr, ctx, scope)});
+               rebind_expression(a.noexcept_expr, ctx, scope),
+               rebind_expression(a.constraint_expr, ctx, scope)});
         }
         for (auto &d : body.dtors) {
           bool valid_kind = (d.is_defaulted && !d.is_deleted && !d.body) ||
@@ -868,9 +898,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           pattern->dtors.push_back(DependentClass::SpecialDtor{
               d.location, d.access, d.is_constexpr, d.is_noexcept,
               d.is_defaulted, d.is_deleted, d.deletion_message,
-              rebind_enums(d.noexcept_expr, ctx, scope),
-              rebind_enums(d.constraint_expr, ctx, scope),
-              rebind_enums(d.body, ctx, scope)});
+              rebind_expression(d.noexcept_expr, ctx, scope),
+              rebind_expression(d.constraint_expr, ctx, scope),
+              rebind_expression(d.body, ctx, scope)});
         }
         for (auto &c : body.ctors) {
           if ((body.is_union && c.inits.size() > 1) ||
@@ -895,9 +925,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           dc.deletion_message = c.deletion_message;
           dc.is_copy = c.is_copy;
           dc.is_move = c.is_move;
-          dc.explicit_expr = rebind_enums(c.explicit_expr, ctx, scope);
-          dc.noexcept_expr = rebind_enums(c.noexcept_expr, ctx, scope);
-          dc.constraint_expr = rebind_enums(c.constraint_expr, ctx, scope);
+          dc.explicit_expr = rebind_expression(c.explicit_expr, ctx, scope);
+          dc.noexcept_expr = rebind_expression(c.noexcept_expr, ctx, scope);
+          dc.constraint_expr = rebind_expression(c.constraint_expr, ctx, scope);
           dc.params = restore_parameters(c.params);
           for (auto &ci : c.inits) {
             if (ci.base_index && *ci.base_index >= body.bases.size())
@@ -910,11 +940,11 @@ void ModuleDeclarations::restore_templates(Context &ctx,
             dci.value_init = ci.value_init;
             dci.delegating = ci.delegating;
             for (auto &a : ci.args)
-              dci.args.push_back(rebind_enums(a, ctx, scope));
+              dci.args.push_back(rebind_expression(a, ctx, scope));
             dc.inits.push_back(std::move(dci));
           }
           if (c.body)
-            dc.body = rebind_enums(c.body, ctx, scope);
+            dc.body = rebind_expression(c.body, ctx, scope);
           pattern->ctors.push_back(std::move(dc));
         }
         for (auto &m : body.methods) {
@@ -943,7 +973,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
                   ? m.result.intern(ctx, scope)
                   : DependentType{},
               {},
-              rebind_enums(m.return_expr, ctx, scope),
+              rebind_expression(m.return_expr, ctx, scope),
               m.access,
               m.is_static,
               m.is_const,
@@ -956,9 +986,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
               m.deletion_message,
               m.ref_qualifier,
               m.deduced_result,
-              rebind_enums(m.explicit_expr, ctx, scope),
-              rebind_enums(m.noexcept_expr, ctx, scope),
-              rebind_enums(m.constraint_expr, ctx, scope)};
+              rebind_expression(m.explicit_expr, ctx, scope),
+              rebind_expression(m.noexcept_expr, ctx, scope),
+              rebind_expression(m.constraint_expr, ctx, scope)};
           dm.params = restore_parameters(m.params);
           pattern->methods.push_back(std::move(dm));
         }
@@ -980,8 +1010,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           if (mt.deduced_result == DeducedType::None)
             dmt.result = mt.result.intern(ctx, scope);
           dmt.params = restore_parameters(mt.params);
-          dmt.return_expr = rebind_enums(mt.return_expr, ctx, scope);
-          dmt.constraint_expr = rebind_enums(mt.constraint_expr, ctx, scope);
+          dmt.return_expr = rebind_expression(mt.return_expr, ctx, scope);
+          dmt.constraint_expr =
+              rebind_expression(mt.constraint_expr, ctx, scope);
           dmt.access = mt.access;
           dmt.is_static = mt.is_static;
           dmt.is_const = mt.is_const;
@@ -989,17 +1020,18 @@ void ModuleDeclarations::restore_templates(Context &ctx,
           dmt.is_consteval = mt.is_consteval;
           dmt.is_noexcept = mt.is_noexcept;
           dmt.ref_qualifier = mt.ref_qualifier;
-          dmt.noexcept_expr = rebind_enums(mt.noexcept_expr, ctx, scope);
+          dmt.noexcept_expr = rebind_expression(mt.noexcept_expr, ctx, scope);
           pattern->member_templates.push_back(std::move(dmt));
         }
         for (auto &field : body.fields)
           pattern->fields.push_back(
               {field.name, field.location, field.mutable_field,
                field.type.intern(ctx, scope), field.init_location,
-               rebind_enums(field.default_value, ctx, scope), field.access,
+               rebind_expression(field.default_value, ctx, scope), field.access,
                field.no_unique_address,
-               rebind_enums(field.bit_width, ctx, scope),
-               rebind_enums(field.alignment_expr, ctx, scope), field.packing});
+               rebind_expression(field.bit_width, ctx, scope),
+               rebind_expression(field.alignment_expr, ctx, scope),
+               field.packing});
         return pattern;
       };
       def.class_pattern =
@@ -1007,7 +1039,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     } else if (entry.variable) {
       def.var_pattern = std::make_shared<DependentVariable>(DependentVariable{
           entry.declaration, entry.variable->type.intern(ctx, scope),
-          rebind_enums(entry.variable->value, ctx, scope),
+          rebind_expression(entry.variable->value, ctx, scope),
           entry.variable->is_inline});
     } else if (entry.is_concept) {
       if (!def.constraint_expr)
@@ -1029,16 +1061,16 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       if (ft.deduced_result == DeducedType::None)
         fp->result = ft.result.intern(ctx, scope);
       fp->params = restore_parameters(ft.params);
-      fp->return_expr = rebind_enums(ft.return_expr, ctx, scope);
+      fp->return_expr = rebind_expression(ft.return_expr, ctx, scope);
       fp->trailing_constraint =
-          rebind_enums(ft.trailing_constraint, ctx, scope);
+          rebind_expression(ft.trailing_constraint, ctx, scope);
       fp->is_constexpr = ft.is_constexpr;
       fp->is_consteval = ft.is_consteval;
       fp->is_inline = ft.is_inline;
       fp->is_noexcept = ft.is_noexcept;
       fp->is_deleted = ft.is_deleted;
       fp->deletion_message = ft.deletion_message;
-      fp->noexcept_expr = rebind_enums(ft.noexcept_expr, ctx, scope);
+      fp->noexcept_expr = rebind_expression(ft.noexcept_expr, ctx, scope);
       def.body = fp->canonical_signature(def);
       if (fp->trailing_constraint)
         def.trailing = fp->trailing_constraint->canonical_tokens(def);
@@ -1056,7 +1088,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
         if (p.pack || p.template_params || p.type == bool(arg.value))
           invalid(entry.location, "partial specialization argument kind");
         if (arg.value) {
-          auto val = rebind_enums(arg.value, ctx, scope);
+          auto val = rebind_expression(arg.value, ctx, scope);
           def.pattern.push_back(val->canonical_tokens(def));
           pp->arguments.emplace_back(std::move(val));
         } else {

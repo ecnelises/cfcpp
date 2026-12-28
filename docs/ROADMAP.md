@@ -219,6 +219,10 @@ library requirement with a reproducible example.
    the outer bindings and the inner defaults together. Imported
    [concept arguments](../tests/conformance/cases/modules/semantic-concept-types.cpp)
    retain qualified member types, pointer and reference layers.
+   [Nested class and alias arguments](../tests/conformance/cases/modules/semantic-concept-class-id.cpp)
+   use the same type patterns as declarations. They can include
+   [forwarded templates](../tests/conformance/cases/modules/semantic-concept-template-id.cpp)
+   or [defaults from the parameter head](../tests/conformance/cases/modules/semantic-concept-class-head.cpp).
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).

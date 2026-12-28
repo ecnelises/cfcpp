@@ -634,6 +634,7 @@ struct PatternReader {
   const Dialect &dialect;
   unsigned lambda_depth = 0;
   PackExpansion *expansion = nullptr;
+  unsigned argument_depth = 0;
 
   bool record_pack(size_t index) const {
     if (!expansion)
@@ -784,7 +785,8 @@ vector<size_t> PatternReader::parameters(const Json &row,
     bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
     require(!is_pack || allows_parameter_pack(form));
     PackExpansion expanded;
-    PatternReader reader{dialect, lambda_depth, is_pack ? &expanded : nullptr};
+    PatternReader reader{dialect, lambda_depth, is_pack ? &expanded : nullptr,
+                         argument_depth};
     auto type = reader.pattern(p.at("type"), visible, 0,
                                form != ParameterForm::FreeTemplate);
     if (is_pack) {
@@ -917,6 +919,25 @@ std::shared_ptr<DependentValue> PatternReader::value(
         return result;
       }
       require(arg.get("expand").null());
+      if (kind == "type-pattern") {
+        auto &row = arg.at("pattern");
+        auto &category = row.at("kind").str();
+        DependentValue::ConceptArg result;
+        auto use = std::make_shared<DependentValue::ConceptArg::TypeUse>();
+        if (category == "template") {
+          require(allow_decltype);
+          use->image.template_argument =
+              template_reference(row, visible, TemplateKind::Type);
+        } else {
+          require(category == "class" || category == "alias" ||
+                  category == "template-param");
+          auto inner = *this;
+          require(++inner.argument_depth <= 16);
+          use->image = inner.pattern(row, visible);
+        }
+        result.pattern = std::move(use);
+        return result;
+      }
       if (kind == "type-parameter") {
         auto i = arg.at("index").integer();
         require(i >= 0 && vis_param_ok(size_t(i), true));
@@ -1083,7 +1104,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
                                    !spec->captures_this && captures.empty()));
       spec->is_consteval = part.at("consteval").boolean();
       spec->is_noexcept = part.at("noexcept").boolean();
-      PatternReader nested{dialect, lambda_depth + 1};
+      PatternReader nested{dialect, lambda_depth + 1, nullptr, argument_depth};
       if (!part.get("condition").null()) {
         require(spec->is_noexcept);
         node->right = nested.value(part.at("condition"), inner, {}, false,
@@ -1653,7 +1674,8 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       bool expand = !arg.get("expand").null() && arg.at("expand").boolean();
       require(!expand || (head.back().is_pack && i >= head.size() - 1));
       auto &packs = result.ttp_expansions.emplace_back();
-      PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion};
+      PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion,
+                           argument_depth};
       if (slot.template_kind) {
         if (auto category = argument_kind(arg)) {
           require(!expand && category == slot.template_kind);
@@ -1802,6 +1824,28 @@ void identifier(const string &id, const Dialect &dialect, bool function) {
   }
 }
 } // namespace
+Json DependentValue::ConceptArg::json() const {
+  if (concept_ref.parameter) {
+    Json result{{"kind", "concept"},
+                {"parameter", int64_t(*concept_ref.parameter)}};
+    if (expand)
+      result["expand"] = true;
+    return result;
+  }
+  if (!concept_ref.name.empty())
+    return Json{{"kind", "concept"}, {"name", concept_ref.name}};
+  if (pattern)
+    return Json{{"kind", "type-pattern"},
+                {"pattern", describe(pattern->image)}};
+  if (type) {
+    if (type->is_const || type->ref_or_ptr != K::Void ||
+        !type->member_path.empty())
+      return Json{{"kind", "type"}, {"type", type->json()}};
+    return type->json();
+  }
+  return Json{{"kind", is_decltype ? "decltype" : "value"},
+              {"expression", expression->json()}};
+}
 
 Json ModuleDeclarations::json() const {
   Json::Array dependencies, namespaces, aggregates, types, declarations;

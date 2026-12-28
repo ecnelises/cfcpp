@@ -276,26 +276,6 @@ Json DependentValue::LocalType::json() const {
   return tr;
 }
 
-Json DependentValue::ConceptArg::json() const {
-  if (concept_ref.parameter) {
-    Json result{{"kind", "concept"},
-                {"parameter", int64_t(*concept_ref.parameter)}};
-    if (expand)
-      result["expand"] = true;
-    return result;
-  }
-  if (!concept_ref.name.empty())
-    return Json{{"kind", "concept"}, {"name", concept_ref.name}};
-  if (type) {
-    if (type->is_const || type->ref_or_ptr != K::Void ||
-        !type->member_path.empty())
-      return Json{{"kind", "type"}, {"type", type->json()}};
-    return type->json();
-  }
-  return Json{{"kind", is_decltype ? "decltype" : "value"},
-              {"expression", expression->json()}};
-}
-
 Json DependentValue::json(bool field_initializer) const {
   auto site = loc;
   site.site = 0;
@@ -1003,6 +983,45 @@ struct ValueReader : ValueScope {
   size_t count = 0;
   size_t nodes = 0;
 
+  // A concept or explicit call may contain a dependent class/alias
+  // application. Keep its bound pattern, including the template arguments
+  // of a template template parameter, until substitution.
+  bool type_argument(std::span<const Token> tokens, string_view prefix,
+                     vector<DependentValue::ConceptArg> &out,
+                     const TemplateParam *slot = nullptr) {
+    bool is_template = slot && slot->template_params;
+    if (tokens.empty() ||
+        (!is_template &&
+         std::ranges::find(tokens, "<", &Token::text) == tokens.end()))
+      return false;
+    try {
+      auto type =
+          is_template
+              ? TemplateMatch::template_reference(ctx, def, *slot, tokens,
+                                                  def.params.size())
+              : DependentType::parse(ctx, def, tokens, 0, {}, expansion);
+      if (!type || (!is_template && !type->nested && !type->ttp_param))
+        return false;
+      DependentValue::ConceptArg arg;
+      arg.bind_type(ctx, prefix, std::move(*type), is_template);
+      out.push_back(std::move(arg));
+      return true;
+    } catch (const Error &) {
+      // A use that cannot be represented still has source replay.
+      return false;
+    }
+  }
+
+  // Use the same angle and grouping rules as ordinary template-ids.
+  // A less-than comparison can reach this point speculatively.
+  vector<Tokens> arguments(std::span<const Token> &tail) {
+    try {
+      return TemplateMatch::take_arguments(ctx, tail);
+    } catch (const Error &) {
+      return {};
+    }
+  }
+
   bool concept_argument(std::span<const Token> tokens, string_view prefix,
                         vector<DependentValue::ConceptArg> &out) {
     bool spread = tokens.size() > 1 && tokens.back().is("...");
@@ -1373,43 +1392,11 @@ struct ValueReader : ValueScope {
             }
             if (cname.empty())
               return {};
-            vector<std::span<const Token>> extra_args;
-            if (tail < rspan.size() && rspan[tail].is("<")) {
-              int ang = 1, pp = 0, bb = 0;
-              size_t ca = tail + 1;
-              size_t seg = ca;
-              while (ca < rspan.size() && ang > 0) {
-                auto &tok = rspan[ca];
-                if (tok.is("("))
-                  ++pp;
-                else if (tok.is(")") && pp > 0)
-                  --pp;
-                else if (tok.is("["))
-                  ++bb;
-                else if (tok.is("]") && bb > 0)
-                  --bb;
-                else if (!pp && !bb && tok.is("<"))
-                  ++ang;
-                else if (!pp && !bb && tok.is(">")) {
-                  --ang;
-                  if (ang == 0) {
-                    if (ca > seg)
-                      extra_args.push_back(rspan.subspan(seg, ca - seg));
-                    break;
-                  }
-                } else if (!pp && !bb && ang == 1 && tok.is(",")) {
-                  if (ca == seg)
-                    return {};
-                  extra_args.push_back(rspan.subspan(seg, ca - seg));
-                  seg = ca + 1;
-                }
-                ++ca;
-              }
-              if (ang != 0 || ca >= rspan.size())
-                return {};
-              tail = ca + 1;
-            }
-            if (tail != rspan.size())
+            vector<Tokens> extra_args;
+            auto rest = rspan.subspan(tail);
+            if (!rest.empty() && rest.front().is("<"))
+              extra_args = arguments(rest);
+            if (!rest.empty() || extra_args.size() > 16)
               return {};
             auto head = DependentValue::lookup_concept(
                 ctx, def, mod_prefix, cname, req.return_concept,
@@ -1423,8 +1410,10 @@ struct ValueReader : ValueScope {
                 if (!concept_argument(as, mod_prefix, req.return_concept_args))
                   return {};
               } else if (cp.type) {
+                if (type_argument(as, mod_prefix, req.return_concept_args, &cp))
+                  continue;
                 auto type = LocalType::parse(def, as);
-                if (!type)
+                if (!type || cp.template_params)
                   return {};
                 req.return_concept_args.push_back({std::move(type)});
               } else {
@@ -1773,63 +1762,16 @@ struct ValueReader : ValueScope {
               auto saved_input = input;
               auto saved_count = count;
               auto saved_nodes = nodes;
-              int ang = 0, par = 0, brk = 0;
-              size_t close_a = input.size();
-              bool bad_angle = false;
-              for (size_t k = 0; k < input.size(); ++k) {
-                auto &tok = input[k];
-                if (tok.is("("))
-                  ++par;
-                else if (tok.is(")") && par > 0)
-                  --par;
-                else if (tok.is("["))
-                  ++brk;
-                else if (tok.is("]") && brk > 0)
-                  --brk;
-                else if (!par && !brk && tok.is("<"))
-                  ++ang;
-                else if (!par && !brk && tok.is(">>")) {
-                  bad_angle = true;
-                  break;
-                } else if (!par && !brk && tok.is(">")) {
-                  if (--ang == 0) {
-                    close_a = k;
-                    break;
-                  }
-                }
-              }
-              if (!bad_angle && close_a < input.size() && close_a > 1) {
-                auto inner = input.subspan(1, close_a - 1);
+              auto rest = input;
+              auto args = arguments(rest);
+              if (!args.empty() && args.size() <= 16) {
                 vector<std::span<const Token>> arg_spans;
-                size_t seg_start = 0;
-                int a2 = 0, p2 = 0, b2 = 0;
-                for (size_t k = 0; k < inner.size(); ++k) {
-                  auto &tok = inner[k];
-                  if (tok.is("("))
-                    ++p2;
-                  else if (tok.is(")") && p2 > 0)
-                    --p2;
-                  else if (tok.is("["))
-                    ++b2;
-                  else if (tok.is("]") && b2 > 0)
-                    --b2;
-                  else if (!p2 && !b2 && tok.is("<"))
-                    ++a2;
-                  else if (!p2 && !b2 && tok.is(">") && a2 > 0)
-                    --a2;
-                  else if (!p2 && !b2 && !a2 && tok.is(",")) {
-                    arg_spans.push_back(
-                        inner.subspan(seg_start, k - seg_start));
-                    seg_start = k + 1;
-                  }
-                }
-                arg_spans.push_back(inner.subspan(seg_start));
+                for (auto &arg : args)
+                  arg_spans.emplace_back(arg);
                 DependentValue::ConceptRef ref;
-                std::span<const TemplateParam> head;
-                if (!arg_spans.empty() && arg_spans.size() <= 16)
-                  head = DependentValue::lookup_concept(
-                      ctx, def, mod_prefix, spelling, ref, arg_spans.size(),
-                      expansion);
+                auto head = DependentValue::lookup_concept(
+                    ctx, def, mod_prefix, spelling, ref, arg_spans.size(),
+                    expansion);
                 if (!head.empty()) {
                   vector<DependentValue::ConceptArg> parsed_cargs;
                   bool ok = true;
@@ -1844,6 +1786,10 @@ struct ValueReader : ValueScope {
                       if (!concept_argument(as, mod_prefix, parsed_cargs))
                         return {};
                     } else if (param.type) {
+                      if (type_argument(as, mod_prefix, parsed_cargs, &param))
+                        continue;
+                      if (param.template_params)
+                        return {};
                       if (as.size() == 1 && as[0].id()) {
                         auto tp = std::ranges::find(def.params, as[0].text,
                                                     &TemplateParam::name);
@@ -1899,16 +1845,14 @@ struct ValueReader : ValueScope {
                   }
                   if (!ok)
                     return {};
-                  input = input.subspan(close_a + 1);
+                  input = rest;
                   node->op = "concept";
                   node->concept_ref = std::move(ref);
                   node->concept_args = std::move(parsed_cargs);
                   parsed_concept = true;
                 } else {
                   string rel_fn;
-                  if (!arg_spans.empty() && arg_spans.size() <= 16 &&
-                      close_a + 1 < input.size() &&
-                      input[close_a + 1].is("(") &&
+                  if (!rest.empty() && rest.front().is("(") &&
                       DependentValue::lookup_callable(ctx, def, mod_prefix,
                                                       spelling, rel_fn, true)) {
                     vector<DependentValue::ConceptArg> parsed_targs;
@@ -1929,6 +1873,8 @@ struct ValueReader : ValueScope {
                           continue;
                         }
                       }
+                      if (type_argument(as, mod_prefix, parsed_targs))
+                        continue;
                       // Without a known parameter kind, an unmarked T::member
                       // is a value, while typename T::member is a type.
                       if (auto type = LocalType::parse(def, as);
@@ -1945,7 +1891,7 @@ struct ValueReader : ValueScope {
                       parsed_targs.push_back({std::nullopt, std::move(val)});
                     }
                     if (ok) {
-                      input = input.subspan(close_a + 2);
+                      input = rest.subspan(1);
                       vector<ValuePattern> parsed_args;
                       if (call_arguments(parsed_args, depth)) {
                         node->callee_name = std::move(rel_fn);
@@ -3379,6 +3325,13 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
           return failure("unresolved concept template argument",
                          "E.lookup.name", where);
         return TemplateArgument{c->placeholder(ctx.types)};
+      }
+      if (a.pattern) {
+        auto t =
+            a.bound_type().substitute(ctx, def, scope, nullptr, &p, bindings);
+        if (!t)
+          return std::unexpected(t.error());
+        return TemplateArgument{*t};
       }
       if (a.type) {
         auto t = resolve_type(*a.type, where);

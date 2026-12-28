@@ -314,9 +314,7 @@ bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
     if (p.template_params) {
       if (p.template_kind == TemplateKind::Variable ||
           (p.pack &&
-           (!def.is_concept || p.template_kind != TemplateKind::Concept)) ||
-          (def.is_concept && i < arity &&
-           p.template_kind != TemplateKind::Concept))
+           (!def.is_concept || p.template_kind != TemplateKind::Concept)))
         return false;
     } else if (!p.type && !DependentValue::supported(p))
       return false;

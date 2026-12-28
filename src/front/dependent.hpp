@@ -66,8 +66,10 @@ struct DependentType {
   static std::optional<DependentType>
   declarator(Context &ctx, const Template &def, DependentType specifiers,
              std::span<const Token> operators);
-  Result<Ty> substitute(Context &ctx, const Template &def, const Scope &scope,
-                        Ty self = nullptr, const Parser *access = nullptr) const;
+  Result<Ty>
+  substitute(Context &ctx, const Template &def, const Scope &scope,
+             Ty self = nullptr, const Parser *access = nullptr,
+             const vector<TemplateArgument> *bindings = nullptr) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
                                           size_t arity) const;
   bool equivalent(Context &ctx, const DependentType &other) const;
@@ -399,6 +401,11 @@ struct DependentValue {
     bool is_decltype = false;
     ConceptRef concept_ref;
     bool expand = false;
+    struct TypeUse;
+    std::shared_ptr<const TypeUse> pattern;
+    void bind_type(Context &ctx, string_view prefix, DependentType type,
+                   bool template_name);
+    const DependentType &bound_type() const;
     Json json() const;
   };
   vector<ConceptArg> callee_template_args;

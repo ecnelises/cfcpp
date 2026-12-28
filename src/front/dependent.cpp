@@ -1292,16 +1292,17 @@ struct Substitution {
 };
 } // namespace
 
-Result<Ty> DependentType::substitute(Context &ctx, const Template &def,
-                                     const Scope &scope, Ty self,
-                                     const Parser *access) const {
+Result<Ty>
+DependentType::substitute(Context &ctx, const Template &def, const Scope &scope,
+                          Ty self, const Parser *access,
+                          const vector<TemplateArgument> *bindings) const {
   if (access)
     return Substitution{ctx, def, scope, nullptr, self, access}.type(
-        *this, nullptr, 0);
+        *this, bindings, 0);
   Parser lexical(ctx, {});
   lexical.set_access_context(def);
   return Substitution{ctx, def, scope, nullptr, self, &lexical}.type(
-      *this, nullptr, 0);
+      *this, bindings, 0);
 }
 
 // Project only the shape needed by deduction. The unmodified application

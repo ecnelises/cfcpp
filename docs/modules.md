@@ -671,6 +671,16 @@ parameter position and indirection kind. Invalid substitutions, including
 forming a pointer to a reference, can make the constraint unsatisfied.
 The representation does not yet cover arbitrary declarators here.
 
+For a [class or alias template-id](../tests/conformance/cases/modules/semantic-concept-class-id.cpp)
+the image stores a declaration type pattern. A named template keeps
+its [provider identity](../tests/conformance/cases/modules/semantic-concept-identity.cpp)
+and a [template parameter](../tests/conformance/cases/modules/semantic-concept-template-id.cpp)
+keeps its index. The importer binds these references before substituting
+the arguments. This also applies to [return-type constraints](../tests/conformance/cases/modules/semantic-concept-return-class.cpp)
+and [explicit arguments on a call](../tests/conformance/cases/modules/semantic-call-class-id.cpp).
+Reconstructing the type from that binding preserves the head's defaults
+when ordering constrained overloads.
+
 In C++26 a [concept template parameter](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
 has its own parameter head in a declaration-only image. A reference
 to this parameter records its position. A named concept supplied by
