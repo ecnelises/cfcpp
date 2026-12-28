@@ -257,8 +257,9 @@ bool Parser::more_constrained(const Template &a, const Template &b,
         names = packs(right);
       if (!names.empty()) {
         auto child = [&](View body, const Mapping &bindings) {
-          return visit(visit, def, ConstraintForm::parse(body), bindings,
-                       depth + 1);
+          return visit(visit, def,
+                       ConstraintForm::parse(body, ctx.opt.dialect.year),
+                       bindings, depth + 1);
         };
         auto pattern = expand_left ? left : right;
         auto kind = op.is("&&") ? Normal::All : Normal::Any;
@@ -420,8 +421,9 @@ bool Parser::more_constrained(const Template &a, const Template &b,
             it->second = target.constraint_expr->canonical_tokens(target);
           tbody = &it->second;
         }
-        return visit(visit, target, ConstraintForm::parse(*tbody), mapped,
-                     depth + 1);
+        return visit(visit, target,
+                     ConstraintForm::parse(*tbody, ctx.opt.dialect.year),
+                     mapped, depth + 1);
       }
     }
     return {Normal::Atom, source.data(),
@@ -439,7 +441,8 @@ bool Parser::more_constrained(const Template &a, const Template &b,
     for (const Tokens *part : {&def.constraint, &def.trailing})
       if (!part->empty())
         result.parts.push_back(normalize(
-            normalize, def, ConstraintForm::parse(*part), parameters, 0));
+            normalize, def, ConstraintForm::parse(*part, ctx.opt.dialect.year),
+            parameters, 0));
     return result;
   };
   auto left = normalized(a), right = normalized(b);

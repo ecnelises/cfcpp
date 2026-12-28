@@ -547,6 +547,17 @@ before comparing its atomic constraints. A [forwarded argument](../tests/conform
 retains the original concept's identity. [Defaults](../tests/conformance/cases/templates/constraint-concept-default.cpp)
 use the declaring scope. Logical folds over a [known concept pack](../tests/conformance/cases/templates/constraint-concept-pack.cpp)
 normalize the elements individually and keep a binary initializer separate.
+For [logical fold satisfaction](../tests/conformance/cases/templates/constraint-fold-satisfaction.cpp),
+the C++20 and C++23 paths treat the entire fold as one
+[atomic constraint](https://timsong-cpp.github.io/cppwp/n4950/temp.constr.normal).
+The C++26 path follows [elementwise substitution](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.fold)
+in pack order, stopping on the first decisive result. The
+[standalone module test](../tests/conformance/cases/modules/semantic-fold-satisfaction.cpp)
+checks both binary initializer positions and nested conjunctions.
+GCC 14 accepts the full C++23 source test. Clang 19 rejects the two
+expressions containing a later integer operand, although the built-in
+logical operation in the two-element fold has type `bool`.
+
 A constraint that still contains a [concept-dependent constraint](../tests/conformance/cases/diagnostics/constraint-concept-dependent.cpp)
 is ineligible for subsumption under [partial ordering](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.order).
 Comparisons involving a dependent concept on just one side, mixed pack

@@ -13,6 +13,7 @@ struct ConstraintForm {
   // Index of a top-level logical fold ellipsis, before pack substitution.
   size_t fold = std::dynamic_extent;
 
-  static ConstraintForm parse(std::span<const Token> source, int depth = 0);
+  static ConstraintForm parse(std::span<const Token> source, int year,
+                              int depth = 0);
 };
 } // namespace cf::front

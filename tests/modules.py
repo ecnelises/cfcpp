@@ -2533,6 +2533,10 @@ int main(){return first + *second;}""")
                 subprocess.run([self.path / "spi-app"],
                                timeout=15).returncode, 0)
 
+        def test_semantic_fold_satisfaction(self):
+            self.check_semantic_program("semantic_fold_satisfaction",
+                                        "semantic-fold-satisfaction")
+
         def test_semantic_fold(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_fold.cppm", "semantic-fold.cpp"):

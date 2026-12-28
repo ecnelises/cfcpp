@@ -4148,6 +4148,21 @@ support = "partial"
 positive = ["modules/semantic-concept-pack"]
 boundary = ["modules/semantic-concept-pack-requirement", "templates/constraint-concept-pack"]
 
+[logical-fold-substitution]
+clause = "temp.constr.normal"
+claim = "Substitute a logical fold as an atomic constraint through C++23 and consider each expanded constraint separately in C++26, including after module import."
+support = "partial"
+positive = ["templates/constraint-fold-satisfaction"]
+boundary = ["modules/semantic-fold-satisfaction"]
+
+[logical-fold-short-circuit]
+clause = "temp.constr.fold"
+years = [26]
+claim = "Stop before substituting later atoms of a satisfied disjunction or unsatisfied conjunction and consider the binary initializer in source order."
+support = "partial"
+positive = ["modules/semantic-fold-satisfaction"]
+boundary = ["templates/constraint-fold-satisfaction", "modules/semantic-concept-pack"]
+
 [deduction-omitted-constant]
 clause = "temp.deduct.type"
 claim = "Compare omitted constant arguments using bound defaults and the parameter's conversion, including references, functions, structural classes and imported defaults."
