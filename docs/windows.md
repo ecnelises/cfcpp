@@ -474,6 +474,17 @@ inheritance. Virtual bases retain cfcpp's private layout. Source execution
 with `--run` can use the Microsoft data layout without linking VCRuntime.
 The exception matcher and constant evaluator retain private type records.
 
+The [descriptor test](../tests/abi/msvc_typeid.cpp) compares and hashes
+18 types in both compiler directions. These include arrays with known
+and unknown bounds, function types with exception specifications, nested
+templates and pointers to members. MSVC 19.52 distinguishes a top-level
+const array from its unqualified type in a separate
+[language test](../tests/conformance/cases/language/rtti-array-function.cpp).
+cfcpp removes this qualification as required by
+[`expr.typeid`](https://timsong-cpp.github.io/cppwp/n4950/expr.typeid)
+and [`basic.type.qualifier`](https://timsong-cpp.github.io/cppwp/n4950/basic.type.qualifier).
+Type identity for such arrays can differ across the compiler boundary.
+
 The [function try block test](../tests/abi/windows_try.cpp) compiles a
 constructor and destructor separately from a client that defines a
 throwing member destructor. It checks cleanup, rethrow and replacement

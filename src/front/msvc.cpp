@@ -168,13 +168,9 @@ struct Decoration {
       }
       out += 'Y';
       number(rank);
-      for (; t->array(); t = t->elem) {
-        if (t->count <= 0) {
-          valid = false;
-          return;
-        }
+      // A zero count denotes an unknown bound and encodes as A@.
+      for (; t->array(); t = t->elem)
         number(t->count);
-      }
       if (cv(elem)) {
         out += "$$C";
         out += char('A' + cv(elem));
@@ -683,7 +679,9 @@ string msvc_type_name(const Context &ctx, Ty type) {
   type = type->plain;
   if (type->object() || type->k == K::Enum)
     name.out += "?A";
-  name.type(type);
+  // At outermost scope an array or function type needs the same
+  // disambiguating prefix as a type template argument.
+  name.template_type(type);
   if (!name.valid)
     return ".__cf." + hex_bytes(type->name);
   return std::move(name.out);
