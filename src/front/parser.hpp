@@ -260,9 +260,15 @@ class Parser {
                   unsigned limit) const;
   vector<string> ordinary_paths(const string &name, const Loc *use,
                                 bool as_template = false) const;
+  struct MemberId {
+    Ty conversion = nullptr;
+    Ty destructor = nullptr;
+    string prefix;
+  };
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
-                      Ty *conversion = nullptr, Qualifier *qualifier = nullptr,
-                      size_t stop = 0, string prefix = {});
+                      MemberId *member = nullptr,
+                      Qualifier *qualifier = nullptr, size_t stop = 0,
+                      string prefix = {});
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
                  const Loc *use = nullptr) const;
@@ -463,8 +469,10 @@ class Parser {
   void check_storage_operator(const Function &method);
   Expr storage_operation(Loc loc, bool release);
   Expr arrow_pointer(Expr object, Loc loc);
+  bool destructor_name(Ty target, Record *receiver, const Token &id,
+                       const MemberId *qualified);
   Expr explicit_destructor(Expr operand, bool arrow, Loc loc,
-                           const Token *qualified = nullptr);
+                           const MemberId *qualified = nullptr);
   Expr primary();
   Expr reflect_expression(Loc loc);
   Function *reflect_function(const string &name, Overloads functions,

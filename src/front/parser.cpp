@@ -457,12 +457,52 @@ Ty Parser::resolve_qualifier(string &name, const Loc &loc) const {
   }
   return nullptr;
 }
-string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
+// [basic.lookup.qual] The destructor name can be found in the receiver's
+// class or at the point of use. In a nested qualifier such as N::A::~B,
+// look for B in N, even if A names a type declared in another scope.
+bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
+                             const MemberId *qualified) {
+  bool arguments = is("<");
+  auto matches = [&](const string &name) {
+    auto type = arguments ? template_type(name, id.loc, true)
+                          : lookup_type(name, false, &id.loc);
+    if (!type || type->ref() || type->plain != target)
+      return false;
+    if (!arguments)
+      require_type_access(name, id.loc);
+    return true;
+  };
+  if (qualified && !qualified->prefix.empty())
+    return matches(qualified->prefix + id.text);
+  if (receiver) {
+    Record *found = nullptr;
+    try {
+      found = member_owner(receiver, id.text, id.loc, arguments);
+    } catch (const Error &e) {
+      if (e.code != "E.class.ambiguous")
+        throw;
+    }
+    if (found) {
+      auto path = member_path(ctx, found, id.text, arguments);
+      if (!arguments && path == found->name && found->type == target)
+        return true;
+      if (!arguments || ctx.generic.contains(path)) {
+        auto start = pos;
+        if (matches("::" + path))
+          return true;
+        pos = start;
+      }
+    }
+  }
+  return matches(id.text);
+}
+string Parser::qualified_id(bool ops, Record *object, MemberId *member,
                             Qualifier *qualifier, size_t stop, string prefix) {
   auto anchor = [](const string &s) -> string {
     return s.empty() ? "::" : (s.starts_with("::") ? s : "::" + s);
   };
   string name;
+  Ty context = nullptr;
   if (!prefix.empty()) {
     name = prefix == "::" ? "::" : anchor(prefix) + "::";
     take("template");
@@ -484,6 +524,7 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
         complete_class(type, where);
       if ((is("::") && is("*", 1)) || !take("::"))
         return anchor(type->plain->name);
+      context = type;
       if (qualifier)
         qualifier->type = type;
       name = anchor(type->plain->name) + "::";
@@ -500,6 +541,8 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
         return anchor(r.name);
       name = r.name.empty() ? "::" : anchor(r.name) + "::";
       need("::");
+      if (r.represents_type())
+        context = r.type;
       if (qualifier && r.represents_type())
         qualifier->type = r.type;
       take("template");
@@ -512,14 +555,27 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
                    "E.type.decltype");
       need("::");
       take("template");
+      if (member && is("~") && ctx.opt.dialect.year >= 23)
+        diagnostic(where, "decltype cannot qualify a destructor name",
+                   "E.dtor.type");
       name = anchor(type->plain->name) + "::";
+      context = type;
       if (qualifier)
         qualifier->type = type;
     }
   }
   for (;;) {
     if (ops && is("operator"))
-      return name + operator_id(conversion);
+      return name + operator_id(member ? &member->conversion : nullptr);
+    if (member && is("~")) {
+      if (!context || context->ref())
+        diagnostic(peek().loc, "invalid destructor qualifier", "E.dtor.type");
+      ++pos;
+      member->destructor = context;
+      return name;
+    }
+    if (member && !name.empty())
+      member->prefix = name;
     if (ops && take("~"))
       name += "~";
     auto part = identifier();
@@ -551,6 +607,7 @@ string Parser::qualified_id(bool ops, Record *object, Ty *conversion,
     // type would hide classes declared after the template definition.
     if (!type)
       type = resolve_qualifier(name, part.loc);
+    context = type;
     if (qualifier)
       *qualifier = {part.text, type};
     name += "::";

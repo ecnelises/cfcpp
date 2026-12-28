@@ -173,48 +173,63 @@ Expr Parser::storage_operation(Loc loc, bool release) {
 }
 
 Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
-                                 const Token *qualified) {
-  auto p = arrow ? decay(arrow_pointer(operand, loc)) : address(operand, loc);
-  if (p->type && p->type->ptr())
-    complete_class(p->type->elem, loc);
-  if (!p->type || !p->type->ptr() || p->type->elem->incomplete())
+                                 const MemberId *qualified) {
+  if (arrow)
+    operand = deref(arrow_pointer(operand, loc), loc);
+  auto elem = operand->type;
+  if (elem && elem->object())
+    complete_class(elem, loc);
+  if (!elem || elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
-  auto object = p->type->elem->plain;
-  Loc id_loc = loc;
-  if (!qualified && is("decltype")) {
-    id_loc = peek().loc;
-    auto t = decltype_specifier();
-    if (t && t->object())
-      complete_class(t, id_loc);
-    if (!t || t->ref() || t->plain != object)
-      diagnostic(id_loc, "destructor name does not match object type",
-                 "E.dtor.type");
-  } else if (!qualified &&
-             (is("[:") || ((is("typename") || is("template")) && is("[:", 1)) ||
-              (is("typename") && is("template", 1) && is("[:", 2)))) {
-    id_loc = peek().loc;
+  auto object = elem->plain;
+  auto target = qualified ? qualified->destructor->plain : object;
+  if (target != object) {
+    if (!object->object() || !target->object())
+      diagnostic(loc, "invalid destructor qualifier", "E.dtor.type");
+    auto delta = base_offset(object->record, target->record);
+    if (delta < 0)
+      diagnostic(loc, "ambiguous or inaccessible base member",
+                 "E.class.conversion");
+    auto base = ty.qualify(target, elem->is_const, elem->is_volatile);
+    operand = base_cast(operand, base, delta);
+  }
+  Loc where = peek().loc;
+  Ty written = nullptr;
+  bool splice_specifier = is("[:") ||
+                          ((is("typename") || is("template")) && is("[:", 1)) ||
+                          (is("typename") && is("template", 1) && is("[:", 2));
+  // [expr.prim.id.qual] Only an unqualified destructor name may use
+  // a computed-type-specifier.
+  if (qualified && (is("decltype") || splice_specifier ||
+                    (is("...", 1) && is("[", 2) && pack(peek().text))))
+    diagnostic(where, "qualified destructor needs a type-name", "E.dtor.type");
+  if (is("decltype"))
+    written = decltype_specifier();
+  else if (splice_specifier) {
     take("typename");
     take("template");
-    auto t = splice_type();
-    if (t && t->object())
-      complete_class(t, id_loc);
-    if (!t || t->ref() || t->plain != object)
-      diagnostic(id_loc, "destructor name does not match object type",
-                 "E.dtor.type");
+    written = splice_type();
   } else {
-    auto id = qualified ? *qualified : identifier();
-    if (!qualified && is("...") && is("[", 1) && pack(id.text))
+    auto id = identifier();
+    if (is("...") && is("[", 1) && pack(id.text))
       id.text = pack_index(id.text, id.loc);
-    id_loc = id.loc;
-    auto name = unqualified(object->name);
-    auto t = lookup_type(id.text);
-    if ((!t || t->plain != object) && name.substr(0, name.find('<')) != id.text)
-      diagnostic(id.loc, "destructor name does not match object type",
-                 "E.dtor.type");
+    if (destructor_name(target, object->object() ? object->record : nullptr, id,
+                        qualified))
+      written = target;
   }
+  if (!written || written->ref() || written->plain != target ||
+      (!target->object() && !target->scalar()))
+    diagnostic(where, "destructor name does not match object type",
+               "E.dtor.type");
   need("(");
   need(")");
-  require_destructor(object, id_loc);
+  require_destructor(target, where);
+  // A scalar prvalue has no storage to retire. A bit-field shares its
+  // addressable unit with other fields, which must remain alive.
+  if (target->scalar() &&
+      (operand->bit_field() || (!operand->lvalue && !operand->xvalue)))
+    return ctx.make(N::Cast, loc, ty[K::Void], {operand});
+  auto p = ctx.make(N::Address, loc, ty.ptr(operand->type), {operand}, "&");
   return ctx.make(N::Delete, loc, ty[K::Void], {p},
                   qualified ? "qualified-destroy" : "destroy");
 }

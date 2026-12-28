@@ -829,9 +829,12 @@ Expr Parser::postfix(Expr e) {
       auto object = e->type && e->type->object() ? e->type->record : nullptr;
       if (object)
         complete_class(e->type, t.loc);
-      Ty conversion = nullptr;
-      auto id = qualified_id(true, object, &conversion);
-      e = member(e, id, t.loc, false, true, conversion);
+      MemberId selected;
+      auto id = qualified_id(true, object, &selected);
+      if (selected.destructor)
+        e = explicit_destructor(e, false, t.loc, &selected);
+      else
+        e = member(e, id, t.loc, false, true, selected.conversion);
     } else if (take("++") || take("--"))
       e = unary(t.text, e, t.loc, true);
     else

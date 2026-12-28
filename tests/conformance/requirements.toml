@@ -4703,6 +4703,31 @@ positive = ["language/abstract-dtor-direct", "language/abstract-dtor-implicit", 
 negative = ["diagnostics/abstract-dtor-strict", "diagnostics/abstract-dtor-override"]
 boundary = ["language/abstract-dtor-control", "language/abstract-dtor-explicit", "language/abstract-dtor-dependent", "language/abstract-dtor-caught", "language/abstract-dtor-throw"]
 
+[destructor-template-id]
+clause = "expr.prim.id.dtor"
+claim = "Resolve explicit destructor template-ids through member and lexical lookup, compare specializations and adjust the selected base."
+support = "partial"
+positive = ["language/dtor-id-defaults", "language/dtor-id-cv", "language/dtor-id-member", "language/dtor-id-alias", "language/dtor-id-qual-alias"]
+negative = ["diagnostics/dtor-id-mismatch", "diagnostics/dtor-id-qualifier", "diagnostics/dtor-id-alias", "diagnostics/dtor-id-arity", "diagnostics/dtor-id-ref", "diagnostics/dtor-id-deleted", "diagnostics/dtor-id-private", "diagnostics/dtor-id-ambiguous"]
+boundary = ["language/dtor-id-dependent", "language/dtor-id-template-template", "language/dtor-id-pack", "language/dtor-id-qualified-base", "language/dtor-id-virtual-base", "language/dtor-id-nested", "language/dtor-id-constant", "language/dtor-id-requires", "language/dtor-id-partial", "language/dtor-id-explicit", "language/dtor-id-inner-alias", "language/dtor-id-ambiguous", "language/dtor-id-shadow"]
+
+[qualified-pseudo-destructor]
+clause = "expr.prim.id.dtor"
+claim = "Check the type, qualification and evaluation of scalar pseudo-destructor operands and diagnose invalid qualified computed types."
+support = "partial"
+positive = ["language/dtor-id-scalar", "language/dtor-id-scalar-cv", "language/dtor-id-scalar-member", "language/dtor-id-scalar-value", "language/dtor-id-prvalue"]
+negative = ["diagnostics/dtor-id-scalar", "diagnostics/dtor-id-array", "diagnostics/dtor-id-lookup", "diagnostics/dtor-id-decltype"]
+boundary = ["language/dtor-id-bit-field", "language/dtor-id-literal"]
+
+[computed-destructor-type]
+clause = "expr.prim.id.dtor"
+claim = "Distinguish a computed destructor type from a template argument naming a reflected type, and enforce the restriction on qualified names."
+support = "partial"
+years = [26]
+positive = ["library/reflect-dtor-splice", "language/dtor-id-reflected"]
+negative = ["diagnostics/dtor-id-splice", "diagnostics/dtor-id-decltype-left"]
+boundary = ["diagnostics/dtor-id-decltype", "language/dtor-id-cv"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

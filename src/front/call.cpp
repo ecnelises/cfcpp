@@ -418,7 +418,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
       diagnostic(loc, "invalid member qualifier");
     naming = owner_type = selected->record;
     name = unqualified(name);
-    if (!assignment && !name.starts_with('~') && !owner_type->bases.empty()) {
+    if (!assignment && !owner_type->bases.empty()) {
       auto declaring = member_owner(owner_type, name, loc);
       if (declaring && declaring != owner_type) {
         // An explicit qualifier can pick a unique path to a repeated
@@ -440,12 +440,10 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     // Lookup can find a declaration in a base. Preserve the object's
     // original type for deduction of an explicit object parameter.
     // invoke() adjusts an implicit receiver after overload resolution.
-    if (assignment || owner_type->field(name) || name.starts_with('~'))
+    if (assignment || owner_type->field(name))
       select_base(owner_type, delta);
     record = owner_type;
   }
-  if (qualified_call && name.starts_with('~'))
-    return explicit_destructor(object, false, loc, &tokens[pos - 1]);
   if (auto field = lookup_field(record, name, loc)) {
     if (field->owner != record)
       if (auto holder = record->anonymous_holder(name)) {

@@ -127,6 +127,25 @@ the non-virtual control. The [array cleanup test](../tests/conformance/cases/lan
 separately checks reverse order and deallocation when a destructor
 throws. GCC 14 and Clang 19 returned 42 and MSVC 19.52 returned 2.
 
+
+Explicit destructor calls accept a [template-id](../tests/conformance/cases/language/dtor-id-dependent.cpp)
+and compare the specialization with the selected object type. The
+[qualified alias case](../tests/conformance/cases/language/dtor-id-qual-alias.cpp)
+retains the lookup scope of the written qualifier. A qualified call on
+a [virtual base](../tests/conformance/cases/language/dtor-id-virtual-base.cpp)
+adjusts the receiver and suppresses virtual dispatch. The [C++23 rule](https://timsong-cpp.github.io/cppwp/n4950/expr.prim.id.qual)
+also rules out a direct `decltype` qualifier before the destructor name.
+The [scalar tests](../tests/conformance/cases/language/dtor-id-scalar-value.cpp)
+exercise pseudo-destructors on glvalues and prvalues. The checked VM
+does not track the lifetime of an individual bit-field within a shared
+storage unit.
+
+The focused run passed 456 executions and 117 diagnostic checks.
+MSVC 19.52 accepted a [mismatched qualified template-id](../tests/conformance/cases/diagnostics/dtor-id-qualifier.cpp)
+in C++20 mode. GCC 14 and Clang 19 rejected it. In the
+[requires-expression](../tests/conformance/cases/language/dtor-id-requires.cpp)
+Clang 19 and cfcpp treated a mismatch as an unsatisfied requirement.
+MSVC and GCC rejected the program.
 The [base layout test](../tests/abi/msvc_virtual_layout.cpp) checks
 addresses, array strides and dispatch through non-virtual bases. In
 standalone C++20 tests GCC 14 and Clang 19 agreed with cfcpp for
