@@ -55,8 +55,14 @@ library requirement with a reproducible example.
 * [x] Preserve implicit global allocation and deallocation in both
   directions across module imports. Exercise [freestanding deletion](../tests/conformance/cases/modules/implicit-storage-secondary.cpp)
   with a private allocation header and check placement lookup separately.
-* [ ] Check special member entry points and exception unwinding
-  between runtimes independently.
+* [x] Exchange [constructors](../tests/abi/msvc_virtual_ctor.cpp)
+  and [destructors](../tests/abi/msvc_virtual_dtor.cpp) of classes with
+  non-polymorphic virtual bases across Microsoft x64 objects and DLLs.
+  Verify a separately compiled virtual base cleanup handler in both link
+  orders and in a static library.
+* [ ] Extend special member interchange to construction vfptrs in
+  polymorphic virtual bases. Check exception unwinding between runtimes
+  separately from register and stack restoration.
 
 ## P0 · Improve frontend analysis
 

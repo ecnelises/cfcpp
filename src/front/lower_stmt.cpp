@@ -2,6 +2,7 @@
 #include "front/diagnostic.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
+#include "front/msvc.hpp"
 #include "front/reflection.hpp"
 #include "front/union.hpp"
 #include <algorithm>
@@ -502,6 +503,16 @@ void Lower::destroy_members(int p, Ty type, int pending, bool as_base) {
     destroy_parts(address, part->type, pending, part->is_base);
   }
 }
+namespace {
+string destructor_entry(const Context &ctx, const Function &f, bool as_base,
+                        bool eval) {
+  if (!eval)
+    if (auto complete = msvc_vbase_destructor(ctx, f))
+      return as_base ? f.symbol : *complete;
+  return as_base && !f.owner->virtual_bases.empty() ? f.symbol + ".base"
+                                                    : f.symbol;
+}
+} // namespace
 void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
   if (!needs_destruction(type))
     return;
@@ -511,8 +522,7 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
       pending = 0;
     auto f = dtor.method;
     if (f && (!f->defaulted_first() || f->contracts)) {
-      bool base = as_base && !type->record->virtual_bases.empty();
-      external(base ? f->symbol + ".base" : f->symbol, ir::Void, {p});
+      external(destructor_entry(ctx, *f, as_base, eval), ir::Void, {p});
       if (ctx.exceptions)
         exception_point(unwinding ? ExceptionAction::Unwind
                                   : ExceptionAction::DeferredCleanup,
@@ -889,7 +899,8 @@ void Lower::normal_return(int result, const Loc &loc) {
 void Lower::function(Function &f, bool as_base) {
   source = &f;
   base_subobject = as_base;
-  out.name = f.symbol + (as_base ? ".base" : "");
+  out.name = f.dtor ? destructor_entry(ctx, f, as_base, eval)
+                    : f.symbol + (as_base ? ".base" : "");
   out.result = CallingConvention{module.target}.result(f).type;
   out.variadic = f.variadic;
   out.local = f.local;

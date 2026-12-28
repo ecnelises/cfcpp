@@ -2,6 +2,7 @@
 #include "front/immediate.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
+#include "front/msvc.hpp"
 #include "front/parser.hpp"
 #include "front/pp.hpp"
 #include "front/reflection.hpp"
@@ -1124,6 +1125,42 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
     Lower(ctx, m).finalizer(*v);
   }
 }
+
+// An MSVC object can supply only the base destructor (??1). Emit a
+// complete-object fallback for actual calls. Let the linker prefer a
+// cfcpp definition with its own function-try-block and postconditions.
+void complete_destructors(Context &ctx, ir::Module &module,
+                          const Map<Function *> &candidates) {
+  if (candidates.empty())
+    return;
+  std::set<string> needed;
+  for (auto &fn : module.functions)
+    for (auto &inst : fn.code)
+      if (inst.op == ir::Call && candidates.contains(inst.symbol))
+        needed.insert(inst.symbol);
+  for (auto &name : needed) {
+    auto &method = *candidates.at(name);
+    auto type = method.owner->type;
+    Lower thunk(ctx, module);
+    thunk.out.name = name;
+    thunk.out.weak = thunk.out.library_fallback = true;
+    thunk.out.params = {ir::Ptr};
+    thunk.b.loc = method.loc;
+    int object = thunk.b.emit(ir::Arg, ir::Ptr);
+    int pending = thunk.begin_destruction(type);
+    thunk.destroy_parts(object, type, pending, true);
+    auto &bases = method.owner->virtual_bases;
+    for (auto it = bases.rbegin(); it != bases.rend(); ++it) {
+      auto base = *it;
+      if (needs_destruction(base->type))
+        thunk.destroy_parts(thunk.field_address(object, base), base->type,
+                            pending, true);
+    }
+    thunk.finish_destruction(pending);
+    thunk.b.emit(ir::Ret);
+  }
+}
+
 ir::Module lower_unit(Context &ctx) {
   ir::Module module;
   module.target = ctx.opt.target;
@@ -1180,24 +1217,32 @@ ir::Module lower_unit(Context &ctx) {
   }
   module.dll_imports = ctx.dll_imports;
   CallingConvention abi{module.target};
+  Map<Function *> completions;
   for (auto &f : ctx.functions) {
     bool separate = (f.ctor || f.dtor) && !f.owner->virtual_bases.empty() &&
                     !abi.vbase_flag(f);
-    if (ctx.dll_imports.contains(f.symbol)) {
-      if (separate)
-        module.dll_imports.insert(f.symbol + ".base");
-      continue;
-    }
-    if (!f.body || f.immediate || f.imported ||
-        f.instantiation == Instantiation::Declaration)
-      continue;
-    Lower(ctx, module).function(f);
+    bool imported = ctx.dll_imports.contains(f.symbol);
+    bool definition = f.body && !f.immediate && !f.imported && !imported &&
+                      f.instantiation != Instantiation::Declaration;
     if (separate) {
-      Lower(ctx, module).function(f, true);
-      if (ctx.dll_exports.contains(f.symbol))
-        module.dll_exports.insert(f.symbol + ".base");
+      auto complete = msvc_vbase_destructor(ctx, f);
+      // Importing the entire class includes its vbase destructor.
+      // Importing just the destructor only imports its ordinary entry.
+      if (complete && !definition && f.owner->dll != DllStorage::Import)
+        completions.emplace(*complete, &f);
+      else if (imported)
+        module.dll_imports.insert(complete ? *complete : f.symbol + ".base");
+      else if (definition && ctx.dll_exports.contains(f.symbol) &&
+               (!complete || f.owner->dll == DllStorage::Export))
+        module.dll_exports.insert(complete ? *complete : f.symbol + ".base");
+    }
+    if (definition) {
+      Lower(ctx, module).function(f);
+      if (separate)
+        Lower(ctx, module).function(f, true);
     }
   }
+  complete_destructors(ctx, module, completions);
   if (trace || ctx.opt.stacktrace)
     attach_stacktrace(ctx, module);
   // An exported declaration can appear in every source including a

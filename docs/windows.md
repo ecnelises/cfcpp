@@ -52,6 +52,17 @@ from 470 module and diagnostic sources. These included 2,158 executions at O0 an
 O2, 221 translation checks and 9 verification checks. The second
 generation comparison is an independent test.
 
+At `a1fffe93`, both profiles completed two 159-unit builds with
+`--bootstrap-stages 2 --timeout 2700 --memory-mib 3072`. Each generation
+returned 42 from the VM and native smoke programs. Independent SHA-256
+checks matched all object pairs and both copies of the compiler for
+each profile.
+
+| Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
+| --- | ---: | --- |
+| `x86_64-windows` | 159/159 | `e1af34590b66d905b39f092612d59b0d2d2c9da86077b4ce8c42701b6c26f0a9` |
+| `x86_64-windows-msvc` | 159/159 | `5fe765fd00e5146451526f2fbb8e9c9bf94ee5820da790b275dacb366e9c2dad` |
+
 At `549138d7`, both profiles compiled all 159 translation units in each
 of two stages with `--bootstrap-stages 2 --timeout 1800 --memory-mib 3072`.
 Each compiler passed both the VM and native smoke programs.
@@ -262,6 +273,14 @@ definitions. The [class test](../tests/abi/dll_class.cpp) checks shared
 state, constructors, destructors, inline functions and MSVC clients
 taking the addresses of implicit assignment operators. The layout and
 calling convention restrictions below apply to DLLs as well.
+
+A client can also build its own virtual function table with
+[imported methods](../tests/abi/msvc_virtual_import.cpp). For fixed
+signatures, a local entry forwards the receiver, hidden result address
+and arguments through the import address table. The test covers a
+secondary receiver and a floating argument in a call with stack
+arguments. Variadic imports in client-built virtual tables remain
+outside this check.
 
 The optional IR lists `dll_exports` and `dll_imports` contain decorated
 symbol names. Only definitions emit [export directives](https://learn.microsoft.com/en-us/cpp/build/reference/export-exports-a-function)
@@ -723,6 +742,31 @@ levels. Eight mixed object links and four mixed DLL links ran successfully.
 The four cfcpp-only DLL runs also checked the separate base entry on
 `x86_64-windows`. Constructors using private vfptrs inside a virtual base
 still require cfcpp on both sides.
+
+The [virtual base destructor test](../tests/abi/msvc_virtual_dtor.cpp)
+checks the same division of work during destruction. For the supported
+Microsoft layouts `??1` destroys members and non-virtual bases.
+Importing a class also brings in the `??_D` complete-object destructor.
+Importing just its destructor leaves virtual base destruction to the
+client. An MSVC client can supply its own `??_D` in a COMDAT.
+
+When linking ordinary objects, cfcpp uses a separate complete entry
+so its [function-try-block](../tests/conformance/cases/language/units/virtual_dtor_handler.cc)
+can catch exceptions from virtual bases. A COFF weak external searches
+for that definition, including in a static library, before using a
+client-generated wrapper around `??1`. The [archive test](../tests/msvc.py)
+and [two link orders](../tests/windows.py) check replacement exceptions
+within cfcpp. The mixed DLL and object tests check normal cleanup,
+including a shared diamond, with no exception crossing the runtime
+boundary.
+
+In the corresponding 21 two-unit and diagnostic cases, MSVC 19.52
+accepted five cases involving deleted or inaccessible virtual base
+destructors. The handler case returned 13 and the
+[throwing destructor](../tests/conformance/cases/language/virtual-dtor-replacement.cpp)
+returned 31. Both expected 42. That accounts for 21 differences in
+63 reference observations across the three language modes. GCC 14 and
+Clang 19 matched all 21 expectations in C++20 mode.
 
 The [virtual inheritance test](../tests/abi/msvc_virtual_bases.cpp)
 keeps object lifetime in the provider. Both compilers read and modify

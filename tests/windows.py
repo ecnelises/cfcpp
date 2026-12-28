@@ -117,6 +117,9 @@ def check_exception_objects(driver, exe, target):
     pairs = [(("-DPROVIDER", source), source),
              ((language / "units/catch_pointer_dispatch.cc",),
               language / "catch-pointer-units.cpp")]
+    for name in ("handler", "base", "replacement", "nested"):
+        pairs.append(((language / f"units/virtual_dtor_{name}.cc",),
+                      language / f"virtual-dtor-{name}.cpp"))
     objects = ["provider.obj", "client.obj"]
     for provider, client in pairs:
         for opt in ("-O0", "-O2"):

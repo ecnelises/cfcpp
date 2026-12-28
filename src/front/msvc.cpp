@@ -1,4 +1,5 @@
 #include "front/msvc.hpp"
+#include "front/calling.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 #include <cctype>
@@ -710,7 +711,7 @@ struct Decoration {
       identifier(id);
   }
 
-  void function_signature(const Function &f) {
+  void function_signature(const Function &f, bool vbase_destructor = false) {
     scope(f.owner ? f.owner->name : scope_of(f.name));
     if (!f.owner)
       out += 'Y';
@@ -719,7 +720,9 @@ struct Decoration {
                     : f.access == Access::Protected ? 'I'
                                                     : 'A';
       // An explicit object is a regular first argument in the x64 ABI.
-      out += char(access + (!f.implicit_object() ? 2 : f.is_virtual ? 4 : 0));
+      out += char(access + (!f.implicit_object()                ? 2
+                            : f.is_virtual && !vbase_destructor ? 4
+                                                                : 0));
       if (f.implicit_object())
         this_type(f.is_const, f.is_volatile, f.ref_qualifier);
     }
@@ -727,7 +730,7 @@ struct Decoration {
     // Only a function template spells a deduced return pattern in the
     // name. An ordinary member of a class template omits it too.
     auto return_type = f.return_pattern ? f.return_pattern : f.result;
-    if (f.ctor || f.dtor ||
+    if (f.ctor || (f.dtor && !vbase_destructor) ||
         (!f.function_template && return_type && return_type->placeholder()))
       out += '@';
     else
@@ -789,6 +792,25 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
   } else
     d.function_id(f);
   d.function_signature(f);
+  return d.symbol();
+}
+
+std::optional<string> msvc_vbase_destructor(const Context &ctx,
+                                            const Function &f) {
+  if (!f.dtor || !f.symbol.starts_with("??1") ||
+      !CallingConvention{ctx.opt.target}.microsoft_vbases(*f.owner))
+    return std::nullopt;
+  // A DLL class exports the complete entry. With ordinary objects the
+  // client can emit its own ??_D COMDAT. Use a distinct strong name for
+  // the defining unit's complete body so that a foreign COMDAT cannot
+  // discard its handlers or postconditions.
+  if (f.owner->dll == DllStorage::None)
+    return f.symbol + ".complete";
+  // ??_D is a non-virtual, void-returning member with the destructor's
+  // access, even when the ordinary destructor is virtual.
+  Decoration d{ctx, "??_D"};
+  d.home = d.attachment(f.name, ctx.global_attachment(f));
+  d.function_signature(f, true);
   return d.symbol();
 }
 

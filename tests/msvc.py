@@ -302,6 +302,21 @@ def check_objects(compiler, reference, name, year=20, *, dll=False):
                     run(exe, expected=42)
 
 
+def check_destructor_archive(compiler, librarian):
+    # The defining object owns the function-try-block, even if only
+    # a weak reference to the complete entry initially needs the archive.
+    cases = Path(__file__).resolve().parent / "conformance/cases/language"
+    with tempfile.TemporaryDirectory(prefix="cfcpp virtual dtor ") as tmp, chdir(tmp):
+        exe = Path("client.exe").resolve()
+        for opt in ("-O0", "-O2"):
+            args = [compiler, "--target=x86_64-windows-msvc", opt, "-std=c++20"]
+            run(*args, "-c", cases / "units/virtual_dtor_handler.cc", "-o", "impl.obj")
+            run(librarian, "/nologo", "/out:impl.lib", "impl.obj")
+            run(*args, "-c", cases / "virtual-dtor-handler.cpp", "-o", "caller.obj")
+            run(*args, "caller.obj", "impl.lib", "-o", exe)
+            run(exe, expected=42)
+
+
 def check_unwind(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "unwind.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp unwind ") as tmp, chdir(tmp):
@@ -376,6 +391,12 @@ if __name__ == "__main__":
     check_objects(args.compiler.resolve(), args.reference, "msvc_virtual_ctor.cpp")
     check_dll_classes(args.compiler.resolve(), args.reference, "msvc_virtual_ctor.cpp")
     print("8 mixed object and 8 DLL virtual base constructor executions passed")
+    for fixture in ("msvc_virtual_dtor.cpp", "msvc_virtual_import.cpp"):
+        check_objects(args.compiler.resolve(), args.reference, fixture)
+        check_dll_classes(args.compiler.resolve(), args.reference, fixture)
+    print("16 mixed object and 16 DLL virtual base destructor and imported method executions passed")
+    check_destructor_archive(args.compiler.resolve(), args.lib)
+    print("2 destructor archive executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_virtual_empty.cpp")
     check_dll_classes(args.compiler.resolve(), args.reference, "msvc_virtual_empty.cpp")
     print("8 mixed object and 8 DLL empty virtual base executions passed")

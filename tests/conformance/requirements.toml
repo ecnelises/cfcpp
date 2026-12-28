@@ -5181,6 +5181,14 @@ positive = ["language/virtual-ctor-delegate", "language/virtual-ctor-argument", 
 negative = ["diagnostics/virtual-ctor-deleted", "diagnostics/virtual-ctor-private", "diagnostics/virtual-ctor-unavailable", "diagnostics/virtual-ctor-ambiguous", "diagnostics/virtual-ctor-unbound"]
 boundary = ["language/virtual-ctor-varzero", "language/virtual-ctor-value", "language/virtual-ctor-fail", "language/virtual-ctor-ignored", "language/virtual-ctor-array"]
 
+[virtual-dtor-cleanup]
+clause = "class.dtor"
+claim = "Destroy virtual subobjects once in reverse order across translation units and keep the handlers that surround complete-object cleanup."
+support = "partial"
+positive = ["language/virtual-dtor-ordered", "language/virtual-dtor-reverse", "language/virtual-dtor-diamond", "language/virtual-dtor-nested", "language/virtual-dtor-owner", "language/virtual-dtor-array", "language/virtual-dtor-polymorphic"]
+negative = ["diagnostics/virtual-dtor-private", "diagnostics/virtual-dtor-access", "diagnostics/virtual-dtor-deleted", "diagnostics/virtual-dtor-privatedirect", "diagnostics/virtual-dtor-final", "diagnostics/virtual-dtor-over", "diagnostics/virtual-dtor-exception", "diagnostics/virtual-dtor-abstract"]
+boundary = ["language/virtual-dtor-handler", "language/virtual-dtor-base", "language/virtual-dtor-replacement", "language/virtual-dtor-partial", "language/virtual-dtor-delegated", "language/virtual-dtor-explicit"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

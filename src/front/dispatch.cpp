@@ -319,7 +319,11 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
   };
   auto slot_symbol = [&](Function *f, Ty expected, int adjustment) -> string {
     auto code = covariant_symbol(f, expected);
-    if (!adjustment)
+    // A vfptr needs a stable code address. An imported function is
+    // reached through the IAT, so keep a local call entry in the table
+    // even when its receiver already has the right address.
+    bool imported = !eval && !f->variadic && ctx.dll_imports.contains(code);
+    if (!adjustment && !imported)
       return code;
     // A caller compiled by MSVC passes the address of the base subobject.
     // Adjust only the receiver and preserve the ABI's hidden result pointer,
