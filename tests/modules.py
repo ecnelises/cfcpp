@@ -3949,6 +3949,36 @@ int main() { return run(N::X{}); }
                                     "-fsyntax-only", "--module-file=bad.cfmi",
                                     "semantic-call-pack-types.cpp")
 
+        def test_semantic_form_pack(self):
+            for name in ("array-ref", "pointer-array", "matrix", "indirect", "call-xvalue",
+                         "forwarding", "forwarding-lvalue", "empty", "offset", "lvalue"):
+                with self.subTest(case=name):
+                    self.check_semantic_program("semantic_form_pack_" + name.replace("-", "_"),
+                                                "semantic-form-pack-" + name, years=(20,))
+                    if name not in ("offset", "lvalue"):
+                        continue
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    fn, = image["units"][0]["declarations"]["templates"]
+                    arg, = fn["function"]["return_expr"]["template_args"]
+                    self.assertEqual(arg["kind"], "pack-expansion")
+                    pattern = arg["pattern"]
+                    if name == "lvalue":
+                        self.assertEqual(pattern["kind"], "decltype")
+                        slot = pattern["expression"]
+                        self.assertTrue(slot["parenthesized"])
+                    else:
+                        layer, = pattern["pattern"]["layers"]
+                        self.assertEqual(layer["kind"], "array")
+                        slot = layer["bound"]["right"]
+                        self.assertEqual(slot["kind"], "sizeof")
+                    # Slot 0 is a valid parameter, but it is not a pack.
+                    self.assertEqual(slot["index"], 1)
+                    slot["index"] = 0
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi",
+                                    "semantic-form-pack-" + name + ".cpp")
+
         def test_semantic_call_pack_width(self):
             self.check_semantic_program("semantic_call_pack_zip", "semantic-call-pack-zip")
             for values in ("", "1", "1, 2, 3"):

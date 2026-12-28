@@ -155,6 +155,7 @@ struct TypeSystem {
   Ty qualify(Ty type, bool c, bool v = false);
   Ty ptr(Ty type);
   Result<Ty> indirect(Ty type, K kind, const Loc &loc);
+  Result<Ty> decltype_of(Expr e, const Loc &loc);
   Ty member(Record *owner, Ty type);
   Ty signature(Ty function, bool is_const, bool is_volatile, K ref,
                bool no_throw);

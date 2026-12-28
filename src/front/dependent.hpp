@@ -65,7 +65,8 @@ struct DependentType {
         bool allow_placeholder = false);
   static std::optional<DependentType>
   declarator(Context &ctx, const Template &def, DependentType specifiers,
-             std::span<const Token> operators);
+             std::span<const Token> operators,
+             PackExpansion *expansion = nullptr);
   Result<Ty>
   substitute(Context &ctx, const Template &def, const Scope &scope,
              Ty self = nullptr, const Parser *access = nullptr,

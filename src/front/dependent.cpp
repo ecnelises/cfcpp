@@ -183,7 +183,7 @@ DependentType::parse(Context &ctx, const Template &def,
     tokens = tokens.subspan(1);
     if (!qualifiers(tokens, result.cv))
       return {};
-    return declarator(ctx, def, std::move(result), tokens);
+    return declarator(ctx, def, std::move(result), tokens, expansion);
   }
   if (allow_placeholder && tokens.size() == 4 && result.cv == Cv{} &&
       tokens[0].is("decltype") && tokens[1].is("(") && tokens[2].is("auto") &&
@@ -463,14 +463,15 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   if (!qualifiers(tokens, result.cv))
     return {};
-  return declarator(ctx, def, std::move(result), tokens);
+  return declarator(ctx, def, std::move(result), tokens, expansion);
 }
 
 // [dcl.decl.general] A comma-separated declaration shares only its
 // specifiers. Each declarator contributes its own pointer and array layers.
 std::optional<DependentType>
 DependentType::declarator(Context &ctx, const Template &def,
-                          DependentType result, std::span<const Token> tokens) {
+                          DependentType result, std::span<const Token> tokens,
+                          PackExpansion *expansion) {
   result.layers.clear();
   auto pointer = [&](vector<Layer> &layers) {
     auto &op = tokens.front();
@@ -515,8 +516,11 @@ DependentType::declarator(Context &ctx, const Template &def,
       return {};
     Layer layer{K::Array, loc};
     if (close != tokens.begin()) {
+      ValueScope names;
+      names.expansion = expansion;
       layer.bound =
-          DependentValue::parse(ctx, def, tokens.first(close - tokens.begin()));
+          DependentValue::parse(ctx, def, tokens.first(close - tokens.begin()),
+                                ValueForm::Expression, names);
       if (!layer.bound)
         return {};
     } else if (!bounds.empty())
@@ -1061,19 +1065,10 @@ struct Substitution {
       auto expr_res = node.decltype_expr->substitute(operand);
       if (!expr_res)
         return std::unexpected(expr_res.error());
-      Expr e = *expr_res;
-      if (!e->parenthesized &&
-          ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
-        input = e->var->type;
-      else if (!e->parenthesized && e->kind == N::Function && e->type)
-        input = e->type;
-      else if (!e->type)
-        return failure("decltype of unresolved overloaded function",
-                       "E.type.decltype", node.loc);
-      else if (e->lvalue || e->xvalue)
-        input = ctx.types.ref(e->type, e->xvalue);
-      else
-        input = e->type;
+      auto dt = ctx.types.decltype_of(*expr_res, node.loc);
+      if (!dt)
+        return dt;
+      input = *dt;
     } else if (node.parameter && node.pack_index) {
       auto index = *node.parameter;
       auto pit = scope.packs.find(def.params[index].name);

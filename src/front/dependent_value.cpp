@@ -1082,6 +1082,18 @@ struct ValueReader : ValueScope {
     return true;
   }
 
+  bool decltype_argument(std::span<const Token> as, unsigned depth,
+                         vector<DependentValue::ConceptArg> &out) {
+    if (as.size() < 4 || !as[0].is("decltype") || !as[1].is("(") ||
+        !as.back().is(")") || (as.size() == 4 && as[2].is("auto")))
+      return false;
+    auto val = parse_sub(as.subspan(2, as.size() - 3), depth);
+    if (!val)
+      return false;
+    out.push_back({std::nullopt, std::move(val), true});
+    return true;
+  }
+
   // Both an explicit free template-id and a dependent member use the
   // same argument grammar. The callee's parameter kinds may be unknown.
   bool template_argument(std::span<const Token> as, string_view prefix,
@@ -1099,12 +1111,18 @@ struct ValueReader : ValueScope {
         return true;
       }
     }
-    if (type_argument(as, prefix, out))
+    if (decltype_argument(as, depth, out) || type_argument(as, prefix, out))
       return true;
     // T::member without 'typename' is an expression here.
     if (auto type = LocalType::parse(def, as, expansion);
         type && (type->member_path.empty() || as.front().is("typename"))) {
       out.push_back({std::move(type)});
+      return true;
+    }
+    if (auto t = type_use(as, prefix, nullptr, true);
+        t && (DependentValue::pattern_type(t).member_path.empty() ||
+              as.front().is("typename"))) {
+      out.emplace_back().pattern = std::move(t);
       return true;
     }
     auto val = parse_sub(as, depth);
@@ -1993,32 +2011,8 @@ struct ValueReader : ValueScope {
                           continue;
                         }
                       }
-                      if (as.size() >= 4 && as[0].is("decltype") &&
-                          as[1].is("(") && as.back().is(")")) {
-                        int pd = 1;
-                        size_t k = 2;
-                        while (k < as.size() && pd > 0) {
-                          if (as[k].is("("))
-                            ++pd;
-                          else if (as[k].is(")"))
-                            --pd;
-                          if (pd > 0)
-                            ++k;
-                        }
-                        if (pd == 0 && k == as.size() - 1 && k > 2) {
-                          auto inner = as.subspan(2, k - 2);
-                          if (!(inner.size() == 1 && inner[0].is("auto"))) {
-                            auto val = parse_sub(inner, depth);
-                            if (!val) {
-                              ok = false;
-                              break;
-                            }
-                            parsed_cargs.push_back(
-                                {std::nullopt, std::move(val), true});
-                            continue;
-                          }
-                        }
-                      }
+                      if (decltype_argument(as, depth, parsed_cargs))
+                        continue;
                       if (auto type = LocalType::parse(def, as)) {
                         parsed_cargs.push_back({std::move(type)});
                         continue;
@@ -3524,16 +3518,10 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       Expr e = *value;
       if (!a.is_decltype)
         return TemplateArgument{e->type, e};
-      if (!e->parenthesized &&
-          ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
-        return TemplateArgument{e->var->type};
-      if (!e->type)
-        return failure("decltype of unresolved overloaded function",
-                       "E.type.decltype", where);
-      if ((!e->parenthesized && e->kind == N::Function) ||
-          (!e->lvalue && !e->xvalue))
-        return TemplateArgument{e->type};
-      return TemplateArgument{ctx.types.ref(e->type, e->xvalue)};
+      auto dt = ctx.types.decltype_of(e, where);
+      if (!dt)
+        return std::unexpected(dt.error());
+      return TemplateArgument{*dt};
     };
     // An ellipsis in a template-id expands at this argument list, not at
     // an enclosing fold. An empty pack contributes no arguments.

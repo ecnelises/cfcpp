@@ -308,6 +308,8 @@ library requirement with a reproducible example.
    [empty expansion](../tests/conformance/cases/modules/semantic-call-pack-empty.cpp).
    Imported calls can use [two packs in lockstep](../tests/conformance/cases/modules/semantic-call-pack-zip.cpp)
    and [nested expansions in a fold](../tests/conformance/cases/modules/semantic-call-pack-outer-mixed.cpp).
+   Argument patterns preserve [dependent array bounds](../tests/conformance/cases/modules/semantic-form-pack-matrix.cpp)
+   and the [value category of a decltype operand](../tests/conformance/cases/modules/semantic-form-pack-forwarding-lvalue.cpp).
    In source, [static member variable templates](../tests/conformance/cases/templates/disambiguate-member-variable-once.cpp)
    evaluate the discarded receiver once. Cover distinct destructor
    qualifiers and expansions in qualified base calls.

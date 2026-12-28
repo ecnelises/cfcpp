@@ -6,6 +6,21 @@
 #include <climits>
 
 namespace cf::front {
+// [dcl.type.decltype] Unparenthesized names and member accesses
+// denote the declared type. Other operands use their value category.
+Result<Ty> TypeSystem::decltype_of(Expr e, const Loc &loc) {
+  if (!e->parenthesized &&
+      ((e->kind == N::Name && (e->lvalue || e->xvalue)) || e->kind == N::Field))
+    return e->var->type;
+  if (!e->type)
+    return failure("decltype of unresolved overloaded function",
+                   "E.type.decltype", loc);
+  if ((!e->parenthesized && e->kind == N::Function) ||
+      (!e->lvalue && !e->xvalue))
+    return e->type;
+  return ref(e->type, e->xvalue);
+}
+
 Ty Parser::decltype_specifier() {
   need("decltype");
   Ty t = nullptr;
@@ -17,18 +32,7 @@ Ty Parser::decltype_specifier() {
     ++unevaluated;
     Expr e = undeduced_address(expression());
     --unevaluated;
-    if (!e->parenthesized &&
-        ((e->kind == N::Name && e->lvalue) || e->kind == N::Field))
-      t = e->var->type;
-    else if (!e->parenthesized && e->kind == N::Function && e->type)
-      t = e->type;
-    else if (!e->type)
-      diagnostic(e->loc, "decltype of unresolved overloaded function",
-                 "E.type.decltype");
-    else if (e->lvalue || e->xvalue)
-      t = ty.ref(e->type, e->xvalue);
-    else
-      t = e->type;
+    t = require_input(ty.decltype_of(e, e->loc));
   }
   need(")");
   return t;
@@ -741,14 +745,7 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     if (!init || !init->type)
       diagnostic(loc, "decltype(auto) requires an expression",
                  "E.deduction.decltype");
-    if (!init->parenthesized &&
-        ((init->kind == N::Name && (init->lvalue || init->xvalue)) ||
-         init->kind == N::Field))
-      return init->var->type;
-    if (!init->parenthesized && init->kind == N::Function)
-      return init->type;
-    return init->lvalue || init->xvalue ? ty.ref(init->type, init->xvalue)
-                                        : init->type;
+    return require_input(ty.decltype_of(init, loc));
   }
   if (init && init->kind == N::Init && !init->type) {
     // [dcl.spec.auto] Copy-list deduction replaces auto with

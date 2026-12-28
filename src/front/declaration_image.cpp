@@ -970,12 +970,11 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       return use;
     };
-    auto read_argument =
-        [&](const Json &arg,
-            bool allow_decltype) -> DependentValue::ConceptArg {
+    auto read_argument = [&](const Json &arg,
+                             bool allow_concept) -> DependentValue::ConceptArg {
       auto &kind = arg.at("kind").str();
       if (kind == "concept") {
-        require(allow_decltype && dialect.year >= 26);
+        require(allow_concept && dialect.year >= 26);
         DependentValue::ConceptArg result;
         bool spread = !arg.get("expand").null();
         if (spread)
@@ -989,7 +988,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       require(arg.get("expand").null());
       if (kind == "type-pattern") {
         DependentValue::ConceptArg result;
-        result.pattern = read_pattern(arg, allow_decltype);
+        result.pattern = read_pattern(arg, allow_concept, !allow_concept);
         return result;
       }
       if (kind == "type-parameter") {
@@ -999,13 +998,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       if (kind == "scalar" || kind == "type") {
         auto type = read_local_type(
-            visible, kind == "type" ? arg.at("type") : arg, !allow_decltype);
+            visible, kind == "type" ? arg.at("type") : arg, !allow_concept);
         bool compound = type.is_const || type.ref_or_ptr != K::Void ||
                         !type.member_path.empty();
         require(compound == (kind == "type"));
         return {std::move(type)};
       }
-      require(kind == "value" || (allow_decltype && kind == "decltype"));
+      require(kind == "value" || (!node->callee_index && kind == "decltype"));
       return {std::nullopt, self(self, arg.at("expression"), depth + 1),
               kind == "decltype"};
     };

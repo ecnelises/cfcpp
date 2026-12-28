@@ -935,6 +935,15 @@ and [requirements](../tests/conformance/cases/modules/semantic-call-pack-require
 A zero-length expansion preserves the explicit `<>` and
 [skips substitution of its pattern](../tests/conformance/cases/modules/semantic-call-pack-no-member.cpp).
 
+A [dependent bound](../tests/conformance/cases/modules/semantic-form-pack-offset.cpp)
+can be the only occurrence of a pack in a type argument. The reader
+also records uses inside `decltype` and preserves the distinction between
+[a declared reference](../tests/conformance/cases/modules/semantic-form-pack-forwarding.cpp)
+and [an expression naming it](../tests/conformance/cases/modules/semantic-form-pack-forwarding-lvalue.cpp).
+The operand stays unevaluated, so a
+[called function](../tests/conformance/cases/modules/semantic-form-pack-call-xvalue.cpp)
+can lack a definition. Lookup, substitution and access checking still apply.
+
 A [function template declaration](../tests/conformance/cases/modules/units/semantic_fwd_multiple.cppm)
 sets `declaration_only` in the image's function entry. It carries a
 signature without a return expression. The reader rejects a body or

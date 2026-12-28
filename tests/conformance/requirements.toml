@@ -5029,6 +5029,22 @@ positive = ["modules/semantic-call-pack-values", "modules/semantic-call-pack-inc
 negative = ["diagnostics/module-call-pack-kind", "diagnostics/module-call-pack-arity"]
 boundary = ["modules/semantic-call-pack-zero", "modules/semantic-call-pack-outer-fold", "modules/semantic-call-pack-nested-fold", "modules/semantic-call-pack-folded-sizes", "modules/semantic-call-pack-folded-argument", "modules/semantic-call-pack-outer-mixed", "modules/semantic-call-pack-less", "modules/semantic-call-pack-fold-value"]
 
+[module-call-array-pattern]
+clause = "temp.variadic"
+claim = "Substitute each array bound and pointer or reference layer of an expanded dependent type in a member template-id."
+support = "partial"
+positive = ["modules/semantic-form-pack-bound", "modules/semantic-form-pack-count", "modules/semantic-form-pack-offset", "modules/semantic-form-pack-matrix", "modules/semantic-form-pack-array-ref", "modules/semantic-form-pack-array-ptr", "modules/semantic-form-pack-pointer-array", "modules/semantic-form-pack-values", "modules/semantic-form-pack-qualified-member"]
+negative = ["diagnostics/module-form-pack-zero-bound", "diagnostics/module-form-pack-negative-bound", "diagnostics/module-form-pack-void-array", "diagnostics/module-form-pack-pointer-ref", "diagnostics/module-form-pack-void-reference", "diagnostics/module-form-pack-empty-arity", "diagnostics/module-form-pack-no-member"]
+boundary = ["modules/semantic-form-pack-volatile", "modules/semantic-form-pack-cv-ref", "modules/semantic-form-pack-cv-pointer", "modules/semantic-form-pack-indirect", "modules/semantic-form-pack-top-const", "modules/semantic-form-pack-pointer", "modules/semantic-form-pack-type-size"]
+
+[module-call-decltype-pattern]
+clause = "dcl.type.decltype"
+claim = "Use decltype of each expanded parameter or member call as a template argument with its declared type or expression category."
+support = "partial"
+positive = ["modules/semantic-form-pack-declared", "modules/semantic-form-pack-lvalue", "modules/semantic-form-pack-arithmetic", "modules/semantic-form-pack-forwarding", "modules/semantic-form-pack-const-reference", "modules/semantic-form-pack-address", "modules/semantic-form-pack-dereference", "modules/semantic-form-pack-size", "modules/semantic-form-pack-call"]
+negative = ["diagnostics/module-form-pack-missing", "diagnostics/module-form-pack-deleted", "diagnostics/module-form-pack-private", "diagnostics/module-form-pack-arity"]
+boundary = ["modules/semantic-form-pack-forwarding-lvalue", "modules/semantic-form-pack-const-value", "modules/semantic-form-pack-const-lvalue", "modules/semantic-form-pack-call-ref", "modules/semantic-form-pack-call-xvalue", "modules/semantic-form-pack-empty"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

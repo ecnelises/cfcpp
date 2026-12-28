@@ -137,10 +137,19 @@ Result<void> ValueSubstitution::expand(const DependentValue::ConceptArg &arg,
       *this, arg.expansion, where,
       [&](const ValueSubstitution &element) -> Result<void> {
         if (arg.expression) {
-          auto value = arg.expression->substitute(element);
+          auto operand = element;
+          if (arg.is_decltype)
+            operand.unevaluated = true;
+          auto value = arg.expression->substitute(operand);
           if (!value)
             return std::unexpected(value.error());
-          out.push_back({(*value)->type, *value});
+          if (arg.is_decltype) {
+            auto dt = ctx.types.decltype_of(*value, where);
+            if (!dt)
+              return std::unexpected(dt.error());
+            out.push_back({*dt});
+          } else
+            out.push_back({(*value)->type, *value});
         } else {
           auto &pattern =
               local ? *local : DependentValue::pattern_type(arg.pattern);
