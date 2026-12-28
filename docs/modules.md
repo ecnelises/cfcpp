@@ -774,6 +774,21 @@ and [inline namespaces](../tests/conformance/cases/modules/semantic-nominate-inl
 A [qualified call](../tests/conformance/cases/modules/semantic-nominate-qualno.cpp)
 still suppresses ADL. Bindings outside the provider can require replay.
 
+Exporting a `using` declaration checks the linkage of each target
+at its point of introduction. A [type alias](../tests/conformance/cases/modules/semantic-link-chaina.cpp)
+can name a class with module linkage. Every function in an
+[overload set](../tests/conformance/cases/diagnostics/module-using-overload.cpp)
+must have external linkage. A declaration inside a linkage specification
+can belong to the global module. The optional `global_module` table
+stores names for objects and types and declaration positions for
+individual overloads. The reader verifies both lists and checks the
+exported bindings again. The [provider](../tests/conformance/cases/modules/units/semantic_link_external.cppm)
+can expose `api::add` while keeping `detail::add` out of importer lookup.
+See [export declarations](https://timsong-cpp.github.io/cppwp/n5050/module.interface#5)
+and [module attachment](https://timsong-cpp.github.io/cppwp/n5050/module.unit).
+Cross-provider redeclarations and target symbol identity still need
+separate verification.
+
 A declaration and its definition share a function pattern after merging
 [default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).
 A lone `void` denotes an empty parameter list. Substitution adjusts

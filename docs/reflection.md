@@ -244,6 +244,14 @@ initializers, template instantiation and repeated evaluations can require
 different visibility or injection timing. The staging mechanism covers
 aggregate definitions. Other speculative parser state and nested
 instantiations can still require rollback.
+
+Linkage queries use the [declaration and its owner](https://timsong-cpp.github.io/cppwp/n5050/basic.link).
+An exported class gives its [member functions and static data](../tests/conformance/cases/modules/units/semantic_link_query_member.cppm)
+external linkage. A class with module linkage gives them module linkage.
+Non-static data members have none. Reflected [template specializations](../tests/conformance/cases/modules/units/semantic_link_query_value.cppm)
+use the owning template even when the implementation emits local storage.
+More cases remain for friend redeclarations and mixed module attachments.
+
 [`std::meta::extract`](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.extract)
 checks qualifications on each pointer layer. A pointer to a data member
 or an implicit object function must name the declaring class. To use it

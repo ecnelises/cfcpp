@@ -4831,6 +4831,22 @@ support = "partial"
 positive = ["modules/semantic-nominate-pair", "modules/semantic-nominate-three", "modules/semantic-nominate-nested", "modules/semantic-nominate-qual", "modules/semantic-nominate-alias", "modules/semantic-nominate-inline", "modules/semantic-nominate-pointer", "modules/semantic-nominate-id", "modules/semantic-nominate-qid", "modules/semantic-nominate-adlbetter"]
 boundary = ["modules/semantic-nominate-rev", "modules/semantic-nominate-abs", "modules/semantic-nominate-diamond", "modules/semantic-nominate-same", "modules/semantic-nominate-empty", "modules/semantic-nominate-qualno", "modules/semantic-nominate-cycle"]
 
+[module-using-linkage]
+clause = "module.interface"
+claim = "Check the external linkage of each entity named by an exported using-declaration, preserving type aliases and global module attachments."
+support = "partial"
+positive = ["modules/semantic-link-alias", "modules/semantic-link-tdef", "modules/semantic-link-visible", "modules/semantic-link-deft", "modules/semantic-link-pubobj", "modules/semantic-link-cfun", "modules/semantic-link-cobj", "modules/semantic-link-cxx", "modules/semantic-link-cxxclass", "modules/semantic-link-cxxtpl", "modules/semantic-link-cxxobj", "modules/semantic-link-cmixed", "modules/semantic-link-ctplpair", "modules/semantic-link-ctype", "modules/semantic-link-crecord", "modules/semantic-link-concept", "modules/semantic-link-vcxx", "modules/semantic-link-enumerator", "modules/semantic-link-enunsc", "modules/semantic-link-cvexp", "modules/semantic-link-external"]
+negative = ["diagnostics/module-using-fun", "diagnostics/module-using-obj", "diagnostics/module-using-objext", "diagnostics/module-using-state", "diagnostics/module-using-template", "diagnostics/module-using-var", "diagnostics/module-using-box", "diagnostics/module-using-aliastpl", "diagnostics/module-using-rule", "diagnostics/module-using-overload", "diagnostics/module-using-mixed", "diagnostics/module-using-mult", "diagnostics/module-using-internal", "diagnostics/module-using-internalv", "diagnostics/module-using-intermix", "diagnostics/module-using-enum", "diagnostics/module-using-chainf", "diagnostics/module-using-chaint", "diagnostics/module-using-chaino", "diagnostics/module-using-cxxstatic", "diagnostics/module-using-reexp", "diagnostics/module-using-enprivate", "diagnostics/module-using-enexport", "diagnostics/module-using-anon", "diagnostics/module-using-cxxmixed", "diagnostics/module-using-cv", "diagnostics/module-using-self", "diagnostics/module-using-cyclic"]
+boundary = ["modules/semantic-link-scalar", "modules/semantic-link-chaina", "modules/semantic-link-late", "modules/semantic-link-ordinary", "modules/semantic-link-cchain", "modules/semantic-link-ealias", "modules/semantic-link-shownself", "modules/semantic-link-shownmix", "modules/semantic-link-cxxalias"]
+
+[reflection-module-linkage]
+clause = "meta.reflection.queries"
+claim = "Classify module, internal, external and absent linkage for reflected declarations and specializations using their semantic owners."
+support = "partial"
+years = [26]
+positive = ["modules/semantic-link-query-object", "modules/semantic-link-query-function", "modules/semantic-link-query-record", "modules/semantic-link-query-call", "modules/semantic-link-query-class", "modules/semantic-link-query-nested", "modules/semantic-link-query-pattern"]
+boundary = ["modules/semantic-link-query-member", "modules/semantic-link-query-value", "modules/semantic-link-query-generic", "modules/semantic-link-query-scope"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

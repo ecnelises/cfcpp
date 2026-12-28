@@ -257,6 +257,9 @@ library requirement with a reproducible example.
    preserve qualification, argument packs, and virtual dispatch.
    Imported templates retain [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
    and [using-declaration positions](../tests/conformance/cases/modules/semantic-using-both.cpp).
+   Exported using-declarations check [each overload](../tests/conformance/cases/diagnostics/module-using-mixed.cpp)
+   and retain [global module attachment](../tests/conformance/cases/modules/semantic-link-external.cpp).
+   C++26 reflection queries follow [class and template linkage](../tests/conformance/cases/modules/units/semantic_link_query_pattern.cppm).
    Lookup merges [nominated overload sets](../tests/conformance/cases/modules/semantic-nominate-pointer.cpp)
    and [duplicate paths](../tests/conformance/cases/modules/semantic-nominate-diamond.cpp).
    An unqualified call can add [ADL candidates](../tests/conformance/cases/modules/semantic-lookup-explicit-type.cpp)

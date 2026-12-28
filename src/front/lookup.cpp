@@ -4,6 +4,73 @@
 #include <functional>
 
 namespace cf::front {
+namespace {
+NameLinkage namespace_linkage(const Context &ctx, const string &name,
+                              bool internal, bool exported = false,
+                              unsigned declaration = 0) {
+  if (internal || name.contains("__anonymous"))
+    return NameLinkage::Internal;
+  if (!ctx.modules || !name.starts_with("__cf_module_") || exported)
+    return NameLinkage::External;
+  auto &m = *ctx.modules;
+  // A function name can denote overloads with different attachments.
+  bool external = declaration ? m.global_overloads.contains(declaration)
+                              : m.global_names.contains(name) ||
+                                    m.exported_names.contains(name);
+  return external ? NameLinkage::External : NameLinkage::Module;
+}
+} // namespace
+
+// [basic.link] Linkage belongs to the name of the declared entity.
+// The object-file symbol can vary across targets and instantiations.
+NameLinkage name_linkage(const Context &ctx, const Template &def) {
+  if (def.owner)
+    return name_linkage(ctx, def.owner->type);
+  if (def.friend_class && def.friend_class->type)
+    return name_linkage(ctx, def.friend_class->type);
+  return namespace_linkage(ctx, def.name, def.unit_local, def.exported,
+                           def.first_declaration);
+}
+
+NameLinkage name_linkage(const Context &ctx, Ty type) {
+  if (!type || type->plain != type || (!type->object() && type->k != K::Enum))
+    return NameLinkage::None;
+  if (type->object()) {
+    auto &r = *type->record;
+    if (r.enclosing_function || r.lambda)
+      return NameLinkage::None;
+    if (r.enclosing)
+      return name_linkage(ctx, r.enclosing->type);
+    if (r.primary_template)
+      return name_linkage(ctx, *r.primary_template);
+  } else if (auto it = ctx.type_access.find(type->name);
+             it != ctx.type_access.end() && it->second.first)
+    return name_linkage(ctx, it->second.first->type);
+  if (type->name.contains(".__local."))
+    return NameLinkage::None;
+  return namespace_linkage(ctx, type->name, type->unit_local);
+}
+
+NameLinkage name_linkage(const Context &ctx, const Function &f) {
+  if (f.owner)
+    return name_linkage(ctx, f.owner->type);
+  if (f.pattern)
+    return name_linkage(ctx, *f.pattern);
+  if (f.defined && !f.hidden_in.empty() && !f.local && !f.exported &&
+      !f.c_link && !f.hidden_in.front()->enclosing_function)
+    return name_linkage(ctx, f.hidden_in.front()->type);
+  return namespace_linkage(ctx, f.name, f.unit_local(), f.c_link || f.exported,
+                           f.first_declaration);
+}
+
+NameLinkage name_linkage(const Context &ctx, const Variable &v) {
+  if (v.storage != Storage::Global || v.block_static)
+    return NameLinkage::None;
+  if (v.owner)
+    return name_linkage(ctx, v.owner->type);
+  return namespace_linkage(ctx, v.name, v.unit_local(), v.c_link);
+}
+
 void DeclarationIndex::bind(Map<Point> &table, const string &path,
                             const Loc &loc, unsigned import_point) {
   auto [entry, added] = table.try_emplace(path);

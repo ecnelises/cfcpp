@@ -351,21 +351,27 @@ uint64_t ReflectionStore::query(EvaluationContext &evaluation, ir::VM &vm,
            (v->storage == Storage::Local || v->storage == Storage::Parameter);
   if (name == "has_c_language_linkage")
     return (f && f->c_link) || (v && v->c_link);
-  if (name == "has_module_linkage")
-    return f && f->symbol.starts_with("_ZW");
-  if (name == "has_external_linkage" || name == "has_linkage" ||
-      name == "has_internal_linkage") {
-    bool linkage = f || def ||
-                   (k == Entity::Variable && v->storage == Storage::Global &&
-                    !v->block_static) ||
-                   (k == Entity::Type && !r.fn && t->plain == t &&
-                    (t->object() || t->k == K::Enum)) ||
-                   (k == Namespace && !r.name.empty());
-    bool internal = (f && f->local) ||
-                    (k == Entity::Variable && !r.owner && v->is_static) ||
-                    r.name.contains("__anonymous");
-    return linkage && (name == "has_linkage" ||
-                       (name == "has_internal_linkage") == internal);
+  if (name == "has_module_linkage" || name == "has_external_linkage" ||
+      name == "has_linkage" || name == "has_internal_linkage") {
+    NameLinkage linkage = NameLinkage::None;
+    if (f)
+      linkage = name_linkage(ctx, *f);
+    else if (def)
+      linkage = name_linkage(ctx, *def);
+    else if (k == Entity::Variable)
+      linkage =
+          r.pattern ? name_linkage(ctx, *r.pattern) : name_linkage(ctx, *v);
+    else if (k == Entity::Type && !r.fn)
+      linkage = name_linkage(ctx, t);
+    else if (k == Namespace && !r.name.empty())
+      linkage = r.name.contains("__anonymous") ? NameLinkage::Internal
+                                               : NameLinkage::External;
+    if (name == "has_linkage")
+      return linkage != NameLinkage::None;
+    if (name == "has_module_linkage")
+      return linkage == NameLinkage::Module;
+    return linkage == (name == "has_external_linkage" ? NameLinkage::External
+                                                      : NameLinkage::Internal);
   }
   if (name == "is_complete_type" || name == "is_enumerable_type") {
     if (!r.represents_type())

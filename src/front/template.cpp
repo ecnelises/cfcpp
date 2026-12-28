@@ -2326,7 +2326,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
                        (!def.partial || (!def.variable && class_id));
     if (qualified_member && def.params.empty() && !def.variable)
       def.partial = omitted != 0;
-    if (!owner && !qualified_member && module_scope) {
+    if (!owner && !qualified_member) {
       def.unit_local =
           ns.contains("__anonymous") ||
           std::any_of(tokens.begin() + start, tokens.begin() + match,

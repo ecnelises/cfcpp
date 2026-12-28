@@ -2,6 +2,12 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+enum class NameLinkage { None, Internal, Module, External };
+NameLinkage name_linkage(const Context &ctx, const Function &f);
+NameLinkage name_linkage(const Context &ctx, const Template &def);
+NameLinkage name_linkage(const Context &ctx, const Variable &v);
+NameLinkage name_linkage(const Context &ctx, Ty type);
+
 // Gather exclusions while parsing the callee. The overload attempt starts
 // only after its arguments have been parsed, possibly after nested calls.
 struct LookupExclusion {

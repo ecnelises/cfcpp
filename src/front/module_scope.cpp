@@ -32,14 +32,16 @@ void ModuleScope::publish_function(Context &ctx, const string &name,
                                    Function &function) {
   // A using-declaration can publish a binding in another namespace.
   ctx.modules->exported_names.insert(name);
-  function.exported = true;
+  if (name == function.name)
+    function.exported = true;
   extend(binding(name).functions, Overloads{&function});
 }
 
 void ModuleScope::publish_template(Context &ctx, const string &name,
                                    Template &pattern) {
   ctx.modules->exported_names.insert(name);
-  pattern.exported = true;
+  if (name == pattern.name)
+    pattern.exported = true;
   extend(binding(name).templates, vector<Template *>{&pattern});
 }
 
@@ -451,6 +453,18 @@ void Parser::publish(const string &name, Ty type, Variable *value,
   }
   if (!module_scope)
     return;
+  // Declarations in a linkage specification belong to the global
+  // module, even when the enclosing namespace uses a module prefix.
+  if (linkage_spec) {
+    auto &m = *ctx.modules;
+    if (function && name == function->name)
+      m.global_overloads.insert(function->first_declaration);
+    else if (definition && name == definition->name)
+      m.global_overloads.insert(definition->first_declaration);
+    else if ((value && value->name == name) ||
+             (type && type->plain->name == name))
+      m.global_names.insert(name);
+  }
   if (value) {
     // An extern redeclaration can retain the old binding. Conversely
     // a definition after an exported extern can complete its type.

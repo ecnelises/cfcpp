@@ -3487,6 +3487,45 @@ export template<class T> struct Box {
                     self.diagnostic(code, *flags, "-fsyntax-only", "--module-file=api.cfmi",
                                     "use.cpp")
 
+        def test_semantic_linkage(self):
+            self.check_semantic_program("semantic_link_external", "semantic-link-external")
+            self.check_template_bindings(
+                ("link-alias", "link-tdef", "link-chaina", "link-visible", "link-deft",
+                 "link-cxxclass", "link-ctype", "link-cxxobj", "link-cxxtpl", "link-ctplpair",
+                 "link-cmixed", "link-cchain", "link-crecord", "link-concept", "link-vcxx",
+                 "link-late", "link-ordinary", "link-shownmix", "link-shownself"),
+                lambda name, items: [])
+
+        def test_semantic_global_attachment(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_link_external.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_link_external.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_link_external.cppm").unlink()
+            image = json.loads((self.path / "api.cfmi").read_text())
+            decls = image["units"][0]["declarations"]
+            global_module = decls["global_module"]
+            self.assertEqual(global_module["names"], ["detail::input", "detail::offset"])
+            orders = {f["name"]: f["order"] for f in decls["functions"]}
+            self.assertEqual(global_module["overloads"], sorted(orders.values()))
+            self.assertFalse(any(f["exported"] for f in decls["functions"]))
+            self.write("use.cpp", "import semantic_link_external; int f(){return detail::add(1);}")
+            self.diagnostic("E.lookup.name", *flags, "-fsyntax-only",
+                            "--module-file=api.cfmi", "use.cpp")
+            self.write("use.cpp", "import semantic_link_external;")
+            order = orders["detail::twice"]
+            intro = next(u["order"] for u in decls["using_declarations"] if "order" in u)
+            for change in ({"names": ["unknown"]}, {"names": ["api::input"]},
+                           {"names": ["detail::offset"] * 2}, {"overloads": [0]},
+                           {"overloads": [intro]}, {"overloads": [order, order]},
+                           {"overloads": [order]}):
+                with self.subTest(change=change):
+                    bad = copy.deepcopy(image)
+                    bad["units"][0]["declarations"]["global_module"].update(change)
+                    self.write("bad.cfmi", json.dumps(bad))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_using_positions(self):
             flags = ("--target=vm", "-std=c++20")
             self.fixture("semantic_using_repeated.cppm")

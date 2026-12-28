@@ -2774,6 +2774,15 @@ Json ModuleDeclarations::json() const {
               {"aliases", std::move(types)},
               {"templates", std::move(patterns)},
               {"functions", std::move(declarations)}};
+  if (!global_names.empty() || !global_overloads.empty()) {
+    Json::Array names, overloads;
+    for (auto &id : global_names)
+      names.emplace_back(id);
+    for (auto order : global_overloads)
+      overloads.emplace_back(order);
+    result["global_module"] =
+        Json{{"names", std::move(names)}, {"overloads", std::move(overloads)}};
+  }
   if (!ns_aliases.empty())
     result["namespace_aliases"] = std::move(ns_aliases);
   if (!enum_list.empty())
@@ -4186,6 +4195,26 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             bool(f.return_expr));
     f.order = read_order(row);
     result.functions.push_back(std::move(f));
+  }
+  if (auto &global = stored.get("global_module"); !global.null()) {
+    FileSet names;
+    for (auto &item : global.at("names").array()) {
+      auto &id = item.str();
+      require((result.records.contains(id) || result.enums.contains(id) ||
+               result.objects.contains(id)) &&
+              names.insert(id).second);
+      result.global_names.push_back(id);
+    }
+    // Only the function and template positions have been read so far.
+    // A using-declaration's introduction cannot be a global attachment.
+    std::unordered_set<unsigned> seen;
+    for (auto &item : global.at("overloads").array()) {
+      auto order = item.integer();
+      require(order > 0 && size_t(order) <= count &&
+              positions.contains(unsigned(order)) &&
+              seen.insert(unsigned(order)).second);
+      result.global_overloads.push_back(unsigned(order));
+    }
   }
   if (!stored.get("using_directives").null())
     for (auto &row : stored.at("using_directives").array()) {

@@ -157,6 +157,8 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
                            const Args &values) {
   alias(name, t, loc);
   bool local = block_scope();
+  if (!local && !owner && module_scope)
+    ctx.modules->type_aliases.insert(qualify(name));
   if (ctx.opt.dialect.year < 26 || (!local && values.empty()))
     return;
   auto &store = reflections(ctx);
@@ -180,6 +182,14 @@ void Parser::import_enumerator(Variable *member, const Loc &loc) {
 
 void Parser::using_decl() {
   auto loc = need("using").loc;
+  auto require_external = [&](const auto &entity) {
+    if (exporting && module_scope && !owner && !fn &&
+        name_linkage(ctx, entity) != NameLinkage::External)
+      diagnostic(loc,
+                 "an exported using-declaration must name an entity "
+                 "with external linkage or a type alias",
+                 "E.module.linkage");
+  };
   if (take("enum")) {
     Ty type = nullptr;
     if (is("[:") || ((is("typename") || is("template")) && is("[:", 1)) ||
@@ -218,6 +228,8 @@ void Parser::using_decl() {
     if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
       diagnostic(loc, "using enum requires a defined enumeration",
                  "E.enum.using");
+    if (!ctx.enumerators.at(type->plain).empty())
+      require_external(type->plain);
     for (auto member : ctx.enumerators.at(type->plain))
       import_enumerator(member, loc);
     if (owner && !fn &&
@@ -293,6 +305,14 @@ void Parser::using_decl() {
             }
           if (resolved_target.empty())
             resolved_target = t->name;
+          auto &m = *ctx.modules;
+          auto source = m.type_declarations.find(resolved_target);
+          if (m.type_aliases.contains(source == m.type_declarations.end()
+                                          ? resolved_target
+                                          : source->second))
+            m.type_aliases.insert(qualify(unqualified(name)));
+          else
+            require_external(t);
         }
         alias(unqualified(name), t, loc);
         if (record_using) {
@@ -305,6 +325,10 @@ void Parser::using_decl() {
         }
       } else if (auto v = lookup(name)) {
         require_access(*v, loc);
+        if (v->storage == Storage::Enumerator)
+          require_external(v->type->plain);
+        else
+          require_external(*v);
         // A namespace binding must survive delayed parsing and template
         // instantiation. Keep the original object and its linkage.
         auto id = unqualified(name);
@@ -339,12 +363,14 @@ void Parser::using_decl() {
             scopes.back().using_functions[id].push_back(path);
           } else {
             auto add = [&](auto &sequence, auto items) {
-              for (auto item : items)
+              for (auto item : items) {
+                require_external(*item);
                 if (std::ranges::find(sequence, item) == sequence.end()) {
                   sequence.push_back(item);
                   ctx.declarations.introduce(qualify(id),
                                              item->first_declaration, loc);
                 }
+              }
             };
             if (!set.empty()) {
               add(ctx.overloads[qualify(id)], set);

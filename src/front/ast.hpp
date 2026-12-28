@@ -769,6 +769,10 @@ struct ModuleVisibility {
   Map<string> type_declarations;
   Map<FileSet> visible;
   FileSet headers, exported_names;
+  // Aliases can name a non-exported type. Global module attachment
+  // belongs to each overload, independently of a using-declaration.
+  FileSet type_aliases, global_names;
+  std::unordered_set<unsigned> global_overloads;
 };
 struct MemberDefinition {
   Tokens tokens;

@@ -639,6 +639,10 @@ struct ModuleDeclarations {
   std::map<string, Object> objects;
   vector<Signature> functions;
   vector<TypeTemplate> templates;
+  // Names and overload positions relative to this unit. These
+  // declarations are attached to the global module.
+  vector<string> global_names;
+  vector<unsigned> global_overloads;
   vector<Specialization> specializations;
   vector<VariableSpecialization> var_specializations;
   vector<UsingDeclaration> using_declarations;

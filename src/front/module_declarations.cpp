@@ -380,7 +380,7 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
       unsupported(u.loc, "external using-declarations");
     auto rel_name = u.name.substr(prefix.size());
     auto rel_target = u.target.substr(prefix.size());
-    if (u.entity && u.name == u.target)
+    if (u.name == u.target)
       continue;
     auto prev =
         std::ranges::find_if(result.using_declarations, [&](const auto &entry) {
@@ -624,17 +624,34 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     return unsigned(std::upper_bound(points.begin(), points.end(), epoch) -
                     points.begin());
   };
+  for (auto &id : ctx.modules->global_names) {
+    if (!id.starts_with(prefix))
+      continue;
+    auto name = id.substr(prefix.size());
+    if (result.records.contains(name) || result.enums.contains(name) ||
+        result.objects.contains(name))
+      result.global_names.push_back(std::move(name));
+  }
+  std::ranges::sort(result.global_names);
+  auto declaration_order = [&](unsigned epoch) {
+    auto order = rank(epoch);
+    if (ctx.modules->global_overloads.contains(epoch))
+      result.global_overloads.push_back(order);
+    return order;
+  };
   for (auto &entry : result.templates) {
-    entry.order = rank(entry.order);
+    entry.order = declaration_order(entry.order);
     entry.definition_order = rank(entry.definition_order);
   }
   for (auto &fn : result.functions)
-    fn.order = rank(fn.order);
+    fn.order = declaration_order(fn.order);
+  std::ranges::sort(result.global_overloads);
   for (auto &ue : result.using_enums) {
     auto it = result.enums.find(ue.enum_name);
     if (it == result.enums.end() || !it->second.defined)
       unsupported(ue.location, "using enum target '" + ue.enum_name + "'");
   }
+  FileSet introduced_types;
   for (auto &u : result.using_declarations) {
     if (u.order) {
       u.entity = rank(u.entity);
@@ -643,8 +660,10 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     if (u.kind == "type") {
       if (!result.enums.contains(u.target) &&
           !result.records.contains(u.target) &&
-          !result.aliases.contains(u.target))
+          !result.aliases.contains(u.target) &&
+          !introduced_types.contains(u.target))
         unsupported(u.location, "using-declaration target '" + u.target + "'");
+      introduced_types.insert(u.name);
     } else if (u.kind == "object") {
       if (!result.objects.contains(u.target))
         unsupported(u.location, "using-declaration target '" + u.target + "'");
@@ -1403,6 +1422,10 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   if (count > UINT_MAX - base)
     fail({}, "too many declarations in module interface", "E.module.image");
   ctx.declarations.epoch += unsigned(count);
+  for (auto &id : global_names)
+    ctx.modules->global_names.insert(path(id));
+  for (auto order : global_overloads)
+    ctx.modules->global_overloads.insert(base + order);
   restore_templates(ctx, scope, base);
   auto spec_records = declare_specializations(ctx, scope);
   define_records(ctx, scope, spec_records);
@@ -1576,6 +1599,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         !ctx.names.emplace(id, type).second)
       fail(alias.location, "conflicting module alias", "E.module.image");
     ctx.declarations.bind(ctx.declarations.types, id, alias.location);
+    ctx.modules->type_aliases.insert(id);
     if (ctx.opt.dialect.year >= 26)
       reflections(ctx).locations.try_emplace(id, alias.location);
     if (alias.exported)
@@ -1618,6 +1642,10 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         !ctx.enumerators.contains(it->second->plain))
       fail(ue.location, "unknown enumeration in using enum", "E.module.image");
     for (auto *member : ctx.enumerators.at(it->second->plain)) {
+      if (ue.exported &&
+          name_linkage(ctx, it->second->plain) != NameLinkage::External)
+        fail(ue.location, "invalid linkage in exported using enum",
+             "E.module.image");
       auto id = sp + "::" + member->name;
       auto [ins, added] = ctx.globals.emplace(id, member);
       if (!added && ins->second != member)
@@ -1628,6 +1656,11 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         scope.publish_object(ctx, id, *member);
     }
   }
+  auto check_using = [&](const UsingDeclaration &u, const auto &entity) {
+    if (u.exported && name_linkage(ctx, entity) != NameLinkage::External)
+      fail(u.location, "invalid linkage in exported using-declaration",
+           "E.module.image");
+  };
   for (auto &u : using_declarations) {
     auto id = path(u.name);
     auto target = path(u.target);
@@ -1640,6 +1673,10 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         fail(u.location, "conflicting type using-declaration",
              "E.module.image");
       ctx.declarations.bind(ctx.declarations.types, id, u.location);
+      if (ctx.modules->type_aliases.contains(target))
+        ctx.modules->type_aliases.insert(id);
+      else
+        check_using(u, it->second);
       if (u.exported)
         scope.publish_type(ctx, id, it->second);
     } else if (u.kind == "object") {
@@ -1652,6 +1689,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         fail(u.location, "conflicting object using-declaration",
              "E.module.image");
       ctx.declarations.bind(ctx.declarations.objects, id, u.location);
+      check_using(u, *it->second);
       if (u.exported)
         scope.publish_object(ctx, id, *it->second);
     } else if (u.kind == "enumerator") {
@@ -1664,6 +1702,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         fail(u.location, "conflicting enumerator using-declaration",
              "E.module.image");
       ctx.declarations.bind(ctx.declarations.objects, id, u.location);
+      check_using(u, it->second->type->plain);
       if (u.exported)
         scope.publish_object(ctx, id, *it->second);
     } else if (u.kind == "function") {
@@ -1683,6 +1722,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
           ctx.declarations.introduce(id, f->first_declaration, u.location,
                                      u.order ? base + u.order : 0);
         }
+        check_using(u, *f);
         if (u.exported)
           scope.publish_function(ctx, id, *f);
       }
@@ -1706,6 +1746,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
           ctx.declarations.introduce(id, def->first_declaration, u.location,
                                      u.order ? base + u.order : 0);
         }
+        check_using(u, *def);
         if (u.exported)
           scope.publish_template(ctx, id, *def);
       }
