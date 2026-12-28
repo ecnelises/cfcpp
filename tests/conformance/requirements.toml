@@ -4728,6 +4728,14 @@ positive = ["library/reflect-dtor-splice", "language/dtor-id-reflected"]
 negative = ["diagnostics/dtor-id-splice", "diagnostics/dtor-id-decltype-left"]
 boundary = ["diagnostics/dtor-id-decltype", "language/dtor-id-cv"]
 
+[qualifier-type-only]
+clause = "basic.lookup.qual"
+claim = "Ignore block variables, function names and namespace objects when looking for a type before scope resolution or after a destructor tilde."
+support = "partial"
+positive = ["language/lookup-typeonly-local", "language/lookup-typeonly-block", "language/lookup-typeonly-call", "language/lookup-typeonly-param", "language/lookup-typeonly-meminit", "language/lookup-typeonly-cv"]
+negative = ["diagnostics/lookup-typeonly-type", "diagnostics/lookup-typeonly-ambiguous", "diagnostics/lookup-typeonly-ordinary", "diagnostics/lookup-typeonly-alternative"]
+boundary = ["language/lookup-typeonly-function", "language/lookup-typeonly-direct", "language/lookup-typeonly-using", "language/lookup-typeonly-overloads", "language/lookup-typeonly-destroy", "language/lookup-typeonly-dtor", "language/lookup-typeonly-control", "language/lookup-typeonly-alternative"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

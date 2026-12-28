@@ -249,7 +249,7 @@ vector<Template *> Parser::declarator_templates(const string &name,
 vector<string>
 Parser::namespace_paths(const string &start, const string &id, bool qualified,
                         const std::function<bool(const string &)> &visible,
-                        unsigned limit) const {
+                        unsigned limit, LookupKind kind) const {
   vector<string> result;
   auto collect = [&](const string &scope) {
     string path = scope.empty() ? id : scope + "::" + id;
@@ -295,7 +295,7 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
         if (context.hidden_header_name(path))
           continue;
         found |= visible(path) ||
-                 (ctx.globals.contains(path) &&
+                 (kind == LookupKind::Ordinary && ctx.globals.contains(path) &&
                   context.visible(ctx.declarations.objects, path)) ||
                  (ctx.names.contains(path) &&
                   context.visible(ctx.declarations.types, path));
@@ -378,7 +378,7 @@ std::optional<string> Parser::namespace_target(const string &name,
 // A using-declaration can give the same entity several paths.
 // Different functions still belong to one overload set.
 vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
-                                      bool as_template) const {
+                                      bool as_template, LookupKind kind) const {
   auto chain = paths(name, as_template);
   bool qualified = name.contains("::");
   auto limit = definition_epoch();
@@ -389,9 +389,12 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
     return chain;
   auto context = semantic_context();
   auto visible = [&](const string &path) {
-    return (ctx.names.contains(path) &&
-            context.visible(ctx.declarations.types, path)) ||
-           (ctx.globals.contains(path) &&
+    if (ctx.names.contains(path) &&
+        context.visible(ctx.declarations.types, path))
+      return true;
+    if (kind == LookupKind::TypeOnly)
+      return as_template && visible_template(path, limit);
+    return (ctx.globals.contains(path) &&
             context.visible(ctx.declarations.objects, path)) ||
            visible_template(path, limit) ||
            (ctx.overloads.contains(path) &&
@@ -408,13 +411,14 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
     // D<T>::B with B<T>. Preserve that specialization when following
     // namespace directives or searching an inline namespace set.
     auto id = unqualified(path);
-    auto group = namespace_paths(scope, id, qualified, visible, limit);
+    auto group = namespace_paths(scope, id, qualified, visible, limit, kind);
     if (!use || group.size() < 2)
       return group;
     auto identity = [&](const string &key) {
       auto object = ctx.globals.find(key);
       auto type = ctx.names.find(key);
-      return std::pair{object == ctx.globals.end() ||
+      return std::pair{kind == LookupKind::TypeOnly ||
+                               object == ctx.globals.end() ||
                                !context.visible(ctx.declarations.objects, key)
                            ? nullptr
                            : object->second,

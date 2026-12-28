@@ -254,12 +254,14 @@ class Parser {
   vector<Template *> nominable_templates(const string &name) const;
   vector<Template *> declarator_templates(const string &name,
                                           const Loc &use) const;
+  enum class LookupKind { Ordinary, TypeOnly };
   vector<string>
   namespace_paths(const string &start, const string &id, bool qualified,
                   const std::function<bool(const string &)> &visible,
-                  unsigned limit) const;
+                  unsigned limit, LookupKind kind = LookupKind::Ordinary) const;
   vector<string> ordinary_paths(const string &name, const Loc *use,
-                                bool as_template = false) const;
+                                bool as_template = false,
+                                LookupKind kind = LookupKind::Ordinary) const;
   struct MemberId {
     Ty conversion = nullptr;
     Ty destructor = nullptr;
@@ -271,7 +273,8 @@ class Parser {
                       string prefix = {});
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
-                 const Loc *use = nullptr) const;
+                 const Loc *use = nullptr,
+                 LookupKind kind = LookupKind::Ordinary) const;
   Variable *implicit_field(const string &name, bool as_template = false) const;
   Variable *lookup(const string &name, const Loc *use = nullptr) const;
   Variable *lookup_field(Record *record, const string &name,

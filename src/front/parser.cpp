@@ -443,7 +443,7 @@ size_t Parser::following_scope(size_t first) const {
 // up its next component. A using-directive may have introduced the first
 // namespace under a shorter spelling than its canonical path.
 Ty Parser::resolve_qualifier(string &name, const Loc &loc) const {
-  if (auto type = lookup_type(name)) {
+  if (auto type = lookup_type(name, false, &loc, LookupKind::TypeOnly)) {
     complete_class(type, loc);
     name = (type->object() || type->k == K::Enum) &&
                    !type->plain->name.starts_with("::")
@@ -464,8 +464,9 @@ bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
                              const MemberId *qualified) {
   bool arguments = is("<");
   auto matches = [&](const string &name) {
-    auto type = arguments ? template_type(name, id.loc, true)
-                          : lookup_type(name, false, &id.loc);
+    auto type = arguments
+                    ? template_type(name, id.loc, true)
+                    : lookup_type(name, false, &id.loc, LookupKind::TypeOnly);
     if (!type || type->ref() || type->plain != target)
       return false;
     if (!arguments)
@@ -486,10 +487,35 @@ bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
       auto path = member_path(ctx, found, id.text, arguments);
       if (!arguments && path == found->name && found->type == target)
         return true;
-      if (!arguments || ctx.generic.contains(path)) {
+      if (!arguments)
+        return matches("::" + path) || matches(id.text);
+      if (ctx.generic.contains(path)) {
+        // A member template and a lexical template can give different
+        // interpretations of the same template-id. Retry only if there
+        // is another declaration to bind the arguments to.
+        auto alternative = [&] {
+          auto local =
+              lookup_type(id.text, true, &id.loc, LookupKind::TypeOnly);
+          if (local && local->k == K::Deduced)
+            return true;
+          for (auto &other :
+               ordinary_paths(id.text, &id.loc, true, LookupKind::TypeOnly))
+            if (other != path && ctx.generic.contains(other))
+              return true;
+          return false;
+        };
         auto start = pos;
-        if (matches("::" + path))
-          return true;
+        try {
+          if (matches("::" + path))
+            return true;
+        } catch (const Error &) {
+          if (!alternative())
+            throw;
+          pos = start;
+          return matches(id.text);
+        }
+        if (!alternative())
+          return false;
         pos = start;
       }
     }
@@ -632,8 +658,8 @@ Record *Parser::parameter_member(const Scope &scope, const string &name,
   return nullptr;
 }
 
-Ty Parser::lookup_type(const string &name, bool as_template,
-                       const Loc *use) const {
+Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
+                       LookupKind kind) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto base = parameter_member(*it, name, use, as_template)) {
       auto found = ctx.names.find(member_path(ctx, base, name, as_template));
@@ -641,12 +667,16 @@ Ty Parser::lookup_type(const string &name, bool as_template,
     }
     if (auto t = it->names.find(name); t != it->names.end()) {
       if (!as_template && t->second->deduction &&
-          t->second->deduction->variable)
+          t->second->deduction->variable) {
+        if (kind == LookupKind::TypeOnly)
+          continue;
         return nullptr;
+      }
       return t->second;
     }
-    if (it->vars.contains(name) || it->block_functions.contains(name) ||
-        it->using_functions.contains(name))
+    if (kind == LookupKind::Ordinary &&
+        (it->vars.contains(name) || it->block_functions.contains(name) ||
+         it->using_functions.contains(name)))
       return nullptr;
   }
   if (owner && (unqualified(owner->name) == name ||
@@ -654,7 +684,7 @@ Ty Parser::lookup_type(const string &name, bool as_template,
     return owner->type;
   auto context = semantic_context();
   for (auto &p : use || context.definition
-                     ? ordinary_paths(name, use, as_template)
+                     ? ordinary_paths(name, use, as_template, kind)
                      : paths(name, as_template)) {
     if (static_initializer) {
       auto &declared = static_initializer->owner->declared_types;

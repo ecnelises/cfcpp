@@ -28,6 +28,22 @@ variable and type identities at ordinary uses. In the [regression](../tests/fron
 produce `E.lookup.ambiguous`. Two paths to the same object work, and
 functions remain available for overload resolution.
 
+A qualifier and a destructor name constrain what lookup can find.
+[Type-only lookup](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.qual)
+filters objects and functions while searching each scope. The same
+filter applies to the direct result of a namespace search and to names
+introduced by a using-directive. A [local variable](../tests/conformance/cases/language/lookup-typeonly-local.cpp)
+can still supply the value in an expression that also uses the hidden
+alias as a qualifier. [Distinct types](../tests/conformance/cases/diagnostics/lookup-typeonly-ambiguous.cpp)
+remain ambiguous.
+
+For a destructor template-id, the [lexical alias](../tests/conformance/cases/language/lookup-typeonly-alternative.cpp)
+can name the receiver when the member template cannot accept the
+arguments. This follows the interpretation in [basic.lookup.qual]/4
+that one successful lookup can identify the type. In C++23 mode
+MSVC 19.52, GCC 14 and Clang 19 rejected this example. Keep that
+difference visible when comparing reference results.
+
 For [dependent calls](standards.md#dependent-calls),
 the saved template tokens carry a declaration sequence number. Nested
 replay keeps the original number. Ordinary lookup checks it both when
