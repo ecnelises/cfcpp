@@ -69,27 +69,38 @@ Expr evaluate(Context &ctx, Expr e) {
   auto type = e->type;
   const auto &loc = e->loc;
   bool glvalue = e->lvalue || e->xvalue;
-  // Keep a relocation for pointers whose stride can exceed the storage
-  // extent of a base. Rebuilding the address with a plain addition would
-  // lose both the physical bound and the one-past designation.
-  bool base_pointer = type->ptr() && type->elem->object() &&
-                      !type->elem->incomplete() &&
-                      type->elem->record->base_size() < type->elem->size();
-  if (!glvalue && (type->object() || type->member_function() || base_pointer)) {
-    // Only publish a backing image once evaluation succeeds. A failed
-    // trial in a template may instead promote the enclosing function.
-    Variable value{"<immediate>", type, loc, Storage::Global};
-    value.symbol = ".Lcf.immediate." + to_string(ctx.unique++);
-    value.constant = value.is_static = true;
-    value.init = e;
-    static_initialize(ctx, value, true);
-    return publish(ctx, std::move(value));
-  }
+  auto result = [&](Expr address) {
+    if (!glvalue)
+      return address;
+    auto object = ctx.make(N::Deref, loc, type, {address}, "*");
+    object->lvalue = e->lvalue;
+    object->xvalue = e->xvalue;
+    return object;
+  };
 
-  // A glvalue is materialized as the identity of its referent. Evaluating
-  // the lvalue-to-rvalue conversion here would also read mutable globals.
+  // Evaluate the identity of a glvalue without reading its referent.
+  // A symbol and a byte offset cannot distinguish a member's one-past
+  // pointer from its neighbor or preserve an active union alternative.
   auto source =
       glvalue ? ctx.make(N::Address, loc, ctx.types.ptr(type), {e}) : e;
+  auto stored = source->type;
+  if (stored->object() || stored->member_function() ||
+      (stored->ptr() && stored->elem->k != K::Fn)) {
+    // Only publish a backing image once evaluation succeeds. A failed
+    // trial in a template may instead promote the enclosing function.
+    Variable value{"<immediate>", stored, loc, Storage::Global};
+    value.symbol = ".Lcf.immediate." + to_string(ctx.unique++);
+    value.constant = value.is_static = true;
+    value.init = source;
+    static_initialize(ctx, value, true);
+    if (stored->ptr() && value.image->fixups.empty()) {
+      if (glvalue)
+        fail(loc, "invalid constant reference", "E.constexpr");
+      return ctx.literal(loc, stored, 0);
+    }
+    return result(publish(ctx, std::move(value)));
+  }
+
   auto c = *try_constant(ctx, source, true);
   if (type->k == K::Void)
     return ctx.make(N::Cast, loc, type,
@@ -100,15 +111,10 @@ Expr evaluate(Context &ctx, Expr e) {
     return ctx.literal(loc, type, c.bits);
   }
   check_address(ctx, c.address, loc);
-  auto address = ctx.make(N::ConstantAddress, loc, source->type, {}, c.address);
+  auto address = ctx.make(N::ConstantAddress, loc, stored, {}, c.address);
   address->bits = uint64_t(c.offset);
   address->address_packing = c.packing;
-  if (!glvalue)
-    return address;
-  auto result = ctx.make(N::Deref, loc, type, {address}, "*");
-  result->lvalue = e->lvalue;
-  result->xvalue = e->xvalue;
-  return result;
+  return result(address);
 }
 } // namespace
 

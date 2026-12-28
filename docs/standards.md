@@ -30,6 +30,18 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Subobjects returned by immediate invocations
+
+An [immediate function](../src/front/immediate.cpp) can return a
+pointer into a global object or a reference to one of its parts.
+The evaluator keeps the subobject bounds, array stride and any
+active union path in a relocation. It takes a reference's address
+without reading the referenced object. This preserves the difference
+between the end of [one row](../tests/conformance/cases/language/immediate-origin-nested.cpp)
+and the start of its neighbor during subsequent run-time evaluation.
+The VM diagnoses [a read beyond a scalar member](../tests/conformance/cases/vm/immediate-origin-pointer.cpp)
+even when the next member occupies that address.
+
 ## C++26 pack indexing
 
 Both [pack-index-expressions](https://timsong-cpp.github.io/cppwp/n5050/expr.prim.pack.index)
