@@ -27,6 +27,10 @@ string Parser::pack_index(const string &name, Loc loc) {
 // substitution failure in a deduction context.
 Result<size_t> checked_pack_index(Context &ctx, Expr index, size_t count,
                                   const Loc &loc) {
+  // Typed template substitution can reach this check without reparsing
+  // the original pack-index-expression or pack-index-specifier.
+  if (ctx.opt.dialect.year < 26)
+    return failure("pack indexing requires C++26", "E.version", loc);
   auto type = index->type;
   if (!type || (!type->integral() && !(type->k == K::Enum && !type->scoped)))
     return failure("pack index must be integral or unscoped enumeration",
