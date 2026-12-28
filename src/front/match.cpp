@@ -1096,6 +1096,15 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
       return declared ? declared->name == actual_name
                       : unqualified(actual_name) == name;
     };
+    // [temp.deduct.type] A non-final expansion makes the entire
+    // template-argument-list non-deduced. Its template-name can still
+    // bind a template template parameter independently.
+    bool non_deduced_list =
+        nested.size() > 1 &&
+        std::ranges::any_of(std::span(nested).first(nested.size() - 1),
+                            [](const auto &part) {
+                              return !part.empty() && part.back().is("...");
+                            });
     auto match_instance = [&](TemplateMatch &candidate, Ty type) {
       auto it = parser.ctx.instances.find(type);
       if (it != parser.ctx.instances.end() && parameter != def.params.end()) {
@@ -1111,6 +1120,15 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
         return false;
       }
       ++candidate.order;
+      if (non_deduced_list) {
+        // Calls check the substituted parameter during overload resolution.
+        // A partial specialization instead needs an exact comparison here
+        // once its other arguments have supplied their deductions.
+        if (def.partial)
+          candidate.pending_arguments.push_back(
+              {form, arg, candidate.pack_position, {}, slot});
+        return true;
+      }
       return candidate.template_id(nested, it->second, true);
     };
     // Implicit deduction guides for initializer-list constructors

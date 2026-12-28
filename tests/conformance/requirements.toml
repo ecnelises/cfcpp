@@ -4556,6 +4556,15 @@ positive = ["templates/alias-deduce-pointer-pack", "templates/alias-deduce-forwa
 negative = ["diagnostics/alias-deduce-element-mismatch"]
 boundary = ["templates/alias-deduce-fixed-arguments", "templates/alias-deduce-nested-pack", "templates/alias-deduce-order-pack", "templates/alias-deduce-address-pack"]
 
+[nonfinal-template-argument-expansion]
+clause = "temp.deduct.type"
+claim = "Defer the entire template argument list when an expansion precedes another argument, retaining independent deductions from its template name or other parameters."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/nondeduced-expansion-bind", "templates/nondeduced-expansion-constant", "templates/nondeduced-expansion-nested"]
+negative = ["diagnostics/nondeduced-expansion-suffix"]
+boundary = ["templates/nondeduced-expansion-list", "templates/nondeduced-expansion-empty", "templates/nondeduced-expansion-prefix", "templates/nondeduced-expansion-partial"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
