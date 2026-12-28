@@ -5093,6 +5093,22 @@ positive = ["modules/semantic-member-pair-prefix", "modules/semantic-member-pair
 negative = ["diagnostics/module-member-pair-prefix", "diagnostics/module-member-pair-reference", "diagnostics/module-member-pair-unnamed", "diagnostics/module-member-pair-value", "diagnostics/module-member-pair-short", "diagnostics/module-member-pair-missing"]
 boundary = ["modules/semantic-member-pair-single", "modules/semantic-member-pair-zero", "modules/semantic-member-pair-conversion", "modules/semantic-member-pair-alias", "modules/semantic-member-pair-between", "modules/semantic-member-pair-leading"]
 
+[explicit-pack-argument-kind]
+clause = "temp.arg.explicit"
+claim = "Classify each explicit argument of an overloaded function pack as a type, value or template and retain functional casts as values."
+support = "partial"
+positive = ["templates/explicit-pack-kind-plain", "templates/explicit-pack-kind-pointer-cv", "templates/explicit-pack-kind-reference", "templates/explicit-pack-kind-decltype", "templates/explicit-pack-kind-literal", "templates/explicit-pack-kind-cast", "templates/explicit-pack-kind-cast-pair", "templates/explicit-pack-kind-braced", "templates/explicit-pack-kind-prefix-value", "templates/explicit-pack-kind-prefix-type", "templates/explicit-pack-kind-template-template", "templates/explicit-pack-kind-template-value", "templates/explicit-pack-kind-template-type"]
+negative = ["diagnostics/explicit-pack-kind-type-mismatch", "diagnostics/explicit-pack-kind-value-mismatch", "diagnostics/explicit-pack-kind-cast-mismatch", "diagnostics/explicit-pack-kind-mixed-type", "diagnostics/explicit-pack-kind-mixed-value", "diagnostics/explicit-pack-kind-mixed-prefix", "diagnostics/explicit-pack-kind-empty"]
+boundary = ["templates/explicit-pack-kind-auto-nullptr", "templates/explicit-pack-kind-nested-array", "templates/explicit-pack-kind-forward-type", "templates/explicit-pack-kind-forward-value", "templates/explicit-pack-kind-deduced", "templates/explicit-pack-kind-function-pointer", "templates/explicit-pack-kind-member-pointer"]
+
+[import-explicit-argument-kind]
+clause = "temp.arg.explicit"
+claim = "Keep a resolved constant distinct from its type in member calls and requirements imported from a semantic image."
+support = "partial"
+positive = ["modules/semantic-kind-match-direct", "modules/semantic-kind-match-single", "modules/semantic-kind-match-types", "modules/semantic-kind-match-value", "modules/semantic-kind-match-ptr", "modules/semantic-kind-match-array", "modules/semantic-kind-match-rref", "modules/semantic-kind-match-cv"]
+negative = ["diagnostics/module-explicit-kind-ptr", "diagnostics/module-explicit-kind-cv", "diagnostics/module-explicit-kind-array", "diagnostics/module-explicit-kind-type", "diagnostics/module-explicit-kind-value", "diagnostics/module-explicit-kind-literal", "diagnostics/module-explicit-kind-constant", "diagnostics/module-explicit-kind-more"]
+boundary = ["modules/semantic-kind-zero", "modules/semantic-kind-valzero", "modules/semantic-kind-match-more", "modules/semantic-kind-match-constant"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

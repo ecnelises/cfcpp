@@ -172,6 +172,20 @@ Arguments supplied explicitly are available for dependent checks before
 constraint satisfaction. An [alias template](../tests/conformance/cases/templates/deduce-fixed-alias.cpp)
 can supply the fixed argument. Ordinary function parameters still admit
 implicit conversions during overload resolution.
+A [class pack](../tests/conformance/cases/templates/member-pack-pair-prefix.cpp)
+can contribute fixed parameters before a member template deduces its own
+pack. When the two packs share an ellipsis, each argument must match
+the corresponding class element. Import preserves this rule for
+[member signatures](../tests/conformance/cases/modules/semantic-member-pair-prefix.cpp)
+and [constant arguments](../tests/conformance/cases/modules/semantic-member-pair-expression.cpp).
+
+An explicit [function template argument](../tests/conformance/cases/templates/explicit-pack-kind-cast-pair.cpp)
+can start with a type name and still denote a value. Overload resolution
+checks each pack element, including [template names](../tests/conformance/cases/templates/explicit-pack-kind-template-template.cpp).
+An [imported constant](../tests/conformance/cases/modules/semantic-kind-match-direct.cpp)
+carries a type for evaluation but cannot itself fill a type parameter.
+[Empty packs](../tests/conformance/cases/diagnostics/explicit-pack-kind-empty.cpp)
+can still leave the call ambiguous.
 
 An [imported call](../tests/conformance/cases/modules/semantic-call-pack-outer-mixed.cpp)
 may use a pack both as a single element of a fold and as a full list

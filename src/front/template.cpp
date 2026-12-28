@@ -2961,6 +2961,27 @@ string Parser::bind(const Template &def, TemplateArguments args,
     // wins over a trailing function parameter pack ([temp.deduct.partial]).
     template_order = 2 * deduction.order - int(expanding);
   }
+  // [temp.arg.explicit] A type-id cannot supply a constant parameter,
+  // and a constant expression cannot supply a type. Test each explicit
+  // argument, including elements of a pack, before committing to a
+  // candidate. A functional cast may start with the name of a type.
+  auto matches_kind = [&](Parser &input, const TemplateParam &param) {
+    if (def.record || def.variable || def.alias || param.template_params)
+      return true;
+    if (!input.type_start())
+      return !param.type;
+    Parser probe(ctx, input.tokens);
+    use_context(probe);
+    probe.template_depth = template_depth;
+    try {
+      probe.type_id(true);
+      return probe.done() == param.type;
+    } catch (const Error &e) {
+      if (!e.notes.empty() || e.code == "E.static_assert")
+        throw;
+      return !param.type;
+    }
+  };
   string key = def.name + "<";
   for (size_t i = 0; i < def.params.size(); ++i) {
     auto &param = def.params[i];
@@ -2984,17 +3005,22 @@ string Parser::bind(const Template &def, TemplateArguments args,
           Parser input(ctx, args.syntax[i + j]);
           use_context(input);
           input.template_depth = template_depth;
+          if (!matches_kind(input, param))
+            return {};
           if (param.type)
             argument.type = input.template_argument(param);
           else
             argument.value = input.expression();
-          if (!input.done())
+          if (!input.done()) {
+            if (!def.record && !def.variable && !def.alias)
+              return {};
             input.error("unexpected tokens in template pack argument");
+          }
         } else
           argument = elements.at(j);
         if (param.type) {
           auto type = argument.type;
-          if (!deduction.accepts(param, type, scopes.back()))
+          if (argument.value || !deduction.accepts(param, type, scopes.back()))
             return {};
           scopes.back().bind_type(param, name, type);
           key += type->name;
@@ -3057,7 +3083,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
         key += ",";
       if (param.type) {
         auto type = argument.type;
-        if (!deduction.accepts(param, type, scopes.back()))
+        if (argument.value || !deduction.accepts(param, type, scopes.back()))
           return {};
         scopes.back().bind_type(param, param.name, type);
         key += type->name;
@@ -3092,30 +3118,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
         value.expand_packs();
     }
     value.template_depth = template_depth;
-    if (i < explicit_count && !def.record && !def.variable && !def.alias) {
-      // An explicit type cannot supply a non-type template parameter,
-      // nor can a literal supply a type. Discard the candidate only.
-      if (param.type && !param.template_params && !value.type_start())
-        return {};
-      if (!param.template_params && value.type_start()) {
-        // Distinguish a complete type-id from an expression beginning
-        // with a type. A qualified type or pointer can span many tokens
-        // and a functional cast can still be a constant expression.
-        Parser probe(ctx, value.tokens);
-        use_context(probe);
-        probe.template_depth = template_depth;
-        try {
-          probe.type_id(true);
-          if (probe.done() != param.type)
-            return {};
-        } catch (const Error &e) {
-          if (!e.notes.empty() || e.code == "E.static_assert")
-            throw;
-          if (param.type)
-            return {};
-        }
-      }
-    }
+    if (i < explicit_count && !matches_kind(value, param))
+      return {};
     if (param.type) {
       Ty type = i >= explicit_count && deduced.contains(param.name)
                     ? deduced.at(param.name)
