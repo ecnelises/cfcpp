@@ -2507,6 +2507,12 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         }
       }
     }
+    // A partial specialization participates in the primary's candidate
+    // set even when an importer bound the primary under a shorter path.
+    if (primary && ctx.global_attachment(*primary) &&
+        ModuleVisibility::relative(def.name) ==
+            ModuleVisibility::relative(primary->name))
+      def.name = primary->name;
     if (!primary || def.pattern.size() > primary->params.size())
       return;
     for (size_t i = def.pattern.size(); i < primary->params.size(); ++i)

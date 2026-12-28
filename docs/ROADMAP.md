@@ -268,6 +268,8 @@ library requirement with a reproducible example.
    must agree on attachment even after a re-export. A distinct
    [template signature](../tests/conformance/cases/modules/attach-cross-fptr.cpp)
    can introduce an overload.
+   Global templates can be [completed in an importer](../tests/conformance/cases/modules/attach-global-pointer.cpp)
+   with the identity of existing specializations preserved.
    [Global module definitions](../tests/conformance/cases/modules/global-link-bridge.cpp)
    link to ordinary callers on both x64 Windows profiles, including
    [mixed MSVC objects](../tests/msvc.py) on the Microsoft ABI.

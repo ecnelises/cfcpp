@@ -1480,11 +1480,22 @@ bool Parser::merge_redeclaration(Template &def,
       same_module_entity(def.name, previous->name, global, loc);
     }
   }
+  // An import can bind a global template under the provider's lookup
+  // prefix. Its redeclaration still completes the original entity.
+  auto same_global_template = [&](const Template &previous) {
+    return ctx.modules && !def.owner && !previous.owner && !fn &&
+           !ctx.modules->module_for(def.name, linkage_spec) &&
+           !ctx.modules->module_for(previous.name,
+                                    ctx.global_attachment(previous)) &&
+           ModuleVisibility::relative(def.name) ==
+               ModuleVisibility::relative(previous.name);
+  };
   if ((def.record || def.alias) && !def.partial) {
     for (auto previous : declarations) {
       if (previous->partial || (!previous->record && !previous->alias))
         continue;
-      if (previous->alias != def.alias || previous->name != def.name ||
+      if (previous->alias != def.alias ||
+          (previous->name != def.name && !same_global_template(*previous)) ||
           previous->params.size() != def.params.size())
         diagnostic(loc,
                    "conflicting declaration of template '" + def.name + "'",
@@ -1534,6 +1545,9 @@ bool Parser::merge_redeclaration(Template &def,
             rebind_parameters(it->second.scope, previous->params, def.params);
             update.finish("pending");
           }
+        // Existing specializations are keyed by the primary's canonical
+        // name. Lookup inside the definition still uses its own scope.
+        def.name = previous->name;
         def.first_declaration = previous->first_declaration;
         def.declared_at = previous->declared_at;
         def.template_name = previous->template_name;
@@ -1598,7 +1612,7 @@ bool Parser::merge_redeclaration(Template &def,
     for (auto previous : declarations) {
       if (previous->owner != def.owner || previous->record || previous->alias ||
           previous->variable || previous->guide || previous->friend_class ||
-          previous->scope != def.scope)
+          (previous->scope != def.scope && !same_global_template(*previous)))
         continue;
       if (!merge_function_template(*previous, def,
                                    def.owner && !external_member))
@@ -1618,6 +1632,7 @@ bool Parser::merge_redeclaration(Template &def,
         auto old_params = previous->params;
         if (def.owner)
           def.access = previous->access;
+        def.name = previous->name;
         def.loc = previous->loc;
         def.declared_at = previous->declared_at;
         def.first_declaration = previous->first_declaration;

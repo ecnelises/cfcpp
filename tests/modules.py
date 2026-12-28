@@ -3739,6 +3739,14 @@ int main() { return run(N::X{}); }
                     self.diagnostic(code, *flags, "-fsyntax-only",
                                     "--module-file=api.cfmi", "use.cpp")
 
+        def test_semantic_global_templates(self):
+            for case in ("class", "alias", "prototype", "argument", "pack",
+                         "dependent-default", "several", "member", "partial",
+                         "write", "qualified", "lookup"):
+                with self.subTest(case=case):
+                    self.check_semantic_program("attach_global_" + case.replace("-", "_"),
+                                                "attach-global-" + case)
+
         def test_semantic_instantiated_templates(self):
             # A generated specialization must not enter ordinary lookup as
             # an extra, non-template overload in a source-free importer.

@@ -809,6 +809,15 @@ re-exports. Forward declarations of function and variable templates still
 need source replay. Merging declarations from independent providers,
 global module fragments and out-of-class definitions needs more work.
 
+When both declarations belong to the global module, the lookup prefix
+can differ between the importer and the provider. The first declaration
+supplies the key for [existing specializations](../tests/conformance/cases/modules/attach-global-several.cpp).
+A later definition supplies its own [lookup context](../tests/conformance/cases/modules/attach-global-lookup.cpp).
+The same rule keeps an [early call](../tests/conformance/cases/modules/attach-global-early-call.cpp)
+bound to the eventual function body. The importer can also add a
+[partial specialization](../tests/conformance/cases/modules/attach-global-partial.cpp)
+or [another overload](../tests/conformance/cases/modules/attach-global-overload.cpp).
+
 [Inheriting C language linkage](https://timsong-cpp.github.io/cppwp/n5050/dcl.link)
 does not move a definition to another module. In a named interface
 the [definition of `c_mul`](../tests/conformance/cases/modules/units/semantic_c_link.cppm)

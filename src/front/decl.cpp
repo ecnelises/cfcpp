@@ -1589,6 +1589,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   // A non-template member of a nested class is still an ordinary
   // overload, even when its enclosing class is a specialization.
   current.function_template = current.instantiated && instantiating_function;
+  if (current.function_template && !current.owner && !friend_class &&
+      ctx.global_attachment(*instantiating_function) &&
+      ModuleVisibility::relative(current.name) ==
+          ModuleVisibility::relative(instantiating_function->name))
+    current.name = instantiating_function->name;
   // Constraints on the enclosing class do not distinguish its members.
   current.constrained = current.function_template && constrained;
   current.explicit_ctor = spec.explicit_ctor;

@@ -4934,6 +4934,29 @@ positive = ["modules/attach-cross-fptr", "modules/attach-cross-fdiff", "modules/
 negative = ["diagnostics/module-attach-import-fdmi", "diagnostics/module-attach-import-fdmi2", "diagnostics/module-attach-import-fdmi3", "diagnostics/module-attach-import-fdmi4", "diagnostics/module-attach-import-fdiffnt", "diagnostics/module-attach-import-fcon", "diagnostics/module-attach-import-classlink", "diagnostics/module-attach-import-vtmi"]
 boundary = ["modules/attach-cross-globale", "modules/attach-cross-enumx", "modules/attach-cross-objexternal", "modules/attach-cross-objarray"]
 
+[module-global-class-template]
+clause = "basic.link"
+claim = "Complete or redeclare a global class or alias template across an import while preserving existing specializations, parameter defaults and the definition scope."
+support = "partial"
+positive = ["modules/attach-global-class", "modules/attach-global-redeclare", "modules/attach-global-alias", "modules/attach-global-named", "modules/attach-global-default", "modules/attach-global-dependent-default", "modules/attach-global-late-default", "modules/attach-global-union", "modules/attach-global-namespace-alias"]
+negative = ["diagnostics/module-attach-global-alias-conflict", "diagnostics/module-attach-global-key", "diagnostics/module-attach-global-class-twice"]
+boundary = ["modules/attach-global-incomplete", "modules/attach-global-lookup", "modules/attach-global-several", "modules/attach-global-qualified", "modules/attach-global-partial"]
+
+[module-global-template-instance]
+clause = "temp.inst"
+claim = "Use the same pending class specialization before and after completing an imported declaration. Support out-of-line members and deduction from the completed type."
+support = "partial"
+positive = ["modules/attach-global-pointer", "modules/attach-global-method", "modules/attach-global-ctor", "modules/attach-global-member", "modules/attach-global-write"]
+boundary = ["modules/attach-global-deduction", "modules/attach-global-partial", "modules/attach-global-several"]
+
+[module-global-function-template]
+clause = "temp.over.link"
+claim = "Merge matching global function templates across an import. Retain separate overloads, default arguments and pending calls made before the definition."
+support = "partial"
+positive = ["modules/attach-global-function", "modules/attach-global-prototype", "modules/attach-global-argument", "modules/attach-global-overload-namespace", "modules/attach-global-deduced-default", "modules/attach-global-constexpr", "modules/attach-global-non-type", "modules/attach-global-pack"]
+negative = ["diagnostics/module-attach-global-function-twice", "diagnostics/module-attach-global-exception"]
+boundary = ["modules/attach-global-overload", "modules/attach-global-address", "modules/attach-global-early-call"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

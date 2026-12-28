@@ -34,6 +34,19 @@ Ty Parser::record(bool define) {
                          : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
   Ty t = lookup_type(name);
+  // The definition of a global-module template can have a different
+  // lexical prefix from its first declaration. Complete the type already
+  // formed for this specialization, including in a replayed class body.
+  if (ctx.modules && !fn && !owner && !specialization.empty() &&
+      full != specialization &&
+      ModuleVisibility::relative(full) ==
+          ModuleVisibility::relative(specialization)) {
+    auto found = ctx.names.find(specialization);
+    if (found != ctx.names.end() && ctx.global_attachment(found->second)) {
+      full = specialization;
+      t = found->second;
+    }
+  }
   if (!fn && !owner && !name.contains("::")) {
     auto binding = ctx.declarations.types.find(full);
     if (binding != ctx.declarations.types.end() && !binding->second.epoch) {
