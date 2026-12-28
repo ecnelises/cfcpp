@@ -257,14 +257,28 @@ struct Decoration {
     type(t);
   }
 
+  // A non-virtual base can occur more than once. In a converted
+  // member pointer the displacement selects the declaring subobject.
+  static bool method_base(const Record *record, const Record *target,
+                          int displacement) {
+    if (record == target)
+      return displacement == 0;
+    for (auto edge : record->bases)
+      if (!edge->is_virtual_base && displacement >= edge->offset &&
+          method_base(edge->type->record, target, displacement - edge->offset))
+        return true;
+    return false;
+  }
+
   // An address argument contains a nested decorated declaration. Re-emit
   // it with the current tables so repeated names and parameter types can
   // refer back to earlier arguments in the same template-id.
-  void template_function(const string &symbol, Record *owner = nullptr) {
+  void template_function(const string &symbol, Record *owner = nullptr,
+                         int displacement = 0) {
     auto f = std::ranges::find(ctx.functions, symbol, &Function::symbol);
     if (f == ctx.functions.end() || f->unit_local() || f->function_template ||
         f->constrained || f->implicit_object() != bool(owner) ||
-        (owner && f->owner != owner) ||
+        (owner && !method_base(owner, f->owner, displacement)) ||
         (!f->c_link && !symbol.starts_with("?"))) {
       valid = false;
       return;
@@ -323,35 +337,42 @@ struct Decoration {
       number(uint32_t(value->bits));
       return;
     }
-    // The constant evaluator represents a member function pointer as
-    // an object with a code relocation and an optional this adjustment.
-    // Only a direct member of this class has no adjustment to encode.
-    if (value->kind != N::Name || !value->var || !value->var->image) {
+    // The constant evaluator represents a method as a code relocation
+    // followed, under multiple inheritance, by a signed 32-bit adjustment.
+    if (value->kind != N::Name || !value->var || !value->var->image ||
+        value->var->image->bytes.size() != size_t(t->bytes)) {
       valid = false;
       return;
     }
-    const auto &image = *value->var->image;
-    if (image.bytes.size() != size_t(t->bytes) ||
-        std::ranges::any_of(image.bytes, [](char c) { return c != 0; }) ||
-        image.fixups.size() > 1) {
-      valid = false;
-      return;
+    auto &image = *value->var->image;
+    bool multiple = t->bytes == 16;
+    uint32_t delta = 0;
+    for (int i = 0; i < t->bytes; ++i) {
+      auto byte = uint8_t(image.bytes[i]);
+      if (multiple && i >= 8 && i < 12)
+        delta |= uint32_t(byte) << (8 * (i - 8));
+      else if (byte) {
+        valid = false;
+        return;
+      }
     }
     if (image.fixups.empty()) {
+      if (delta)
+        valid = false;
       out += "0A@";
       return;
     }
     const auto &fix = image.fixups.front();
-    if (fix.offset || fix.addend || fix.hi >= 0 || !fix.path.empty() ||
-        !fix.erased_type.empty()) {
+    if (image.fixups.size() != 1 || fix.offset || fix.addend || fix.rva ||
+        fix.hi >= 0 || !fix.path.empty() || !fix.erased_type.empty() ||
+        int32_t(delta) < 0) {
       valid = false;
       return;
     }
-    bool multiple = t->bytes == 16;
     out += multiple ? "H?" : "1?";
-    template_function(fix.symbol, t->record);
+    template_function(fix.symbol, t->record, int(delta));
     if (multiple)
-      number(0);
+      number(delta);
   }
 
   void template_number(Ty t, uint64_t value) {

@@ -374,10 +374,13 @@ mixed structural subset.
 The [member constant test](../tests/abi/msvc_member_values.cpp)
 passes non-static data members and methods as template arguments. It
 covers fixed and deduced parameter types, repeated name references,
-null method pointers, and direct methods of single and multiple
-inheritance classes. The latter include an explicit zero adjustment.
-Converted method pointers requiring a nonzero adjustment still use
-internal names. MSVC 19.52 emits the same argument spelling for a null
+null method pointers, and methods of single and multiple inheritance
+classes. The [adjustment case](../tests/abi/msvc_member_adjust.cpp)
+selects the same method through two different non-virtual base paths,
+including a further derived class and conversion from a non-throwing
+method. The name carries the adjustment for the selected subobject.
+Reverse conversions without a matching base path use internal names.
+MSVC 19.52 emits the same argument spelling for a null
 data member pointer and a first field at offset zero. To preserve
 [specialization identity](../tests/conformance/cases/templates/member-value-identity.cpp),
 cfcpp keeps the null data member specialization under an internal name.
