@@ -4282,6 +4282,15 @@ positive = ["language/odr-injection-description"]
 negative = ["diagnostics/odr-injection-member", "diagnostics/odr-injection-written", "diagnostics/odr-injection-annotation", "diagnostics/odr-injection-specialization"]
 boundary = ["diagnostics/odr-injection-empty", "language/odr-injection-unused"]
 
+[reflect-independent-members]
+clause = "meta.reflection.member.queries"
+claim = "Reflect distinct occurrences of name-independent members and unnamed bit-fields in declaration order, even for repeated uses of the same member description."
+support = "partial"
+years = [26]
+positive = ["library/reflect-independent-fields", "library/reflect-independent-generated", "modules/reflect-independent-import"]
+negative = ["diagnostics/reflect-independent-name"]
+boundary = ["library/reflect-repeated-padding"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

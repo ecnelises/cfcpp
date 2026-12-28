@@ -143,7 +143,12 @@ uint64_t ReflectionStore::variable(Variable *v, Function *fn) {
     r.kind = v->is_base ? Entity::Base : Entity::Field;
     if (r.owner)
       r.name = r.owner->name + "::" + (v->is_base ? v->type->name : v->name);
-    if (v->name.empty())
+    // Several declarations can share a spelling or even come from
+    // the same member description. Identify them by declaration order.
+    if (!v->is_base && v->declared_at &&
+        (v->name.empty() || v->name == "_"))
+      r.key = r.name + ":member:" + to_string(v->declared_at);
+    else if (v->name.empty())
       r.key = r.name + ":" + v->loc.str();
   } else {
     if (v->binding)

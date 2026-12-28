@@ -6049,6 +6049,20 @@ int read() { return plus(Counter{}.scale(Counter::count)); }
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_independent_field_reflections(self):
+            flags = ("--target=vm", "-std=c++26")
+            self.fixture("independent_data.cppm")
+            self.fixture("reflect-independent-import.cpp")
+            for file, options in (("replay.cfmi", ()),
+                                  ("semantic.cfmi", ("--module-semantic-only",))):
+                self.invoke("", *flags, "--precompile", *options,
+                            "independent_data.cppm", "-o", file)
+            (self.path / "independent_data.cppm").unlink()
+            for file in ("replay.cfmi", "semantic.cfmi"):
+                with self.subTest(image=file):
+                    self.check_result(*flags, "--module-file=" + file,
+                                      "reflect-independent-import.cpp")
+
         def test_reflect_semantic_special_members(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("reflect_special_members.cppm",

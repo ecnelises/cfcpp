@@ -78,6 +78,12 @@ initialization, storage and lifetime. An earlier use of a unique declaration
 remains valid. Once lookup finds two declarations in the same scope,
 referring to `_` by name is ambiguous, including in an unevaluated operand.
 Structured bindings can still select repeated data members by position.
+[Reflections of repeated members](../tests/conformance/cases/library/reflect-independent-fields.cpp)
+retain separate declaration identities for annotations, splices and
+member pointers. This includes [injected members](../tests/conformance/cases/library/reflect-independent-generated.cpp)
+and [imported declarations](../tests/conformance/cases/modules/reflect-independent-import.cpp).
+Repeated unnamed bit-fields appear in `members_of` in declaration
+order. They do not appear in `nonstatic_data_members_of`.
 
 The [block scope rules](https://timsong-cpp.github.io/cppwp/n5050/basic.scope.block)
 give a function body and a loop body their own scope. A single local
