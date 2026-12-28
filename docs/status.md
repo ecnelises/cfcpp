@@ -46,8 +46,9 @@ active class supplies a displacement field. [Deletion across objects
 and DLLs](windows.md) includes a virtual destructor in shared storage
 and arrays with nested elements. A nonempty array dispatches through
 the provider's first element. An empty array uses the allocation
-cookie directly. Exception propagation between runtimes remains
-unverified.
+cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
+an MSVC throw and catch across passive cfcpp frames. Interoperability
+with intervening cfcpp cleanup or catch handlers remains unverified.
 
 ## Predefined language macros
 
@@ -652,6 +653,16 @@ still sees the full pack. A [concrete call](../tests/conformance/cases/diagnosti
 cannot make a named pack equivalent to a list of fixed types.
 The normalizer can pair packs with matching expansion positions. It
 does not infer the relative lengths of unrelated symbolic expansions.
+
+A [member alias](../tests/conformance/cases/modules/semantic-member-map-alias-chain.cpp)
+keeps the position of the enclosing parameter across a semantic module
+import. In `typedef T R, *Q`, only `Q` adds a pointer. Conversely,
+in [`using Q = T*; Q *a, b;`](../tests/conformance/cases/modules/semantic-member-type-pointer-list.cpp)
+the shared type of both declarators already has one pointer layer.
+The [type reader](../src/front/dependent.cpp) applies cv-qualification
+and reference collapsing to that shared type before adding the declarator
+layers. Complex function-pointer aliases and qualified names in nested
+classes still need additional coverage.
 
 For C++26 [constraint normalization](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.normal),
 the [ordering pass](../src/front/order.cpp) substitutes a known concept

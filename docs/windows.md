@@ -45,6 +45,17 @@ translation unit at a time and compares both objects and executables.
 
 ### Rebuilding and running module tests
 
+Both x64 profiles at `41a2418a` completed two 160-unit builds with
+`--bootstrap-stages 2 --timeout 2700 --memory-mib 3072`. For each profile
+the two generated executables matched and both returned 42 in VM and
+native smoke runs. A separate SHA-256 comparison of the files on disk
+confirmed all object pairs and executables.
+
+| Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
+| --- | ---: | --- |
+| `x86_64-windows` | 160/160 | `01ed6cb285825d17d3cf2003ead4d74d0f3e8d9ebf5d6e9000b458ef2b1f8c1e` |
+| `x86_64-windows-msvc` | 160/160 | `2e4905a6d818f2b2de49d295c8e30ecb0bfacf371495e58279c5442a5500a63d` |
+
 At `972dd54a`, the MSVC-built driver compiled all 160 C++23 translation
 units for each Windows x64 profile. Each resulting first-generation
 compiler passed all 2,388 observations on its matching native target
@@ -387,6 +398,21 @@ These cfcpp frames have no handlers or cleanup work. The tables restore
 the stack and registers. They do not translate exception objects between
 runtimes or run cfcpp destructors during an MSVC unwind. Keep each throw,
 catch and any intervening cleanup in the same runtime.
+
+## Notifications and futures at thread exit
+
+At `12f06430`, five programs accounted for 12 timeouts in the
+[MSVC reference matrix](standards.md#reference-comparison-at-12f06430).
+The same sources were built with cfcpp for both native Windows targets
+in C++20, C++23 and C++26 at O0 and O2. All 60 binaries returned 42
+on each of 32 runs with a 15-second execution limit. This exercised
+[notifications registered during TLS destruction](../tests/conformance/cases/library/condition-exit-nested.cpp),
+[destruction order](../tests/conformance/cases/library/condition-exit-order.cpp),
+[cross-unit notification](../tests/conformance/cases/library/condition-exit-units.cpp),
+[async readiness](../tests/conformance/cases/library/future-async-tls.cpp)
+and [deferred promise readiness](../tests/conformance/cases/library/future-exit-order.cpp).
+These 1,920 executions sampled the host scheduler. They cannot rule out
+other interleavings.
 
 ## Path comparisons
 

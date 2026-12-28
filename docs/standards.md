@@ -30,6 +30,65 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Class template constraints and aliases on Windows
+
+The [inventory](../tests/conformance/README.md#standards-inventory)
+at `3dd59cec` contains 14,192 independent test files. Of 732 reviewed
+requirements, 140 are marked implemented and 592 partial. The following
+counts describe the examples and the draft labels they cite. Each file
+can apply to more than one edition.
+
+| Edition | Applicable sources | Distinct labels cited / indexed |
+| --- | ---: | ---: |
+| C++20 | 10,279 | 1,555 / 2,464 |
+| C++23 | 11,552 | 1,779 / 3,003 |
+| C++26 | 14,086 | 2,139 / 3,460 |
+
+At `406654dc`, 172 sources exercised ordering with parameters of the
+enclosing template. Each of the VM and the two Windows profiles passed
+306 executions and 207 translation checks. At `3dd59cec`, another
+95 sources exercised [member aliases](modules.md) with 456 executions
+and 57 translation checks per target. Repeating the latter checks after
+removing the provider sources produced the same results. The consumers
+used only semantic images, linked with provider CFIR on the VM or COFF
+objects on Windows. Both sets used O0 and O2 for executions.
+
+MSVC 19.52 agreed on 270 of 285 observations in the second selection.
+It accepted five negative cases in all three modes, including two
+[distinct enclosing parameters](../tests/conformance/cases/diagnostics/module-member-map-alias-position.cpp)
+bound to the same type. GCC 14 and Clang 19 rejected those cases in
+C++20 mode.
+
+## Reference comparison at `12f06430`
+
+The Windows x64 reference run used MSVC 19.52, two workers, a 90-second
+limit per job and `--reference-only --reference-draft`. The reference
+runner schedules one observation per applicable source and edition.
+The C++26 column uses the compiler's provisional mode.
+
+| MSVC outcome | C++20 | C++23 | C++26 | Total |
+| --- | ---: | ---: | ---: | ---: |
+| PASS | 8,044 | 9,201 | 9,477 | 26,722 |
+| FAIL | 931 | 1,003 | 2,751 | 4,685 |
+| ERROR | 18 | 16 | 45 | 79 |
+| SKIP | 146 | 146 | 403 | 695 |
+
+Of the differences, 1,067 accepted a negative case, 371 reported
+a diagnostic at another location, 824 differed at execution and
+2,423 failed to translate a positive case. Errors include 56 prerequisite
+unit failures, 12 timeouts involving notifications or futures at thread
+exit, and three compiler crashes on
+[constexpr downcasts](../tests/conformance/cases/language/constexpr-downcast.cpp).
+The skips include 428 cross-unit ODR checks for which no diagnostic
+is required. These outcomes depend on language and library availability,
+diagnostic locations and target behavior. Each discrepancy needs separate
+review before changing a test or drawing conclusions about conformance.
+
+On the same tree, a GCC 14 build under WSL passed all 56,470
+`x86_64-linux` observations from 12,782 sources, including 48,578
+executions. An earlier Windows VM run at `c266b77b` passed all
+57,875 observations from 13,074 sources.
+
 ## Matrices at `fe974738`
 
 The Windows Release compiler built with MSVC 19.52 ran the VM and
