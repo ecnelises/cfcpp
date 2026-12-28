@@ -4210,6 +4210,14 @@ positive = ["initialization/explicit-conversion-qualification", "library/traits-
 negative = ["diagnostics/member-nested-qualification"]
 boundary = ["diagnostics/explicit-qualification-copy"]
 
+[conversion-nearer-source]
+clause = "over.ics.rank"
+claim = "After comparing object parameters, order conversion functions with different result types and a common destination by the nearer source class. Reverse the inheritance direction for member pointers."
+support = "partial"
+positive = ["initialization/conversion-function-nearer-source"]
+negative = ["diagnostics/conversion-function-nearer-deleted", "diagnostics/conversion-function-unrelated"]
+boundary = ["initialization/conversion-function-object-first"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

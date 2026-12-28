@@ -6,6 +6,33 @@
 
 namespace cf::front {
 namespace {
+// [over.ics.rank] The second standard conversion of a conversion
+// function has a fixed destination and potentially different sources.
+// Prefer the nearer source class. For member pointers this is the
+// more derived class, in the opposite direction to object pointers.
+bool better_result_conversion(Ty dest, Ty first, Ty second) {
+  if (better_real_conversion(dest, first, second))
+    return true;
+  if (dest->ref())
+    dest = dest->elem;
+  if (first->ref())
+    first = first->elem;
+  if (second->ref())
+    second = second->elem;
+  if (dest->member() && first->member() && second->member())
+    return first->record != second->record &&
+           first->record->offset_to(second->record, false) != -1;
+  if (dest->ptr() && (dest->elem->object() || dest->elem->k == K::Void) &&
+      (first->ptr() || first->array()) && (second->ptr() || second->array())) {
+    first = first->elem;
+    second = second->elem;
+  } else if (!dest->object())
+    return false;
+  return first->object() && second->object() &&
+         first->record != second->record &&
+         second->record->offset_to(first->record, false) != -1;
+}
+
 // [expr.call, expr.type] Rank conversions from the same expression
 // type and value category that the selected call will produce.
 void call_result(Node &value, Ty result) {
@@ -919,9 +946,11 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     if (conversion_target && !a.fn->ctor && !b.fn->ctor) {
       if (a.result_rank != b.result_rank)
         return a.result_rank < b.result_rank;
-      if (better_real_conversion(conversion_target, a.fn->result, b.fn->result))
+      if (better_result_conversion(conversion_target, a.fn->result,
+                                   b.fn->result))
         return true;
-      if (better_real_conversion(conversion_target, b.fn->result, a.fn->result))
+      if (better_result_conversion(conversion_target, b.fn->result,
+                                   a.fn->result))
         return false;
     }
     b.loss = "non-template-preferred";
