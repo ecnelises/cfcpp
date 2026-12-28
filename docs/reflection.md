@@ -225,10 +225,16 @@ query runs. Evaluation contexts spanning module imports, default member
 initializers, template instantiation and repeated evaluations can require
 different visibility or injection timing. The staging mechanism covers
 aggregate definitions. Other speculative parser state and nested
-instantiations can still require rollback. `std::meta::extract` now
-handles multi-level qualification conversions, base-to-derived
-data/member-function pointer adjustments, `noexcept` function-pointer
-drops, and captureless lambda-to-function-pointer conversions, and
+instantiations can still require rollback.
+[`std::meta::extract`](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.extract)
+checks qualifications on each pointer layer. A pointer to a data member
+or an implicit object function must name the declaring class. To use it
+as a derived member pointer, [convert the extracted value](../tests/conformance/cases/library/reflect-extract-member-base.cpp)
+using ordinary member pointer conversion. An unrelated pointer type,
+including a conversion from an object pointer to `void*`, fails extraction.
+Reference extraction checks the variable or active local lifetime.
+Extraction also supports dropping `noexcept` from a function pointer
+and converting a captureless lambda to a function pointer.
 `template [:r:]` pins function template splices to the reflected
 overload. Reflected implicit special members (copy and move assignment)
 are materialized on splice, address-of, and `std::meta::extract`.

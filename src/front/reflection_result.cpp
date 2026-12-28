@@ -15,11 +15,6 @@ void encode(ir::Data &image, size_t at, uint64_t bits, int bytes) {
   for (int i = 0; i < bytes; ++i)
     image.bytes.at(at + i) = char(bits >> (8 * i));
 }
-bool same_type(Ty actual, Ty requested) {
-  return actual->plain == requested->plain &&
-         (!actual->is_const || requested->is_const) &&
-         (!actual->is_volatile || requested->is_volatile);
-}
 bool fn_ptr_convertible(TypeSystem &ty, Ty from_fn, Ty to_fn) {
   if (from_fn == to_fn)
     return true;
@@ -31,15 +26,13 @@ bool fn_ptr_convertible(TypeSystem &ty, Ty from_fn, Ty to_fn) {
   return false;
 }
 bool ptr_convertible(TypeSystem &ty, Ty from, Ty to) {
-  if (from->ptr() && to->ptr() && from->elem->k == K::Fn &&
-      to->elem->k == K::Fn)
+  if (!from->ptr() || !to->ptr())
+    return false;
+  if (from->elem->k == K::Fn && to->elem->k == K::Fn)
     return fn_ptr_convertible(ty, from->elem, to->elem);
-  if (from->ptr() && to->ptr() && to->elem->k == K::Void &&
-      from->elem->k != K::Fn && includes_cv(to->elem, from->elem))
-    return true;
-  if (from->ptr() && to->ptr())
-    return qualification_conversion(from->elem, to->elem);
-  return qualification_conversion(from, to);
+  // [meta.reflection.extract] An ordinary pointer conversion (for
+  // example to void*) is insufficient. The types must also be similar.
+  return qualification_value(from, to);
 }
 } // namespace
 
@@ -229,31 +222,35 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     return operation(vm, name, target, loc);
   }
   if (dest->ref()) {
-    if (!t || !same_type(t, dest->elem))
+    // The conversion between pointers to arrays of the two types
+    // admits qualifications, including const on intermediate pointers.
+    if (!t || !qualification_conversion(t, dest->elem))
       return error("incompatible reference type");
+    if (r.kind == Variable && r.var->storage == Storage::Global) {
+      auto v = Parser(ctx, {}).require_static(r.var, loc);
+      // A constant address alone is insufficient for a variable.
+      // address_of checks reference bindings and live automatic locals.
+      if (!v->type->ref() && !v->constant &&
+          !(t->is_const && !t->is_volatile &&
+            (t->integral() || t->k == K::Enum) && (v->folded || v->image)))
+        return error("variable is not usable in constant expressions");
+    }
     return address_of();
   }
   if (!t || dest->incomplete() || dest->size() <= 0 ||
       uint64_t(dest->size()) > vm.memory_limit)
     return error("invalid extraction type");
   if (r.kind == Field) {
-    if (!dest->member() || r.var->is_bit_field() || r.type->ref())
-      return error("incompatible pointer to data member");
-    int64_t base_delta = 0;
-    if (dest->record != r.owner) {
-      if (!dest->record || !dest->record->complete)
-        return error("incompatible pointer to data member");
-      base_delta = dest->record->offset_to(r.owner, false);
-      if (base_delta < 0)
-        return error("incompatible pointer to data member");
-    }
-    if (!same_type(t, dest->elem) && !ptr_convertible(ty, t, dest->elem))
+    // The requested member pointer must name the declaring class.
+    // A later [conv.mem] adjustment is a separate conversion.
+    if (!dest->member() || dest->record != r.owner || r.var->is_bit_field() ||
+        r.type->ref() || !qualification_conversion(t, dest->elem))
       return error("incompatible pointer to data member");
     auto d = storage(dest);
     auto delta = r.owner->is_union
                      ? int64_t(std::ranges::find(r.owner->fields, r.var) -
                                r.owner->fields.begin())
-                     : int64_t(r.var->offset) + base_delta;
+                     : int64_t(r.var->offset);
     encode(d, 0, dest->member_bits(delta), dest->size());
     return promote(vm, d, dest);
   }
@@ -264,18 +261,9 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     if (f->is_deleted)
       return error("cannot extract deleted function");
     f = materialize_implicit(f, &vm);
-    bool member = f->implicit_object();
-    int64_t base_delta = 0;
-    if (member) {
-      if (!dest->member_function())
+    if (f->implicit_object()) {
+      if (!dest->member_function() || dest->record != r.owner)
         return error("incompatible function pointer");
-      if (dest->record != r.owner) {
-        if (!dest->record || !dest->record->complete)
-          return error("incompatible function pointer");
-        base_delta = dest->record->offset_to(r.owner, false);
-        if (base_delta < 0)
-          return error("incompatible function pointer");
-      }
     } else if (!dest->ptr()) {
       return error("incompatible function pointer");
     }
@@ -284,7 +272,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     auto d = storage(dest);
     if (f->is_virtual) {
       encode(d, 12, f->vslot.index + 1, 4);
-      base_delta += f->vslot.offset;
+      encode(d, 8, uint32_t(int32_t(f->vslot.offset)), 4);
     } else {
       // Taking the address needs the definition, even when substitute()
       // produced only a declaration during this very evaluation.
@@ -293,8 +281,6 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
         publish_function(vm, *f);
       d.fixups.push_back({0, f->symbol});
     }
-    if (member && base_delta)
-      encode(d, 8, uint32_t(int32_t(base_delta)), 4);
     return promote(vm, d, dest);
   }
   if (t->object() && t->record->lambda && t->record->captureless &&

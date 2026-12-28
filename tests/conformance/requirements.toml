@@ -3108,10 +3108,11 @@ positive = ["modules/semantic-structural-nonagg"]
 
 [reflection-extract-conversions]
 clause = "meta.reflection.extract"
-claim = "std::meta::extract supports multi-level qualification conversions, array decay, noexcept-dropping function pointers, base-to-derived member pointer adjustments, and captureless lambda-to-function-pointer conversions while rejecting unsafe casts and capturing closures."
+claim = "std::meta::extract retains the declaring class of a member pointer, checks nested qualification and reference usability, and supports array decay, dropping noexcept and converting captureless lambdas."
 support = "partial"
 years = [26]
 positive = ["library/reflect-extract-qual", "library/reflect-extract-closure", "library/reflect-extract-member-base", "library/member-field-reflection"]
+boundary = ["library/reflect-extract-member-qualification", "library/reflect-extract-pointer-similarity", "library/reflect-extract-reference-variable"]
 
 [reflection-splice-template-pinning]
 clause = "basic.splice"
