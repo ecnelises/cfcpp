@@ -679,24 +679,30 @@ std::partial_ordering Parser::compare_conversions(Expr operand, Ty first, int a,
     if (right->array())
       y = right->elem;
     if (a == b && x && y) {
-      // [over.ics.list] Keep the sequence for the worst element, including
-      // its source expression. A numeric rank alone loses the identity
-      // of a conversion function and its final standard conversion.
-      if (x != y && !operand->children.empty()) {
-        auto worst = [&](Ty elem) -> Expr {
-          for (auto item : operand->children)
-            if (rank(item, elem, user_conversion, RankUse::Candidate) == a)
-              return item;
-          // Only the omitted array elements required the worst conversion.
-          return nullptr;
-        };
-        auto item = worst(x);
-        if (item && item == worst(y)) {
+      if (x != y) {
+        // [over.ics.list] Keep the sources of the worst conversions.
+        // Equal ranks can hide different conversion functions or base
+        // adjustments. Never let the first such element decide the call.
+        // CWG 2492 is open. Compare at corresponding positions and keep
+        // the tie if two elements would prefer opposite candidates.
+        bool favor_first = false, favor_second = false, shared = false;
+        for (auto item : operand->children) {
+          int i = rank(item, x, user_conversion, RankUse::Candidate);
+          int j = rank(item, y, user_conversion, RankUse::Candidate);
+          if (i != a && j != b)
+            continue;
+          shared |= i == a && j == b;
           auto order =
-              compare_conversions(item, x, a, y, b, true, user_conversion);
-          if (order != 0)
-            return order;
+              compare_conversions(item, x, i, y, j, true, user_conversion);
+          favor_first |= order > 0;
+          favor_second |= order < 0;
+          if (favor_first && favor_second)
+            break;
         }
+        // The worst sequence can come entirely from an omitted array
+        // element. No explicit element represents both sequences then.
+        if (shared && favor_first != favor_second)
+          return favor_first ? Order::greater : Order::less;
       }
       return order_references(first, second, compare_category);
     }

@@ -54,9 +54,9 @@ library requirement with a reproducible example.
    dependent operators and qualified lookup in nested instantiations.
    Conversion ranking covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp),
    [competing constructors and conversion functions](status.md#class-and-reference-initialization)
-   and the worst element of a list. Extend ordering checks to
-   heterogeneous lists with several equally ranked conversions and
-   alternative conversion templates with different constraints.
+   and [heterogeneous lists with several worst conversions](SEMANTIC-ARCHITECTURE.md#compare-lists-with-several-worst-conversions).
+   Track CWG 2492 and extend ordering checks to alternative conversion
+   templates with different constraints.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed

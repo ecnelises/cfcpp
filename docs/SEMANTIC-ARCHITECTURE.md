@@ -288,6 +288,25 @@ function parameter still uses its own form of initialization.
 * The fast path for a base subobject adjustment checks both `const`
   and `volatile` before applying an implicit pointer conversion.
 
+### Compare lists with several worst conversions
+
+The [list conversion rules](https://timsong-cpp.github.io/cppwp/n5050/over.ics.list)
+refer to the worst element conversion. [Ranking](../src/front/sema.cpp)
+also accounts for an omitted array element initialized from `{}`.
+For equal ranks, [overload resolution](../src/front/call.cpp) compares
+corresponding explicit elements that reach the worst rank on either side.
+It requires at least one position that reaches that rank on both sides.
+If two positions favor opposite candidates, the elements leave a tie.
+This applies recursively to [nested lists](../tests/conformance/cases/initialization/overload-list-opposed.cpp)
+and to [deduction guides](../tests/conformance/cases/templates/guide-list-mixed-bases.cpp).
+
+[CWG 2492](https://cplusplus.github.io/CWG/issues/2492.html) remains open.
+This tie policy is an implementation choice. On the
+[opposing conversions example](../tests/conformance/cases/diagnostics/overload-list-opposed.cpp),
+GCC 14 reports ambiguity and Clang 19 accepts the call. When different
+conversion functions [agree on a preference](../tests/conformance/cases/initialization/overload-list-mixed-functions.cpp),
+cfcpp preserves it. A single viable function remains callable.
+
 ### Check named pointer and reference casts
 
 The [cast checker](../src/front/cast.cpp) keeps a

@@ -3962,7 +3962,8 @@ clause = "over.ics.list"
 claim = "Retain the worst element's source when comparing array and initializer_list conversions, and compare the final standard conversion when both use the same conversion function."
 support = "partial"
 positive = ["initialization/overload-list-sequence", "initialization/overload-list-pointer"]
-negative = ["diagnostics/overload-list-distinct-elements", "diagnostics/overload-braced-value-ref", "diagnostics/overload-braced-class-ref"]
+negative = ["diagnostics/overload-list-distinct-elements", "diagnostics/overload-braced-value-ref", "diagnostics/overload-braced-class-ref", "diagnostics/overload-list-opposed"]
+boundary = ["initialization/overload-list-mixed-bases", "initialization/overload-list-mixed-functions", "initialization/overload-list-opposed", "templates/guide-list-mixed-bases"]
 
 [guide-user-conversion-ranking]
 clause = "over.match.class.deduct"
