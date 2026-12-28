@@ -81,25 +81,150 @@ Expr Parser::dynamic_conversion(Expr e, Ty target, Loc loc) {
 }
 
 namespace {
-// A private descriptor starts with a type_info object, the dynamic extent
-// and a list of unique public subobjects. Compare names by contents so
-// translation units do not depend on pointer identity or linker coalescing.
-void emit_find(Context &ctx, ir::Module &module, bool eval) {
-  Lower code(ctx, module, eval);
+// The two runtime tests in [expr.dynamic.cast] depend on the identity
+// of the source subobject. A repeated base is not necessarily ambiguous
+// when only one target is derived from that particular base.
+struct ClassGraph {
+  struct Part {
+    Ty type;
+    int delta, link;
+    // Include inaccessible bases when counting derived objects. Two
+    // paths to a shared base can differ in access.
+    std::map<int, bool> bases;
+  };
+  vector<Part> parts;
+  std::map<string, vector<int>> copies;
+  std::unordered_map<const Record *, int> shared;
+
+  int include(Ty type, int delta, int link) {
+    int id = int(parts.size());
+    parts.push_back({type, delta, link, {}});
+    parts[id].bases[id] = true;
+    copies[type->name].push_back(id);
+    if (!type->object())
+      return id;
+    for (auto edge : type->record->bases) {
+      int sub;
+      if (!edge->is_virtual_base)
+        sub = include(edge->type, delta + edge->offset, link);
+      else {
+        auto base = edge->type->record;
+        if (auto it = shared.find(base); it != shared.end())
+          sub = it->second;
+        else {
+          // A constructor's virtual bases can be placed by an outer
+          // class. Follow its actual links at run time, including for
+          // non-virtual subobjects nested within a shared base.
+          auto field = parts.front().type->record->virtual_base(base);
+          sub = include(edge->type, 0, field->link_offset + 1);
+          shared.emplace(base, sub);
+        }
+      }
+      for (auto [index, visible] : parts[sub].bases) {
+        auto &path = parts[id].bases[index];
+        path = path || (visible && edge->access == Access::Public);
+      }
+    }
+    return id;
+  }
+
+  // Source zero gives the unambiguous public type list, also used by
+  // exception handlers. A cross-cast needs a public path on both sides.
+  vector<int> targets(int source) const {
+    vector<int> result;
+    auto &root = parts.front().bases;
+    for (auto &[name, candidates] : copies) {
+      if (root.at(source) && candidates.size() == 1 &&
+          root.at(candidates.front())) {
+        result.push_back(candidates.front());
+        continue;
+      }
+      int unique = -1;
+      for (auto i : candidates)
+        if (parts[i].bases.contains(source)) {
+          if (unique >= 0) {
+            unique = -1;
+            break;
+          }
+          unique = i;
+        }
+      if (unique >= 0 && parts[unique].bases.at(source))
+        result.push_back(unique);
+    }
+    return result;
+  }
+
+  // Private type_info and extent, optional source index, then the public
+  // list. Only emit alternate target lists for genuinely different casts.
+  // Intra-descriptor offsets do not need separate linker relocations.
+  template <class Name> void write(ir::Data &d, Name name_of) const {
+    auto word = [&](int pos, int64_t value) {
+      for (int i = 0; i < 8; ++i)
+        d.bytes[pos + i] = char(uint64_t(value) >> (8 * i));
+    };
+    auto entry = [&](int index) {
+      auto &part = parts[index];
+      int pos = int(d.bytes.size());
+      d.bytes.resize(pos + 24);
+      d.fixups.push_back({pos, name_of(part.type), 0});
+      word(pos + 8, part.delta);
+      word(pos + 16, part.link);
+    };
+    auto list = [&](const vector<int> &indices) {
+      for (auto index : indices)
+        entry(index);
+      d.bytes.resize(d.bytes.size() + 8);
+    };
+    d.bytes.resize(32);
+    auto root = parts.front().type;
+    if (root->object())
+      word(16, root->size());
+    auto common = targets(0);
+    list(common);
+    if (common.size() == parts.size() || !root->object() ||
+        !root->record->polymorphic())
+      return;
+    std::map<vector<int>, int> positions;
+    vector<std::pair<int, int>> index;
+    for (int i = 1; i < int(parts.size()); ++i) {
+      if (!parts[i].type->record->polymorphic())
+        continue;
+      auto alternatives = targets(i);
+      if (alternatives == common)
+        continue;
+      auto [it, added] = positions.emplace(alternatives, int(d.bytes.size()));
+      if (added)
+        list(alternatives);
+      index.emplace_back(i, it->second);
+    }
+    if (!index.empty()) {
+      word(24, int(d.bytes.size()));
+      for (auto [source, offset] : index) {
+        entry(source);
+        int pos = int(d.bytes.size());
+        d.bytes.resize(pos + 8);
+        word(pos, offset);
+      }
+      d.bytes.resize(d.bytes.size() + 8);
+    }
+  }
+};
+
+string type_key(Ty type) {
+  return ".Lcf.typename." + hex_bytes(type->plain->name);
+}
+
+// Compare keys by contents so separately compiled translation units can
+// disagree on the addresses of type names. An index entry additionally
+// checks the physical source address to distinguish repeated bases.
+int lookup(Lower &code, int entries, int name, int top, int miss,
+           int source = 0) {
   auto &b = code.b;
-  code.out.name = ".Lcf.rtti.find";
-  code.out.local = true;
-  code.out.constant = true;
-  code.out.params = {ir::Ptr, ir::Ptr, ir::Ptr};
-  code.out.result = ir::Ptr;
-  int type = b.emit(ir::Arg, ir::Ptr, {}, 0);
-  int top = b.emit(ir::Arg, ir::Ptr, {}, 1);
-  int name = b.emit(ir::Arg, ir::Ptr, {}, 2);
   int slot = b.alloc(8, 8), position = b.alloc(8, 8);
-  b.emit(ir::Store, ir::Void, {slot, code.offset(type, 24)});
+  b.emit(ir::Store, ir::Void, {slot, entries});
   int test = b.label(), start = b.label(), compare = b.label(),
       match = b.label(), step = b.label();
-  int next = b.label(), hit = b.label(), miss = b.label();
+  int next = b.label(), hit = b.label();
   b.jump(test);
   b.mark(test);
   int entry = b.emit(ir::Load, ir::Ptr, {slot});
@@ -120,11 +245,64 @@ void emit_find(Context &ctx, ir::Module &module, bool eval) {
          {position, b.emit(ir::Add, ir::I64, {i, b.literal(1, ir::I64)})});
   b.jump(compare);
   b.mark(next);
-  b.emit(ir::Store, ir::Void, {slot, code.offset(entry, 16)});
+  b.emit(ir::Store, ir::Void, {slot, code.offset(entry, source ? 32 : 24)});
   b.jump(test);
   b.mark(hit);
   int delta = b.emit(ir::Load, ir::I64, {code.offset(entry, 8)});
-  b.emit(ir::Ret, ir::Void, {b.emit(ir::Add, ir::Ptr, {top, delta})});
+  int link = b.emit(ir::Load, ir::I64, {code.offset(entry, 16)});
+  int base = b.alloc(8, 8);
+  b.emit(ir::Store, ir::Void, {base, top});
+  int shared = b.label(), adjust = b.label();
+  b.branch(code.cast(link, ir::I64, ir::Bool), shared, adjust);
+  b.mark(shared);
+  int displacement = b.emit(ir::Sub, ir::I64, {link, b.literal(1, ir::I64)});
+  int field = b.emit(ir::Add, ir::Ptr, {top, displacement});
+  b.emit(ir::Store, ir::Void, {base, b.emit(ir::Load, ir::Ptr, {field})});
+  b.jump(adjust);
+  b.mark(adjust);
+  int origin = b.emit(ir::Load, ir::Ptr, {base});
+  int address = b.emit(ir::Add, ir::Ptr, {origin, delta});
+  if (!source)
+    return address;
+  int found = b.label();
+  b.branch(b.emit(ir::Eq, ir::Bool, {address, source}), found, next);
+  b.mark(found);
+  return b.emit(ir::Load, ir::I64, {code.offset(entry, 24)});
+}
+
+void emit_find(Context &ctx, ir::Module &module, bool eval, bool cast) {
+  Lower code(ctx, module, eval);
+  auto &b = code.b;
+  code.out.name = cast ? ".Lcf.rtti.cast" : ".Lcf.rtti.find";
+  code.out.local = true;
+  code.out.constant = true;
+  code.out.params = {ir::Ptr, ir::Ptr, ir::Ptr};
+  code.out.result = ir::Ptr;
+  int type = b.emit(ir::Arg, ir::Ptr, {}, 0);
+  int top = b.emit(ir::Arg, ir::Ptr, {}, 1);
+  int name = b.emit(ir::Arg, ir::Ptr, {}, 2);
+  int entries = code.offset(type, 32);
+  if (cast) {
+    code.out.params.push_back(ir::Ptr);
+    code.out.params.push_back(ir::Ptr);
+    int from = b.emit(ir::Arg, ir::Ptr, {}, 3);
+    int source = b.emit(ir::Arg, ir::Ptr, {}, 4);
+    int slot = b.alloc(8, 8);
+    b.emit(ir::Store, ir::Void, {slot, entries});
+    int index = b.emit(ir::Load, ir::I64, {code.offset(type, 24)});
+    int select = b.label(), ready = b.label();
+    b.branch(code.cast(index, ir::I64, ir::Bool), select, ready);
+    b.mark(select);
+    int start = b.emit(ir::Add, ir::Ptr, {type, index});
+    int at = lookup(code, start, from, top, ready, source);
+    b.emit(ir::Store, ir::Void, {slot, b.emit(ir::Add, ir::Ptr, {type, at})});
+    b.jump(ready);
+    b.mark(ready);
+    entries = b.emit(ir::Load, ir::Ptr, {slot});
+  }
+  int miss = b.label();
+  int result = lookup(code, entries, name, top, miss);
+  b.emit(ir::Ret, ir::Void, {result});
   b.mark(miss);
   b.emit(ir::Ret, ir::Void, {b.literal(0, ir::Ptr)});
 }
@@ -154,7 +332,7 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
   }
   std::unordered_set<string> strings;
   auto name_of = [&](Ty type) {
-    auto name = ".Lcf.typename." + hex_bytes(type->name);
+    auto name = type_key(type);
     if (strings.insert(name).second)
       module.data.push_back({name, type->name + '\0', 1, true, true});
     return name;
@@ -172,35 +350,20 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
     d.fixups.push_back({8, name_of(t), 0});
     if (layout.microsoft)
       emit_microsoft_type(ctx, module, t, d, eval);
-    d.bytes.resize(24);
-    if (t->object())
-      for (int i = 0; i < 8; ++i)
-        d.bytes[16 + i] = char(uint64_t(t->size()) >> (8 * i));
-    auto add = [&](Ty base, int64_t delta) {
-      int pos = int(d.bytes.size());
-      d.fixups.push_back({pos, name_of(base), 0});
-      d.bytes.resize(pos + 16);
-      for (int i = 0; i < 8; ++i)
-        d.bytes[pos + 8 + i] = char(uint64_t(delta) >> (8 * i));
-    };
-    add(t, 0);
-    if (t->object())
-      for (auto &r : ctx.records) {
-        if (&r == t->record || !r.complete)
-          continue;
-        int delta = t->record->offset_to(&r);
-        if (delta >= 0)
-          add(r.type, delta);
-      }
-    d.bytes.resize(d.bytes.size() + 8);
+    ClassGraph graph;
+    graph.include(t, 0, 0);
+    graph.write(d, name_of);
     module.data.push_back(std::move(d));
   }
-  if (std::ranges::any_of(ctx.nodes, [](auto &e) {
-        return (e.kind == N::Cast && e.text == "dynamic" &&
-                e.children.size() > 1) ||
-               (e.kind == N::Handler && e.var);
-      }))
-    emit_find(ctx, module, eval);
+  bool cast = false, handler = false;
+  for (auto &e : ctx.nodes) {
+    cast |= e.kind == N::Cast && e.text == "dynamic" && e.children.size() > 1;
+    handler |= e.kind == N::Handler && e.var;
+  }
+  if (handler)
+    emit_find(ctx, module, eval, false);
+  if (cast)
+    emit_find(ctx, module, eval, true);
 }
 int Lower::dynamic_conversion(Expr e) {
   bool ref = e->lvalue || e->xvalue;
@@ -225,8 +388,10 @@ int Lower::dynamic_conversion(Expr e) {
   if (e->children.size() > 1) {
     int info = b.emit(ir::Load, ir::Ptr,
                       {offset(table, DispatchLayout{ctx}.header() + 16)});
+    int from = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, type_key(source_type));
+    int target = place(e->arg(1));
     adjusted =
-        external(".Lcf.rtti.find", ir::Ptr, {info, top, place(e->arg(1))});
+        external(".Lcf.rtti.cast", ir::Ptr, {info, top, target, from, pointer});
     adjusted = dynamic_target(adjusted, ref ? e->type : e->type->elem);
   }
   b.emit(ir::Store, ir::Void, {result, adjusted});

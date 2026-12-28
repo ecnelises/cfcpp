@@ -4171,6 +4171,29 @@ support = "partial"
 positive = ["modules/semantic-concept-argument", "modules/semantic-concept-result"]
 boundary = ["modules/semantic-concept-head"]
 
+[dynamic-cast-source]
+clause = "expr.dynamic.cast"
+claim = "Downcasts distinguish repeated source subobjects. Cross-casts require access through public paths, including shared virtual bases and casts during construction and destruction."
+support = "partial"
+positive = ["language/rtti-repeated-source", "language/rtti-shared-access"]
+negative = ["diagnostics/rtti-static"]
+boundary = ["language/rtti-secondary-visibility", "language/rtti-construction-shared", "diagnostics/constexpr-crosscast-array"]
+
+[dynamic-type-relocation]
+clause = "expr.typeid"
+claim = "A relocated reference to a secondary base retains access to the enclosing dynamic type and agrees with the static type descriptor of the complete object."
+support = "partial"
+positive = ["language/rtti-constant-descriptor"]
+boundary = ["language/rtti-secondary-visibility"]
+
+[base-pointer-provenance]
+clause = "expr.add"
+claim = "A virtual call may adjust the receiver to its enclosing object. This does not grant array arithmetic outside the original base subobject."
+support = "partial"
+positive = ["language/constexpr-virtual-address"]
+negative = ["vm/base-reference-bounds"]
+boundary = ["diagnostics/constexpr-crosscast-array"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
