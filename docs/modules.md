@@ -955,6 +955,16 @@ slot against the surrounding parameter list and associates each pack
 use with the innermost ellipsis. An out-of-range slot, an unexpanded
 pack or an ellipsis left without a pack makes the image invalid.
 
+For a [dependent cast](../tests/conformance/cases/modules/semantic-cast-eval-move.cpp)
+the image identifies the target by one of a scalar name, enumeration,
+parameter index or type pattern. The reader visits the target before
+the operand. In `static_cast<U&&>(u)...`, this records the type pack
+and then the function pack, even when their indices in their respective
+parameter lists are equal. A [target alone](../tests/conformance/cases/modules/semantic-cast-eval-castonly.cpp)
+can determine a fold's width. Substitution uses the same cast and
+reference-binding rules for [evaluated arguments](../tests/conformance/cases/modules/semantic-cast-eval-forward.cpp)
+and [unevaluated operands](../tests/conformance/cases/modules/semantic-cast-type-decl.cpp).
+
 A [function template declaration](../tests/conformance/cases/modules/units/semantic_fwd_multiple.cppm)
 sets `declaration_only` in the image's function entry. It carries a
 signature without a return expression. The reader rejects a body or

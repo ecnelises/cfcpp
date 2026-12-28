@@ -4022,6 +4022,36 @@ int main() { return run(N::X{}); }
                     self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
                                     "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
 
+        def test_semantic_cast_target(self):
+            for name in ("eval-move", "eval-values", "eval-castonly", "eval-voids", "eval-forward",
+                         "eval-mutate", "eval-empty", "type-ptrbound", "type-alias", "type-decl"):
+                with self.subTest(case=name):
+                    case = "semantic-cast-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+                    if name not in ("eval-move", "eval-values", "eval-castonly", "eval-voids"):
+                        continue
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    fn, = image["units"][0]["declarations"]["templates"]
+                    expr = fn["function"]["return_expr"]
+                    if name == "eval-move":
+                        expr, = expr["arguments"]
+                    cast = expr["pattern"]
+                    self.assertEqual(cast["kind"], "cast")
+                    if name in ("eval-move", "eval-values"):
+                        self.assertEqual(expr["packs"], [{"pack": 1}, {"pack": 1, "method_pack": True}])
+                    if name == "eval-move":
+                        self.assertEqual(cast["target"]["pattern"]["index"], 1)
+                        expr["packs"].reverse()
+                    elif name == "eval-values":
+                        cast["type"] = "int"  # Cannot specify both index and scalar.
+                    elif name == "eval-castonly":
+                        cast["index"] = 0  # The ellipsis would no longer expand a pack.
+                    else:
+                        self.assertEqual(cast.pop("type"), "void")
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
+
         def test_semantic_call_pack_width(self):
             self.check_semantic_program("semantic_call_pack_zip", "semantic-call-pack-zip")
             for values in ("", "1", "1, 2, 3"):

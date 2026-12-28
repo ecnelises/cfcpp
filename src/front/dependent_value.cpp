@@ -449,7 +449,7 @@ Json DependentValue::json(bool field_initializer) const {
   } else if (method_param) {
     result["kind"] = "method-parameter";
     result["index"] = int(*method_param);
-  } else if (type_query) {
+  } else if (type_query && op != "cast") {
     result["kind"] = op + "-type";
     result["type"] = type_image(type_query);
   } else if (type_query_param) {
@@ -638,10 +638,14 @@ Json DependentValue::json(bool field_initializer) const {
     result["value"] = left->json();
   } else if (op == "cast" && left) {
     result["kind"] = "cast";
-    if (cast_param)
+    if (type_query)
+      result["target"] = type_image(type_query);
+    else if (cast_param)
       result["index"] = int(*cast_param);
     else if (cast_kind == K::Enum)
       result["enum_type"] = enum_name;
+    else if (cast_kind == K::Void)
+      result["type"] = "void";
     else
       result["type"] = scalar_name(*cast_kind);
     result["value"] = left->json();
@@ -1830,32 +1834,31 @@ struct ValueReader : ValueScope {
       node->op = "this";
     } else if (token.is("static_cast") && !input.empty() &&
                input.front().is("<")) {
-      next();
-      size_t end = 0;
-      while (end < input.size() && !input[end].is(">")) {
-        if (input[end].is("<") || input[end].is("(") || input[end].is("{"))
-          return {};
-        ++end;
-      }
-      if (end == 0 || end >= input.size())
+      // The target is a type-id. Use the ordinary angle parser so that
+      // nested applications, decltype and grouped declarators stay whole.
+      auto targets = arguments(input);
+      if (targets.size() != 1 || targets.front().empty())
         return {};
-      auto target_toks = input.first(end);
-      input = input.subspan(end + 1);
-      if (input.empty() || !next().is("("))
-        return {};
-      auto inner = conditional(depth + 1);
-      if (!inner || input.empty() || !next().is(")"))
-        return {};
+      auto &target_toks = targets.front();
+      // Record packs in source order. The module reader visits the
+      // target before the operand when validating an enclosing fold.
       auto tp = target_toks.size() == 1 && target_toks[0].id()
                     ? std::ranges::find(def.params, target_toks[0].text,
                                         &TemplateParam::name)
                     : def.params.end();
       node->op = "cast";
-      node->left = std::move(inner);
-      if (tp != def.params.end() && tp->type && !tp->pack) {
-        node->cast_param = size_t(tp - def.params.begin());
+      if (tp != def.params.end() && tp->type && !tp->template_params) {
+        auto slot = size_t(tp - def.params.begin());
+        if (tp->pack && !record_pack(slot))
+          return {};
+        node->cast_param = slot;
+      } else if (target_toks.size() == 1 && target_toks.front().is("void")) {
+        node->cast_kind = K::Void;
       } else if (auto sk = DependentValue::parse_scalar_type(target_toks)) {
         node->cast_kind = *sk;
+      } else if (auto target =
+                     type_use(target_toks, value_module(def), nullptr, true)) {
+        node->type_query = std::move(target);
       } else {
         auto t =
             DependentValue::lookup_enum_type(ctx, def, target_toks, token.loc);
@@ -1865,6 +1868,11 @@ struct ValueReader : ValueScope {
         node->enum_type = t;
         node->enum_name = string(ModuleVisibility::relative(t->name));
       }
+      if (input.empty() || !next().is("("))
+        return {};
+      node->left = conditional(depth + 1);
+      if (!node->left || input.empty() || !next().is(")"))
+        return {};
     } else if (token.id() || token.is("::")) {
       bool is_func_cast = false;
       if (!input.empty() && input.front().is("(")) {
@@ -4069,7 +4077,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       e->integer_literal = false;
       return e;
     }
-    if (node.type_query_param || node.type_query) {
+    if ((node.type_query_param || node.type_query) && node.op != "cast") {
       auto formed = query_type(node);
       if (!formed)
         return std::unexpected(formed.error());
@@ -4154,11 +4162,13 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       }
     }
     if (node.op == "cast" && node.left) {
-      auto inner = self_fn(self_fn, *node.left);
-      if (!inner)
-        return inner;
       Ty target = nullptr;
-      if (node.cast_param) {
+      if (node.type_query) {
+        auto formed = form_type(node.type_query);
+        if (!formed)
+          return std::unexpected(formed.error());
+        target = *formed;
+      } else if (node.cast_param) {
         auto index = *node.cast_param;
         if (index >= def.params.size())
           return failure("unbound type template parameter", "E.template",
@@ -4167,15 +4177,6 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         if (!target)
           return failure("unbound type template parameter", "E.template",
                          node.loc);
-        try {
-          p.complete_class(target, node.loc);
-        } catch (const Error &e) {
-          return failure(e.what(), e.code.empty() ? "E.template" : e.code,
-                         node.loc);
-        }
-        if (target->incomplete() || target->ref() ||
-            (!target->scalar() && !target->object()))
-          return failure("invalid cast target type", "E.template", node.loc);
       } else if (node.cast_kind == K::Enum) {
         if (!node.enum_type)
           return failure("unresolved enumeration type in cast", "E.template",
@@ -4187,6 +4188,14 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return failure("invalid cast target type", "E.template", node.loc);
       }
       try {
+        if (!target->ref() && target->k != K::Void) {
+          p.complete_class(target, node.loc);
+          if (target->incomplete() || (!target->scalar() && !target->object()))
+            return failure("invalid cast target type", "E.template", node.loc);
+        }
+        auto inner = self_fn(self_fn, *node.left);
+        if (!inner)
+          return inner;
         return p.named_cast(Token{Kind::Id, "static_cast", node.loc}, *inner,
                             target);
       } catch (const Error &e) {

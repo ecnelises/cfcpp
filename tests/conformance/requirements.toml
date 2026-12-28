@@ -5133,6 +5133,22 @@ positive = ["modules/semantic-decltype-local-ref", "modules/semantic-decltype-lo
 negative = ["diagnostics/module-decltype-operand-missing", "diagnostics/module-decltype-operand-deleted", "diagnostics/module-decltype-operand-private", "diagnostics/module-decltype-operand-ordinary"]
 boundary = ["modules/semantic-decltype-local-one", "modules/semantic-decltype-local-zerowidth"]
 
+[import-cast-target]
+clause = "expr.static.cast"
+claim = "Keep dependent references, pointers, aliases and array bounds in the cast target of an imported unevaluated or forwarded argument."
+support = "partial"
+positive = ["modules/semantic-cast-type-forward", "modules/semantic-cast-type-cforward", "modules/semantic-cast-type-ptrarray", "modules/semantic-cast-type-ptrbound", "modules/semantic-cast-type-decl", "modules/semantic-cast-type-paren", "modules/semantic-cast-type-alias", "modules/semantic-cast-type-outer", "modules/semantic-cast-type-nested", "modules/semantic-cast-type-inner"]
+negative = ["diagnostics/module-cast-target-ptr", "diagnostics/module-cast-target-void", "diagnostics/module-cast-target-unrelated", "diagnostics/module-cast-target-array", "diagnostics/module-cast-target-refptr", "diagnostics/module-cast-target-constdrop", "diagnostics/module-cast-target-nested", "diagnostics/module-cast-target-badalias"]
+boundary = ["modules/semantic-cast-type-empty", "modules/semantic-cast-type-castobj", "modules/semantic-cast-type-ptrnull", "modules/semantic-cast-type-voidish"]
+
+[import-cast-fold]
+clause = "temp.variadic"
+claim = "Collect pack uses in cast targets before operands and retain the argument categories and object identity in a call or fold."
+support = "partial"
+positive = ["modules/semantic-cast-eval-move", "modules/semantic-cast-eval-lvalue", "modules/semantic-cast-eval-const", "modules/semantic-cast-eval-forward", "modules/semantic-cast-eval-mutate", "modules/semantic-cast-eval-values", "modules/semantic-cast-eval-pointers", "modules/semantic-cast-eval-nested", "modules/semantic-cast-eval-returns", "modules/semantic-cast-eval-temp"]
+negative = ["diagnostics/module-cast-target-member", "diagnostics/module-cast-target-private", "diagnostics/module-cast-target-noncopy", "diagnostics/module-cast-target-missing", "diagnostics/module-cast-target-arg", "diagnostics/module-cast-target-ctor", "diagnostics/module-cast-target-bool"]
+boundary = ["modules/semantic-cast-eval-empty", "modules/semantic-cast-eval-prefix", "modules/semantic-cast-eval-castonly", "modules/semantic-cast-eval-voids", "modules/semantic-cast-eval-size"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

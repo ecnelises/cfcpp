@@ -2867,7 +2867,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
       emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
     out.push_back({Kind::Punct, "::", v.loc});
     emit_canonical_id(out, v.field_name, v.loc);
-  } else if (v.type_query_param || v.type_query) {
+  } else if ((v.type_query_param || v.type_query) && v.op != "cast") {
     emit_canonical_id(out, v.op, v.loc);
     out.push_back({Kind::Punct, "(", v.loc});
     if (v.type_query)
@@ -2883,10 +2883,14 @@ void emit_canonical_value(Tokens &out, const Template &def,
   } else if (v.op == "cast" && v.left) {
     emit_canonical_id(out, "static_cast", v.loc);
     out.push_back({Kind::Punct, "<", v.loc});
-    if (v.cast_param)
+    if (v.type_query)
+      emit_pattern(v.type_query);
+    else if (v.cast_param)
       emit_canonical_id(out, def.params[*v.cast_param].name, v.loc, true);
     else if (v.cast_kind == K::Enum && v.enum_type)
       emit_canonical_qualified(out, v.enum_type->name, v.loc);
+    else if (v.cast_kind == K::Void)
+      emit_canonical_id(out, "void", v.loc);
     else if (v.cast_kind)
       emit_canonical_qualified(
           out, string(DependentValue::scalar_name(*v.cast_kind)), v.loc);
