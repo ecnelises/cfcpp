@@ -64,14 +64,16 @@ def probe(exe, extra, source, years, standards):
     return available
 
 
-def module_switch(report):
+def module_switch(report, *, required=True):
     # Ask the same preprocessor that will compile the unit. The .cppm
     # suffix alone cannot distinguish exported and internal partitions.
     data = json.loads(report.read_bytes())
     rules = data["rules"]
     require(len(rules) == 1, "expected one MSVC dependency rule")
-    provided = rules[0]["provides"]
-    require(len(provided) == 1, "expected one module provider in a .cppm unit")
+    provided = rules[0].get("provides", [])
+    if not required and provided == []:
+        return None
+    require(len(provided) == 1, "expected one module provider in a dependency rule")
     unit = provided[0]
     if unit["is-interface"] is True:
         return "/interface"
@@ -103,6 +105,18 @@ def compile_case(job, tmp, timeout):
         objects.append(obj)
         if options:
             args.extend(["/reference", ifc])
+    # A fixture's primary source always has a .cpp suffix. A module
+    # declaration in that file is just as significant as one in a peer.
+    # The token is only a prefilter. Let cl decide what survives preprocessing.
+    if case.primary_module_token:
+        report = tmp / "main.json"
+        scan = [*args, "/c", "/TP", "/scanDependencies", report, case.path]
+        p = limits.capture(scan, tmp, timeout)
+        if p.returncode or FAULT.search(p.stdout + p.stderr):
+            return "reference-unit", p, None
+        switch = module_switch(report, required=False)
+        if switch:
+            args.extend(["/TP", switch, "/ifcOutput", tmp / "main.ifc"])
     exe = None
     if case.mode == "run" and not job.translation_only:
         exe = tmp / "oracle.exe"

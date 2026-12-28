@@ -43,6 +43,7 @@ class Case:
     profile: str = ""
     call_line: int = 0
     filesystem_links: bool = False
+    primary_module_token: bool = False
 
     @property
     def ifndr(self):
@@ -114,6 +115,7 @@ def parse_case(path, root, lookup):
     data = tomllib.loads(match.group(1))
     source = text[match.end():]
     require(source.strip(), "empty source")
+    primary_module_token = re.search(r"\bmodule\b", source) is not None
     ident = path.relative_to(root).with_suffix("").as_posix()
     require(re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+", ident), "invalid case id")
     purpose = data.get("purpose")
@@ -209,6 +211,7 @@ def parse_case(path, root, lookup):
         require(cfg.keys() <= fields, f"irrelevant fields in {mode} case {sorted(cfg.keys()-fields)}")
         variants.append(Case(ident, path, hashlib.sha256(raw).hexdigest(), purpose, y,
                              mode, tuple(labels), units=tuple(units),
+                             primary_module_token=primary_module_token,
                              reference_requires=tuple(sorted(features.items())), **cfg))
     require(not expected or any(c.line for c in variants), "unused cf-fail marker")
     return variants

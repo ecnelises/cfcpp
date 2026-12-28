@@ -1457,6 +1457,49 @@ class TestHarness(unittest.TestCase):
             name = "目录".encode("mbcs", "replace")
             self.assertEqual(msvc.decode(name), name.decode("mbcs"))
 
+    def test_msvc_primary_module(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "suite/api.cpp"
+            path.parent.mkdir()
+            header = ('/* cf-test\npurpose = "compile the primary module interface"\n'
+                      'clauses = ["dcl.pre"]\nmode = "accept"\n*/\n')
+            path.write_text(header + "int value();\n")
+            self.assertFalse(load_cases(root)[0][0].primary_module_token)
+            path.write_text(header + "export module demo;\n")
+            case = load_cases(root)[0][0]
+            self.assertTrue(case.primary_module_token)
+            job, = schedule([case], "host", [], [0], "cl.exe", reference_kind="msvc")
+            built = CompletedProcess([], 0, b"", b"")
+
+            def capture(args, *unused, **kwargs):
+                if "/scanDependencies" in args:
+                    out = args[args.index("/scanDependencies") + 1]
+                    out.write_text(json.dumps({"rules": [rule]}), encoding="utf-8-sig")
+                return built
+
+            for rule, switch in (({"provides": [{"is-interface": True,
+                                                 "logical-name": "demo"}]}, "/interface"),
+                                 ({"provides": [{"is-interface": False,
+                                                 "logical-name": "demo:impl"}]},
+                                  "/internalPartition"),
+                                 ({"provides": []}, None), ({}, None)):
+                with self.subTest(rule=rule), patch("runner.limits.capture",
+                                                    side_effect=capture) as compiler:
+                    self.assertEqual(run_one(job, root, "host", 20).status, "PASS")
+                    scan, main = compiler.call_args_list
+                    self.assertIn("/scanDependencies", scan.args[0])
+                    self.assertEqual(scan.args[0][-1], path)
+                    self.assertEqual(main.args[0][-1], path)
+                    self.assertIn("/Zs", main.args[0])
+                    for flag in ("/internalPartition", "/interface"):
+                        self.assertEqual(flag in main.args[0], flag == switch)
+            failed = CompletedProcess([], 2, b"api.cpp(1): error C1000: scan failed", b"")
+            with patch("runner.limits.capture", return_value=failed) as compiler:
+                verdict = run_one(job, root, "host", 20)
+                self.assertEqual((verdict.status, verdict.phase), ("ERROR", "reference-unit"))
+                compiler.assert_called_once()
+
     def test_msvc_reference(self):
         case = replace(self.case, mode="run", code="", stdout="ok\n", result=42, stdin="data",
                        units=(("part.cppm", "c" * 64), ("m.cppm", "a" * 64),
@@ -1538,6 +1581,15 @@ class TestHarness(unittest.TestCase):
             verdict = run_one(job, Path("."), "host", 30)
             self.assertEqual((verdict.status, verdict.engine), ("PASS", "msvc"), verdict.detail)
             self.assertEqual(verdict.reference_diagnostic["match"], "expected-line")
+            path.write_text("export module sample;\nstatic_assert(false);\n")
+            job = replace(job, case=replace(job.case, primary_module_token=True))
+            verdict = run_one(job, Path("."), "host", 30)
+            self.assertEqual((verdict.status, verdict.engine), ("PASS", "msvc"), verdict.detail)
+            self.assertEqual(verdict.reference_diagnostic["match"], "expected-line")
+            path.write_text("export module sample;\nexport int value();\n")
+            job = replace(job, case=replace(job.case, mode="accept", code="", line=0))
+            verdict = run_one(job, Path("."), "host", 30)
+            self.assertEqual(verdict.status, "PASS", verdict.detail)
 
     def test_differential_rows(self):
         key = self.case.id, "c++20"
