@@ -262,7 +262,9 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   }
   if (!def->class_pattern) {
     p.tokens = def->body;
-    if (std::ranges::any_of(def->params, &TemplateParam::pack))
+    p.expanding_class_packs = std::ranges::any_of(
+        p.scopes, [](const Scope &s) { return !s.packs.empty(); });
+    if (p.expanding_class_packs)
       p.expand_packs();
   }
   try {

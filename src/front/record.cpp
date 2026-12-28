@@ -404,6 +404,8 @@ void Parser::record_body(Record *r) {
     }
     if (is("template")) {
       template_decl();
+      if (expanding_class_packs)
+        expand_packs();
       continue;
     }
     auto saved = pos;

@@ -85,11 +85,14 @@ bool expands_parameter(const Tokens &form) {
   return false;
 }
 
-// Keep the saved declaration intact for binding and partial ordering.
-// [temp.deduct.funcaddr] An address target also supplies the return
-// type. Ordinary calls only use the parameter types for deduction.
-std::optional<vector<Tokens>> parameter_forms(const Template &def,
-                                              Tokens *result) {
+namespace {
+struct ParameterRange {
+  size_t name;
+  size_t begin;
+  size_t end;
+};
+
+std::optional<ParameterRange> parameter_range(const Template &def) {
   auto name = unqualified(def.name);
   auto &body = def.body;
   size_t pos = 0;
@@ -109,6 +112,43 @@ std::optional<vector<Tokens>> parameter_forms(const Template &def,
   }
   if (end == body.size())
     return {};
+  return ParameterRange{pos, begin, end};
+}
+} // namespace
+
+// A class pack can supply fixed parameters before a deduced member pack.
+// Prepare just the parameter list, in the member's own saved environment.
+// Return types, constraints and bodies may still depend on both packs.
+void Parser::expand_member_parameters(Template &def) {
+  if (def.record || def.variable || def.alias ||
+      std::ranges::none_of(def.environment,
+                           [](const Scope &s) { return !s.packs.empty(); }))
+    return;
+  auto range = parameter_range(def);
+  if (!range)
+    return;
+  auto first = def.body.begin() + range->begin - 1;
+  auto last = def.body.begin() + range->end + 1;
+  Parser params(ctx, Tokens(first, last));
+  params.scopes = std::move(def.environment);
+  params.ns = def.scope;
+  params.owner = def.owner;
+  params.expand_packs(0, &def);
+  def.environment = std::move(params.scopes);
+  auto where = def.body.erase(first, last);
+  def.body.insert(where, params.tokens.begin(), params.tokens.end());
+}
+
+// Keep the saved declaration intact for binding and partial ordering.
+// [temp.deduct.funcaddr] An address target also supplies the return
+// type. Ordinary calls only use the parameter types for deduction.
+std::optional<vector<Tokens>> parameter_forms(const Template &def,
+                                              Tokens *result) {
+  auto range = parameter_range(def);
+  if (!range)
+    return {};
+  auto [pos, begin, end] = *range;
+  auto &body = def.body;
   auto forms =
       split_arguments(Tokens(body.begin() + begin, body.begin() + end));
   for (auto &form : forms) {

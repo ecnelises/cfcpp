@@ -604,6 +604,26 @@ bool TemplateMatch::matches_constant(Parser &input, TemplateArgument actual,
                              input.address(actual.value, actual.value->loc));
   return equivalent_values(input.ctx, written, actual.value);
 }
+// Expand inner lists before selecting a position in an enclosing pack.
+// A fixed argument can name a pack from the declaring class even when
+// it contains no parameters of the member template being deduced.
+bool TemplateMatch::select_pack_element(Parser &input, size_t position) {
+  if (std::ranges::none_of(input.scopes,
+                           [](const Scope &s) { return !s.packs.empty(); }))
+    return true;
+  input.expand_packs();
+  for (size_t i = 0; i < input.tokens.size(); ++i) {
+    auto &token = input.tokens[i];
+    if (token.id() && !pack_query(input.tokens, i))
+      if (auto names = input.pack(token.text)) {
+        if (position >= names->size())
+          return false;
+        token.text = (*names)[position];
+      }
+  }
+  return true;
+}
+
 bool TemplateMatch::fixed(Tokens form, TemplateArgument arg,
                           const TemplateParam *slot) {
   Parser p(parser.ctx, std::move(form));
@@ -614,6 +634,8 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg,
   if (def.partial)
     ++order;
   try {
+    if (!select_pack_element(p, pack_position))
+      return false;
     if (arg.value)
       return matches_constant(p, arg, slot) && p.done();
     auto t = p.type_id();
@@ -838,17 +860,8 @@ bool TemplateMatch::check_arguments(const Scope &binding,
     value.owner = def.friend_class ? def.friend_class : def.owner;
     value.template_depth = parser.template_depth;
     try {
-      // First expand packs inside the argument (e.g. Seq<I...>), then
-      // select the current element of an enclosing expansion.
-      if (!binding.packs.empty()) {
-        value.expand_packs();
-        for (auto &token : value.tokens)
-          if (auto names = value.pack(token.text)) {
-            if (check.index >= names->size())
-              return false;
-            token.text = (*names)[check.index];
-          }
-      }
+      if (!select_pack_element(value, check.index))
+        return false;
       if (check.actual.value) {
         if (!matches_constant(value, check.actual, check.slot))
           return false;

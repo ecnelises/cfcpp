@@ -528,10 +528,12 @@ class Parser {
                                               vector<Tokens> &args,
                                               const Loc &loc) const;
   void invent_parameters(Template &def, size_t body = 0);
+  void expand_member_parameters(Template &def);
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
                               size_t body, bool bindings_only = false) const;
+  bool expanding_class_packs = false;
   const vector<string> *pack(const string &name) const;
-  void expand_packs(unsigned depth = 0);
+  void expand_packs(unsigned depth = 0, const Template *pending = nullptr);
   string pack_index(const string &name, Loc loc);
   Expr postfix(Expr value);
   Expr named(string name, Loc loc);

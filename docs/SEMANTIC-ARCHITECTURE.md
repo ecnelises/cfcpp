@@ -613,6 +613,24 @@ member templates and pack expansions can also use token replay. Check the
 `last_substitution` field on a candidate to
 distinguish the two paths and inspect nested [expansion sites](protocol.md).
 
+Class completion stops expanding the enclosing packs at a member
+template declaration. The parser saves that declaration in its lexical
+environment and resumes at the following member. For both source and
+semantic class patterns, [parameter preparation](../src/front/function_pattern.cpp)
+expands a [fixed class prefix](../tests/conformance/cases/modules/semantic-member-pair-prefix.cpp)
+before call deduction. A pattern containing an unbound member pack,
+such as `Pair<U, V>... p`, waits for the member arguments. Deduction
+matches the class element at the same position and keeps a
+[pack size query](../tests/conformance/cases/templates/member-pack-pair-count.cpp)
+intact. Substitution checks the expansion lengths together.
+
+Use the declaring class bindings for a [fixed explicit specifier](../tests/conformance/cases/diagnostics/member-pack-explicit.cpp)
+and add the deduced bindings for a dependent one. Only a selected
+definition expands its [body](../tests/conformance/cases/templates/member-pack-discarded.cpp)
+and constructor initializers. A mismatch in a default or result type
+can instead remove the candidate during substitution. Complex nested
+argument lists can still require replay in a module image.
+
 Each class template parameter scope records its owner. When lookup
 reaches that scope in a class member, a declaration inherited from
 a [non-dependent base](https://timsong-cpp.github.io/cppwp/n4950/temp.local)

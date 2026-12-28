@@ -169,6 +169,7 @@ struct TemplateMatch {
                     std::optional<Error> *reason = nullptr) const;
   bool check_arguments(const Scope &binding,
                        std::optional<Error> *reason = nullptr) const;
+  static bool select_pack_element(Parser &input, size_t position);
   static bool matches_constant(Parser &input, TemplateArgument actual,
                                const TemplateParam *slot);
   bool fixed(Tokens form, TemplateArgument arg, const TemplateParam *slot);

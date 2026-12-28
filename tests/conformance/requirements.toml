@@ -5053,6 +5053,46 @@ positive = ["templates/pack-group-less", "templates/pack-group-greater", "templa
 negative = ["diagnostics/pack-group-short", "diagnostics/pack-group-empty", "diagnostics/pack-group-decl", "diagnostics/pack-group-single"]
 boundary = ["templates/pack-group-zero", "templates/pack-group-nested", "templates/pack-group-fold", "templates/pack-group-foldarg", "templates/pack-group-rightfold"]
 
+[member-pack-binding]
+clause = "temp.mem"
+claim = "Preserve class packs in a member template definition, instantiate its selected body and keep each member and expansion site independent."
+support = "partial"
+positive = ["templates/member-pack-zipped", "templates/member-pack-arguments", "templates/member-pack-mixed", "templates/member-pack-values", "templates/member-pack-parameters", "templates/member-pack-constructor", "templates/member-pack-alias", "templates/member-pack-variable", "templates/member-pack-nested-class", "templates/member-pack-friend", "templates/member-pack-operator", "templates/member-pack-outside"]
+negative = ["diagnostics/member-pack-shorter", "diagnostics/member-pack-longer", "diagnostics/member-pack-empty-member", "diagnostics/member-pack-empty-class", "diagnostics/member-pack-narrowing"]
+boundary = ["templates/member-pack-before", "templates/member-pack-after", "templates/member-pack-reuse", "templates/member-pack-empty", "templates/member-pack-unused", "templates/member-pack-discarded", "templates/member-pack-nested-member", "templates/member-pack-nested-fold", "templates/member-pack-bases", "templates/member-pack-template-template"]
+
+[member-pack-substitution]
+clause = "temp.variadic"
+claim = "Bind enclosing and deduced packs together in defaults, constraints, result types and exception specifications."
+support = "partial"
+positive = ["templates/member-pack-default-value", "templates/member-pack-default-type", "templates/member-pack-default-constant", "templates/member-pack-repeat-default", "templates/member-pack-constraint", "templates/member-pack-trailing", "templates/member-pack-constraint-values", "templates/member-pack-return", "templates/member-pack-trailing-return", "templates/member-pack-noexcept"]
+negative = ["diagnostics/member-pack-default", "diagnostics/member-pack-constraint", "diagnostics/member-pack-trailing", "diagnostics/member-pack-return"]
+boundary = ["templates/member-pack-default-fallback", "templates/member-pack-constraint-fallback", "templates/member-pack-return-fallback", "templates/member-pack-throwing"]
+
+[member-pack-explicit]
+clause = "dcl.fct.spec"
+claim = "Evaluate both fixed and member-dependent explicit conditions in the declaring class environment."
+support = "partial"
+positive = ["templates/member-pack-implicit", "templates/member-pack-explicit-dependent", "templates/member-pack-explicit-concept"]
+negative = ["diagnostics/member-pack-explicit", "diagnostics/member-pack-explicit-dependent"]
+boundary = ["templates/member-pack-explicit-empty", "templates/member-pack-direct"]
+
+[member-pack-deduction]
+clause = "temp.deduct.call"
+claim = "Match the corresponding class type or value in each expanded parameter and each nested template argument, including fixed class prefixes."
+support = "partial"
+positive = ["templates/member-pack-pair-parameter", "templates/member-pack-pair-reverse", "templates/member-pack-pair-pointer", "templates/member-pack-pair-value", "templates/member-pack-pair-values", "templates/member-pack-pair-expression", "templates/member-pack-pair-prefix", "templates/member-pack-pair-reference", "templates/member-pack-pair-alias", "templates/member-pack-pair-separate", "templates/member-pack-pair-list", "templates/member-pack-list-repeated"]
+negative = ["diagnostics/member-pack-pair-short", "diagnostics/member-pack-pair-long", "diagnostics/member-pack-pair-mismatch", "diagnostics/member-pack-pair-value", "diagnostics/member-pack-pair-prefix", "diagnostics/member-pack-list-short", "diagnostics/member-pack-list-long", "diagnostics/member-pack-list-mismatch", "diagnostics/member-pack-list-repeated"]
+boundary = ["templates/member-pack-pair-empty", "templates/member-pack-pair-zero", "templates/member-pack-pair-fallback", "templates/member-pack-pair-count", "templates/member-pack-pair-conversion", "templates/member-pack-list-empty", "templates/member-pack-list-suffix"]
+
+[import-member-pack-deduction]
+clause = "temp.mem"
+claim = "Recover the class prefix and class argument positions when deducing member templates from an imported class pattern."
+support = "partial"
+positive = ["modules/semantic-member-pair-prefix", "modules/semantic-member-pair-separate", "modules/semantic-member-pair-supplied", "modules/semantic-member-pair-unnamed", "modules/semantic-member-pair-reference", "modules/semantic-member-pair-value", "modules/semantic-member-pair-constants", "modules/semantic-member-pair-expression", "modules/semantic-member-pair-pointer"]
+negative = ["diagnostics/module-member-pair-prefix", "diagnostics/module-member-pair-reference", "diagnostics/module-member-pair-unnamed", "diagnostics/module-member-pair-value", "diagnostics/module-member-pair-short", "diagnostics/module-member-pair-missing"]
+boundary = ["modules/semantic-member-pair-single", "modules/semantic-member-pair-zero", "modules/semantic-member-pair-conversion", "modules/semantic-member-pair-alias", "modules/semantic-member-pair-between", "modules/semantic-member-pair-leading"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

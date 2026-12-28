@@ -242,12 +242,17 @@ ConstraintForm::unexpanded_packs(const Template &def,
 // Specializations have a distinct type/variable binding for each element.
 // Expand each pattern in a private token stream before parsing the body so
 // ordinary overload resolution still applies to each expanded argument.
-void Parser::expand_packs(unsigned depth) {
+void Parser::expand_packs(unsigned depth, const Template *pending) {
   auto unexpanded = [&](const Tokens &pattern, size_t i) {
     return pattern[i].id() && !pack_query(pattern, i) ? pack(pattern[i].text)
                                                       : nullptr;
   };
   auto arity = [&](const Tokens &pattern) -> int {
+    // During deduction of a member template, an expansion that also
+    // contains a member pack must wait for its elements. A class pack
+    // alone can already determine the arity of a parameter list.
+    if (pending && !ConstraintForm::unexpanded_packs(*pending, pattern).empty())
+      return -1;
     int n = -1;
     for (size_t i = 0; i < pattern.size(); ++i)
       if (auto p = unexpanded(pattern, i)) {
@@ -272,6 +277,14 @@ void Parser::expand_packs(unsigned depth) {
     tokens.insert(tokens.begin() + from, result.begin(), result.end());
   };
   for (size_t i = std::max<size_t>(1, pos); i + 1 < tokens.size(); ++i) {
+    // A member template can expand a class pack and a member pack
+    // together. Let template_decl capture it before inspecting its body.
+    // record_body resumes this scan at the next member.
+    if (expanding_class_packs && tokens[i].is("template") &&
+        tokens[i + 1].is("<") &&
+        (i == pos || tokens[i - 1].is("{") || tokens[i - 1].is("}") ||
+         tokens[i - 1].is(";") || tokens[i - 1].is(":")))
+      return;
     if (!tokens[i].is("...") || tokens[i - 1].is("sizeof") ||
         tokens[i + 1].is("["))
       continue;
@@ -320,7 +333,7 @@ void Parser::expand_packs(unsigned depth) {
         inner.owner = owner;
         inner.fn = fn;
         inner.self = self;
-        inner.expand_packs(depth + 1);
+        inner.expand_packs(depth + 1, pending);
         rhs = std::move(inner.tokens);
       }
       int a = arity(lhs), b = arity(rhs);

@@ -413,6 +413,7 @@ void Parser::instantiate_methods(const Template &def,
     combined.params.insert(combined.params.end(), t.params.begin(),
                            t.params.end());
     t.body = fp->canonical_signature(combined);
+    expand_member_parameters(t);
     if (mt.constraint_expr)
       t.constraint = mt.constraint_expr->canonical_tokens(combined);
     fp->member_context = std::make_shared<Template>(std::move(combined));

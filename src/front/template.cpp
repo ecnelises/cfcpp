@@ -2485,6 +2485,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     }
   }
   invent_parameters(def, body_start);
+  if (expanding_class_packs)
+    expand_member_parameters(def);
   if (abbreviated && def.params.empty())
     diagnostic(loc, "invalid placeholder in a function parameter",
                "E.template.placeholder");
@@ -3082,7 +3084,9 @@ string Parser::bind(const Template &def, TemplateArguments args,
       value.owner = def.friend_class ? def.friend_class : def.owner;
       value.scopes = def.environment;
       value.scopes.push_back(scopes.back());
-      if (!scopes.back().packs.empty() && !value.done() &&
+      if (!value.done() &&
+          std::ranges::any_of(
+              value.scopes, [](const Scope &s) { return !s.packs.empty(); }) &&
           !deduced.contains(param.name) &&
           !deduction.values.contains(param.name))
         value.expand_packs();
@@ -3138,11 +3142,20 @@ string Parser::bind(const Template &def, TemplateArguments args,
   }
   if (!deduction.check_arguments(scopes.back()))
     return {};
-  // Class bodies are expanded once, after selection. Expanding here
-  // would leak parameter names from member functions into the binding
-  // used when completing the class, including other members' packs.
-  if (variadic && !def.record && !def.is_concept)
-    expand_signature(def);
+  // Complete a class only after selecting its specialization. For a
+  // member alias, variable or function, expansion also needs the class
+  // packs from its declaration, independent of the caller's scope.
+  if (!def.record && !def.is_concept) {
+    bool enclosing = std::ranges::any_of(
+        def.environment, [](const Scope &s) { return !s.packs.empty(); });
+    if (enclosing) {
+      auto bindings = std::move(scopes.back());
+      scopes = def.environment;
+      scopes.push_back(std::move(bindings));
+    }
+    if (variadic || enclosing)
+      expand_signature(def);
+  }
   key += ">";
   if (!def.is_concept && (!def.constraint.empty() || def.constraint_expr)) {
     if (!satisfies(def, key)) {
@@ -3395,6 +3408,9 @@ bool Parser::fixed_explicit(const Template &def) const {
   p.owner = def.owner;
   p.scopes = def.environment;
   p.template_depth = template_depth + 1;
+  if (std::ranges::any_of(p.scopes,
+                          [](const Scope &s) { return !s.packs.empty(); }))
+    p.expand_packs();
   return constant(ctx, p.boolean(p.expression()));
 }
 
