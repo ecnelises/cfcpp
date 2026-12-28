@@ -104,6 +104,11 @@ project_type(const DependentType &type, const vector<Tokens> &args,
           return {};
         result.insert(result.end(), inner->begin(), inner->end());
       }
+      if (i < call.expansions.size() && !call.expansions[i].empty()) {
+        if (!budget--)
+          return {};
+        result.push_back({Kind::Punct, "...", call.loc});
+      }
     }
     result.push_back({Kind::Punct, ">", call.loc});
   } else if (auto fixed = pattern->fixed) {

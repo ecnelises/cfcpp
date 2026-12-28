@@ -3336,6 +3336,41 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_argument_expansions(self):
+            def inspect(name, items):
+                if name == "expand-type":
+                    target = items["Pointers"]["target"]
+                    arg, = target["arguments"]
+                    self.assertTrue(arg["expand"])
+                    return [(arg, {"expand": False}),
+                            (arg, {"index": 1}),
+                            (target, {"name": "Single", "kind": "alias"})]
+                if name == "expand-values":
+                    args = items["Shift"]["target"]["arguments"]
+                    self.assertEqual([bool(a.get("expand")) for a in args],
+                                     [False, True, False])
+                    return [(args[1], {"expand": False}),
+                            (args[2], {"expand": True})]
+                if name == "expand-fixed":
+                    args = items["Fixed"]["target"]["arguments"]
+                    self.assertEqual(len(args), 3)
+                    self.assertEqual(items["Empty"]["target"]["arguments"], [])
+                    return [(args[0], {"expand": True}),
+                            (items["List"]["parameters"][0], {"pack": False})]
+                if name == "expand-nested":
+                    outer, = items["Rotate"]["target"]["arguments"]
+                    inner, = outer["arguments"][1]["arguments"]
+                    self.assertTrue(outer["expand"])
+                    self.assertTrue(inner["expand"])
+                    return [(outer, {"expand": False})]
+                return []
+
+            self.check_template_bindings(
+                ("expand-type", "expand-forward", "expand-values",
+                 "expand-qualified", "expand-nested", "expand-storage",
+                 "expand-sfinae", "expand-fixed", "expand-order",
+                 "expand-defaulted", "expand-indexed"), inspect)
+
         def test_semantic_template_bindings(self):
             def inspect(name, items):
                 params = {k: t["parameters"] for k, t in items.items()}

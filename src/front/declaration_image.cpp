@@ -511,7 +511,7 @@ Json describe(const Pattern &p) {
       else
         arguments.push_back(describe(arg));
     for (size_t i = 0; i < arguments.size(); ++i)
-      if (!p.ttp_expansions[i].empty())
+      if (!p.argument_expansions[i].empty())
         arguments[i]["expand"] = true;
     row["arguments"] = std::move(arguments);
   } else if (p.decltype_expr) {
@@ -537,6 +537,9 @@ Json describe(const Pattern &p) {
             Json{{"kind", "value"}, {"expression", arg.value->json()}});
       else
         arguments.push_back(describe(arg));
+    for (size_t i = 0; i < p.argument_expansions.size(); ++i)
+      if (!p.argument_expansions[i].empty())
+        arguments[i]["expand"] = true;
     row["arguments"] = std::move(arguments);
   }
   if (!p.member_path.empty()) {
@@ -1727,7 +1730,7 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       const auto &slot = head[std::min(i, head.size() - 1)];
       bool expand = !arg.get("expand").null() && arg.at("expand").boolean();
       require(!expand || (head.back().is_pack && i >= head.size() - 1));
-      auto &packs = result.ttp_expansions.emplace_back();
+      auto &packs = result.argument_expansions.emplace_back();
       PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion,
                            argument_depth};
       if (slot.template_kind) {
@@ -1778,16 +1781,22 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     result.class_application = kind == "class";
     result.application = row.at("name").str();
     require(!result.application.empty());
-    for (auto &arg : row.at("arguments").array())
+    for (auto &arg : row.at("arguments").array()) {
+      bool expand = !arg.get("expand").null() && arg.at("expand").boolean();
+      auto &packs = result.argument_expansions.emplace_back();
+      PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion,
+                           argument_depth};
       if (auto category = argument_kind(arg)) {
         require(arg.get("expand").null());
         result.arguments.emplace_back().template_argument =
             template_reference(arg, visible, *category);
       } else if (arg.at("kind").str() == "value")
         result.arguments.emplace_back().value =
-            value(arg.at("expression"), visible);
+            reader.value(arg.at("expression"), visible);
       else
-        result.arguments.push_back(pattern(arg, visible, depth + 1));
+        result.arguments.push_back(reader.pattern(arg, visible, depth + 1));
+      require(!expand || !packs.empty());
+    }
   }
   if (!row.get("members").null()) {
     require(!result.fixed);

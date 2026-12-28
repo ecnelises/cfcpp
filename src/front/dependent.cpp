@@ -791,9 +791,14 @@ std::optional<DependentType> canonical(const DependentType &type,
       }
     }
     if (call.pattern->record || !call.pattern->constraint.empty() ||
-        call.pattern->constraint_expr) {
-      result.nested = std::make_shared<DependentApplication>(
-          DependentApplication{call.pattern, call.loc, std::move(args)});
+        call.pattern->constraint_expr ||
+        (!call.pattern->params.empty() && call.pattern->params.back().pack &&
+         call.pattern->alias_type && call.pattern->alias_type->nested)) {
+      auto packs = call.expansions;
+      packs.resize(args.size());
+      result.nested =
+          std::make_shared<DependentApplication>(DependentApplication{
+              call.pattern, call.loc, std::move(args), std::move(packs)});
     } else {
       auto value =
           canonical(*call.pattern->alias_type, &args, state, depth + 1);
@@ -916,6 +921,7 @@ bool same(const DependentType &a, const DependentType &b, Visited &seen) {
   if (!a.nested || !b.nested)
     return !a.nested && !b.nested;
   if (a.nested->pattern != b.nested->pattern ||
+      a.nested->expansions != b.nested->expansions ||
       a.nested->arguments.size() != b.nested->arguments.size())
     return false;
   if (!seen.types[a.nested.get()].insert(b.nested.get()).second)
@@ -942,6 +948,36 @@ struct Substitution {
   const Parser *access = nullptr;
   Json::Array expansions;
   size_t remaining = 100000, recorded_defaults = 0;
+
+  // [temp.variadic] The active element shadows only its own packs. A
+  // nested expansion can still take their full lengths from the scope.
+  template <class Emit>
+  Result<void> expand(const PackExpansion &packs, const Loc &loc,
+                      const vector<TemplateArgument> *arguments, Emit emit) {
+    try {
+      if (packs.empty())
+        return emit(*this, arguments);
+      auto count = packs.width(def, scope, loc);
+      if (!count)
+        return {};
+      Scope local = scope;
+      vector<TemplateArgument> values;
+      if (arguments)
+        values = *arguments;
+      Substitution element{ctx, def, local, trace, self, access};
+      element.remaining = remaining;
+      for (size_t pos = 0; pos < count; ++pos) {
+        packs.select(def, local, pos, loc, &values);
+        auto added = emit(element, arguments ? &values : nullptr);
+        remaining = element.remaining;
+        if (!added)
+          return std::unexpected(added.error());
+      }
+      return {};
+    } catch (const Error &e) {
+      return std::unexpected(e);
+    }
+  }
 
   Result<Ty> type(const DependentType &node,
                   const vector<TemplateArgument> *arguments, unsigned depth) {
@@ -975,47 +1011,28 @@ struct Substitution {
       vector<TemplateArgument> eval_args;
       eval_args.reserve(target.params.size());
       for (size_t i = 0; i < node.ttp_args.size(); ++i) {
-        auto &packs = node.ttp_expansions[i];
-        // Select the packs owned by this ellipsis in a private scope.
-        // A following argument still sees the original bindings.
-        try {
-          auto count = packs.empty() ? 1 : packs.width(def, scope, node.loc);
-          if (!count)
-            continue;
-          std::optional<Scope> local;
-          vector<TemplateArgument> values;
-          if (!packs.empty()) {
-            local.emplace(scope);
-            if (arguments)
-              values = *arguments;
+        auto append =
+            [&](Substitution &element,
+                const vector<TemplateArgument> *bindings) -> Result<void> {
+          if (auto *t = std::get_if<DependentType>(&node.ttp_args[i])) {
+            auto res = element.type(*t, bindings, depth + 1);
+            if (!res)
+              return std::unexpected(res.error());
+            eval_args.push_back({*res});
+          } else {
+            auto formed = std::get<ValuePattern>(node.ttp_args[i])
+                              ->substitute(ctx, def, element.scope, bindings);
+            if (!formed)
+              return std::unexpected(formed.error());
+            auto value = template_value(ctx, *formed);
+            eval_args.push_back({value.expression->type, value.expression});
           }
-          auto bindings = arguments && local ? &values : arguments;
-          for (size_t pos = 0; pos < count; ++pos) {
-            if (local)
-              packs.select(def, *local, pos, node.loc, &values);
-            auto &selected = local ? *local : scope;
-            if (auto *t = std::get_if<DependentType>(&node.ttp_args[i])) {
-              Substitution element{ctx, def, selected, trace, self, access};
-              element.remaining = remaining;
-              auto res = local ? element.type(*t, bindings, depth + 1)
-                               : type(*t, bindings, depth + 1);
-              if (local)
-                remaining = element.remaining;
-              if (!res)
-                return res;
-              eval_args.push_back({*res});
-            } else {
-              auto formed = std::get<ValuePattern>(node.ttp_args[i])
-                                ->substitute(ctx, def, selected, bindings);
-              if (!formed)
-                return std::unexpected(formed.error());
-              auto value = template_value(ctx, *formed);
-              eval_args.push_back({value.expression->type, value.expression});
-            }
-          }
-        } catch (const Error &e) {
-          return std::unexpected(e);
-        }
+          return {};
+        };
+        auto added =
+            expand(node.ttp_expansions[i], node.loc, arguments, append);
+        if (!added)
+          return std::unexpected(added.error());
       }
       if (!target.record && !target.alias)
         return failure("expected a class or alias template", "E.template",
@@ -1203,14 +1220,30 @@ struct Substitution {
       (*trace)["expansions_truncated"] = true;
     // A nested template head owns the scope for its defaults, including
     // applications of its template parameters. Bind it before substituting
-    // the alias body, even when the alias discards a supplied template.
-    bool bind_head = std::ranges::any_of(
-        use.pattern->params, [](auto &p) { return bool(p.template_params); });
+    // the alias body. A variadic alias likewise needs its own pack scope.
+    bool bind_head = std::ranges::any_of(use.pattern->params, [](auto &p) {
+      return bool(p.template_params) || p.pack;
+    });
     size_t count = bind_head ? use.arguments.size() : use.arity();
     vector<TemplateArgument> values;
     values.reserve(count);
     Json::Array defaults;
     for (size_t i = 0; i < count; ++i) {
+      if (i < use.expansions.size() && !use.expansions[i].empty()) {
+        auto append =
+            [&](Substitution &element,
+                const vector<TemplateArgument> *selected) -> Result<void> {
+          auto value = element.argument(use, i, selected, values, depth + 1);
+          if (!value)
+            return std::unexpected(value.error());
+          values.push_back(*value);
+          return {};
+        };
+        auto added = expand(use.expansions[i], use.loc, bindings, append);
+        if (!added)
+          return std::unexpected(added.error());
+        continue;
+      }
       bool omitted = i >= use.arguments.size();
       auto saved_access = access;
       if (omitted)
@@ -1407,25 +1440,36 @@ DependentApplication::bind(Context &ctx, const Template &def,
       !TemplateMatch::resolved_arguments(alias, args.size()))
     return {};
   DependentApplication result{&alias, std::move(loc)};
-  for (auto &arg : args) {
+  for (auto &written : args) {
     auto index = std::min(result.arguments.size(), alias.params.size() - 1);
     const auto &param = alias.params[index];
+    std::span<const Token> arg = written;
+    if (arg.empty())
+      return {};
+    bool expand = arg.size() > 1 && arg.back().is("...");
+    if (expand && (!param.pack || param.template_params))
+      return {};
+    if (expand)
+      arg = arg.first(arg.size() - 1);
+    auto &packs = result.expansions.emplace_back();
+    auto active = expand ? &packs : expansion;
     if (param.type) {
-      auto type =
-          param.template_params
-              ? TemplateMatch::template_reference(ctx, def, param, arg,
-                                                  def.params.size())
-              : DependentType::parse(ctx, def, arg, depth, {}, expansion);
+      auto type = param.template_params
+                      ? TemplateMatch::template_reference(ctx, def, param, arg,
+                                                          def.params.size())
+                      : DependentType::parse(ctx, def, arg, depth, {}, active);
       if (!type)
         return {};
       result.arguments.emplace_back(std::move(*type));
     } else {
       auto value = DependentValue::parse(ctx, def, arg, ValueForm::Expression,
-                                         {.expansion = expansion});
+                                         {.expansion = active});
       if (!value)
         return {};
       result.arguments.emplace_back(std::move(value));
     }
+    if (expand && packs.empty())
+      return {};
   }
   return result;
 }

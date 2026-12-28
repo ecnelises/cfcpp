@@ -573,6 +573,24 @@ and anonymous), nested structs/classes inside semantic class templates,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
+For a [named class or alias template](../tests/conformance/cases/modules/semantic-expand-forward.cpp),
+the image stores an `expand` bit on each expanded argument. The reader
+reconstructs the [unexpanded packs](https://timsong-cpp.github.io/cppwp/n5050/temp.variadic)
+from that argument before resolving the target template. It rejects an
+ellipsis on a fixed parameter or a pattern with no unexpanded pack.
+A [nested ellipsis](../tests/conformance/cases/modules/semantic-expand-nested.cpp)
+forms its own group. Selecting an outer element preserves the full
+sequence for the inner expansion. For
+[`Values<7, (Ns + 1)..., 9>`](../tests/conformance/cases/modules/semantic-expand-values.cpp)
+an empty pack leaves the two fixed arguments in place.
+
+Explicit arguments reaching a trailing pack can outnumber the declared
+parameters. An [omitted default](../tests/conformance/cases/modules/semantic-expand-defaulted.cpp)
+still belongs to the referenced template. A class or alias parameter
+pack uses its own binding scope, even if an outer alias also declares
+a pack. In this representation an ellipsis cannot span a fixed slot
+and a trailing pack.
+
 An imported [template template parameter](../tests/conformance/cases/modules/units/semantic_ttp.cppm)
 can end in a type or integer pack. Each expanded argument records its
 own ellipsis. The importer reconstructs its pack bindings from the type

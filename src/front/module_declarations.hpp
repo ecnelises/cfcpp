@@ -276,7 +276,7 @@ struct ModuleDeclarations {
     ValuePattern pack_index;
     ValuePattern decltype_expr;
     std::optional<size_t> ttp_param;
-    vector<PackExpansion> ttp_expansions;
+    vector<PackExpansion> argument_expansions;
     std::optional<Type> fixed;
     string application;
     bool class_application = false;

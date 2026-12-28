@@ -3015,6 +3015,8 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
       else
         emit_canonical_value(out, def,
                              *std::get<ValuePattern>(dt.nested->arguments[i]));
+      if (i < dt.nested->expansions.size() && !dt.nested->expansions[i].empty())
+        out.push_back({Kind::Punct, "...", dt.loc});
     }
     out.push_back({Kind::Punct, ">", dt.loc});
   }

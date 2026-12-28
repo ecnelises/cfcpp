@@ -163,6 +163,9 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
       else
         arguments.push_back(std::get<ValuePattern>(arg)->json());
     }
+    for (size_t i = 0; i < application.expansions.size(); ++i)
+      if (!application.expansions[i].empty())
+        arguments[i]["expand"] = true;
     result["arguments"] = std::move(arguments);
     if (application.arguments.size() < application.arity())
       result["defaults"] =

@@ -4538,6 +4538,15 @@ positive = ["templates/constraint-integer-identity", "templates/constraint-conve
 negative = ["diagnostics/constraint-alias-group-distinct", "diagnostics/constraint-converted-pack-distinct", "diagnostics/constraint-deduced-value-type", "diagnostics/constraint-value-not-fixed"]
 boundary = ["templates/constraint-converted-pack", "templates/constraint-alias-size", "modules/semantic-bound-size", "modules/semantic-bound-width"]
 
+[named-template-pack-expansion]
+clause = "temp.variadic"
+claim = "Bind each ellipsis to its unexpanded type or value packs within a named class or alias template-id and restore those positions during independent compilation."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-expand-type", "modules/semantic-expand-forward", "modules/semantic-expand-values", "modules/semantic-expand-storage", "modules/semantic-expand-order"]
+negative = ["diagnostics/alias-pointer-expansion"]
+boundary = ["modules/semantic-expand-qualified", "modules/semantic-expand-nested", "modules/semantic-expand-defaulted", "modules/semantic-expand-sfinae", "modules/semantic-expand-fixed"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

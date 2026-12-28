@@ -576,6 +576,9 @@ struct DependentApplication {
   // Only the explicit arguments belong to the enclosing template. Refer to
   // each omitted argument through its parameter, preserving a shared graph.
   vector<DependentArgument> arguments;
+  // Each ellipsis owns the packs in its own argument pattern. Omitted
+  // defaults do not contribute expansion slots.
+  vector<PackExpansion> expansions;
   unsigned template_site = 0;
   size_t arity() const;
   const DependentType &type_argument(size_t index) const;

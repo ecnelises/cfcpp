@@ -173,6 +173,7 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     p.fixed = Type::capture(ctx, scope, type.fixed, type.loc);
   else if (type.nested) {
     auto &use = *type.nested;
+    p.argument_expansions = use.expansions;
     p.application = ModuleVisibility::relative(use.pattern->name);
     p.class_application = use.pattern->record;
     if (find_type_template(ctx, scope, p.application) != use.pattern)
@@ -565,7 +566,8 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
   result.pack_index = rebind_expression(pack_index, ctx, scope);
   result.decltype_expr = rebind_expression(decltype_expr, ctx, scope);
   result.ttp_param = ttp_param;
-  result.ttp_expansions = ttp_expansions;
+  if (ttp_param)
+    result.ttp_expansions = argument_expansions;
   result.placeholder = placeholder;
   result.self_type = self_type;
   result.member_path = member_path;
@@ -592,10 +594,11 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
           (!t.constraint.empty() && !t.constraint_expr) ||
           (!t.trailing.empty() &&
            !(t.func_pattern && t.func_pattern->trailing_constraint)) ||
-          arity > t.params.size())
+          t.params.empty() ||
+          (arity > t.params.size() && !t.params.back().pack))
         return false;
       for (auto &p : t.params) {
-        if (p.pack)
+        if (p.pack && &p != &t.params.back())
           return false;
         if (!p.type) {
           bool pending_struct = p.value_type && p.value_type->plain->object() &&
@@ -606,7 +609,8 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
         }
       }
       for (size_t i = arity; i < t.params.size(); ++i)
-        if (!t.params[i].default_type && !t.params[i].default_value)
+        if (!t.params[i].pack && !t.params[i].default_type &&
+            !t.params[i].default_value)
           return false;
       return true;
     };
@@ -614,8 +618,13 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
         !resolved_in_restore(*def, arguments.size()))
       invalid(location, "template-id");
     DependentApplication call{def, location};
+    call.expansions = argument_expansions;
     for (auto &arg : arguments) {
-      auto &param = def->params[call.arguments.size()];
+      auto i = call.arguments.size();
+      auto &param = def->params[std::min(i, def->params.size() - 1)];
+      if (i < argument_expansions.size() && !argument_expansions[i].empty() &&
+          (!param.pack || param.template_params))
+        invalid(location, "template argument expansion");
       if (param.type == bool(arg.value) ||
           bool(param.template_params) != bool(arg.template_argument) ||
           (arg.template_argument &&
