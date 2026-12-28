@@ -1,3 +1,4 @@
+#include "front/dispatch.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
 #include <algorithm>
@@ -236,13 +237,22 @@ std::pair<int, int> Lower::member_callee(Expr e) {
   b.mark(dynamic);
   auto table = b.emit(ir::Load, ir::Ptr, {object});
   auto index = b.emit(ir::Sub, ir::I32, {slot, b.literal(1)});
-  auto bytes = b.emit(ir::Mul, ir::I64,
-                      {cast(index, ir::I32, ir::I64), b.literal(16, ir::I64)});
-  auto entry = b.emit(ir::Add, ir::Ptr, {offset(table, 24), bytes});
+  DispatchLayout layout{ctx};
+  auto bytes = b.emit(
+      ir::Mul, ir::I64,
+      {cast(index, ir::I32, ir::I64), b.literal(layout.stride(), ir::I64)});
+  auto entry =
+      b.emit(ir::Add, ir::Ptr, {offset(table, layout.function(0)), bytes});
   auto fn = b.emit(ir::Load, ir::Ptr, {entry});
-  auto adjust = b.emit(ir::Load, ir::I64, {offset(entry, 8)});
   b.emit(ir::Store, ir::Void, {target, fn});
-  b.emit(ir::Store, ir::Void, {self, virtual_address(object, table, adjust)});
+  if (layout.caller_adjusts(eval, type->elem->variadic, false)) {
+    if (layout.microsoft)
+      bytes = b.emit(ir::Neg, ir::I64, {bytes});
+    auto address =
+        b.emit(ir::Add, ir::Ptr, {offset(table, layout.adjustment(0)), bytes});
+    auto adjust = b.emit(ir::Load, ir::I64, {address});
+    b.emit(ir::Store, ir::Void, {self, virtual_address(object, table, adjust)});
+  }
   b.jump(ready);
   b.mark(ready);
   // Each load allocates an SSA value. Keep the order explicit even when

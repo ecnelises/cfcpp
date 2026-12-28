@@ -1,5 +1,6 @@
 #include "front/allocation.hpp"
 #include "front/calling.hpp"
+#include "front/dispatch.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/union.hpp"
@@ -525,7 +526,8 @@ int Lower::delete_expression(Expr e) {
   } else if (dynamic) {
     // The complete-object destructor knows the dynamic size and any class
     // delete operator. A zero result means the thunk released storage too.
-    int destructor = b.emit(ir::Load, ir::Ptr, {offset(table, 8)});
+    int destructor = b.emit(ir::Load, ir::Ptr,
+                            {offset(table, DispatchLayout{ctx}.header() + 8)});
     auto use_class = b.literal(!explicit_call && e->text != "global", ir::Bool);
     bytes = b.emit(ir::Indirect, ir::U64, {destructor, storage, use_class});
   } else if (type->object() && !form.destroying)

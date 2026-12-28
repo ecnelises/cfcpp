@@ -434,6 +434,16 @@ Do not use a single-inheritance base pointer to call a derived method
 that needs a residual adjustment. The Microsoft profile diagnoses
 `reinterpret_cast` between different representations.
 
+The [virtual call test](../tests/abi/msvc_virtual.cpp) exchanges a pair of
+abstract base references with MSVC on `x86_64-windows-msvc`. Each vfptr
+points at contiguous function pointers. A secondary base can require a
+receiver-adjusting thunk. Both directions cover integer and floating-point
+parameters, a hidden class result after `this`, stack arguments and writes
+through the second base. Constant initializers use the same address point
+as runtime construction. The other targets retain their original tables.
+This test uses non-overloaded, fixed-arity methods without virtual bases
+or virtual destructors. Deletion and RTTI still use cfcpp's own metadata.
+
 The [function try block test](../tests/abi/windows_try.cpp) compiles a
 constructor and destructor separately from a client that defines a
 throwing member destructor. It checks cleanup, rethrow and replacement
@@ -447,7 +457,8 @@ python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets 
 
 The Microsoft name encoder falls back to cfcpp's internal names for
 unsupported signatures, including constrained function templates and
-structural arguments outside the tested subset. Keep these specializations, other member
-pointer representations, virtual dispatch, RTTI, exceptions and standard
+structural arguments outside the tested subset. Keep these specializations,
+other member pointer representations, untested virtual layouts, virtual
+destruction, RTTI, exceptions and standard
 library objects on one side of the compiler boundary. Neither profile
 promises general binary compatibility with another C++ library.

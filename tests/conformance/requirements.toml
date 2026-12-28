@@ -4132,6 +4132,14 @@ positive = ["templates/constraint-concept-argument", "templates/constraint-conce
 negative = ["diagnostics/constraint-concept-different", "diagnostics/constraint-concept-dependent"]
 boundary = ["templates/constraint-concept-pack-nested"]
 
+[virtual-secondary-result]
+clause = "class.virtual"
+claim = "Virtual calls through a secondary base pass the adjusted receiver, class return value and remaining arguments through direct and member pointer calls, including constant initialization."
+support = "partial"
+positive = ["language/virtual-secondary-result"]
+negative = ["diagnostics/virtual-override"]
+boundary = ["language/constexpr-virtual-address", "language/virtual-covariant-return"]
+
 [module-concept-parameters]
 clause = "module.interface"
 years = [26]

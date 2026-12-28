@@ -1,3 +1,4 @@
+#include "front/dispatch.hpp"
 #include "front/allocation.hpp"
 #include "front/calling.hpp"
 #include "front/lower.hpp"
@@ -49,7 +50,8 @@ int table_link(Record &r, DispatchTable &wanted) {
 
 template <class SlotSymbol>
 ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
-                    bool eval, SlotSymbol &&slot_symbol, Record *top = nullptr,
+                    const DispatchLayout &layout, bool eval,
+                    SlotSymbol &&slot_symbol, Record *top = nullptr,
                     int origin = 0) {
   auto relative = [&](int delta) {
     if (top)
@@ -60,31 +62,37 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
     return delta;
   };
   auto symbol = top ? construction_symbol(*top, origin, table) : table.symbol;
-  ir::Data d{symbol, string(24 + 16 * table.slots.size(), '\0'), 8, true, true};
+  int point = layout.address_point(table);
+  int header = point + layout.header();
+  auto size = point + layout.function(int(table.slots.size()));
+  ir::Data d{symbol, string(size, '\0'), 8, true, true};
   auto displacement = relative(table.offset);
-  integer_at(d.bytes, 0, -displacement);
-  d.fixups.push_back({16, info_symbol(r.type), 0});
+  integer_at(d.bytes, header, -displacement);
+  d.fixups.push_back({header + 16, info_symbol(r.type), 0});
   if (!destructor.empty())
-    d.fixups.push_back({8, destructor, 0});
+    d.fixups.push_back({header + 8, destructor, 0});
   for (size_t i = 0; i < table.slots.size(); ++i) {
     auto slot = table.slots[i];
     auto f = slot.target;
-    int offset = int(24 + 16 * i);
-    if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body)))
-      d.fixups.push_back({offset, slot_symbol(f, slot.return_type), 0});
     auto method = relative(table.offset + slot.adjustment);
-    integer_at(d.bytes, offset + 8, method - displacement);
+    auto adjustment = method - displacement;
+    integer_at(d.bytes, point + layout.adjustment(int(i)), adjustment);
+    if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body))) {
+      auto delta =
+          layout.caller_adjusts(eval, f->variadic, f->dtor) ? 0 : adjustment;
+      d.fixups.push_back({point + layout.function(int(i)),
+                          slot_symbol(f, slot.return_type, delta), 0});
+    }
   }
   return d;
 }
 } // namespace
-// Each polymorphic subobject points to its own table. The first words
-// describe its complete object, followed by pairs of function pointers
-// and signed this-adjustments. All relocations use the target data model.
+// Each polymorphic subobject points to its own table.
 void emit_tables(Context &ctx, ir::Module &module, bool eval) {
   emit_rtti(ctx, module, eval);
+  DispatchLayout layout{ctx};
   std::unordered_set<string> emitted_thunks;
-  auto slot_symbol = [&](Function *f, Ty expected) -> string {
+  auto covariant_symbol = [&](Function *f, Ty expected) -> string {
     if (!expected || f->result == expected)
       return f->symbol;
     auto d_cls = f->result->elem->record;
@@ -127,6 +135,45 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     }
     return name;
   };
+  auto slot_symbol = [&](Function *f, Ty expected, int adjustment) -> string {
+    auto code = covariant_symbol(f, expected);
+    if (!adjustment)
+      return code;
+    // A caller compiled by MSVC passes the address of the base subobject.
+    // Adjust only the receiver and preserve the ABI's hidden result pointer,
+    // including the PMF result case where it precedes the receiver.
+    string name =
+        ".Lcf.thisthunk." + hex_bytes(code) + "." + to_string(adjustment);
+    if (!emitted_thunks.insert(name).second)
+      return name;
+    Lower thunk(ctx, module, eval);
+    thunk.source = f;
+    thunk.out.name = name;
+    thunk.out.constant = eval;
+    thunk.out.local = true;
+    thunk.b.loc = f->loc;
+    CallingConvention convention{module.target};
+    auto result = convention.result(*f);
+    thunk.out.result = result.type;
+    vector<int> args;
+    auto argument = [&](ir::Type type) {
+      int index = int(args.size());
+      thunk.out.params.push_back(type);
+      args.push_back(thunk.b.emit(ir::Arg, type, {}, index));
+    };
+    if (result.hidden && !result.after_this)
+      argument(ir::Ptr);
+    argument(ir::Ptr);
+    args.back() = thunk.offset(args.back(), adjustment);
+    if (result.after_this)
+      argument(ir::Ptr);
+    for (auto p : f->params)
+      argument(convention.parameter(p->type));
+    int ret = thunk.b.emit(ir::Call, result.type, std::move(args), 0, 0, code);
+    thunk.b.emit(ir::Ret, ir::Void,
+                 result.type == ir::Void ? vector<int>{} : vector<int>{ret});
+    return name;
+  };
   for (auto &r : ctx.records) {
     if (!r.complete || !r.polymorphic())
       continue;
@@ -163,14 +210,14 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     }
     for (auto &table : r.tables)
       module.data.push_back(
-          table_data(r, table, destructor, eval, slot_symbol));
+          table_data(r, table, destructor, layout, eval, slot_symbol));
     embedded(r, [&](Record &part, int origin) {
       if (&part == &r)
         return;
       for (auto &table : part.tables)
         if (table.virtual_base)
-          module.data.push_back(
-              table_data(part, table, {}, eval, slot_symbol, &r, origin));
+          module.data.push_back(table_data(part, table, {}, layout, eval,
+                                           slot_symbol, &r, origin));
     });
   }
 }
@@ -192,6 +239,7 @@ void Lower::link_bases(int p, Record *top) {
       auto name =
           &r == top ? table.symbol : construction_symbol(*top, origin, table);
       auto address = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, name);
+      address = offset(address, DispatchLayout{ctx}.address_point(table));
       b.emit(ir::Store, ir::Void,
              {offset(storage, origin + table_link(r, table)), address});
     }
@@ -242,10 +290,11 @@ int Lower::base_bounds(int p, Ty type) {
 int Lower::virtual_address(int p, int table, int adjustment) {
   if (!eval && adjustment)
     return b.emit(ir::Add, ir::Ptr, {p, adjustment});
-  int delta = b.emit(ir::Load, ir::I64, {table});
+  int header = offset(table, DispatchLayout{ctx}.header());
+  int delta = b.emit(ir::Load, ir::I64, {header});
   if (!eval)
     return b.emit(ir::Add, ir::Ptr, {p, delta});
-  int info = b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
+  int info = b.emit(ir::Load, ir::Ptr, {offset(header, 16)});
   int name = b.emit(ir::Load, ir::Ptr, {offset(info, 8)});
   int top = external("__cf_dynamic_top", ir::Ptr, {p, delta, name});
   if (!adjustment)
@@ -269,6 +318,8 @@ void Lower::set_dynamic_type(int p, Record *r) {
             ? b.emit(ir::Load, ir::Ptr,
                      {offset(packed(p, r->packing), table_link(*r, table))})
             : b.emit(ir::Addr, ir::Ptr, {}, 0, 0, table.symbol);
+    if (!table.virtual_base)
+      address = offset(address, DispatchLayout{ctx}.address_point(table));
     b.emit(ir::Store, ir::Void,
            {subobject_address(p, r, table.offset), address});
   }

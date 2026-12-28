@@ -1,3 +1,4 @@
+#include "front/dispatch.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
@@ -141,8 +142,11 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
     ir::Data d{info_symbol(t), string(16, 0), 8, true, true};
     if (ctx.names.contains("std::type_info")) {
       auto info = ctx.names.at("std::type_info");
-      if (info->object() && info->record->polymorphic())
-        d.fixups.push_back({0, info->record->tables.front().symbol, 0});
+      if (info->object() && info->record->polymorphic()) {
+        auto &table = info->record->tables.front();
+        d.fixups.push_back(
+            {0, table.symbol, DispatchLayout{ctx}.address_point(table)});
+      }
     }
     d.fixups.push_back({8, name_of(t), 0});
     auto add = [&](Ty base, int64_t delta) {
@@ -187,7 +191,8 @@ int Lower::dynamic_conversion(Expr e) {
   int top = virtual_address(pointer, table);
   int adjusted = top;
   if (e->children.size() > 1) {
-    int info = b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
+    int info = b.emit(ir::Load, ir::Ptr,
+                      {offset(table, DispatchLayout{ctx}.header() + 16)});
     adjusted =
         external(".Lcf.rtti.find", ir::Ptr, {info, top, place(e->arg(1))});
     adjusted = dynamic_target(adjusted, ref ? e->type : e->type->elem);

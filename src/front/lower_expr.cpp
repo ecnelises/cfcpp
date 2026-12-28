@@ -1,4 +1,5 @@
 #include "front/calling.hpp"
+#include "front/dispatch.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
@@ -335,7 +336,8 @@ int Lower::place(Expr e) {
     }
     int table =
         b.emit(ir::Load, ir::Ptr, {packed(address, e->arg()->type->align())});
-    return b.emit(ir::Load, ir::Ptr, {offset(table, 16)});
+    return b.emit(ir::Load, ir::Ptr,
+                  {offset(table, DispatchLayout{ctx}.header() + 16)});
   }
   case N::Cast:
     if (eval && e->text == "reinterpret")
@@ -688,10 +690,14 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     if (e->fn->is_virtual && !e->bits) {
       int table =
           b.emit(ir::Load, ir::Ptr, {packed(self, e->fn->owner->align)});
-      int entry = offset(table, 24 + e->fn->vslot * 16);
+      DispatchLayout layout{ctx};
+      int entry = offset(table, layout.function(e->fn->vslot));
       int code = b.emit(ir::Load, ir::Ptr, {entry});
-      int delta = b.emit(ir::Load, ir::I64, {offset(entry, 8)});
-      self = virtual_address(self, table, delta);
+      if (layout.caller_adjusts(eval, e->fn->variadic, e->fn->dtor)) {
+        int delta = b.emit(ir::Load, ir::I64,
+                           {offset(table, layout.adjustment(e->fn->vslot))});
+        self = virtual_address(self, table, delta);
+      }
       args.insert(args.begin(), code);
       indirect = true;
     }
