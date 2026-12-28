@@ -65,7 +65,11 @@ Json parameters(const vector<TemplateParam> &params, const Map<string> &domains,
     if (p.template_params)
       param["parameters"] = parameters(*p.template_params, domains, semantic);
     // A replay interface may re-export a declaration-only dependency.
-    if (p.value_type && (semantic || p.declared.empty()))
+    if (p.value_pattern && semantic) {
+      param["parameter_type"] = type_pattern(*p.value_pattern, domains);
+      if (p.value_context)
+        param["outer_type"] = true;
+    } else if (p.value_type && (semantic || p.declared.empty()))
       param["value_type"] = p.value_type->name;
     else if (!p.declared.empty())
       param["declaration"] = spell(p.declared);

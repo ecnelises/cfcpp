@@ -298,9 +298,8 @@ struct ModuleDeclarations {
   };
   struct TemplateParameter {
     string name;
-    // Empty for a type template parameter; otherwise the canonical scalar
-    // name, relative enumeration name when enum_value_type is set, or
-    // value_type_desc for pointer/lvalue-reference parameters.
+    // Constant parameters carry a scalar or enum name, a fixed type
+    // description or a type pattern rooted in an earlier parameter.
     string value_type;
     bool enum_value_type = false;
     bool is_pack = false;
@@ -310,8 +309,11 @@ struct ModuleDeclarations {
     ValuePattern head_constraint;
     vector<TemplateParameter> template_params;
     std::optional<Type> value_type_desc;
+    std::optional<Pattern> value_pattern;
+    bool outer_type = false;
     bool is_type() const {
-      return !template_kind && value_type.empty() && !value_type_desc;
+      return !template_kind && value_type.empty() && !value_type_desc &&
+             !value_pattern;
     }
     std::optional<TemplateReference> default_template;
     std::optional<Pattern> fallback;

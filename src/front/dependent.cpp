@@ -1118,6 +1118,7 @@ struct Substitution {
   Result<TemplateArgument> argument(const DependentApplication &use,
                                     size_t index,
                                     const vector<TemplateArgument> *bindings,
+                                    const vector<TemplateArgument> &earlier,
                                     unsigned depth) {
     if (auto expr = use.value_argument(index)) {
       auto formed = expr->substitute(ctx, def, scope, bindings);
@@ -1129,11 +1130,19 @@ struct Substitution {
         auto &param =
             use.pattern
                 ->params[std::min(index, use.pattern->params.size() - 1)];
+        auto type = param.value_type;
+        if (param.value_pattern) {
+          auto declared = param.value_pattern->substitute(
+              ctx, *use.pattern, {}, nullptr, nullptr, &earlier);
+          if (!declared)
+            return std::unexpected(declared.error());
+          type = *declared;
+          if (type->array() || type->k == K::Fn)
+            type = ctx.types.decay(type);
+        }
         auto initialized =
-            param.value_type
-                ? TemplateMatch::convert_value(ctx, param.value_type, *formed)
-                : *formed;
-        bool reference = param.value_type && param.value_type->ref();
+            type ? TemplateMatch::convert_value(ctx, type, *formed) : *formed;
+        bool reference = type && type->ref();
         if (reference) {
           if (!initialized->lvalue)
             fail(initialized->loc,
@@ -1146,11 +1155,11 @@ struct Substitution {
               ctx.make(N::Address, initialized->loc,
                        ctx.types.ptr(initialized->type), {initialized}, "&");
           auto value = template_value(ctx, addr);
-          value.expression->type = ctx.types.ptr(param.value_type->elem);
-          auto expr = ctx.make(N::Deref, initialized->loc,
-                               param.value_type->elem, {value.expression}, "*");
+          value.expression->type = ctx.types.ptr(type->elem);
+          auto expr = ctx.make(N::Deref, initialized->loc, type->elem,
+                               {value.expression}, "*");
           expr->lvalue = true;
-          return TemplateArgument{param.value_type, expr};
+          return TemplateArgument{type, expr};
         }
         auto value = template_value(ctx, initialized);
         return TemplateArgument{value.expression->type, value.expression};
@@ -1206,7 +1215,8 @@ struct Substitution {
       auto saved_access = access;
       if (omitted)
         access = &pattern_access;
-      auto value = argument(use, i, omitted ? &values : bindings, depth + 1);
+      auto value =
+          argument(use, i, omitted ? &values : bindings, values, depth + 1);
       access = saved_access;
       if (omitted && trace && entry < expansions.size()) {
         if (recorded_defaults < 64) {

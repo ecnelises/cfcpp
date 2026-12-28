@@ -4535,6 +4535,85 @@ int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_dependent_value_types(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in (
+                "semantic_value_parameter",
+                "semantic_value_default",
+                "semantic_value_pointer",
+                "semantic_value_reference",
+                "semantic_value_member",
+                "semantic_value_head",
+                "semantic_value_inner",
+                "semantic_value_deep",
+                "semantic_value_pack",
+                "semantic_value_earlier",
+                "semantic_bound_argument",
+                "semantic_bound_specialization",
+                "semantic_bound_address",
+                "semantic_value_application",
+                "semantic_bound_member_pointer",
+                "semantic_bound_variable",
+                "semantic_bound_object",
+                "semantic_bound_class",
+                "semantic_bound_enum",
+                "semantic_bound_reverse",
+                "semantic_bound_level",
+                "semantic_bound_dependent",
+                "semantic_bound_reference",
+                "semantic_bound_template",
+                "semantic_bound_concept",
+            ):
+                with self.subTest(name=name):
+                    unit, user = name + ".cppm", name.replace("_", "-") + ".cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=api.cfmi", user)
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    table = image["units"][0]["declarations"]
+                    self.assertIn('"parameter_type"', json.dumps(table["templates"]))
+                    if name == "semantic_bound_argument":
+                        argument = table["aliases"][0]["target"]["arguments"][1]
+                        argument["type"] = "short"
+                        self.write("bad.cfmi", json.dumps(image))
+                        self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                        "--module-file=bad.cfmi", user)
+                    if name not in ("semantic_value_deep", "semantic_value_inner",
+                                    "semantic_value_pointer", "semantic_value_default"):
+                        continue
+                    head = table["templates"][0]["parameters"]
+                    if name == "semantic_value_deep":
+                        param, = head[-1]["parameters"]
+                        self.assertTrue(param["outer_type"])
+                        self.assertTrue(param["outer_default"])
+                    elif name == "semantic_value_inner":
+                        param = head[0]["parameters"][1]
+                        self.assertNotIn("outer_type", param)
+                    else:
+                        param = head[1]
+                    shape = param["parameter_type"]
+                    self.assertEqual((shape["kind"], shape["index"]), ("parameter", 0))
+                    if name == "semantic_value_pointer":
+                        self.assertTrue(shape["const"])
+                        self.assertEqual(shape["layers"][0]["kind"], "pointer")
+                    for change in ({"value_type": "auto"}, {"outer_type": False},
+                                   {"type_desc": {}}, {"kind": "template"},
+                                   {"parameter_type": dict(shape, index=1)},
+                                   {"parameter_type": dict(shape, index=-1)},
+                                   {"parameter_type": dict(shape, kind="self")}):
+                        with self.subTest(change=change):
+                            before = param.copy()
+                            param.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            param.clear()
+                            param.update(before)
+                            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                            "--module-file=bad.cfmi", user)
+
         def test_semantic_variable_identity(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_deduced_variable", "semantic_deduced_variables",

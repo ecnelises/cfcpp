@@ -719,6 +719,18 @@ The decoder checks the dialect, kind and parameter index and rejects a
 reference with both an index and a name. Concept parameter packs still
 require replay.
 
+For a [dependent constant parameter](../tests/conformance/cases/modules/semantic-value-parameter.cpp)
+such as `template<class T, T V>`, the declaration table records the index of
+`T`, the [member type path](../tests/conformance/cases/modules/semantic-value-member.cpp)
+if present, and the cv-qualifiers and pointer or reference operators.
+An inner template parameter can also [refer to an enclosing type](../tests/conformance/cases/modules/semantic-value-deep.cpp).
+Its type and default each identify the head in which their indices are
+interpreted. During import the compiler binds the earlier parameters,
+forms the declared type, and converts the constant. This also applies to
+[template arguments in aliases](../tests/conformance/cases/modules/semantic-value-application.cpp)
+and [previously formed specializations](../tests/conformance/cases/modules/semantic-bound-specialization.cpp).
+This representation does not cover arbitrary dependent declarators.
+
 Concrete specializations with a [deduced constant argument](../tests/conformance/cases/modules/semantic-deduced-type.cpp)
 carry the type of the argument after deduction. A scalar or enumeration
 already identifies its own type. A [pointer](../tests/conformance/cases/modules/semantic-deduced-pointer.cpp),

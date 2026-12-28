@@ -734,6 +734,8 @@ bool supported_fn_param_type(Ty t, unsigned depth = 0) {
 bool DependentValue::supported(const TemplateParam &param) {
   if (param.type)
     return false;
+  if (param.value_pattern)
+    return true;
   if (!param.value_type)
     return param.declared.size() == 1 && param.declared[0].is("auto") &&
            param.template_constraint.empty();

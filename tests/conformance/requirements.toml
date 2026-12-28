@@ -4459,6 +4459,15 @@ positive = ["templates/deduce-constant-call", "templates/deduce-constant-partial
 negative = ["diagnostics/deduce-constant-incompatible", "diagnostics/deduce-constant-pattern"]
 boundary = ["templates/deduce-constant-precedence", "templates/deduce-constant-nested-bound", "templates/deduce-constant-same-reference", "templates/deduce-constant-repeat", "templates/deduce-constant-expression", "templates/deduce-constant-homogeneous"]
 
+[module-dependent-constant-types]
+clause = "temp.param"
+claim = "Represent an imported constant parameter type by its earlier type parameter, member path and pointer or reference layers, including a nested head in the enclosing template."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-value-parameter", "modules/semantic-value-default", "modules/semantic-value-member", "modules/semantic-value-reference", "modules/semantic-value-earlier", "modules/semantic-bound-argument"]
+negative = ["diagnostics/module-value-narrowing", "diagnostics/module-bound-head"]
+boundary = ["modules/semantic-value-pack", "modules/semantic-value-deep", "modules/semantic-value-inner", "modules/semantic-bound-level", "modules/semantic-bound-class", "modules/semantic-bound-enum", "modules/semantic-bound-reference", "modules/semantic-bound-address"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

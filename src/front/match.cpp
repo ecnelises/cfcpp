@@ -302,7 +302,7 @@ bool TemplateMatch::accepts(const TemplateParam &param, Ty argument,
              provided;
     }
     try {
-      Parser type(parser.ctx, slot.declared);
+      Parser type(parser.ctx, slot.value_pattern ? Tokens{} : slot.declared);
       auto formed = declared_type(type, slot, binding);
       if (!type.done())
         return false;
@@ -411,7 +411,7 @@ TemplateMatch::resolve_head(Context &ctx, const TemplateParam &head,
     signature.semantic_constraint = true;
   if (outer && (signature.constraint_context ||
                 std::ranges::any_of(signature.params, [](auto &p) {
-                  return bool(p.default_context);
+                  return bool(p.default_context) || bool(p.value_context);
                 })))
     signature.environment.push_back(*outer);
   Parser use(ctx, {});

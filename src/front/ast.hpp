@@ -681,6 +681,8 @@ struct TemplateParam {
   // A known constant parameter type needs no declaration replay. Keep the
   // source declarator separately when one was supplied by the parser.
   Ty value_type = nullptr;
+  std::shared_ptr<const DependentType> value_pattern;
+  std::shared_ptr<const Template> value_context;
   bool has_default() const {
     return default_type || default_value || !fallback.empty();
   }

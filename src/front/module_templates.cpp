@@ -215,7 +215,10 @@ ModuleDeclarations::TemplateParameter::capture_all(
       item.template_params =
           capture_all(ctx, scope, *param.template_params, loc, false);
     } else if (!param.type) {
-      if (!param.value_type || param.value_type->plain->k == K::Auto) {
+      if (param.value_pattern) {
+        item.value_pattern = Pattern::capture(ctx, scope, *param.value_pattern);
+        item.outer_type = bool(param.value_context);
+      } else if (!param.value_type || param.value_type->plain->k == K::Auto) {
         if (param.declared.size() != 1 || !param.declared[0].is("auto") ||
             !param.template_constraint.empty())
           unsupported(loc, "a constrained or complex auto parameter");
@@ -671,7 +674,24 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
             (*param.template_params)[i].default_context = combined;
       }
     } else if (!item.is_type()) {
-      if (item.value_type_desc) {
+      if (item.value_pattern) {
+        auto head = std::make_shared<Template>();
+        head->scope = scope.prefix;
+        if (item.outer_type)
+          head->params.assign(outer.begin(), outer.end());
+        else
+          head->params.assign(out.begin(), out.end() - 1);
+        auto pattern = item.value_pattern->intern(ctx, scope);
+        if (!pattern.parameter || *pattern.parameter >= head->params.size())
+          invalid(loc, "dependent constant parameter type");
+        // Projection is for matching and declaration identity. Binding
+        // substitutes the stored type without reparsing the projection.
+        param.declared = pattern.canonical_tokens(*head);
+        param.value_pattern =
+            std::make_shared<DependentType>(std::move(pattern));
+        if (item.outer_type)
+          param.value_context = std::move(head);
+      } else if (item.value_type_desc) {
         auto t = item.value_type_desc->intern(ctx, scope, loc);
         bool is_ptr_ref = t->plain == t && (t->k == K::Ptr || t->k == K::Ref) &&
                           t->elem && !t->elem->ptr() && !t->elem->ref() &&

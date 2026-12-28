@@ -615,7 +615,11 @@ Json template_parameters(const Parameters &head) {
                          : "template";
       item["parameters"] = template_parameters(param.template_params);
     } else if (!param.is_type()) {
-      if (param.value_type_desc)
+      if (param.value_pattern) {
+        item["parameter_type"] = describe(*param.value_pattern);
+        if (param.outer_type)
+          item["outer_type"] = true;
+      } else if (param.value_type_desc)
         item["type_desc"] = describe(*param.value_type_desc);
       else {
         item["value_type"] = param.value_type;
@@ -689,7 +693,23 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
     TemplateParameter item{id};
     if (!p.get("pack").null())
       item.is_pack = p.at("pack").boolean();
-    if (!p.get("kind").null()) {
+    if (!p.get("outer_type").null()) {
+      require(outer && !outer->empty() && p.at("outer_type").boolean() &&
+              !p.get("parameter_type").null());
+      item.outer_type = true;
+    }
+    if (!p.get("parameter_type").null()) {
+      require(p.get("kind").null() && p.get("type_desc").null() &&
+              p.get("value_type").null() && p.get("enum_value_type").null());
+      const auto &head = item.outer_type ? *outer : visible;
+      auto shape = pattern(p.at("parameter_type"), head);
+      require(shape.parameter && !shape.pack_index &&
+              !head[*shape.parameter].is_pack &&
+              std::ranges::all_of(shape.layers, [](auto &layer) {
+                return layer.kind == K::Ptr || layer.kind == K::Ref;
+              }));
+      item.value_pattern = std::move(shape);
+    } else if (!p.get("kind").null()) {
       auto &kind = p.at("kind").str();
       require(p.get("type_desc").null() && p.get("value_type").null());
       if (kind == "concept-template") {

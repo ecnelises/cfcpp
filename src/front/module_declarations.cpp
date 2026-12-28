@@ -42,7 +42,8 @@ ModuleDeclarations::Type::capture_arguments(
       if (!DependentValue::supported(param) || !arg.value || !arg.type)
         unsupported(loc, "a concrete class template specialization");
       bool deduced = placeholder_parameter(param);
-      auto declared = deduced ? arg.type : param.value_type;
+      auto declared =
+          (deduced || param.value_pattern) ? arg.type : param.value_type;
       if (!declared || declared->plain->k == K::Auto)
         unsupported(loc, "an unresolved template argument type");
       auto value_type = declared->plain;
@@ -655,6 +656,16 @@ vector<TemplateArgument> ModuleDeclarations::Type::intern_arguments(
            "E.module.image");
     auto value_type = param.value_type ? param.value_type->plain : nullptr;
     bool deduced = placeholder_parameter(param);
+    if (param.value_pattern) {
+      auto declared = param.value_pattern->substitute(ctx, primary, {}, nullptr,
+                                                      nullptr, &values);
+      if (!declared)
+        fail(loc, "invalid dependent argument type in module interface",
+             "E.module.image");
+      value_type = (*declared)->plain;
+      if (value_type->array() || value_type->k == K::Fn)
+        value_type = types.decay(value_type);
+    }
     if (arg.deduced_type) {
       if (!deduced || !(arg.ptr_arg || arg.fn_arg || arg.object_arg))
         fail(loc, "unexpected deduced argument type in module interface",

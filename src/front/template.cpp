@@ -235,6 +235,41 @@ std::unique_ptr<Parser> Parser::parameter_arguments(const string &name,
   return {};
 }
 namespace {
+// [temp.param] Form the declared type as soon as its head is visible.
+// A later nested head can use this parameter in its own default before
+// the enclosing template has finished parsing.
+void resolve_parameter_type(Context &ctx, const Template &def,
+                            std::span<const TemplateParam> outer,
+                            TemplateParam &param) {
+  if (param.value_type ||
+      !std::ranges::all_of(param.declared, [](const Token &t) {
+        return t.id() || t.is("*") || t.is("&") || t.is("::");
+      }))
+    return;
+  auto root = std::ranges::find_if(param.declared, [](const Token &t) {
+    return !t.is("const") && !t.is("volatile") && !t.is("typename");
+  });
+  if (root == param.declared.end() || !root->id() || keyword(root->text))
+    return;
+  std::shared_ptr<Template> enclosing;
+  if (std::ranges::find(outer, root->text, &TemplateParam::name) !=
+      outer.end()) {
+    enclosing = std::make_shared<Template>();
+    enclosing->scope = def.scope;
+    enclosing->owner = def.owner;
+    enclosing->params.assign(outer.begin(), outer.end());
+  } else if (std::ranges::find(def.params, root->text, &TemplateParam::name) ==
+             def.params.end())
+    return;
+  const auto &head = enclosing ? *enclosing : def;
+  auto type = DependentType::parse(ctx, head, param.declared);
+  if (type && type->parameter && !type->pack_index &&
+      !head.params[*type->parameter].pack) {
+    param.value_pattern = std::make_shared<DependentType>(std::move(*type));
+    param.value_context = std::move(enclosing);
+  }
+}
+
 void resolve_parameter_defaults(Context &ctx, Template &def,
                                 std::span<const TemplateParam> outer = {}) {
   std::shared_ptr<Template> combined;
@@ -717,6 +752,7 @@ void Parser::template_parameters(Template &def,
         return nullptr;
       };
       param.value_type = resolve_nontype_param();
+      resolve_parameter_type(ctx, def, outer, param);
     }
     if (end < part.size()) {
       if (param.pack)
@@ -2641,6 +2677,11 @@ Ty TemplateMatch::declared_type(Parser &type, const TemplateParam &param,
   type.template_depth = parser.template_depth;
   if (param.value_type)
     return param.value_type;
+  if (param.value_pattern) {
+    auto &head = param.value_context ? *param.value_context : def;
+    return require_input(param.value_pattern->substitute(
+        parser.ctx, head, binding, nullptr, &type));
+  }
   // The type of a parameter following a deduced pack can expand it
   // independently of any expansion in the function signature.
   if (!binding.packs.empty())
@@ -2660,7 +2701,8 @@ bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
   Ty declared = param.value_type;
   if (declared || (!param.declared.empty() &&
                    !(param.declared.size() == 1 && deduced_type))) {
-    Parser type(ctx, declared ? Tokens{} : param.declared);
+    Parser type(ctx,
+                declared || param.value_pattern ? Tokens{} : param.declared);
     declared = declared_type(type, param, scopes.back());
     // [temp.arg.nontype] A placeholder for a deduced class type uses
     // deduction guides before the invented declaration is initialized.
@@ -2726,7 +2768,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
       def.func_pattern ? def.func_pattern->member_context.get() : nullptr;
   if (!def.environment.empty() && (member || def.constraint_context ||
                                    std::ranges::any_of(def.params, [](auto &p) {
-                                     return bool(p.default_context);
+                                     return bool(p.default_context) ||
+                                            bool(p.value_context);
                                    }))) {
     const auto &outer = def.environment.back();
     auto &scope = scopes.back();
