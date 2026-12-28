@@ -43,6 +43,31 @@ For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
 in place of the shorter limits above. Each invocation compiles one
 translation unit at a time and compares both objects and executables.
 
+### Reproducible x64 build at `875a237f`
+
+Each target built all 158 C++23 translation units with the MSVC-hosted
+compiler and rebuilt them with the resulting compiler. Both runs used
+`--bootstrap-stages 2 --timeout 1500 --memory-mib 3072`. The limit
+applies separately to each compiler process. Both generations ran the
+Unicode-path example through the VM and as a Windows executable and
+returned 42 in each mode.
+
+| Target | Byte-identical objects | SHA-256 of both compiler executables |
+| --- | ---: | --- |
+| `x86_64-windows` | 158/158 | `12c5f329af977787738d1ec46fdec736078b7bd0311eb168f02fc92282a988e0` |
+| `x86_64-windows-msvc` | 158/158 | `910069d404eab92be9e8f0e9c7f3bf1b9b53bcb0e598b94e769b350bb695b0ca` |
+
+At `823d7440`, the ordinary Windows target matched 154 of 158 objects.
+The four differences came from the order in which the host evaluated
+operands while building the member call. The [sequencing fix](https://github.com/ecnelises/cfcpp/commit/24cb2f98)
+made the generated instructions reproducible here.
+
+The first-generation MSVC-profile compiler also passed 29,079 VM
+observations from 6,648 non-library sources in the same snapshot
+(`--filter '^(?!library/)'`, levels 0 and 2). These checks still rely
+on the Windows SDK and host linker. The hashes identify this source
+snapshot and toolchain and may change with either.
+
 For Windows executables, `--stack-reserve=bytes` passes a positive decimal
 size to [LINK /STACK](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations).
 `--windows-manifest=path` embeds an application manifest using
