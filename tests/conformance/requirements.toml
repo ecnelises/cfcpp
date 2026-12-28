@@ -4450,6 +4450,15 @@ positive = ["templates/explicit-variable-distinct", "templates/explicit-variable
 negative = ["diagnostics/explicit-variable-duplicate", "diagnostics/explicit-variable-late", "diagnostics/explicit-variable-alias", "diagnostics/explicit-variable-missing", "diagnostics/explicit-variable-arity"]
 boundary = ["templates/explicit-variable-const-reference", "templates/explicit-variable-enum", "templates/explicit-variable-object", "templates/explicit-variable-nullptr", "modules/semantic-variable-reference"]
 
+[deduce-constant-types]
+clause = "temp.deduct.type"
+claim = "Deduce type parameters from constant arguments, prefer non-bound deductions to an implied array bound type and match converted constant values by type and identity."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/deduce-constant-call", "templates/deduce-constant-partial", "templates/deduce-constant-pointer", "templates/deduce-constant-reference", "templates/deduce-constant-extent", "templates/deduce-constant-alias"]
+negative = ["diagnostics/deduce-constant-incompatible", "diagnostics/deduce-constant-pattern"]
+boundary = ["templates/deduce-constant-precedence", "templates/deduce-constant-nested-bound", "templates/deduce-constant-same-reference", "templates/deduce-constant-repeat", "templates/deduce-constant-expression", "templates/deduce-constant-homogeneous"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -516,24 +516,38 @@ bool TemplateMatch::capture(const TemplateParam &param, TemplateArgument arg) {
   if (param.type == bool(arg.value) ||
       (param.type && !param.compatible(arg.type)))
     return false;
+  auto same_value = [&](Expr previous) {
+    if (arg.type->ref())
+      return equivalent_values(parser.ctx,
+                               parser.address(previous, previous->loc),
+                               parser.address(arg.value, arg.value->loc));
+    if (param.declared.size() == 1 && param.declared.front().is("auto") &&
+        previous->type->plain != arg.value->type->plain)
+      return false;
+    return equivalent_values(parser.ctx, previous, arg.value);
+  };
   if (param.pack) {
     auto &elements = packs[param.name].elements;
     if (pack_position < elements.size()) {
       auto previous = elements[pack_position];
-      return param.type
-                 ? previous.type == arg.type
-                 : equivalent_values(parser.ctx, previous.value, arg.value);
+      return param.type ? previous.type == arg.type
+                        : same_value(previous.value);
     }
     if (pack_position != elements.size())
       return false;
     elements.push_back(arg);
   } else if (param.type) {
+    auto bound = std::ranges::find(bound_types, param.name);
+    if (bound != bound_types.end()) {
+      bound_types.erase(bound);
+      types.erase(param.name);
+    }
     auto [it, inserted] = types.emplace(param.name, arg.type);
     if (!inserted && it->second != arg.type)
       return false;
   } else {
     auto [it, inserted] = values.emplace(param.name, arg.value);
-    if (!inserted && !equivalent_values(parser.ctx, it->second, arg.value))
+    if (!inserted && !same_value(it->second))
       return false;
   }
   return true;
@@ -567,7 +581,27 @@ bool TemplateMatch::convertible(const Tokens &form, Expr argument) const {
   return parser.rank(argument, target) < 99;
 }
 
-bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
+// Compare the converted values of constant template arguments. A plain
+// auto parameter deduces its own type from the written expression, even
+// when the actual argument has the same bits in a different type.
+bool TemplateMatch::matches_constant(Parser &input, TemplateArgument actual,
+                                     const TemplateParam *slot) {
+  auto written = input.expression();
+  if (!slot)
+    return equivalent_values(input.ctx, written, actual.value);
+  if (slot->declared.size() == 1 && slot->declared.front().is("auto")) {
+    written = input.decay(written);
+    if (!written->type || written->type->plain != actual.type->plain)
+      return false;
+  } else if (!written->type || written->type->plain != actual.type->plain)
+    written = input.constant_argument(actual.type, written);
+  if (actual.type->ref())
+    return equivalent_values(input.ctx, input.address(written, written->loc),
+                             input.address(actual.value, actual.value->loc));
+  return equivalent_values(input.ctx, written, actual.value);
+}
+bool TemplateMatch::fixed(Tokens form, TemplateArgument arg,
+                          const TemplateParam *slot) {
   Parser p(parser.ctx, std::move(form));
   p.scopes = def.environment;
   p.ns = def.scope;
@@ -576,10 +610,8 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg) {
   if (def.partial)
     ++order;
   try {
-    if (arg.value) {
-      auto v = p.expression();
-      return p.done() && equivalent_values(p.ctx, v, arg.value);
-    }
+    if (arg.value)
+      return matches_constant(p, arg, slot) && p.done();
     auto t = p.type_id();
     return p.done() && t == arg.type;
   } catch (const Error &) {
@@ -594,28 +626,40 @@ bool TemplateMatch::template_id(const vector<Tokens> &forms,
   // A template-id in a specialization, a deduction guide or a nested
   // parameter type denotes the same completed argument list. Omission
   // is possible only for a default, never for a nonempty trailing pack.
-  if (!expanding && args.size() > forms.size()) {
-    auto &patterns = parser.ctx.generic.at(instance.name);
-    auto primary = std::ranges::find_if(patterns, [](auto p) {
-      return (p->record || p->variable) && !p->partial;
-    });
-    if (primary == patterns.end() ||
-        !default_arguments(**primary, args, forms.size()))
-      return false;
-    return list(forms, std::span(args).first(forms.size()), exact);
+  const Template *primary = nullptr;
+  bool omitted = !expanding && args.size() > forms.size();
+  if (omitted || std::ranges::any_of(args, &TemplateArgument::value)) {
+    auto found = parser.ctx.generic.find(instance.name);
+    if (found != parser.ctx.generic.end())
+      for (auto *candidate : found->second)
+        if ((candidate->record || candidate->variable) && !candidate->partial) {
+          primary = candidate;
+          break;
+        }
   }
-  return list(forms, args, exact);
+  if (omitted && (!primary || !default_arguments(*primary, args, forms.size())))
+    return false;
+  return list(forms,
+              std::span(args).first(omitted ? forms.size() : args.size()),
+              exact, primary);
 }
 bool TemplateMatch::list(const vector<Tokens> &forms,
-                         std::span<const TemplateArgument> args, bool exact) {
+                         std::span<const TemplateArgument> args, bool exact,
+                         const Template *primary) {
   bool expanding =
       !forms.empty() && !forms.back().empty() && forms.back().back().is("...");
   auto fixed = forms.size() - size_t(expanding);
   if (args.size() < fixed || (args.size() != fixed && !expanding))
     return false;
   auto use = exact ? Use::Exact : Use::Type;
+  auto match = [&](const Tokens &form, size_t i) {
+    const TemplateParam *slot = nullptr;
+    if (args[i].value && primary && !primary->params.empty())
+      slot = &primary->params[std::min(i, primary->params.size() - 1)];
+    return argument(form, args[i], use, false, slot);
+  };
   for (size_t i = 0; i < fixed; ++i)
-    if (!argument(forms[i], args[i], use))
+    if (!match(forms[i], i))
       return false;
   if (expanding) {
     Tokens form = forms.back();
@@ -626,7 +670,7 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
     auto previous = pack_position;
     for (size_t i = fixed; i < args.size(); ++i) {
       pack_position = i - fixed;
-      if (!argument(form, args[i], use))
+      if (!match(form, i))
         return false;
     }
     pack_position = previous;
@@ -802,8 +846,7 @@ bool TemplateMatch::check_arguments(const Scope &binding,
           }
       }
       if (check.actual.value) {
-        auto evaluated = value.expression();
-        if (!equivalent_values(parser.ctx, evaluated, check.actual.value))
+        if (!matches_constant(value, check.actual, check.slot))
           return false;
       } else if (value.type_id(true) != check.actual.type)
         return false;
@@ -822,7 +865,7 @@ bool TemplateMatch::check_arguments(const Scope &binding,
 }
 
 bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
-                             bool lvalue) {
+                             bool lvalue, const TemplateParam *slot) {
   bool call = use == Use::Call || use == Use::Conversion ||
               use == Use::ReferenceConversion;
   bool exact = use == Use::Exact;
@@ -833,7 +876,8 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
     // Function parameters in a non-deduced context are substituted after
     // deduction. Leave their conversions to the resulting overload set.
     if (def.partial || supplied)
-      pending_arguments.push_back({std::move(form), arg, pack_position});
+      pending_arguments.push_back(
+          {std::move(form), arg, pack_position, {}, slot});
     return true;
   };
   auto check_fixed = [&] {
@@ -845,7 +889,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
       if (std::ranges::find(form, def.params[i].name, &Token::text) !=
           form.end())
         return defer(true);
-    return fixed(std::move(form), arg);
+    return fixed(std::move(form), arg, slot);
   };
   if (!any(form))
     return check_fixed();
@@ -853,7 +897,28 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
     if (form.size() != 1)
       return defer();
     auto p = parameter(form[0]);
-    return p && capture(*p, arg);
+    if (!p || p->type)
+      return false;
+    // [temp.deduct.type] The deduced value supplies deductions for its
+    // own declared type, e.g. T and V in template<class T, T V>.
+    if (use == Use::ArrayBound) {
+      if (p->value_type && !p->value_type->integral())
+        return false;
+      if (p->declared.size() == 1)
+        if (auto type = parameter(p->declared.front());
+            type && type->type && !type->pack &&
+            types.emplace(type->name, arg.type).second)
+          bound_types.push_back(type->name);
+    } else if (p->value_type && slot) {
+      auto t = p->value_type;
+      if (t->array() || t->k == K::Fn)
+        t = ty.decay(t);
+      if (t->k != K::Auto && t->plain != arg.type->plain)
+        return false;
+    } else if (!p->value_type && any(p->declared) &&
+               !argument(p->declared, {arg.type->plain}, Use::Exact))
+      return false;
+    return capture(*p, arg);
   }
 
   // [temp.alias] Deduce against the expanded type, then substitute into
@@ -972,7 +1037,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
       auto width =
           parser.ctx.literal(form[left].loc, ty.size_type(), actual->count);
       if (!argument(Tokens(form.begin() + left + 1, form.begin() + right),
-                    {ty.size_type(), width}))
+                    {ty.size_type(), width}, Use::ArrayBound))
         return false;
     } else if (def.partial && actual->count)
       return false;

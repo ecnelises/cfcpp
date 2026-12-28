@@ -156,6 +156,20 @@ constraint satisfaction. An [alias template](../tests/conformance/cases/template
 can supply the fixed argument. Ordinary function parameters still admit
 implicit conversions during overload resolution.
 
+A [deduced constant argument](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.type)
+can supply deductions for its own declared type. For example, matching
+`Box<V>` with `template<class T, T V>` can deduce both `T` and `V`.
+This works for [references](../tests/conformance/cases/templates/deduce-constant-reference.cpp),
+[pointers](../tests/conformance/cases/templates/deduce-constant-pointer.cpp)
+and [homogeneous packs](../tests/conformance/cases/templates/deduce-constant-homogeneous.cpp).
+The type inferred from an array bound is a fallback. An
+[ordinary argument](../tests/conformance/cases/templates/deduce-constant-precedence.cpp)
+takes priority even if it occurs later. Partial specializations check
+[repeated arguments](../tests/conformance/cases/templates/deduce-constant-repeat.cpp)
+and the result of a [dependent expression](../tests/conformance/cases/templates/deduce-constant-expression.cpp)
+by type as well as value. Deductions involving more general placeholder
+declarators and simultaneous pack expansions remain partial.
+
 [Alias expansion](../src/front/alias_pattern.cpp) resolves the primary
 template in the scope that supplied the template-id. Both deduction and
 partial ordering use that identity. This distinguishes [bases with the

@@ -50,6 +50,9 @@ struct TemplateMatch {
   const Template &def;
   size_t explicit_count = 0;
   int order = 0;
+  // A deduction from any other position takes precedence over the
+  // type implied by an array bound, independent of deduction order.
+  vector<string> bound_types;
   Map<Ty> types;
   Map<Expr> values;
   struct DeducedPack {
@@ -63,6 +66,7 @@ struct TemplateMatch {
     TemplateArgument actual;
     size_t index;
     std::optional<DependentApplication> alias;
+    const TemplateParam *slot = nullptr;
   };
   Json *last_substitution = nullptr;
   vector<PendingArgument> pending_arguments;
@@ -108,12 +112,19 @@ struct TemplateMatch {
                      PackExpansion *expansion);
   const Template *expand_alias(Tokens &form,
                                PendingArgument *written = nullptr) const;
-  enum class Use { Type, Exact, Call, Conversion, ReferenceConversion };
+  enum class Use {
+    Type,
+    ArrayBound,
+    Exact,
+    Call,
+    Conversion,
+    ReferenceConversion
+  };
   std::optional<bool> function_pattern(const Tokens &form, Ty actual, Use use);
   bool argument(Tokens form, TemplateArgument arg, Use use = Use::Type,
-                bool lvalue = false);
+                bool lvalue = false, const TemplateParam *slot = nullptr);
   bool list(const vector<Tokens> &forms, std::span<const TemplateArgument> args,
-            bool exact = false);
+            bool exact = false, const Template *primary = nullptr);
   bool template_id(const vector<Tokens> &forms,
                    const TemplateInstance &instance, bool exact = false);
   bool accepts(const TemplateParam &param, Ty argument,
@@ -129,7 +140,9 @@ struct TemplateMatch {
                     std::optional<Error> *reason = nullptr) const;
   bool check_arguments(const Scope &binding,
                        std::optional<Error> *reason = nullptr) const;
-  bool fixed(Tokens form, TemplateArgument arg);
+  static bool matches_constant(Parser &input, TemplateArgument actual,
+                               const TemplateParam *slot);
+  bool fixed(Tokens form, TemplateArgument arg, const TemplateParam *slot);
 };
 vector<std::span<const Token>>
 split_argument_views(std::span<const Token> tokens);
