@@ -12,6 +12,7 @@ struct LexicalUses {
   vector<bool> shadowed;
   vector<size_t> ends, order;
   size_t predicate_start = 0;
+  bool has_lambda = false;
 
   explicit LexicalUses(const Tokens &body, const Tokens &qualifiers = {})
       : tokens(body) {
@@ -161,6 +162,7 @@ struct LexicalUses {
     }
     if (!at(pos, "{") || ends[pos] == tokens.size())
       return;
+    has_lambda = true;
     auto last = ends[pos];
     if (at(close + 1, "<") && open > close + 2)
       parameters(close + 1, open - 1, last);

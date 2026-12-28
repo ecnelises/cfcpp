@@ -1,4 +1,5 @@
 #include "front/constraints.hpp"
+#include "front/lexical.hpp"
 #include "front/match.hpp"
 #include "front/precedence.hpp"
 #include <algorithm>
@@ -1033,6 +1034,15 @@ Tokens Parser::value_operands(const Template &def, Tokens tokens,
         auto operand = input.group("(", ")");
         if (operand.empty())
           continue;
+        // A previous default may already supply a complete bound type.
+        // Its normalized spelling can contain converted argument keys that
+        // are unsuitable for parsing as C++ (for instance an array bound).
+        // Prefer the original operand whenever its bindings are all fixed.
+        if (!project) {
+          Scope bindings;
+          if (fixed_scope(bindings, def, operand, args))
+            continue;
+        }
         auto id = Spelling(operand);
         while (id.size() >= 3 && id.front().is("(") && id.back().is(")"))
           id = id.subspan(1, id.size() - 2);
@@ -1142,9 +1152,17 @@ void Parser::enclosing_mappings(const Template &def,
         // value-dependent expression. It does not make its mapping equal
         // to that of the initializer or to its concrete value.
         auto init = member_variables(def, member.initializer, args, 0);
+        // [expr.prim.lambda.closure] A closure declared in the current
+        // instantiation is a dependent class, even for a captureless
+        // lambda whose body never names an enclosing parameter. Look for
+        // its body before rewriting sizeof operands, ignoring subscripts.
+        bool closure =
+            std::ranges::find(init, "[", &Token::text) != init.end() &&
+            std::ranges::find(init, "{", &Token::text) != init.end() &&
+            LexicalUses(init).has_lambda;
         init = value_operands(def, std::move(init), args, 0, false);
-        bool value_dependent =
-            dependent || init.empty() || depends_on_binding(init, args);
+        bool value_dependent = dependent || closure || init.empty() ||
+                               depends_on_binding(init, args);
         if (value_dependent &&
             std::ranges::find(member.type, "auto", &Token::text) !=
                 member.type.end())

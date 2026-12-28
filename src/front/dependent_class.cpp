@@ -2697,13 +2697,14 @@ void emit_canonical_number(Tokens &out, const DependentValue &v) {
 
 void emit_canonical_value(Tokens &out, const Template &def,
                           const DependentValue &v) {
-  auto emit_type = [&](const DependentValue::LocalType &rt, const Loc &l) {
+  auto emit_type = [&](const Template &scope,
+                       const DependentValue::LocalType &rt, const Loc &l) {
     if (rt.is_const)
       emit_canonical_id(out, "const", l);
     if (!rt.member_path.empty())
       emit_canonical_id(out, "typename", l);
     if (rt.type_param)
-      emit_canonical_id(out, def.params[*rt.type_param].name, l, true);
+      emit_canonical_id(out, scope.params[*rt.type_param].name, l, true);
     else
       emit_canonical_qualified(
           out, string(DependentValue::scalar_name(*rt.scalar_type)), l);
@@ -2735,7 +2736,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
   };
   auto emit_argument = [&](const DependentValue::ConceptArg &a, const Loc &l) {
     if (a.type)
-      emit_type(*a.type, l);
+      emit_type(def, *a.type, l);
     else if (a.pattern)
       emit_pattern(a.pattern);
     else if (!a.concept_ref.empty()) {
@@ -2750,7 +2751,95 @@ void emit_canonical_value(Tokens &out, const Template &def,
     if (!a.expansion.empty())
       out.push_back({Kind::Punct, "...", l});
   };
-  if (v.is_init) {
+  if (v.lambda) {
+    // Capture initializers refer to the enclosing template. The signature,
+    // exception specification and body use a longer head that also includes
+    // every explicit and invented parameter of the closure's call operator.
+    auto &lambda = *v.lambda;
+    auto punct = [&](const string &text) {
+      out.push_back({Kind::Punct, text, v.loc});
+    };
+    punct("[");
+    for (size_t i = 0; i < lambda.captures.size(); ++i) {
+      if (i)
+        punct(",");
+      auto &capture = lambda.captures[i];
+      if (capture.by_ref)
+        punct("&");
+      emit_canonical_id(out, capture.name, capture.loc);
+      punct("=");
+      emit_canonical_value(out, def, *v.call_args[i]);
+    }
+    if (lambda.captures_this) {
+      if (!lambda.captures.empty())
+        punct(",");
+      if (lambda.copy_this)
+        punct("*");
+      emit_canonical_id(out, "this", v.loc);
+    }
+    punct("]");
+    Template inner;
+    inner.name = def.name;
+    inner.params = def.params;
+    if (!lambda.template_parameters.empty()) {
+      punct("<");
+      for (auto &name : lambda.template_parameters) {
+        if (inner.params.size() > def.params.size())
+          punct(",");
+        inner.params.push_back({name});
+        emit_canonical_id(out, "class", v.loc);
+        emit_canonical_id(out, name, v.loc, true);
+      }
+      punct(">");
+    }
+    punct("(");
+    for (size_t i = 0; i < lambda.parameters.size(); ++i) {
+      if (i)
+        punct(",");
+      auto &p = lambda.parameters[i];
+      emit_type(inner, p.type, p.loc);
+      emit_canonical_id(out, "__cf_mp_" + to_string(i), p.loc);
+    }
+    punct(")");
+    if (lambda.is_static)
+      emit_canonical_id(out, "static", v.loc);
+    if (lambda.is_mutable)
+      emit_canonical_id(out, "mutable", v.loc);
+    if (lambda.is_consteval)
+      emit_canonical_id(out, "consteval", v.loc);
+    if (lambda.is_noexcept) {
+      emit_canonical_id(out, "noexcept", v.loc);
+      if (v.right) {
+        punct("(");
+        emit_canonical_value(out, inner, *v.right);
+        punct(")");
+      }
+    }
+    if (lambda.result) {
+      punct("->");
+      emit_type(inner, *lambda.result, v.loc);
+    } else if (lambda.deduced_result == DeducedType::DecltypeAuto) {
+      punct("->");
+      emit_canonical_id(out, "decltype", v.loc);
+      punct("(");
+      emit_canonical_id(out, "auto", v.loc);
+      punct(")");
+    }
+    punct("{");
+    emit_canonical_id(out, "return", v.loc);
+    emit_canonical_value(out, inner, *v.left);
+    punct(";");
+    punct("}");
+  } else if (v.op == "invoke" && v.left) {
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, "(", v.loc});
+    for (size_t i = 0; i < v.call_args.size(); ++i) {
+      if (i)
+        out.push_back({Kind::Punct, ",", v.loc});
+      emit_canonical_value(out, def, *v.call_args[i]);
+    }
+    out.push_back({Kind::Punct, ")", v.loc});
+  } else if (v.is_init) {
     out.push_back({Kind::Punct, "{", v.loc});
     for (size_t i = 0; i < v.elements.size(); ++i) {
       const auto &clause = v.elements[i];
@@ -2839,7 +2928,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
         if (param.type_pattern)
           emit_pattern(param.type_pattern);
         else
-          emit_type(param.type, param.loc);
+          emit_type(def, param.type, param.loc);
         emit_canonical_id(out, param.name, param.loc);
       }
       out.push_back({Kind::Punct, ")", v.loc});
@@ -2856,7 +2945,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
         if (req.type_pattern)
           emit_pattern(req.type_pattern);
         else
-          emit_type(req.type, req.loc);
+          emit_type(def, req.type, req.loc);
       } else if (req.kind == DependentValue::Requirement::Kind::Nested) {
         emit_canonical_id(out, "requires", req.loc);
         emit_canonical_value(out, def, *req.expr);

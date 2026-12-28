@@ -3482,7 +3482,11 @@ export template<class... Ts>
         def test_semantic_atomic_mappings(self):
             for name in ("mapped-alias-mixed", "mapped-alias-pack", "mapped-default-chain",
                          "mapped-template", "mapped-array", "mapped-arg", "query-alignment",
-                         "query-unsigned", "query-condition", "query-chain", "query-values"):
+                         "query-unsigned", "query-condition", "query-chain", "query-values",
+                         "projected-matrix", "projected-value-default", "projected-composed",
+                         "projected-array-reference", "projected-unused", "projected-capture",
+                         "projected-mixed-heads", "projected-exception", "projected-same-call",
+                         "projected-same-nested", "projected-fixed-size"):
                 with self.subTest(case=name):
                     case = "semantic-" + name
                     self.check_semantic_program(case.replace("-", "_"), case, years=(20,))

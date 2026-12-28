@@ -5945,6 +5945,78 @@ positive = ["templates/constraint-measure-concept", "templates/constraint-measur
 negative = ["diagnostics/constraint-measure-concept-placeholder"]
 boundary = ["templates/constraint-measure-shadow", "templates/constraint-measure-enum"]
 
+[module-projected-lambda]
+clause = "expr.prim.lambda.closure"
+claim = "A projected call operator keeps its own explicit and invented parameter positions when a class template is imported."
+support = "partial"
+positive = ["modules/semantic-projected-cast", "modules/semantic-projected-invented", "modules/semantic-projected-second", "modules/semantic-projected-abbreviated"]
+negative = ["diagnostics/module-projected-multi-call"]
+boundary = ["modules/semantic-projected-unused", "modules/semantic-projected-mixed-heads"]
+
+[module-projected-lambda-type]
+clause = "module.import"
+claim = "Reconstruct type operands, trailing results and exception specifications of imported call operators."
+support = "partial"
+positive = ["modules/semantic-projected-size", "modules/semantic-projected-result", "modules/semantic-projected-exception"]
+negative = ["diagnostics/module-projected-exception-call", "diagnostics/module-projected-sizeof-call"]
+boundary = ["modules/semantic-projected-immediate"]
+
+[module-projected-lambda-capture]
+clause = "expr.prim.lambda.closure"
+claim = "Preserve the outer binding of a capture initializer and enter a separate template head for each nested generic lambda."
+support = "partial"
+positive = ["modules/semantic-projected-capture", "modules/semantic-projected-nested"]
+negative = ["diagnostics/module-projected-init-capture", "diagnostics/module-projected-nested-call"]
+boundary = ["modules/semantic-projected-mixed-heads"]
+
+[module-projected-default]
+clause = "temp.param"
+claim = "An imported concept can compose a fully bound array default with later type or value defaults."
+support = "partial"
+positive = ["modules/semantic-projected-alignment", "modules/semantic-projected-matrix", "modules/semantic-projected-chain", "modules/semantic-projected-value-default"]
+negative = ["diagnostics/module-projected-dependent-array"]
+boundary = ["modules/semantic-projected-sum-bound", "modules/semantic-projected-composed", "modules/semantic-projected-override"]
+
+[module-projected-measure]
+clause = "temp.constr.atomic"
+claim = "Fold sizes of fully bound array types in concept arguments while preserving an unbound element type."
+support = "partial"
+positive = ["modules/semantic-projected-sum-sizes", "modules/semantic-projected-offset", "modules/semantic-projected-value-size", "modules/semantic-projected-array-reference"]
+negative = ["diagnostics/module-projected-dependent-array"]
+boundary = ["modules/semantic-projected-element", "modules/semantic-projected-array-pointer"]
+
+[module-projected-call]
+clause = "temp.dep.constexpr"
+claim = "Keep a class closure call dependent through a member initializer in the imported constraint mapping."
+support = "partial"
+positive = ["modules/semantic-projected-same-value", "modules/semantic-projected-same-call", "modules/semantic-projected-same-nested"]
+negative = ["diagnostics/module-projected-inline-call", "diagnostics/module-projected-named-call", "diagnostics/module-projected-argument"]
+boundary = ["modules/semantic-projected-fixed-size"]
+
+[constraint-closure-scope]
+clause = "expr.prim.lambda.closure"
+claim = "Distinguish closures defined in a class template from previously defined namespace closures when ordering constraints."
+support = "partial"
+positive = ["templates/constraint-closure-global", "templates/constraint-closure-typed", "templates/constraint-closure-state"]
+negative = ["diagnostics/constraint-closure-bare", "diagnostics/constraint-closure-named", "diagnostics/constraint-closure-typed-call", "diagnostics/constraint-closure-class-state", "diagnostics/constraint-closure-noexcept"]
+boundary = ["templates/constraint-closure-subscript", "templates/constraint-closure-class-array"]
+
+[constraint-closure-operator]
+clause = "temp.constr.atomic"
+claim = "A namespace closure with fixed arguments can supply a constant mapping while class closure calls retain their enclosing identity."
+support = "partial"
+positive = ["templates/constraint-closure-generic", "templates/constraint-closure-explicit"]
+negative = ["diagnostics/constraint-closure-member-generic", "diagnostics/constraint-closure-explicit-call", "diagnostics/constraint-closure-return", "diagnostics/constraint-closure-external-argument", "diagnostics/constraint-closure-dependent-state"]
+boundary = ["templates/constraint-closure-default"]
+
+[constraint-closure-operand]
+clause = "temp.dep.constexpr"
+claim = "Preserve closure dependence in unevaluated operands and in subexpressions of a constant member initializer."
+support = "partial"
+positive = ["templates/constraint-closure-global-size"]
+negative = ["diagnostics/constraint-closure-size-expression", "diagnostics/constraint-closure-size-member", "diagnostics/constraint-closure-size-result", "diagnostics/constraint-closure-add", "diagnostics/constraint-closure-multiply"]
+boundary = ["templates/constraint-closure-class-array"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
