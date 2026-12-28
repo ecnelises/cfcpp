@@ -112,6 +112,17 @@ Naming a pointer to an incomplete specialization does not force it to
 be instantiated. An older index without layout information can still
 supply evidence for the other checks.
 
+For C++26 [injected definitions](https://timsong-cpp.github.io/cppwp/n5050/basic.def.odr),
+the index stores an ordered `characteristic` array of member description
+identities. An empty array identifies an injected empty class. When a
+written definition corresponds to an injected one, or when the descriptions
+differ, the driver reports `E.odr.ifndr.injection`. This catches changes
+to [annotations](../tests/conformance/cases/diagnostics/odr-injection-annotation.cpp)
+or [member names](../tests/conformance/cases/diagnostics/odr-injection-member.cpp)
+even at equal size, alignment and field offsets. It accepts different
+expressions producing the [same descriptions](../tests/conformance/cases/language/odr-injection-description.cpp).
+Regenerate indexes produced before this check to collect that evidence.
+
 The [JSON format](../src/front/odr_image.cpp) `cfcpp.odr/1` is a local
 build artifact. It contains source fragments and paths. Keep each index
 with the object from the same compilation and regenerate both when

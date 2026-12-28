@@ -56,10 +56,12 @@ struct EvaluationContext {
   string module;
   Record *owner = nullptr;
   Function *function = nullptr;
+  bool track_definition = false;
   explicit EvaluationContext(bool required = true)
       : mode(required ? Mode::Constant : Mode::Probe) {}
-  EvaluationContext(Record *owner, Function *function)
-      : mode(Mode::Block), owner(owner), function(function) {}
+  EvaluationContext(Record *owner, Function *function, bool track)
+      : mode(Mode::Block), owner(owner), function(function),
+        track_definition(track) {}
   EvaluationContext(const EvaluationContext &) = delete;
   EvaluationContext &operator=(const EvaluationContext &) = delete;
   ~EvaluationContext();
@@ -105,6 +107,14 @@ struct ReflectionStore {
     Handles values;
   };
   std::unordered_map<uint64_t, MemberOptions> descriptions;
+  // An importer can replay a block to restore a provider. Keep that
+  // separate from observing a new definition in the current unit.
+  struct Published {
+    Loc loc;
+    bool attached = false;
+    Handles members;
+  };
+  std::unordered_map<const Record *, Published> published;
   std::unordered_map<uint64_t, TemplateInstance> arguments;
   std::unordered_map<Record *, Handles> implicit;
   std::deque<Function> implicit_functions;
@@ -163,5 +173,6 @@ struct ReflectionStore {
   Expr expression(const Reflection &r, Loc loc);
 };
 ReflectionStore &reflections(Context &ctx);
-void evaluate_block(Context &ctx, Expr call, Record *owner, Function *function);
+void evaluate_block(Context &ctx, Expr call, Record *owner, Function *function,
+                    bool track_definition);
 } // namespace cf::front

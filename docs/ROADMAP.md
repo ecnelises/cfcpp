@@ -235,8 +235,11 @@ library requirement with a reproducible example.
    pending definition untouched. A successful block can publish an
    [explicit specialization through a re-export](../tests/conformance/cases/modules/reflect-injected-specialization.cpp).
    Generated arrays reject abstract element types before publication.
-   Extend the checks to additional combinations of generated members
-   and template dependencies across module boundaries.
+   The [definition index](modules.md) compares ordered descriptions for
+   generated classes and [specializations](../tests/conformance/cases/diagnostics/odr-injection-specialization.cpp)
+   across source files and independent compilations. Extend this to
+   more annotation values containing nested reflections and generated
+   members with template dependencies across module boundaries.
 
 ## P1 · Explain and replay
 

@@ -1,5 +1,6 @@
 #include "front/odr.hpp"
 #include "front/match.hpp"
+#include "front/reflection.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -269,6 +270,14 @@ void DefinitionIndex::merge(string key, Definition current) {
   if (prior.attached || current.attached)
     conflict(current.loc, prior.loc, name,
              "multiple definitions attached to a named module", "module");
+  // [basic.def.odr] Injected definitions compare their characteristic
+  // sequences, independently of the expressions that produced them.
+  if (bool(prior.characteristic) != bool(current.characteristic))
+    conflict(current.loc, prior.loc, name, "only one definition was injected",
+             "injection");
+  if (prior.characteristic && *prior.characteristic != *current.characteristic)
+    conflict(current.loc, prior.loc, name,
+             "different injected member descriptions", "injection");
   if (prior.tokens != current.tokens)
     conflict(current.loc, prior.loc, name, "different token sequences",
              "tokens");
@@ -566,16 +575,38 @@ void DefinitionIndex::implicit_default(Expr init) {
 }
 
 void DefinitionIndex::finish_unit(const Context &ctx) {
-  // Only compare class specializations actually completed in both
-  // units. Merely naming a specialization must not instantiate it.
+  // Only compare actual definitions. Merely naming a specialization
+  // must not instantiate it. A replayed import is not a second definition.
   for (const auto &r : ctx.records) {
-    if (!r.complete || !r.primary_template || !compare_subobjects(r) ||
-        !ctx.instances.contains(r.type))
+    if (!r.complete || (!r.primary_template && !ctx.reflections) ||
+        !compare_subobjects(r))
+      continue;
+    const ReflectionStore::Published *injection = nullptr;
+    if (ctx.reflections) {
+      auto &published = ctx.reflections->published;
+      if (auto it = published.find(&r); it != published.end()) {
+        if (!it->second.loc)
+          continue;
+        injection = &it->second;
+      }
+    }
+    if (!injection && (!r.primary_template || !ctx.instances.contains(r.type)))
       continue;
     Definition d{r.loc, {}};
     d.name = r.name;
     d.layout.observe(r);
-    merge("layout:" + r.name, std::move(d));
+    if (injection) {
+      d.loc = injection->loc;
+      d.attached = injection->attached;
+      d.type = r.is_union ? "union" : "class";
+      auto &sequence = d.characteristic.emplace();
+      for (auto id : injection->members) {
+        const auto &description = ctx.reflections->get(id, d.loc);
+        sequence.push_back(description.key);
+        type_use(d, description.type, description.loc);
+      }
+    }
+    merge((r.primary_template ? "layout:" : "type:") + r.name, std::move(d));
   }
   // A definition can be identical while a dependent call selects a
   // different entity at a point of instantiation. Compare only bodies

@@ -49,6 +49,8 @@ class DefinitionIndex {
     std::map<unsigned, vector<DefaultUse>> arguments;
     string name;
     Layout layout;
+    // An empty injected class still has a characteristic sequence.
+    std::optional<vector<string>> characteristic;
   };
   Map<Definition> definitions;
   Map<Selection> selections;

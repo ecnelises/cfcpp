@@ -72,6 +72,12 @@ Json DefinitionIndex::image(const CompileRequest &request) const {
              {"defaults", defaults(d.defaults)},
              {"sites", sites(d.sites)},
              {"arguments", std::move(arguments)}};
+    if (d.characteristic) {
+      Json::Array sequence;
+      for (const auto &member : *d.characteristic)
+        sequence.emplace_back(member);
+      row["characteristic"] = std::move(sequence);
+    }
     if (d.layout.size) {
       Json::Array fields;
       for (const auto &f : d.layout.fields)
@@ -149,6 +155,19 @@ void DefinitionIndex::read(const CompileRequest &request, const string &path) {
         }
       } else if (key.starts_with("layout:"))
         fail(loc, "missing record layout in index", "E.odr.image");
+      if (auto &sequence = value.get("characteristic"); !sequence.null()) {
+        if (!d.layout.size || !d.tokens.empty() ||
+            (d.type != "class" && d.type != "union"))
+          fail(loc, "invalid injected definition in index", "E.odr.image");
+        auto &members = d.characteristic.emplace();
+        for (const auto &member : sequence.array()) {
+          if (member.str().empty())
+            fail(loc, "empty member description in index", "E.odr.image");
+          members.push_back(member.str());
+        }
+        if (members.size() < d.layout.fields.size())
+          fail(loc, "missing member description in index", "E.odr.image");
+      }
       if (key.empty() || d.name.empty())
         fail(loc, "unnamed definition in index", "E.odr.image");
       for (const auto &use : value.at("uses").array()) {

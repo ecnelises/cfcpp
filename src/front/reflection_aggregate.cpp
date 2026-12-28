@@ -198,6 +198,15 @@ void ReflectionStore::commit(EvaluationContext &evaluation) {
       declare_specialization(ctx, t, item.observed_at, false);
     observe_layout(ctx, record, "reflection");
     p.complete_special_members(record);
+    if (ctx.opt.track_definitions()) {
+      auto &definition = published[&record];
+      if (evaluation.track_definition) {
+        definition.loc = item.observed_at;
+        definition.attached = !evaluation.module.empty();
+        for (const auto &field : item.fields)
+          definition.members.push_back(field.second);
+      }
+    }
     event.finish("published");
   }
   pending.clear();

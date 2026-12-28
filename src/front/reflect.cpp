@@ -241,6 +241,6 @@ void Parser::immediate_block() {
   function.body = p.compound();
   auto call = ctx.make(N::Call, loc, ty[K::Void], {}, function.name);
   call->fn = &function;
-  evaluate_block(ctx, call, owner, fn);
+  evaluate_block(ctx, call, owner, fn, definitions != nullptr);
 }
 } // namespace cf::front

@@ -4273,6 +4273,15 @@ support = "partial"
 years = [23,26]
 positive = ["library/reference-conversion-rededuce"]
 
+[odr-injected-definitions]
+clause = "basic.def.odr"
+claim = "Compare the characteristic sequences of injected class definitions across translation units. Include generated specializations and identify a corresponding written definition even when the layout agrees."
+support = "partial"
+years = [26]
+positive = ["language/odr-injection-description"]
+negative = ["diagnostics/odr-injection-member", "diagnostics/odr-injection-written", "diagnostics/odr-injection-annotation", "diagnostics/odr-injection-specialization"]
+boundary = ["diagnostics/odr-injection-empty", "language/odr-injection-unused"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -121,8 +121,10 @@ text raises `std::meta::exception`. The query checks the [original type of
 each annotation](../tests/conformance/cases/library/reflect-member-annotation-type.cpp)
 before calling `constant_of`. Its result participates in the identity of
 the member description.
-`no_unique_address` is recorded in a member description. The layout
-currently assigns distinct storage to potentially overlapping members.
+`no_unique_address` participates in member identity. The layout can
+[overlap an empty member](../tests/conformance/cases/library/reflect-aggregate-overlap.cpp)
+with an integer while keeping two empty members of the same type at
+different addresses.
 
 An [evaluation context](../src/front/reflection.hpp) separates a probe,
 an ordinary constant expression and a declaration-producing consteval
@@ -147,6 +149,14 @@ same specialization table as a written explicit specialization.
 An [importer](../tests/conformance/cases/modules/reflect-injected-specialization.cpp)
 can recover its primary, arguments and generated fields through a
 re-export and still instantiate the primary for another argument.
+
+When comparing definitions, the driver records the ordered member
+descriptions only after the block succeeds. A replayed import restores
+the definition without adding a second definition to the consumer's
+[index](modules.md). A direct reflection-valued annotation uses the
+identity of its target, independent of the order in which a translation
+unit created its reflection handles. Structural annotation values with
+nested reflection subobjects still need further checks.
 
 The [generated module](../tests/conformance/cases/modules/units/generated.cppm)
 exposes an injected record and a function template that reads it. The

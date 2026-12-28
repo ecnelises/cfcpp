@@ -217,6 +217,12 @@ uint64_t ReflectionStore::parent(const Reflection &r) {
   return space(path);
 }
 namespace {
+uint64_t scalar_bits(const ir::Data &data) {
+  uint64_t bits = 0;
+  for (size_t i = std::min(size_t(8), data.bytes.size()); i--;)
+    bits = bits * 256 + uint8_t(data.bytes[i]);
+  return bits;
+}
 string image_key(const ir::Data &d) {
   string key = hex_bytes(d.bytes);
   for (auto &fix : d.fixups) {
@@ -235,7 +241,13 @@ string image_key(const ir::Data &d) {
 uint64_t ReflectionStore::value(Ty t, ir::Data d, Loc loc) {
   t = t->plain;
   Reflection r{Entity::Value, {}, t, std::move(loc)};
-  r.key = t->name + ":" + image_key(d);
+  // A reflected reflection contains a translation-local VM handle.
+  // Use the entity it denotes for linkage and cross-unit comparisons.
+  r.key = t->name + ":";
+  if (t->k == K::Info)
+    r.key += get(scalar_bits(d), r.loc).key;
+  else
+    r.key += image_key(d);
   r.image = std::move(d);
   return intern(std::move(r));
 }
@@ -293,12 +305,8 @@ Expr ReflectionStore::expression(const Reflection &r, Loc loc) {
   if (r.kind != Entity::Value || !r.image)
     fail(loc, "reflection does not designate a value", "E.splice.expression");
   auto &data = *r.image;
-  if (r.type->scalar() && !r.type->member_function() && data.fixups.empty()) {
-    uint64_t bits = 0;
-    for (size_t i = std::min(size_t(8), data.bytes.size()); i--;)
-      bits = bits * 256 + uint8_t(data.bytes[i]);
-    return ctx.literal(loc, r.type, bits);
-  }
+  if (r.type->scalar() && !r.type->member_function() && data.fixups.empty())
+    return ctx.literal(loc, r.type, scalar_bits(data));
   auto v = ctx.variable("<reflected value>", r.type, loc, Storage::Global);
   v->constant = v->is_static = true;
   v->image = data;

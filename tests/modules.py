@@ -152,6 +152,53 @@ template <> template <> struct api::Box<int>::Cell<long> {
                     self.diagnostic("E.template.scope", *flags, "-fsyntax-only",
                                     "--module-file=nested.cfmi", "bad.cpp")
 
+        def test_injected_definition_index(self):
+            flags = ("--target=vm", "-std=c++26", "-fsyntax-only")
+            code = "E.odr.ifndr.injection"
+            for suffix in ("annotation", "specialization", "empty", "written", "description"):
+                category = "language" if suffix == "description" else "diagnostics"
+                base = self.sources.parent / category
+                case = "odr-injection-" + suffix
+                with self.subTest(case=case):
+                    self.write("a.cpp", (base / "units" / (case + ".cc")).read_text())
+                    self.write("b.cpp", (base / (case + ".cpp")).read_text())
+                    for unit in ("a", "b"):
+                        self.invoke("", *flags, unit + ".cpp", "--odr-output", unit + ".cfodr")
+                    if category == "diagnostics":
+                        direct = self.diagnostic(code, *flags, "a.cpp", "b.cpp")
+                        (self.path / "a.cpp").unlink()
+                        self.assertEqual(direct, self.diagnostic(code, *flags, "a.cfodr", "b.cpp"))
+                        (self.path / "b.cpp").unlink()
+                        self.assertEqual(direct, self.diagnostic(code, *flags, "a.cfodr", "b.cfodr"))
+                        self.diagnostic(code, *flags, "b.cfodr", "a.cfodr")
+                        continue
+                    for unit in ("a", "b"):
+                        (self.path / (unit + ".cpp")).unlink()
+                    self.invoke("", *flags, "a.cfodr", "b.cfodr")
+                    image = json.loads((self.path / "a.cfodr").read_text())
+                    entry = image["definitions"]["type:Packet"]
+                    self.assertEqual(len(entry["characteristic"]), 1)
+                    for invalid in ([], [""], [42], "invalid"):
+                        with self.subTest(invalid=invalid):
+                            entry["characteristic"] = invalid
+                            self.write("bad.cfodr", json.dumps(image))
+                            self.diagnostic("E.odr.image", *flags, "bad.cfodr")
+
+        def test_injection_replay_index(self):
+            flags = ("--target=vm", "-std=c++26", "-fsyntax-only")
+            self.fixture("injected_slot.cppm")
+            self.invoke("", *flags, "injected_slot.cppm", "--odr-output=slot.cfodr")
+            self.invoke("", "--target=vm", "-std=c++26", "--precompile",
+                        "injected_slot.cppm", "-o", "slot.cfmi")
+            (self.path / "injected_slot.cppm").unlink()
+            self.write("use.cpp", "import injected_slot;\nint main() { return read(seed) + 3; }")
+            self.invoke("", *flags, "--module-file=slot.cfmi", "use.cpp", "--odr-output=use.cfodr")
+            (self.path / "use.cpp").unlink()
+            self.invoke("", *flags, "slot.cfodr", "use.cfodr")
+            for file, count in (("slot.cfodr", 1), ("use.cfodr", 0)):
+                rows = json.loads((self.path / file).read_text())["definitions"]
+                self.assertEqual(sum("characteristic" in row for row in rows.values()), count)
+
         def test_contract_definition_index(self):
             base = self.sources.parent / "diagnostics"
             for mode in ("ignore", "enforce"):

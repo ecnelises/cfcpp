@@ -772,9 +772,9 @@ uint64_t constant(Context &ctx, Expr expr, std::span<const Expr> setup) {
   return c->bits;
 }
 
-void evaluate_block(Context &ctx, Expr call, Record *owner,
-                    Function *function) {
-  evaluate(ctx, call, EvaluationContext(owner, function), {});
+void evaluate_block(Context &ctx, Expr call, Record *owner, Function *function,
+                    bool track_definition) {
+  evaluate(ctx, call, EvaluationContext(owner, function, track_definition), {});
 }
 
 // [dcl.pre] data() can point into a temporary, even into storage obtained
