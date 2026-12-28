@@ -49,6 +49,14 @@ The MSVC Release builds at `231fccb7`, `362dca8a` and `d15fd097` each
 passed all 14 CTest entries, including 253 module tests. At `d15fd097`
 the compiler also emitted Microsoft x64 objects for all six changed
 frontend sources. This targeted check omitted the link step.
+At `171b09aa`, all 14 entries passed with 254 module tests. The two
+changed frontend translation units also produced Microsoft x64 COFF
+objects in a filtered bootstrap. A 94-interface comparison covered
+static member bindings, imported generic lambdas and chained defaults
+in C++20, C++23 and C++26. After removing the provider sources,
+each of the three targets passed 396 executions and 84 diagnostics.
+These counts overlap the [constraint tests](standards.md#class-template-constraints-and-aliases-on-windows).
+
 Two additional comparisons at `231fccb7` exercised independent
 compilation with both Windows targets and the VM. Providers emitted
 semantic images without source tokens and separate COFF objects or VM
@@ -80,8 +88,16 @@ At `972dd54a`, the MSVC-built driver compiled all 160 C++23 translation
 units for each Windows x64 profile. Each resulting first-generation
 compiler passed all 2,388 observations on its matching native target
 from 470 module and diagnostic sources. These included 2,158 executions at O0 and
-O2, 221 translation checks and 9 verification checks. The second
-generation comparison is an independent test.
+O2, 221 translation checks and 9 verification checks. The two-stage builds used a
+3,072 MiB limit per compilation and a 2,700 second timeout. Both
+generations returned 42 in the VM and native checks. An independent
+SHA-256 comparison matched every object pair and both compiler binaries
+on each profile.
+
+| Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
+| --- | ---: | --- |
+| `x86_64-windows` | 160/160 | `e4d5025da4388a071b5957ffd3c214133dc01ff5c4c8a2c30c03b3b49b73f049` |
+| `x86_64-windows-msvc` | 160/160 | `9eb3ca0c1f4dee80fbf0e1922c9d6c33d1e32589e0aeadc4c8ed275c786f18a4` |
 
 At `a1fffe93`, both profiles completed two 159-unit builds with
 `--bootstrap-stages 2 --timeout 2700 --memory-mib 3072`. Each generation

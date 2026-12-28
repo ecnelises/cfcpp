@@ -33,16 +33,16 @@ configurations and do not measure the fraction of a standard implemented.
 ## Class template constraints and aliases on Windows
 
 The [inventory](../tests/conformance/README.md#standards-inventory)
-at `d15fd097` contains 14,595 independent test files. Of 768 reviewed
-requirements, 140 are marked implemented and 628 partial. The following
+at `171b09aa` contains 14,816 independent test files. Of 798 reviewed
+requirements, 140 are marked implemented and 658 partial. The following
 counts describe the examples and the draft labels they cite. Each file
 can apply to more than one edition.
 
 | Edition | Applicable sources | Distinct labels cited / indexed |
 | --- | ---: | ---: |
-| C++20 | 10,602 | 1,555 / 2,464 |
-| C++23 | 11,875 | 1,779 / 3,003 |
-| C++26 | 14,489 | 2,140 / 3,460 |
+| C++20 | 10,823 | 1,555 / 2,464 |
+| C++23 | 12,096 | 1,779 / 3,003 |
+| C++26 | 14,710 | 2,140 / 3,460 |
 
 At `406654dc`, 172 sources exercised ordering with parameters of the
 enclosing template. Each of the VM and the two Windows profiles passed
@@ -81,6 +81,25 @@ MSVC 19.52 matched 108 of 291 expectations. In each mode it accepted
 C7752 on one positive case and at an unexpected location on one negative
 case. The two Windows target runs use cfcpp for overload resolution.
 
+At `171b09aa`, 223 files exercised static members, unevaluated
+operands, array defaults and lambda expressions. Each of the three
+targets passed 828 executions and 255 diagnostic checks, with 361
+observations per edition. The selection included two existing module
+programs for [array bounds](../tests/conformance/cases/modules/semantic-mapped-array.cpp)
+and [generic lambdas](../tests/conformance/cases/modules/semantic-template-lambdas.cpp).
+The [independent compilation check](windows.md#rebuilding-and-running-module-tests)
+overlaps this selection.
+
+GCC 14 and Clang 19 each matched the 221 new cases in C++20. MSVC
+19.52 matched 372 of 663 observations across the three modes. For
+the first 159 cases, in each mode it ran 72 positives, reported
+13 expected diagnostics, accepted 48 negatives and reported C2668
+on 26 positives. For the next 62 it ran all 38 positives and diagnosed
+the [dependent array](../tests/conformance/cases/diagnostics/module-projected-dependent-array.cpp).
+It accepted the other 23 negative cases, including a [captureless
+lambda](../tests/conformance/cases/diagnostics/constraint-closure-bare.cpp)
+defined in the class template.
+
 ## Constrained special members and immediate signatures
 
 At `231fccb7`, 245 additional files covered constrained special members,
@@ -104,6 +123,23 @@ cases successfully and rejected 14 negative cases on the expected line.
 It failed to compile 30 positive cases and missed 25 diagnostic locations.
 An error on the expected line can result from unrecognized reflection
 syntax. These 14 matches alone establish no semantic agreement.
+
+## Complete VM run at `503c59b6`
+
+The Windows x64 host ran all 13,707 sources in the frozen tree. The
+VM passed 61,163 observations with no skips, including 52,938 executions
+at O0 and O2, 6,643 translation checks and 1,582 verification checks.
+C++20 accounted for 17,389 observations, C++23 for 19,698 and C++26
+for 24,076. This run predates the later constraint changes.
+
+## Linux regression at `406654dc`
+
+A GCC 14 build under WSL passed all 59,665 observations on
+`x86_64-linux` from 13,520 applicable sources. C++20 accounted for
+16,969, C++23 for 19,186 and C++26 for 23,510. These included
+51,004 executions at O0 and O2, 7,079 translation checks and
+1,582 verification checks. A separate POSIX path comparison checked
+28,880 pairs at each optimization level.
 
 ## Reference comparison at `12f06430`
 

@@ -706,6 +706,28 @@ the parser keeps the original pack between declaration boundaries before
 expansion. This also works when the pack has no elements. Strict semantic
 module import still has limits for callbacks and qualified member types.
 
+For a declaration `static constexpr int Q = N;` in a class template,
+[the name of the member](../tests/conformance/cases/diagnostics/constraint-static-parameter.cpp)
+and the constant parameter `N` denote different entities. Neither becomes
+a literal when ordering overloads. When `N` has type `int`, both
+`sizeof(Q)` and [`sizeof(N + 1)`](../tests/conformance/cases/templates/constraint-measure-sum.cpp)
+can supply fixed sizes. With a [placeholder parameter](../tests/conformance/cases/diagnostics/constraint-measure-placeholder.cpp)
+the type of `N` depends on the argument. The normalizer handles fixed
+scalar arithmetic, with limits for dependent calls and complex casts.
+The [module image](../tests/conformance/cases/modules/semantic-static-constraint-lookup.cpp)
+records the member reference separately from a reference to `::Q`.
+Satisfaction looks up the member in the specialization being used.
+
+The closure type of a [lambda in a class template](../tests/conformance/cases/diagnostics/constraint-closure-bare.cpp)
+depends on its enclosing class even if the lambda returns a literal.
+Calling a [namespace closure](../tests/conformance/cases/templates/constraint-closure-global.cpp)
+with fixed arguments can supply a constant instead. Imported generic
+lambdas preserve the template parameters of each [nested call operator](../tests/conformance/cases/modules/semantic-projected-mixed-heads.cpp).
+An array type supplied by an earlier concept default can determine the
+[default value of a later parameter](../tests/conformance/cases/modules/semantic-projected-value-default.cpp).
+With a dependent element type, the [size query](../tests/conformance/cases/diagnostics/module-projected-dependent-array.cpp)
+remains dependent during ordering.
+
 For C++26 [constraint normalization](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.normal),
 the [ordering pass](../src/front/order.cpp) substitutes a known concept
 before comparing its atomic constraints. A [forwarded argument](../tests/conformance/cases/templates/constraint-concept-argument.cpp)

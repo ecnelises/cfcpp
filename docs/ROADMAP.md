@@ -128,8 +128,15 @@ library requirement with a reproducible example.
    and its [member aliases](../tests/conformance/cases/templates/constraint-member-pack-empty.cpp)
    for partial ordering. Check the [current instantiation](../tests/conformance/cases/diagnostics/constraint-current-reversed.cpp)
    by argument position before selecting qualified aliases. Expand the
-   bound pack for satisfaction. An
-   [imported transfer declaration](../tests/conformance/cases/modules/semantic-transfer-constraint-move-inhibit-copy.cpp)
+   bound pack for satisfaction. Keep the [declared type](../tests/conformance/cases/templates/constraint-measure-initializer-sum.cpp)
+   of a constant parameter through unevaluated operands. Preserve the
+   distinction between [static members and namespace objects](../tests/conformance/cases/diagnostics/module-static-mapping-hidden.cpp)
+   when ordering imported declarations. Use the [bound type](../tests/conformance/cases/modules/semantic-projected-composed.cpp)
+   for a size query in a chained default. Enter the call operator's template
+   head after binding its [capture initializers](../tests/conformance/cases/modules/semantic-projected-capture.cpp).
+   Extend lookup to qualified references to earlier members and to callbacks
+   in semantic images.
+   An [imported transfer declaration](../tests/conformance/cases/modules/semantic-transfer-constraint-move-inhibit-copy.cpp)
    can still suppress an implicit copy when its requirement is false.
    Extend the same separation of declaration, eligibility and selection
    to dependent virtual overrides and prospective destructors.
