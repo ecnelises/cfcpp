@@ -4997,6 +4997,22 @@ positive = ["modules/implicit-storage-scalar", "modules/implicit-storage-array",
 negative = ["diagnostics/module-storage-placement", "diagnostics/module-storage-alignment", "diagnostics/module-storage-nothrow"]
 boundary = ["modules/implicit-storage-secondary", "modules/implicit-storage-aligned", "modules/implicit-storage-pdelete", "modules/implicit-storage-paddress"]
 
+[module-selected-overload]
+clause = "over.match"
+claim = "Preserve the provider's selected ordinary or template overload in inline bodies, default arguments, field initializers and supported constexpr constructors."
+support = "partial"
+positive = ["modules/semantic-selected-deduced", "modules/semantic-selected-ordinary", "modules/semantic-selected-mixed", "modules/semantic-selected-ordered", "modules/semantic-selected-using", "modules/semantic-selected-field", "modules/semantic-selected-member", "modules/semantic-selected-default-arg", "modules/semantic-selected-constructor", "modules/semantic-selected-base"]
+negative = ["diagnostics/module-selected-overload", "diagnostics/module-selected-over"]
+boundary = ["modules/semantic-selected-later", "modules/semantic-selected-ordinary-late", "modules/semantic-selected-constraint", "modules/semantic-selected-same", "modules/semantic-selected-client", "modules/semantic-selected-ctor-overload", "modules/semantic-selected-ctor-nested"]
+
+[module-selected-template-arguments]
+clause = "temp.over"
+claim = "Reconstitute a call to the selected provider specialization from the primary and its concrete arguments, including a trailing pack, without publishing the specialization as an ordinary overload."
+support = "partial"
+positive = ["modules/semantic-selected-explicit", "modules/semantic-selected-deductions", "modules/semantic-selected-reuse", "modules/semantic-selected-nested", "modules/semantic-selected-constexpr", "modules/semantic-selected-pack", "modules/semantic-selected-values", "modules/semantic-selected-defaulted", "modules/semantic-selected-pointer", "modules/semantic-selected-reference", "modules/semantic-selected-class-type", "modules/semantic-selected-hidden-type"]
+negative = ["diagnostics/module-selected-hidden", "diagnostics/module-selected-missing", "diagnostics/module-selected-private-record"]
+boundary = ["modules/semantic-selected-empty", "modules/semantic-selected-empty-values", "modules/semantic-selected-negative", "modules/semantic-selected-real", "modules/semantic-selected-enum", "modules/semantic-selected-array-ref", "modules/semantic-selected-auto", "modules/semantic-selected-null", "modules/semantic-selected-address", "modules/semantic-selected-later-definition", "modules/semantic-selected-ctor-pack", "modules/semantic-selected-const-ref"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

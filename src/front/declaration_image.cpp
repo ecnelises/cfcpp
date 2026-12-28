@@ -950,7 +950,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
             template_reference(row, visible, TemplateKind::Type);
       } else {
         bool declarator = category == "parameter" || category == "type";
-        require(category == "class" || category == "alias" ||
+        bool fixed = category == "type" && node->callee_index;
+        require(fixed || category == "class" || category == "alias" ||
                 category == "template-param" ||
                 (query && category == "pack-index" && dialect.year >= 26) ||
                 (declarator && query));
@@ -960,7 +961,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
         inner.expansion = active;
         require(++inner.argument_depth <= 16);
         use->image = inner.pattern(row, visible);
-        if (declarator)
+        if (declarator && !fixed)
           require(!use->image.layers.empty() ||
                   !use->image.member_path.empty() ||
                   use->image.cv != DependentType::Cv{});
@@ -1011,10 +1012,17 @@ std::shared_ptr<DependentValue> PatternReader::value(
       auto &targs = part.at("template_args").array();
       require(targs.size() <= 16);
       auto &args = node->callee_template_args.emplace();
-      for (auto &arg : targs)
-        args.push_back(read_argument(arg, false));
+      for (auto &arg : targs) {
+        auto a = read_argument(arg, false);
+        if (node->callee_index && !a.expression)
+          require(a.pattern && a.pattern->image.fixed &&
+                  a.pattern->image.layers.empty() &&
+                  a.pattern->image.cv == DependentType::Cv{});
+        args.push_back(std::move(a));
+      }
     };
     auto &kind = part.at("kind").str();
+    require(part.get("overload").null() || kind == "call");
     require(kind == "call" ||
             (part.get("unqualified").null() && part.get("adl_only").null() &&
              part.get("lookup_paths").null()));
@@ -1226,6 +1234,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
           require(unqualified(path) == name && seen.insert(path).second);
           node->callee_paths.push_back(path);
         }
+      }
+      if (!part.get("overload").null()) {
+        auto index = part.at("overload").integer();
+        require(index > 0 && (visible.empty() || ordinary_params) &&
+                node->call_lookup == CallLookup::Qualified &&
+                node->callee_paths.empty());
+        node->callee_index = size_t(index);
       }
       read_template_arguments();
       auto &args = part.at("arguments").array();
@@ -3213,7 +3228,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             m.initializers.push_back(
                 {tname, is_base,
                  reader.value(in.at("expression"), visible_params,
-                              earlier_fields)});
+                              earlier_fields, false, 0, false, true)});
           }
         }
         if (!mrow.get("return_expr").null()) {

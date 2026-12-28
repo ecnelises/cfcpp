@@ -20,6 +20,32 @@ string_view ModuleVisibility::relative(string_view path) {
   return end == string_view::npos ? string_view{} : path.substr(end + 2);
 }
 
+vector<Template *> ModuleVisibility::local_templates(const Context &ctx,
+                                                     const string &name) {
+  vector<Template *> result;
+  auto it = ctx.generic.find(name);
+  if (it != ctx.generic.end())
+    for (auto *def : it->second)
+      if (def->name == name && !def->owner && !def->friend_class &&
+          def->kind() == TemplateKind::Function)
+        result.push_back(def);
+  std::ranges::sort(result, {}, &Template::first_declaration);
+  return result;
+}
+
+Overloads ModuleVisibility::local_functions(const Context &ctx,
+                                            const string &name) {
+  Overloads result;
+  auto it = ctx.overloads.find(name);
+  if (it != ctx.overloads.end())
+    for (auto *f : it->second)
+      if (f->name == name && !f->owner && !f->function_template &&
+          !f->instantiated)
+        result.push_back(f);
+  std::ranges::sort(result, {}, &Function::first_declaration);
+  return result;
+}
+
 const string *ModuleVisibility::module_for(const string &path,
                                            bool global) const {
   if (global || !path.starts_with("__cf_module_"))

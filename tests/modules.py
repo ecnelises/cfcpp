@@ -3918,6 +3918,45 @@ int main() { return run(N::X{}); }
                     self.assertEqual([f["name"] for f in decls["functions"]], functions)
                     self.assertEqual([t["name"] for t in decls["templates"]], templates)
 
+        def test_semantic_selected_calls(self):
+            # The first and second template are viable in the final interface
+            # in both examples. Only one was selected at the original call.
+            for name, index in (("constraint", 1), ("ordered", 2)):
+                with self.subTest(case=name):
+                    self.check_semantic_program("semantic_selected_" + name,
+                                                "semantic-selected-" + name)
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    unit = image["units"][0]
+                    self.assertNotIn("tokens", unit)
+                    decls = unit["declarations"]
+                    self.assertEqual([t["name"] for t in decls["templates"]], ["f", "f"])
+                    fn, = decls["functions"]
+                    call = fn["return_expr"]
+                    self.assertEqual(call["overload"], index)
+                    arg, = call["template_args"]
+                    self.assertEqual(arg["pattern"]["type"]["base"], "int")
+                    for update in ({"overload": 0}, {"overload": 3},
+                                   {"overload": -1}, {"unqualified": True},
+                                   {"template_args": []},
+                                   {"template_args": [arg, arg]},
+                                   {"template_args": [{"kind": "value",
+                                                       "expression": call["arguments"][0]}]}):
+                        with self.subTest(change=update):
+                            bad = copy.deepcopy(image)
+                            bad["units"][0]["declarations"]["functions"][0]["return_expr"].update(update)
+                            self.write("bad.cfmi", json.dumps(bad))
+                            self.diagnostic("E.module.image", "-fsyntax-only",
+                                            "-std=c++26", "--target=vm",
+                                            "--module-file=bad.cfmi",
+                                            "semantic-selected-" + name + ".cpp")
+
+        def test_semantic_selected_initializers(self):
+            for name in ("mixed", "ordinary", "same", "ctor-nested", "ctor-overload",
+                         "base", "field", "default-arg", "values", "empty", "array-ref"):
+                with self.subTest(case=name):
+                    self.check_semantic_program("semantic_selected_" + name.replace("-", "_"),
+                                                "semantic-selected-" + name, years=(20,))
+
         def test_semantic_ordinary_templates(self):
             def inspect(name, items):
                 if name != "ordinary-plain":

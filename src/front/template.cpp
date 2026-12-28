@@ -3612,10 +3612,15 @@ Overloads Parser::specialize(const string &name,
           key += "@" + to_string(def->first_declaration) + "." + to_string(i);
         if (def->friend_class)
           key += "@" + def->friend_class->name;
-        std::optional<TemplateInstance> instance;
-        if (reflected)
-          instance = template_instance(*def, p.scopes.back());
         bool cached = ctx.instantiated.contains(key);
+        // An ordinary inline body may call this specialization. Keep its
+        // deduced arguments before consuming the scope for instantiation.
+        bool capture = ctx.modules && !cached && !def->owner &&
+                       !def->friend_class &&
+                       def->name.starts_with("__cf_module_");
+        std::optional<TemplateInstance> instance;
+        if (reflected || capture)
+          instance = template_instance(*def, p.scopes.back());
         if (!cached) {
           p.ns = def->scope;
           p.owner = def->owner;
@@ -3634,6 +3639,8 @@ Overloads Parser::specialize(const string &name,
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);
           f->pattern = def;
+          if (capture)
+            ctx.modules->function_instances.try_emplace(f, *instance);
           if (!f->explicit_specialization)
             f->no_return |= bool(def->no_return);
           f->first_declaration = def->first_declaration;

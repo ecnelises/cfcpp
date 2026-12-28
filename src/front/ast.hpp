@@ -763,6 +763,13 @@ struct ModuleVisibility {
   // namespace can be shared by declarations in several named modules.
   static string_view relative(string_view path);
   const string *module_for(const string &path, bool global) const;
+  // A resolved provider call names one declaration, even if later
+  // declarations enlarge the overload set. Number only the provider's own
+  // declarations, independently of imported aliases and instantiations.
+  static vector<Template *> local_templates(const Context &ctx,
+                                            const string &name);
+  static Overloads local_functions(const Context &ctx, const string &name);
+  std::unordered_map<const Function *, TemplateInstance> function_instances;
   string current;
   // Lookup prefixes map to primary module names, including partitions.
   Map<string> domains;

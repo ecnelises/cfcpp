@@ -97,6 +97,10 @@ library requirement with a reproducible example.
    constraints on primary class, alias, variable and function templates,
    including members, and on concepts. A [saved function template](reflection.md#reflect-a-function-specialization)
    remains distinct from overloads added later.
+   An ordinary [inline call](../tests/conformance/cases/modules/semantic-selected-constraint.cpp)
+   retains its provider-selected overload and concrete template arguments
+   after source removal. This includes supported default arguments, field
+   initializers and [constexpr constructor initializers](../tests/conformance/cases/modules/semantic-selected-ctor-nested.cpp).
    A reverse index now links a forward declaration to pending class
    and function instantiations. A declaration-only module can preserve an
    [incomplete primary](../tests/conformance/cases/modules/semantic-forward-primary.cpp)

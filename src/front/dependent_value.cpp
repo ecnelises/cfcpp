@@ -555,6 +555,8 @@ Json DependentValue::json(bool field_initializer) const {
       args.push_back(a->json());
     result["kind"] = is_member_call ? "member-call" : "call";
     result["callee"] = callee_name;
+    if (callee_index)
+      result["overload"] = int64_t(callee_index);
     if (call_lookup != CallLookup::Qualified)
       result["unqualified"] = true;
     if (call_lookup == CallLookup::AdlOnly)
@@ -3850,6 +3852,41 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         // Ordinary lookup is bound in the defining module. Only an
         // unqualified call can add candidates from associated namespaces.
         auto callee = ctx.make(N::Function, node.loc, nullptr, {}, full);
+        if (node.callee_index) {
+          // The provider already performed overload resolution here.
+          // Never add candidates from a later declaration or an importer.
+          if (node.callee_template_args) {
+            auto set = ModuleVisibility::local_templates(ctx, full);
+            if (node.callee_index > set.size())
+              return failure("unknown template overload", "E.module.image",
+                             node.loc);
+            auto *selected = set[node.callee_index - 1];
+            auto &params = selected->params;
+            auto &args = *node.callee_template_args;
+            bool pack = !params.empty() && params.back().pack;
+            if (params.empty() || (pack ? args.size() + 1 < params.size()
+                                        : args.size() != params.size()))
+              return failure("invalid resolved template argument count",
+                             "E.module.image", node.loc);
+            for (size_t i = 0; i < args.size(); ++i) {
+              auto &param = params[std::min(i, params.size() - 1)];
+              if (param.template_params ||
+                  (param.pack && &param != &params.back()) ||
+                  param.type == bool(args[i].expression))
+                return failure("invalid resolved template argument",
+                               "E.module.image", node.loc);
+            }
+            p.pinned_templates[callee] = selected;
+          } else {
+            auto set = ModuleVisibility::local_functions(ctx, full);
+            if (node.callee_index > set.size())
+              return failure("unknown function overload", "E.module.image",
+                             node.loc);
+            auto *f = set[node.callee_index - 1];
+            p.block_calls[callee].functions.push_back(f);
+            p.block_calls[callee].parameters[f] = f->params;
+          }
+        }
         if (node.call_lookup != CallLookup::Qualified)
           p.unqualified_calls.insert(callee);
         if (adl_only)

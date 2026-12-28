@@ -383,6 +383,9 @@ struct DependentValue {
   string field_name;
   string object_name;
   string callee_name;
+  // One-based index for a non-dependent call resolved by the provider.
+  // callee_template_args selects the template domain, even for f<>().
+  size_t callee_index = 0;
   bool is_member_call = false;
   enum class CallLookup { Qualified, Unqualified, AdlOnly };
   CallLookup call_lookup = CallLookup::Qualified;

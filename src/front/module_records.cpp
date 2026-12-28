@@ -140,25 +140,62 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
   }
   if (e->kind == N::Call && e->fn && !e->fn->owner && !e->fn->local &&
       !e->fn->variadic && !e->fn->is_deleted && e->fn->result &&
-      e->fn->result->scalar() && e->fn->name.starts_with(prefix)) {
-    auto it = ctx.overloads.find(e->fn->name);
-    if (it != ctx.overloads.end() && it->second.size() == 1 &&
-        e->children.size() == e->fn->params.size()) {
-      vector<ValuePattern> args;
-      args.reserve(e->children.size());
-      for (auto child : e->children) {
-        auto parsed = extract_field_expr(ctx, scope, child, self, r, earlier,
-                                         depth + 1, params);
-        if (!parsed)
+      e->fn->result->scalar() && e->fn->name.starts_with(prefix) &&
+      e->children.size() == e->fn->params.size() && e->children.size() <= 16) {
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->callee_name = e->fn->name.substr(prefix.size());
+    if (e->fn->function_template) {
+      auto *def = e->fn->pattern;
+      if (!ctx.modules || !def || e->fn->explicit_specialization)
+        return {};
+      auto set = ModuleVisibility::local_templates(ctx, e->fn->name);
+      auto pos = std::ranges::find(set, def);
+      auto &instances = ctx.modules->function_instances;
+      auto it = instances.find(e->fn);
+      if (pos == set.end() || it == instances.end() ||
+          it->second.args.size() > 16)
+        return {};
+      // A flattened argument list can only reproduce a trailing pack.
+      for (auto &param : def->params)
+        if (param.template_params ||
+            (param.pack && &param != &def->params.back()))
           return {};
-        args.push_back(std::move(parsed));
+      node->callee_index = 1 + size_t(pos - set.begin());
+      auto &targs = node->callee_template_args.emplace();
+      for (auto &arg : it->second.args) {
+        auto &result = targs.emplace_back();
+        if (arg.value) {
+          result.expression = extract_field_expr(ctx, scope, arg.value, nullptr,
+                                                 r, earlier, depth + 1);
+          if (!result.expression)
+            return {};
+        } else {
+          if (!arg.type || arg.type->deduction)
+            return {};
+          auto use = std::make_shared<DependentValue::TypeUse>();
+          use->image.location = e->loc;
+          use->image.fixed =
+              ModuleDeclarations::Type::capture(ctx, scope, arg.type, e->loc);
+          result.pattern = std::move(use);
+        }
       }
-      auto node = std::make_shared<DependentValue>();
-      node->loc = e->loc;
-      node->callee_name = e->fn->name.substr(prefix.size());
-      node->call_args = std::move(args);
-      return node;
+    } else {
+      auto set = ModuleVisibility::local_functions(ctx, e->fn->name);
+      auto pos = std::ranges::find(set, e->fn);
+      if (pos == set.end())
+        return {};
+      if (set.size() > 1 || ctx.generic.contains(e->fn->name))
+        node->callee_index = 1 + size_t(pos - set.begin());
     }
+    for (auto child : e->children) {
+      auto parsed = extract_field_expr(ctx, scope, child, self, r, earlier,
+                                       depth + 1, params);
+      if (!parsed)
+        return {};
+      node->call_args.push_back(std::move(parsed));
+    }
+    return node;
   }
   if (e->kind == N::Call && e->fn && e->fn->owner == &r && !e->fn->local &&
       !e->fn->variadic && !e->fn->is_deleted && !e->fn->is_virtual &&
@@ -371,9 +408,8 @@ bool needs_module_entities(const ValuePattern &pattern) {
   return std::ranges::any_of(pattern->call_args, needs_module_entities);
 }
 
-ValuePattern rebind_record_enums(const ValuePattern &pattern,
-                                 const Context &ctx, const ModuleScope &scope,
-                                 const Loc &loc) {
+ValuePattern rebind_record_enums(const ValuePattern &pattern, Context &ctx,
+                                 const ModuleScope &scope, const Loc &loc) {
   if (!pattern)
     return {};
   auto node = std::make_shared<DependentValue>(*pattern);
@@ -393,12 +429,31 @@ ValuePattern rebind_record_enums(const ValuePattern &pattern,
       fail(loc, "unknown module object in member initializer",
            "E.module.image");
   }
-  if (!node->callee_name.empty() && !node->is_member_call) {
+  if (!node->callee_name.empty() && !node->is_member_call &&
+      !node->callee_index) {
     auto found = ctx.overloads.find(scope.prefix + "::" + node->callee_name);
     if (found == ctx.overloads.end() || found->second.size() != 1)
       fail(loc, "unknown module function in member initializer",
            "E.module.image");
   }
+  if (node->callee_template_args)
+    for (auto &arg : *node->callee_template_args) {
+      arg.expression = rebind_record_enums(arg.expression, ctx, scope, loc);
+      if (arg.pattern) {
+        auto use = std::make_shared<DependentValue::TypeUse>(*arg.pattern);
+        if (node->callee_index) {
+          // A provider-selected argument is already a complete type,
+          // including cv-qualification, pointers and references.
+          auto &image = use->image;
+          if (!image.fixed)
+            fail(loc, "missing resolved type in module call", "E.module.image");
+          auto t = image.fixed->intern(ctx, scope, image.location);
+          use->bound = DependentType{image.location, t};
+        } else
+          use->bound = use->image.intern(ctx, scope);
+        arg.pattern = std::move(use);
+      }
+    }
   for (auto &a : node->call_args)
     a = rebind_record_enums(a, ctx, scope, loc);
   for (auto &el : node->elements)
@@ -1250,6 +1305,89 @@ void ModuleDeclarations::declare_records(Context &ctx,
   }
 }
 
+void ModuleDeclarations::restore_constructor(Context &ctx, Parser &parser,
+                                             const ModuleScope &scope,
+                                             const Method &m, Function &f) {
+  auto &r = *f.owner;
+  vector<TemplateArgument> param_bindings;
+  param_bindings.reserve(f.params.size());
+  for (auto *p : f.params)
+    param_bindings.push_back({nullptr, ctx.use(p, f.loc)});
+  Args stmts;
+  bool set_dynamic = r.polymorphic();
+  for (auto &init : m.initializers) {
+    if (set_dynamic && !init.is_base) {
+      stmts.push_back(ctx.make(N::SetDynamic, f.loc));
+      set_dynamic = false;
+    }
+    Variable *target = nullptr;
+    if (init.is_base) {
+      auto bname = scope.prefix + "::" + init.target;
+      for (auto *b : r.bases)
+        if (b->type->plain->name == bname) {
+          target = b;
+          break;
+        }
+    } else {
+      target = r.field(init.target);
+    }
+    if (!target)
+      invalid(m.location, "unknown member in constructor initializer");
+    Expr value = nullptr;
+    if (init.expression->is_init) {
+      if (init.is_base && target->type->object()) {
+        if (init.expression->elements.empty()) {
+          try {
+            value =
+                parser.default_initialize(target->type, init.expression->loc);
+          } catch (const Error &e) {
+            invalid(m.location, e.what());
+          }
+        } else {
+          Args ctor_args;
+          for (auto &el : init.expression->elements) {
+            auto re =
+                rebind_record_enums(el.value, ctx, scope, init.expression->loc);
+            auto formed = re->substitute({ctx, Template{}, Scope{}, f.self, &r,
+                                          nullptr, nullptr, &param_bindings});
+            if (!formed)
+              invalid(m.location, formed.error().what());
+            ctor_args.push_back(*formed);
+          }
+          try {
+            value =
+                parser.construct(target->type, ctor_args, init.expression->loc);
+          } catch (const Error &e) {
+            invalid(m.location, e.what());
+          }
+        }
+      } else {
+        value = reconstruct_field_init(ctx, parser, scope, target->type,
+                                       init.expression, f.self, r, m.location,
+                                       0, &param_bindings);
+      }
+    } else {
+      auto re = rebind_record_enums(init.expression, ctx, scope,
+                                    init.expression->loc);
+      auto formed = re->substitute({ctx, Template{}, Scope{}, f.self, &r,
+                                    nullptr, nullptr, &param_bindings});
+      if (!formed)
+        invalid(m.location, formed.error().what());
+      try {
+        value = parser.initialize(target->type, *formed);
+      } catch (const Error &e) {
+        invalid(m.location, e.what());
+      }
+    }
+    auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
+    n->var = target;
+    stmts.push_back(n);
+  }
+  if (set_dynamic)
+    stmts.push_back(ctx.make(N::SetDynamic, f.loc));
+  f.body = ctx.make(N::Block, f.loc, nullptr, std::move(stmts));
+}
+
 void ModuleDeclarations::define_records(
     Context &ctx, ModuleScope &scope,
     const vector<Record *> &spec_records) const {
@@ -1760,86 +1898,12 @@ void ModuleDeclarations::define_records(
       auto *entry_fn = r.methods[mi];
       if (entry_fn->ctor && entry_fn->constant && !entry_fn->defaulted &&
           !entry_fn->is_deleted) {
-        vector<TemplateArgument> param_bindings;
-        param_bindings.reserve(entry_fn->params.size());
-        for (auto *p : entry_fn->params)
-          param_bindings.push_back({nullptr, ctx.use(p, entry_fn->loc)});
-        Args stmts;
-        bool set_dynamic = r.polymorphic();
-        for (auto &init : m.initializers) {
-          if (set_dynamic && !init.is_base) {
-            stmts.push_back(ctx.make(N::SetDynamic, entry_fn->loc));
-            set_dynamic = false;
-          }
-          Variable *target = nullptr;
-          if (init.is_base) {
-            auto bname = scope.prefix + "::" + init.target;
-            for (auto *b : r.bases)
-              if (b->type->plain->name == bname) {
-                target = b;
-                break;
-              }
-          } else {
-            target = r.field(init.target);
-          }
-          if (!target)
-            invalid(m.location, "unknown member in constructor initializer");
-          Expr value = nullptr;
-          if (init.expression->is_init) {
-            if (init.is_base && target->type->object()) {
-              if (init.expression->elements.empty()) {
-                try {
-                  value = parser.default_initialize(target->type,
-                                                    init.expression->loc);
-                } catch (const Error &e) {
-                  invalid(m.location, e.what());
-                }
-              } else {
-                Args ctor_args;
-                for (auto &el : init.expression->elements) {
-                  auto re = rebind_record_enums(el.value, ctx, scope,
-                                                init.expression->loc);
-                  auto formed =
-                      re->substitute({ctx, Template{}, Scope{}, entry_fn->self,
-                                      &r, nullptr, nullptr, &param_bindings});
-                  if (!formed)
-                    invalid(m.location, formed.error().what());
-                  ctor_args.push_back(*formed);
-                }
-                try {
-                  value = parser.construct(target->type, ctor_args,
-                                           init.expression->loc);
-                } catch (const Error &e) {
-                  invalid(m.location, e.what());
-                }
-              }
-            } else {
-              value = reconstruct_field_init(ctx, parser, scope, target->type,
-                                             init.expression, entry_fn->self, r,
-                                             m.location);
-            }
-          } else {
-            auto re = rebind_record_enums(init.expression, ctx, scope,
-                                          init.expression->loc);
-            auto formed =
-                re->substitute({ctx, Template{}, Scope{}, entry_fn->self, &r,
-                                nullptr, nullptr, &param_bindings});
-            if (!formed)
-              invalid(m.location, formed.error().what());
-            try {
-              value = parser.initialize(target->type, *formed);
-            } catch (const Error &e) {
-              invalid(m.location, e.what());
-            }
-          }
-          auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
-          n->var = target;
-          stmts.push_back(n);
-        }
-        if (set_dynamic)
-          stmts.push_back(ctx.make(N::SetDynamic, entry_fn->loc));
-        entry_fn->body =
-            ctx.make(N::Block, entry_fn->loc, nullptr, std::move(stmts));
+        // Form calls and references to namespace-scope objects only once
+        // all signatures and objects have been restored. A constructor
+        // with self-contained initializers is usable during type completion.
+        if (std::ranges::none_of(m.initializers, needs_module_entities,
+                                 &MemberInit::expression))
+          restore_constructor(ctx, parser, scope, m, *entry_fn);
       } else if (entry_fn->dtor && entry_fn->defaulted &&
                  !entry_fn->is_deleted && !entry_fn->body) {
         entry_fn->body = ctx.make(N::Block, entry_fn->loc, nullptr, {});
@@ -2140,10 +2204,11 @@ void ModuleDeclarations::restore_record_initializers(
         validate_pattern(validate_pattern, f.default_value, f.init_location);
   }
   for (auto &sig : functions) {
-    auto it = ctx.overloads.find(scope.prefix + "::" + sig.name);
-    if (it == ctx.overloads.end())
-      continue;
-    for (auto *f : it->second) {
+    // Restoring an inline body may instantiate another function of the
+    // same name. Iterate a snapshot of the actual ordinary declarations.
+    auto overloads =
+        ModuleVisibility::local_functions(ctx, scope.prefix + "::" + sig.name);
+    for (auto *f : overloads) {
       if (f->variadic != sig.variadic ||
           f->params.size() != sig.parameters.size())
         continue;
@@ -2233,6 +2298,8 @@ void ModuleDeclarations::restore_record_initializers(
       auto *m = r.methods[mi];
       if (m->params.size() != msig.parameters.size())
         invalid(msig.location, "mismatched method parameter count");
+      if (m->ctor && m->constant && !m->defaulted && !m->is_deleted && !m->body)
+        restore_constructor(ctx, parser, scope, msig, *m);
       for (size_t i = 0; i < msig.parameters.size(); ++i)
         if (msig.parameters[i].has_default)
           m->params[i]->init = restore_default(

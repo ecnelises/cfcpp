@@ -856,6 +856,29 @@ An explicit specialization can have a different body and an explicit
 instantiation declaration can suppress emission. These cases still
 require replay.
 
+In an ordinary inline body the provider has already
+[resolved each call](https://timsong-cpp.github.io/cppwp/n5050/temp.over).
+For an overloaded name the call carries a one-based declaration index
+within its owning namespace and name. A `template_args` list selects
+the template declarations, even for [an empty pack](../tests/conformance/cases/modules/semantic-selected-empty.cpp).
+The importer reconstructs the specialization from its primary and
+concrete arguments. Later [ordinary overloads](../tests/conformance/cases/modules/semantic-selected-later.cpp),
+[more constrained templates](../tests/conformance/cases/modules/semantic-selected-constraint.cpp)
+and [client declarations](../tests/conformance/cases/modules/semantic-selected-client.cpp)
+cannot redirect the call. The importer also checks the index, argument
+count and type or value category.
+
+This representation covers supported scalar-returning calls to
+namespace-scope functions in the same provider. Template arguments can
+include [qualified types](../tests/conformance/cases/modules/semantic-selected-pointer.cpp),
+[record specializations](../tests/conformance/cases/modules/semantic-selected-class-type.cpp),
+folded scalar values and a trailing pack. Calls in default arguments,
+member initializers and [constexpr constructors](../tests/conformance/cases/modules/semantic-selected-ctor-nested.cpp)
+use the same representation. A constructor that refers to a namespace
+entity waits for declarations and objects in the image. Other constructors
+remain available during type completion. Template template arguments and
+non-final packs in these resolved calls still require replay.
+
 cfcpp applies the [CWG 2443 resolution](https://cplusplus.github.io/CWG/issues/2443.html)
 in all three modes. The [grammar](https://timsong-cpp.github.io/cppwp/n5050/dcl.pre#1)
 requires a *name-declaration* immediately after `export` or a language

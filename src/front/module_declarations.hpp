@@ -692,6 +692,9 @@ struct ModuleDeclarations {
                               const ModuleScope &scope, Ty target,
                               const string &bytes, const ValuePattern &expr,
                               const Loc &loc);
+  static void restore_constructor(Context &ctx, Parser &parser,
+                                  const ModuleScope &scope, const Method &m,
+                                  Function &f);
   void
   restore_record_initializers(Context &ctx, const ModuleScope &scope,
                               const vector<Record *> &spec_records = {}) const;
