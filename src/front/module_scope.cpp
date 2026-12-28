@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/lexical.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
@@ -139,7 +140,11 @@ bool Parser::hidden_header_name(const string &path) const {
 }
 bool SemanticContext::hidden_header_name(const string &path,
                                          unsigned entity) const {
-  if (!modules)
+  // [basic.stc.dynamic] The implicit global allocation and deallocation
+  // declarations precede every header. They retain epoch zero even when
+  // a header supplies a definition. Placement overloads have their own
+  // declaration epochs and still require a visible declaration.
+  if (!modules || (!entity && is_storage_operator(path)))
     return false;
   auto declaration = modules->origins.find(path);
   if (declaration == modules->origins.end() || modules->headers.contains(file))

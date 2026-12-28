@@ -634,6 +634,17 @@ defines the constructor and destructor in one unit and deletes through
 a secondary base in the other. This uses the freestanding allocation
 library without requiring a CRT `free` symbol.
 
+Each translation unit has [implicit global allocation and deallocation
+declarations](https://timsong-cpp.github.io/cppwp/n5050/basic.stc.dynamic).
+A private inclusion of `<new>` in another unit can supply a definition
+without hiding these overloads. This matters when a
+[secondary deleting destructor](../tests/conformance/cases/modules/implicit-storage-secondary.cpp)
+is compiled without the header and the client includes it.
+The opposite include order also permits [taking the address of the
+allocator](../tests/conformance/cases/modules/implicit-storage-paddress.cpp).
+A private header does not make [placement overloads](https://timsong-cpp.github.io/cppwp/n5050/new.delete.placement),
+`std::nothrow` or `std::align_val_t` visible to the importer.
+
 The [RTTI test](../tests/abi/msvc_rtti.cpp) passes a live object through
 its primary and secondary base pointers. The SDK build of
 `x86_64-windows-msvc` emits a complete object locator at `vfptr[-1]`,

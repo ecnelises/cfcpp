@@ -52,6 +52,9 @@ library requirement with a reproducible example.
 * [x] Check [deletion through virtual bases](windows.md) in both
   compiler directions. Include an earlier shared receiver, class
   and global array release, nested elements and an empty allocation.
+* [x] Preserve implicit global allocation and deallocation in both
+  directions across module imports. Exercise [freestanding deletion](../tests/conformance/cases/modules/implicit-storage-secondary.cpp)
+  with a private allocation header and check placement lookup separately.
 * [ ] Check special member entry points and exception unwinding
   between runtimes independently.
 

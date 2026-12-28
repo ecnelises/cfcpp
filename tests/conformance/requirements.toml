@@ -4989,6 +4989,14 @@ positive = ["modules/semantic-fwd-condition", "modules/semantic-fwd-conjunction"
 negative = ["diagnostics/module-fwd-condition-change", "diagnostics/module-fwd-exception-change"]
 boundary = ["modules/semantic-fwd-unary", "modules/semantic-fwd-handler"]
 
+[module-implicit-storage]
+clause = "basic.stc.dynamic"
+claim = "Keep implicit global allocation and deallocation visible across module boundaries while restricting placement overloads and library names to units with their declarations."
+support = "partial"
+positive = ["modules/implicit-storage-scalar", "modules/implicit-storage-array", "modules/implicit-storage-private", "modules/implicit-storage-parray", "modules/implicit-storage-direct"]
+negative = ["diagnostics/module-storage-placement", "diagnostics/module-storage-alignment", "diagnostics/module-storage-nothrow"]
+boundary = ["modules/implicit-storage-secondary", "modules/implicit-storage-aligned", "modules/implicit-storage-pdelete", "modules/implicit-storage-paddress"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
