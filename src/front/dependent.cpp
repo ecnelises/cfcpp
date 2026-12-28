@@ -233,17 +233,11 @@ DependentType::parse(Context &ctx, const Template &def,
           arg = arg.first(arg.size() - 1);
         auto active = expand ? &packs : expansion;
         if (tp.template_params) {
-          if (arg.size() != 1 || !arg.front().id())
+          auto ref = TemplateMatch::template_reference(ctx, def, tp, arg,
+                                                       def.params.size());
+          if (!ref)
             return {};
-          auto source = std::ranges::find(def.params, arg.front().text,
-                                          &TemplateParam::name);
-          if (source == def.params.end() || !source->template_params ||
-              source->template_kind != tp.template_kind)
-            return {};
-          DependentType ref;
-          ref.loc = arg.front().loc;
-          ref.parameter = source - def.params.begin();
-          result.ttp_args.emplace_back(std::move(ref));
+          result.ttp_args.emplace_back(std::move(*ref));
         } else if (tp.type) {
           auto at =
               DependentType::parse(ctx, def, arg, depth + 1, self_name, active);
@@ -1397,8 +1391,13 @@ DependentApplication::bind(Context &ctx, const Template &def,
   DependentApplication result{&alias, std::move(loc)};
   for (auto &arg : args) {
     auto index = std::min(result.arguments.size(), alias.params.size() - 1);
-    if (alias.params[index].type) {
-      auto type = DependentType::parse(ctx, def, arg, depth, {}, expansion);
+    const auto &param = alias.params[index];
+    if (param.type) {
+      auto type =
+          param.template_params
+              ? TemplateMatch::template_reference(ctx, def, param, arg,
+                                                  def.params.size())
+              : DependentType::parse(ctx, def, arg, depth, {}, expansion);
       if (!type)
         return {};
       result.arguments.emplace_back(std::move(*type));

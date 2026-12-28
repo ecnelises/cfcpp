@@ -455,8 +455,25 @@ Description type(const Json &row, unsigned depth) {
 }
 
 using Pattern = ModuleDeclarations::Pattern;
+using TemplateReference = ModuleDeclarations::TemplateReference;
+
+Json describe(const TemplateReference &ref) {
+  Json saved{{"location", site(ref.location)}};
+  if (ref.parameter)
+    saved["parameter"] = int64_t(*ref.parameter);
+  else
+    saved["name"] = ref.name;
+  return saved;
+}
 
 Json describe(const Pattern &p) {
+  if (p.template_argument) {
+    auto row = describe(*p.template_argument);
+    row["kind"] = p.template_argument->kind == TemplateKind::Concept
+                      ? "concept-template"
+                      : "template";
+    return row;
+  }
   Json::Array layers;
   for (auto &layer : p.layers) {
     layers.emplace_back(Json{{"kind", kind_name(layer.kind)},
@@ -544,6 +561,33 @@ Json function_parameters(
 
 using Parameters = vector<ModuleDeclarations::TemplateParameter>;
 
+TemplateReference template_reference(const Json &row, const Parameters &visible,
+                                     TemplateKind kind) {
+  TemplateReference saved{site(row), kind};
+  require(row.get("layers").null() && row.get("members").null() &&
+          row.get("const").null() && row.get("volatile").null() &&
+          row.get("index").null() && row.get("arguments").null());
+  if (!row.get("parameter").null()) {
+    auto i = row.at("parameter").integer();
+    require(row.get("name").null() && i >= 0 && size_t(i) < visible.size() &&
+            visible[size_t(i)].template_kind == kind);
+    saved.parameter = size_t(i);
+  } else {
+    saved.name = row.at("name").str();
+    require(!saved.name.empty());
+  }
+  return saved;
+}
+
+std::optional<TemplateKind> argument_kind(const Json &arg) {
+  auto &kind = arg.at("kind").str();
+  if (kind == "template")
+    return TemplateKind::Type;
+  if (kind == "concept-template")
+    return TemplateKind::Concept;
+  return {};
+}
+
 Json template_parameters(const Parameters &head) {
   Json::Array params;
   for (auto &param : head) {
@@ -574,15 +618,8 @@ Json template_parameters(const Parameters &head) {
       item["default_value"] = param.default_value->json();
     if (param.fallback)
       item["default_type"] = describe(*param.fallback);
-    if (param.default_template) {
-      const auto &ref = *param.default_template;
-      Json saved{{"location", site(ref.location)}};
-      if (ref.parameter)
-        saved["parameter"] = int64_t(*ref.parameter);
-      else
-        saved["name"] = ref.name;
-      item["default_template"] = std::move(saved);
-    }
+    if (param.default_template)
+      item["default_template"] = describe(*param.default_template);
     params.push_back(std::move(item));
   }
   return params;
@@ -710,19 +747,9 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
     }
     if (!p.get("default_template").null()) {
       require(item.template_kind.has_value());
-      const auto &ref = p.at("default_template");
-      auto &saved = item.default_template.emplace();
-      saved.location = site(ref);
-      if (!ref.get("parameter").null()) {
-        auto i = ref.at("parameter").integer();
-        require(ref.get("name").null() && i >= 0 &&
-                size_t(i) < context.size() &&
-                context[size_t(i)].template_kind == item.template_kind);
-        saved.parameter = size_t(i);
-      } else {
-        saved.name = ref.at("name").str();
-        require(!saved.name.empty() && !item.outer_default);
-      }
+      item.default_template = template_reference(p.at("default_template"),
+                                                 context, *item.template_kind);
+      require(!item.outer_default || item.default_template->parameter);
     }
     require(!item.is_pack ||
             ((function || pi + 1 == params.size()) && !item.has_default()));
@@ -1618,6 +1645,12 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       auto &packs = result.ttp_expansions.emplace_back();
       PatternReader reader{dialect, lambda_depth, expand ? &packs : expansion};
       if (slot.template_kind) {
+        if (auto category = argument_kind(arg)) {
+          require(!expand && category == slot.template_kind);
+          result.arguments.emplace_back().template_argument =
+              template_reference(arg, visible, *category);
+          continue;
+        }
         require(!expand && arg.at("kind").str() == "parameter" &&
                 !arg.at("const").boolean() && !arg.at("volatile").boolean() &&
                 arg.at("layers").array().empty() && arg.get("members").null());
@@ -1659,7 +1692,11 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     result.application = row.at("name").str();
     require(!result.application.empty());
     for (auto &arg : row.at("arguments").array())
-      if (arg.at("kind").str() == "value")
+      if (auto category = argument_kind(arg)) {
+        require(arg.get("expand").null());
+        result.arguments.emplace_back().template_argument =
+            template_reference(arg, visible, *category);
+      } else if (arg.at("kind").str() == "value")
         result.arguments.emplace_back().value =
             value(arg.at("expression"), visible);
       else

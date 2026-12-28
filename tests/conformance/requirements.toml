@@ -4179,3 +4179,18 @@ claim = "Use named and forwarded concept template defaults in an imported constr
 support = "partial"
 positive = ["modules/semantic-concept-default"]
 boundary = ["modules/semantic-concept-argument"]
+
+[module-template-arguments]
+clause = "temp.arg.template"
+claim = "Retain the identity and category of class and alias templates passed to a class, an alias, or another template template parameter in a declaration-only interface."
+support = "partial"
+positive = ["modules/semantic-template-application"]
+boundary = ["modules/semantic-template-head-name", "modules/semantic-template-forwarding"]
+
+[module-concept-applications]
+clause = "temp.arg.template"
+years = [26]
+claim = "Pass a provider concept or a consumer concept to a constrained class template through an imported alias and check substitution of the corresponding constraint."
+support = "partial"
+positive = ["modules/semantic-concept-application"]
+boundary = ["modules/semantic-concept-head"]

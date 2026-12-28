@@ -205,12 +205,14 @@ library requirement with a reproducible example.
    multiple enclosing lists. Named defaults preserve the provider's
    [class or alias template](../tests/conformance/cases/modules/semantic-template-binding.cpp)
    or [C++26 concept](../tests/conformance/cases/modules/semantic-concept-default.cpp).
-   A head constraint can use
+   Imported [class and alias applications](../tests/conformance/cases/modules/semantic-template-application.cpp)
+   accept explicit named and forwarded templates. A head constraint can use
    the outer bindings and the inner defaults together. Imported
    [concept arguments](../tests/conformance/cases/modules/semantic-concept-types.cpp)
    retain qualified member types, pointer and reference layers.
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
-   retain their heads and positional uses in imported constraints.
+   retain their heads and positional uses in imported constraints and
+   [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).
    [Concrete concept packs](../tests/conformance/cases/templates/constraint-concept-pack.cpp)
    participate in ordering from source. Extend the standalone image to
    represent these packs.

@@ -562,6 +562,16 @@ to later parameters, ordinary types and templates of the wrong kind.
 A [nested alias](../tests/conformance/cases/modules/semantic-template-chain.cpp)
 binds its own head before substituting a default such as `U = C<T>`.
 This also checks the argument when the alias drops `C` from its result.
+The same bindings work for explicit template arguments. In
+[`Holder<provider::Slot, T>`](../tests/conformance/cases/modules/semantic-template-application.cpp),
+the first argument names a provider template. In `Holder<View, T>`
+it names a parameter of the enclosing alias. A
+[template template parameter](../tests/conformance/cases/modules/semantic-template-head-name.cpp)
+can also take a provider template directly. An imported
+[constrained class](../tests/conformance/cases/modules/semantic-concept-application.cpp)
+can use a provider or consumer concept passed through an alias. The image
+distinguishes concepts from class and alias templates, and checks the
+argument against the declared parameter before instantiation.
 Dependent qualified names and variable template defaults still need replay.
 
 An `outer_constraint` flag gives a head constraint access to the same

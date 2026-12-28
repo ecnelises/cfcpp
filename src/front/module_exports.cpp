@@ -130,6 +130,15 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
   } else if (type.parameter) {
     result["kind"] = "parameter";
     result["index"] = int(*type.parameter);
+  } else if (type.fixed && type.fixed->deduction) {
+    auto &target = *type.fixed->deduction;
+    auto owner = module_owner(domains, target.name);
+    result["kind"] = target.kind() == TemplateKind::Concept ? "concept-template"
+                                                            : "template";
+    result["owner"] = owner;
+    result["name"] = owner.empty()
+                         ? target.name
+                         : target.name.substr(target.name.find("::") + 2);
   } else if (type.fixed) {
     result["kind"] = "type";
     result["name"] = type.fixed->name;

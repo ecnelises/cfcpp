@@ -3180,10 +3180,9 @@ export template<class T> struct Box {
                     (self.path / unit).unlink()
                     self.check_result(*flags, "--module-file=mapping.cfmi", user)
 
-        def test_semantic_template_bindings(self):
+        def check_template_bindings(self, names, inspect):
             flags = ("--target=vm", "-std=c++26")
-            for name in ("template-chain", "template-binding", "template-forwarding",
-                         "concept-default"):
+            for name in names:
                 with self.subTest(name=name):
                     unit = "semantic_" + name.replace("-", "_") + ".cppm"
                     user = f"semantic-{name}.cpp"
@@ -3195,34 +3194,8 @@ export template<class T> struct Box {
                     self.check_result(*flags, "--module-file=bindings.cfmi", user)
                     image = json.loads((self.path / "bindings.cfmi").read_text())
                     self.assertNotIn("tokens", image["units"][0])
-                    items = image["units"][0]["declarations"]["templates"]
-                    params = {t["name"]: t["parameters"] for t in items}
-                    if name == "template-chain":
-                        continue
-                    if name == "template-binding":
-                        ref = params["Wrap"][1]["default_template"]
-                        self.assertEqual(ref["name"], "provider::Slot")
-                        changes = [(ref, {"name": ""}), (ref, {"name": "Missing"}),
-                                   (ref, {"parameter": 0}),
-                                   (params["Wrap"][0], {"default_template": ref})]
-                    elif name == "template-forwarding":
-                        inner = params["Nested"][1]["parameters"][1]
-                        self.assertTrue(inner["outer_default"])
-                        self.assertEqual(inner["default_template"]["parameter"], 0)
-                        ref = params["Forward"][1]["default_template"]
-                        self.assertEqual(ref["parameter"], 0)
-                        self.assertEqual(params["Forward"][2]["default_template"]["parameter"], 1)
-                        changes = [(ref, {"parameter": 1}), (ref, {"parameter": -1}),
-                                   (ref, {"name": "Cell"}),
-                                   (inner["default_template"], {"parameter": 1})]
-                    else:
-                        head = params["Width"]
-                        self.assertEqual(head[1]["default_template"]["name"], "Wide")
-                        ref = head[2]["default_template"]
-                        self.assertEqual(ref["parameter"], 1)
-                        changes = [(ref, {"parameter": 0}), (ref, {"parameter": 2}),
-                                   (head[2], {"kind": "template"})]
-                    for field, change in changes:
+                    templates = image["units"][0]["declarations"]["templates"]
+                    for field, change in inspect(name, {t["name"]: t for t in templates}):
                         with self.subTest(change=change):
                             saved = field.copy()
                             field.update(change)
@@ -3231,6 +3204,65 @@ export template<class T> struct Box {
                             field.update(saved)
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
+
+        def test_semantic_template_bindings(self):
+            def inspect(name, items):
+                params = {k: t["parameters"] for k, t in items.items()}
+                if name == "template-chain":
+                    return []
+                if name == "template-binding":
+                    ref = params["Wrap"][1]["default_template"]
+                    self.assertEqual(ref["name"], "provider::Slot")
+                    return [(ref, {"name": ""}), (ref, {"name": "Missing"}),
+                            (ref, {"parameter": 0}),
+                            (params["Wrap"][0], {"default_template": ref})]
+                if name == "template-forwarding":
+                    inner = params["Nested"][1]["parameters"][1]
+                    self.assertTrue(inner["outer_default"])
+                    self.assertEqual(inner["default_template"]["parameter"], 0)
+                    ref = params["Forward"][1]["default_template"]
+                    self.assertEqual(ref["parameter"], 0)
+                    self.assertEqual(params["Forward"][2]["default_template"]["parameter"], 1)
+                    return [(ref, {"parameter": 1}), (ref, {"parameter": -1}),
+                            (ref, {"name": "Cell"}),
+                            (inner["default_template"], {"parameter": 1})]
+                head = params["Width"]
+                self.assertEqual(head[1]["default_template"]["name"], "Wide")
+                ref = head[2]["default_template"]
+                self.assertEqual(ref["parameter"], 1)
+                return [(ref, {"parameter": 0}), (ref, {"parameter": 2}),
+                        (head[2], {"kind": "template"})]
+
+            self.check_template_bindings(("template-chain", "template-binding",
+                                          "template-forwarding", "concept-default"), inspect)
+
+        def test_semantic_template_applications(self):
+            def inspect(name, items):
+                def argument(alias):
+                    return items[alias]["target"]["arguments"][0]
+
+                if name == "template-head-name":
+                    ref = argument("Named")
+                    self.assertEqual(ref["name"], "Cell")
+                    self.assertEqual(argument("Pair")["name"], "Array")
+                    return [(ref, {"kind": "concept-template"}), (ref, {"layers": []}),
+                            (ref, {"expand": True})]
+                if name == "template-application":
+                    ref, arg = argument("Stored"), argument("Wrapped")
+                    self.assertEqual(ref["kind"], "template")
+                    self.assertEqual(ref["name"], "provider::Slot")
+                    self.assertEqual(argument("Address")["name"], "provider::Ptr")
+                else:
+                    ref, arg = argument("Large"), argument("Satisfying")
+                    self.assertEqual(ref["kind"], "concept-template")
+                    self.assertEqual(ref["name"], "Wide")
+                self.assertEqual(arg["parameter"], 1)
+                return [(ref, {"parameter": 0}), (ref, {"name": "Unknown"}),
+                        (ref, {"const": True}), (arg, {"parameter": 0}),
+                        (arg, {"parameter": 2}), (arg, {"name": ref["name"]})]
+
+            self.check_template_bindings(("template-application", "template-head-name",
+                                          "concept-application"), inspect)
 
         def test_semantic_deduce_default(self):
             unit = "semantic_deduce_default.cppm"

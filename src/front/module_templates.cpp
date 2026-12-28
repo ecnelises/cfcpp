@@ -72,6 +72,39 @@ ValuePattern rebind_enums(const ValuePattern &pattern, const Context &ctx,
 }
 } // namespace
 
+ModuleDeclarations::TemplateReference
+ModuleDeclarations::TemplateReference::capture(const Context &ctx,
+                                               const ModuleScope &scope,
+                                               const DependentType &ref,
+                                               TemplateKind kind) {
+  TemplateReference saved{ref.loc, kind};
+  saved.parameter = ref.parameter;
+  if (!ref.parameter) {
+    auto target = ref.fixed ? ref.fixed->deduction : nullptr;
+    if (!target)
+      unsupported(ref.loc, "a dependent template name");
+    saved.name = ModuleVisibility::relative(target->name);
+    if (find_template(ctx, scope, saved.name, kind) != target)
+      unsupported(ref.loc, "an unbound template name");
+  }
+  return saved;
+}
+
+DependentType
+ModuleDeclarations::TemplateReference::intern(Context &ctx,
+                                              const ModuleScope &scope) const {
+  DependentType ref;
+  ref.loc = location;
+  ref.parameter = parameter;
+  if (!parameter) {
+    auto target = find_template(ctx, scope, name, kind);
+    if (!target)
+      invalid(location, "unresolved template name");
+    ref.fixed = target->placeholder(ctx.types);
+  }
+  return ref;
+}
+
 ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     const Context &ctx, const ModuleScope &scope, const DependentType &type,
     unsigned depth) {
@@ -88,9 +121,14 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     return p;
   if (type.ttp_param) {
     for (auto &arg : type.ttp_args) {
-      if (auto item = std::get_if<DependentType>(&arg))
-        p.arguments.push_back(capture(ctx, scope, *item, depth + 1));
-      else
+      if (auto item = std::get_if<DependentType>(&arg)) {
+        if (item->fixed && item->fixed->deduction)
+          p.arguments.emplace_back().template_argument =
+              TemplateReference::capture(ctx, scope, *item,
+                                         item->fixed->deduction->kind());
+        else
+          p.arguments.push_back(capture(ctx, scope, *item, depth + 1));
+      } else
         p.arguments.emplace_back().value = std::get<ValuePattern>(arg);
     }
     return p;
@@ -104,7 +142,13 @@ ModuleDeclarations::Pattern ModuleDeclarations::Pattern::capture(
     if (find_type_template(ctx, scope, p.application) != use.pattern)
       unsupported(type.loc, "an unbound template-id");
     for (auto &arg : use.arguments) {
-      if (auto item = std::get_if<DependentType>(&arg))
+      auto index = std::min(p.arguments.size(), use.pattern->params.size() - 1);
+      auto &slot = use.pattern->params[index];
+      if (slot.template_params)
+        p.arguments.emplace_back().template_argument =
+            TemplateReference::capture(ctx, scope, std::get<DependentType>(arg),
+                                       slot.template_kind);
+      else if (auto item = std::get_if<DependentType>(&arg))
         p.arguments.push_back(capture(ctx, scope, *item, depth + 1));
       else
         p.arguments.emplace_back().value = std::get<ValuePattern>(arg);
@@ -169,21 +213,10 @@ ModuleDeclarations::TemplateParameter::capture_all(
       }
     }
     item.default_value = param.default_value;
-    if (param.template_params && param.default_type) {
-      auto &ref = *param.default_type;
-      auto &saved = item.default_template.emplace();
-      saved.location = ref.loc;
-      saved.parameter = ref.parameter;
-      if (!ref.parameter) {
-        auto target = ref.fixed ? ref.fixed->deduction : nullptr;
-        if (!target)
-          unsupported(ref.loc, "a dependent template default");
-        saved.name = ModuleVisibility::relative(target->name);
-        if (find_template(ctx, scope, saved.name, param.template_kind) !=
-            target)
-          unsupported(ref.loc, "an unbound template default");
-      }
-    } else if (param.default_type)
+    if (param.template_params && param.default_type)
+      item.default_template = TemplateReference::capture(
+          ctx, scope, *param.default_type, param.template_kind);
+    else if (param.default_type)
       item.fallback = Pattern::capture(ctx, scope, *param.default_type);
     out.push_back(std::move(item));
   }
@@ -480,6 +513,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
 DependentType
 ModuleDeclarations::Pattern::intern(Context &ctx,
                                     const ModuleScope &scope) const {
+  if (template_argument)
+    return template_argument->intern(ctx, scope);
   DependentType result;
   result.loc = location;
   result.cv = cv;
@@ -519,9 +554,8 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
            !(t.func_pattern && t.func_pattern->trailing_constraint)) ||
           arity > t.params.size())
         return false;
-      for (size_t i = 0; i < t.params.size(); ++i) {
-        auto &p = t.params[i];
-        if (p.pack || (p.template_params && i < arity))
+      for (auto &p : t.params) {
+        if (p.pack)
           return false;
         if (!p.type) {
           bool pending_struct = p.value_type && p.value_type->plain->object() &&
@@ -542,7 +576,10 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
     DependentApplication call{def, location};
     for (auto &arg : arguments) {
       auto &param = def->params[call.arguments.size()];
-      if (param.type == bool(arg.value))
+      if (param.type == bool(arg.value) ||
+          bool(param.template_params) != bool(arg.template_argument) ||
+          (arg.template_argument &&
+           param.template_kind != arg.template_argument->kind))
         invalid(location, "template argument kind");
       if (arg.value)
         call.arguments.emplace_back(rebind_enums(arg.value, ctx, scope));
@@ -634,20 +671,10 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
       }
       param.default_value = rebind_enums(item.default_value, ctx, scope);
     }
-    if (item.default_template) {
-      const auto &saved = *item.default_template;
-      auto ref = std::make_shared<DependentType>();
-      ref->loc = saved.location;
-      ref->parameter = saved.parameter;
-      if (!saved.parameter) {
-        auto target =
-            find_template(ctx, scope, saved.name, param.template_kind);
-        if (!target)
-          invalid(saved.location, "unresolved template default");
-        ref->fixed = target->placeholder(ctx.types);
-      }
-      param.default_type = std::move(ref);
-    } else if (item.fallback)
+    if (item.default_template)
+      param.default_type = std::make_shared<DependentType>(
+          item.default_template->intern(ctx, scope));
+    else if (item.fallback)
       param.default_type =
           std::make_shared<DependentType>(item.fallback->intern(ctx, scope));
   }

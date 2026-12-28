@@ -312,8 +312,9 @@ bool TemplateMatch::resolved_arguments(const Template &def, size_t arity) {
   for (size_t i = 0; i < def.params.size(); ++i) {
     const auto &p = def.params[i];
     if (p.template_params) {
-      if (p.pack || (i < arity && !(def.is_concept &&
-                                    p.template_kind == TemplateKind::Concept)))
+      if (p.pack || p.template_kind == TemplateKind::Variable ||
+          (def.is_concept && i < arity &&
+           p.template_kind != TemplateKind::Concept))
         return false;
     } else if (!p.type && !DependentValue::supported(p))
       return false;

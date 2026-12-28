@@ -250,6 +250,19 @@ struct ModuleDeclarations {
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r, bool allow_primary = false);
   };
+  // A template name is a binding, distinct from its specialization.
+  // Retain the kind until both the source and target heads are available.
+  struct TemplateReference {
+    Loc location;
+    TemplateKind kind;
+    string name;
+    std::optional<size_t> parameter;
+    static TemplateReference capture(const Context &ctx,
+                                     const ModuleScope &scope,
+                                     const DependentType &ref,
+                                     TemplateKind kind);
+    DependentType intern(Context &ctx, const ModuleScope &scope) const;
+  };
   // Only the explicitly supplied arguments are owned by an application.
   // Defaults are shared through the referenced declaration.
   struct Pattern {
@@ -273,8 +286,9 @@ struct ModuleDeclarations {
       return placeholder == DeducedType::Auto && cv == DependentType::Cv{} &&
              layers.empty();
     }
-    // Only a template-id argument may be an integer expression.
+    // These alternatives only occur as template-id arguments.
     ValuePattern value;
+    std::optional<TemplateReference> template_argument;
     static Pattern capture(const Context &ctx, const ModuleScope &scope,
                            const DependentType &type, unsigned depth = 0);
     DependentType intern(Context &ctx, const ModuleScope &scope) const;
@@ -296,12 +310,7 @@ struct ModuleDeclarations {
     bool is_type() const {
       return !template_kind && value_type.empty() && !value_type_desc;
     }
-    struct TemplateDefault {
-      Loc location;
-      string name;
-      std::optional<size_t> parameter;
-    };
-    std::optional<TemplateDefault> default_template;
+    std::optional<TemplateReference> default_template;
     std::optional<Pattern> fallback;
     ValuePattern default_value;
     bool has_default() const {
