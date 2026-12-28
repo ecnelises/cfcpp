@@ -218,10 +218,10 @@ string deleting_destructor(Context &ctx, ir::Module &module, Record &r,
   return code.out.name;
 }
 
-template <class SlotSymbol>
+template <class SlotFixup>
 ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
                     const DispatchLayout &layout, bool eval,
-                    const string &deleting, SlotSymbol &&slot_symbol,
+                    const string &deleting, SlotFixup &&slot_fixup,
                     Record *top = nullptr, int origin = 0) {
   auto relative = [&](int delta) {
     if (top)
@@ -262,8 +262,8 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
     if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body))) {
       auto delta =
           layout.caller_adjusts(eval, f->variadic, f->dtor) ? 0 : adjustment;
-      d.fixups.push_back({point + layout.function(int(i)),
-                          slot_symbol(f, slot.return_type, delta), 0});
+      d.fixups.push_back(slot_fixup(point + layout.function(int(i)), f,
+                                    slot.return_type, delta));
     }
   }
   return d;
@@ -317,21 +317,23 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     }
     return name;
   };
-  auto slot_symbol = [&](Function *f, Ty expected, int adjustment) -> string {
+  auto slot_fixup = [&](int offset, Function *f, Ty expected,
+                        int adjustment) -> ir::Fixup {
     auto code = covariant_symbol(f, expected);
-    // A vfptr needs a stable code address. An imported function is
-    // reached through the IAT, so keep a local call entry in the table
-    // even when its receiver already has the right address.
-    bool imported = !eval && !f->variadic && ctx.dll_imports.contains(code);
-    if (!adjustment && !imported)
-      return code;
+    if (!adjustment) {
+      // A table needs a stable code address. The import library's jump
+      // preserves all argument slots, including unnamed variadic ones.
+      ir::Fixup fix{offset, code};
+      fix.import_thunk = !eval && ctx.dll_imports.contains(code);
+      return fix;
+    }
     // A caller compiled by MSVC passes the address of the base subobject.
     // Adjust only the receiver and preserve the ABI's hidden result pointer,
     // including the PMF result case where it precedes the receiver.
     string name =
         ".Lcf.thisthunk." + hex_bytes(code) + "." + to_string(adjustment);
     if (!emitted_thunks.insert(name).second)
-      return name;
+      return {offset, name};
     Lower thunk(ctx, module, eval);
     thunk.source = f;
     thunk.out.name = name;
@@ -358,7 +360,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     int ret = thunk.b.emit(ir::Call, result.type, std::move(args), 0, 0, code);
     thunk.b.emit(ir::Ret, ir::Void,
                  result.type == ir::Void ? vector<int>{} : vector<int>{ret});
-    return name;
+    return {offset, name};
   };
   for (auto &r : ctx.records) {
     if (!r.complete)
@@ -406,8 +408,8 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
           DispatchLayout::destructor_index(table) >= 0)
         deleting =
             deleting_destructor(ctx, module, r, destructor, table.offset);
-      module.data.push_back(table_data(r, table, destructor, layout, eval,
-                                       deleting, slot_symbol));
+      module.data.push_back(
+          table_data(r, table, destructor, layout, eval, deleting, slot_fixup));
     }
     embedded(r, [&](Record &part, int origin) {
       if (&part == &r)
@@ -415,7 +417,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       for (auto &table : part.tables)
         if (table.virtual_base)
           module.data.push_back(table_data(part, table, {}, layout, eval, {},
-                                           slot_symbol, &r, origin));
+                                           slot_fixup, &r, origin));
     });
   }
 }

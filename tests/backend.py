@@ -267,6 +267,47 @@ __declspec(dllexport) inline int extra() { return 42; }
                     for name in (".drectve", "__imp_fetch", "__imp_input", "/EXPORT:result,DATA"):
                         self.assertIn(name, listing)
 
+        def test_dll_function_thunks(self):
+            # Virtual dispatch stores a callable address. A qualified call
+            # to the same import still uses the import address table.
+            source = """
+struct Base { virtual __declspec(dllimport) int sum(int, ...); };
+int use(Base *p) { return p->sum(1, 3.5); }
+int fn() { Base b; return b.Base::sum(2, 5, 7) + use(&b); }
+"""
+            with tempfile.TemporaryDirectory() as tmp:
+                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                    module = tool("fe", "--target=" + target, "-", input=source)
+                    for opt in ("-O0", "-O2"):
+                        with self.subTest(target=target, opt=opt):
+                            data = tool("opt", opt, "-", input=module)
+                            ir = json.loads(data)
+                            name, = ir["dll_imports"]
+                            slots = [fix for obj in ir["data"] for fix in obj.get("fixups", ())
+                                     if fix["symbol"] == name]
+                            self.assertTrue(slots)
+                            for fix in slots:
+                                self.assertIs(fix["import_thunk"], True)
+                                self.assertEqual(fix["addend"], 0)
+                            listing = tool("codegen", "-S", "-o", "-", input=data)
+                            self.assertIn(".quad " + name, listing.replace('"', ''))
+                            self.assertIn("__imp_" + name, listing)
+                            path = Path(tmp) / "table.obj"
+                            tool("codegen", "-o", path, input=data)
+                            self.assertIn(b"__imp_" + name.encode() + b"\0", path.read_bytes())
+
+        def test_invalid_import_thunks(self):
+            for imports, attrs in (([], {}), (["f"], dict(addend=1)), (["f"], dict(addend=-1)),
+                                   (["f"], dict(rva=True)), (["f"], dict(lo=0, hi=0)),
+                                   (["f"], dict(packing=1)), (["f"], dict(base_stride=8, hi=0))):
+                with self.subTest(imports=imports, attrs=attrs):
+                    fix = dict(offset=0, symbol="f", import_thunk=True, **attrs)
+                    data = [dict(name="slot", bytes="00" * 8, align=8, fixups=[fix])]
+                    m = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=[],
+                             data=data, dll_imports=imports)
+                    error = tool("opt", "--verify", "-", input=json.dumps(m), ok=False)
+                    self.assertIn("E.ir.verify", error)
+
         def test_merge_dll_ir(self):
             with tempfile.TemporaryDirectory() as tmp:
                 files = []

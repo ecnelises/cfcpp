@@ -235,6 +235,9 @@ struct Fixup {
   int packing = 0;
   // A COFF RVA is an integer, not a pointer with subobject provenance.
   bool rva = false;
+  // Request the callable entry supplied by a COFF import library. Direct
+  // calls and ordinary address loads still go through the import slot.
+  bool import_thunk = false;
   // An embedded base can occupy fewer bytes than its pointer stride.
   int base_stride = 0;
   int width() const { return rva ? 4 : 8; }

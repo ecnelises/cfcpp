@@ -276,6 +276,8 @@ Image generate(const Module &m, bool listing) {
     im.symbols.push_back({descriptor ? d.name + "$tlv$init" : d.name, k,
                           s.pos(), uint32_t(d.bytes.size()),
                           descriptor || d.local, !descriptor && d.weak});
+    // A COFF import thunk has the function's unprefixed name. The
+    // import library supplies the jump through __imp_ with no new frame.
     for (auto &r : d.fixups)
       s.refs.push_back({s.pos() + uint32_t(r.offset),
                         r.rva ? ImageRelative32 : Absolute, r.symbol,

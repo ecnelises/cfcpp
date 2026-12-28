@@ -196,6 +196,8 @@ Json Module::json() const {
           ref["base_stride"] = r.base_stride;
         if (r.rva)
           ref["rva"] = true;
+        if (r.import_thunk)
+          ref["import_thunk"] = true;
         refs.push_back(std::move(ref));
       }
       obj["fixups"] = std::move(refs);
@@ -415,6 +417,7 @@ Module Module::parse(const Json &j) {
           if (!r.get("base_stride").null())
             d.fixups.back().base_stride = r.at("base_stride").integer();
           d.fixups.back().rva = flag(r, "rva");
+          d.fixups.back().import_thunk = flag(r, "import_thunk");
         }
     }
   for (auto &v : j.at("functions").array()) {

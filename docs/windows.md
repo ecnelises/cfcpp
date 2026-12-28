@@ -275,12 +275,20 @@ taking the addresses of implicit assignment operators. The layout and
 calling convention restrictions below apply to DLLs as well.
 
 A client can also build its own virtual function table with
-[imported methods](../tests/abi/msvc_virtual_import.cpp). For fixed
-signatures, a local entry forwards the receiver, hidden result address
-and arguments through the import address table. The test covers a
-secondary receiver and a floating argument in a call with stack
-arguments. Variadic imports in client-built virtual tables remain
-outside this check.
+[imported methods](../tests/abi/msvc_virtual_import.cpp). An unadjusted
+entry uses the jump supplied by the
+[import library](https://learn.microsoft.com/en-us/cpp/build/importing-function-calls-using-declspec-dllimport).
+It preserves the receiver, hidden result address, register arguments and
+all stack arguments. The [variadic test](../tests/abi/msvc_virtual_varargs.cpp)
+passes promoted floats, integers, a pointer and an indirect result across
+this boundary. This checks tables created by the client. Variadic
+overrides requiring receiver adjustment in a foreign table need separate
+verification.
+
+CFIR marks these eight-byte code references with `import_thunk`. They
+require a declared DLL import with no addend, bounds or subobject path.
+The COFF relocation names the function. Plain static relocations to
+imports remain invalid, including addresses of imported data.
 
 The optional IR lists `dll_exports` and `dll_imports` contain decorated
 symbol names. Only definitions emit [export directives](https://learn.microsoft.com/en-us/cpp/build/reference/export-exports-a-function)

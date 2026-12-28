@@ -260,7 +260,12 @@ void Module::verify() const {
           (target.arch != Target::VM || r.packing < 1 || r.packing > 16 ||
            !std::has_single_bit(unsigned(r.packing))))
         reject("invalid relocation packing in '" + d.name + "'");
-      if (dll_imports.contains(r.symbol))
+      if (r.import_thunk) {
+        if (!dll_imports.contains(r.symbol) || r.rva || r.addend || r.lo ||
+            r.hi != -1 || !r.path.empty() || r.packing || r.base_stride ||
+            !r.erased_type.empty())
+          reject("invalid DLL function thunk in '" + d.name + "'");
+      } else if (dll_imports.contains(r.symbol))
         reject("static relocation to DLL import '" + r.symbol + "'");
       if (tls.contains(r.symbol))
         reject("relocation to thread storage '" + r.symbol + "'");
