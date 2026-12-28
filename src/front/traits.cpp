@@ -75,17 +75,14 @@ bool trivially_copyable(Ty type) {
       !record.destructor.trivial)
     return false;
   for (auto fn : record.methods) {
-    if (fn->function_template || fn->is_deleted || fn->defaulted_first() ||
-        fn->non_object_parameters().empty())
+    if (!transfer_member(*fn) || fn->is_deleted || fn->defaulted_first() ||
+        !fn->constraint_satisfied.value_or(true))
       continue;
-    auto param = fn->non_object_parameters().front()->type;
-    if (fn->ctor) {
-      if (!transfer_member(*fn))
-        continue;
-    } else if (fn->non_object_parameters().size() != 1 ||
-               !fn->name.ends_with("::operator="))
-      continue;
-    if ((param->ref() ? param->elem : param)->plain == elem->plain)
+    // A less constrained transfer does not affect triviality when a
+    // more constrained member of the same kind has satisfied constraints.
+    if (std::ranges::none_of(record.subsumed_transfers, [fn](const auto &pair) {
+          return pair.second == fn;
+        }))
       return false;
   }
   // Inspect generated and explicitly defaulted operations, including
@@ -741,8 +738,19 @@ Expr Parser::trait() {
             return false;
         }
       }
-      auto plan =
-          transfer_for(dest, true, !source->lvalue, source->type->is_const);
+      auto select = [&] {
+        return transfer_for(dest, true, !source->lvalue,
+                            source->type->is_const);
+      };
+      auto plan = select();
+      if (nonthrowing && !plan.deleted && !plan.no_throw &&
+          available(plan.selected)) {
+        Parser probe(ctx, {});
+        probe.unevaluated = 1;
+        probe.template_depth = template_depth;
+        probe.require_transfer_parts(dest, true, plan, loc, nullptr);
+        plan = select();
+      }
       if (plan.method &&
           ((plan.method->ref_qualifier == K::RRef && target->lvalue) ||
            (plan.method->ref_qualifier == K::Ref && !target->lvalue)))

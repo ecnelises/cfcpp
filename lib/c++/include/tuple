@@ -116,7 +116,7 @@ public:
     __tail = other.__tail;
     return *this;
   }
-  tuple &operator=(const tuple &)
+  constexpr tuple &operator=(const tuple &)
     requires(!is_copy_assignable_v<H> || (!is_copy_assignable_v<T> || ...))
   = delete;
   constexpr tuple &

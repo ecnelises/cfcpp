@@ -3511,6 +3511,30 @@ export template<class... Ts>
                     self.diagnostic("E.overload.ambiguous", *flags, "-fsyntax-only",
                                     "--module-file=api.cfmi", "use.cpp")
 
+        def test_semantic_transfer_constraints(self):
+            for name in ("copy-fallback", "move-copy-fallback", "copy-trivial-strong",
+                         "move-inhibit-copy", "copy-assign-disabled", "move-assign-no-trivial"):
+                with self.subTest(case=name):
+                    case = "semantic-transfer-constraint-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+
+        def test_semantic_transfer_exceptions(self):
+            for kind, arg in (("copy", "a"), ("move", "static_cast<Y &&>(a)")):
+                with self.subTest(kind=kind):
+                    case = f"semantic-transfer-constraint-{kind}-unused-exception"
+                    module = case.replace("-", "_")
+                    self.check_semantic_program(module, case, years=(20,))
+                    # The same image must diagnose the exception specification
+                    # when the importer actually selects this declaration.
+                    self.write("use.cpp", f"import {module};\nusing Y = X<int>;\n"
+                               f"int main() {{ Y a; Y b({arg}); }}")
+                    problem = self.diagnostic("E.lookup.name", "--target=vm", "-std=c++20",
+                                              "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
+                    location = problem["location"]
+                    self.assertEqual(Path(location["file"]).name, module + ".cppm")
+                    lines = (self.sources / "units" / (module + ".cppm")).read_text().splitlines()
+                    self.assertIn("T::missing", lines[location["line"] - 1])
+
         def test_semantic_member_type_aliases(self):
             for name in ("map-alias-const-pointer", "map-alias-collapse",
                          "map-alias-composed", "map-dependent-bound", "map-leading",

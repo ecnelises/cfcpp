@@ -96,6 +96,33 @@ const Token *previous_ungrouped(std::span<const Token> tokens, size_t &pos) {
   return nullptr;
 }
 
+// During class replay, keep the original pack mapping of a trailing
+// requires-clause until constraint satisfaction. A requires-expression
+// inside a body, initializer or parameter list still expands here.
+bool trailing_constraint(std::span<const Token> tokens, size_t pos) {
+  if (tokens[pos + 1].is("{"))
+    return false;
+  int groups = 0;
+  bool parameters = false;
+  while (pos) {
+    auto &t = tokens[--pos];
+    if (!groups && (t.is(";") || t.is("}") || t.is("{")))
+      break;
+    if (closing(t))
+      ++groups;
+    else if (opening(t)) {
+      if (!groups)
+        return false;
+      --groups;
+      parameters |= !groups && t.is("(");
+    } else if (!groups &&
+               (t.is("return") || t.is("requires") ||
+                (t.is("=") && (!pos || !tokens[pos - 1].is("operator")))))
+      return false;
+  }
+  return parameters;
+}
+
 // Expansion and constraint normalization must assign each ellipsis to
 // the same pattern, including inside a template-id or another fold.
 struct FoldSyntax {
@@ -285,6 +312,15 @@ void Parser::expand_packs(unsigned depth, const Template *pending) {
         (i == pos || tokens[i - 1].is("{") || tokens[i - 1].is("}") ||
          tokens[i - 1].is(";") || tokens[i - 1].is(":")))
       return;
+    if (expanding_class_packs && tokens[i].is("requires") &&
+        trailing_constraint(tokens, i)) {
+      auto saved = pos;
+      pos = i;
+      requires_clause();
+      i = pos - 1;
+      pos = saved;
+      continue;
+    }
     if (!tokens[i].is("...") || tokens[i - 1].is("sizeof") ||
         tokens[i + 1].is("["))
       continue;

@@ -429,6 +429,34 @@ default constructors, [selection at class completion](../src/front/special.cpp)
 determines which one supplies the exception specification and triviality
 for type queries.
 
+[Transfer constructors](../tests/conformance/cases/templates/transfer-constraint-copy-fallback.cpp)
+and assignments retain their declarations even when a requirement
+is false. This matters for the implicit copy, move and default
+constructor rules. At class completion the front end checks constraint
+satisfaction and compares eligible overloads of the same kind. The
+[triviality check](../tests/conformance/cases/templates/transfer-constraint-copy-trivial-strong.cpp)
+ignores a less constrained user-provided operation when a stronger one
+has satisfied constraints. A [conditional exception specification](../tests/conformance/cases/modules/semantic-transfer-constraint-copy-unused-exception.cpp)
+can remain unevaluated through import. A selected operation can affect
+a [containing class](../tests/conformance/cases/templates/transfer-constraint-move-nested-trivial-throw.cpp)
+even for a trivial defaulted member.
+
+For a [class parameter pack](../tests/conformance/cases/templates/member-pack-order-matching.cpp),
+the front end retains the written mapping in a trailing constraint
+for ordering. Two mappings that happen to yield the same argument list
+can still [leave a call ambiguous](../tests/conformance/cases/diagnostics/member-pack-order-empty.cpp).
+The [fold comparison](../tests/conformance/cases/templates/member-pack-order-fold-assignment.cpp)
+also checks the change to fold-expanded constraints in C++26.
+
+The C++26 library preserves `constexpr` on deleted copies of
+`optional`, `expected` and `variant` and on deleted copy assignments
+of `pair` and `tuple`. The signatures are checked even for a disabled
+overload. The transfer tests exercise a [reflected error](../tests/conformance/cases/library/reflection-transfer-unexpected.cpp),
+a [change of alternative](../tests/conformance/cases/library/reflection-transfer-variant-switch.cpp)
+and a [tuple tail](../tests/conformance/cases/library/reflection-transfer-tuple-tail.cpp)
+during constant evaluation. The internal overload that selects a
+variant alternative can also take a consteval-only argument.
+
 ## Class template argument deduction
 
 The [guide collector](../src/front/guide.cpp) forms candidates for

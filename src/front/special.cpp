@@ -175,25 +175,37 @@ void Parser::export_special_members(Record &r) {
 void Parser::complete_special_members(Record &r) {
   complete_copy_parameters(r);
   {
+    // Resolve transfer constraints once, with the complete class in
+    // scope. Declaration and implicit-member rules still see every
+    // declaration. Overload ranking only considers satisfied ones.
     Overloads transfers;
-    for (auto f : r.methods)
-      if (transfer_member(*f) && f->constrained &&
-          ctx.member_constraints.contains(f))
-        transfers.push_back(f);
-    if (transfers.size() > 1) {
-      r.subsumed_transfers.clear();
+    bool constrained = false;
+    for (auto *method : r.methods) {
+      if (!transfer_member(*method) || !eligible(method))
+        continue;
+      constrained |= method->constrained;
+      transfers.push_back(method);
+    }
+    r.subsumed_transfers.clear();
+    if (constrained && transfers.size() > 1) {
       auto pattern = [&](Function *f) {
         return member_constraint_pattern(f->loc, ctx.member_constraints.at(f));
       };
       for (auto *a : transfers) {
+        if (!a->constrained || !ctx.member_constraints.contains(a))
+          continue;
         for (auto *b : transfers) {
-          if (a == b || a->ctor != b->ctor)
+          // [special] Compare members of the same kind, including the
+          // cv- and ref-qualifiers of an assignment operator.
+          if (a == b || a->ctor != b->ctor ||
+              a->non_object_parameters().front()->type !=
+                  b->non_object_parameters().front()->type ||
+              a->is_const != b->is_const || a->is_volatile != b->is_volatile ||
+              a->ref_qualifier != b->ref_qualifier)
             continue;
-          if (a->non_object_parameters().front()->type !=
-              b->non_object_parameters().front()->type)
-            continue;
-          if (more_constrained(pattern(a), pattern(b)) &&
-              !more_constrained(pattern(b), pattern(a)))
+          if (!b->constrained || (ctx.member_constraints.contains(b) &&
+                                  more_constrained(pattern(a), pattern(b)) &&
+                                  !more_constrained(pattern(b), pattern(a))))
             r.subsumed_transfers.push_back({a, b});
         }
       }

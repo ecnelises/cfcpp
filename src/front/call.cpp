@@ -1339,7 +1339,7 @@ void Parser::prepare_transfer(Ty type, bool assignment, bool rvalue,
       ctx.opt.track_definitions())
     ctx.used_transfers.try_emplace(
         use, TransferUse{type, loc, plan.move, plan.const_source});
-  if (plan.trivial)
+  if (plan.trivial && plan.no_throw)
     return;
   require_transfer_parts(type, assignment, plan, loc, use);
 }
@@ -1352,6 +1352,14 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
   // use site. Requiring a delayed body must not recheck access there.
   auto materialize = [&](auto &&visit, Ty t, const Transfer &step,
                          Record *enclosing, Function *operation) -> void {
+    // A trivial defaulted member may still have an explicit conditional
+    // exception specification. Evaluate only the selected operation.
+    if (step.selected && step.selected->defaulted_first() &&
+        step.selected->explicit_noexcept) {
+      is_noexcept(step.selected);
+      if (unevaluated)
+        return;
+    }
     if (step.needs_arguments() || step.needs_assignment_call()) {
       auto method = step.method;
       is_noexcept(method);
@@ -1420,7 +1428,7 @@ void Parser::require_transfer_parts(Ty type, bool assignment,
         continue;
       auto sub = transfer_for(part, assignment, step.move,
                               step.const_subobject(field, part));
-      if (!sub.trivial)
+      if (!sub.trivial || !sub.no_throw)
         visit(visit, part, sub, t->record, step.selected);
     }
   };

@@ -5484,6 +5484,110 @@ positive = ["modules/semantic-member-type-lookup", "modules/semantic-member-type
 negative = ["diagnostics/module-member-type-access"]
 boundary = ["modules/semantic-member-type-dependent"]
 
+[transfer-constraint-copy]
+clause = "class.copy.ctor"
+claim = "Keep unsatisfied copy constructor declarations when deciding whether to declare a default, copy or move constructor."
+support = "partial"
+positive = ["templates/transfer-constraint-copy-fallback", "templates/transfer-constraint-copy-base", "templates/transfer-constraint-copy-constexpr"]
+negative = ["diagnostics/transfer-constraint-copy-no-implicit", "diagnostics/transfer-constraint-copy-no-default", "diagnostics/transfer-constraint-copy-no-delete"]
+boundary = ["templates/transfer-constraint-copy-inhibit-move", "templates/transfer-constraint-copy-inhibit-default", "templates/transfer-constraint-copy-subobject", "templates/transfer-constraint-copy-disabled", "templates/transfer-constraint-copy-blocked"]
+
+[transfer-constraint-move]
+clause = "class.copy.ctor"
+claim = "An unavailable move constructor still affects the implicitly declared copy operations while allowing an explicit const copy fallback."
+support = "partial"
+positive = ["templates/transfer-constraint-move-copy-fallback", "templates/transfer-constraint-move-deleted", "templates/transfer-constraint-move-selected"]
+negative = ["diagnostics/transfer-constraint-move-no-implicit", "diagnostics/transfer-constraint-move-no-default", "diagnostics/transfer-constraint-move-no-delete"]
+boundary = ["templates/transfer-constraint-move-inhibit-copy", "templates/transfer-constraint-move-inhibit-assignment", "templates/transfer-constraint-move-inhibit-default", "templates/transfer-constraint-move-subobject", "templates/transfer-constraint-move-array"]
+
+[transfer-constraint-copy-assign]
+clause = "class.copy.assign"
+claim = "Keep unsatisfied copy assignment declarations for implicit declaration rules and discard them for overload selection."
+support = "partial"
+positive = ["templates/transfer-constraint-copy-assign-reverse", "templates/transfer-constraint-copy-assign-array"]
+negative = ["diagnostics/transfer-constraint-copy-assign-no-implicit", "diagnostics/transfer-constraint-copy-assign-no-default", "diagnostics/transfer-constraint-copy-assign-no-delete"]
+boundary = ["templates/transfer-constraint-copy-assign-inhibit-move", "templates/transfer-constraint-copy-assign-unavailable", "templates/transfer-constraint-copy-assign-blocked", "templates/transfer-constraint-copy-assign-subobject"]
+
+[transfer-constraint-move-assign]
+clause = "class.copy.assign"
+claim = "A constrained move assignment can inhibit implicit copies even when an rvalue must bind to a declared copy assignment."
+support = "partial"
+positive = ["templates/transfer-constraint-move-assign-copy-fallback", "templates/transfer-constraint-move-assign-unconstrained", "templates/transfer-constraint-move-assign-base"]
+negative = ["diagnostics/transfer-constraint-move-assign-no-implicit", "diagnostics/transfer-constraint-move-assign-no-default", "diagnostics/transfer-constraint-move-assign-no-delete"]
+boundary = ["templates/transfer-constraint-move-assign-inhibit-copy", "templates/transfer-constraint-move-assign-inhibit-assignment", "templates/transfer-constraint-move-assign-disabled", "templates/transfer-constraint-move-assign-subobject"]
+
+[transfer-constraint-eligibility]
+clause = "special"
+claim = "Exclude unsatisfied and less constrained members of the same kind when deciding whether a user-provided transfer prevents trivial copying."
+support = "partial"
+positive = ["templates/transfer-constraint-copy-trivial-class", "templates/transfer-constraint-copy-trivial-strong", "templates/transfer-constraint-copy-assign-trivial-class", "templates/transfer-constraint-move-assign-trivial-strong"]
+negative = ["diagnostics/transfer-constraint-copy-no-default", "diagnostics/transfer-constraint-move-assign-no-default"]
+boundary = ["templates/transfer-constraint-copy-trivial-other", "templates/transfer-constraint-copy-trivial-fallback", "templates/transfer-constraint-copy-assign-trivial-other", "templates/transfer-constraint-copy-assign-trivial-fallback", "templates/transfer-constraint-move-trivial-strong"]
+
+[transfer-constraint-ctor-exception]
+clause = "except.spec"
+claim = "Defer the exception condition of a candidate transfer constructor until selection and include the selected constructor in enclosing exception specifications."
+support = "partial"
+positive = ["templates/transfer-constraint-copy-unused-exception", "templates/transfer-constraint-move-unused-exception", "templates/transfer-constraint-copy-unsatisfied-exception", "templates/transfer-constraint-move-overload-exception"]
+negative = ["diagnostics/transfer-constraint-copy-required-exception", "diagnostics/transfer-constraint-move-needed-exception"]
+boundary = ["templates/transfer-constraint-copy-nested-exception", "templates/transfer-constraint-copy-nested-throw", "templates/transfer-constraint-move-nested-nothrow", "templates/transfer-constraint-copy-nested-trivial", "templates/transfer-constraint-move-nested-trivial-throw"]
+
+[transfer-constraint-assign-exception]
+clause = "except.spec"
+claim = "Resolve the selected assignment exception condition at use including the defaulted assignment of a field."
+support = "partial"
+positive = ["templates/transfer-constraint-copy-assign-unused-exception", "templates/transfer-constraint-move-assign-unused-exception", "templates/transfer-constraint-copy-assign-unsatisfied-exception", "templates/transfer-constraint-copy-assign-default-exception"]
+negative = ["diagnostics/transfer-constraint-copy-assign-required-exception", "diagnostics/transfer-constraint-move-assign-needed-exception"]
+boundary = ["templates/transfer-constraint-move-assign-nested-exception", "templates/transfer-constraint-copy-assign-nested-throw", "templates/transfer-constraint-move-assign-nested-nothrow", "templates/transfer-constraint-copy-assign-nested-trivial", "templates/transfer-constraint-move-assign-nested-trivial-throw"]
+
+[module-transfer-constraint-ctor]
+clause = "module.import"
+claim = "After importing a class template, retain unsatisfied transfer constructors for declaration rules and restrict overload selection to satisfied ones."
+support = "partial"
+positive = ["modules/semantic-transfer-constraint-copy-fallback", "modules/semantic-transfer-constraint-move-fallback", "modules/semantic-transfer-constraint-copy-selected", "modules/semantic-transfer-constraint-move-selected", "modules/semantic-transfer-constraint-move-copy-fallback"]
+negative = ["diagnostics/module-transfer-constraint-copy-no-implicit", "diagnostics/module-transfer-constraint-copy-no-default", "diagnostics/module-transfer-constraint-copy-no-delete", "diagnostics/module-transfer-constraint-move-no-implicit", "diagnostics/module-transfer-constraint-move-no-default", "diagnostics/module-transfer-constraint-move-no-delete"]
+boundary = ["modules/semantic-transfer-constraint-copy-disabled", "modules/semantic-transfer-constraint-copy-blocked", "modules/semantic-transfer-constraint-copy-inhibit-move", "modules/semantic-transfer-constraint-move-inhibit-copy", "modules/semantic-transfer-constraint-move-inhibit-assignment"]
+
+[module-transfer-constraint-assign]
+clause = "class.copy.assign"
+claim = "A defaulted or deleted imported assignment with an unsatisfied requirement still suppresses the implicit operation."
+support = "partial"
+positive = ["modules/semantic-transfer-constraint-copy-assign-disabled", "modules/semantic-transfer-constraint-move-assign-disabled"]
+negative = ["diagnostics/module-transfer-constraint-copy-assign-no-default", "diagnostics/module-transfer-constraint-copy-assign-no-delete", "diagnostics/module-transfer-constraint-move-assign-no-default", "diagnostics/module-transfer-constraint-move-assign-no-delete"]
+boundary = ["modules/semantic-transfer-constraint-copy-assign-no-trivial", "modules/semantic-transfer-constraint-move-assign-no-trivial"]
+
+[module-transfer-constraint-eligibility]
+clause = "special"
+claim = "Preserve the transfer selection needed for triviality and exception queries in a source-independent class specialization."
+support = "partial"
+positive = ["modules/semantic-transfer-constraint-copy-trivial-class", "modules/semantic-transfer-constraint-copy-trivial-strong", "modules/semantic-transfer-constraint-move-trivial-class", "modules/semantic-transfer-constraint-move-trivial-strong", "modules/semantic-transfer-constraint-copy-exception"]
+negative = ["diagnostics/module-transfer-constraint-copy-no-implicit", "diagnostics/module-transfer-constraint-move-no-implicit"]
+boundary = ["modules/semantic-transfer-constraint-copy-trivial-other", "modules/semantic-transfer-constraint-copy-unused-exception", "modules/semantic-transfer-constraint-move-unused-exception", "modules/semantic-transfer-constraint-copy-unsatisfied-exception", "modules/semantic-transfer-constraint-move-unsatisfied-exception", "modules/semantic-transfer-constraint-move-overload-exception"]
+
+[member-pack-order-mapping]
+clause = "temp.constr.atomic"
+claim = "Compare class pack mappings without substituting the concrete element list during member ordering."
+support = "partial"
+positive = ["templates/member-pack-order-matching", "templates/member-pack-order-matching-empty", "templates/member-pack-order-call-template"]
+negative = ["diagnostics/member-pack-order-single", "diagnostics/member-pack-order-pair", "diagnostics/member-pack-order-empty", "diagnostics/member-pack-order-prefix", "diagnostics/member-pack-order-suffix", "diagnostics/member-pack-order-nested", "diagnostics/member-pack-order-sizes", "diagnostics/member-pack-order-member-template"]
+boundary = ["templates/member-pack-order-static", "templates/member-pack-order-return", "templates/member-pack-order-qualified"]
+
+[member-pack-order-special]
+clause = "temp.constr.order"
+claim = "Apply pack mapping identity to converting, default and copy constructors, assignment, conversion and call operators."
+support = "partial"
+positive = ["templates/member-pack-order-constructor", "templates/member-pack-order-default", "templates/member-pack-order-copy", "templates/member-pack-order-assignment", "templates/member-pack-order-conversion", "templates/member-pack-order-call"]
+negative = ["diagnostics/member-pack-order-constructor", "diagnostics/member-pack-order-default", "diagnostics/member-pack-order-copy", "diagnostics/member-pack-order-assignment", "diagnostics/member-pack-order-conversion", "diagnostics/member-pack-order-call", "diagnostics/member-pack-order-static", "diagnostics/member-pack-order-return", "diagnostics/member-pack-order-qualified"]
+boundary = ["templates/member-pack-order-matching-empty", "templates/member-pack-order-matching"]
+
+[member-pack-order-expand]
+clause = "temp.variadic"
+claim = "Delay expansion of class packs in a trailing constraint while preserving expansion in expressions and initializers."
+support = "partial"
+positive = ["templates/member-pack-order-requires", "templates/member-pack-order-parentheses", "templates/member-pack-order-named", "templates/member-pack-order-fold-names", "templates/member-pack-order-rvalue", "templates/member-pack-order-noexcept"]
+negative = ["diagnostics/member-pack-order-none", "diagnostics/member-pack-order-argument-types", "diagnostics/member-pack-order-fold-argument", "diagnostics/member-pack-order-nested-operator", "diagnostics/member-pack-order-nested-types", "diagnostics/member-pack-order-body-operator", "diagnostics/member-pack-order-argument-unused"]
+boundary = ["templates/member-pack-order-argument", "templates/member-pack-order-initializer", "templates/member-pack-order-body", "templates/member-pack-order-if"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -157,7 +157,8 @@ Transfer select_transfer(Ty type, bool assignment, bool rvalue,
     if (method->ctor == assignment)
       continue;
     declares_copy |= !takes_rvalue;
-    if (definition || (implicit && method->explicit_ctor))
+    if (!method->constraint_satisfied.value_or(true) || definition ||
+        (implicit && method->explicit_ctor))
       continue;
     if (takes_rvalue && method->is_deleted && method->defaulted_first())
       continue;

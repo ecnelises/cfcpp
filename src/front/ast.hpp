@@ -385,6 +385,9 @@ struct Function {
   bool explicit_specialization = false, inline_decl = false;
   Instantiation instantiation = Instantiation::Implicit;
   bool no_throw = false, explicit_noexcept = false, constrained = false;
+  // [special] An unsatisfied declaration can still suppress an implicit
+  // special member. Keep its satisfaction visible to transfer planning.
+  std::optional<bool> constraint_satisfied;
   int template_order = 0;
   const Template *pattern = nullptr;
   K ref_qualifier = K::Void;
@@ -656,7 +659,6 @@ struct ContractSet {
 struct MemberConstraint {
   DelayedBody clause;
   Variable *self;
-  std::optional<bool> satisfied;
 };
 struct ExceptionCondition {
   DelayedBody expression;

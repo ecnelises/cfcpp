@@ -149,7 +149,7 @@ public:
     second = p.second;
     return *this;
   }
-  pair &operator=(const pair &)
+  constexpr pair &operator=(const pair &)
     requires(!is_copy_assignable_v<A> || !is_copy_assignable_v<B>)
   = delete;
   constexpr pair &

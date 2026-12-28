@@ -152,12 +152,12 @@ void Parser::constrain_deduction(const Tokens &prefix, Ty pattern, Ty type,
 bool Parser::eligible(Function *method) {
   if (!method->constrained || !method->owner)
     return true;
+  if (method->constraint_satisfied)
+    return *method->constraint_satisfied;
   auto pos = ctx.member_constraints.find(method);
   if (pos == ctx.member_constraints.end())
     return true;
   auto &entry = pos->second;
-  if (entry.satisfied)
-    return *entry.satisfied;
   auto &saved = entry.clause;
   if (saved.evaluating)
     diagnostic(method->loc, "satisfaction of constraint depends on itself",
@@ -170,16 +170,22 @@ bool Parser::eligible(Function *method) {
   p.template_depth = std::max(saved.depth, template_depth);
   saved.evaluating = true;
   try {
-    entry.satisfied =
+    if (!saved.semantic_body)
+      p.expand_packs();
+    method->constraint_satisfied =
         saved.semantic_body
             ? p.satisfies_pattern(*saved.semantic_def, *saved.semantic_body)
             : p.constraint_expression(p.tokens);
-  } catch (const Error &) {
+  } catch (const Error &error) {
     saved.evaluating = false;
+    if (error.code == "E.template.pack" && p.template_depth) {
+      method->constraint_satisfied = false;
+      return false;
+    }
     throw;
   }
   saved.evaluating = false;
-  return *entry.satisfied;
+  return *method->constraint_satisfied;
 }
 
 bool Parser::is_noexcept(Function *method) {
@@ -188,6 +194,23 @@ bool Parser::is_noexcept(Function *method) {
   if (method->ctor && method->defaulted_first() && !method->explicit_noexcept &&
       method->owner->complete && method->owner->default_ctor.method == method)
     default_exceptions(*method->owner);
+  // A defaulted transfer can inherit a pending exception condition
+  // through one or more subobjects. Resolve those calls in an unevaluated
+  // context and refresh the result without instantiating their bodies.
+  if (method->defaulted_first() && !method->explicit_noexcept &&
+      !method->no_throw && !method->is_deleted && transfer_member(*method) &&
+      method->owner->complete) {
+    auto plan = declared_transfer(*method);
+    if (!plan.no_throw && !plan.deleted) {
+      Parser probe(ctx, {});
+      probe.unevaluated = 1;
+      probe.template_depth = template_depth;
+      probe.require_transfer_parts(method->owner->type, !method->ctor, plan,
+                                   method->loc, nullptr);
+      plan = declared_transfer(*method);
+    }
+    method->no_throw = plan.no_throw;
+  }
   auto pos = ctx.exception_conditions.find(method);
   if (pos == ctx.exception_conditions.end())
     return method->no_throw;

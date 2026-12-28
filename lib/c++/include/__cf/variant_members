@@ -55,7 +55,7 @@ constexpr variant(const variant &other) noexcept(
 {
   __copy_value<0>(other);
 }
-variant(const variant &)
+constexpr variant(const variant &)
   requires(!(is_copy_constructible_v<T> && ...))
 = delete;
 constexpr variant(variant &&)
@@ -79,7 +79,7 @@ constexpr variant &operator=(const variant &other)
   __assign_value<0>(other);
   return *this;
 }
-variant &operator=(const variant &)
+constexpr variant &operator=(const variant &)
   requires(!(is_copy_constructible_v<T> && ...) ||
            !(is_copy_assignable_v<T> && ...))
 = delete;

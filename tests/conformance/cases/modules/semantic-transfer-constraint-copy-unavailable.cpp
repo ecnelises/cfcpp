@@ -1,0 +1,14 @@
+/* cf-test
+purpose = "An unsatisfied user-provided copy constructor still affects implicit declarations."
+clauses = ["module.import", "class.copy.ctor", "special", "temp.constr.order", "meta.unary.prop"]
+units = ["units/semantic_transfer_constraint_copy_unavailable.cppm"]
+mode = "run"
+result = 42
+*/
+#include <type_traits>
+import semantic_transfer_constraint_copy_unavailable;
+int main() {
+  using Y = X<int>;
+  static_assert(!std::is_constructible_v<Y, const Y &>);
+  return 42;
+}

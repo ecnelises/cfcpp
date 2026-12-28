@@ -281,16 +281,16 @@ void Parser::instantiate_methods(const Template &def,
     }
     auto *entry = ctx.introduce_function(std::move(f));
     if (constraint) {
+      entry->constraint_satisfied = satisfied;
       auto saved = members.defer(constraint, template_depth);
       saved.tokens = std::move(clause);
       ctx.member_constraints.emplace(
-          entry, MemberConstraint{std::move(saved), entry->self, satisfied});
+          entry, MemberConstraint{std::move(saved), entry->self});
     }
     return entry;
   };
-  // The implicit operations and defaulted comparisons need their
-  // exception specification during class completion. Their constraints
-  // have already been checked when selecting the declaration.
+  // Destructors and defaulted comparisons need their exception
+  // specifications during class completion.
   auto selected = [&](Function &f, const auto &decl) {
     f.explicit_noexcept = decl.is_noexcept || bool(decl.noexcept_expr);
     f.no_throw =
@@ -300,12 +300,9 @@ void Parser::instantiate_methods(const Template &def,
             : decl.is_noexcept;
     return introduce(f, decl.constraint_expr, true);
   };
-  auto overload = [&](Function &f, const auto &decl) {
-    f.immediate = decl.is_consteval;
-    f.constant |= f.immediate;
-    f.no_throw = decl.is_noexcept;
+  auto constrained_overload = [&](Function &f, const auto &decl) {
+    f.no_throw = decl.is_noexcept && !decl.noexcept_expr;
     f.explicit_noexcept = decl.is_noexcept || bool(decl.noexcept_expr);
-    instantiate_parameters(f, def, decl.params);
     auto *entry = introduce(f, decl.constraint_expr);
     if (decl.noexcept_expr)
       ctx.exception_conditions.emplace(
@@ -313,6 +310,12 @@ void Parser::instantiate_methods(const Template &def,
           ExceptionCondition{members.defer(decl.noexcept_expr, template_depth),
                              entry->self, nullptr});
     return entry;
+  };
+  auto overload = [&](Function &f, const auto &decl) {
+    f.immediate = decl.is_consteval;
+    f.constant |= f.immediate;
+    instantiate_parameters(f, def, decl.params);
+    return constrained_overload(f, decl);
   };
   for (auto &eq : pattern.defaulted_eqs) {
     if (eq.constraint_expr && !satisfies_pattern(def, *eq.constraint_expr))
@@ -424,8 +427,6 @@ void Parser::instantiate_methods(const Template &def,
     ctx.generic[t.name].push_back(&t);
   }
   for (auto &ta : pattern.assigns) {
-    if (ta.constraint_expr && !satisfies_pattern(def, *ta.constraint_expr))
-      continue;
     auto f = member(ta);
     f.name = record.name + "::operator=";
     f.result = ty.ref(record.type);
@@ -437,7 +438,7 @@ void Parser::instantiate_methods(const Template &def,
         ctx.variable("this", ty.ptr(record.type), ta.loc, Storage::Parameter);
     if (ta.is_defaulted)
       f.body = ctx.make(N::Block, ta.loc, nullptr, {});
-    selected(f, ta);
+    constrained_overload(f, ta);
   }
   for (auto &td : pattern.dtors) {
     if (td.constraint_expr && !satisfies_pattern(def, *td.constraint_expr))

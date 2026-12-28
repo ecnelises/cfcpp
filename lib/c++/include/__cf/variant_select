@@ -21,7 +21,7 @@ template <size_t I, class T> struct VariantTarget {
 };
 template <class U, size_t I, class H> struct VariantCandidate {
   static void select();
-  static VariantTarget<I, H> select(H)
+  static constexpr VariantTarget<I, H> select(H)
     requires(variant_accepts<U, H>);
 };
 template <class U, size_t I, class... T> struct VariantChoices;

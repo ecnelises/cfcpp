@@ -1684,19 +1684,16 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         (!declaring_class || !declaring_class->name.contains("<")))
       diagnostic(peek().loc, "constraints require a templated declaration",
                  "E.constraint.context");
-    // [temp.inst] Instantiating a class is not a use of every
-    // member's associated constraints. A CRTP argument in particular
-    // can still be incomplete while the base is being laid out.
-    // Default constructors participate once the complete class and
-    // any constexpr functions in their constraints are available.
+    // [temp.inst] Class instantiation alone does not require the
+    // satisfaction of every member constraint. Retain even unsatisfied
+    // copy and move declarations, since they inhibit implicit operations.
     if (current.owner && !current.function_template && !dtor &&
-        (!ctor || !transfer_member(current)) && d.name != "operator=" &&
         !current.is_virtual && d.name != "operator==" &&
         d.name != "operator<=>") {
       pending.emplace(
           MemberConstraint{DelayedBody{requires_clause(), scopes, ns,
                                        declaring_class, template_depth},
-                           self, std::nullopt});
+                           self});
     } else {
       Tokens clause = requires_clause();
       Parser p(ctx, clause);
@@ -1705,6 +1702,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       p.self = self;
       p.ns = ns;
       p.template_depth = template_depth;
+      if (expanding_class_packs && !current.function_template)
+        p.expand_packs();
       // The function specialization key includes the overload identity.
       bool satisfied = current.function_template
                            ? p.check_constraint(nullptr, specialization)
@@ -1725,21 +1724,24 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         return nullptr;
       }
       if (current.owner && !current.function_template) {
+        current.constraint_satisfied = true;
         pending.emplace(
             MemberConstraint{DelayedBody{std::move(clause), scopes, ns,
                                          declaring_class, template_depth},
-                             self, true});
+                             self});
       }
     }
     current.constrained = true;
   }
   // [except.spec] A viable overload may never be selected. Delay the
   // exception condition independently of its associated constraints.
-  // Transfer operations and virtual overrides still participate in
-  // completion of the class's special members and dispatch table.
   std::optional<ExceptionCondition> delayed_spec;
   if (exception_condition && current.instantiated && !current.is_virtual &&
-      !dtor && !transfer_member(current) && !storage_operator) {
+      !dtor && !storage_operator) {
+    // A pending transfer specification must be checked on demand before
+    // propagating a non-throwing result to an enclosing defaulted member.
+    if (transfer_member(current))
+      current.no_throw = false;
     delayed_spec.emplace(
         ExceptionCondition{DelayedBody{std::move(*exception_condition), scopes,
                                        ns, owner, template_depth},

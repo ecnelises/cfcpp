@@ -110,7 +110,7 @@ public:
     if (other)
       __construct(*other);
   }
-  optional(const optional &)
+  constexpr optional(const optional &)
     requires(!is_copy_constructible_v<T>)
   = delete;
   constexpr optional(optional &&)
@@ -196,7 +196,7 @@ public:
       reset();
     return *this;
   }
-  optional &operator=(const optional &)
+  constexpr optional &operator=(const optional &)
     requires(!is_copy_constructible_v<T> || !is_copy_assignable_v<T>)
   = delete;
   constexpr optional &operator=(optional &&)

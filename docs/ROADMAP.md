@@ -124,6 +124,12 @@ library requirement with a reproducible example.
    or partial specialization, including defaults and the class-key.
    Extend dependency tracking to changes in
    lookup results before reusing instantiations across translations.
+   Keep the original class pack in a [trailing constraint](../tests/conformance/cases/diagnostics/member-pack-order-pair.cpp)
+   for partial ordering. Expand the bound pack for satisfaction. An
+   [imported transfer declaration](../tests/conformance/cases/modules/semantic-transfer-constraint-move-inhibit-copy.cpp)
+   can still suppress an implicit copy when its requirement is false.
+   Extend the same separation of declaration, eligibility and selection
+   to dependent virtual overrides and prospective destructors.
 3. Exercise the [module boundary](modules.md) with generated declarations,
    partial specializations and re-exports. Validate the semantic index
    alongside the replay image. The [cross-unit checks](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units)

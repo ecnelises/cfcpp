@@ -75,7 +75,7 @@ constexpr expected(const expected &other)
 {
   __init_from(other);
 }
-expected(const expected &)
+constexpr expected(const expected &)
   requires(!__cf::can_copy_expected<Value, E>)
 = delete;
 constexpr expected(expected &&)
@@ -134,7 +134,7 @@ constexpr expected &operator=(const expected &other)
   __assign_from(other);
   return *this;
 }
-expected &operator=(const expected &)
+constexpr expected &operator=(const expected &)
   requires(!__cf::copy_assign_expected<Value, E>)
 = delete;
 constexpr expected &operator=(expected &&)
