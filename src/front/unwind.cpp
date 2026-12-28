@@ -1,3 +1,4 @@
+#include "front/exception_pointer.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
 #include <algorithm>
@@ -581,8 +582,13 @@ void Lower::try_block(Expr e) {
       int hit = b.label();
       matched = external(".Lcf.rtti.find", ir::Ptr,
                          {descriptor, value, place(handler->arg(1))});
-      b.branch(cast(matched, ir::Ptr, ir::Bool), hit, next);
-      b.mark(hit);
+      if (pointer_handler(var->type))
+        matched = convert_pointer_exception(*this, var->type, matched,
+                                            descriptor, value, hit, next);
+      else {
+        b.branch(cast(matched, ir::Ptr, ir::Bool), hit, next);
+        b.mark(hit);
+      }
       auto caught = var->type->ref() ? var->type->elem : var->type;
       if (caught->object())
         matched = dynamic_target(matched, caught);

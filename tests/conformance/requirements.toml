@@ -4608,6 +4608,22 @@ positive = ["language/base-stride-tail", "language/base-stride-global", "languag
 negative = ["diagnostics/base-stride-overrun", "diagnostics/base-stride-dereference", "diagnostics/base-stride-member"]
 boundary = ["language/base-stride-union", "language/base-stride-immediate", "language/base-stride-object"]
 
+[handler-pointer-conversions]
+clause = "except.handle"
+claim = "Use the static thrown pointer type for qualification, function pointer and public base conversions, preserving the original exception on rethrow."
+support = "partial"
+positive = ["language/catch-pointer-secondary", "language/catch-pointer-mixed-access", "language/catch-pointer-qualify", "language/catch-pointer-deep", "language/catch-pointer-arrays", "language/catch-pointer-unknown-bound", "language/catch-pointer-function", "language/catch-pointer-member-data", "language/catch-pointer-member-function", "language/virtual-base-outer-handler"]
+boundary = ["language/catch-pointer-access", "language/catch-pointer-references", "language/catch-pointer-layered", "language/catch-pointer-function-nested", "language/catch-pointer-nullptr", "language/catch-pointer-null-members", "language/catch-pointer-null-class", "language/catch-pointer-units", "language/catch-pointer-rethrow"]
+
+[handler-constant-pointers]
+clause = "except.handle"
+claim = "Retain object extent, the single-base pointer stride and erased type information when matching a pointer in a constant expression."
+support = "partial"
+years = [26]
+positive = ["language/catch-pointer-constant", "language/catch-pointer-constant-void", "language/catch-pointer-constant-array"]
+negative = ["diagnostics/catch-pointer-base-bound", "diagnostics/catch-pointer-wrong-type"]
+boundary = ["language/catch-pointer-constant-stride", "language/catch-pointer-constant-identity"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

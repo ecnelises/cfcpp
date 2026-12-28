@@ -623,7 +623,12 @@ The [function try block test](../tests/abi/windows_try.cpp) compiles a
 constructor and destructor separately from a client that defines a
 throwing member destructor. It checks cleanup, rethrow and replacement
 exceptions in both object orders under both Windows x64 profiles.
-All objects in that test use cfcpp's exception runtime.
+The [pointer test](../tests/conformance/cases/language/catch-pointer-units.cpp)
+independently compiles the throwing functions and their handlers. It
+checks type matching across object files, virtual and non-virtual
+adjustments and nested pointer qualification. Each pair ran with
+both link orders and optimization levels on both x64 profiles.
+All objects in these exception tests use cfcpp's runtime.
 
 ```powershell
 ctest --test-dir build-win -R 'windows|msvc' --output-on-failure

@@ -422,6 +422,19 @@ becomes active [after parameter initialization](https://timsong-cpp.github.io/cp
 An exception escaping the copy constructor or an argument-producing
 function during this step [terminates execution](https://timsong-cpp.github.io/cppwp/n4950/except.terminate).
 
+[Pointer handlers](../src/front/exception_pointer.cpp) first test
+the exception type itself. An exact pointer reference designates the
+object, so assignments persist across rethrow. For a permitted
+conversion, the throwing and catching units each describe the static
+type. Their profiles encode the pointer and member layers, array
+bounds, cv-qualifiers and direct function exception specification.
+Comparing one row per layer avoids enumerating qualification variants.
+A pointer-to-class conversion searches the public unambiguous bases
+of the static pointee. A null value still requires a match but never
+loads a virtual base pointer. Conversion to a const reference uses a
+separate temporary. The VM also preserves the pointee's type on a
+conversion to `void*` and the single-object extent on an upcast.
+
 ## Complete an aggregate template
 
 A [dependent class](../src/front/dependent_class.cpp) records base classes,

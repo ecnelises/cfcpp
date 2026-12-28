@@ -1,4 +1,5 @@
 #include "front/dispatch.hpp"
+#include "front/exception_pointer.hpp"
 #include "front/lower.hpp"
 #include "front/msvc_rtti.hpp"
 #include "front/parser.hpp"
@@ -222,16 +223,14 @@ string type_key(Ty type) {
   return ".Lcf.typename." + hex_bytes(type->plain->name);
 }
 
-// Compare keys by contents so separately compiled translation units can
-// disagree on the addresses of type names. An index entry additionally
-// checks the physical source address to distinguish repeated bases.
+// An index entry additionally checks the physical source address
+// to distinguish repeated bases.
 int lookup(Lower &code, int entries, int name, int top, int miss,
            int source = 0) {
   auto &b = code.b;
-  int slot = b.alloc(8, 8), position = b.alloc(8, 8);
+  int slot = b.alloc(8, 8);
   b.emit(ir::Store, ir::Void, {slot, entries});
-  int test = b.label(), start = b.label(), compare = b.label(),
-      match = b.label(), step = b.label();
+  int test = b.label(), start = b.label();
   int next = b.label(), hit = b.label();
   b.jump(test);
   b.mark(test);
@@ -239,23 +238,20 @@ int lookup(Lower &code, int entries, int name, int top, int miss,
   int key = b.emit(ir::Load, ir::Ptr, {entry});
   b.branch(code.cast(key, ir::Ptr, ir::Bool), start, miss);
   b.mark(start);
-  b.emit(ir::Store, ir::Void, {position, b.literal(0, ir::I64)});
-  b.jump(compare);
-  b.mark(compare);
-  int i = b.emit(ir::Load, ir::I64, {position});
-  int ca = b.emit(ir::Load, ir::U8, {b.emit(ir::Add, ir::Ptr, {key, i})});
-  int cb = b.emit(ir::Load, ir::U8, {b.emit(ir::Add, ir::Ptr, {name, i})});
-  b.branch(b.emit(ir::Eq, ir::Bool, {ca, cb}), match, next);
-  b.mark(match);
-  b.branch(code.cast(ca, ir::U8, ir::Bool), step, hit);
-  b.mark(step);
-  b.emit(ir::Store, ir::Void,
-         {position, b.emit(ir::Add, ir::I64, {i, b.literal(1, ir::I64)})});
-  b.jump(compare);
+  compare_type_keys(code, key, name, hit, next);
   b.mark(next);
   b.emit(ir::Store, ir::Void, {slot, code.offset(entry, source ? 32 : 24)});
   b.jump(test);
   b.mark(hit);
+  if (!source) {
+    // A null pointer conversion only asks whether the type matches.
+    // Return a non-null witness without touching any object storage.
+    int nonnull = b.label(), witness = b.label();
+    b.branch(code.cast(top, ir::Ptr, ir::Bool), nonnull, witness);
+    b.mark(witness);
+    b.emit(ir::Ret, ir::Void, {entry});
+    b.mark(nonnull);
+  }
   int delta = b.emit(ir::Load, ir::I64, {code.offset(entry, 8)});
   int link = b.emit(ir::Load, ir::I64, {code.offset(entry, 16)});
   int base = b.alloc(8, 8);
@@ -337,6 +333,34 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
     if (t.needs_info ||
         (t.object() && t.record->complete && t.record->polymorphic()))
       entries.emplace(t.plain->name, t.plain);
+  // A throw and a handler can occur in separate translation units.
+  // Publish profiles for the static types used on either side.
+  bool cast = false, handler = false, pointer = false;
+  std::unordered_set<Ty> profiles;
+  for (auto &e : ctx.nodes) {
+    cast |= e.kind == N::Cast && e.text == "dynamic" && e.children.size() > 1;
+    Ty type = nullptr;
+    if (e.kind == N::Handler && e.var) {
+      handler = true;
+      if (pointer_handler(e.var->type)) {
+        pointer = true;
+        type = e.var->type;
+        if (type->ref())
+          type = type->elem;
+      }
+    } else if (e.kind == N::Throw && !e.children.empty())
+      type = e.arg()->type;
+    if (!type || (!type->ptr() && !type->member() && type->k != K::Null))
+      continue;
+    type = type->plain;
+    if (!profiles.insert(type).second)
+      continue;
+    entries.emplace(type->name, type);
+    if (type->ptr() && type->elem->object()) {
+      Ty pointee = type->elem->plain;
+      entries.emplace(pointee->name, pointee);
+    }
+  }
   DispatchLayout layout{ctx};
   if (layout.microsoft && !eval) {
     // Non-polymorphic bases also need descriptors in a Microsoft
@@ -377,15 +401,14 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
     ClassGraph graph;
     graph.include(t, 0, 0);
     graph.write(d, name_of);
+    if (profiles.contains(t))
+      describe_pointer_exception(ctx, module, t, d, eval);
     module.data.push_back(std::move(d));
-  }
-  bool cast = false, handler = false;
-  for (auto &e : ctx.nodes) {
-    cast |= e.kind == N::Cast && e.text == "dynamic" && e.children.size() > 1;
-    handler |= e.kind == N::Handler && e.var;
   }
   if (handler)
     emit_find(ctx, module, eval, false);
+  if (pointer)
+    emit_pointer_match(ctx, module, eval);
   if (cast)
     emit_find(ctx, module, eval, true);
 }

@@ -494,6 +494,31 @@ python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --re
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^templates/deduced-parameter-controls$'
 ~~~
 
+## Pointer exception handlers
+
+[Handler matching](https://eel.is/c++draft/except.handle) checks the
+static thrown type. A pointer may convert to a public unambiguous
+base pointer, gain cv-qualifiers, convert to cv `void*` or lose
+`noexcept` on a direct function pointer. Qualification and function
+pointer conversions apply to member pointers too. Conversion between
+different member classes is excluded. A thrown `nullptr` can initialize
+either kind of pointer with the target's null representation.
+
+[CWG 388](https://cplusplus.github.io/CWG/issues/388.html) distinguishes
+an exact mutable reference from binding a converted pointer to a const
+reference. In the [reference test](../tests/conformance/cases/language/catch-pointer-references.cpp),
+a handler for `B*&` must not intercept a thrown `D*`. The next
+handler changes the exception object through `D*&`, and rethrow
+exposes the changed pointer. MSVC 19.52, GCC 14 and Clang 19 entered
+the first handler in C++20. The test retains the corrected rule.
+
+The [separate units](../tests/conformance/cases/language/catch-pointer-units.cpp)
+exercise both a virtual and an ordinary adjustment. A [C++26 control](../tests/conformance/cases/language/catch-pointer-constant-array.cpp)
+retains the array extent for a qualification conversion. A
+[negative test](../tests/conformance/cases/diagnostics/catch-pointer-base-bound.cpp)
+rejects access to a neighboring element through a base pointer.
+This coverage concerns the cfcpp exception runtime.
+
 ## Constructor and destructor function try blocks
 
 A function try block covers initialization in a constructor and

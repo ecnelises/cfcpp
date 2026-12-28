@@ -1078,8 +1078,16 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     error("static downcast does not designate a base subobject of the "
           "requested type");
   }
-  if (strict && operation == "__cf_erase_type" && args.size() == 1) {
+  if (strict && operation == "__cf_erase_type" &&
+      (args.size() == 1 || args.size() == 2)) {
     auto p = args.front();
+    // A handler can discover the statically thrown pointee type only
+    // from the descriptor provided by another translation unit.
+    string dynamic_type;
+    if (args.size() == 2) {
+      dynamic_type = cstring(args[1]);
+      object_type = dynamic_type;
+    }
     // Do not lose the actual bound when a pointer to an array of unknown
     // bound is subsequently converted to void*.
     if (p.bits && !matches_erased_type(p, object_type))

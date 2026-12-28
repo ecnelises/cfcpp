@@ -109,15 +109,22 @@ int main(int argc, char **argv) {
                 b"two units", b"thread 2", b"thread 1", b"after", b"local", b"before", b"global"]
 
 
-def check_function_try(driver, exe, target):
-    source = Path(__file__).resolve().parent / "abi/windows_try.cpp"
+def check_exception_objects(driver, exe, target):
+    root = Path(__file__).resolve().parent
+    source = root / "abi/windows_try.cpp"
+    language = root / "conformance/cases/language"
+    # The pointer thrower and handler must not see each other's definitions.
+    pairs = [(("-DPROVIDER", source), source),
+             ((language / "units/catch_pointer_dispatch.cc",),
+              language / "catch-pointer-units.cpp")]
     objects = ["provider.obj", "client.obj"]
-    for opt in ("-O0", "-O2"):
-        run(driver, target, opt, "-DPROVIDER", "-c", source, "-o", objects[0])
-        run(driver, target, opt, "-c", source, "-o", objects[1])
-        for order in (objects, objects[::-1]):
-            run(driver, target, *order, "-o", exe)
-            run(exe, expected=42)
+    for provider, client in pairs:
+        for opt in ("-O0", "-O2"):
+            run(driver, target, opt, "-c", *provider, "-o", objects[0])
+            run(driver, target, opt, "-c", client, "-o", objects[1])
+            for order in (objects, objects[::-1]):
+                run(driver, target, *order, "-o", exe)
+                run(exe, expected=42)
 
 
 def check_dll_lifetime(driver, exe, target):
@@ -443,7 +450,7 @@ int main(int argc, char **argv) {
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
                 check_executable_options(driver, exe, "--target=" + target)
                 check_bootstrap_services(driver, exe, "--target=" + target)
-                check_function_try(driver, exe, "--target=" + target)
+                check_exception_objects(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_dll_thread_lifetime(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)
