@@ -719,6 +719,18 @@ The decoder checks the dialect, kind and parameter index and rejects a
 reference with both an index and a name. Concept parameter packs still
 require replay.
 
+Concrete specializations with a [deduced constant argument](../tests/conformance/cases/modules/semantic-deduced-type.cpp)
+carry the type of the argument after deduction. A scalar or enumeration
+already identifies its own type. A [pointer](../tests/conformance/cases/modules/semantic-deduced-pointer.cpp),
+[function address](../tests/conformance/cases/modules/semantic-deduced-function.cpp)
+or [structural object](../tests/conformance/cases/modules/semantic-deduced-object.cpp)
+uses the same type description as a declaration. The importer checks this
+description against the argument kind and resolves named objects and
+functions in the provider's scope. This supports independent compilation
+of aliases and explicit specializations of a `template<auto N>` class.
+Concrete specializations with a pack or a template template parameter
+still need replay.
+
 When deducing a type such as `Width<T>`, the matcher checks the
 [omitted constant arguments](../tests/conformance/cases/modules/semantic-deduce-default.cpp)
 against the provider's stored defaults. It substitutes the earlier

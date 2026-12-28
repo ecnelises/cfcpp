@@ -50,6 +50,9 @@ struct ModuleDeclarations {
         int index = 0;
       };
       vector<ActiveVariant> object_active;
+      // A scalar argument already records its concrete type. A deduced
+      // address or object also needs its complete type in the importer.
+      std::shared_ptr<const Type> deduced_type;
     };
     string base;
     bool constant = false, vol = false;

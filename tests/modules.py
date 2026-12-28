@@ -2552,6 +2552,48 @@ int main(){return first + *second;}""")
                 subprocess.run([self.path / "sdr-app"],
                                timeout=15).returncode, 0)
 
+        def test_semantic_deduced_arguments(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_auto_argument", "semantic_deduced_type",
+                         "semantic_deduced_enum", "semantic_deduced_specialization",
+                         "semantic_deduced_pointer", "semantic_deduced_function",
+                         "semantic_deduced_object"):
+                with self.subTest(name=name):
+                    unit, user = name + ".cppm", name.replace("_", "-") + ".cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=api.cfmi", user)
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    aliases = image["units"][0]["declarations"]["aliases"]
+                    scalar = {"base": "int", "const": False, "volatile": False,
+                              "record": False, "layers": []}
+                    for alias in aliases:
+                        arg, = alias["target"]["arguments"]
+                        stored = arg.get("deduced_type")
+                        self.assertEqual(stored is None, arg["kind"] == "value")
+                        changes = [scalar]
+                        if stored:
+                            changes.append(None)
+                            if arg["kind"] == "function":
+                                changes.append(dict(stored, noexcept=False))
+                        for change in changes:
+                            with self.subTest(alias=alias["name"], change=change):
+                                if change is None:
+                                    del arg["deduced_type"]
+                                else:
+                                    arg["deduced_type"] = change
+                                self.write("bad.cfmi", json.dumps(image))
+                                if stored:
+                                    arg["deduced_type"] = stored
+                                else:
+                                    del arg["deduced_type"]
+                                self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                                "--module-file=bad.cfmi", user)
+
         def test_semantic_auto_nttp(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_auto_nttp.cppm",

@@ -4432,6 +4432,15 @@ positive = ["templates/template-bound-pack", "templates/template-bound-member", 
 negative = ["diagnostics/template-bound-mismatch", "diagnostics/template-bound-substitution", "diagnostics/template-bound-composite"]
 boundary = ["templates/template-bound-structural", "templates/template-bound-function", "templates/template-bound-explicit", "templates/template-bound-requires", "templates/template-bound-nested", "templates/template-bound-pointer", "templates/template-bound-fallback", "templates/template-bound-shadow"]
 
+[module-deduced-arguments]
+clause = "temp.type"
+claim = "Preserve the type and value of a deduced constant argument in an exported class template specialization, including in an alias."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-auto-argument", "modules/semantic-deduced-type", "modules/semantic-deduced-specialization"]
+negative = ["diagnostics/module-deduced-argument"]
+boundary = ["modules/semantic-deduced-enum", "modules/semantic-deduced-pointer", "modules/semantic-deduced-function", "modules/semantic-deduced-object"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

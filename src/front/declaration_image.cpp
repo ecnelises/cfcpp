@@ -110,6 +110,8 @@ Json describe_arguments(const vector<Description::Argument> &arguments) {
             Json{{"kind", "value"}, {"type", arg.value_type}, {"value", val}});
       }
     }
+    if (arg.deduced_type)
+      args.back()["deduced_type"] = describe(*arg.deduced_type);
   }
   return args;
 }
@@ -388,6 +390,11 @@ vector<Description::Argument> read_arguments(const Json::Array &args,
                          read_integral_value(*parsed_kind, arg.at("value"))});
         }
       }
+    }
+    if (!arg.get("deduced_type").null()) {
+      require(kind == "function" || kind == "pointer" || kind == "object");
+      out.back().deduced_type = std::make_shared<Description>(
+          type(arg.at("deduced_type"), depth + 1));
     }
   }
   return out;
