@@ -253,6 +253,18 @@ glvalue, its [result directly initializes the destination](../tests/conformance/
 For a reference, the compiler first looks for a [compatible lvalue](../tests/conformance/cases/initialization/reference-lvalue-priority.cpp)
 before considering a converted temporary.
 
+When deduction against the reference finds no viable conversion,
+[indirect binding](../tests/conformance/cases/initialization/reference-conversion-rededuce.cpp)
+tries copy-initialization of the corresponding value type. That can
+change the deduced cv-qualification or permit array decay. The
+[class case](../tests/conformance/cases/initialization/reference-conversion-indirect-class.cpp)
+checks whether the hypothetical initialization would be valid. The
+reference then binds to the conversion result under
+[dcl.init.ref](https://timsong-cpp.github.io/cppwp/n5050/dcl.init.ref).
+For the scalar case GCC 14 and cfcpp preserve the address of the
+referent. MSVC 19.52 returns a different address and Clang 19 rejects
+the initialization in C++23 mode.
+
 Binding a [function reference](../tests/conformance/cases/initialization/function-reference-noexcept.cpp)
 can discard `noexcept` while retaining the original address. The
 [selected signature](../tests/conformance/cases/initialization/address-result-order.cpp)

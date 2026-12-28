@@ -197,6 +197,34 @@ Parser::Selection Parser::select_initialization(Expr source, Ty target,
         return match;
     }
     auto binding = best_overload(methods, {}, source, false, nullptr, target);
+    if (!binding && binding.error().kind == OverloadFailure::NoMatch &&
+        source->type->object() && !dest->array() && dest->k != K::Fn) {
+      // [dcl.init.ref] Indirect binding considers non-reference
+      // copy-initialization. Deduce again with that destination: a
+      // reference can retain cv and bounds that value deduction drops.
+      // An explicit conversion is not a candidate for this step.
+      auto copy = select_initialization(source, dest);
+      if (!copy || (*copy)->ctor)
+        return copy;
+      auto result = (*copy)->result;
+      if (dest->object() && result->ref()) {
+        // The hypothetical initialization must be well-formed even
+        // though the reference can ultimately bind to the glvalue.
+        auto transfer = transfer_for(dest, false, result->k == K::RRef,
+                                     result->elem->is_const);
+        auto destroy = destruction_of(dest);
+        auto available = [&](Function *f) {
+          return !f || (!f->is_deleted && accessible(f->owner, f->access));
+        };
+        if (dest->record->abstract || transfer.deleted || transfer.no_match ||
+            transfer.ambiguous || !available(transfer.selected) ||
+            destroy.deleted || !available(destroy.method))
+          return std::unexpected(Rejection{OverloadFailure::NoMatch});
+      }
+      // Bind directly to the actual result without a second user-defined
+      // conversion or a synthetic copy of the referred-to object.
+      return best_overload({*copy}, {}, source, false, nullptr, target);
+    }
     if (!dest->object() || (binding && (*binding)->result->k == K::RRef))
       return binding;
     // For an indirectly bound class temporary, enumerate non-explicit

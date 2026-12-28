@@ -4258,6 +4258,21 @@ years = [26]
 positive = ["initialization/function-reference-order"]
 negative = ["diagnostics/function-reference-equal-loss"]
 
+[reference-conversion-rededuce]
+clause = "dcl.init.ref"
+claim = "When direct reference deduction finds no match, deduce against the corresponding value type for copy-initialization. Check class transfer viability and bind to the selected expression without another user-defined conversion."
+support = "partial"
+positive = ["initialization/reference-conversion-rededuce", "initialization/reference-conversion-indirect-class"]
+negative = ["diagnostics/reference-conversion-indirect-explicit"]
+boundary = ["initialization/reference-conversion-indirect-array"]
+
+[reference-indirect-temporary]
+clause = "meta.unary.prop"
+claim = "Distinguish an existing glvalue from a pointer temporary after conversion template deduction during indirect reference binding."
+support = "partial"
+years = [23,26]
+positive = ["library/reference-conversion-rededuce"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
