@@ -2742,7 +2742,9 @@ string Parser::bind(const Template &def, TemplateArguments args,
     auto target = call_args.back()->type;
     call_args = call_args.first(call_args.size() - 1);
     auto actual = target->ref() ? target->elem : target->plain;
-    if (!deduction.argument(def.conversion_type, {actual}, true))
+    auto use = target->ref() ? TemplateMatch::Use::ReferenceConversion
+                             : TemplateMatch::Use::Conversion;
+    if (!deduction.argument(def.conversion_type, {actual}, use))
       return {};
     template_order = 2 * deduction.order;
   }
@@ -2808,7 +2810,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
           auto type = array ? ty.array(item->type->plain,
                                        int(arg->children.size()), loc)
                             : item->type;
-          if (!deduction.argument(form, {type}, true))
+          if (!deduction.argument(form, {type}, TemplateMatch::Use::Call))
             return false;
         }
         return true;
@@ -2822,7 +2824,8 @@ string Parser::bind(const Template &def, TemplateArguments args,
           return deduction.argument({form.front()}, {actual});
         return deduction.argument(form, {actual});
       }
-      return deduction.argument(form, {arg->type}, true, arg->lvalue);
+      return deduction.argument(form, {arg->type}, TemplateMatch::Use::Call,
+                                arg->lvalue);
     };
     auto fixed = forms.size() - size_t(expanding);
     size_t next = 0;

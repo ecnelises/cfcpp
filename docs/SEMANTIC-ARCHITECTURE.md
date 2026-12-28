@@ -288,6 +288,27 @@ function parameter still uses its own form of initialization.
 * The fast path for a base subobject adjustment checks both `const`
   and `volatile` before applying an implicit pointer conversion.
 
+### Deduce a conversion function result
+
+[Argument matching](../src/front/match.cpp) distinguishes a call
+argument, a conversion destination, a reference destination and nested
+type matching. Only call arguments use the derived-class alternative
+or initializer-list deduction. For [a conversion function](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.conv)
+returning a reference, a value destination can cause array or function
+decay. A reference destination retains the referred-to type. Array
+decay [removes only the outer bound](../tests/conformance/cases/templates/conversion-template-array-decay.cpp).
+
+[Alias expansion](../src/front/alias_pattern.cpp) places an outer
+declarator before the function parameter list. Concrete deduction and
+partial ordering use the [same decomposition](../src/front/function_pattern.hpp)
+to distinguish a reference to a pointer from the ref-qualifier of a
+member function. Deduce [a dependent exception specification](../tests/conformance/cases/templates/conversion-template-dependent-noexcept.cpp)
+before considering a conversion to a potentially throwing pointer.
+The [final check](../src/front/sema.cpp) applies the
+[exact match requirement](https://eel.is/c++draft/over.ics.user)
+after substitution, including for fixed conversion types with default
+template arguments.
+
 ### Compare lists with several worst conversions
 
 The [list conversion rules](https://timsong-cpp.github.io/cppwp/n5050/over.ics.list)

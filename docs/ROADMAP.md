@@ -58,8 +58,10 @@ library requirement with a reproducible example.
    [Conversion templates](../tests/conformance/cases/templates/conversion-template-subsumption.cpp)
    compare result patterns and corresponding constraints. A specialization
    must leave an [exact match](../tests/conformance/cases/initialization/conversion-template-result.cpp)
-   even with a fixed return type. Track CWG 2492 and extend deduction
-   through nested declarators and non-deduced return types.
+   even with a fixed return type. [Result deduction](SEMANTIC-ARCHITECTURE.md#deduce-a-conversion-function-result)
+   handles aliased array and function references, pointers to members
+   and dependent exception specifications. Track CWG 2492 and extend
+   declarator composition to additional nested pointer layers.
 2. [Dependent type substitution](SEMANTIC-ARCHITECTURE.md#substitute-a-dependent-type)
    covers nested aliases, class template-ids, type defaults and
    [integer expressions](../src/front/dependent_value.cpp) in mixed

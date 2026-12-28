@@ -576,8 +576,9 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
   auto fixed = forms.size() - size_t(expanding);
   if (args.size() < fixed || (args.size() != fixed && !expanding))
     return false;
+  auto use = exact ? Use::Exact : Use::Type;
   for (size_t i = 0; i < fixed; ++i)
-    if (!argument(forms[i], args[i], false, false, exact))
+    if (!argument(forms[i], args[i], use))
       return false;
   if (expanding) {
     Tokens form = forms.back();
@@ -588,7 +589,7 @@ bool TemplateMatch::list(const vector<Tokens> &forms,
     auto previous = pack_position;
     for (size_t i = fixed; i < args.size(); ++i) {
       pack_position = i - fixed;
-      if (!argument(form, args[i], false, false, exact))
+      if (!argument(form, args[i], use))
         return false;
     }
     pack_position = previous;
@@ -781,8 +782,11 @@ bool TemplateMatch::check_arguments(const Scope &binding,
   return true;
 }
 
-bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
-                             bool lvalue, bool exact) {
+bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
+                             bool lvalue) {
+  bool call = use == Use::Call || use == Use::Conversion ||
+              use == Use::ReferenceConversion;
+  bool exact = use == Use::Exact;
   if (form.empty() || !arg.type)
     return false;
   auto &ty = parser.ty;
@@ -819,12 +823,12 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
   PendingArgument written{{}, arg, pack_position};
   auto declared = expand_alias(form, def.partial ? &written : nullptr);
   if (call)
-    adjust_array_parameter(form);
+    adjust_array_parameter(form, use == Use::Conversion);
   if (!written.pattern.empty())
     pending_arguments.push_back(std::move(written));
   if (!any(form))
     return check_fixed();
-  if (auto matched = function_pattern(form, arg.type, call))
+  if (auto matched = function_pattern(form, arg.type, use))
     return *matched;
 
   // Non-parenthesized M C::* can also bind M to a function type.
@@ -1003,13 +1007,13 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, bool call,
     };
     // Implicit deduction guides for initializer-list constructors
     // receive one expression per initializer-clause.
-    if (call && name == "initializer_list" && nested.size() == 1) {
+    if (use == Use::Call && name == "initializer_list" && nested.size() == 1) {
       auto it = parser.ctx.instances.find(actual->plain);
       if (it == parser.ctx.instances.end() || !same_template(it->second.name))
         return argument(nested[0], {actual});
     }
-    if (!call || !actual->object() || actual->record->bases.empty() ||
-        stars > 1 || array_pattern)
+    if (use != Use::Call || !actual->object() ||
+        actual->record->bases.empty() || stars > 1 || array_pattern)
       return match_instance(*this, actual->plain);
 
     // [temp.deduct.call] Try bases only after direct deduction fails.

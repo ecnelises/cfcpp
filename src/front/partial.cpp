@@ -170,11 +170,13 @@ std::optional<Pattern> function_type(const TemplateMatch &match,
     pointer.arguments.push_back(std::move(*owner));
     pointer.arguments.push_back(std::move(type));
     pointer.cv.front() = fn.pointer_cv;
+    pointer.reference = fn.pointer_reference;
     return pointer;
   }
-  if (fn.indirection == K::Ptr || (outer && fn.indirection == K::Void))
+  if (fn.indirection == K::Ptr || (outer && fn.indirection == K::Void)) {
     type.cv.push_back(fn.pointer_cv);
-  else
+    type.reference = fn.pointer_reference;
+  } else
     type.reference = fn.indirection;
   return type;
 }

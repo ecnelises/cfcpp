@@ -19,7 +19,7 @@ struct FunctionQualifiers {
 // for the symbolic comparison of two transformed function types.
 struct FunctionPattern {
   Tokens result, owner, exception;
-  K indirection = K::Void;
+  K indirection = K::Void, pointer_reference = K::Void;
   unsigned pointer_cv = 0;
   bool no_throw = false;
   FunctionQualifiers qualifiers;

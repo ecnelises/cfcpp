@@ -7,7 +7,7 @@ std::optional<vector<Tokens>> parameter_forms(const Template &def,
                                               Tokens *result = nullptr);
 size_t parameter_id(std::span<const Token> form);
 void check_template_binding(const Template &def, const Token &name);
-void adjust_array_parameter(Tokens &form);
+void adjust_array_parameter(Tokens &form, bool conversion = false);
 Tokens::iterator parameter_default(Tokens &form);
 Loc strip_parameter_attributes(Tokens &form);
 size_t specifier_end(std::span<const Token> body, size_t start);
@@ -102,10 +102,10 @@ struct TemplateMatch {
                      PackExpansion *expansion);
   const Template *expand_alias(Tokens &form,
                                PendingArgument *written = nullptr) const;
-  std::optional<bool> function_pattern(const Tokens &form, Ty actual,
-                                       bool call);
-  bool argument(Tokens form, TemplateArgument arg, bool call = false,
-                bool lvalue = false, bool exact = false);
+  enum class Use { Type, Exact, Call, Conversion, ReferenceConversion };
+  std::optional<bool> function_pattern(const Tokens &form, Ty actual, Use use);
+  bool argument(Tokens form, TemplateArgument arg, Use use = Use::Type,
+                bool lvalue = false);
   bool list(const vector<Tokens> &forms, std::span<const TemplateArgument> args,
             bool exact = false);
   bool template_id(const vector<Tokens> &forms,

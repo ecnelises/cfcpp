@@ -6,7 +6,7 @@ namespace cf::front {
 // [dcl.fct] Only the first bound of an array parameter disappears.
 // T a[][N] and T (*a)[N] both deduce N from the pointed-to array, while
 // a reference to an array retains all of its dimensions.
-void adjust_array_parameter(Tokens &form) {
+void adjust_array_parameter(Tokens &form, bool conversion) {
   if (std::ranges::none_of(form, [](auto &t) { return t.is("["); }))
     return;
   int depth = 0;
@@ -15,8 +15,17 @@ void adjust_array_parameter(Tokens &form) {
     if (!depth && t.is("="))
       return;
     if (!depth && t.is("[")) {
-      if (!i || form[i - 1].is(")"))
+      if (!i)
         return;
+      if (form[i - 1].is(")")) {
+        // [temp.deduct.conv] For a non-reference destination remove
+        // the reference from P and apply array-to-pointer decay.
+        if (!conversion || i < 4 || !form[i - 3].is("(") ||
+            !(form[i - 2].is("&") || form[i - 2].is("&&")))
+          return;
+        form.erase(form.begin() + i - 3, form.begin() + i);
+        i -= 3;
+      }
       if (form[i - 1].is("...")) {
         size_t end = i + 1;
         int brackets = 1;
@@ -39,7 +48,7 @@ void adjust_array_parameter(Tokens &form) {
         return;
       auto id = parameter_id(form);
       size_t start = id + 1 == i ? id : i;
-      auto loc = t.loc;
+      auto loc = form[i].loc;
       bool inner = end < form.size() && form[end].is("[");
       Tokens adjusted;
       if (inner)
@@ -232,6 +241,9 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
       j += 2;
     }
     fn.pointer_cv = cv_qualifiers(args, j);
+    if ((fn.indirection == K::Ptr || fn.indirection == K::Member) &&
+        j < args.size() && (args[j].is("&") || args[j].is("&&")))
+      fn.pointer_reference = args[j++].is("&") ? K::Ref : K::RRef;
     if (j < args.size() && args[j].id())
       ++j;
     if (j != args.size() || !parentheses(form, i, args))
@@ -280,12 +292,26 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
 // [temp.deduct.type] Class, result, parameter types and exception
 // specification contribute distinct deductions to the same binding.
 std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
-                                                    Ty actual, bool call) {
+                                                    Ty actual, Use use) {
   auto fn = FunctionPattern::parse(form);
   if (!fn)
     return {};
+  bool call = use == Use::Call || use == Use::Conversion ||
+              use == Use::ReferenceConversion;
+  if (!call && fn->pointer_reference != K::Void) {
+    if (actual->k != fn->pointer_reference)
+      return false;
+    actual = actual->elem;
+  }
+  // [temp.deduct.conv] The referred-to function decays only when
+  // the destination is not a reference.
+  if (use == Use::Conversion &&
+      (fn->indirection == K::Ref || fn->indirection == K::RRef))
+    fn->indirection = K::Ptr;
   if (fn->indirection == K::Ptr || fn->indirection == K::Member) {
-    if (call)
+    // [temp.deduct.call] Only a non-reference P adjusts a function
+    // argument to a pointer. A conversion destination is already a type.
+    if (use == Use::Call && fn->pointer_reference == K::Void)
       actual = parser.ty.decay(actual);
     if (actual->k != fn->indirection)
       return false;
@@ -320,8 +346,10 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
                                       actual->no_throw);
       if (!argument(std::move(fn->exception), {value->type, value}))
         return false;
-    } else if (!actual->no_throw)
+    } else if (!actual->no_throw && use != Use::Conversion)
       return false;
+    // A potentially throwing pointer destination permits a noexcept
+    // result. A dependent exception specification still deduces above.
     ++order;
   } else if (actual->no_throw && !call)
     return false;

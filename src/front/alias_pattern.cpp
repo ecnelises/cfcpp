@@ -1,3 +1,4 @@
+#include "front/function_pattern.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 
@@ -219,6 +220,42 @@ void compose(Tokens &type, std::span<const Token> prefix,
     }
     type.insert(type.end(), rest, tail.end());
     return;
+  }
+  // [temp.alias, dcl.fct] A declarator outside a function alias
+  // belongs before its parameter list. In particular F<T>& denotes
+  // a reference to the function, not a ref-qualified member function.
+  if (!tail.empty() || !prefix.empty()) {
+    auto fn = FunctionPattern::parse(type);
+    if (fn && fn->result.size() < type.size() &&
+        type[fn->result.size()].is("(")) {
+      auto pos = type.begin() + fn->result.size();
+      auto loc = pos->loc;
+      auto end = std::ranges::find(tail, "=", &Token::text);
+      Tokens decl;
+      if (fn->indirection == K::Void) {
+        auto begin = tail.begin();
+        while (begin != end && (begin->is("const") || begin->is("volatile")))
+          ++begin;
+        if (begin != end) {
+          decl.push_back({Kind::Punct, "(", loc});
+          // A parameter declared as a bare function adjusts to a pointer.
+          if (begin + 1 == end && begin->id())
+            decl.push_back({Kind::Punct, "*", loc});
+          decl.insert(decl.end(), begin, end);
+          decl.push_back({Kind::Punct, ")", loc});
+        }
+      } else {
+        pos = std::find_if(pos, type.end(), [](auto &t) { return t.is(")"); });
+        if (fn->indirection == K::Ptr || fn->indirection == K::Member)
+          for (auto &t : prefix)
+            if (!t.is("typename"))
+              decl.push_back(t);
+        decl.insert(decl.end(), tail.begin(), end);
+      }
+      type.insert(pos, decl.begin(), decl.end());
+      type.insert(type.end(), end, tail.end());
+      return;
+    }
   }
   type.insert(type.begin(), prefix.begin(), prefix.end());
   type.insert(type.end(), tail.begin(), tail.end());

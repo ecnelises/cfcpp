@@ -4228,6 +4228,20 @@ positive = ["initialization/conversion-template-result", "initialization/convers
 negative = ["diagnostics/conversion-template-promotion"]
 boundary = ["initialization/conversion-template-pointer-result"]
 
+[conversion-template-declarators]
+clause = "temp.deduct.conv"
+claim = "Deduce array and function references against value and reference destinations separately. Preserve the remaining array bounds and use function pointer conversions only after matching the signature."
+support = "partial"
+positive = ["templates/conversion-template-array-decay", "templates/conversion-template-function-decay", "templates/conversion-template-member-signature"]
+boundary = ["templates/conversion-template-independent-pattern", "templates/conversion-template-dependent-noexcept"]
+
+[function-alias-deduction]
+clause = "temp.alias"
+claim = "Form a function parameter from an alias and its outer declarator, preserving qualified references to function pointers and member function pointers for deduction and partial ordering."
+support = "partial"
+positive = ["templates/deduction-function-alias-reference"]
+boundary = ["templates/deduction-function-alias-order"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
