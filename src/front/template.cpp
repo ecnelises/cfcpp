@@ -2535,8 +2535,9 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (definitions && !owner && !fn)
     definitions->add(ctx, def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());
-  if (full_class) {
-    register_explicit_class(def, heads);
+  if (full_class ||
+      (def.variable && def.partial && !owner && def.params.empty())) {
+    register_explicit_specialization(def, heads);
     return;
   }
   auto &declarations = ctx.generic[def.name];

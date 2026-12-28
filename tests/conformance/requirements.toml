@@ -4441,6 +4441,15 @@ positive = ["modules/semantic-auto-argument", "modules/semantic-deduced-type", "
 negative = ["diagnostics/module-deduced-argument"]
 boundary = ["modules/semantic-deduced-enum", "modules/semantic-deduced-pointer", "modules/semantic-deduced-function", "modules/semantic-deduced-object"]
 
+[explicit-variable-specializations]
+clause = "temp.expl.spec"
+claim = "Bind namespace-scope variable specializations at declaration, with converted and defaulted arguments, and identify them by type and value before partial matching."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/explicit-variable-distinct", "templates/explicit-variable-default", "templates/explicit-variable-qualified", "modules/semantic-deduced-variables", "templates/explicit-variable-precedence"]
+negative = ["diagnostics/explicit-variable-duplicate", "diagnostics/explicit-variable-late", "diagnostics/explicit-variable-alias", "diagnostics/explicit-variable-missing", "diagnostics/explicit-variable-arity"]
+boundary = ["templates/explicit-variable-const-reference", "templates/explicit-variable-enum", "templates/explicit-variable-object", "templates/explicit-variable-nullptr", "modules/semantic-variable-reference"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

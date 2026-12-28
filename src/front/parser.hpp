@@ -607,7 +607,7 @@ class Parser {
                     OverloadProbe *probe = nullptr);
   void template_decl(bool external = false,
                      DeclarationAttributes prefix_attrs = {});
-  void register_explicit_class(Template &def, unsigned heads);
+  void register_explicit_specialization(Template &def, unsigned heads);
   void register_explicit_member_class(Template &def, const string &name,
                                       unsigned heads, size_t qualifier,
                                       size_t qualifier_size);

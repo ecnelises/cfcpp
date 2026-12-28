@@ -877,19 +877,18 @@ void ModuleDeclarations::capture_var_specializations(Context &ctx,
       if (param.pack || param.template_params ||
           (!param.type && !DependentValue::supported(param)))
         unsupported(def->loc, "an explicit variable template specialization");
-    Parser binding(ctx, {});
-    binding.ns = def->scope;
-    binding.scopes = def->environment;
-    binding.push();
-    auto key = binding.bind(*primary, def->pattern, {}, def->loc, binding);
-    if (key.empty())
+    if (!def->explicit_variable ||
+        def->explicit_variable->arguments.size() != primary->params.size())
       unsupported(def->loc, "an explicit variable template specialization");
-    auto inst = template_instance(*primary, binding.scopes.back());
-    if (inst.args.size() != primary->params.size())
-      unsupported(def->loc, "an explicit variable template specialization");
+    auto &key = def->explicit_variable->key;
+    auto &args = def->explicit_variable->arguments;
     if (!ctx.globals.contains(key)) {
       try {
-        binding.apply_variable(*primary, def->loc, def->pattern, binding, 0);
+        Parser binding(ctx, {});
+        binding.ns = def->scope;
+        binding.scopes = def->environment;
+        binding.apply_variable(*primary, def->loc, TemplateArguments(args),
+                               binding, 0);
       } catch (const Error &) {
         unsupported(def->loc, "an explicit variable template specialization");
       }
@@ -910,7 +909,7 @@ void ModuleDeclarations::capture_var_specializations(Context &ctx,
       addresses =
           Object::capture_fixups(ctx, scope, v->type, *v->image, def->loc);
     auto arguments =
-        Type::capture_arguments(ctx, scope, *primary, inst.args, def->loc);
+        Type::capture_arguments(ctx, scope, *primary, args, def->loc);
     Object obj{v->loc,
                Type::capture(ctx, scope, v->type, v->loc),
                v->declared_alignment.requested,

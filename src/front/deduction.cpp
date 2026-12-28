@@ -19,9 +19,17 @@ Parser::select_specialization(const Template &primary,
   auto choices = ctx.generic.at(instance.name);
   auto trace = ctx.opt.specializations;
   unsigned attempt = 0;
-  if (auto exact = instance.explicit_class) {
+  auto exact = instance.explicit_class;
+  if (primary.variable)
+    for (auto *candidate : choices)
+      if (candidate->explicit_variable &&
+          candidate->explicit_variable->key == key) {
+        exact = candidate;
+        break;
+      }
+  if (exact) {
     if (trace) {
-      attempt = trace->begin(loc, key, false);
+      attempt = trace->begin(loc, key, primary.variable);
       trace->candidate(attempt, exact->loc, "viable");
       trace->finish(attempt, "explicit", exact->loc);
     }
@@ -32,10 +40,10 @@ Parser::select_specialization(const Template &primary,
       continue;
     if (trace && !attempt)
       attempt = trace->begin(loc, key, primary.variable);
-    // A full class specialization for another argument list cannot
+    // A full specialization for another argument list cannot
     // participate in deduction or constrain the ordinary primary.
     TemplateMatch match{*this, *candidate};
-    if ((candidate->record && candidate->explicit_specialization) ||
+    if (candidate->explicit_specialization ||
         !match.template_id(candidate->pattern, instance)) {
       if (attempt)
         trace->candidate(attempt, candidate->loc, "pattern-mismatch");

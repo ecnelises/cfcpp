@@ -87,11 +87,12 @@ Template &declare_specialization(Context &ctx, Ty type, const Loc &loc,
   return def;
 }
 
-// [temp.expl.spec] A full class specialization declares a class, not
-// a pattern to deduce at each use. Bind the primary's arguments here,
-// including defaults. Equivalent type-ids must reach the same class.
-void Parser::register_explicit_class(Template &def, unsigned heads) {
+// [temp.expl.spec] Resolve the primary and convert arguments, including
+// defaults, at the declaration. A full specialization has one identity
+// and does not take part in deduction against later argument lists.
+void Parser::register_explicit_specialization(Template &def, unsigned heads) {
   const Template *primary = nullptr;
+  auto kind = def.variable ? "variable" : "class";
   if (def.owner) {
     if (auto found = ctx.generic.find(def.name); found != ctx.generic.end()) {
       for (auto candidate : found->second) {
@@ -106,16 +107,20 @@ void Parser::register_explicit_class(Template &def, unsigned heads) {
     }
   } else {
     for (auto candidate : nominable_templates(def.name)) {
-      if (!candidate->record || candidate->partial || candidate->owner)
+      if (candidate->kind() != def.kind() || candidate->partial ||
+          candidate->owner)
         continue;
       if (primary)
-        diagnostic(def.loc, "ambiguous class template '" + def.name + "'",
+        diagnostic(def.loc,
+                   string("ambiguous ") + kind + " template '" + def.name + "'",
                    "E.template.specialization");
       primary = candidate;
     }
   }
   if (!primary)
-    diagnostic(def.loc, "no primary class template for '" + def.name + "'",
+    diagnostic(def.loc,
+               string("no primary ") + kind + " template for '" + def.name +
+                   "'",
                "E.template.specialization");
   if (!encloses_namespace(primary->scope))
     diagnostic(def.loc, "specialization outside an enclosing namespace",
@@ -142,6 +147,25 @@ void Parser::register_explicit_class(Template &def, unsigned heads) {
     diagnostic(def.loc,
                "invalid arguments for specialization of '" + def.name + "'",
                "E.template.specialization");
+  if (def.variable) {
+    auto &declarations = ctx.generic.at(def.name);
+    for (auto *prior : declarations)
+      if (prior->explicit_variable && prior->explicit_variable->key == key)
+        diagnostic(def.loc,
+                   "redefinition of variable specialization '" + key + "'",
+                   "E.template.redecl");
+    if (ctx.globals.contains(key))
+      diagnostic(def.loc,
+                 "explicit specialization of '" + key + "' after instantiation",
+                 "E.template.specialization");
+    auto args = template_instance(*primary, binding.scopes.back());
+    def.explicit_specialization = true;
+    def.explicit_variable = std::make_shared<Template::VariableSpecialization>(
+        Template::VariableSpecialization{std::move(key), std::move(args.args)});
+    declarations.push_back(&def);
+    publish(def.name, nullptr, nullptr, nullptr, &def);
+    return;
+  }
   auto type = binding.name_class(*primary, key, def.loc);
   auto found = ctx.instances.find(type);
   if (found == ctx.instances.end() || !type->record ||

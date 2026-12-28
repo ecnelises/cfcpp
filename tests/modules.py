@@ -4535,6 +4535,32 @@ int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                             "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_variable_identity(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_deduced_variable", "semantic_deduced_variables",
+                         "semantic_variable_argument", "semantic_variable_reference"):
+                with self.subTest(name=name):
+                    unit, user = name + ".cppm", name.replace("_", "-") + ".cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=api.cfmi", user)
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    rows = image["units"][0]["declarations"]["var_specializations"]
+                    if name != "semantic_deduced_variables":
+                        self.assertEqual(len(rows), 1)
+                        continue
+                    left, right = (row["arguments"][0] for row in rows)
+                    self.assertNotEqual(left["type"], right["type"])
+                    self.assertEqual(left["value"], right["value"])
+                    left["type"] = right["type"]
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", user)
+
         def test_semantic_var_spec(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_var_spec.cppm", "semantic-var-spec.cpp"):

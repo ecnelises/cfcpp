@@ -708,6 +708,11 @@ struct Template {
   std::shared_ptr<const DependentVariable> var_pattern;
   std::shared_ptr<const DependentFunction> func_pattern;
   std::shared_ptr<const DependentPartial> partial_pattern;
+  struct VariableSpecialization {
+    string key;
+    vector<TemplateArgument> arguments;
+  };
+  std::shared_ptr<const VariableSpecialization> explicit_variable;
   Loc alias_location;
   std::optional<string> linkage_pattern;
   Ty placeholder(TypeSystem &types);

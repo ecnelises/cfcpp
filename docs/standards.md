@@ -236,6 +236,21 @@ and [concept](../tests/conformance/cases/templates/template-bound-concept.cpp)
 parameters. General partial ordering with convertible constant parameter
 types and arbitrary dependent expressions remains incomplete.
 
+## Explicit variable specializations
+
+At namespace scope an [explicit specialization](https://timsong-cpp.github.io/cppwp/n5050/temp.expl.spec)
+binds the primary's arguments when the declaration is seen. This preserves
+[lookup in the declarator](../tests/conformance/cases/templates/explicit-variable-qualified.cpp),
+applies defaults and diagnoses a repeated definition even when one
+spelling [uses an alias](../tests/conformance/cases/diagnostics/explicit-variable-alias.cpp).
+A specialization for `42` matches `42u` for an unsigned parameter, but a
+[deduced parameter](../tests/conformance/cases/modules/semantic-deduced-variables.cpp)
+distinguishes their types. A [reference](../tests/conformance/cases/templates/explicit-variable-const-reference.cpp)
+preserves the identity of its referent. Imports reuse the bound arguments
+when representing a specialization in the declaration table.
+Out-of-class member definitions and cross-module redeclarations still
+need coverage.
+
 ## Converted constant template arguments
 
 For a scalar constant template parameter, [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.const)
