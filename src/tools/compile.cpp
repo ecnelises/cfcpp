@@ -88,6 +88,8 @@ Result<int> compile(const Options &opt) {
     return status;
   };
   bool sources = !request.inputs.empty();
+  request.link_replay =
+      opt.action == Vm && units.empty() && opt.module_output.empty();
   if (!sources && (opt.export_definitions || !opt.module_output.empty() ||
                    opt.action == EmitBMI))
     return failure("module or definition output requires a C++ source file");

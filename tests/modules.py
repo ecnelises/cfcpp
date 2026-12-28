@@ -344,6 +344,42 @@ inline int size() {return sizeof(Box<>*);}""")
                     error = self.diagnostic("E.odr.image", *flags, "bad.cfodr")
                     self.assertEqual(error["location"]["file"], "bad.cfodr")
 
+        def test_vm_replay_definitions(self):
+            flags = ("--target=vm", "-std=c++23")
+            self.write("counter.cppm", """export module counter;
+static int count;
+export struct Counter {
+  int n;
+  Counter(int v) : n(v + ++count) {}
+  int value() const { return n; }
+};
+export int calls() { return count; }
+""")
+            self.write("bridge.cppm", """export module bridge;
+export import counter;
+export int sample() { return Counter(19).value(); }
+""")
+            self.write("use.cpp", """import bridge;
+import counter;
+int main() {
+  int first = sample();
+  Counter second(20);
+  return calls() == 2 ? first + second.value() : 1;
+}
+""")
+            self.invoke("", *flags, "--precompile", "counter.cppm", "-o", "counter.cfmi")
+            self.invoke("", *flags, "--precompile", "--module-file=counter.cfmi",
+                        "bridge.cppm", "-o", "bridge.cfmi")
+            self.invoke("", *flags, "--emit-ir", "counter.cppm", "bridge.cppm",
+                        "-o", "providers.cfir")
+            for name in ("counter.cppm", "bridge.cppm", "counter.cfmi"):
+                (self.path / name).unlink()
+            # The two import paths must share the provider's state.
+            self.check_result(*flags, "--module-file=bridge.cfmi", "use.cpp")
+            # Explicit IR takes ownership of the definitions instead.
+            self.check_result(*flags, "--module-file=bridge.cfmi", "use.cpp",
+                              "providers.cfir")
+
         def test_issue_resolution(self):
             self.write("unions.cppm", """export module unions;
 export union Number {

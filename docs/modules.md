@@ -142,7 +142,8 @@ build/geometry/triangle
 
 * Use `cfcpp --precompile input.cppm -o M.cfmi` when requesting the interface individually. You can also write `--precompile` as `--emit-bmi`, which omits `-o` and writes the result to standard output.
 * `--module-path=dir` looks up `M.cfmi`. The partition `M:P` uses `M-P.cfmi` in the directory. Explicit paths use `--module-file=M=path` or `--module-file=path`. Options can be repeated, and the driver also accepts `-fprebuilt-module-path=` and `-fmodule-file=`.
-* Interfaces loaded via options participate only in semantic analysis; the object file containing the definition must be provided at link time. Treating `.cfmi` as a positional argument can also require code generation for that unit from this image. When merging CFIR across units, the units requiring code generation must still be listed individually.
+* When compiling objects or emitting CFIR, options such as `--module-file` supply declarations. Link the provider's object or pass its complete replay `.cfmi` as a positional argument for code generation.
+* A source-only `--run` links complete replay images from reachable imports once in dependency order. The VM uses separate translation units so an in-class definition in a named module shares its provider's local state. When passing compiled CFIR or a VM image, supply all required provider definitions explicitly. A declaration-only image or an image missing its private fragment cannot supply those definitions.
 * `cfcpp-scan-deps` Outputs the P1689 rules based on the preprocessed source file. It permits dependencies that have not yet been built, which is suitable for generating task ordering. The compilation phase emits diagnostics when encountering missing modules, circular imports, or duplicate providers.
 
 ## Files and Visibility

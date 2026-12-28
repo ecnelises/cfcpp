@@ -383,7 +383,11 @@ void ModuleGraph::visit(ModuleUnit &unit, const Loc &use) {
   }
   visiting.erase(&unit);
   completed.insert(&unit);
-  if (unit.primary_input)
+  // In a source-only VM run the driver also supplies the link step.
+  // Translate complete providers once in their own context, preserving
+  // TU-local names and avoiding duplicate initialization on diamond imports.
+  if (unit.primary_input || (opt.link_replay && !unit.header &&
+                             !unit.declarations && !unit.private_omitted))
     ordered.push_back(&unit);
 }
 

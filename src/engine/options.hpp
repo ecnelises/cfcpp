@@ -38,6 +38,8 @@ struct CompileRequest {
   SemanticTrace *semantics = nullptr;
   vector<string> definition_files;
   bool export_definitions = false;
+  // A source-only VM execution can link complete replay dependencies.
+  bool link_replay = false;
   bool track_definitions() const {
     return inputs.size() > 1 || export_definitions || !definition_files.empty();
   }
