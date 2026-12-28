@@ -86,6 +86,51 @@ string referent(const ir::Fixup &fix) {
   return key + variants(fix.path);
 }
 
+auto variant_position(const ir::UnionState &member) {
+  return std::pair{member.offset, string_view(member.type)};
+}
+
+// [temp.type] A structural value may contain reflections at any depth.
+// The image must keep its VM handles for later evaluation. Replace them
+// only in the key, with the semantic identity of each designated entity.
+string object_key(Context &ctx, Ty type, const ir::Data &data, Loc loc) {
+  if (!ctx.reflections || !type->object() || !consteval_only(type))
+    return hex_bytes(data.bytes);
+  string bytes = data.bytes, identities;
+  auto visit = [&](auto &&self, Ty t, int at) -> void {
+    if (t->k == K::Info) {
+      uint64_t handle = 0;
+      for (int i = t->size(); i--;) {
+        auto &byte = bytes.at(at + i);
+        handle = handle * 256 + uint8_t(byte);
+        byte = 0;
+      }
+      const auto &value = ctx.reflections->get(handle, loc);
+      identities += "_i" + to_string(at) + "_" + hex_bytes(value.key);
+    } else if (t->array()) {
+      for (int i = 0; i < t->count; ++i)
+        self(self, t->elem, at + i * t->elem->size());
+    } else if (t->object()) {
+      const auto &r = *t->record;
+      if (r.is_union) {
+        auto key = std::pair{at, string_view(r.name)};
+        auto it =
+            std::ranges::lower_bound(data.active, key, {}, variant_position);
+        if (it == data.active.end() || variant_position(*it) != key ||
+            size_t(it->index) >= r.fields.size())
+          return;
+        auto member = r.fields[it->index];
+        self(self, member->type, at + member->offset);
+      } else {
+        for (auto member : r.fields)
+          self(self, member->type, at + member->offset);
+      }
+    }
+  };
+  visit(visit, type, 0);
+  return hex_bytes(bytes) + identities;
+}
+
 TemplateValue parameter_object(Context &ctx, Expr value) {
   auto type = value->type->plain;
   auto loc = value->loc;
@@ -109,11 +154,9 @@ TemplateValue parameter_image(Context &ctx, Variable temp) {
   auto type = temp.type->plain;
   auto loc = temp.loc;
   auto &data = *temp.image;
-  std::ranges::sort(data.active, {}, [](auto &member) {
-    return std::pair{member.offset, string_view(member.type)};
-  });
+  std::ranges::sort(data.active, {}, variant_position);
   std::ranges::sort(data.fixups, {}, &ir::Fixup::offset);
-  string key = "obj" + hex_bytes(data.bytes) + variants(data.active);
+  string key = "obj" + object_key(ctx, type, data, loc) + variants(data.active);
   bool local = type->unit_local;
   for (auto &fix : data.fixups) {
     check_address(ctx, fix.symbol, loc);

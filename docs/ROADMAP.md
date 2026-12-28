@@ -237,9 +237,10 @@ library requirement with a reproducible example.
    Generated arrays reject abstract element types before publication.
    The [definition index](modules.md) compares ordered descriptions for
    generated classes and [specializations](../tests/conformance/cases/diagnostics/odr-injection-specialization.cpp)
-   across source files and independent compilations. Extend this to
-   more annotation values containing nested reflections and generated
-   members with template dependencies across module boundaries.
+   across source files and independent compilations. Structural
+   annotations preserve reflected fields in bases, arrays and the
+   active members of unions. Extend the checks to generated members
+   with template dependencies across module boundaries.
 
 ## P1 · Explain and replay
 

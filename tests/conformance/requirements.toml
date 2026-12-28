@@ -4291,6 +4291,15 @@ positive = ["library/reflect-independent-fields", "library/reflect-independent-g
 negative = ["diagnostics/reflect-independent-name"]
 boundary = ["library/reflect-repeated-padding"]
 
+[structural-reflection-identity]
+clause = "temp.type"
+claim = "Compare reflections inside structural template arguments by the represented entities across translation units. Visit bases, arrays and active union members without changing the values used by constant evaluation."
+support = "partial"
+years = [26]
+positive = ["templates/reflection-object-link", "language/odr-injection-structural"]
+negative = ["diagnostics/odr-injection-structural"]
+boundary = ["templates/reflection-object-distinct"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

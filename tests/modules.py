@@ -155,7 +155,8 @@ template <> template <> struct api::Box<int>::Cell<long> {
         def test_injected_definition_index(self):
             flags = ("--target=vm", "-std=c++26", "-fsyntax-only")
             code = "E.odr.ifndr.injection"
-            for suffix in ("annotation", "specialization", "empty", "written", "description"):
+            for suffix in ("annotation", "structural", "specialization", "empty", "written",
+                           "description"):
                 category = "language" if suffix == "description" else "diagnostics"
                 base = self.sources.parent / category
                 case = "odr-injection-" + suffix

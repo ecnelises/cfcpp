@@ -155,8 +155,16 @@ descriptions only after the block succeeds. A replayed import restores
 the definition without adding a second definition to the consumer's
 [index](modules.md). A direct reflection-valued annotation uses the
 identity of its target, independent of the order in which a translation
-unit created its reflection handles. Structural annotation values with
-nested reflection subobjects still need further checks.
+unit created its reflection handles. The same rule applies recursively
+to [structural constants](../tests/conformance/cases/language/odr-injection-structural.cpp).
+For a union, the compiler visits only the active member. An inactive
+reflection can share its storage with an unrelated integer. The
+[template argument key](../src/front/template_value.cpp) records
+the reflected entities while preserving the original constant value
+for extraction. This keeps corresponding [function signatures](../tests/conformance/cases/templates/reflection-object-link.cpp)
+consistent across units under [temp.type](https://timsong-cpp.github.io/cppwp/n5050/temp.type).
+Reflections of local declarations and class-valued annotations
+containing references to such declarations still need wider coverage.
 
 The [generated module](../tests/conformance/cases/modules/units/generated.cppm)
 exposes an injected record and a function template that reads it. The
