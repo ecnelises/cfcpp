@@ -230,6 +230,9 @@ struct Fixup {
   // Used only between constant evaluations. Final lowering drops the tag.
   string erased_type;
   int packing = 0;
+  // A COFF RVA is an integer, not a pointer with subobject provenance.
+  bool rva = false;
+  int width() const { return rva ? 4 : 8; }
 };
 struct Data {
   string name;

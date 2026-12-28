@@ -192,6 +192,8 @@ Json Module::json() const {
           ref["path"] = encode_members(r.path);
         if (r.packing)
           ref["packing"] = r.packing;
+        if (r.rva)
+          ref["rva"] = true;
         refs.push_back(std::move(ref));
       }
       obj["fixups"] = std::move(refs);
@@ -407,6 +409,7 @@ Module Module::parse(const Json &j) {
             d.fixups.back().path = decode_members(r.at("path"));
           if (!r.get("packing").null())
             d.fixups.back().packing = r.at("packing").integer();
+          d.fixups.back().rva = flag(r, "rva");
         }
     }
   for (auto &v : j.at("functions").array()) {

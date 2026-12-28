@@ -111,6 +111,10 @@ string Image::assembly() const {
           text += "  .quad " + n + add + "\n";
           off += 8;
           break;
+        case ImageRelative32:
+          text += "  .rva " + n + add + "\n";
+          off += 4;
+          break;
         case Pc32:
           text += "  .long " + n + " - . - 4\n";
           off += 4;

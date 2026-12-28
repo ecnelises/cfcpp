@@ -233,8 +233,12 @@ void Module::verify() const {
           state.subobject || !members.emplace(state.offset, state.type).second)
         reject("invalid static union activity");
     }
-    std::set<int> offsets;
+    std::set<std::pair<int, int>> offsets;
     for (auto &r : d.fixups) {
+      if (r.rva && (target.os != Target::Windows || r.addend < INT_MIN ||
+                    r.addend > INT_MAX || r.lo || r.hi != -1 ||
+                    !r.path.empty() || r.packing || !r.erased_type.empty()))
+        reject("invalid image-relative relocation in '" + d.name + "'");
       for (auto &member : r.path) {
         check_state(member);
         if (r.addend < member.offset ||
@@ -253,15 +257,15 @@ void Module::verify() const {
       if (r.lo < 0 || r.hi < -1 || (r.hi < 0 && r.lo != 0) ||
           (r.hi >= 0 && (r.lo > r.addend || r.addend > r.hi)))
         reject("invalid relocation bounds in '" + d.name + "'");
-      if (r.offset < 0 || size_t(r.offset) + 8 > d.bytes.size() ||
-          !offsets.insert(r.offset).second)
+      if (r.offset < 0 || size_t(r.offset) + r.width() > d.bytes.size() ||
+          !offsets.emplace(r.offset, r.width()).second)
         reject("invalid relocation in '" + d.name + "'");
     }
     int64_t end = 0;
-    for (int p : offsets) {
+    for (auto [p, width] : offsets) {
       if (p < end)
         reject("overlapping relocations in '" + d.name + "'");
-      end = int64_t(p) + 8;
+      end = int64_t(p) + width;
     }
   }
   for (auto &f : functions) {

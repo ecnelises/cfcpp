@@ -77,7 +77,8 @@ enum Reloc {
   TlvPageOff,
   SectionOff32,
   SectionHi,
-  SectionLo
+  SectionLo,
+  ImageRelative32
 };
 struct Reference {
   uint32_t offset;

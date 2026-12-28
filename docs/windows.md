@@ -245,6 +245,14 @@ check the weak fallback and its strong replacement. With a function in
 section 65,536, the [client](../tests/abi/bigobj.cpp) asks Windows to
 locate its unwind entry after unreferenced COMDATs have been discarded.
 
+CFIR data can mix ordinary eight-byte pointer fixups with four-byte
+image-relative integers. Set `rva` to `true` on the latter. The object
+writer emits the [PE/COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
+`ADDR32NB` relocation for the selected x64 or Arm64 machine and the
+listing uses `.rva`. The verifier checks signed 32-bit addends and overlap
+at the actual field widths. The VM can replay these data offsets against
+image base zero. It rejects addresses outside that range.
+
 ## Stack unwinding
 
 Both x64 profiles emit [Windows function tables](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)

@@ -270,6 +270,67 @@ __declspec(dllexport) inline int extra() { return 42; }
                     error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
                     self.assertIn("E.ir.verify", error)
 
+        def test_coff_image_relative(self):
+            # A pointer and two adjacent RVAs share the same contribution.
+            # Moving or discarding a COMDAT must preserve both RVAs.
+            code = [dict(op="addr", symbol="refs", type="ptr", id=1),
+                    dict(op="const", type="i64", id=2, imm=8),
+                    dict(op="add", args=[1, 2], type="ptr", id=3),
+                    dict(op="load", type="i32", args=[3], id=4),
+                    dict(op="const", type="i64", id=5, imm=4),
+                    dict(op="add", args=[3, 5], type="ptr", id=6),
+                    dict(op="load", type="i32", args=[6], id=7),
+                    dict(op="sub", type="i32", args=[7, 4], id=8),
+                    dict(op="ret", args=[8])]
+            fn = {"name": "main", "return": "i32", "params": [], "code": code}
+            data = [dict(name="payload", bytes="00" * 48, align=8, local=True),
+                    dict(name="refs", bytes="00" * 16, align=8, weak=True, readonly=True,
+                         fixups=[dict(offset=0, symbol="payload"),
+                                 dict(offset=8, symbol="payload", rva=True),
+                                 dict(offset=12, symbol="payload", rva=True, addend=42)])]
+            for target in ("x86_64-windows", "x86_64-windows-msvc", "aarch64-windows"):
+                with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                    ir = json.dumps(dict(format="cfcpp.ir/1", target=target,
+                                         functions=[fn], data=data))
+                    optimized = tool("opt", "-O2", "-", input=ir)
+                    self.assertEqual(json.loads(tool("vm", "-", input=optimized))["result"], 42)
+                    listing = tool("codegen", "-S", "-o", "-", input=optimized)
+                    self.assertEqual(listing.count(".rva "), 2)
+                    self.assertIn("payload+42", listing)
+                    obj = Path(tmp) / "image.obj"
+                    tool("codegen", "-o", obj, input=optimized)
+                    binary = obj.read_bytes()
+                    count, = struct.unpack_from("<H", binary, 2)
+                    found = []
+                    for i in range(count):
+                        section = 20 + 40 * i
+                        if binary[section:section + 6] != b".rdata":
+                            continue
+                        raw, fix, n = struct.unpack_from("<II4xH", binary, section + 20)
+                        for j in range(n):
+                            at, _, kind = struct.unpack_from("<IIH", binary, fix + 10 * j)
+                            addend, = struct.unpack_from("<I", binary, raw + at)
+                            found.append((at, kind, addend))
+                    pointer, rva = (14, 2) if target.startswith("aarch64") else (1, 3)
+                    self.assertEqual(found, [(0, pointer, 0), (8, rva, 0), (12, rva, 42)])
+
+        def test_invalid_image_relative(self):
+            ref = dict(offset=0, symbol="value", rva=True)
+            for target, fixups in (
+                ("vm", [ref]), ("x86_64-linux", [ref]), ("aarch64-darwin", [ref]),
+                ("x86_64-windows", [ref | dict(addend=1 << 31)]),
+                ("x86_64-windows", [ref | dict(addend=-(1 << 31) - 1)]),
+                ("x86_64-windows", [ref | dict(lo=0, hi=1)]),
+                ("x86_64-windows", [ref | dict(offset=9)]),
+                ("x86_64-windows", [ref, ref | dict(offset=3)]),
+                ("x86_64-windows", [ref | dict(offset=6), ref | dict(rva=False)]),
+            ):
+                with self.subTest(target=target, fixups=fixups):
+                    data = [dict(name="value", bytes="00" * 12, align=4, fixups=fixups)]
+                    module = dict(format="cfcpp.ir/1", target=target, data=data, functions=[])
+                    error = tool("opt", "--verify", "-", input=json.dumps(module), ok=False)
+                    self.assertIn("E.ir.verify", error)
+
         def test_member_call_reproducible_loads(self):
             # The hosted and self-built compilers must emit the same
             # order after joining the direct and virtual call paths.

@@ -277,8 +277,9 @@ Image generate(const Module &m, bool listing) {
                           s.pos(), uint32_t(d.bytes.size()),
                           descriptor || d.local, !descriptor && d.weak});
     for (auto &r : d.fixups)
-      s.refs.push_back(
-          {s.pos() + uint32_t(r.offset), Absolute, r.symbol, r.addend});
+      s.refs.push_back({s.pos() + uint32_t(r.offset),
+                        r.rva ? ImageRelative32 : Absolute, r.symbol,
+                        r.addend});
     s.data += d.bytes;
   }
   bool thread_init = std::ranges::any_of(m.functions, [](const Function &f) {

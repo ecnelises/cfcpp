@@ -11,6 +11,8 @@ uint16_t kind(Target t, Reloc r) {
   if (t.arch == Target::X64) {
     if (r == Absolute)
       return 1; // IMAGE_REL_AMD64_ADDR64
+    if (r == ImageRelative32)
+      return 3; // IMAGE_REL_AMD64_ADDR32NB
     if (r == SectionOff32)
       return 11; // IMAGE_REL_AMD64_SECREL
     if (r == CallTarget || r == Pc32)
@@ -18,6 +20,8 @@ uint16_t kind(Target t, Reloc r) {
   } else {
     if (r == Absolute)
       return 14; // IMAGE_REL_ARM64_ADDR64
+    if (r == ImageRelative32)
+      return 2; // IMAGE_REL_ARM64_ADDR32NB
     if (r == CallTarget)
       return 3;
     if (r == Page)
@@ -294,9 +298,10 @@ string coff(const Image &im) {
       out.u32(index.at(r.symbol));
       out.u16(kind(im.target, r.kind));
       if (r.addend) {
-        if (r.kind != Absolute)
+        if (r.kind != Absolute && r.kind != ImageRelative32)
           fail("nonzero COFF instruction addend");
-        out.patch(start + r.offset, r.addend, 8);
+        out.patch(start + r.offset, r.addend,
+                  r.kind == ImageRelative32 ? 4 : 8);
       }
     }
     Bytes hdr;

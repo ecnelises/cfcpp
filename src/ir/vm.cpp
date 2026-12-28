@@ -543,6 +543,15 @@ void VM::relocate(const Data &d, uint64_t base) {
   for (auto &fix : d.fixups) {
     auto &r = memory.at(base);
     auto p = pointer(address(fix.symbol));
+    if (fix.rva) {
+      // Native IR replay uses a flat image at base zero. Function
+      // handles and out-of-range addresses cannot be truncated to RVAs.
+      auto value = p.bits + fix.addend;
+      if (value > 0xffffffffu)
+        error("image-relative relocation exceeds 32 bits");
+      r.bytes.replace(fix.offset, 4, pack(value, 4));
+      continue;
+    }
     r.bytes.replace(fix.offset, 8, pack(p.bits + fix.addend, 8));
     if (fix.hi >= 0) {
       if (uint64_t(fix.hi) > p.origin.hi - p.bits)
