@@ -99,9 +99,11 @@ library requirement with a reproducible example.
    the same nodes to form their field types upon completion.
    [Member template deduction](../tests/conformance/cases/modules/semantic-member-pair-prefix.cpp)
    expands a fixed class prefix before matching the corresponding types
-   or values in a joint expansion. Extend semantic import to
-   [nested lists of pairs](../tests/conformance/cases/templates/member-pack-pair-list.cpp)
-   and compound defaults that currently need source replay.
+   or values in a joint expansion. Semantic import preserves the
+   argument boundaries in [nested lists of pairs](../tests/conformance/cases/modules/semantic-member-pair-list.cpp)
+   and [nested and outer expansions](../tests/conformance/cases/modules/semantic-nested-args-doubled.cpp).
+   Extend these patterns to compound defaults and grouped function
+   pointer declarators that still need source replay.
    Reflection shares the binder for types, values, templates and
    constraints on primary class, alias, variable and function templates,
    including members, and on concepts. A [saved function template](reflection.md#reflect-a-function-specialization)

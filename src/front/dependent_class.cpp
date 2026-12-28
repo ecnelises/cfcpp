@@ -1,6 +1,7 @@
 #include "front/dependent.hpp"
 #include "front/match.hpp"
 #include "front/parser.hpp"
+#include "front/precedence.hpp"
 #include <algorithm>
 #include <charconv>
 
@@ -272,23 +273,22 @@ struct ParameterNames {
       }
       size_t end = 0;
       std::optional<size_t> dots;
-      int depth = 0;
+      TemplateNesting nesting;
       for (; end < part.size(); ++end) {
         auto &tok = part[end];
-        if (!depth && tok.is("="))
-          break;
-        if (tok.is("(") || tok.is("[") || tok.is("{"))
-          ++depth;
-        else if (tok.is(")") || tok.is("]") || tok.is("}"))
-          --depth;
-        else if (!depth && tok.is("...") &&
-                 (end + 1 == part.size() || !part[end + 1].is("["))) {
-          if (dots)
-            return false;
-          dots = end;
+        if (nesting.top_level()) {
+          if (tok.is("="))
+            break;
+          if (tok.is("...") &&
+              (end + 1 == part.size() || !part[end + 1].is("["))) {
+            if (dots)
+              return false;
+            dots = end;
+          }
         }
+        nesting.advance(tok, part.first(end));
       }
-      if (!end || depth)
+      if (!end || !nesting.top_level())
         return false;
       ValuePattern value;
       if (end < part.size()) {

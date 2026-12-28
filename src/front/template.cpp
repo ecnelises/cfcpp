@@ -13,27 +13,15 @@ vector<std::span<const Token>> split_argument_views(std::span<const Token> ts) {
   if (ts.empty())
     return {};
   vector<std::span<const Token>> result;
-  // In a balanced group relational and shift operators cannot alter
-  // the surrounding template argument boundaries ([temp.names]).
-  int groups = 0, angles = 0;
+  TemplateNesting nesting;
   size_t first = 0;
   for (size_t i = 0; i < ts.size(); ++i) {
     auto &t = ts[i];
-    if (t.is(",") && !groups && !angles) {
+    if (t.is(",") && nesting.top_level()) {
       result.push_back(ts.subspan(first, i - first));
       first = i + 1;
-    } else if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
-      ++groups;
-    else if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
-      --groups;
-    else if (!groups) {
-      if (t.is("<") && template_opener(ts.subspan(first, i - first)))
-        ++angles;
-      else if (t.is(">") && angles)
-        --angles;
-      else if (t.is(">>"))
-        angles = std::max(0, angles - 2);
-    }
+    } else
+      nesting.advance(t, ts.subspan(first, i - first));
   }
   result.push_back(ts.subspan(first));
   return result;
@@ -1719,14 +1707,10 @@ namespace {
 // type. A default argument or a nested expression can have its own auto.
 std::optional<size_t> parameter_placeholder(std::span<const Token> form) {
   std::optional<size_t> result;
-  int depth = 0, angles = 0;
+  TemplateNesting nesting;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &t = form[i];
-    if (!depth && t.is("<") && template_opener(form.first(i)))
-      ++angles;
-    else if (!depth && angles && (t.is(">") || t.is(">>")))
-      angles -= t.is(">>") && angles > 1 ? 2 : 1;
-    if (!depth && !angles) {
+    if (nesting.top_level()) {
       if (t.is("="))
         break;
       if (t.is("decltype") && i + 3 < form.size() && form[i + 1].is("(") &&
@@ -1738,10 +1722,7 @@ std::optional<size_t> parameter_placeholder(std::span<const Token> form) {
       if (t.is("->"))
         result.reset();
     }
-    if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
-      ++depth;
-    if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
-      --depth;
+    nesting.advance(t, form.first(i));
   }
   return result;
 }

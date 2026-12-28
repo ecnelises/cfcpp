@@ -628,8 +628,17 @@ Use the declaring class bindings for a [fixed explicit specifier](../tests/confo
 and add the deduced bindings for a dependent one. Only a selected
 definition expands its [body](../tests/conformance/cases/templates/member-pack-discarded.cpp)
 and constructor initializers. A mismatch in a default or result type
-can instead remove the candidate during substitution. Complex nested
-argument lists can still require replay in a module image.
+can instead remove the candidate during substitution.
+
+[TemplateNesting](../src/front/precedence.hpp) separates balanced
+groups from template arguments when splitting parameter lists, locating
+defaults and identifying expansions. A single `List<T...>` occupies one
+parameter slot even for an empty pack. In
+[`List<List<T...>, T>... p`](../tests/conformance/cases/modules/semantic-nested-args-doubled.cpp),
+the inner argument carries its own expansion and the second `T` belongs
+to the parameter pack. The image reader checks the two scopes separately.
+A [parenthesized comparison](../tests/conformance/cases/modules/semantic-nested-args-grouped.cpp)
+inside a template argument cannot close its enclosing list.
 
 Each class template parameter scope records its owner. When lookup
 reaches that scope in a class member, a declaration inherited from

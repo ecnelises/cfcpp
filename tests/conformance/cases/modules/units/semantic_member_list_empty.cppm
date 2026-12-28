@@ -1,0 +1,8 @@
+export module semantic_member_list_empty;
+export template<class A, class B> struct Pair {};
+export template<class... T> struct List {};
+export template<class... U> struct Left {
+  template<class... V> int f(List<Pair<U, V>...>) {
+    return ((sizeof(U) + sizeof(V)) + ... + 42);
+  }
+};

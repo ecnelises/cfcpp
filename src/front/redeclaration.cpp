@@ -1,5 +1,6 @@
 #include "front/constraints.hpp"
 #include "front/match.hpp"
+#include "front/precedence.hpp"
 #include <algorithm>
 #include <ranges>
 
@@ -24,14 +25,11 @@ size_t specifier_end(std::span<const Token> body, size_t start) {
 }
 
 Tokens::iterator parameter_default(Tokens &form) {
-  int depth = 0;
-  for (auto it = form.begin(); it != form.end(); ++it) {
-    if (!depth && it->is("="))
-      return it;
-    if (it->is("(") || it->is("[") || it->is("{") || it->is("[:"))
-      ++depth;
-    if (it->is(")") || it->is("]") || it->is("}") || it->is(":]"))
-      --depth;
+  TemplateNesting nesting;
+  for (size_t i = 0; i < form.size(); ++i) {
+    if (nesting.top_level() && form[i].is("="))
+      return form.begin() + i;
+    nesting.advance(form[i], std::span(form).first(i));
   }
   return form.end();
 }

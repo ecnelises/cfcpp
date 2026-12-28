@@ -4052,6 +4052,38 @@ int main() { return run(N::X{}); }
                     self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
                                     "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
 
+        def test_semantic_nested_parameter_expansion(self):
+            for name in ("member-pair-list", "member-list-repeated", "member-list-empty",
+                         "parameter-list-prefix", "parameter-list-same", "parameter-list-nested",
+                         "nested-args-doubled", "nested-args-grouped", "nested-args-greater",
+                         "nested-args-valuehead", "nested-args-typehead", "nested-args-shift"):
+                with self.subTest(case=name):
+                    case = "semantic-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+                    if not name.startswith("nested-args-"):
+                        continue
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    fn, = [t["function"] for t in image["units"][0]["declarations"]["templates"]
+                           if "function" in t]
+                    param = fn["parameters"][-1]
+                    args = param["type"]["arguments"]
+                    if name == "nested-args-doubled":
+                        inner, outer = args
+                        self.assertTrue(param.pop("pack"))
+                        self.assertTrue(inner["arguments"][0]["expand"])
+                        self.assertNotIn("expand", outer)
+                    elif name == "nested-args-grouped":
+                        self.assertTrue(param["pack"])
+                        self.assertNotIn("expand", args[0])
+                        # The inner expansion would leave the outer pack empty.
+                        args[0]["expand"] = True
+                    else:
+                        self.assertNotIn("pack", param)
+                        self.assertTrue(args[0].pop("expand"))
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
+                                    "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
+
         def test_semantic_call_pack_width(self):
             self.check_semantic_program("semantic_call_pack_zip", "semantic-call-pack-zip")
             for values in ("", "1", "1, 2, 3"):

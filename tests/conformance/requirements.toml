@@ -5149,6 +5149,30 @@ positive = ["modules/semantic-cast-eval-move", "modules/semantic-cast-eval-lvalu
 negative = ["diagnostics/module-cast-target-member", "diagnostics/module-cast-target-private", "diagnostics/module-cast-target-noncopy", "diagnostics/module-cast-target-missing", "diagnostics/module-cast-target-arg", "diagnostics/module-cast-target-ctor", "diagnostics/module-cast-target-bool"]
 boundary = ["modules/semantic-cast-eval-empty", "modules/semantic-cast-eval-prefix", "modules/semantic-cast-eval-castonly", "modules/semantic-cast-eval-voids", "modules/semantic-cast-eval-size"]
 
+[import-parameter-list]
+clause = "temp.deduct.call"
+claim = "Deduce type or constant arguments of a parameter specialization without treating the contained expansion as a function parameter pack."
+support = "partial"
+positive = ["modules/semantic-parameter-list-free", "modules/semantic-parameter-list-fixed", "modules/semantic-parameter-list-ptr", "modules/semantic-parameter-list-array", "modules/semantic-parameter-list-group", "modules/semantic-parameter-list-nested", "modules/semantic-parameter-list-two", "modules/semantic-parameter-list-same", "modules/semantic-parameter-list-valueagree", "modules/semantic-parameter-list-alias", "modules/semantic-nested-args-ref", "modules/semantic-nested-args-typehead", "modules/semantic-nested-args-valuehead", "modules/semantic-nested-args-valgroup"]
+negative = ["diagnostics/module-parameter-list-free", "diagnostics/module-parameter-list-ptr", "diagnostics/module-parameter-list-array", "diagnostics/module-parameter-list-nested", "diagnostics/module-parameter-list-two", "diagnostics/module-parameter-list-same", "diagnostics/module-parameter-list-val", "diagnostics/module-nested-args-typehead", "diagnostics/module-nested-args-valuehead", "diagnostics/module-nested-args-valgroup", "diagnostics/module-nested-args-ref"]
+boundary = ["modules/semantic-parameter-list-empty", "modules/semantic-parameter-list-valfixed", "modules/semantic-parameter-list-withdefault", "modules/semantic-nested-args-trailing", "modules/semantic-nested-args-bound", "modules/semantic-nested-args-constraint"]
+
+[import-joint-list]
+clause = "temp.variadic"
+claim = "Expand class and member arguments together inside one list and check matching outer function arguments and fixed prefixes."
+support = "partial"
+positive = ["modules/semantic-member-pair-list", "modules/semantic-member-list-explicit", "modules/semantic-member-list-repeated", "modules/semantic-parameter-list-paired", "modules/semantic-parameter-list-prefix", "modules/semantic-parameter-list-outer", "modules/semantic-nested-args-doubled"]
+negative = ["diagnostics/module-member-list-short", "diagnostics/module-member-list-long", "diagnostics/module-member-list-mismatch", "diagnostics/module-member-list-repeated", "diagnostics/module-parameter-list-paired", "diagnostics/module-parameter-list-prefix", "diagnostics/module-nested-args-doubled"]
+boundary = ["modules/semantic-member-list-empty", "modules/semantic-member-list-suffix", "modules/semantic-member-pair-count", "modules/semantic-parameter-list-fixedclass"]
+
+[import-grouped-expansion]
+clause = "temp.variadic"
+claim = "Preserve comparisons and shifts in grouped template arguments while distinguishing the inner expansion from an outer parameter pack."
+support = "partial"
+positive = ["modules/semantic-nested-args-greater", "modules/semantic-nested-args-shift", "modules/semantic-nested-args-less"]
+negative = ["diagnostics/module-nested-args-greater", "diagnostics/module-nested-args-shift", "diagnostics/module-nested-args-less", "diagnostics/module-nested-args-grouped", "diagnostics/module-nested-args-query"]
+boundary = ["modules/semantic-nested-args-grouped", "modules/semantic-nested-args-query"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

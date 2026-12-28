@@ -1,5 +1,6 @@
 #include "front/function_pattern.hpp"
 #include "front/match.hpp"
+#include "front/precedence.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -70,17 +71,16 @@ void adjust_array_parameter(Tokens &form, bool conversion) {
 // An expansion within the signature of a function pointer or within a
 // template-id cannot supply additional parameters to an enclosing call.
 bool expands_parameter(const Tokens &form) {
-  int depth = 0;
+  TemplateNesting nesting;
   for (size_t i = 0; i < form.size(); ++i) {
     const auto &token = form[i];
-    if (!depth && token.is("...") &&
-        !(i + 1 < form.size() && form[i + 1].is("[")))
-      return true;
-    if (!depth && token.is("="))
-      return false;
-    depth += int(token.is("(") || token.is("<") || token.is("[")) -
-             int(token.is(")") || token.is(">") || token.is("]")) -
-             2 * int(token.is(">>"));
+    if (nesting.top_level()) {
+      if (token.is("...") && !(i + 1 < form.size() && form[i + 1].is("[")))
+        return true;
+      if (token.is("="))
+        return false;
+    }
+    nesting.advance(token, std::span(form).first(i));
   }
   return false;
 }

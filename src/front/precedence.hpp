@@ -25,6 +25,28 @@ inline bool template_opener(std::span<const Token> prefix) {
          (last.is(")") && prefix.size() >= 3 &&
           prefix[prefix.size() - 3].is("operator"));
 }
+
+// [temp.names] A comparison or shift in a balanced group cannot
+// open or close an enclosing template argument list. Only at the
+// outer level can a comma, ellipsis or '=' belong to this list.
+struct TemplateNesting {
+  int groups = 0, angles = 0;
+  bool top_level() const { return !groups && !angles; }
+
+  void advance(const Token &t, std::span<const Token> prefix) {
+    if (t.is("(") || t.is("[") || t.is("{") || t.is("[:"))
+      ++groups;
+    else if (t.is(")") || t.is("]") || t.is("}") || t.is(":]"))
+      --groups;
+    else if (!groups) {
+      if (t.is("<") && template_opener(prefix))
+        ++angles;
+      else if (angles && (t.is(">") || t.is(">>")))
+        angles -= t.is(">>") && angles > 1 ? 2 : 1;
+    }
+  }
+};
+
 constexpr int precedence(string_view op) {
   if (op == ",")
     return 1;
