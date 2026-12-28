@@ -314,14 +314,31 @@ size_t contract_suffix(Signature &sig, std::span<const Token> body,
 }
 
 std::optional<Signature> signature(const Template &def, Names mapping,
-                                   bool skip_object = false) {
+                                   bool skip_object = false,
+                                   Context *semantic = nullptr) {
   auto name = unqualified(def.name);
   auto body = std::span(def.body);
   auto width = 1 + def.conversion_type.size();
   Signature result;
   result.names = std::move(mapping);
   auto &names = result.names;
-  result.constraint_key = key(def.constraint, names);
+  // Rebuilding an imported declaration inserts grouping parentheses.
+  // Compare bound predicates on both sides of that boundary, even if
+  // the new definition has a body outside the declaration image subset.
+  vector<string> parameters;
+  vector<size_t> packs;
+  auto predicate = [&](std::span<const Token> tokens, ValuePattern pattern) {
+    if (semantic && !tokens.empty()) {
+      if (!pattern)
+        pattern = DependentValue::parse(
+            *semantic, def, tokens, ValueForm::Expression,
+            {.method_params = parameters, .method_packs = packs});
+      if (pattern)
+        return key(pattern->canonical_tokens(def), names);
+    }
+    return key(tokens, names);
+  };
+  result.constraint_key = predicate(def.constraint, def.constraint_expr);
   result.value = result.constraint_key + "|";
   Tokens leading_type;
   size_t i = 0;
@@ -369,6 +386,11 @@ std::optional<Signature> signature(const Template &def, Names mapping,
     param.erase(eq, param.end());
     result.indeterminate.push_back(strip_parameter_attributes(param));
     size_t id = parameter_id(param);
+    if (semantic) {
+      if (std::ranges::find(param, "...", &Token::text) != param.end())
+        packs.push_back(pi);
+      parameters.push_back(id == param.size() ? string{} : param[id].text);
+    }
     if (id != param.size()) {
       if (!(skip_object && pi == 0))
         names[param[id].text] = "$A" + to_string(result.param_keys.size() + 1);
@@ -436,7 +458,9 @@ std::optional<Signature> signature(const Template &def, Names mapping,
         depth += int(body[suffix].is("(")) - int(body[suffix].is(")"));
       if (depth)
         return {};
-      result.exception = key(body.subspan(first, suffix - first - 1), names);
+      result.exception = predicate(
+          body.subspan(first, suffix - first - 1),
+          def.func_pattern ? def.func_pattern->noexcept_expr : nullptr);
       if (result.exception == "false ")
         result.exception.clear();
     }
@@ -455,8 +479,15 @@ std::optional<Signature> signature(const Template &def, Names mapping,
     result.result_tokens.assign(body.begin() + first, body.begin() + suffix);
     result_type = key(result.result_tokens, names);
   }
-  result.trailing_requires_key =
-      key(body.subspan(suffix, stop - suffix), names);
+  auto tail = body.subspan(suffix, stop - suffix);
+  if (semantic && !tail.empty() && tail.front().is("requires"))
+    result.trailing_requires_key =
+        "requires " +
+        predicate(tail.subspan(1), def.func_pattern
+                                       ? def.func_pattern->trailing_constraint
+                                       : nullptr);
+  else
+    result.trailing_requires_key = key(tail, names);
   result.tail_key = ")" + result.trailing_requires_key + "$R " + result_type;
   result.value += result.tail_key;
   return result;
@@ -1230,8 +1261,10 @@ bool corresponding_templates(Context &ctx, const Template &a,
   const Template &second = a.explicit_object && !b.explicit_object ? a : b;
   auto first_names = a.explicit_object && !b.explicit_object ? right : left;
   auto second_names = a.explicit_object && !b.explicit_object ? left : right;
-  auto x = signature(first, std::move(first_names), false);
-  auto y = signature(second, std::move(second_names), mixed);
+  auto semantic =
+      a.semantic_constraint || b.semantic_constraint ? &ctx : nullptr;
+  auto x = signature(first, std::move(first_names), false, semantic);
+  auto y = signature(second, std::move(second_names), mixed, semantic);
   if (!x || !y)
     return false;
   if (compare_raw(*x, *y))
@@ -1351,15 +1384,18 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
 }
 
 namespace {
-bool merge_function_template(Template &previous, Template &def, bool in_class) {
+bool merge_function_template(Context &ctx, Template &previous, Template &def,
+                             bool in_class) {
   auto &kept = def.forward ? previous : def;
   auto &other = def.forward ? def : previous;
   const auto &loc = def.loc;
   auto a = enclosing_parameters(kept), b = enclosing_parameters(other);
   if (!equivalent(kept.params, other.params, a, b))
     return false;
-  auto left = signature(kept, std::move(a));
-  auto right = signature(other, std::move(b));
+  auto semantic =
+      kept.semantic_constraint || other.semantic_constraint ? &ctx : nullptr;
+  auto left = signature(kept, std::move(a), false, semantic);
+  auto right = signature(other, std::move(b), false, semantic);
   if (!left || !right || left->value != right->value ||
       left->ends.size() != right->ends.size())
     return false;
@@ -1625,7 +1661,7 @@ bool Parser::merge_redeclaration(Template &def,
           previous->variable || previous->guide || previous->friend_class ||
           (previous->scope != def.scope && !same_global_template(*previous)))
         continue;
-      if (!merge_function_template(*previous, def,
+      if (!merge_function_template(ctx, *previous, def,
                                    def.owner && !external_member))
         continue;
       if (exporting && !previous->exported)

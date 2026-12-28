@@ -2360,7 +2360,7 @@ Json ModuleDeclarations::json() const {
           pargs.push_back(describe(arg));
       row["partial_arguments"] = std::move(pargs);
     }
-    if (def.forward) {
+    if (def.forward && def.record) {
       row["forward"] = def.record->is_union   ? "union"
                        : def.record->is_class ? "class"
                                               : "struct";
@@ -2716,7 +2716,9 @@ Json ModuleDeclarations::json() const {
                 {"consteval", ft.is_consteval},
                 {"inline", ft.is_inline},
                 {"noexcept", ft.is_noexcept}};
-      if (ft.is_deleted)
+      if (def.forward)
+        frow["declaration_only"] = true;
+      else if (ft.is_deleted)
         frow["deleted"] = true;
       else
         frow["return_expr"] = ft.return_expr->json();
@@ -4044,6 +4046,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       bool is_noexcept = frow.at("noexcept").boolean();
       bool is_deleted =
           !frow.get("deleted").null() && frow.at("deleted").boolean();
+      entry.forward = !frow.get("declaration_only").null() &&
+                      frow.at("declaration_only").boolean();
+      require(!(entry.forward && is_deleted));
       string del_msg;
       if (!frow.get("deletion_message").null()) {
         del_msg = frow.at("deletion_message").str();
@@ -4062,7 +4067,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
       auto cur_method_pack = reader.parameters(
           frow, entry.parameters, ft.params, ParameterForm::FreeTemplate);
-      if (is_deleted) {
+      if (entry.forward || is_deleted) {
         require(frow.get("return_expr").null());
       } else {
         ft.return_expr = reader.value(frow.at("return_expr"), entry.parameters,
@@ -4083,7 +4088,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       if (!frow.get("noexcept_expr").null()) {
         require(!is_noexcept);
         ft.noexcept_expr =
-            reader.value(frow.at("noexcept_expr"), entry.parameters);
+            reader.value(frow.at("noexcept_expr"), entry.parameters, {}, false,
+                         ft.params.size(), false, false, false, false, false,
+                         cur_method_pack);
       }
       entry.function = std::move(ft);
     } else

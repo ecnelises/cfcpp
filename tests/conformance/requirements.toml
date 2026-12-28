@@ -4965,6 +4965,30 @@ positive = ["templates/noexcept-rebind-both", "templates/noexcept-rebind-call", 
 negative = ["diagnostics/noexcept-rebind-conflict"]
 boundary = ["templates/noexcept-rebind-explicit", "templates/noexcept-rebind-omitted", "templates/noexcept-rebind-discard"]
 
+[module-function-declaration-image]
+clause = "temp.inst"
+claim = "Form a specialization of an imported function template declaration without a body and complete the pending calls, addresses or overloads after the definition."
+support = "partial"
+positive = ["modules/semantic-fwd-value", "modules/semantic-fwd-pointer", "modules/semantic-fwd-reference", "modules/semantic-fwd-multiple", "modules/semantic-fwd-overload", "modules/semantic-fwd-pack", "modules/semantic-fwd-namespace", "modules/semantic-fwd-dependent-call"]
+negative = ["diagnostics/module-fwd-result", "diagnostics/module-fwd-unsatisfied"]
+boundary = ["modules/semantic-fwd-unevaluated", "modules/semantic-fwd-specialization", "modules/semantic-fwd-redeclare", "modules/semantic-fwd-address"]
+
+[module-function-declaration-matching]
+clause = "temp.over.link"
+claim = "Match a definition to a global template after reconstructing its declared result, defaults, head and trailing constraint from the imported signature."
+support = "partial"
+positive = ["modules/semantic-fwd-head", "modules/semantic-fwd-trailing", "modules/semantic-fwd-combined", "modules/semantic-fwd-parameter-requires", "modules/semantic-fwd-trailing-type", "modules/semantic-fwd-constexpr", "modules/semantic-fwd-deduced"]
+negative = ["diagnostics/module-attach-global-function-twice"]
+boundary = ["modules/semantic-fwd-fallback", "modules/semantic-fwd-parameter-default", "modules/semantic-fwd-template-default", "modules/semantic-fwd-dependent-default"]
+
+[module-function-declaration-exceptions]
+clause = "except.spec"
+claim = "Preserve the exception condition of a function template in a declaration image and compare that expression with the one on a later definition."
+support = "partial"
+positive = ["modules/semantic-fwd-condition", "modules/semantic-fwd-conjunction", "modules/semantic-fwd-parameter-exception"]
+negative = ["diagnostics/module-fwd-condition-change", "diagnostics/module-fwd-exception-change"]
+boundary = ["modules/semantic-fwd-unary", "modules/semantic-fwd-handler"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

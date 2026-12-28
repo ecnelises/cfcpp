@@ -272,6 +272,10 @@ library requirement with a reproducible example.
    overloads out of the importer's lookup set.
    Global templates can be [completed in an importer](../tests/conformance/cases/modules/attach-global-pointer.cpp)
    with the identity of existing specializations preserved.
+   Imported [function template declarations](../tests/conformance/cases/modules/semantic-fwd-overload.cpp)
+   also support pending calls, [dependent defaults](../tests/conformance/cases/modules/semantic-fwd-dependent-default.cpp)
+   and [exception conditions](../tests/conformance/cases/modules/semantic-fwd-condition.cpp)
+   after removing the interface source.
    [Global module definitions](../tests/conformance/cases/modules/global-link-bridge.cpp)
    link to ordinary callers on both x64 Windows profiles, including
    [mixed MSVC objects](../tests/msvc.py) on the Microsoft ABI.

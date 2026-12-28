@@ -325,7 +325,9 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                     {"consteval", fp.is_consteval},
                     {"inline", fp.is_inline},
                     {"noexcept", fp.is_noexcept}};
-          if (fp.is_deleted)
+          if (t->forward)
+            frow["declaration_only"] = true;
+          else if (fp.is_deleted)
             frow["deleted"] = true;
           else
             frow["return_expr"] = fp.return_expr->json();

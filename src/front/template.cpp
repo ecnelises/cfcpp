@@ -3477,7 +3477,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.is_deleted = fp.is_deleted;
   f.deletion_message = fp.deletion_message;
   f.inline_decl = !fp.is_deleted && (fp.is_inline || f.constant || def.owner);
-  f.defined = true;
+  f.defined = !def.forward;
   f.instantiated = true;
   f.function_template = true;
   f.constrained = constrained || bool(fp.trailing_constraint);
@@ -3514,7 +3514,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
         entry,
         ExceptionCondition{signature.defer(fp.noexcept_expr, template_depth),
                            entry->self, nullptr});
-  if (!fp.is_deleted)
+  if (!fp.is_deleted && !def.forward)
     ctx.delayed.emplace(entry, signature.defer(fp.return_expr, template_depth));
 }
 

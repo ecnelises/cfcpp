@@ -816,9 +816,9 @@ outside a linkage specification. In the [header tests](../tests/modules.py)
 the importer sees the exported overload and can introduce its own.
 The parser records which files introduce each overload so that the
 other declarations from the private header stay hidden. Forward
-declarations of function and variable templates still need source replay.
-Merging declarations across independent providers and out-of-class
-definitions needs more work.
+declarations of variable templates still need source replay. Merging
+declarations across independent providers and out-of-class definitions
+needs more work.
 
 When both declarations belong to the global module, the lookup prefix
 can differ between the importer and the provider. The first declaration
@@ -896,6 +896,25 @@ and receiver evaluation. Failure to form a member template-id in a
 [dependent requirement](../tests/conformance/cases/modules/semantic-memberid-requirement.cpp)
 makes the requirement false. Qualified base calls, member variable
 template-ids and arbitrary conversion-function-ids can still require replay.
+
+A [function template declaration](../tests/conformance/cases/modules/units/semantic_fwd_multiple.cppm)
+sets `declaration_only` in the image's function entry. It carries a
+signature without a return expression. The reader rejects a body or
+a deletion flag on that declaration. An importer can take the
+[address of a specialization](../tests/conformance/cases/modules/semantic-fwd-address.cpp)
+or request several specializations before supplying their definition.
+A [use in sizeof](../tests/conformance/cases/modules/semantic-fwd-unevaluated.cpp)
+can require only the declared return type.
+
+The declaration stores [default arguments](../tests/conformance/cases/modules/semantic-fwd-dependent-default.cpp),
+[constraints](../tests/conformance/cases/modules/semantic-fwd-combined.cpp)
+and the [exception condition](../tests/conformance/cases/modules/semantic-fwd-parameter-exception.cpp)
+as expressions with positional references to parameters. The importer
+compares these predicates with the corresponding expressions in the
+definition, accounting for grouping added by the reader. Changing the
+[exception specification](../tests/conformance/cases/diagnostics/module-fwd-condition-change.cpp)
+remains an error. The [module tests](../tests/modules.py) compare
+diagnostics after deleting the provider source.
 
 A [forward declaration](../tests/conformance/cases/modules/semantic-template-incomplete.cpp)
 of a class template stores its class-key in `forward` and omits the

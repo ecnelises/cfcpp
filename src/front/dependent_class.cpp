@@ -136,7 +136,7 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
 
 bool parse_paren_value(Context &ctx, const Template &def,
                        std::span<const Token> toks, size_t &pos,
-                       ValuePattern &out) {
+                       ValuePattern &out, ValueScope names = {}) {
   if (pos >= toks.size() || !toks[pos].is("("))
     return false;
   int pdepth = 0;
@@ -153,7 +153,8 @@ bool parse_paren_value(Context &ctx, const Template &def,
   if (close >= toks.size() || pdepth != 0 || close <= pos + 1)
     return false;
   auto expr =
-      DependentValue::parse(ctx, def, toks.subspan(pos + 1, close - pos - 1));
+      DependentValue::parse(ctx, def, toks.subspan(pos + 1, close - pos - 1),
+                            ValueForm::Expression, names);
   if (!expr)
     return false;
   out = std::move(expr);
@@ -2332,8 +2333,8 @@ std::shared_ptr<const DependentFunction>
 DependentFunction::parse(Context &ctx, const Template &def) {
   auto body = std::span(def.body);
   if (def.record || def.alias || def.variable || def.guide || def.constructor ||
-      def.forward || def.partial || def.owner || def.friend_class ||
-      def.params.empty() || body.size() < 7)
+      def.partial || def.owner || def.friend_class || def.params.empty() ||
+      body.size() < 5)
     return {};
   if (!supported_template_parameters(def.params, true))
     return {};
@@ -2388,13 +2389,19 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   }
   if (close_p >= body.size() || pdepth != 0)
     return {};
+  auto fn = std::make_shared<DependentFunction>();
+  auto plist = body.subspan(scan + 1, close_p - (scan + 1));
+  ParameterNames params;
+  if (!params.parse(ctx, def, plist, fn->params, ParameterForm::FreeTemplate))
+    return {};
+  ValueScope names{.method_params = params.names, .method_packs = params.packs};
   size_t tail = close_p + 1;
   bool is_noexcept = false;
   ValuePattern noexcept_expr;
   if (tail < body.size() && body[tail].is("noexcept")) {
     ++tail;
     if (tail < body.size() && body[tail].is("(")) {
-      if (!parse_paren_value(ctx, def, body, tail, noexcept_expr))
+      if (!parse_paren_value(ctx, def, body, tail, noexcept_expr, names))
         return {};
     } else {
       is_noexcept = true;
@@ -2414,8 +2421,9 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       return {};
     ++tail;
     int pd = 0, bd = 0, brd = 0;
-    while (tail < body.size() &&
-           (pd || bd || brd || (!body[tail].is("{") && !body[tail].is("=")))) {
+    while (tail < body.size() && (pd || bd || brd ||
+                                  (!body[tail].is("{") && !body[tail].is("=") &&
+                                   !body[tail].is(";")))) {
       if (body[tail].is("("))
         ++pd;
       else if (body[tail].is(")") && pd > 0)
@@ -2433,6 +2441,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (pd || bd || brd)
       return {};
   }
+  bool declaration_only = tail + 1 == body.size() && body[tail].is(";");
   bool is_deleted = false;
   string deletion_message;
   size_t ret_start = 0, ret_end = 0;
@@ -2464,7 +2473,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
     if (k + 1 != body.size() || !body[k].is(";"))
       return {};
     is_deleted = true;
-  } else {
+  } else if (!declaration_only) {
     if (tail + 1 >= body.size() || !body[tail].is("{"))
       return {};
     int bdepth = 0;
@@ -2506,7 +2515,6 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       return {};
     parsed_res = std::move(*res_type);
   }
-  auto fn = std::make_shared<DependentFunction>();
   fn->loc = fname_tok.loc;
   fn->result = std::move(parsed_res);
   fn->deduced_result = deduced_result;
@@ -2517,18 +2525,13 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   fn->is_deleted = is_deleted;
   fn->deletion_message = std::move(deletion_message);
   fn->noexcept_expr = std::move(noexcept_expr);
-  auto plist = body.subspan(scan + 1, close_p - (scan + 1));
-  ParameterNames params;
-  if (!params.parse(ctx, def, plist, fn->params, ParameterForm::FreeTemplate))
-    return {};
-  ValueScope names{.method_params = params.names, .method_packs = params.packs};
   if (!def.trailing.empty()) {
     fn->trailing_constraint = DependentValue::parse(
         ctx, def, def.trailing, ValueForm::Expression, names);
     if (!fn->trailing_constraint)
       return {};
   }
-  if (!is_deleted) {
+  if (!is_deleted && !declaration_only) {
     auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
     bool is_deduced = fn->deduced_result != DeducedType::None;
     bool is_void = !is_deduced && fn->result.fixed &&
@@ -2941,7 +2944,10 @@ void emit_canonical_value(Tokens &out, const Template &def,
     emit_canonical_value(out, def, *v.third);
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.left && !v.right) {
-    out.push_back({Kind::Punct, v.op, v.loc});
+    if (v.op == "sizeof-expr")
+      emit_canonical_id(out, "sizeof", v.loc);
+    else
+      out.push_back({Kind::Punct, v.op, v.loc});
     out.push_back({Kind::Punct, "(", v.loc});
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, ")", v.loc});

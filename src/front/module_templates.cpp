@@ -369,6 +369,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     } else if (def->func_pattern) {
       auto &fp = *def->func_pattern;
       entry.declaration = fp.loc;
+      entry.forward = def->forward;
       FunctionTemplate ft;
       ft.deduced_result = fp.deduced_result;
       if (fp.deduced_result == DeducedType::None)
@@ -1090,8 +1091,9 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
         invalid(entry.location, "concept constraint");
     } else if (entry.function) {
       auto &ft = *entry.function;
-      if ((!ft.is_deleted && !ft.return_expr) ||
-          (ft.is_deleted && ft.return_expr) ||
+      bool has_body = !entry.forward && !ft.is_deleted;
+      if ((entry.forward && ft.is_deleted) ||
+          has_body != bool(ft.return_expr) ||
           (ft.is_constexpr && ft.is_consteval) ||
           (ft.is_noexcept && ft.noexcept_expr) ||
           (!ft.deletion_message.empty() &&
@@ -1113,6 +1115,8 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
       fp->is_deleted = ft.is_deleted;
       fp->deletion_message = ft.deletion_message;
       fp->noexcept_expr = rebind_expression(ft.noexcept_expr, ctx, scope);
+      if (fp->noexcept_expr || fp->trailing_constraint)
+        def.semantic_constraint = true;
       def.body = fp->canonical_signature(def);
       if (fp->trailing_constraint)
         def.trailing = fp->trailing_constraint->canonical_tokens(def);

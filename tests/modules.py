@@ -3587,7 +3587,7 @@ export int run() {return f(Item{v}.i);}""")
             flags = ("--target=vm", "-std=c++20")
             base = self.sources.parent / "diagnostics"
             for name in ("func", "fstat", "fns", "fext", "obj", "objd", "record",
-                         "recorddef", "enum", "enumdef", "temp", "atpl", "classlink",
+                         "recorddef", "enum", "enumdef", "temp", "atpl", "ftpl", "classlink",
                          "fdmi", "fdmi2", "fdmi3", "fdmi4", "fdiffnt", "vtmi", "fcon"):
                 with self.subTest(name=name):
                     module = "attach_cross_" + name
@@ -3829,10 +3829,74 @@ int main() { return run(N::X{}); }
         def test_semantic_global_templates(self):
             for case in ("class", "alias", "prototype", "argument", "pack",
                          "dependent-default", "several", "member", "partial",
-                         "write", "qualified", "lookup"):
+                         "write", "qualified", "lookup", "function", "address",
+                         "early-call"):
                 with self.subTest(case=case):
                     self.check_semantic_program("attach_global_" + case.replace("-", "_"),
                                                 "attach-global-" + case)
+
+        def test_semantic_forward_functions(self):
+            for case in ("overload", "multiple", "pack", "dependent-default",
+                         "address", "specialization", "unevaluated", "handler",
+                         "combined", "parameter-requires", "parameter-exception"):
+                with self.subTest(case=case):
+                    self.check_semantic_program("semantic_fwd_" + case.replace("-", "_"),
+                                                "semantic-fwd-" + case)
+
+            flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
+            module = "semantic_fwd_parameter_exception"
+            self.write("use.cpp", f"import {module};")
+            self.fixture(module + ".cppm")
+            self.invoke("", "--target=vm", "-std=c++20", "--precompile",
+                        "--module-semantic-only", module + ".cppm", "-o", "api.cfmi")
+            (self.path / (module + ".cppm")).unlink()
+            saved = (self.path / "api.cfmi").read_text()
+            self.invoke("", *flags, "--module-file=api.cfmi", "use.cpp")
+            for kind in ("missing", "deleted", "body", "index", "type"):
+                with self.subTest(kind=kind):
+                    unit = json.loads(saved)
+                    row = unit["units"][0]
+                    self.assertNotIn("tokens", row)
+                    fn = row["declarations"]["templates"][0]["function"]
+                    self.assertTrue(fn["declaration_only"])
+                    self.assertNotIn("return_expr", fn)
+                    self.assertNotIn("deleted", fn)
+                    expr = fn["noexcept_expr"]
+                    self.assertEqual(expr["left"]["operand"]["index"], 0)
+                    if kind == "missing":
+                        del fn["declaration_only"]
+                    elif kind == "deleted":
+                        fn["deleted"] = True
+                    elif kind == "body":
+                        fn["return_expr"] = expr["right"]
+                    elif kind == "index":
+                        expr["left"]["operand"]["index"] = 1
+                    else:
+                        fn["declaration_only"] = "true"
+                    self.write("bad.cfmi", json.dumps(unit))
+                    self.diagnostic("E.module.image", *flags,
+                                    "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_forward_redeclarations(self):
+            flags = ("--target=vm", "-std=c++20")
+            base = self.sources.parent / "diagnostics"
+            for case, code in (("condition-change", "E.except.spec"),
+                               ("exception-change", "E.except.spec"),
+                               ("result", "E.sema"),
+                               ("unsatisfied", "E.overload.none")):
+                with self.subTest(case=case):
+                    provider = "semantic_fwd_" + case.replace("-", "_") + ".cppm"
+                    user = "module-fwd-" + case + ".cpp"
+                    self.write(provider, (base / "units" / provider).read_text())
+                    self.write(user, (base / user).read_text())
+                    direct = self.diagnostic(code, *flags, "-fsyntax-only",
+                                             provider, user)
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                provider, "-o", "api.cfmi")
+                    (self.path / provider).unlink()
+                    self.assertEqual(direct, self.diagnostic(
+                        code, *flags, "-fsyntax-only",
+                        "--module-file=api.cfmi", user))
 
         def test_semantic_instantiated_templates(self):
             # A generated specialization must not enter ordinary lookup as
@@ -8499,11 +8563,35 @@ int detail(int x);
                             "--module-file=api.cfmi", "use.cpp")
             self.diagnostic("E.module.target", "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
 
+        def test_semantic_forward_signature(self):
+            # Preserve the original declaration that required token replay.
+            self.write("api.cppm", "export module api;\nexport template<class T> T f(T x);")
+            self.invoke("", "--precompile", "api.cppm")
+            image = json.loads(self.invoke("", "--precompile", "--module-semantic-only",
+                                           "api.cppm"))
+            self.assertEqual(image["format"], "cfcpp.semantic/1")
+            self.assertNotIn("tokens", image["units"][0])
+            pattern = image["exports"][0]["patterns"][0]
+            self.assertTrue(pattern["forward"])
+            self.assertTrue(pattern["function"]["declaration_only"])
+            self.assertNotIn("return_expr", pattern["function"])
+            self.write("api.cfmi", json.dumps(image))
+            (self.path / "api.cppm").unlink()
+            flags = ("--module-file=api.cfmi",)
+            self.write("use.cpp", """import api;
+static_assert(sizeof(f(0)) == sizeof(int));
+static_assert(sizeof(f(0L)) == sizeof(long));
+int main() {return 42;}""")
+            self.invoke("", *flags, "use.cpp", "-o", "app")
+            self.assertEqual(subprocess.run([self.path / "app"], timeout=15).returncode, 42)
+            self.write("use.cpp", "import api; template<class U> U f(U x){return x;}")
+            self.diagnostic("E.module.redeclaration", *flags, "-fsyntax-only", "use.cpp")
+
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "int f(); inline int x = f();",
                          "int f(); const int &ref = f();",
                          "static int ext(); struct X{int a = ext();};",
-                         "export template<class T> T f(T x);",
+                         "export template<class T> T f(T x, ...);",
                          "export template<class T> struct A { T f(); };",
                          "struct S { int x; constexpr S(int v) : x(v) {} private: int p = 0; }; export template<S V> using A = int;",
                          "export constexpr int g(int n){int s=0; for(int i=0;i<n;++i) s+=i; return s;}",
