@@ -4352,6 +4352,14 @@ years = [20, 23, 26]
 positive = ["library/charconv-significand", "library/charconv-hex"]
 boundary = ["library/charconv-significand-subnormal", "library/charconv-tie"]
 
+[distribution-stream-state]
+clause = "rand.req.dist"
+claim = "Transfer discrete and piecewise distribution state after a successful extraction and preserve the previous parameters and stream formatting when extraction fails."
+support = "partial"
+years = [20, 23, 26]
+positive = ["library/random-weight-stream"]
+boundary = ["library/random-weight-replace"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -22,11 +22,11 @@ template <class G> size_t choose_mass(G &gen, const vector<double> &cdf) {
 }
 inline double weight_scale(const vector<double> &weights) {
   double scale = 0;
-  for (size_t i = 0; i < weights.size(); ++i) {
-    if (!(weights[i] >= 0 && std::isfinite(weights[i])))
+  for (double w : weights) {
+    if (!(w >= 0 && std::isfinite(w)))
       return 0;
-    if (weights[i] > scale)
-      scale = weights[i];
+    if (w > scale)
+      scale = w;
   }
   return scale;
 }
@@ -75,6 +75,7 @@ public:
       if (!scale)
         return false;
       __probabilities.clear();
+      __probabilities.reserve(__weights.size());
       for (size_t i = 0; i < __weights.size(); ++i)
         __probabilities.push_back(__weights[i] / scale);
       __cdf = __probabilities;
@@ -92,11 +93,13 @@ public:
         __weights.push_back(double(*first));
       __builtin_cfcpp_precondition(__prepare());
     }
-    param_type(initializer_list<double> weights)
-        : param_type(weights.begin(), weights.end()) {}
+    param_type(initializer_list<double> weights) : __weights(weights) {
+      __builtin_cfcpp_precondition(__prepare());
+    }
     template <class F>
     param_type(size_t count, double low, double high, F weight) {
       if (count) {
+        __weights.reserve(count);
         double step = (high - low) / count;
         for (size_t i = 0; i < count; ++i)
           __weights.push_back(weight(low + i * step + step / 2));

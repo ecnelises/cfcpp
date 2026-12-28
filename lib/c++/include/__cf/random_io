@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <iosfwd>
+#include <type_traits>
 
 namespace std {
 namespace __cf {
@@ -43,9 +44,14 @@ template <class C, class T, class E>
 basic_istream<C, T> &operator>>(basic_istream<C, T> &in, E &engine) {
   __cf::RandomFormat<basic_istream<C, T>> guard(in, false);
   E next = engine;
-  if (next.__read(in))
-    engine = next;
-  else
+  if (next.__read(in)) {
+    // Commit the validated state without allocating a second copy of
+    // the distribution tables. Adaptors can wrap copy-only engines.
+    if constexpr (is_nothrow_move_assignable_v<E>)
+      engine = static_cast<E &&>(next);
+    else
+      engine = next;
+  } else
     in.setstate(in.failbit);
   return in;
 }

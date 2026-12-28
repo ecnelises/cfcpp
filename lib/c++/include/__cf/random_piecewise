@@ -10,9 +10,11 @@ public:
     vector<double> __weights, __cdf;
     void __unit() {
       __bounds.clear();
+      __bounds.reserve(2);
       __bounds.push_back(0);
       __bounds.push_back(1);
       __weights.clear();
+      __weights.reserve(1 + __CF_LINEAR);
       __weights.push_back(1);
 #if __CF_LINEAR
       __weights.push_back(1);
@@ -34,6 +36,8 @@ public:
                                          : 1;
       __cdf.clear();
       __density.clear();
+      __cdf.reserve(n);
+      __density.reserve(__weights.size());
       for (size_t i = 0; i < n; ++i) {
         if (!(__bounds[i] < __bounds[i + 1]) || !std::isfinite(__bounds[i]) ||
             !std::isfinite(__bounds[i + 1]))
@@ -59,7 +63,9 @@ public:
     }
     template <class F> void __evaluate(F &weight) {
       if (__bounds.size() >= 2) {
-        for (size_t i = 0; i < __bounds.size() - 1 + __CF_LINEAR; ++i) {
+        const size_t n = __bounds.size() - 1 + __CF_LINEAR;
+        __weights.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
 #if __CF_LINEAR
           __weights.push_back(weight(__bounds[i]));
 #else
@@ -77,11 +83,14 @@ public:
     template <class B, class W> param_type(B first, B last, W weights) {
       for (; first != last; ++first)
         __bounds.push_back(*first);
-      if (__bounds.size() >= 2)
-        for (size_t i = 0; i < __bounds.size() - 1 + __CF_LINEAR; ++i) {
+      if (__bounds.size() >= 2) {
+        const size_t n = __bounds.size() - 1 + __CF_LINEAR;
+        __weights.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
           __weights.push_back(double(*weights));
           ++weights;
         }
+      }
       __builtin_cfcpp_precondition(__prepare());
     }
     template <class F>
