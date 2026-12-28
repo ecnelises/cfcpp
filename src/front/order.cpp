@@ -341,6 +341,15 @@ bool Parser::more_constrained(const Template &a, const Template &b,
                              const Mapping &bindings) {
             if (param.type && !param.template_params)
               return normalize_template_type(head, tokens, 0, &bindings.tokens);
+            if (param.template_params &&
+                param.template_kind == TemplateKind::Type && !tokens.empty() &&
+                !bindings.tokens.contains(tokens.front().text)) {
+              auto ref = TemplateMatch::template_reference(
+                  ctx, head, param, tokens, head.params.size());
+              if (ref && ref->fixed)
+                return Tokens{{Kind::Id, ref->fixed->deduction->name,
+                               tokens.front().loc}};
+            }
             if (!param.type) {
               if (auto value = map_constant(head, tokens, bindings, target,
                                             param, mapped))

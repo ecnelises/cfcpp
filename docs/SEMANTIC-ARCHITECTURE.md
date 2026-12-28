@@ -478,6 +478,21 @@ omitted arguments can be projected from bound defaults in the
 declaring head without loading the original source. More complex
 dependent declarators and arbitrary expression equivalence remain open.
 
+For [template arguments](../tests/conformance/cases/templates/constraint-template-entity.cpp),
+compare the declarations named by each mapping as specified in
+[temp.constr.atomic](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.atomic)
+and [temp.type](https://timsong-cpp.github.io/cppwp/n5050/temp.type).
+A qualified name and a namespace alias can denote the same template.
+Identical local names in two namespaces can denote different templates.
+Fill missing [arguments of a class template-id](../tests/conformance/cases/templates/constraint-class-defaults.cpp)
+in order. At a use of a [template template parameter](../tests/conformance/cases/templates/constraint-head-defaults.cpp),
+apply the defaults in its own parameter list first, as specified by
+[temp.param](https://timsong-cpp.github.io/cppwp/n5050/temp.param).
+In the C++20 control for this case GCC 14 and Clang 19 picked the
+overload using that default. MSVC 19.52 diagnosed ambiguity in the
+positive case and accepted the [reduced negative case](../tests/conformance/cases/diagnostics/constraint-head-defaults.cpp)
+that compares against the argument template's default.
+
 For [constant arguments](../tests/conformance/cases/templates/constraint-value-default.cpp)
 with a known parameter type or a plain `auto` placeholder, the ordering
 pass uses the [specialization binder](../src/front/template.cpp) in the

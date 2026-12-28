@@ -4326,6 +4326,15 @@ positive = ["modules/semantic-storage", "modules/semantic-array-storage"]
 negative = ["diagnostics/module-storage-deleted"]
 boundary = ["modules/semantic-placement"]
 
+[constraint-template-identity]
+clause = "temp.constr.atomic"
+claim = "Compare template names and class template-ids in composed atomic mappings by the declared template. Apply dependent defaults at their own parameter head and preserve qualified names through alias substitution."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/constraint-template-entity", "templates/constraint-class-defaults"]
+negative = ["diagnostics/constraint-template-entity", "diagnostics/constraint-class-entity", "diagnostics/constraint-head-defaults"]
+boundary = ["templates/constraint-head-defaults"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

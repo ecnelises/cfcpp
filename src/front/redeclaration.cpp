@@ -789,6 +789,7 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
       out.push_back(lexical.pop());
       continue;
     }
+    auto first = lexical.pos;
     auto start_loc = lexical.peek().loc;
     string id = lexical.take("::") ? "::" : "";
     while (lexical.peek().id()) {
@@ -798,12 +799,15 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
       id += "::";
       lexical.take("template");
     }
-    bool is_param = !id.contains("::") &&
-                    std::ranges::find(def.params, id, &TemplateParam::name) !=
-                        def.params.end();
+    auto root = id.substr(0, id.find("::"));
+    auto parameter = std::ranges::find(def.params, root, &TemplateParam::name);
+    bool dependent =
+        parameter != def.params.end() || (bindings && bindings->contains(root));
+    bool is_param = parameter != def.params.end() && root == id;
     // Qualify the mapped type as a whole. For example, if P denotes T*,
     // const P is T* const. Plain token replacement would give const T*.
-    if (bindings && is_param && bindings->contains(id)) {
+    if (bindings && is_param && bindings->contains(id) &&
+        !(parameter->template_params && lexical.is("<"))) {
       while (lexical.is("const") || lexical.is("volatile")) {
         if (lexical.take("const"))
           pending_c = true;
@@ -815,89 +819,120 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
       continue;
     }
     if (lexical.is("<")) {
+      auto written =
+          std::span(lexical.tokens).subspan(first, lexical.pos - first);
       auto actual = lexical.template_args();
-      const Template *alias_def = nullptr;
-      if (!is_param) {
-        for (auto &path : lexical.paths(id)) {
-          auto it = ctx.generic.find(path);
-          if (it == ctx.generic.end())
-            continue;
-          for (auto d : it->second)
-            if (d->alias) {
-              alias_def = d;
+      // Keep the template's declaration identity, including through a
+      // template template argument, instead of comparing local spellings.
+      const Template *primary = nullptr;
+      auto find_primary = [&](const string &path) {
+        auto found = ctx.generic.find(path);
+        if (found == ctx.generic.end())
+          return false;
+        for (auto *candidate : found->second)
+          if (!candidate->partial && (candidate->alias || candidate->record)) {
+            primary = candidate;
+            break;
+          }
+        return true;
+      };
+      if (is_param && bindings && bindings->contains(id)) {
+        auto &mapped = bindings->at(id);
+        if (mapped.size() == 1)
+          find_primary(mapped.front().text);
+      } else if (!dependent) {
+        if (!ctx.namespace_alias.empty() && id.contains("::")) {
+          TemplateParam expected;
+          expected.template_params.emplace();
+          auto ref = TemplateMatch::template_reference(
+              ctx, def, expected, written, def.params.size());
+          if (ref && ref->fixed)
+            primary = ref->fixed->deduction;
+        }
+        if (!primary)
+          for (auto &path : lexical.paths(id, true))
+            if (find_primary(path))
               break;
-            }
-          break;
-        }
       }
-      if (alias_def) {
-        bool ok = true;
-        Map<Tokens> replacements;
-        size_t index = 0;
-        for (auto &param : alias_def->params) {
-          if (param.pack) {
-            ok = false;
-            break;
+      // Explicit arguments belong to the using scope. Bind defaults
+      // successively in the declaring scope, before expanding an alias.
+      bool expansion = false;
+      for (auto &arg : actual) {
+        if (!arg.empty() && arg.back().is("..."))
+          expansion = true;
+        arg = normalize_template_type(def, std::move(arg), depth + 1, bindings);
+      }
+      auto complete = [&](const Template &head, Map<Tokens> &values) {
+        size_t i = 0;
+        for (auto &param : head.params) {
+          if (param.pack)
+            return false;
+          if (i == actual.size()) {
+            if (!param.has_default() || expansion)
+              return false;
+            auto value = normalize_template_type(
+                head, param.default_tokens(head), depth + 1, &values);
+            actual.push_back(std::move(value));
           }
-          Tokens value;
-          if (index < actual.size())
-            value = normalize_template_type(def, std::move(actual[index++]),
-                                            depth + 1, bindings);
-          else if (param.has_default()) {
-            value = normalize_template_type(*alias_def,
-                                            param.default_tokens(*alias_def),
-                                            depth + 1, &replacements);
-          } else {
-            ok = false;
-            break;
-          }
-          replacements.emplace(param.name, std::move(value));
+          values[param.name] = actual[i++];
         }
-        if (ok && index == actual.size()) {
-          Tokens rhs;
-          auto eq = std::ranges::find(alias_def->body, "=", &Token::text);
-          if (eq != alias_def->body.end() && !alias_def->body.empty() &&
-              alias_def->body.back().is(";"))
-            rhs.assign(eq + 1, alias_def->body.end() - 1);
-          else if (alias_def->alias_type) {
-            if (auto projected =
-                    TemplateMatch::project(*alias_def->alias_type, *alias_def))
-              rhs = std::move(*projected);
-            else
-              ok = false;
-          } else
-            ok = false;
-          if (ok) {
-            rhs = normalize_template_type(*alias_def, std::move(rhs), depth + 1,
-                                          &replacements);
-            bool trail_c = false, trail_v = false;
-            while (lexical.is("const") || lexical.is("volatile")) {
-              if (lexical.take("const"))
-                trail_c = true;
-              else if (lexical.take("volatile"))
-                trail_v = true;
-            }
-            rhs = apply_cv(std::move(rhs), pending_c || trail_c,
-                           pending_v || trail_v, start_loc);
-            out.insert(out.end(), rhs.begin(), rhs.end());
-            continue;
+        return i == actual.size();
+      };
+      // The parameter's head may supply a different default from the
+      // argument template. Apply it first, with the outer bindings.
+      if (is_param && parameter->template_params &&
+          actual.size() < parameter->template_params->size()) {
+        auto inner = parameter->parameter_head(start_loc);
+        inner.environment = def.environment;
+        Map<Tokens> values;
+        if (bindings)
+          values = *bindings;
+        complete(inner, values);
+      }
+      Map<Tokens> replacements;
+      bool complete_args = false;
+      if (primary && (primary->alias || actual.size() < primary->params.size()))
+        complete_args = complete(*primary, replacements);
+      if (complete_args && primary->alias) {
+        Tokens rhs;
+        auto eq = std::ranges::find(primary->body, "=", &Token::text);
+        if (eq != primary->body.end() && primary->body.back().is(";"))
+          rhs.assign(eq + 1, primary->body.end() - 1);
+        else if (primary->alias_type) {
+          if (auto projected =
+                  TemplateMatch::project(*primary->alias_type, *primary))
+            rhs = std::move(*projected);
+        }
+        if (!rhs.empty()) {
+          rhs = normalize_template_type(*primary, std::move(rhs), depth + 1,
+                                        &replacements);
+          while (lexical.is("const") || lexical.is("volatile")) {
+            if (lexical.take("const"))
+              pending_c = true;
+            else if (lexical.take("volatile"))
+              pending_v = true;
           }
+          rhs = apply_cv(std::move(rhs), pending_c, pending_v, start_loc);
+          out.insert(out.end(), rhs.begin(), rhs.end());
+          continue;
         }
       }
       emit_pending(start_loc);
-      emit_id(id, start_loc);
+      if (primary)
+        out.push_back({Kind::Id, primary->name, start_loc});
+      else
+        emit_id(id, start_loc);
       out.push_back({Kind::Punct, "<", start_loc});
       for (size_t ai = 0; ai < actual.size(); ++ai) {
         if (ai)
           out.push_back({Kind::Punct, ",", start_loc});
-        auto part = normalize_template_type(def, std::move(actual[ai]),
-                                            depth + 1, bindings);
+        auto &part = actual[ai];
         out.insert(out.end(), part.begin(), part.end());
       }
       out.push_back({Kind::Punct, ">", start_loc});
       continue;
     }
-    if (!is_param) {
+    if (!dependent) {
       if (auto resolved = lexical.lookup_type(id, false)) {
         auto expanded = type_to_tokens(resolved, start_loc);
         bool trail_c = false, trail_v = false;
