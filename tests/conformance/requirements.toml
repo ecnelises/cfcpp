@@ -4468,6 +4468,15 @@ positive = ["modules/semantic-value-parameter", "modules/semantic-value-default"
 negative = ["diagnostics/module-value-narrowing", "diagnostics/module-bound-head"]
 boundary = ["modules/semantic-value-pack", "modules/semantic-value-deep", "modules/semantic-value-inner", "modules/semantic-bound-level", "modules/semantic-bound-class", "modules/semantic-bound-enum", "modules/semantic-bound-reference", "modules/semantic-bound-address"]
 
+[template-structural-member-identity]
+clause = "temp.arg.nontype"
+claim = "Keep the member pointer adjustment, null representation and active anonymous union variant in the identity and representation of a template parameter object."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/member-object-adjust", "templates/anonymous-object-identity"]
+negative = ["diagnostics/member-object-ambiguous"]
+boundary = ["templates/member-object-paths", "templates/member-object-null"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -274,11 +274,13 @@ struct Decoration {
   // it with the current tables so repeated names and parameter types can
   // refer back to earlier arguments in the same template-id.
   void template_function(const string &symbol, Record *owner = nullptr,
-                         int displacement = 0) {
+                         int displacement = 0, bool structural = false) {
     auto f = std::ranges::find(ctx.functions, symbol, &Function::symbol);
     if (f == ctx.functions.end() || f->unit_local() || f->function_template ||
         f->constrained || f->implicit_object() != bool(owner) ||
-        (owner && !method_base(owner, f->owner, displacement)) ||
+        (owner &&
+         (structural ? owner->offset_to(f->owner, false) != displacement
+                     : !method_base(owner, f->owner, displacement))) ||
         (!f->c_link && !symbol.starts_with("?"))) {
       valid = false;
       return;
@@ -337,18 +339,25 @@ struct Decoration {
       number(uint32_t(value->bits));
       return;
     }
-    // The constant evaluator represents a method as a code relocation
-    // followed, under multiple inheritance, by a signed 32-bit adjustment.
     if (value->kind != N::Name || !value->var || !value->var->image ||
         value->var->image->bytes.size() != size_t(t->bytes)) {
       valid = false;
       return;
     }
-    auto &image = *value->var->image;
+    method_value(t, *value->var->image, 0, false);
+  }
+
+  void method_value(Ty t, const ir::Data &image, int at, bool structural) {
+    if (!t->ms_member || size_t(at) + t->bytes > image.bytes.size()) {
+      valid = false;
+      return;
+    }
+    // The constant evaluator represents a method as a code relocation
+    // followed, under multiple inheritance, by a signed 32-bit adjustment.
     bool multiple = t->bytes == 16;
     uint32_t delta = 0;
     for (int i = 0; i < t->bytes; ++i) {
-      auto byte = uint8_t(image.bytes[i]);
+      auto byte = uint8_t(image.bytes[at + i]);
       if (multiple && i >= 8 && i < 12)
         delta |= uint32_t(byte) << (8 * (i - 8));
       else if (byte) {
@@ -356,23 +365,61 @@ struct Decoration {
         return;
       }
     }
-    if (image.fixups.empty()) {
-      if (delta)
+    const ir::Fixup *code = nullptr;
+    for (auto &fix : image.fixups) {
+      if (fix.offset >= at + t->bytes || fix.offset + fix.width() <= at)
+        continue;
+      if (code || fix.offset != at || fix.addend || fix.rva || fix.hi >= 0 ||
+          !fix.path.empty() || !fix.erased_type.empty() || int32_t(delta) < 0) {
         valid = false;
-      out += "0A@";
-      return;
+        return;
+      }
+      code = &fix;
     }
-    const auto &fix = image.fixups.front();
-    if (image.fixups.size() != 1 || fix.offset || fix.addend || fix.rva ||
-        fix.hi >= 0 || !fix.path.empty() || !fix.erased_type.empty() ||
-        int32_t(delta) < 0) {
+    // MSVC 19.52 drops a nonzero base adjustment in a structural
+    // parameter object. A null multiple-inheritance method also moves
+    // subsequent fields into its tail padding. Do not share either image.
+    if (structural && (delta || (multiple && !code))) {
       valid = false;
       return;
     }
-    out += multiple ? "H?" : "1?";
-    template_function(fix.symbol, t->record, int(delta));
-    if (multiple)
+    if (!code) {
+      if (delta)
+        valid = false;
+      out += structural ? "N" : "0A@";
+      return;
+    }
+    out += structural ? "E?" : multiple ? "H?" : "1?";
+    template_function(code->symbol, t->record, int(delta), structural);
+    if (multiple && !structural)
       number(delta);
+  }
+
+  // A structural member value names the declaration alone. In contrast
+  // to a standalone argument there is no slot for a base adjustment.
+  // Repeated declaring bases would therefore lose their identity.
+  void structural_field(Ty t, const Record *record, int displacement,
+                        bool &found) {
+    for (auto f : record->fields) {
+      if (f->is_base) {
+        if (!f->is_virtual_base && !f->offset)
+          structural_field(t, f->type->record, displacement, found);
+        continue;
+      }
+      if (f->is_bit_field() || f->offset != displacement ||
+          f->type->plain != t->elem->plain)
+        continue;
+      if (found || f->name.empty() ||
+          t->record->offset_to(record, false) != 0 ||
+          std::ranges::count(record->fields, f->name, &Variable::name) != 1) {
+        valid = false;
+        return;
+      }
+      found = true;
+      out += '8';
+      scope(record->name);
+      out += f->name + "@@";
+    }
   }
 
   void template_number(Ty t, uint64_t value) {
@@ -409,12 +456,17 @@ struct Decoration {
     if (t->object()) {
       auto &r = *t->record;
       if (!r.complete || r.lambda || r.enclosing_function ||
-          r.anonymous_union) {
+          (r.anonymous_union && !r.enclosing)) {
         valid = false;
         return;
       }
       out += r.is_union ? '7' : '2';
-      type(t->plain);
+      if (r.anonymous_union) {
+        out += 'T';
+        component("<unnamed-tag>");
+        scope(r.enclosing->name);
+      } else
+        type(t->plain);
       if (r.is_union) {
         auto member = std::ranges::find_if(data.active, [&](const auto &m) {
           return m.offset == at && m.type == r.name;
@@ -458,6 +510,10 @@ struct Decoration {
     }
     if (typed)
       template_type(t);
+    if (t->member_function()) {
+      method_value(t, data, at, true);
+      return;
+    }
     int width = t->ref() ? 8 : t->size();
     if (!valid || width <= 0 || width > 8 ||
         size_t(at) + width > data.bytes.size()) {
@@ -467,6 +523,19 @@ struct Decoration {
     uint64_t bits = 0;
     for (int i = 0; i < width; ++i)
       bits |= uint64_t(uint8_t(data.bytes[at + i])) << (8 * i);
+    if (t->member()) {
+      if (!t->ms_data_member()) {
+        valid = false;
+      } else if (bits == t->zero_bits()) {
+        out += 'N';
+      } else {
+        bool found = false;
+        structural_field(t, t->record, int32_t(bits), found);
+        if (!found)
+          valid = false;
+      }
+      return;
+    }
     if (t->ref() || t->ptr() || t->k == K::Null) {
       auto fix = std::ranges::find(data.fixups, at, &ir::Fixup::offset);
       if (bits || (fix == data.fixups.end() && t->ref())) {

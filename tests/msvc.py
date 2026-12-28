@@ -154,6 +154,28 @@ def supports_explicit_object(reference):
         return b"explicit_object_supported" in output
 
 
+def check_structural_names(compiler):
+    # Check the specialization and the parameter object together. A
+    # matching function name is insufficient if the linker can select a
+    # differently initialized COMDAT from the other compiler.
+    cases = Path(__file__).resolve().parent / "conformance" / "cases" / "templates"
+    for name, exposed, internal in (
+        ("member-object-adjust", 0, 2),
+        ("member-object-paths", 0, 2),
+        ("member-object-null", 1, 1),
+        ("anonymous-object-identity", 2, 0),
+    ):
+        ir = json.loads(run(compiler, "--target=x86_64-windows-msvc", "-std=c++20",
+                            "--emit-ir", cases / (name + ".cpp")))
+        symbols = [d["name"] for d in ir["data"]]
+        functions = [f["name"] for f in ir["functions"]]
+        actual = (sum(s.startswith("??__N") for s in symbols),
+                  sum(s.startswith("_ZTA") for s in symbols),
+                  sum(s.startswith("??$") for s in functions))
+        if actual != (exposed, internal, exposed):
+            raise AssertionError((name, actual, symbols, functions))
+
+
 def check_objects(compiler, reference, name, year=20, *, dll=False):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
@@ -236,7 +258,9 @@ if __name__ == "__main__":
     check_objects(args.compiler.resolve(), args.reference, "msvc_member_values.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_member_adjust.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_structural.cpp")
-    print("40 mixed x64 template executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_structural_members.cpp")
+    check_structural_names(args.compiler.resolve())
+    print("48 mixed x64 template executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_methods.cpp")
     print("8 mixed x64 member function pointer executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_virtual.cpp")

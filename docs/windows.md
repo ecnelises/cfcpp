@@ -368,8 +368,25 @@ of back references. Character arrays still use internal names because
 MSVC 19.52 can encode a string literal and an equivalent element list
 differently. The [cross-unit case](../tests/conformance/cases/templates/identity-parameter-subobjects.cpp)
 checks that these initializers still produce one parameter object in
-cfcpp. Pointer-to-member fields and anonymous unions are also outside the
-mixed structural subset.
+cfcpp.
+
+The [member and union case](../tests/abi/msvc_structural_members.cpp)
+passes structural values containing data member pointers, method
+pointers, arrays and anonymous unions. The active union member is part
+of the name, even when two alternatives have the same representation.
+A method in a structural value uses the declaring function's name.
+A data member uses its declaring scope and field name.
+
+MSVC 19.52 stored zero instead of the secondary base displacement in
+the parameter objects for [converted members](../tests/conformance/cases/templates/member-object-adjust.cpp).
+It also placed the following field four bytes early after a
+[null multiple-inheritance method](../tests/conformance/cases/templates/member-object-null.cpp).
+The decorated names alone agreed. To prevent the linker from selecting
+an incompatible object, cfcpp uses internal names for both the object
+and its specialization in these cases and for
+[repeated declaring bases](../tests/conformance/cases/templates/member-object-paths.cpp).
+These restrictions apply to structural subobjects. A method passed as
+a standalone argument has its own encoding.
 
 The [member constant test](../tests/abi/msvc_member_values.cpp)
 passes non-static data members and methods as template arguments. It
