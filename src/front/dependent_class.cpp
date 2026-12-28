@@ -2500,8 +2500,6 @@ DependentFunction::parse(Context &ctx, const Template &def) {
       return {};
     is_deleted = true;
   } else {
-    if (!(saw_constexpr || saw_consteval || saw_inline))
-      return {};
     if (tail + 1 >= body.size() || !body[tail].is("{"))
       return {};
     int bdepth = 0;
@@ -2867,6 +2865,32 @@ void emit_canonical_value(Tokens &out, const Template &def,
       emit_argument(v.concept_args[i], v.loc);
     }
     out.push_back({Kind::Punct, ">", v.loc});
+  } else if (v.is_destruction()) {
+    emit_canonical_value(out, def, *v.left);
+    out.push_back({Kind::Punct, v.op == ".~" ? "." : "->", v.loc});
+    auto emit_name = [&] {
+      if (!v.type_query) {
+        emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc,
+                          true);
+        return;
+      }
+      // Only the terminal template-id can follow the tilde. Qualifiers
+      // inside its argument list belong to those arguments.
+      auto id =
+          DependentValue::pattern_type(v.type_query).canonical_tokens(def);
+      auto first = std::ranges::find(id, "<", &Token::text);
+      if (first != id.begin())
+        --first;
+      out.insert(out.end(), first, id.end());
+    };
+    if (v.qualified_destroy) {
+      emit_name();
+      out.push_back({Kind::Punct, "::", v.loc});
+    }
+    out.push_back({Kind::Punct, "~", v.loc});
+    emit_name();
+    out.push_back({Kind::Punct, "(", v.loc});
+    out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.op == "::" && (v.type_query_param || v.type_query) &&
              !v.field_name.empty()) {
     if (v.type_query)

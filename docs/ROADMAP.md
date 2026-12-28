@@ -249,8 +249,12 @@ library requirement with a reproducible example.
    bind their dependent type operands in the same declaration image.
    A [dependent member](../tests/conformance/cases/modules/semantic-qualified-shadow.cpp)
    retains the definition-time binding of its qualifier and performs
-   member lookup after substitution. Cover dependent member template-ids
-   and additional nested expansions in qualified calls.
+   member lookup after substitution. Ordinary free function templates
+   retain their [definitions](../tests/conformance/cases/modules/semantic-ordinary-plain.cpp)
+   across independent imports. Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
+   preserve qualification, argument packs, and virtual dispatch. Cover
+   dependent member template-ids, distinct destructor qualifiers and
+   additional nested expansions in qualified calls.
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).

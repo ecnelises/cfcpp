@@ -475,6 +475,8 @@ struct DependentValue {
   bool fold_right = false;
   string op;
   ValuePattern left, right, third;
+  bool qualified_destroy = false;
+  bool is_destruction() const { return op == ".~" || op == "->~"; }
 
   Json json(bool field_initializer = false) const;
   Json member_initializer() const;

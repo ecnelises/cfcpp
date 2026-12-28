@@ -3393,6 +3393,117 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_ordinary_templates(self):
+            def inspect(name, items):
+                if name != "ordinary-plain":
+                    return []
+                runtime = items["select"]["function"]
+                self.assertFalse(runtime["inline"])
+                self.assertFalse(runtime["constexpr"])
+                self.assertFalse(runtime["consteval"])
+                self.assertTrue(items["chain"]["function"]["inline"])
+                self.assertTrue(items["keep"]["function"]["constexpr"])
+                return [(runtime, {"return_expr": None}), (runtime, {"deleted": True}),
+                        (runtime, {"constexpr": True, "consteval": True})]
+
+            self.check_template_bindings(
+                ("ordinary-plain", "ordinary-overload", "ordinary-address", "ordinary-extern"),
+                inspect)
+
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_ordinary_address.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_ordinary_address.cppm",
+                        "--module-semantic-only", "-o", "address.cfmi")
+            (self.path / "semantic_ordinary_address.cppm").unlink()
+            self.write("other.cpp", """
+import semantic_ordinary_address;
+using Fn = int (*)(int);
+Fn other() { return &inc<int>; }
+""")
+            self.write("main.cpp", """
+import semantic_ordinary_address;
+using Fn = int (*)(int);
+Fn other();
+int main() {
+  Fn p = &inc<int>;
+  return p == other() ? p(41) : 1;
+}
+""")
+            self.check_result(*flags, "--module-file=address.cfmi", "other.cpp", "main.cpp")
+            self.write("bad.cpp", """
+import semantic_ordinary_address;
+static_assert(inc(41) == 42);
+""")
+            self.diagnostic("E.constexpr", *flags, "--module-file=address.cfmi",
+                            "-fsyntax-only", "bad.cpp")
+
+        def test_semantic_destructor_calls(self):
+            def inspect(name, items):
+                if name not in ("dtor-param", "dtor-base", "dtor-calls",
+                                "dtor-qualified", "dtor-pack"):
+                    return []
+
+                def calls(row):
+                    if isinstance(row, list):
+                        for part in row:
+                            yield from calls(part)
+                    if isinstance(row, dict):
+                        if row.get("kind") in ("dot-destroy", "arrow-destroy"):
+                            yield row
+                        for part in row.values():
+                            yield from calls(part)
+
+                nodes = list(calls(items))
+                self.assertEqual(len(nodes), 1)
+                node = nodes[0]
+                self.assertEqual(node["kind"], "dot-destroy" if name == "dtor-base"
+                                 else "arrow-destroy")
+                self.assertEqual(node["qualified"], name in ("dtor-base", "dtor-qualified"))
+                changes = [(node, {"object": None}), (node, {"qualified": "true"}),
+                           (node, {"arguments": []}), (node, {"index": 99})]
+                if name in ("dtor-calls", "dtor-qualified"):
+                    self.assertNotIn("index", node)
+                    typ = node["type"]["pattern"]
+                    self.assertEqual(typ["name"], "api::Cell")
+                    changes += [(node, {"index": 0}), (node, {"type": None}),
+                                (typ, {"const": True}),
+                                (typ, {"name": "other::Cell"})]
+                else:
+                    self.assertNotIn("type", node)
+                    self.assertEqual(node["index"], 1 if name == "dtor-base" else 0)
+                if name == "dtor-pack":
+                    fold = items["end"]["function"]["return_expr"]["value"]
+                    slots = fold["packs"]
+                    self.assertEqual(slots, [{"pack": 0, "method_pack": True}, {"pack": 0}])
+                    changes.append((fold, {"packs": slots[::-1]}))
+                return changes
+
+            self.check_template_bindings(
+                ("dtor-param", "dtor-reference", "dtor-scalar", "dtor-constant",
+                 "dtor-proxy", "dtor-virtual", "dtor-base", "dtor-calls",
+                 "dtor-qualified", "dtor-alias", "dtor-template", "dtor-pack",
+                 "dtor-requirement", "dtor-injected", "dtor-id"),
+                inspect)
+
+        def test_semantic_destructor_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.cppm", """
+export module destroy;
+export template<class U, class T> void end(T *p) { p->~U(); }
+""")
+            self.invoke("", *flags, "--precompile", "api.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            for declaration, name, code in (
+                    ("struct S {};", "int", "E.dtor.type"),
+                    ("struct S { ~S() = delete; };", "S", "E.dtor.deleted"),
+                    ("class S { ~S() {} };", "S", "E.member.access")):
+                with self.subTest(code=code):
+                    self.write("use.cpp", f"import destroy; {declaration}\n"
+                               f"void dispose(S *s) {{ end<{name}>(s); }}")
+                    self.diagnostic(code, *flags, "-fsyntax-only",
+                                    "--module-file=api.cfmi", "use.cpp")
+
         def test_semantic_qualified_members(self):
             def inspect(name, items):
                 def result(fn):

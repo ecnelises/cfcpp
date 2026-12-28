@@ -182,17 +182,8 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
   if (!elem || elem->incomplete())
     diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
   auto object = elem->plain;
-  auto target = qualified ? qualified->destructor->plain : object;
-  if (target != object) {
-    if (!object->object() || !target->object())
-      diagnostic(loc, "invalid destructor qualifier", "E.dtor.type");
-    auto delta = base_offset(object->record, target->record);
-    if (delta < 0)
-      diagnostic(loc, "ambiguous or inaccessible base member",
-                 "E.class.conversion");
-    auto base = ty.qualify(target, elem->is_const, elem->is_volatile);
-    operand = base_cast(operand, base, delta);
-  }
+  auto qualifier = qualified ? qualified->destructor : nullptr;
+  auto target = qualifier ? qualifier->plain : object;
   Loc where = peek().loc;
   Ty written = nullptr;
   bool splice_specifier = is("[:") ||
@@ -217,12 +208,34 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
                         qualified))
       written = target;
   }
+  need("(");
+  need(")");
+  return destructor_call(operand, written, qualifier, loc, where);
+}
+
+// A semantic module has already bound the destructor type. Keep the
+// receiver adjustment, access check and lifetime effects on one path.
+Expr Parser::destructor_call(Expr operand, Ty written, Ty qualifier, Loc loc,
+                             Loc where) {
+  auto elem = operand->type;
+  if (!elem || elem->incomplete())
+    diagnostic(loc, "explicit destructor needs a complete type", "E.dtor.type");
+  auto object = elem->plain;
+  auto target = qualifier ? qualifier->plain : object;
   if (!written || written->ref() || written->plain != target ||
       (!target->object() && !target->scalar()))
     diagnostic(where, "destructor name does not match object type",
                "E.dtor.type");
-  need("(");
-  need(")");
+  if (target != object) {
+    if (!object->object() || !target->object())
+      diagnostic(loc, "invalid destructor qualifier", "E.dtor.type");
+    auto delta = base_offset(object->record, target->record);
+    if (delta < 0)
+      diagnostic(loc, "ambiguous or inaccessible base member",
+                 "E.class.conversion");
+    auto base = ty.qualify(target, elem->is_const, elem->is_volatile);
+    operand = base_cast(operand, base, delta);
+  }
   require_destructor(target, where);
   // A scalar prvalue has no storage to retire. A bit-field shares its
   // addressable unit with other fields, which must remain alive.
@@ -231,7 +244,7 @@ Expr Parser::explicit_destructor(Expr operand, bool arrow, Loc loc,
     return ctx.make(N::Cast, loc, ty[K::Void], {operand});
   auto p = ctx.make(N::Address, loc, ty.ptr(operand->type), {operand}, "&");
   return ctx.make(N::Delete, loc, ty[K::Void], {p},
-                  qualified ? "qualified-destroy" : "destroy");
+                  qualifier ? "qualified-destroy" : "destroy");
 }
 
 namespace {

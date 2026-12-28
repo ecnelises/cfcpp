@@ -453,13 +453,16 @@ compound assignment, increment/decrement, or `void`-returning
 forward-referenced and inherited fields and dependent `this->field`).
 Simple return-expression, `if`/`if constexpr` return, local
 `const`/`constexpr` variable, mutating statement-sequence, compound
-assignment, increment/decrement, and `void`-returning `constexpr`,
-`consteval`, and `inline` free
-function templates (with argument deduction, parameter and template
-default arguments, simple
+assignment, increment/decrement, and `void`-returning free function
+templates retain their written `inline`, `constexpr` and `consteval`
+specifiers. Ordinary templates also carry a definition. Their
+[specializations](../tests/conformance/cases/modules/semantic-ordinary-address.cpp)
+share an address across importers, without becoming usable in
+constant expressions. The supported forms include argument deduction,
+parameter and template default arguments, simple
 `requires`-clauses, trailing `requires`-clauses, trailing parameter
 packs, overloads, mixed
-non-template overloads, and braced aggregate returns), partial class
+non-template overloads, and braced aggregate returns. Partial class
 and variable template specializations (with pointer, array-bound,
 repeated-parameter, and constrained patterns), and `static_cast`,
 single-token scalar/template-parameter functional casts, dependent
@@ -468,6 +471,12 @@ module-local function template calls (deduced and with explicit template
 arguments) and overloaded free functions, member access (`.`), arrow
 (`->`), subscript (`[]`), postfix member calls, and unary `*`/`&` in
 `DependentValue` follow the same representation.
+The `dot-destroy` and `arrow-destroy` nodes bind a destructor to a
+type parameter or a template-id, and distinguish a matching explicit
+qualifier from a virtual call. Substitution reuses ordinary access,
+base adjustment, and lifetime checks. A [fold over pointer arguments](../tests/conformance/cases/modules/semantic-dtor-pack.cpp)
+records both the function and template parameter packs in receiver-first
+order. Separately spelled qualifier and destructor types still require replay.
 Each field has its own type pattern and may use an
 earlier alias or class template. Explicit class template specializations
 (with custom layouts, bases, constructors, methods, defaulted equality,

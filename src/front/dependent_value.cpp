@@ -330,6 +330,14 @@ Json DependentValue::json(bool field_initializer) const {
     for (auto &arg : call_args)
       args.push_back(arg->json());
     result["arguments"] = std::move(args);
+  } else if (is_destruction()) {
+    result["kind"] = op == ".~" ? "dot-destroy" : "arrow-destroy";
+    result["object"] = left->json();
+    result["qualified"] = qualified_destroy;
+    if (type_query)
+      result["type"] = type_image(type_query);
+    else
+      result["index"] = int(*type_query_param);
   } else if (op == "::" && (type_query_param || type_query) &&
              !field_name.empty()) {
     result["kind"] = "type-member";
@@ -1198,6 +1206,59 @@ struct ValueReader : ValueScope {
     node.field_name = rest[1].text;
     input = rest.subspan(2);
     return true;
+  }
+
+  // Bind a destructor template-id as a type in the defining module. An
+  // explicit qualifier suppresses virtual dispatch. Different spellings
+  // on the two sides of :: still need separate lookup and source replay.
+  ValuePattern destruction(const ValuePattern &object) {
+    if (input.size() < 5 || (!input[0].is(".") && !input[0].is("->")) ||
+        (!input[1].is("~") && !input[2].is("::") && !input[2].is("<")))
+      return {};
+    auto rest = input.subspan(1);
+    auto name = [&]() -> std::span<const Token> {
+      if (rest.empty() || !rest[0].id() || keyword(rest[0].text))
+        return {};
+      auto start = rest;
+      rest = rest.subspan(1);
+      if (!rest.empty() && rest[0].is("<"))
+        arguments(rest);
+      return start.first(start.size() - rest.size());
+    };
+    std::span<const Token> qualifier;
+    if (!rest[0].is("~")) {
+      qualifier = name();
+      if (qualifier.empty() || rest.size() < 5 || !rest[0].is("::") ||
+          !rest[1].is("~"))
+        return {};
+      rest = rest.subspan(1);
+    }
+    rest = rest.subspan(1);
+    auto id = name();
+    if (id.empty() || rest.size() < 2 || !rest[0].is("(") || !rest[1].is(")") ||
+        (!qualifier.empty() &&
+         !std::ranges::equal(id, qualifier, [](const Token &a, const Token &b) {
+           return a.text == b.text;
+         })))
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = id[0].loc;
+    node->op = input[0].is(".") ? ".~" : "->~";
+    node->left = object;
+    node->qualified_destroy = !qualifier.empty();
+    if (id.size() == 1) {
+      auto p = std::ranges::find(def.params, id[0].text, &TemplateParam::name);
+      if (p == def.params.end() || !p->type || p->template_params ||
+          (p->pack && !record_pack(size_t(p - def.params.begin()))))
+        return {};
+      node->type_query_param = size_t(p - def.params.begin());
+    } else {
+      node->type_query = type_use(id, value_module(def));
+      if (!node->type_query)
+        return {};
+    }
+    input = rest.subspan(2);
+    return node;
   }
 
   ValuePattern primary(unsigned depth) {
@@ -2085,8 +2146,13 @@ struct ValueReader : ValueScope {
     if (!result)
       result = std::move(node);
     while (result && !input.empty()) {
-      if ((input.front().is(".") || input.front().is("->")) &&
-          input.size() >= 2 && input[1].id() && !keyword(input[1].text)) {
+      if (auto call = destruction(result)) {
+        if (++nodes > 512)
+          return {};
+        result = std::move(call);
+      } else if ((input.front().is(".") || input.front().is("->")) &&
+                 input.size() >= 2 && input[1].id() &&
+                 !keyword(input[1].text)) {
         if (++nodes > 512)
           return {};
         auto &op_tok = next();
@@ -3594,6 +3660,26 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         auto value =
             p.named("::" + t->record->name + "::" + id.field_name, id.loc);
         return address ? p.unary("&", value, node.loc) : value;
+      } catch (const Error &e) {
+        return std::unexpected(e);
+      }
+    }
+    if (node.is_destruction()) {
+      auto object = self_fn(self_fn, *node.left);
+      if (!object)
+        return object;
+      auto type = query_type(node);
+      if (!type)
+        return std::unexpected(type.error());
+      try {
+        auto operand = *object;
+        if (node.op == "->~")
+          operand = p.deref(p.arrow_pointer(operand, node.loc), node.loc);
+        if (operand->type && operand->type->object())
+          p.complete_class(operand->type, node.loc);
+        return p.destructor_call(operand, *type,
+                                 node.qualified_destroy ? *type : nullptr,
+                                 node.loc, node.loc);
       } catch (const Error &e) {
         return std::unexpected(e);
       }

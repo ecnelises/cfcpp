@@ -3470,7 +3470,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
   f.immediate = fp.is_consteval;
   f.is_deleted = fp.is_deleted;
   f.deletion_message = fp.deletion_message;
-  f.inline_decl = !fp.is_deleted;
+  f.inline_decl = !fp.is_deleted && (fp.is_inline || f.constant || def.owner);
   f.defined = true;
   f.instantiated = true;
   f.function_template = true;

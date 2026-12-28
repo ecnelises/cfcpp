@@ -476,6 +476,8 @@ class Parser {
                        const MemberId *qualified);
   Expr explicit_destructor(Expr operand, bool arrow, Loc loc,
                            const MemberId *qualified = nullptr);
+  Expr destructor_call(Expr operand, Ty written, Ty qualifier, Loc loc,
+                       Loc where);
   Expr primary();
   Expr reflect_expression(Loc loc);
   Function *reflect_function(const string &name, Overloads functions,

@@ -1390,6 +1390,23 @@ std::shared_ptr<DependentValue> PatternReader::value(
         node->cast_kind = *sk;
       }
       node->left = self(self, part.at("value"), depth + 1);
+    } else if (kind == "dot-destroy" || kind == "arrow-destroy") {
+      node->op = kind == "dot-destroy" ? ".~" : "->~";
+      node->qualified_destroy = part.at("qualified").boolean();
+      require(part.get("arguments").null() && part.get("callee").null());
+      // Record pack uses in source order, with the receiver before the type.
+      node->left = self(self, part.at("object"), depth + 1);
+      if (part.get("index").null()) {
+        node->type_query = read_pattern(part.at("type"), false);
+        auto &type = node->type_query->image;
+        require(type.layers.empty() && type.member_path.empty() &&
+                type.cv == DependentType::Cv{});
+      } else {
+        auto i = part.at("index").integer();
+        require(part.get("type").null() && i >= 0 &&
+                vis_param_ok(size_t(i), true));
+        node->type_query_param = size_t(i);
+      }
     } else if (kind == "dot-call" || kind == "arrow-call") {
       auto &cname = part.at("callee").str();
       require(!cname.empty() && !cname.contains("::") && !keyword(cname));
@@ -3942,8 +3959,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         del_msg = frow.at("deletion_message").str();
         require(is_deleted && dialect.year >= 26);
       }
-      require((is_deleted || is_constexpr || is_consteval || is_inline) &&
-              !(is_constexpr && is_consteval));
+      require(!(is_constexpr && is_consteval));
       FunctionTemplate ft;
       if (!frow.get("deduced_result").null()) {
         require(frow.get("result").null());

@@ -4736,6 +4736,22 @@ positive = ["language/lookup-typeonly-local", "language/lookup-typeonly-block", 
 negative = ["diagnostics/lookup-typeonly-type", "diagnostics/lookup-typeonly-ambiguous", "diagnostics/lookup-typeonly-ordinary", "diagnostics/lookup-typeonly-alternative"]
 boundary = ["language/lookup-typeonly-function", "language/lookup-typeonly-direct", "language/lookup-typeonly-using", "language/lookup-typeonly-overloads", "language/lookup-typeonly-destroy", "language/lookup-typeonly-dtor", "language/lookup-typeonly-control", "language/lookup-typeonly-alternative"]
 
+[dependent-destruction-image]
+clause = "temp.dep"
+claim = "Bind explicit destructor types in declaration-only modules and apply substitution, access, virtual dispatch and pseudo-destructor rules to the receiver."
+support = "partial"
+positive = ["modules/semantic-dtor-injected", "modules/semantic-dtor-id", "modules/semantic-dtor-calls", "modules/semantic-dtor-param", "modules/semantic-dtor-reference", "modules/semantic-dtor-scalar"]
+negative = ["diagnostics/semantic-dtor-mismatch"]
+boundary = ["modules/semantic-dtor-constant", "modules/semantic-dtor-proxy", "modules/semantic-dtor-virtual", "modules/semantic-dtor-base", "modules/semantic-dtor-qualified", "modules/semantic-dtor-alias", "modules/semantic-dtor-template", "modules/semantic-dtor-pack", "modules/semantic-dtor-requirement"]
+
+[ordinary-function-template-image]
+clause = "temp.inst"
+claim = "Instantiate ordinary free function templates from semantic module definitions while retaining their constant-evaluation properties and specialization linkage."
+support = "partial"
+positive = ["modules/semantic-ordinary-plain", "modules/semantic-ordinary-overload"]
+negative = ["diagnostics/semantic-ordinary-runtime"]
+boundary = ["modules/semantic-ordinary-address", "modules/semantic-ordinary-extern"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

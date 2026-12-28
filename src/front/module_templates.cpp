@@ -1089,8 +1089,6 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       auto &ft = *entry.function;
       if ((!ft.is_deleted && !ft.return_expr) ||
           (ft.is_deleted && ft.return_expr) ||
-          (!ft.is_deleted &&
-           !(ft.is_constexpr || ft.is_consteval || ft.is_inline)) ||
           (ft.is_constexpr && ft.is_consteval) ||
           (ft.is_noexcept && ft.noexcept_expr) ||
           (!ft.deletion_message.empty() &&

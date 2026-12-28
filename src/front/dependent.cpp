@@ -716,7 +716,7 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
       result->type_query_param = *dt->parameter;
       return result;
     }
-    if (value->op == "::")
+    if (value->op != "sizeof" && value->op != "alignof")
       return {};
     if (dt->fixed && dt->layers.empty()) {
       Ty t = dt->fixed;
@@ -887,7 +887,8 @@ bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
   if (a->type_query && !same(DependentValue::pattern_type(a->type_query),
                              DependentValue::pattern_type(b->type_query), seen))
     return false;
-  return a->parameter == b->parameter &&
+  return a->qualified_destroy == b->qualified_destroy &&
+         a->parameter == b->parameter &&
          a->type_query_param == b->type_query_param &&
          a->pack_size_param == b->pack_size_param &&
          a->field_name == b->field_name && a->literal_kind == b->literal_kind &&
