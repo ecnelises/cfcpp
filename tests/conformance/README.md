@@ -212,6 +212,12 @@ Output file sizes are sampled during execution. The Windows limit applies
 to captured stdout and stderr, without a per-file quota on object files.
 If the host prohibits a nested job, the probe fails before the compiler runs.
 
+Reference runs use a single worker by default. On Windows, pass `-j 2`
+with `--reference cl` to run two independent cases at a time. The limit
+applies to each compiler tree separately. The runner preserves plan order
+and records the worker count in `reference_limits.jobs`. Other reference
+drivers remain serial. cfcpp-only runs still default to four workers.
+
 For cross-host tests, the linker generates PE32+ and Mach-O files using UCRT import declarations and the libSystem text interface, respectively. The test loader parses the PE import table, the Mach-O indirect symbol table, and dynamic library ordinals, then executes the target machine code in Unicorn. The test model implements only a subset of the declared C interfaces, including heap allocation, basic string operations, [file and formatted input/output](../../docs/cstdio.md). Actual calls to unmodeled interfaces result in test errors. The imports section of the report lists the names of imported functions from the file, including those on the execution path that were not called.
 
 Reports are grouped by engine. Native uses the build machine's system, qemu-user employs the Linux user-mode emulator, unicorn executes only target instructions, unicorn-c-abi-model additionally provides simulated C interfaces, and cfcpp-vm serves as an independent check target. Compile-time checks do not involve an execution engine. CPU simulation cannot verify the real system's loader, full CRT initialization and teardown, dynamic library export versions, exception unwinding, or operating system interfaces. Platform-native tests remain a separate verification requirement.

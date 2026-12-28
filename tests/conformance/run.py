@@ -201,6 +201,17 @@ def progress(rows, interval, total, stream):
         yield row
 
 
+def worker_count(requested, reference_kind):
+    if not reference_kind:
+        return requested or 4
+    # POSIX probes use preexec_fn and signal handlers on the main thread.
+    # MSVC on Windows uses one job object per invocation. Parallelism is
+    # opt-in, so existing reference runs retain their serial resource use.
+    if os.name == "nt" and reference_kind == "msvc":
+        return requested or 1
+    return 1
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=BASE.parents[1] / "build/bin")
@@ -213,8 +224,8 @@ def arguments():
     parser.add_argument("--repeat-front", action="store_true",
                         help="independently compile source for each optimization level")
     parser.add_argument("--filter", default="", help="regular expression on case identifiers")
-    parser.add_argument("-j", "--jobs", type=int, default=4,
-                        help="workers for cfcpp-only runs (runs with --reference are serial)")
+    parser.add_argument("-j", "--jobs", type=int,
+                        help="workers for cfcpp (default 4) or MSVC on Windows (default 1)")
     parser.add_argument("--timeout", type=int, default=20)
     parser.add_argument("--progress", type=int, default=0, metavar="N",
                         help="write a JSON progress record to stderr every N observations")
@@ -248,7 +259,8 @@ def main():
     levels = [int(s) for s in args.levels.split(",")]
     require(set(years) <= set(YEARS) and len(set(years)) == len(years), "invalid standards")
     require(set(levels) <= {0, 1, 2, 3} and len(set(levels)) == len(levels), "invalid levels")
-    require(1 <= args.jobs <= 64 and args.timeout > 0, "invalid job count or timeout")
+    require((args.jobs is None or 1 <= args.jobs <= 64) and args.timeout > 0,
+            "invalid job count or timeout")
     require(args.progress >= 0, "invalid progress interval")
     ids = re.compile(args.filter)
     cases = [c for c in cases if c.year in years and ids.search(c.id)]
@@ -319,12 +331,11 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
 
     groups = defaultdict(Counter)
     results = []
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    workers = worker_count(args.jobs, kind if oracle else None)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         jobs = sweeps(plan(), args.repeat_front)
-        # Keep reference drivers serial on the main thread. Their resource
-        # limits must be set before exec, outside a threaded worker.
-        batches = (map(check_sweep, jobs) if oracle else
-                   bounded_map(pool, check_sweep, jobs, 2 * args.jobs))
+        batches = (map(check_sweep, jobs) if workers == 1 else
+                   bounded_map(pool, check_sweep, jobs, 2 * workers))
         for row in progress(chain.from_iterable(batches), args.progress, total, sys.stderr):
             results.append(row)
             for key in ("role", "standard", "mode", "target", "configuration"):
@@ -363,7 +374,7 @@ def execute(args, cases, gaps, binary, lookup, levels, years, hashes):
         data["reference_args"] = args.reference_arg
         data["reference_features"] = reference_modes
         data["reference_draft"] = args.reference_draft
-        data["reference_limits"] = {"jobs": 1, "memory_mib": limits.REFERENCE_MIB,
+        data["reference_limits"] = {"jobs": workers, "memory_mib": limits.REFERENCE_MIB,
                                     "memory_limit": limits.MEMORY_LIMIT, "timeout": args.timeout}
         if reference_standards:
             data["reference_standards"] = reference_standards

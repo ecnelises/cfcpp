@@ -38,7 +38,7 @@ from runner.execute import (Invocation, Translation, Verdict, compare, diagnosti
                             native_command, negative_reference, outcome, run_one, runtime_dir)
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
 from run import (bounded_map, counts, junit, probe_reference, progress, schedule, sweeps, runtime_roots,
-                 report_row, reference_mode, reference_skip, write)
+                 report_row, reference_mode, reference_skip, worker_count, write)
 
 
 class TestHarness(unittest.TestCase):
@@ -1741,6 +1741,37 @@ class TestHarness(unittest.TestCase):
         self.assertEqual(root.attrib["failures"], "2")
         self.assertEqual(root.attrib["skipped"], "2")
         self.assertEqual(root.attrib["errors"], "1")
+
+    def test_worker_limits(self):
+        self.assertEqual(worker_count(None, None), 4)
+        self.assertEqual(worker_count(3, None), 3)
+        self.assertEqual(worker_count(None, "msvc"), 1)
+        for platform, kind, workers in (("nt", "msvc", 2), ("posix", "msvc", 1),
+                                        ("nt", "gnu", 1), ("posix", "gnu", 1),
+                                        ("nt", "edg-run", 1)):
+            with self.subTest(platform=platform, kind=kind), patch("run.os.name", platform):
+                self.assertEqual(worker_count(2, kind), workers)
+
+    @unittest.skipUnless(os.name == "nt", "requires private Windows jobs")
+    def test_windows_parallel_jobs(self):
+        # Each job gets its own inherited handles, directory and environment.
+        source = ("import os, sys\n"
+                  "data = sys.stdin.buffer.read()\n"
+                  "open('data', 'wb').write(data)\n"
+                  "sys.stderr.write(os.environ['PROBE'])\n"
+                  "sys.stdout.buffer.write(open('data', 'rb').read())\n")
+
+        def echo(i):
+            with TemporaryDirectory() as cwd:
+                data = bytes([i, 0, 255])
+                result = limits.capture([sys.executable, "-I", "-S", "-c", source], cwd=cwd,
+                                        env=dict(os.environ, PROBE=str(i)), data=data)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, data, str(i).encode()))
+                return i
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(bounded_map(pool, echo, range(6), 4)), list(range(6)))
 
     def test_bounded_submission(self):
         items = iter(range(10))

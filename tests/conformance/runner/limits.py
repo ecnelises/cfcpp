@@ -1,4 +1,4 @@
-"""Run serial compiler probes in private, resource-bounded process groups."""
+"""Run compiler probes in private, resource-bounded process groups."""
 import os
 import signal
 import subprocess

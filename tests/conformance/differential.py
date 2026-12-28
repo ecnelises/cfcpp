@@ -115,7 +115,7 @@ def main():
     parser.add_argument("--reference-draft", action="store_true", help="compare provisional C++26")
     parser.add_argument("--strict", action="store_true", help="fail on reference differences or skips")
     parser.add_argument("-j", "--jobs", type=int, default=1,
-                        help="cfcpp workers (external reference checks are serial)")
+                        help="workers for cfcpp and native Windows MSVC checks (default 1)")
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--progress", type=int, default=0,
                         help="emit a progress record every N observations per profile")
