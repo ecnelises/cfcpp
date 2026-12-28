@@ -698,6 +698,7 @@ class Parser {
   bool satisfies(const Template &def, string_view key);
   bool check_constraint(const Template *pattern, string_view key);
   bool constraint_expression(const Tokens &source);
+  void enclosing_mappings(const Template &def, NormalizedArguments &args) const;
   bool more_constrained(const Template &a, const Template &b,
                         bool strict = true) const;
   Expr requires_expression();

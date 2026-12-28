@@ -3487,6 +3487,30 @@ export template<class... Ts>
                     case = "semantic-" + name
                     self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
 
+        def test_semantic_enclosing_constraints(self):
+            for year, name in ((20, "outer-forward"), (20, "outer-size-concept"),
+                               (26, "enclosing-global"), (26, "enclosing-requires"),
+                               (26, "enclosing-disjunction"), (26, "enclosing-copy")):
+                with self.subTest(case=name):
+                    case = "semantic-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(year,))
+
+            diagnostics = self.sources.parent / "diagnostics"
+            for year, name in ((20, "outer-depth"), (20, "outer-constant-positions"),
+                               (26, "enclosing-forward"), (26, "enclosing-forward-pack"),
+                               (26, "enclosing-copy")):
+                with self.subTest(case=name):
+                    group, suffix = name.split("-", 1)
+                    unit = f"semantic_{group}_bad_{suffix.replace('-', '_')}.cppm"
+                    self.write(unit, (diagnostics / "units" / unit).read_text())
+                    self.write("use.cpp", (diagnostics / f"module-{name}.cpp").read_text())
+                    flags = ("--target=vm", f"-std=c++{year}")
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                unit, "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.diagnostic("E.overload.ambiguous", *flags, "-fsyntax-only",
+                                    "--module-file=api.cfmi", "use.cpp")
+
         def test_semantic_empty_concept_id(self):
             for case, year in (("semantic-query-default", 20),
                                ("semantic-empty-head-implicit", 26)):

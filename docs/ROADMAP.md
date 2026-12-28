@@ -343,8 +343,11 @@ library requirement with a reproducible example.
    support composition and defaults in overload ordering. Compare
    [expanded constants](../tests/conformance/cases/modules/semantic-order-pack-sizes.cpp)
    after conversion to the parameter type. A [deduced constant](../tests/conformance/cases/diagnostics/constraint-fixed-auto.cpp)
-   retains its type. Extend ordering to concept-dependent constraints
-   and more nested mappings.
+   retains its type. Member ordering now distinguishes [enclosing and
+   inner parameters](../tests/conformance/cases/diagnostics/constraint-outer-depth.cpp)
+   and keeps a [forwarded enclosing concept](../tests/conformance/cases/diagnostics/module-enclosing-forward.cpp)
+   dependent. Check further combinations of nested aliases, folds and
+   class partial specializations.
    Continue with declarations outside the
    [supported grammar](modules.md#declaration-only-interfaces).
 4. The [reflection](reflection.md) evaluation context keeps staged

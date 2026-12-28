@@ -1,3 +1,4 @@
+#include "front/constraints.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -182,13 +183,7 @@ void Parser::complete_special_members(Record &r) {
     if (transfers.size() > 1) {
       r.subsumed_transfers.clear();
       auto pattern = [&](Function *f) {
-        Template def;
-        const auto &clause = ctx.member_constraints.at(f).clause;
-        def.loc = f->loc;
-        def.scope = clause.ns;
-        def.owner = clause.owner;
-        def.trailing = clause.tokens;
-        return def;
+        return member_constraint_pattern(f->loc, ctx.member_constraints.at(f));
       };
       for (auto *a : transfers) {
         for (auto *b : transfers) {

@@ -1,4 +1,5 @@
 #include "front/assignment.hpp"
+#include "front/constraints.hpp"
 #include "front/parser.hpp"
 #include "front/partial.hpp"
 #include "front/reflection.hpp"
@@ -602,13 +603,7 @@ std::optional<bool> Parser::prefer_function(Function *a, Function *b,
       if (a->constrained != b->constrained)
         return a->constrained;
       auto pattern = [&](Function *f) {
-        Template def;
-        const auto &clause = ctx.member_constraints.at(f).clause;
-        def.loc = f->loc;
-        def.scope = clause.ns;
-        def.owner = clause.owner;
-        def.trailing = clause.tokens;
-        return def;
+        return member_constraint_pattern(f->loc, ctx.member_constraints.at(f));
       };
       if (ctx.member_constraints.contains(a) &&
           ctx.member_constraints.contains(b)) {

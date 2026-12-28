@@ -5303,6 +5303,107 @@ positive = ["modules/semantic-apply-head-types", "modules/semantic-apply-head-re
 negative = ["diagnostics/module-apply-head-types", "diagnostics/module-apply-head-empty", "diagnostics/module-apply-head-arrays", "diagnostics/module-apply-head-values", "diagnostics/module-apply-head-prefix", "diagnostics/module-apply-head-classes", "diagnostics/module-apply-head-result", "diagnostics/module-apply-head-result-sizes", "diagnostics/module-apply-head-result-empty", "diagnostics/module-apply-head-fold", "diagnostics/module-apply-head-nested"]
 boundary = ["modules/semantic-apply-head-empty", "modules/semantic-apply-head-repeat", "modules/semantic-apply-head-result-empty", "modules/semantic-apply-head-fold", "modules/semantic-apply-head-nested"]
 
+[enclosing-concept-dependency]
+clause = "temp.constr.order"
+years = [26]
+claim = "Keep the dependent concept of an enclosing class out of the set of eligible refinements, even when a default supplies a concrete argument."
+support = "partial"
+positive = ["templates/constraint-enclosing-disjunction", "templates/constraint-enclosing-refined"]
+negative = ["diagnostics/constraint-enclosing-trailing", "diagnostics/constraint-enclosing-reverse", "diagnostics/constraint-enclosing-leading", "diagnostics/constraint-enclosing-different", "diagnostics/constraint-enclosing-class-default", "diagnostics/constraint-enclosing-partial", "diagnostics/constraint-enclosing-member", "diagnostics/constraint-enclosing-call", "diagnostics/constraint-enclosing-constructor"]
+boundary = ["templates/constraint-enclosing-requires", "templates/constraint-enclosing-fallback", "templates/constraint-enclosing-viability"]
+
+[enclosing-concept-normalization]
+clause = "temp.constr.normal"
+years = [26]
+claim = "Follow enclosing concept bindings through named concepts, defaults and folds while distinguishing a qualified declaration from a parameter."
+support = "partial"
+positive = ["templates/constraint-enclosing-global", "templates/constraint-enclosing-namespace"]
+negative = ["diagnostics/constraint-enclosing-forward", "diagnostics/constraint-enclosing-swapped", "diagnostics/constraint-enclosing-same", "diagnostics/constraint-enclosing-refinement", "diagnostics/constraint-enclosing-first", "diagnostics/constraint-enclosing-default", "diagnostics/constraint-enclosing-chain", "diagnostics/constraint-enclosing-group", "diagnostics/constraint-enclosing-hiding", "diagnostics/constraint-enclosing-hiding-pair", "diagnostics/constraint-enclosing-forward-pack", "diagnostics/constraint-enclosing-pack-fold", "diagnostics/constraint-enclosing-pack-empty"]
+boundary = ["templates/constraint-enclosing-unused-argument"]
+
+[enclosing-concept-special-members]
+clause = "temp.constr.concept"
+years = [26]
+claim = "Use enclosing concept bindings when ordering ordinary members, conversions and eligible special members."
+support = "partial"
+positive = ["templates/constraint-enclosing-member", "templates/constraint-enclosing-conversion", "templates/constraint-enclosing-constructor"]
+negative = ["diagnostics/constraint-enclosing-static", "diagnostics/constraint-enclosing-ordinary", "diagnostics/constraint-enclosing-operator", "diagnostics/constraint-enclosing-conversion", "diagnostics/constraint-enclosing-default-ctor", "diagnostics/constraint-enclosing-ctor", "diagnostics/constraint-enclosing-copy", "diagnostics/constraint-enclosing-assign"]
+boundary = ["templates/constraint-enclosing-copy", "templates/constraint-enclosing-assign"]
+
+[outer-constraint-positions]
+clause = "temp.constr.atomic"
+claim = "Identify class and member template parameters by their depth and position in type arguments."
+support = "partial"
+positive = ["templates/constraint-outer-same", "templates/constraint-outer-forward"]
+negative = ["diagnostics/constraint-outer-fixed", "diagnostics/constraint-outer-reference", "diagnostics/constraint-outer-pointer", "diagnostics/constraint-outer-wrapped", "diagnostics/constraint-outer-positions", "diagnostics/constraint-outer-member-positions", "diagnostics/constraint-outer-depth", "diagnostics/constraint-outer-depth-alias", "diagnostics/constraint-outer-static", "diagnostics/constraint-outer-member", "diagnostics/constraint-outer-leading", "diagnostics/constraint-outer-reverse", "diagnostics/constraint-outer-call-template"]
+boundary = ["templates/constraint-outer-identity", "templates/constraint-outer-leading"]
+
+[outer-constraint-aliases]
+clause = "temp.constr.atomic"
+claim = "Map a class alias to its defining type before comparing an atomic constraint on a class template member."
+support = "partial"
+positive = ["templates/constraint-outer-member-alias", "templates/constraint-outer-alias-chain", "templates/constraint-outer-alias-cv", "templates/constraint-outer-alias-pointer", "templates/constraint-outer-alias-reference", "templates/constraint-outer-alias-array", "templates/constraint-outer-alias-template-id", "templates/constraint-outer-alias-nested"]
+negative = ["diagnostics/constraint-outer-alias-position", "diagnostics/constraint-outer-alias", "diagnostics/constraint-outer-fixed-alias"]
+boundary = ["templates/constraint-outer-alias-const-pointer", "templates/constraint-outer-alias-collapse", "templates/constraint-outer-alias-composed", "templates/constraint-outer-alias-forward", "templates/constraint-outer-fixed"]
+
+[outer-constraint-typedefs]
+clause = "temp.constr.normal"
+claim = "Compose a dependent member typedef from its specifiers and its own declarator."
+support = "partial"
+positive = ["templates/constraint-outer-typedef", "templates/constraint-outer-typedef-pointer", "templates/constraint-outer-typedef-array"]
+negative = ["diagnostics/constraint-outer-typedef"]
+boundary = ["templates/constraint-outer-typedef-list", "templates/constraint-outer-typedef-reference"]
+
+[outer-constraint-values]
+clause = "temp.constr.atomic"
+claim = "Keep outer constant parameters and type queries dependent during subsumption."
+support = "partial"
+positive = ["templates/constraint-outer-constant", "templates/constraint-outer-arithmetic", "templates/constraint-outer-size-concept", "templates/constraint-outer-alias-size", "templates/constraint-outer-alias-query"]
+negative = ["diagnostics/constraint-outer-constant", "diagnostics/constraint-outer-constant-reversed", "diagnostics/constraint-outer-constant-positions", "diagnostics/constraint-outer-arithmetic", "diagnostics/constraint-outer-size-position", "diagnostics/constraint-outer-size", "diagnostics/constraint-outer-alignment", "diagnostics/constraint-outer-size-template-id", "diagnostics/constraint-outer-bound", "diagnostics/constraint-outer-auto"]
+boundary = ["templates/constraint-outer-auto", "templates/constraint-outer-size-auto"]
+
+[outer-constraint-packs]
+clause = "temp.constr.atomic"
+claim = "Retain the enclosing pack and template parameter positions in a composed concept argument."
+support = "partial"
+positive = ["templates/constraint-outer-pack"]
+negative = ["diagnostics/constraint-outer-pack", "diagnostics/constraint-outer-pack-size", "diagnostics/constraint-outer-template", "diagnostics/constraint-outer-template-positions"]
+boundary = ["templates/constraint-outer-alias-template-id"]
+
+[outer-constraint-special-members]
+clause = "temp.constr.order"
+claim = "Preserve the enclosing type in comparisons of constrained non-template members, including conversions and special members."
+support = "partial"
+positive = ["templates/constraint-outer-static", "templates/constraint-outer-call", "templates/constraint-outer-conversion", "templates/constraint-outer-default-ctor", "templates/constraint-outer-ctor"]
+negative = ["diagnostics/constraint-outer-conversion", "diagnostics/constraint-outer-copy", "diagnostics/constraint-outer-assignment"]
+boundary = ["templates/constraint-outer-copy", "templates/constraint-outer-assignment", "templates/constraint-outer-reversed"]
+
+[module-enclosing-concept-mappings]
+clause = "module.import"
+years = [26]
+claim = "Distinguish imported global concepts and enclosing parameters through forwarding, default arguments and concept packs."
+support = "partial"
+positive = ["modules/semantic-enclosing-disjunction", "modules/semantic-enclosing-refined", "modules/semantic-enclosing-global", "modules/semantic-enclosing-namespace"]
+negative = ["diagnostics/module-enclosing-trailing", "diagnostics/module-enclosing-reverse", "diagnostics/module-enclosing-leading", "diagnostics/module-enclosing-different", "diagnostics/module-enclosing-forward", "diagnostics/module-enclosing-swapped", "diagnostics/module-enclosing-same", "diagnostics/module-enclosing-refinement", "diagnostics/module-enclosing-first", "diagnostics/module-enclosing-default", "diagnostics/module-enclosing-chain", "diagnostics/module-enclosing-group", "diagnostics/module-enclosing-hiding", "diagnostics/module-enclosing-hiding-pair", "diagnostics/module-enclosing-forward-pack", "diagnostics/module-enclosing-class-default"]
+boundary = ["modules/semantic-enclosing-unused-argument", "modules/semantic-enclosing-requires", "modules/semantic-enclosing-fallback", "modules/semantic-enclosing-viability"]
+
+[module-enclosing-concept-members]
+clause = "temp.constr.order"
+years = [26]
+claim = "Restore enclosing concept parameters on member constraints when selecting imported members and constructors."
+support = "partial"
+positive = ["modules/semantic-enclosing-member", "modules/semantic-enclosing-conversion"]
+negative = ["diagnostics/module-enclosing-member", "diagnostics/module-enclosing-static", "diagnostics/module-enclosing-ordinary", "diagnostics/module-enclosing-operator", "diagnostics/module-enclosing-conversion", "diagnostics/module-enclosing-default-ctor", "diagnostics/module-enclosing-ctor", "diagnostics/module-enclosing-copy"]
+boundary = ["modules/semantic-enclosing-copy"]
+
+[module-outer-constraint-positions]
+clause = "module.import"
+claim = "Compare enclosing type, template and constant arguments by their declaration positions after import."
+support = "partial"
+positive = ["modules/semantic-outer-same", "modules/semantic-outer-forward", "modules/semantic-outer-leading"]
+negative = ["diagnostics/module-outer-fixed", "diagnostics/module-outer-reference", "diagnostics/module-outer-wrapped", "diagnostics/module-outer-positions", "diagnostics/module-outer-member-positions", "diagnostics/module-outer-depth", "diagnostics/module-outer-depth-alias", "diagnostics/module-outer-constant", "diagnostics/module-outer-size-position", "diagnostics/module-outer-size", "diagnostics/module-outer-alignment", "diagnostics/module-outer-constant-positions", "diagnostics/module-outer-auto", "diagnostics/module-outer-template", "diagnostics/module-outer-template-positions", "diagnostics/module-outer-static", "diagnostics/module-outer-ctor"]
+boundary = ["modules/semantic-outer-identity", "modules/semantic-outer-size-concept"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

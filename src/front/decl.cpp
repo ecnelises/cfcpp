@@ -299,8 +299,12 @@ void Parser::using_decl() {
       attributes();
       if (first && take("=")) {
         auto values = std::exchange(annotations, {});
+        auto start = pos;
         auto t = type_id(true);
         declare_alias(name, t, loc, values);
+        if (member && template_depth)
+          ctx.declarations.member_aliases[owner].push_back(
+              {name, Tokens(tokens.begin() + start, tokens.begin() + pos)});
         break;
       }
       first = false;
@@ -866,6 +870,24 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         diagnostic(d.loc, "a typedef cannot specify default arguments",
                    "E.param.default");
       declare_alias(d.name, d.type, d.loc, values);
+      if (field && owner && template_depth) {
+        // Separate declarators in a typedef share the specifier sequence.
+        Tokens pattern(tokens.begin() + declaration_start + 1,
+                       tokens.begin() + first_declarator);
+        auto id = std::find_if(tokens.begin() + declarator_start,
+                               tokens.begin() + pos, [&](const Token &t) {
+                                 return t.is(d.name) &&
+                                        t.loc.file == d.loc.file &&
+                                        t.loc.line == d.loc.line &&
+                                        t.loc.column == d.loc.column;
+                               });
+        if (id != tokens.begin() + pos) {
+          pattern.insert(pattern.end(), tokens.begin() + declarator_start, id);
+          pattern.insert(pattern.end(), id + 1, tokens.begin() + pos);
+          ctx.declarations.member_aliases[owner].push_back(
+              {d.name, std::move(pattern)});
+        }
+      }
       continue;
     }
     if (d.function) {

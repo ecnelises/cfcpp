@@ -5,7 +5,10 @@
 namespace cf::front {
 struct Template;
 struct TemplateParam;
+struct MemberConstraint;
 bool type_concept_head(std::span<const TemplateParam> head);
+Template member_constraint_pattern(const Loc &loc,
+                                   const MemberConstraint &entry);
 
 // Split only at the operators that determine satisfaction. In particular,
 // nested requires-expressions and template arguments are kept intact.

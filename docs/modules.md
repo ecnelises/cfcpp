@@ -697,6 +697,15 @@ specialization cache entries. A named refinement wins in either
 declaration order. Two separately defined concepts with identical
 bodies still produce distinct atomic constraints.
 
+An imported member compares the [positions of enclosing parameters](../tests/conformance/cases/diagnostics/module-outer-positions.cpp)
+even if two arguments of the class have the same type. A class
+[concept parameter](../tests/conformance/cases/diagnostics/module-enclosing-forward.cpp)
+stays dependent when forwarded to a named concept. The argument
+supplied to the class determines [satisfaction](../tests/conformance/cases/modules/semantic-enclosing-viability.cpp).
+It does not participate in subsumption. A [global concept](../tests/conformance/cases/modules/semantic-enclosing-global.cpp)
+retains its qualified name when the member has an enclosing parameter
+with the same spelling.
+
 An [empty concept-id](../tests/conformance/cases/modules/semantic-query-chain.cpp)
 keeps its empty argument list. The reader checks the omitted arguments
 against the referenced head, including defaults that depend on earlier

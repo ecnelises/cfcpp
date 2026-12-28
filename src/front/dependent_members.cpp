@@ -144,6 +144,9 @@ void Parser::instantiate_nested_types(const Template &def,
         a.type.substitute(ctx, def, scopes.back(), nullptr, this));
     member_access = a.access;
     alias(a.name, type, a.loc);
+    if (!def.params.empty())
+      ctx.declarations.member_aliases[&record].push_back(
+          {a.name, a.type.canonical_tokens(def)});
   }
 }
 

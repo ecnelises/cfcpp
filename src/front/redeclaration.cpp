@@ -766,6 +766,68 @@ bool match_owner_type(const Tokens &raw_obj, const Record *owner, bool &out_c,
 }
 } // namespace
 
+// [temp.constr.atomic] Use the same enclosing positions as declaration
+// matching. Substituting X<int>::T as int here would order overloads
+// differently for different specializations of X.
+void Parser::enclosing_mappings(const Template &def,
+                                NormalizedArguments &args) const {
+  if (!def.owner)
+    return;
+  for (auto &[name, slot] : enclosing_parameters(def))
+    args.tokens[name] = {{Kind::Id, slot, def.loc}};
+  if (args.tokens.empty())
+    return;
+
+  // Only expand aliases used in a constraint. Follow references back to
+  // earlier aliases, then compose the mappings in declaration order.
+  FileSet names;
+  auto collect = [&](const Tokens &tokens) {
+    for (auto &t : tokens)
+      if (t.id())
+        names.insert(t.text);
+  };
+  vector<const DeclarationIndex::MemberAlias *> aliases;
+  for (auto *r = def.owner; r; r = r->enclosing) {
+    auto saved = ctx.declarations.member_aliases.find(r);
+    if (saved == ctx.declarations.member_aliases.end())
+      continue;
+    if (names.empty()) {
+      collect(def.constraint);
+      collect(def.trailing);
+    }
+    auto &members = saved->second;
+    for (auto i = members.size(); i > 0; --i) {
+      auto &alias = members[i - 1];
+      if (names.contains(alias.name)) {
+        aliases.push_back(&alias);
+        collect(alias.pattern);
+      }
+    }
+  }
+  size_t count = 0;
+  std::ranges::reverse(aliases);
+  for (auto *alias : aliases) {
+    bool qualified = false, dependent = false;
+    for (auto &token : alias->pattern) {
+      if (!qualified && args.tokens.contains(token.text)) {
+        dependent = true;
+        break;
+      }
+      qualified = selector(token) || (qualified && token.is("template"));
+    }
+    if (!dependent) {
+      args.tokens.erase(alias->name);
+      continue;
+    }
+    auto mapped = normalize_template_type(def, alias->pattern, 0, &args);
+    count += mapped.size();
+    if (count > 1000000)
+      diagnostic(def.loc, "constraint alias expansion limit exceeded",
+                 "E.constraint.complexity");
+    args.tokens[alias->name] = std::move(mapped);
+  }
+}
+
 void rename_parameters(Tokens &tokens, const Map<string> &renames) {
   bool qualified = false;
   for (auto &token : tokens) {
@@ -1098,8 +1160,8 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     bool is_param = parameter != def.params.end() && root == id;
     // Qualify the mapped type as a whole. For example, if P denotes T*,
     // const P is T* const. Plain token replacement would give const T*.
-    if (bindings && is_param && bindings->contains(id) &&
-        !(parameter->template_params && lexical.is("<"))) {
+    if (bindings && bindings->contains(id) &&
+        (!lexical.is("<") || (is_param && !parameter->template_params))) {
       while (lexical.is("const") || lexical.is("volatile")) {
         if (lexical.take("const"))
           pending_c = true;

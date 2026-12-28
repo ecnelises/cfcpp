@@ -125,6 +125,19 @@ struct Subsumption {
 };
 } // namespace
 
+// Build the same ordering context for calls and eligible special members.
+// The declaration scopes retain bindings of enclosing template parameters.
+Template member_constraint_pattern(const Loc &loc,
+                                   const MemberConstraint &entry) {
+  Template def;
+  def.loc = loc;
+  def.scope = entry.clause.ns;
+  def.owner = entry.clause.owner;
+  def.environment = entry.clause.scopes;
+  def.trailing = entry.clause.tokens;
+  return def;
+}
+
 bool Parser::more_constrained(const Template &a, const Template &b,
                               bool strict) const {
   SemanticEvent comparison(ctx, "constraint.order", "temp.constr.order", a.loc);
@@ -191,11 +204,17 @@ bool Parser::more_constrained(const Template &a, const Template &b,
       auto right = dots + 1 < source.size() ? source.subspan(dots + 2) : View{};
       auto packs = [&](View body) {
         vector<string> names;
-        for (auto index : ConstraintForm::unexpanded_packs(def, body)) {
-          auto &name = def.params[index].name;
-          if (arguments.tokens.contains(name))
-            names.push_back(name);
-        }
+        auto collect = [&](const Template &head) {
+          for (auto index : ConstraintForm::unexpanded_packs(head, body)) {
+            auto &name = head.params[index].name;
+            if (arguments.tokens.contains(name))
+              names.push_back(name);
+          }
+        };
+        collect(def);
+        for (auto &scope : def.environment)
+          if (scope.parameter_head)
+            collect(*scope.parameter_head);
         return names;
       };
       auto names = packs(left);
@@ -363,6 +382,21 @@ bool Parser::more_constrained(const Template &a, const Template &b,
   };
   auto normalized = [&](const Template &def) {
     Mapping parameters;
+    enclosing_mappings(def, parameters);
+    // A concept template parameter of an enclosing declaration is
+    // still dependent for [temp.constr.order]. The bindings used for
+    // satisfaction must not turn it into a concrete concept here.
+    if (ctx.opt.dialect.year >= 26)
+      for (auto &scope : def.environment) {
+        // The parameter head also contains packs with zero bindings.
+        if (scope.parameter_head)
+          for (auto &param : scope.parameter_head->params)
+            if (param.template_kind == TemplateKind::Concept)
+              parameters.concepts.emplace(param.name, nullptr);
+        for (auto &[name, head] : scope.template_heads)
+          if (head->template_kind == TemplateKind::Concept)
+            parameters.concepts.emplace(name, nullptr);
+      }
     for (size_t i = 0; i < def.params.size(); ++i) {
       parameters.tokens[def.params[i].name] = {
           {Kind::Id, "$" + to_string(i), def.loc}};

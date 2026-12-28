@@ -2670,10 +2670,15 @@ void emit_canonical_value(Tokens &out, const Template &def,
       out.push_back({Kind::Punct, "&&", l});
   };
   auto emit_concept = [&](const DependentValue::ConceptRef &ref, const Loc &l) {
-    if (ref.parameter)
+    if (ref.parameter) {
       emit_canonical_id(out, def.params[*ref.parameter].name, l, true);
-    else
-      emit_canonical_qualified(out, ref.name, l);
+      return;
+    }
+    // The provider recorded a declaration, even when a class or member
+    // parameter has the same spelling. Keep global lookup anchored.
+    if (!ref.name.contains("::"))
+      out.push_back({Kind::Punct, "::", l});
+    emit_canonical_qualified(out, ref.name, l);
   };
   auto emit_pattern = [&](const DependentValue::TypePattern &pattern) {
     auto tokens = DependentValue::pattern_type(pattern).canonical_tokens(def);
