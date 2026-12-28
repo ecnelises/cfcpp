@@ -149,6 +149,38 @@ bool selector(const Token &token) {
   return token.is("::") || token.is(".") || token.is("->");
 }
 
+// [temp.constr.atomic] Only parameters with fixed mappings can take
+// part in constant evaluation. A positional name denotes the surrounding
+// template even when its caller supplies the corresponding concrete type.
+bool fixed_scope(Scope &scope, const Template &head,
+                 std::span<const Token> tokens,
+                 const NormalizedArguments &source) {
+  bool qualified = false;
+  for (auto &tok : tokens) {
+    if (tok.is("..."))
+      return false;
+    if (!qualified && tok.id()) {
+      auto slot =
+          std::ranges::find(head.params, tok.text, &TemplateParam::name);
+      if (slot != head.params.end() || source.tokens.contains(tok.text)) {
+        if (auto it = source.constants.find(tok.text);
+            it != source.constants.end())
+          scope.vars[tok.text] = it->second;
+        else if (auto type = source.types.find(tok.text);
+                 type != source.types.end()) {
+          if (slot != head.params.end())
+            scope.bind_type(*slot, tok.text, type->second);
+          else
+            scope.names[tok.text] = type->second;
+        } else
+          return false;
+      }
+    }
+    qualified = selector(tok) || (qualified && tok.is("template"));
+  }
+  return true;
+}
+
 string key(std::span<const Token> tokens, const Names &names) {
   string value;
   bool qualified = false;
@@ -790,6 +822,38 @@ std::optional<string> template_identity(const Template &def) {
   return out;
 }
 
+bool TemplateMatch::Normalizer::fixed_input(
+    Parser &input, const NormalizedArguments &source) const {
+  Scope scope;
+  if (!fixed_scope(scope, head, input.tokens, source))
+    return false;
+  input.ns = head.scope;
+  input.owner = head.owner;
+  input.scopes = head.environment;
+  input.template_depth = parser.template_depth + 1;
+  if (!scope.vars.empty() || !scope.names.empty())
+    input.scopes.push_back(std::move(scope));
+  return true;
+}
+
+// Retain the actual type alongside its canonical spelling. A spelling may
+// already contain converted value keys, which are not type-id syntax.
+Ty TemplateMatch::Normalizer::fixed_type(const Tokens &tokens,
+                                         const NormalizedArguments &source,
+                                         const TemplateParam &param) const {
+  if (tokens.empty())
+    return nullptr;
+  try {
+    Parser input(parser.ctx, tokens);
+    if (!fixed_input(input, source))
+      return nullptr;
+    auto type = input.template_argument(param);
+    return input.done() ? type : nullptr;
+  } catch (const Error &) {
+    return nullptr;
+  }
+}
+
 // [temp.type] Convert fixed arguments as for a specialization. An auto
 // parameter retains the deduced type. Do not evaluate a dependent argument
 // against the concrete bindings at the call site.
@@ -797,54 +861,23 @@ std::optional<Token>
 TemplateMatch::Normalizer::constant(const Tokens &tokens,
                                     const NormalizedArguments &source,
                                     const TemplateParam &param) const {
-  if (tokens.empty() ||
-      (!param.value_type && !param.value_pattern &&
-       !(param.declared.size() == 1 && param.declared.front().is("auto"))))
+  if (tokens.empty() || (!param.value_type && param.declared.empty()))
     return {};
-  for (auto &tok : tokens) {
-    if (tok.is("..."))
-      return {};
-    if (!source.constants.contains(tok.text) &&
-        (source.tokens.contains(tok.text) ||
-         std::ranges::find(head.params, tok.text, &TemplateParam::name) !=
-             head.params.end()))
-      return {};
-  }
   try {
     Parser input(parser.ctx, tokens);
-    input.ns = head.scope;
-    input.owner = head.owner;
-    input.scopes = head.environment;
-    input.template_depth = parser.template_depth + 1;
-    if (!source.constants.empty())
-      input.scopes.push_back({.vars = source.constants});
+    if (!fixed_input(input, source))
+      return {};
     auto expr = input.expression();
     if (!input.done() || !expr->type)
       return {};
     Parser binding(parser.ctx, {});
     binding.template_depth = input.template_depth;
-    binding.scopes.push_back({.vars = mapped.constants});
-    // A fixed argument can determine a later parameter's declared type.
-    // Leave a type containing a positional placeholder unresolved.
-    if (param.value_pattern) {
-      auto position = param.value_pattern->parameter;
-      auto &owner = param.value_context ? *param.value_context : *target;
-      if (!position || *position >= owner.params.size())
-        return {};
-      auto &name = owner.params[*position].name;
-      auto it = mapped.tokens.find(name);
-      if (it == mapped.tokens.end() || it->second.empty() ||
-          std::ranges::any_of(it->second, [](const Token &tok) {
-            return tok.text.starts_with("$") || tok.is("...");
-          }))
-        return {};
-      Parser type(parser.ctx, it->second);
-      type.template_depth = input.template_depth;
-      auto resolved = type.type_id();
-      if (!resolved || !type.done())
-        return {};
-      binding.scopes.back().names[name] = resolved;
-    }
+    // A declared type can depend on earlier arguments too. Form its
+    // bindings in the target's head, separately from the argument's scope.
+    auto &owner = param.value_context ? *param.value_context : *target;
+    if (!fixed_scope(binding.scopes.emplace_back(), owner, param.declared,
+                     mapped))
+      return {};
     string key;
     TemplateMatch{binding, *target}.bind_value(param, param.name, expr,
                                                tokens.front().loc, key);
@@ -864,6 +897,13 @@ TemplateMatch::Normalizer::constant(const Tokens &tokens,
 Tokens TemplateMatch::Normalizer::project(const Tokens &tokens,
                                           const NormalizedArguments &source,
                                           const TemplateParam *param) const {
+  if (param && param->type && param->template_kind == TemplateKind::Type) {
+    auto type = fixed_type(tokens, source, *param);
+    if (param->pack)
+      mapped.type_packs[param->name].push_back(type);
+    else if (type)
+      mapped.types[param->name] = type;
+  }
   if (!param || (param->type && !param->template_params))
     return parser.normalize_template_type(head, tokens, depth, &source);
   Tokens result;
@@ -936,13 +976,16 @@ void TemplateMatch::Normalizer::append(const Tokens &arg,
       value = packs.at(name)[i];
       if (expansion)
         value.pop_back();
-      if (auto it = source.constant_packs.find(name);
-          it != source.constant_packs.end()) {
-        if (i < it->second.size() && it->second[i])
-          element.constants[name] = it->second[i];
-        else
-          element.constants.erase(name);
-      }
+      auto select = [&](const auto &all, auto &selected) {
+        if (auto it = all.find(name); it != all.end()) {
+          if (i < it->second.size() && it->second[i])
+            selected[name] = it->second[i];
+          else
+            selected.erase(name);
+        }
+      };
+      select(source.type_packs, element.types);
+      select(source.constant_packs, element.constants);
     }
     auto item = project(pattern, element, param);
     if (expansion)
@@ -1175,11 +1218,10 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
         auto eq = std::ranges::find(primary->body, "=", &Token::text);
         if (eq != primary->body.end() && primary->body.back().is(";"))
           rhs.assign(eq + 1, primary->body.end() - 1);
-        else if (primary->alias_type) {
-          if (auto projected =
-                  TemplateMatch::project(*primary->alias_type, *primary))
-            rhs = std::move(*projected);
-        }
+        else if (primary->alias_type)
+          // Ordering needs the full value operands, including type queries
+          // and pack expansions, from a declaration-only alias.
+          rhs = primary->alias_type->canonical_tokens(*primary);
         if (!rhs.empty()) {
           rhs = normalize_template_type(*primary, std::move(rhs), depth + 1,
                                         &replacements);

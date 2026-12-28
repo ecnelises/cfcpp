@@ -523,12 +523,21 @@ positive case and accepted the [reduced negative case](../tests/conformance/case
 that compares against the argument template's default.
 
 For [constant arguments](../tests/conformance/cases/templates/constraint-value-default.cpp)
-with a known parameter type or a plain `auto` placeholder, the ordering
-pass uses the [specialization binder](../src/front/template.cpp) in the
-declaring scope. A later concept argument or default can use the converted
-value of an earlier parameter. Identity retains the deduced type of an
-`auto` argument, the referent of a pointer or reference and the components
-of a structural value. The pass keeps unresolved parameters symbolic.
+the ordering pass uses the [specialization binder](../src/front/template.cpp)
+in the declaring scope. A later concept argument or default can use
+the converted value of an earlier parameter. Identity retains the
+deduced type of an `auto` argument, the referent of a pointer or reference
+and the components of a structural value.
+
+A mapping keeps fixed types alongside their spellings. For example, in
+[an imported alias](../tests/conformance/cases/modules/semantic-mapped-alias-mixed.cpp)
+the target `X<T, sizeof(U)>` can have a symbolic first argument and a
+fixed second argument. The expression uses the alias's bindings and the
+conversion uses the destination parameter's head. This distinction also
+applies to [pointer arguments](../tests/conformance/cases/templates/constraint-fixed-address.cpp)
+and [individual pack elements](../tests/conformance/cases/templates/constraint-fixed-pack.cpp).
+The pass leaves a [dependent size](../tests/conformance/cases/diagnostics/constraint-fixed-dependent.cpp)
+symbolic even if the current call supplies the same type.
 It compares each target of an atomic mapping separately so that
 [two different argument lists](../tests/conformance/cases/diagnostics/constraint-value-boundaries.cpp)
 cannot coincide just because their substitutions print the same tokens.

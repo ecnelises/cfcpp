@@ -5197,6 +5197,30 @@ positive = ["language/virtual-variadic-stack", "language/virtual-variadic-pmf", 
 negative = ["diagnostics/virtual-variadic-add", "diagnostics/virtual-variadic-drop", "diagnostics/virtual-variadic-result", "diagnostics/virtual-variadic-qualifier", "diagnostics/virtual-variadic-final", "diagnostics/virtual-variadic-exception"]
 boundary = ["language/virtual-variadic-zero", "language/virtual-variadic-large", "language/virtual-variadic-result", "language/virtual-variadic-throw", "language/virtual-variadic-ref", "language/virtual-variadic-member-result"]
 
+[constraint-fixed-types]
+clause = "temp.constr.atomic"
+claim = "Compose fixed types with queries, conversions, selected declarations and declared constant parameter types while retaining positional arguments."
+support = "partial"
+positive = ["templates/constraint-fixed-query", "templates/constraint-fixed-arithmetic", "templates/constraint-fixed-members", "templates/constraint-fixed-conversion", "templates/constraint-fixed-address", "templates/constraint-fixed-qualified", "templates/constraint-fixed-member-type", "templates/constraint-fixed-specialization"]
+negative = ["diagnostics/constraint-fixed-dependent", "diagnostics/constraint-fixed-other", "diagnostics/constraint-fixed-auto", "diagnostics/constraint-fixed-mixed", "diagnostics/constraint-fixed-member", "diagnostics/constraint-fixed-address", "diagnostics/constraint-fixed-qualified", "diagnostics/constraint-fixed-dependent-member", "diagnostics/constraint-fixed-reverse"]
+boundary = ["templates/constraint-fixed-selector", "templates/constraint-fixed-operand", "templates/constraint-fixed-indirection", "templates/constraint-fixed-conversion-type"]
+
+[constraint-fixed-defaults]
+clause = "temp.constr.order"
+claim = "Order aliases, defaults and mapped packs by the arguments they supply, including packs with both fixed and dependent elements."
+support = "partial"
+positive = ["templates/constraint-fixed-alias", "templates/constraint-fixed-default", "templates/constraint-fixed-chain", "templates/constraint-fixed-pack", "templates/constraint-fixed-pack-alias", "templates/constraint-fixed-template"]
+negative = ["diagnostics/constraint-fixed-default", "diagnostics/constraint-fixed-position", "diagnostics/constraint-fixed-alias", "diagnostics/constraint-fixed-pack-order", "diagnostics/constraint-fixed-empty", "diagnostics/constraint-fixed-pack-dependent"]
+boundary = ["templates/constraint-fixed-dependent", "templates/constraint-fixed-array-default"]
+
+[module-mapped-constants]
+clause = "module.import"
+claim = "Rebuild atomic mappings from imported type queries and alias declarations for both imported and local overloads."
+support = "partial"
+positive = ["modules/semantic-mapped-size", "modules/semantic-mapped-alias", "modules/semantic-mapped-alias-mixed", "modules/semantic-mapped-default-chain", "modules/semantic-mapped-composite", "modules/semantic-mapped-arg", "modules/semantic-mapped-cast", "modules/semantic-mapped-template"]
+negative = ["diagnostics/module-mapped-dependent", "diagnostics/module-mapped-other", "diagnostics/module-mapped-alias", "diagnostics/module-mapped-position", "diagnostics/module-mapped-auto"]
+boundary = ["modules/semantic-mapped-mixed", "modules/semantic-mapped-alias-pack", "modules/semantic-mapped-array", "modules/semantic-mapped-conversion"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

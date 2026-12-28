@@ -33,8 +33,10 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
 struct NormalizedArguments {
   Map<Tokens> tokens;
   Map<vector<Tokens>> packs;
-  // Converted constants remain available to later defaults and to
-  // expressions in an alias or concept composed with this mapping.
+  // Fixed types and converted constants remain available to later defaults and
+  // to expressions in an alias or concept composed with this mapping.
+  Map<Ty> types;
+  Map<vector<Ty>> type_packs;
   Map<Variable *> constants;
   Map<vector<Variable *>> constant_packs;
 };
@@ -60,6 +62,9 @@ struct TemplateMatch {
     NormalizedArguments &mapped;
     unsigned depth = 0;
 
+    bool fixed_input(Parser &input, const NormalizedArguments &source) const;
+    Ty fixed_type(const Tokens &tokens, const NormalizedArguments &source,
+                  const TemplateParam &param) const;
     std::optional<Token> constant(const Tokens &tokens,
                                   const NormalizedArguments &source,
                                   const TemplateParam &param) const;
