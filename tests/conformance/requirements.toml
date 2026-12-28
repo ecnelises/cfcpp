@@ -4477,6 +4477,15 @@ positive = ["templates/member-object-adjust", "templates/anonymous-object-identi
 negative = ["diagnostics/member-object-ambiguous"]
 boundary = ["templates/member-object-paths", "templates/member-object-null"]
 
+[array-allocation-alignment]
+clause = "expr.new"
+claim = "Align the start of a nontrivial array after allocation overhead, including empty arrays, and free the original storage after multidimensional construction or rollback."
+support = "partial"
+years = [20, 23, 26]
+positive = ["language/class-new-array-alignment", "language/class-new-matrix-lifetime"]
+negative = ["diagnostics/class-new-array-overaligned-deleted"]
+boundary = ["language/class-new-matrix-rollback", "language/class-new-zero"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

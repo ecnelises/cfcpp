@@ -476,6 +476,22 @@ two secondary bases. Its ABI receiver is the first of these bases and
 the other entry adjusts to that address. These tests use fixed-arity
 methods without virtual bases or virtual destructors.
 
+The [array allocation test](../tests/abi/msvc_array_delete.cpp) allocates
+in one compiler and calls `delete[]` in the other, across object files
+and DLLs. For elements with a nontrivial destructor, Microsoft x64
+stores the leaf count at the allocation address and reserves the larger
+of eight bytes and the element alignment before the first element.
+Two and three dimensions use a flattened count. The tests cover empty
+arrays, reverse destruction, sized and unsized class deallocation, and
+alignment up to 64 bytes.
+
+Keep arrays of trivially destructible elements with only a sized class
+`operator delete[]` within one runtime. In the
+[three-element case](../tests/conformance/cases/language/class-new-array-size.cpp),
+MSVC 19.52 passed the size of one element. cfcpp retains the count and
+passes the full allocation size as required by
+[expr.delete](https://timsong-cpp.github.io/cppwp/n5050/expr.delete).
+
 The [virtual destruction test](../tests/abi/msvc_virtual_delete.cpp)
 exchanges objects between MSVC and cfcpp in both directions, with
 directly linked objects or a provider DLL. The scalar deleting destructor adjusts a

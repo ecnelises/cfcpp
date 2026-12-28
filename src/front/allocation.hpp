@@ -4,6 +4,26 @@
 namespace cf::front {
 Ty allocation_alignment(TypeSystem &types);
 void declare_storage(Context &ctx);
+
+// The count is stored at the allocation address. Account for the
+// alignment of the first element even when the cookie itself is smaller.
+// Microsoft x64 counts leaf elements of a multidimensional array. Other
+// native profiles retain their outer count and 16-byte minimum prefix.
+struct ArrayCookie {
+  int bytes;
+  Ty element;
+  ArrayCookie(const Target &target, Ty type)
+      : bytes(type->align()), element(type) {
+    bool microsoft = target.windows_x64() && target.abi == Target::MSVC;
+    int minimum = microsoft ? 8 : 16;
+    if (bytes < minimum)
+      bytes = minimum;
+    if (microsoft)
+      while (element->array())
+        element = element->elem;
+  }
+};
+
 inline bool is_storage_operator(string_view id) {
   return id == "operator new" || id == "operator new[]" ||
          id == "operator delete" || id == "operator delete[]";

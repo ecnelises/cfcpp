@@ -1,0 +1,109 @@
+// The provider creates the array. The client has only the returned
+// pointer and static element type when it calls delete[].
+#ifdef DLL_TEST
+#ifdef PROVIDER
+#define API __declspec(dllexport)
+#else
+#define API __declspec(dllimport)
+#endif
+#else
+#define API
+#endif
+
+using Size = decltype(sizeof(0));
+using Consumer = void (*)(void *, int);
+extern "C" API void *reserve_array(Size);
+extern "C" API void return_array(void *, Size, bool);
+extern "C" API int enter_array();
+extern "C" API void leave_array(int);
+extern "C" API int exercise(Consumer);
+
+struct Storage {
+  static void *operator new[](Size n) { return reserve_array(n); }
+  static void operator delete[](void *p, Size n) { return_array(p, n, true); }
+};
+struct Small : Storage {
+  int id = enter_array();
+  ~Small() { leave_array(id); }
+};
+struct alignas(16) Wide : Storage {
+  int id = enter_array();
+  ~Wide() { leave_array(id); }
+};
+struct alignas(64) Extra : Storage {
+  int id = enter_array();
+  ~Extra() { leave_array(id); }
+};
+struct Unsized {
+  int id = enter_array();
+  ~Unsized() { leave_array(id); }
+  static void *operator new[](Size n) { return reserve_array(n); }
+  static void operator delete[](void *p) { return_array(p, 0, false); }
+};
+using Row = Small[3];
+using Grid = Wide[2][3];
+
+#ifdef PROVIDER
+alignas(128) static unsigned char arena[8192];
+static Size requested;
+static int live, releases, error;
+extern "C" API void *reserve_array(Size n) {
+  requested = n;
+  return arena + 256;
+}
+extern "C" API void return_array(void *p, Size n, bool sized) {
+  if (p != arena + 256 || (sized && n != requested) || live)
+    error = 1;
+  ++releases;
+}
+extern "C" API int enter_array() { return ++live; }
+extern "C" API void leave_array(int id) {
+  if (id != live)
+    error = 2;
+  --live;
+}
+template<class T> bool test(Consumer consume, int kind, int count, int width) {
+  live = releases = error = 0;
+  T *p = new T[count];
+  if (live != count * width || requested < count * sizeof(T) ||
+      requested > sizeof(arena) - 256 ||
+      static_cast<void *>(p) != arena + 256 + (requested - count * sizeof(T)) ||
+      reinterpret_cast<Size>(p) % alignof(T) != 0)
+    return false;
+  consume(p, kind);
+  return !live && !error && releases == 1;
+}
+extern "C" API int exercise(Consumer consume) {
+  for (int n = 0; n <= 3; n += 3) {
+    if (!test<Small>(consume, 1, n, 1))
+      return 1;
+    if (!test<Wide>(consume, 2, n, 1))
+      return 2;
+    if (!test<Extra>(consume, 3, n, 1))
+      return 3;
+    if (!test<Unsized>(consume, 4, n, 1))
+      return 4;
+    if (!test<Row>(consume, 5, n, 3))
+      return 5;
+    if (!test<Grid>(consume, 6, n, 6))
+      return 6;
+  }
+  return 42;
+}
+#else
+void release(void *p, int kind) {
+  if (kind == 1)
+    delete[] static_cast<Small *>(p);
+  if (kind == 2)
+    delete[] static_cast<Wide *>(p);
+  if (kind == 3)
+    delete[] static_cast<Extra *>(p);
+  if (kind == 4)
+    delete[] static_cast<Unsized *>(p);
+  if (kind == 5)
+    delete[] static_cast<Row *>(p);
+  if (kind == 6)
+    delete[] static_cast<Grid *>(p);
+}
+int main() { return exercise(release); }
+#endif

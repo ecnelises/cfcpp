@@ -9,9 +9,8 @@
 
 namespace cf::front {
 namespace {
-constexpr uint64_t cookie_bytes = 16;
-uint64_t max_count(Ty type) {
-  return (std::numeric_limits<int64_t>::max() - cookie_bytes) / type->size();
+uint64_t max_count(Ty type, int prefix) {
+  return (std::numeric_limits<int64_t>::max() - prefix) / type->size();
 }
 } // namespace
 
@@ -84,6 +83,7 @@ Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
       release = nullptr;
     }
   }
+  bool cookie = array && !placement && array_cookie(type, loc);
   Args children{count, nullptr, placement ? placement : call};
   if (array) {
     require_destructor(type, loc);
@@ -99,8 +99,9 @@ Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
       children[0] = count = ctx.literal(loc, ty.size_type(), elements.size());
     }
     auto known = try_constant(ctx, count);
-    if (known &&
-        (known->bits > max_count(type) || known->bits < elements.size()))
+    int prefix = cookie ? ArrayCookie(ctx.opt.target, type).bytes : 0;
+    if (known && (known->bits > max_count(type, prefix) ||
+                  known->bits < elements.size()))
       diagnostic(loc, "invalid array bound in new-expression", "E.new.bound");
     if (!known || known->bits != elements.size()) {
       if (braces || parens)
@@ -123,7 +124,7 @@ Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
                        : nothrow    ? "nothrow"
                                     : "");
   node->bits = array;
-  node->array_cookie = array && !placement && array_cookie(type, loc);
+  node->array_cookie = cookie;
   node->fn = release;
   node->var = call ? bytes : nullptr;
   return node;
@@ -226,6 +227,8 @@ int Lower::new_expression(Expr e) {
   const bool custom_placement =
       allocating && placement_function(*allocating->fn);
   const bool nothrow = e->text == "nothrow" || placement;
+  ArrayCookie layout(ctx.opt.target, type);
+  int prefix = e->array_cookie ? layout.bytes : 0;
   const bool cookie = !checked && e->array_cookie;
   auto listed = e->children.size() - 3;
   int count = array ? value(e->arg()) : b.literal(1, ir::U64);
@@ -248,8 +251,8 @@ int Lower::new_expression(Expr e) {
     b.mark(success);
   };
   if (array) {
-    int fits =
-        b.emit(ir::Le, ir::Bool, {count, b.literal(max_count(type), ir::U64)});
+    int fits = b.emit(ir::Le, ir::Bool,
+                      {count, b.literal(max_count(type, prefix), ir::U64)});
     if (listed) {
       auto enough =
           b.emit(ir::Ge, ir::Bool, {count, b.literal(listed, ir::U64)});
@@ -276,7 +279,7 @@ int Lower::new_expression(Expr e) {
     }
   } else {
     if (cookie)
-      bytes = b.emit(ir::Add, ir::U64, {n, b.literal(cookie_bytes, ir::U64)});
+      bytes = b.emit(ir::Add, ir::U64, {n, b.literal(prefix, ir::U64)});
     if (allocating && !eval) {
       int slot = locals[e->var] = b.alloc(8, 8);
       b.emit(ir::Store, ir::Void, {slot, bytes});
@@ -301,8 +304,13 @@ int Lower::new_expression(Expr e) {
     ensure(cast(storage, ir::Ptr, ir::Bool), "std::bad_alloc");
     p = storage;
     if (cookie) {
-      b.emit(ir::Store, ir::Void, {storage, count});
-      p = offset(storage, cookie_bytes);
+      auto stored = count;
+      if (layout.element != type) {
+        auto width = b.literal(type->size() / layout.element->size(), ir::U64);
+        stored = b.emit(ir::Mul, ir::U64, {count, width});
+      }
+      b.emit(ir::Store, ir::Void, {storage, stored});
+      p = offset(storage, prefix);
     }
     if (eval && raw) {
       // allocator<T>::allocate creates the array before any of its
@@ -533,18 +541,22 @@ int Lower::delete_expression(Expr e) {
   if (array) {
     if (e->array_cookie || form.sized) {
       int count = 0;
-      auto stride = b.literal(type->size(), ir::U64);
-      if (checked)
+      Ty element = type;
+      if (checked) {
+        auto stride = b.literal(type->size(), ir::U64);
         count = b.emit(ir::Div, ir::U64, {bytes, stride});
-      else {
-        storage = offset(p, -int64_t(cookie_bytes));
+      } else {
+        ArrayCookie layout(ctx.opt.target, type);
+        element = layout.element;
+        storage = offset(p, -int64_t(layout.bytes));
         count = b.emit(ir::Load, ir::U64, {storage});
+        auto stride = b.literal(element->size(), ir::U64);
         auto payload = b.emit(ir::Mul, ir::U64, {count, stride});
         bytes = b.emit(ir::Add, ir::U64,
-                       {payload, b.literal(cookie_bytes, ir::U64)});
+                       {payload, b.literal(layout.bytes, ir::U64)});
       }
-      if (needs_destruction(type))
-        destroy_array(p, type, count);
+      if (needs_destruction(element))
+        destroy_array(p, element, count);
     }
   } else if (dynamic) {
     // The complete-object destructor knows the dynamic size and any class
