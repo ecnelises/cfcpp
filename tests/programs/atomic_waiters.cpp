@@ -1,7 +1,7 @@
 #include <atomic>
 #include <thread>
 
-int main() {
+int exchange_rounds(bool batch) {
   // The 128 KiB stride preserves the low bits used by the wait queues.
   // Waking the wrong element would leave the producer waiting forever.
   constexpr int stride = 1 << 17;
@@ -26,8 +26,16 @@ int main() {
       std::atomic_ref<unsigned char> value(storage[n * stride]);
       value.store(2 * i + 1);
       value.notify_one();
-      value.wait(2 * i + 1);
+      if (!batch)
+        value.wait(2 * i + 1);
     }
+    // In the second pass, release all four workers before waiting for
+    // acknowledgements. They register and signal on one queue at once.
+    if (batch)
+      for (int n = 0; n < workers; ++n) {
+        std::atomic_ref<unsigned char> value(storage[n * stride]);
+        value.wait(2 * i + 1);
+      }
   }
   for (auto &t : threads)
     t.join();
@@ -36,4 +44,10 @@ int main() {
     result += storage[n * stride];
   delete[] storage;
   return result;
+}
+
+int main() {
+  if (exchange_rounds(false))
+    return 1;
+  return exchange_rounds(true) ? 2 : 0;
 }

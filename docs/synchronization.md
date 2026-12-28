@@ -102,6 +102,13 @@ from its own stack. A pointer hash selects one of 64 queues. The full
 address selects the eligible waiters within that queue. Different objects
 in a queue can use different widths, including a single byte.
 
+On native hosts, a thread contending for a queue lock checks the busy
+word with bounded relaxed loads before yielding. Only the exchange
+acquires ownership. This handles the overlap between an awakened
+waiter and a notifier still holding the lock. The VM continues to yield
+on the first collision so other guests can run. [Collision tests](../tests/programs/atomic_waiters.cpp)
+exercise individual handoffs and simultaneous notifications.
+
 1. The waiter checks the user value and links its node under the queue lock.
 2. It releases the queue lock, checks the value again and asks the platform
    to block only if its signal word still holds zero.

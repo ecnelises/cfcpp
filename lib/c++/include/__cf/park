@@ -73,8 +73,20 @@ struct WaitQueue {
   Waiter *last = nullptr;
 
   void lock() noexcept {
-    while (__builtin_cfcpp_atomic(exchange, &busy, 1u))
+    while (__builtin_cfcpp_atomic(exchange, &busy, 1u)) {
+#if !defined(__CFCPP_VM__)
+      // The notifier releases this lock just after waking a waiter. Avoid
+      // yielding an entire time slice or bouncing the cache line during
+      // that short overlap. Only the exchange acquires the lock.
+      constexpr unsigned probes = 64;
+      unsigned n = 0;
+      while (n != probes && __builtin_cfcpp_atomic(load, &busy, 0))
+        ++n;
+      if (n != probes)
+        continue;
+#endif
       yield_thread();
+    }
   }
   void unlock() noexcept { __builtin_cfcpp_atomic(store, &busy, 0u); }
 };
