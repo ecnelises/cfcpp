@@ -83,6 +83,19 @@ inline int absolute_name(const path &p, path &result) {
   });
 }
 inline path dos_name(wstring_view text) {
+  // Win32 strips trailing spaces and periods from ordinary DOS names.
+  // Preserve the extended spelling if any component depends on it,
+  // including when a reparse point resolved to such a name.
+  if (text.starts_with(L"\\\\?\\") || text.starts_with(L"\\??\\")) {
+    for (size_t i = 4; i < text.size(); ++i) {
+      if ((text[i] == '.' || text[i] == ' ') &&
+          (i + 1 == text.size() || __path::separator(text[i + 1]))) {
+        wstring full(text);
+        full[1] = L'\\';
+        return path(std::move(full));
+      }
+    }
+  }
   if (text.starts_with(L"\\\\?\\UNC\\") || text.starts_with(L"\\??\\UNC\\"))
     return path(wstring(L"\\\\").append(text.data() + 8, text.size() - 8));
   if ((text.starts_with(L"\\\\?\\") || text.starts_with(L"\\??\\")) &&
@@ -98,8 +111,14 @@ inline int full_path(const path &p, path &result) {
   int error = read_path(raw, [&](wchar_t *s, unsigned n) {
     return GetFinalPathNameByHandleW(file.value, s, n, 0);
   });
-  if (!error)
-    result = dos_name(raw.native());
+  if (!error) {
+    // Keep an explicit extended namespace also for subsequent appends,
+    // e.g. the unprocessed suffix of weakly_canonical.
+    if (p.native().starts_with(L"\\\\?\\"))
+      result = std::move(raw);
+    else
+      result = dos_name(raw.native());
+  }
   return error;
 }
 inline bool directory_link(const path &p) noexcept {

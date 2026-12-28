@@ -85,29 +85,61 @@ inline path read_symlink(const path &p) {
   __fs::check("read_symlink", ec, p);
   return result;
 }
+namespace __fs {
+// Lexical root_name() on Windows stops at the server or device prefix.
+// Filesystem operations start below the share or volume. In particular,
+// "C:" inside "\\?\C:\" must not be appended as a new drive-relative path.
+inline size_t volume_end(const __path::Parts &parts) noexcept {
+  auto offset = parts.relative;
+#ifdef _WIN32
+  auto text = parts.text;
+  if (parts.name && !__path::drive(text) && offset < text.size()) {
+    auto component = parts.file(offset);
+    bool device = parts.name == 3 && (text[2] == '?' || text[2] == '.');
+    bool unc = device && component.size() == 3 &&
+               (component[0] == 'U' || component[0] == 'u') &&
+               (component[1] == 'N' || component[1] == 'n') &&
+               (component[2] == 'C' || component[2] == 'c');
+    int count = unc ? 3 : 1;
+    while (count-- && offset < text.size()) {
+      offset = parts.end_file(offset);
+      while (offset < text.size() && __path::separator(text[offset]))
+        ++offset;
+    }
+  }
+#endif
+  return offset;
+}
+} // namespace __fs
 inline path weakly_canonical(const path &p, error_code &ec) {
-  // Resolve the existing prefix before folding any dots in the suffix.
-  // A link followed by ".." is relative to the target's parent.
+  // Resolve the existing prefix before folding dots in the missing suffix.
+  // Preserve native separators and the host's resolution of parent paths.
   ec.clear();
-  auto existing = p.root_path();
-  auto suffix = p.relative_path();
-  auto i = suffix.begin(), last = suffix.end();
-  for (; i != last; ++i) {
-    auto candidate = existing / *i;
+  __path::Parts parts(p.native());
+  auto root = __fs::volume_end(parts);
+  path existing(parts.text.substr(0, root));
+  auto pos = root == parts.text.size() ? __path::none : root;
+  while (pos != __path::none) {
+    auto end = parts.end_file(pos);
+    path candidate(parts.text.substr(0, end));
     if (!exists(candidate, ec)) {
       if (ec)
         return {};
       break;
     }
     existing = std::move(candidate);
+    pos = parts.next_file(end);
   }
   if (!existing.empty()) {
     existing = canonical(existing, ec);
     if (ec)
       return {};
   }
-  for (; i != last; ++i)
-    existing /= *i;
+  if (pos != __path::none) {
+    if (!existing.empty() && !__path::separator(existing.native().back()))
+      existing += path::preferred_separator;
+    existing += parts.text.substr(pos);
+  }
   return existing.lexically_normal();
 }
 inline path weakly_canonical(const path &p) {

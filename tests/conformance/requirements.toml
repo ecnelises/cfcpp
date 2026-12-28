@@ -4512,6 +4512,14 @@ years = [20, 23, 26]
 positive = ["library/fstream-wide-unit", "library/fstream-output-shift", "library/fstream-input-shift"]
 boundary = ["library/fstream-wide-retry", "library/fstream-output-retry", "library/fstream-input-progress", "library/fstream-output-large", "library/fstream-unshift-large"]
 
+[filesystem-path-identity]
+clause = "fs.op.canonical"
+claim = "Keep a path bound to its original file or directory after resolving existing prefixes, including extended Windows drive names and components ending in a dot or space."
+support = "partial"
+years = [20, 23, 26]
+positive = ["library/filesystem-exact-name"]
+boundary = ["library/filesystem-exact-parent"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -43,21 +43,28 @@ inline bool create_directories(const path &p, error_code &ec) {
     __fs::report(ec, EINVAL);
     return false;
   }
-  path current = p.root_path();
-  auto rest = p.relative_path();
-  if (rest.empty()) {
+  __path::Parts parts(p.native());
+  auto pos = __fs::volume_end(parts);
+  if (pos == parts.text.size()) {
     if (!is_directory(p, ec) && !ec)
       __fs::report(ec, ENOTDIR);
     return false;
   }
   bool created = false;
-  for (const auto &name : rest) {
-    if (name.empty())
-      continue;
-    current /= name;
-    created = create_directory(current, ec);
-    if (ec)
-      return false;
+  while (pos < parts.text.size()) {
+    auto end = parts.end_file(pos);
+    path current(parts.text.substr(0, end));
+    auto state = status(current, ec);
+    if (is_directory(state))
+      created = false;
+    else {
+      if (ec && state.type() != file_type::not_found)
+        return false;
+      created = create_directory(current, ec);
+      if (ec)
+        return false;
+    }
+    pos = parts.next_file(end);
   }
   return created;
 }

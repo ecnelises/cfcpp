@@ -300,6 +300,24 @@ with its canonical spelling. The case of a parent in `TEMP` can differ
 from the on-disk name. Both MSVC and cfcpp preserve the supplied spelling
 in `current_path()` and can return a different spelling from `canonical()`.
 
+The host [junction check](../tests/windows.py) creates an NTFS directory
+junction to a Unicode name. Both x64 targets read the target, resolve
+its file identity and traverse it only with `follow_directory_symlink`.
+Removing the junction leaves the target and its payload intact. cfcpp
+exposes junctions as `file_type::symlink`. MSVC 19.52 uses a distinct
+file type. Creating an NTFS [junction](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions)
+does not establish permission to create symbolic links.
+
+An explicit `\\?\` namespace survives canonicalization. This matters for
+[trailing spaces and periods](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+In two live NTFS controls, MSVC 19.52 removed the prefix and the result
+reopened a different file. The [identity check](../tests/conformance/cases/library/filesystem-exact-name.cpp)
+uses `equivalent` to verify the object returned by the
+[canonical path](https://timsong-cpp.github.io/cppwp/n4950/fs.op.canonical).
+Ordinary Win32 paths can collapse `..` before resolving a junction,
+unlike a POSIX walk. The successful symbolic-link path still requires
+separate testing on a host with link creation enabled.
+
 ## System errors
 
 Use `std::system_category()` for [Win32 errors](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-)

@@ -326,6 +326,70 @@ int main() {
     run(exe, expected=42)
 
 
+def check_junction(driver, exe, target):
+    # This NTFS reparse point does not require symbolic-link privileges.
+    import _winapi
+
+    source = br"""
+#include <filesystem>
+namespace fs = std::filesystem;
+int main() {
+  // Exercise share roots without accessing a network resource.
+  for (auto text : {L"C:\\file", L"\\\\?\\C:\\file", L"\\\\.\\C:\\file",
+                    L"\\\\server\\share\\file",
+                    L"\\\\?\\UNC\\server\\share\\file",
+                    L"\\\\?\\unc\\server\\share\\file",
+                    L"\\\\?\\Volume{abc}\\file"}) {
+    fs::__path::Parts parts(text);
+    if (parts.text.substr(fs::__fs::volume_end(parts)) != L"file")
+      return 8;
+  }
+  fs::path link = L"views/alias";
+  fs::path dir = L"\u76ee\u5f55";
+  if (!fs::is_directory(link) || !fs::is_symlink(link) ||
+      !fs::equivalent(fs::read_symlink(link), dir) ||
+      !fs::equivalent(fs::canonical(link), dir))
+    return 1;
+  auto future = fs::weakly_canonical(link / "missing" / ".." / "later");
+  if (future.filename() != "later" || !fs::equivalent(future.parent_path(), dir))
+    return 2;
+  unsigned count = 0;
+  for (auto &item : fs::recursive_directory_iterator("views")) {
+    if (!item.is_symlink())
+      return 3;
+    ++count;
+  }
+  if (count != 1)
+    return 4;
+  auto follow = fs::directory_options::follow_directory_symlink;
+  count = 0;
+  for (auto &item : fs::recursive_directory_iterator("views", follow)) {
+    if (item.is_regular_file() && fs::equivalent(item.path(), dir / "payload"))
+      ++count;
+  }
+  if (count != 1)
+    return 5;
+  if (fs::remove_all(link / "") != 1 || fs::exists(link))
+    return 6;
+  return fs::file_size(dir / "payload") == 2 ? 42 : 7;
+}
+"""
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as work, chdir(work):
+        root = Path.cwd()
+        directory = root / "目录"
+        directory.mkdir()
+        payload = directory / "payload"
+        payload.write_bytes(b"42")
+        views = root / "views"
+        views.mkdir()
+        link = views / "alias"
+        _winapi.CreateJunction(str(directory), str(link))
+        run(driver, target, "-O2", "-o", exe, "-", data=source)
+        run(exe, expected=42)
+        assert not os.path.lexists(link)
+        assert payload.read_bytes() == b"42"
+
+
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
@@ -383,6 +447,7 @@ int main(int argc, char **argv) {
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_dll_thread_lifetime(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)
+                check_junction(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
             data=b"int seed(){return 42;} int n=seed(); int value(){return n;}")
         run(driver, "-ffreestanding", "-c", "-", "-o", "main.obj",

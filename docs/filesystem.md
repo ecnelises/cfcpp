@@ -104,6 +104,10 @@ result. The implementation provides no transactional guarantees.
   resolve long names before adding the Windows
   [extended-length prefix](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation).
   The original path and relative symbolic link targets retain their spelling.
+  [Recursive creation and weak canonicalization](../tests/conformance/cases/library/filesystem-exact-parent.cpp)
+  walk the original native prefixes below the volume or share. A verbatim
+  drive prefix stays attached to the drive during the walk. This preserves
+  components whose trailing spaces or periods affect file identity.
   Device paths, unusual reparse tags, remote shares and file identity on
   ReFS have limited coverage.
 
