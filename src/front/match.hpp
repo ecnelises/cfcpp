@@ -39,6 +39,14 @@ struct NormalizedArguments {
   Map<vector<Ty>> type_packs;
   Map<Variable *> constants;
   Map<vector<Variable *>> constant_packs;
+  // [temp.dep.type] Lookup in the current instantiation uses the whole
+  // symbolic type. The selected record alone loses the argument order.
+  struct Instance {
+    const Record *record;
+    Tokens type;
+    Map<Tokens> members;
+  };
+  vector<Instance> enclosing;
 };
 
 struct TemplateValue {

@@ -262,10 +262,13 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   }
   if (!def->class_pattern) {
     p.tokens = def->body;
-    p.expanding_class_packs = std::ranges::any_of(
-        p.scopes, [](const Scope &s) { return !s.packs.empty(); });
-    if (p.expanding_class_packs)
+    if (std::ranges::any_of(p.scopes,
+                            [](const Scope &s) { return !s.packs.empty(); })) {
+      p.packed_class = def;
+      for (size_t i = 0; i < p.tokens.size(); ++i)
+        p.tokens[i].class_position = unsigned(i + 1);
       p.expand_packs();
+    }
   }
   try {
     p.instantiate_class(*def, type->name, loc);

@@ -5682,6 +5682,102 @@ positive = ["templates/constraint-declarator-template-array", "templates/constra
 negative = ["diagnostics/constraint-declarator-fixed-argument", "diagnostics/constraint-declarator-inner-cv"]
 boundary = ["templates/constraint-declarator-callback-array", "templates/constraint-declarator-array-chain", "templates/constraint-declarator-callback-chain", "templates/constraint-declarator-callback-parameter", "templates/constraint-declarator-array-parameter", "templates/constraint-declarator-template-nested", "templates/constraint-declarator-fixed-callbacks"]
 
+[constraint-current-qualifier]
+clause = "temp.dep.type"
+claim = "A member alias selected through the injected name or an equivalent current template-id uses its enclosing parameter positions for constraint ordering."
+support = "partial"
+positive = ["templates/constraint-current-short", "templates/constraint-current-explicit", "templates/constraint-current-same", "templates/constraint-current-global"]
+negative = ["diagnostics/constraint-current-fixed", "diagnostics/constraint-current-explicit-fixed"]
+boundary = ["templates/constraint-current-qualified", "templates/constraint-current-equivalent", "templates/constraint-current-chained", "templates/constraint-current-alias-argument", "templates/constraint-current-reverse-order"]
+
+[constraint-current-type]
+clause = "temp.constr.atomic"
+claim = "The injected class, including through an alias, identifies the specialization by its template arguments in a concept mapping."
+support = "partial"
+positive = ["templates/constraint-current-type", "templates/constraint-current-reference", "templates/constraint-current-alias", "templates/constraint-current-alias-explicit"]
+negative = ["diagnostics/constraint-current-concrete", "diagnostics/constraint-current-template-fixed"]
+boundary = ["templates/constraint-current-template-template", "templates/constraint-current-template-member", "templates/constraint-current-template-alias"]
+
+[constraint-current-positions]
+clause = "temp.constr.atomic"
+claim = "Swapping, replacing or omitting one of the arguments in the qualifier can select a different dependent specialization even if actual class arguments coincide."
+support = "partial"
+positive = ["templates/constraint-current-first", "templates/constraint-current-second"]
+negative = ["diagnostics/constraint-current-second-slot", "diagnostics/constraint-current-reversed", "diagnostics/constraint-current-reversed-alias", "diagnostics/constraint-current-replaced", "diagnostics/constraint-current-separate", "diagnostics/constraint-current-default-omitted", "diagnostics/constraint-current-other-specialization"]
+boundary = ["templates/constraint-current-default-full", "templates/constraint-current-other-id"]
+
+[constraint-current-lookup]
+clause = "temp.dep.type"
+claim = "Lookup of a qualified alias preserves the class that introduced it, including when enclosing classes and global types share names."
+support = "partial"
+positive = ["templates/constraint-current-namespace", "templates/constraint-current-injected-local", "templates/constraint-current-outer", "templates/constraint-current-inner"]
+negative = ["diagnostics/constraint-current-unrelated-fixed", "diagnostics/constraint-current-shadow", "diagnostics/constraint-current-nested-shadow"]
+boundary = ["templates/constraint-current-unrelated", "templates/constraint-current-nested", "templates/constraint-current-nested-type"]
+
+[constraint-current-declarator]
+clause = "temp.constr.atomic"
+claim = "Applying a declarator to a qualified member alias preserves its pointer, array or function structure and the dependence of its base type."
+support = "partial"
+positive = ["templates/constraint-current-pointer-cv", "templates/constraint-current-array", "templates/constraint-current-function", "templates/constraint-current-member-pointer"]
+negative = ["diagnostics/constraint-current-fixed-member", "diagnostics/constraint-current-explicit-fixed"]
+boundary = ["templates/constraint-current-fixed-decltype", "templates/constraint-current-fixed-qualified"]
+
+[constraint-current-partial]
+clause = "temp.dep.type"
+claim = "A partial specialization supplies the qualifier pattern used to recognize an alias of the current instantiation."
+support = "partial"
+positive = ["templates/constraint-current-partial-member"]
+negative = ["diagnostics/constraint-current-partial-other"]
+boundary = ["templates/constraint-current-partial"]
+
+[constraint-current-constant]
+clause = "temp.dep.type"
+claim = "A class qualifier must retain the constant parameter in its declared position to designate the current instantiation."
+support = "partial"
+positive = ["templates/constraint-current-constant", "templates/constraint-current-bound"]
+negative = ["diagnostics/constraint-current-bound-fixed", "diagnostics/constraint-current-calculated", "diagnostics/constraint-current-parenthesized"]
+boundary = ["templates/constraint-current-default-full"]
+
+[constraint-current-pack]
+clause = "temp.constr.atomic"
+claim = "A type pack retained through a member alias compares with its original expansion in the member constraint."
+support = "partial"
+positive = ["templates/constraint-current-pack"]
+negative = ["diagnostics/constraint-current-pack-fixed"]
+boundary = ["templates/constraint-current-pack-explicit"]
+
+[constraint-member-pack-expansion]
+clause = "temp.variadic"
+claim = "Class replay retains the expansion of a member alias when comparing atomic constraint mappings."
+support = "partial"
+positive = ["templates/constraint-member-pack-unqualified", "templates/constraint-member-pack-injected", "templates/constraint-member-pack-nested", "templates/constraint-member-pack-pointer"]
+negative = ["diagnostics/constraint-member-pack-supplied", "diagnostics/constraint-member-pack-empty-fixed"]
+boundary = ["templates/constraint-member-pack-empty", "templates/constraint-member-pack-repeated", "templates/constraint-member-pack-middle", "templates/constraint-member-pack-middle-empty", "templates/constraint-member-pack-array", "templates/constraint-member-pack-chained"]
+
+[constraint-member-pack-role]
+clause = "temp.constr.atomic"
+claim = "Value packs and type packs keep their positions in an alias without delaying the expansion of other class declarations or method bodies."
+support = "partial"
+positive = ["templates/constraint-member-pack-values", "templates/constraint-member-pack-function", "templates/constraint-member-pack-field"]
+negative = ["diagnostics/constraint-member-pack-fixed-values", "diagnostics/constraint-member-pack-supplied"]
+boundary = ["templates/constraint-member-pack-local", "templates/constraint-member-pack-member-template", "templates/constraint-member-pack-callback-empty"]
+
+[constraint-member-pack-typedef]
+clause = "dcl.typedef"
+claim = "The type specifiers of a typedef retain the class pack pattern separately from each comma-separated declarator."
+support = "partial"
+positive = ["templates/constraint-member-pack-typedef", "templates/constraint-member-pack-list-first", "templates/constraint-member-pack-list-pointer", "templates/constraint-member-pack-nested-typedef", "templates/constraint-member-pack-mixed"]
+negative = ["diagnostics/constraint-member-pack-pointer-fixed", "diagnostics/constraint-member-pack-typedef-empty-fixed"]
+boundary = ["templates/constraint-member-pack-typedef-empty", "templates/constraint-member-pack-list-last-empty", "templates/constraint-member-pack-resumed", "templates/constraint-member-pack-fixed-neighbors", "templates/constraint-member-pack-inner"]
+
+[constraint-member-pack-callback]
+clause = "temp.constr.atomic"
+claim = "Both sides of a typedef declarator participate in dependent mappings, including callback arguments, function types and pointers to arrays."
+support = "partial"
+positive = ["templates/constraint-member-pack-typedef-function", "templates/constraint-member-pack-typedef-callback", "templates/constraint-member-pack-array-pointer"]
+negative = ["diagnostics/constraint-member-pack-pointer-fixed"]
+boundary = ["templates/constraint-member-pack-list-callback", "templates/constraint-member-pack-callback-result", "templates/constraint-member-pack-typedef-callback-empty", "templates/constraint-member-pack-method"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

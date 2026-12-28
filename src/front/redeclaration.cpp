@@ -749,6 +749,90 @@ Tokens collapse_refs_and_cv(Tokens tokens) {
   return result;
 }
 
+Tokens template_id(Tokens name, const vector<Tokens> &args, const Loc &loc) {
+  name.push_back({Kind::Punct, "<", loc});
+  bool first = true;
+  for (auto &arg : args) {
+    if (!first)
+      name.push_back({Kind::Punct, ",", loc});
+    first = false;
+    name.insert(name.end(), arg.begin(), arg.end());
+  }
+  name.push_back({Kind::Punct, ">", loc});
+  return name;
+}
+
+const NormalizedArguments::Instance *
+current_instance(const NormalizedArguments &args, const Tokens &type) {
+  for (auto &instance : args.enclosing)
+    if (std::ranges::equal(instance.type, type, {}, &Token::text, &Token::text))
+      return &instance;
+  return nullptr;
+}
+
+const Template *injected_template(const NormalizedArguments &args,
+                                  const string &name) {
+  auto it = args.tokens.find(name);
+  if (it == args.tokens.end())
+    return nullptr;
+  auto current = current_instance(args, it->second);
+  auto primary = current ? current->record->primary_template : nullptr;
+  return primary && unqualified(primary->name) == name ? primary : nullptr;
+}
+
+// [temp.dep.type] An injected name denotes the primary with the arguments
+// of its own head, or the pattern of the enclosing partial specialization.
+void inject_class(const Parser &parser, const Template &def,
+                  const Record &record, NormalizedArguments &args) {
+  Tokens type;
+  string name;
+  if (auto primary = record.primary_template) {
+    auto scope = std::ranges::find_if(def.environment, [&](const Scope &s) {
+      auto head = s.parameter_head;
+      return head && (head == primary ||
+                      (head->partial && head->name == primary->name));
+    });
+    if (scope == def.environment.end())
+      return;
+    auto &head = *scope->parameter_head;
+    name = unqualified(primary->name);
+    vector<Tokens> actual;
+    if (head.partial) {
+      if (head.pattern.empty())
+        return;
+      NormalizedArguments slots;
+      TemplateMatch::Normalizer normalize{parser, head, primary, slots};
+      for (auto &pattern : head.pattern) {
+        auto i = actual.size();
+        auto slot = i < primary->params.size() ? &primary->params[i] : nullptr;
+        normalize.append(pattern, args, slot, actual);
+      }
+    } else {
+      for (auto &param : head.params) {
+        auto pos = args.tokens.find(param.name);
+        if (pos == args.tokens.end())
+          return;
+        actual.push_back(pos->second);
+        if (param.pack)
+          actual.back().push_back({Kind::Punct, "...", def.loc});
+      }
+    }
+    type = template_id({{Kind::Id, primary->name, def.loc}}, actual, def.loc);
+  } else {
+    if (args.enclosing.empty() ||
+        args.enclosing.back().record != record.enclosing)
+      return;
+    auto &parent = args.enclosing.back();
+    name = unqualified(record.name);
+    type = parent.type;
+    type.push_back({Kind::Punct, "::", def.loc});
+    type.push_back({Kind::Id, name, def.loc});
+    parent.members[name] = type;
+  }
+  args.tokens[name] = type;
+  args.enclosing.push_back({&record, std::move(type), {}});
+}
+
 bool match_owner_type(const Tokens &raw_obj, const Record *owner, bool &out_c,
                       bool &out_v, string &out_ref) {
   auto obj = raw_obj;
@@ -831,45 +915,56 @@ void Parser::enclosing_mappings(const Template &def,
       if (t.id())
         names.insert(t.text);
   };
-  vector<const DeclarationIndex::MemberAlias *> aliases;
+  collect(def.constraint);
+  collect(def.trailing);
+  vector<const Record *> owners;
   for (auto *r = def.owner; r; r = r->enclosing) {
+    owners.push_back(r);
     auto saved = ctx.declarations.member_aliases.find(r);
     if (saved == ctx.declarations.member_aliases.end())
       continue;
-    if (names.empty()) {
-      collect(def.constraint);
-      collect(def.trailing);
-    }
     auto &members = saved->second;
-    for (auto i = members.size(); i > 0; --i) {
-      auto &alias = members[i - 1];
-      if (names.contains(alias.name)) {
-        aliases.push_back(&alias);
-        collect(alias.pattern);
-      }
-    }
+    for (auto i = members.size(); i > 0; --i)
+      if (names.contains(members[i - 1].name))
+        collect(members[i - 1].pattern);
   }
+
   size_t count = 0;
-  std::ranges::reverse(aliases);
-  for (auto *alias : aliases) {
-    bool qualified = false, dependent = false;
-    for (auto &token : alias->pattern) {
-      if (!qualified && args.tokens.contains(token.text)) {
-        dependent = true;
-        break;
-      }
-      qualified = selector(token) || (qualified && token.is("template"));
-    }
-    if (!dependent) {
-      args.tokens.erase(alias->name);
+  std::ranges::reverse(owners);
+  for (auto *r : owners) {
+    inject_class(*this, def, *r, args);
+    auto saved = ctx.declarations.member_aliases.find(r);
+    if (saved == ctx.declarations.member_aliases.end())
       continue;
+    for (auto &alias : saved->second) {
+      if (!names.contains(alias.name))
+        continue;
+      bool qualified = false, dependent = false;
+      for (auto &token : alias.pattern) {
+        if (!qualified && args.tokens.contains(token.text)) {
+          dependent = true;
+          break;
+        }
+        qualified = selector(token) || (qualified && token.is("template"));
+      }
+      Tokens mapped;
+      if (dependent) {
+        mapped = normalize_template_type(def, alias.pattern, 0, &args);
+        args.tokens[alias.name] = mapped;
+      } else {
+        args.tokens.erase(alias.name);
+        auto fixed = ctx.names.find(r->name + "::" + alias.name);
+        if (fixed == ctx.names.end())
+          continue;
+        mapped = type_to_tokens(fixed->second, def.loc);
+      }
+      count += mapped.size();
+      if (count > 1000000)
+        diagnostic(def.loc, "constraint alias expansion limit exceeded",
+                   "E.constraint.complexity");
+      if (!args.enclosing.empty() && args.enclosing.back().record == r)
+        args.enclosing.back().members[alias.name] = std::move(mapped);
     }
-    auto mapped = normalize_template_type(def, alias->pattern, 0, &args);
-    count += mapped.size();
-    if (count > 1000000)
-      diagnostic(def.loc, "constraint alias expansion limit exceeded",
-                 "E.constraint.complexity");
-    args.tokens[alias->name] = std::move(mapped);
   }
 }
 
@@ -1027,12 +1122,18 @@ Tokens TemplateMatch::Normalizer::project(const Tokens &tokens,
           (expr->op == "?:" || DependentValue::operation(expr->op, false)))
         result = expr->canonical_tokens(head);
     }
-  } else if (param->template_kind == TemplateKind::Type && !tokens.empty() &&
-             !source.tokens.contains(tokens.front().text)) {
-    auto ref = TemplateMatch::template_reference(parser.ctx, head, *param,
-                                                 tokens, head.params.size());
-    if (ref && ref->fixed)
-      return {{Kind::Id, ref->fixed->deduction->name, tokens.front().loc}};
+  } else if (param->template_kind == TemplateKind::Type && !tokens.empty()) {
+    // [temp.local] As a template template argument an injected-class-name
+    // denotes the template itself.
+    if (tokens.size() == 1)
+      if (auto primary = injected_template(source, tokens.front().text))
+        return {{Kind::Id, primary->name, tokens.front().loc}};
+    if (!source.tokens.contains(tokens.front().text)) {
+      auto ref = TemplateMatch::template_reference(parser.ctx, head, *param,
+                                                   tokens, head.params.size());
+      if (ref && ref->fixed)
+        return {{Kind::Id, ref->fixed->deduction->name, tokens.front().loc}};
+    }
   }
   if (result.empty())
     result = tokens;
@@ -1120,26 +1221,28 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
   lexical.ns = def.scope;
   lexical.owner = def.owner;
   Tokens out;
-  auto emit_id = [&](const string &id, const Loc &loc) {
+  auto spell_id = [&](const string &id, const Loc &loc) {
+    Tokens result;
     size_t p = 0;
     if (bindings) {
       auto head = id.substr(0, id.find("::"));
       if (auto it = bindings->find(head); it != bindings->end()) {
-        out.insert(out.end(), it->second.begin(), it->second.end());
+        result.insert(result.end(), it->second.begin(), it->second.end());
         p = head.size();
       }
     }
     while (p < id.size()) {
       if (id.substr(p, 2) == "::") {
-        out.push_back({Kind::Punct, "::", loc});
+        result.push_back({Kind::Punct, "::", loc});
         p += 2;
       } else {
         size_t s = p;
         while (p < id.size() && id.substr(p, 2) != "::")
           ++p;
-        out.push_back({Kind::Id, id.substr(s, p - s), loc});
+        result.push_back({Kind::Id, id.substr(s, p - s), loc});
       }
     }
+    return result;
   };
   while (!lexical.done()) {
     bool pending_c = false, pending_v = false;
@@ -1191,6 +1294,20 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     auto first = lexical.pos;
     auto start_loc = lexical.peek().loc;
     auto emit_type = [&](Tokens type) {
+      // [temp.dep.type] Resolve a member only when its qualifier is
+      // the current instantiation. Substituted types can coincide for
+      // distinct template-ids such as X<T, U> and X<U, T>.
+      while (mapped && lexical.is("::") && lexical.peek(1).id() &&
+             !lexical.is("<", 2)) {
+        auto current = current_instance(*mapped, type);
+        if (!current)
+          break;
+        auto member = current->members.find(lexical.peek(1).text);
+        if (member == current->members.end())
+          break;
+        type = member->second;
+        lexical.pos += 2;
+      }
       while (lexical.is("const") || lexical.is("volatile")) {
         if (lexical.take("const"))
           pending_c = true;
@@ -1226,6 +1343,9 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     string id = lexical.take("::") ? "::" : "";
     while (lexical.peek().id()) {
       id += lexical.pop().text;
+      if (lexical.is("::") && bindings && bindings->contains(id) &&
+          current_instance(*mapped, bindings->at(id)))
+        break;
       if (!lexical.take("::"))
         break;
       id += "::";
@@ -1265,6 +1385,8 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
         auto &mapped = bindings->at(id);
         if (mapped.size() == 1)
           find_primary(mapped.front().text);
+      } else if (dependent && root == id && mapped) {
+        primary = injected_template(*mapped, id);
       } else if (!dependent) {
         if (!ctx.namespace_alias.empty() && id.contains("::")) {
           TemplateParam expected;
@@ -1362,19 +1484,9 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
           continue;
         }
       }
-      emit_pending(start_loc);
-      if (primary)
-        out.push_back({Kind::Id, primary->name, start_loc});
-      else
-        emit_id(id, start_loc);
-      out.push_back({Kind::Punct, "<", start_loc});
-      for (size_t ai = 0; ai < actual.size(); ++ai) {
-        if (ai)
-          out.push_back({Kind::Punct, ",", start_loc});
-        auto &part = actual[ai];
-        out.insert(out.end(), part.begin(), part.end());
-      }
-      out.push_back({Kind::Punct, ">", start_loc});
+      auto name = primary ? Tokens{{Kind::Id, primary->name, start_loc}}
+                          : spell_id(id, start_loc);
+      emit_type(template_id(std::move(name), actual, start_loc));
       continue;
     }
     if (!dependent) {
@@ -1384,7 +1496,8 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
       }
     }
     emit_pending(start_loc);
-    emit_id(id, start_loc);
+    auto name = spell_id(id, start_loc);
+    out.insert(out.end(), name.begin(), name.end());
   }
   return collapse_refs_and_cv(std::move(out));
 }

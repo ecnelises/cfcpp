@@ -531,7 +531,8 @@ class Parser {
   void expand_member_parameters(Template &def);
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
                               size_t body, bool bindings_only = false) const;
-  bool expanding_class_packs = false;
+  const Template *packed_class = nullptr;
+  std::span<const Token> member_pattern(size_t first, size_t last) const;
   const vector<string> *pack(const string &name) const;
   void expand_packs(unsigned depth = 0, const Template *pending = nullptr);
   string pack_index(const string &name, Loc loc);

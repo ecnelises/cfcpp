@@ -195,6 +195,19 @@ void Parser::import_enumerator(Variable *member, const Loc &loc) {
     publish(id, nullptr, member);
 }
 
+// [temp.constr.atomic] Lookup uses expanded declarations. Reconstruct
+// mappings between the original delimiters, including an empty pack,
+// before ordering two members. Each alias declarator has its own span.
+std::span<const Token> Parser::member_pattern(size_t first, size_t last) const {
+  if (packed_class && first && last < tokens.size()) {
+    auto begin = tokens[first - 1].class_position;
+    auto end = tokens[last].class_position;
+    if (begin && begin < end && end <= packed_class->body.size())
+      return std::span(packed_class->body).subspan(begin, end - begin - 1);
+  }
+  return std::span(tokens).subspan(first, last - first);
+}
+
 void Parser::using_decl() {
   auto loc = need("using").loc;
   auto require_external = [&](const auto &entity) {
@@ -302,9 +315,11 @@ void Parser::using_decl() {
         auto start = pos;
         auto t = type_id(true);
         declare_alias(name, t, loc, values);
-        if (member && template_depth)
+        if (member && template_depth) {
+          auto pattern = member_pattern(start, pos);
           ctx.declarations.member_aliases[owner].push_back(
-              {name, Tokens(tokens.begin() + start, tokens.begin() + pos)});
+              {name, Tokens(pattern.begin(), pattern.end())});
+        }
         break;
       }
       first = false;
@@ -872,8 +887,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       declare_alias(d.name, d.type, d.loc, values);
       if (field && owner && template_depth) {
         // Separate declarators in a typedef share the specifier sequence.
-        Tokens pattern(tokens.begin() + declaration_start + 1,
-                       tokens.begin() + first_declarator);
+        auto specifiers =
+            member_pattern(declaration_start + 1, first_declarator);
+        Tokens pattern(specifiers.begin(), specifiers.end());
         auto id = std::find_if(tokens.begin() + declarator_start,
                                tokens.begin() + pos, [&](const Token &t) {
                                  return t.is(d.name) &&
@@ -882,8 +898,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                                         t.loc.column == d.loc.column;
                                });
         if (id != tokens.begin() + pos) {
-          pattern.insert(pattern.end(), tokens.begin() + declarator_start, id);
-          pattern.insert(pattern.end(), id + 1, tokens.begin() + pos);
+          auto index = size_t(id - tokens.begin());
+          auto prefix = member_pattern(declarator_start, index);
+          auto suffix = member_pattern(index + 1, pos);
+          pattern.insert(pattern.end(), prefix.begin(), prefix.end());
+          pattern.insert(pattern.end(), suffix.begin(), suffix.end());
           ctx.declarations.member_aliases[owner].push_back(
               {d.name, std::move(pattern)});
         }
@@ -1702,7 +1721,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       p.self = self;
       p.ns = ns;
       p.template_depth = template_depth;
-      if (expanding_class_packs && !current.function_template)
+      if (packed_class && !current.function_template)
         p.expand_packs();
       // The function specialization key includes the overload identity.
       bool satisfied = current.function_template

@@ -24,6 +24,9 @@ struct Token {
   // A preprocessed '<' in a multi-unit source definition. Copies
   // preserve its occurrence even when a macro repeats a location.
   unsigned template_site = 0;
+  // One-based position in the class pattern during pack expansion.
+  // Delimiters survive even when an empty pack erases the entire list.
+  unsigned class_position = 0;
   bool is(string_view word) const { return text == word; }
   bool id() const { return kind == Kind::Id; }
   // Substitution can leave the same spelling as an ordinary type-id.

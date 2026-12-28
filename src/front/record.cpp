@@ -417,7 +417,7 @@ void Parser::record_body(Record *r) {
     }
     if (is("template")) {
       template_decl();
-      if (expanding_class_packs)
+      if (packed_class)
         expand_packs();
       continue;
     }

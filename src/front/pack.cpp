@@ -307,12 +307,11 @@ void Parser::expand_packs(unsigned depth, const Template *pending) {
     // A member template can expand a class pack and a member pack
     // together. Let template_decl capture it before inspecting its body.
     // record_body resumes this scan at the next member.
-    if (expanding_class_packs && tokens[i].is("template") &&
-        tokens[i + 1].is("<") &&
+    if (packed_class && tokens[i].is("template") && tokens[i + 1].is("<") &&
         (i == pos || tokens[i - 1].is("{") || tokens[i - 1].is("}") ||
          tokens[i - 1].is(";") || tokens[i - 1].is(":")))
       return;
-    if (expanding_class_packs && tokens[i].is("requires") &&
+    if (packed_class && tokens[i].is("requires") &&
         trailing_constraint(tokens, i)) {
       auto saved = pos;
       pos = i;
