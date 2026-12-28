@@ -5045,6 +5045,14 @@ positive = ["modules/semantic-form-pack-declared", "modules/semantic-form-pack-l
 negative = ["diagnostics/module-form-pack-missing", "diagnostics/module-form-pack-deleted", "diagnostics/module-form-pack-private", "diagnostics/module-form-pack-arity"]
 boundary = ["modules/semantic-form-pack-forwarding-lvalue", "modules/semantic-form-pack-const-value", "modules/semantic-form-pack-const-lvalue", "modules/semantic-form-pack-call-ref", "modules/semantic-form-pack-call-xvalue", "modules/semantic-form-pack-empty"]
 
+[pack-group-boundaries]
+clause = "temp.variadic"
+claim = "Locate the list expansion pattern across balanced comparisons and shifts in function, template and initializer lists and within a fold."
+support = "partial"
+positive = ["templates/pack-group-less", "templates/pack-group-greater", "templates/pack-group-shift", "templates/pack-group-conditional", "templates/pack-group-outer", "templates/pack-group-call", "templates/pack-group-free", "templates/pack-group-init", "templates/pack-group-pair", "templates/pack-group-array", "templates/pack-group-fncall"]
+negative = ["diagnostics/pack-group-short", "diagnostics/pack-group-empty", "diagnostics/pack-group-decl", "diagnostics/pack-group-single"]
+boundary = ["templates/pack-group-zero", "templates/pack-group-nested", "templates/pack-group-fold", "templates/pack-group-foldarg", "templates/pack-group-rightfold"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -74,8 +74,12 @@ library requirement with a reproducible example.
    arithmetic on fixed operands. [Nested template arguments](../tests/conformance/cases/templates/lookup-parameter-mixed.cpp)
    preserve dependence even if the fixed and dependent specializations
    coincide after substitution. Casts, queries and expanded
-   function arguments retain type dependence across folding. Check additional
-   dependent operators and qualified lookup in nested instantiations.
+   function arguments retain type dependence across folding.
+   [Grouped comparisons](../tests/conformance/cases/templates/pack-group-nested.cpp)
+   and [shifts](../tests/conformance/cases/templates/pack-group-init.cpp)
+   inside a pack expansion preserve the surrounding argument boundaries.
+   Check additional dependent operators and qualified lookup in nested
+   instantiations.
    Conversion ranking covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp),
    [competing constructors and conversion functions](status.md#class-and-reference-initialization)
    and [heterogeneous lists with several worst conversions](SEMANTIC-ARCHITECTURE.md#compare-lists-with-several-worst-conversions).

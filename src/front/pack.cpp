@@ -79,6 +79,23 @@ bool closing(const Token &t) {
   return t.is(")") || t.is("]") || t.is("}") || t.is(":]");
 }
 
+// Scan the enclosing list backwards, skipping balanced subexpressions.
+// As in split_argument_views, relational and shift operators inside a
+// group cannot open or close an enclosing template-id.
+const Token *previous_ungrouped(std::span<const Token> tokens, size_t &pos) {
+  int groups = 0;
+  while (pos) {
+    auto &t = tokens[--pos];
+    if (closing(t))
+      ++groups;
+    else if (opening(t) && groups)
+      --groups;
+    else if (!groups)
+      return &t;
+  }
+  return nullptr;
+}
+
 // Expansion and constraint normalization must assign each ellipsis to
 // the same pattern, including inside a template-id or another fold.
 struct FoldSyntax {
@@ -96,15 +113,15 @@ FoldSyntax fold_syntax(std::span<const Token> tokens, size_t i) {
   // Box<Wrap<T>...>. Its '>' is a delimiter, not a fold operator.
   if (before.is(">") || before.is(">>")) {
     int angles = 0;
-    for (auto j = i; j > 0;) {
-      auto &t = tokens[--j];
-      if (t.is(">") || t.is(">>"))
-        angles += t.is(">") ? 1 : 2;
-      else if (t.is("<") && --angles == 0) {
-        if (j && tokens[j - 1].id())
+    auto j = i;
+    while (auto *t = previous_ungrouped(tokens, j)) {
+      if (t->is(">") || t->is(">>"))
+        angles += t->is(">") ? 1 : 2;
+      else if (t->is("<") && --angles == 0) {
+        if (template_opener(tokens.first(j)))
           unary_right = binary = false;
         break;
-      } else if (t.is(";") || t.is("(") || t.is("{"))
+      } else if (t->is(";") || opening(*t))
         break;
     }
   }
@@ -132,50 +149,39 @@ std::pair<size_t, size_t> fold_group(std::span<const Token> tokens, size_t i) {
 }
 
 size_t list_pattern(std::span<const Token> tokens, size_t i) {
-  size_t start = i;
-  int nested = 0;
-  while (start) {
-    auto &t = tokens[start - 1];
-    if (!nested && (opening(t) || t.is("<") || t.is(",") || t.is(";") ||
-                    t.is("=") || t.is(":") || t.is("using") || t.is("friend")))
-      break;
-    if (closing(t) || t.is(">"))
-      ++nested;
-    else if (t.is(">>"))
-      nested += 2;
-    else if (opening(t) || t.is("<"))
-      --nested;
-    --start;
+  int angles = 0;
+  while (auto *t = previous_ungrouped(tokens, i)) {
+    if (opening(*t) ||
+        (!angles && (t->is("<") || t->is(",") || t->is(";") || t->is("=") ||
+                     t->is(":") || t->is("using") || t->is("friend"))))
+      return i + 1;
+    if (t->is(">") || t->is(">>"))
+      angles += t->is(">") ? 1 : 2;
+    else if (t->is("<"))
+      --angles;
   }
-  return start;
+  return 0;
 }
 
 // [temp.dep] Save the syntactic list that owns the ellipsis before
 // erasing it. Earlier arguments can contain nested calls and type-ids.
 void mark_expansion(Tokens &tokens, size_t first) {
-  int groups = 0, angles = 0;
-  while (first) {
-    auto &t = tokens[--first];
-    if (closing(t))
-      ++groups;
-    else if (opening(t)) {
-      if (!groups) {
-        t.expanded_pack = true;
+  int angles = 0;
+  while (auto *t = previous_ungrouped(tokens, first)) {
+    if (opening(*t)) {
+      tokens[first].expanded_pack = true;
+      return;
+    }
+    if (t->is(";") || t->is(":"))
+      return;
+    if (t->is(">") || t->is(">>"))
+      angles += t->is(">") ? 1 : 2;
+    if (t->is("<") && template_opener(std::span(tokens).first(first))) {
+      if (!angles) {
+        tokens[first].expanded_pack = true;
         return;
       }
-      --groups;
-    } else if (!groups) {
-      if (t.is(";") || t.is(":"))
-        return;
-      if (t.is(">") || t.is(">>"))
-        angles += t.is(">") ? 1 : 2;
-      if (t.is("<") && template_opener(std::span(tokens).first(first))) {
-        if (!angles) {
-          t.expanded_pack = true;
-          return;
-        }
-        --angles;
-      }
+      --angles;
     }
   }
 }
