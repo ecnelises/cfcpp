@@ -504,6 +504,14 @@ void Parser::item(bool direct_linkage) {
   }
   if (take(";"))
     return;
+  // [module.interface], [dcl.link] A single name-declaration cannot
+  // be an explicit instantiation. A declaration-seq in braces can.
+  auto require_name_declaration = [&] {
+    if ((is("template") && !is("<", 1)) || (is("extern") && is("template", 1)))
+      diagnostic(peek().loc,
+                 "explicit instantiation requires a declaration sequence here",
+                 "E.template.instantiation");
+  };
   if (is("export")) {
     auto start = pop().loc;
     if (exporting || !module_scope || !module_scope->interface ||
@@ -514,8 +522,10 @@ void Parser::item(bool direct_linkage) {
     if (take("{")) {
       while (!take("}"))
         item();
-    } else
+    } else {
+      require_name_declaration();
       item();
+    }
     exporting = false;
     return;
   }
@@ -547,8 +557,10 @@ void Parser::item(bool direct_linkage) {
     if (take("{")) {
       while (!take("}"))
         item();
-    } else
+    } else {
+      require_name_declaration();
       item(true);
+    }
     c_link = old;
     linkage_spec = enclosing;
     return;
@@ -1046,7 +1058,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
          !spec.inline_decl && spec.dll != DllStorage::Import);
     if (module_scope && !field && global && !module_scope->private_fragment &&
         !ns.contains("__anonymous")) {
-      if (exporting && ctx.globals.contains(name) &&
+      // A qualified definition of a static member stays in class
+      // scope, including within an exported namespace definition.
+      if (exporting && !v->owner && ctx.globals.contains(name) &&
           !ctx.modules->exported_names.contains(name))
         diagnostic(d.loc, "export follows non-exported variable declaration",
                    "E.module.redeclaration");
@@ -1239,7 +1253,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
           publish(alias->name, nullptr, alias);
       }
     }
-    if (global && !field && !anonymous)
+    if (global && !field && !anonymous && !v->owner)
       publish(name, nullptr, v);
     // [basic.scope.class] The initializer after a qualified declarator-id
     // is in the scope of its class, with access to private members.

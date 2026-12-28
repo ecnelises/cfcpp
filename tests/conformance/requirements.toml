@@ -4894,6 +4894,21 @@ support = "partial"
 positive = ["modules/semantic-instantiated-use", "modules/semantic-instantiated-expr", "modules/semantic-instantiated-nontype", "modules/semantic-instantiated-pack", "modules/semantic-instantiated-constexpr", "modules/semantic-instantiated-deduced", "modules/semantic-instantiated-same"]
 boundary = ["modules/semantic-instantiated-addr", "modules/semantic-instantiated-choose", "modules/semantic-instantiated-overload", "modules/semantic-instantiated-internal", "modules/semantic-instantiated-constrain", "modules/semantic-instantiated-private"]
 
+[module-instantiation-declarations]
+clause = "dcl.pre"
+claim = "Require a name-declaration in the single-declaration forms of export and language linkage specifications. Permit explicit instantiations within their braced declaration sequences."
+support = "partial"
+positive = ["modules/semantic-export-scope-block", "modules/semantic-export-scope-ns", "modules/semantic-export-scope-single", "modules/semantic-instantiated-cxx"]
+negative = ["diagnostics/module-direct-instantiation-direct", "diagnostics/module-direct-instantiation-extern", "diagnostics/module-direct-instantiation-klass", "diagnostics/module-direct-instantiation-link", "diagnostics/module-direct-instantiation-nested"]
+boundary = ["modules/semantic-export-scope-klass", "modules/semantic-export-scope-out", "modules/semantic-export-scope-extern"]
+
+[module-definition-static-member]
+clause = "class.static.data"
+claim = "A qualified out-of-class definition of a static data member in an exported namespace retains its class binding. Importers can use the member through a qualified name."
+support = "partial"
+positive = ["modules/semantic-export-scope-member", "modules/semantic-export-scope-nested", "modules/semantic-export-scope-repeat", "modules/semantic-export-scope-memberref", "modules/native-link-named"]
+boundary = ["modules/semantic-export-scope-data", "modules/semantic-export-scope-link"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

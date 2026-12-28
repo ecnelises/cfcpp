@@ -254,6 +254,10 @@ library requirement with a reproducible example.
    member lookup after substitution. Ordinary free function templates
    retain their [definitions](../tests/conformance/cases/modules/semantic-ordinary-plain.cpp)
    across independent imports, including after a [provider-side instantiation](../tests/conformance/cases/modules/semantic-instantiated-overload.cpp).
+   [Braced export declarations](../tests/conformance/cases/modules/semantic-export-scope-block.cpp)
+   can contain explicit instantiations. Static members defined in an
+   [exported namespace](../tests/conformance/cases/modules/semantic-export-scope-nested.cpp)
+   retain their class binding. [Compiler differences](modules.md) remain.
    Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
    preserve qualification, argument packs, and virtual dispatch.
    Imported templates retain [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)

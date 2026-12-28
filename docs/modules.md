@@ -813,6 +813,23 @@ An explicit specialization can have a different body and an explicit
 instantiation declaration can suppress emission. These cases still
 require replay.
 
+cfcpp applies the [CWG 2443 resolution](https://cplusplus.github.io/CWG/issues/2443.html)
+in all three modes. The [grammar](https://timsong-cpp.github.io/cppwp/n5050/dcl.pre#1)
+requires a *name-declaration* immediately after `export` or a language
+linkage string. An explicit instantiation is a *special-declaration*.
+It can appear in a [braced declaration sequence](../tests/conformance/cases/modules/units/semantic_export_scope_block.cppm)
+or [exported namespace](../tests/conformance/cases/modules/units/semantic_export_scope_ns.cppm).
+GCC 14 and Clang 19 accepted the five direct forms in the C++20 probes,
+including [this unbraced declaration](../tests/conformance/cases/diagnostics/module-direct-instantiation-link.cpp).
+
+A qualified definition of a [static data member](../tests/conformance/cases/modules/units/native_link_named.cppm)
+in an exported namespace updates the class member. It creates no
+additional variable binding in the namespace. The enclosing export
+context still needs interoperability checks. GCC 14 accepted the
+[export block](../tests/conformance/cases/modules/units/semantic_export_scope_data.cppm)
+and [linkage block](../tests/conformance/cases/modules/units/semantic_export_scope_link.cppm)
+cases in C++20, while Clang 19 rejected those two definitions.
+
 A declaration and its definition share a function pattern after merging
 [default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).
 A lone `void` denotes an empty parameter list. Substitution adjusts

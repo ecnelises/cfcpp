@@ -1963,7 +1963,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
                "E.linkage.template");
   auto action = Instantiation::Implicit;
   if (!abbreviated && !is("<")) {
-    if (owner || fn || exporting || is("["))
+    if (owner || fn || is("["))
       diagnostic(loc, "invalid explicit instantiation",
                  "E.template.instantiation");
     action = external ? Instantiation::Declaration : Instantiation::Definition;
@@ -2441,7 +2441,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   // definition path tries to match an enclosing template-head.
   if (!owner && !abbreviated && def.params.empty() && !def.record &&
       !def.alias && !def.variable) {
-    if (exporting)
+    if (exporting && action == Instantiation::Implicit)
       diagnostic(loc, "an explicit specialization cannot be exported",
                  "E.module.export");
     Parser declaration(ctx, def.body);
