@@ -540,30 +540,130 @@ void replace_tokens(Tokens &target, const Map<Tokens> &replacements) {
   target = std::move(out);
 }
 
+// [dcl.decl], [dcl.typedef] Locate the missing declarator-id in a
+// normalized type-id. An alias composes at that position. For example,
+// P = T[3] gives T(*)[3] for P*, and T(*[2])[3] for P*[2].
+using Spelling = std::span<const Token>;
+
+bool indirect_declarator(Spelling tokens) {
+  if (tokens.empty())
+    return false;
+  if (tokens.front().is("*") || tokens.front().is("&") ||
+      tokens.front().is("&&"))
+    return true;
+  // A nested-name-specifier followed by * is a member pointer. In
+  // particular, (T C::*) is a parameter list, (C::*) a declarator.
+  TemplateNesting nesting;
+  bool component = false;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &t = tokens[i];
+    if (nesting.top_level()) {
+      if (t.is("*"))
+        return i && tokens[i - 1].is("::");
+      if (t.is("::"))
+        component = false;
+      else if (t.id() && !component)
+        component = true;
+      else if (!t.is("<") || !component)
+        break;
+    }
+    nesting.advance(t, tokens.first(i));
+  }
+  return false;
+}
+
+struct DeclaratorSite {
+  size_t position;
+  size_t qualifiers;
+  bool reference;
+  bool suffix;
+  bool function;
+};
+
+DeclaratorSite declarator_site(Spelling tokens) {
+  TemplateNesting nesting;
+  size_t cv = 0;
+  bool reference = false;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &t = tokens[i];
+    if (nesting.top_level()) {
+      if (t.is("(") && !(i && tokens[i - 1].is("decltype"))) {
+        if (indirect_declarator(tokens.subspan(i + 1)))
+          continue;
+        return {i, cv, reference, true, true};
+      }
+      if (t.is("[") || t.is(")"))
+        return {i, cv, reference, t.is("["), false};
+      if (t.is("*"))
+        cv = i + 1;
+      if (t.is("&") || t.is("&&"))
+        reference = true;
+    }
+    nesting.advance(t, tokens.first(i));
+  }
+  return {tokens.size(), cv, reference, false, false};
+}
+
+void compose_declarator(Tokens &type, Tokens declarator,
+                        const DeclaratorSite &site, const Loc &loc) {
+  if (site.suffix && indirect_declarator(declarator)) {
+    declarator.insert(declarator.begin(), Token{Kind::Punct, "(", loc});
+    declarator.push_back({Kind::Punct, ")", loc});
+  }
+  type.insert(type.begin() + site.position, declarator.begin(),
+              declarator.end());
+}
+
 Tokens type_to_tokens(Ty type, const Loc &loc) {
   Tokens out;
   if (!type)
     return out;
-  if (type->array()) {
+  if (type->array() || type->ptr() || type->ref() || type->member() ||
+      type->k == K::Fn) {
     out = type_to_tokens(type->elem, loc);
-    out.push_back({Kind::Punct, "[", loc});
-    if (type->count > 0)
-      out.push_back({Kind::Number, to_string(type->count), loc});
-    out.push_back({Kind::Punct, "]", loc});
-    return out;
-  }
-  if (type->ptr()) {
-    out = type_to_tokens(type->elem, loc);
-    out.push_back({Kind::Punct, "*", loc});
-    if (type->is_const)
-      out.push_back({Kind::Id, "const", loc});
-    if (type->is_volatile)
-      out.push_back({Kind::Id, "volatile", loc});
-    return out;
-  }
-  if (type->ref()) {
-    out = type_to_tokens(type->elem, loc);
-    out.push_back({Kind::Punct, type->k == K::RRef ? "&&" : "&", loc});
+    Tokens part;
+    if (type->array()) {
+      part.push_back({Kind::Punct, "[", loc});
+      if (type->count > 0)
+        part.push_back({Kind::Number, to_string(type->count), loc});
+      part.push_back({Kind::Punct, "]", loc});
+    } else if (type->k == K::Fn) {
+      part.push_back({Kind::Punct, "(", loc});
+      for (auto arg : type->params) {
+        if (part.size() > 1)
+          part.push_back({Kind::Punct, ",", loc});
+        auto param = type_to_tokens(arg, loc);
+        part.insert(part.end(), param.begin(), param.end());
+      }
+      if (type->variadic) {
+        if (part.size() > 1)
+          part.push_back({Kind::Punct, ",", loc});
+        part.push_back({Kind::Punct, "...", loc});
+      }
+      part.push_back({Kind::Punct, ")", loc});
+      if (type->function_const)
+        part.push_back({Kind::Id, "const", loc});
+      if (type->function_volatile)
+        part.push_back({Kind::Id, "volatile", loc});
+      if (type->function_ref != K::Void)
+        part.push_back(
+            {Kind::Punct, type->function_ref == K::Ref ? "&" : "&&", loc});
+      if (type->no_throw)
+        part.push_back({Kind::Id, "noexcept", loc});
+    } else if (type->ref()) {
+      part.push_back({Kind::Punct, type->k == K::RRef ? "&&" : "&", loc});
+    } else {
+      if (type->member()) {
+        part = type_to_tokens(type->record->type, loc);
+        part.push_back({Kind::Punct, "::", loc});
+      }
+      part.push_back({Kind::Punct, "*", loc});
+      if (type->is_const)
+        part.push_back({Kind::Id, "const", loc});
+      if (type->is_volatile)
+        part.push_back({Kind::Id, "volatile", loc});
+    }
+    compose_declarator(out, std::move(part), declarator_site(out), loc);
     return out;
   }
   if (type->is_const)
@@ -593,115 +693,60 @@ Tokens type_to_tokens(Ty type, const Loc &loc) {
 Tokens apply_cv(Tokens tokens, bool add_c, bool add_v, const Loc &loc) {
   if ((!add_c && !add_v) || tokens.empty())
     return tokens;
-  if (tokens.back().is("&") || tokens.back().is("&&"))
+  auto site = declarator_site(tokens);
+  if (site.reference || site.function)
     return tokens;
-  int angle = 0, paren = 0;
-  bool has_top_star = false;
-  bool top_c = false, top_v = false;
-  size_t last_star = tokens.size();
-  for (size_t i = 0; i < tokens.size(); ++i) {
-    auto &t = tokens[i];
-    if (t.is("<"))
-      ++angle;
-    else if (t.is(">") && angle > 0)
-      --angle;
-    else if (t.is(">>") && angle > 0)
-      angle = std::max(0, angle - 2);
-    else if (t.is("("))
-      ++paren;
-    else if (t.is(")") && paren > 0)
-      --paren;
-    else if (!angle && !paren && t.is("*")) {
-      has_top_star = true;
-      last_star = i;
-      top_c = top_v = false;
-    } else if (!angle && !paren && t.is("const"))
-      top_c = true;
-    else if (!angle && !paren && t.is("volatile"))
-      top_v = true;
+  size_t i = site.qualifiers;
+  // The pointee, result type and parameter types retain their own cv.
+  // Qualifying an array qualifies its elements.
+  if (i < tokens.size() && tokens[i].is("const"))
+    ++i;
+  else if (add_c) {
+    tokens.insert(tokens.begin() + i, Token{Kind::Id, "const", loc});
+    ++i;
   }
-  if (has_top_star) {
-    size_t insert_at = last_star + 1;
-    while (insert_at < tokens.size() &&
-           (tokens[insert_at].is("const") || tokens[insert_at].is("volatile")))
-      ++insert_at;
-    if (add_v && !top_v)
-      tokens.insert(tokens.begin() + insert_at,
-                    Token{Kind::Id, "volatile", loc});
-    if (add_c && !top_c)
-      tokens.insert(tokens.begin() + insert_at, Token{Kind::Id, "const", loc});
-  } else {
-    if (add_v && !top_v)
-      tokens.insert(tokens.begin(), Token{Kind::Id, "volatile", loc});
-    if (add_c && !top_c)
-      tokens.insert(tokens.begin(), Token{Kind::Id, "const", loc});
-  }
+  if (add_v && (i == tokens.size() || !tokens[i].is("volatile")))
+    tokens.insert(tokens.begin() + i, Token{Kind::Id, "volatile", loc});
   return tokens;
 }
 
 Tokens collapse_refs_and_cv(Tokens tokens) {
-  if (tokens.empty())
-    return tokens;
-  Tokens collapsed;
-  for (auto &t : tokens) {
-    if ((t.is("&") || t.is("&&")) && !collapsed.empty() &&
-        (collapsed.back().is("&") || collapsed.back().is("&&"))) {
-      bool either_lref = collapsed.back().is("&") || t.is("&");
-      collapsed.back().text = either_lref ? "&" : "&&";
+  Tokens result;
+  bool base = true, c = false, v = false;
+  TemplateNesting nesting;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &t = tokens[i];
+    if (base && nesting.top_level()) {
+      if (t.is("const") || t.is("volatile")) {
+        c |= t.is("const");
+        v |= t.is("volatile");
+        continue;
+      }
+      if (t.is("*") || t.is("&") || t.is("&&") || t.is("[") ||
+          (t.is("(") && (result.empty() || !result.back().is("decltype"))))
+        base = false;
+    }
+    if (base)
+      nesting.advance(t, result);
+    if ((t.is("&") || t.is("&&")) && !result.empty() &&
+        (result.back().is("&") || result.back().is("&&"))) {
+      if (t.is("&"))
+        result.back().text = "&";
       continue;
     }
-    collapsed.push_back(std::move(t));
+    if (t.is("const") && !result.empty() && result.back().is("volatile"))
+      result.insert(result.end() - 1, std::move(t));
+    else
+      result.push_back(std::move(t));
   }
-  int angle = 0, paren = 0;
-  bool has_top_star = false;
-  bool lead_c = false, lead_v = false;
-  for (size_t i = 0; i < collapsed.size(); ++i) {
-    auto &t = collapsed[i];
-    if (t.is("<"))
-      ++angle;
-    else if (t.is(">") && angle > 0)
-      --angle;
-    else if (t.is(">>") && angle > 0)
-      angle = std::max(0, angle - 2);
-    else if (t.is("("))
-      ++paren;
-    else if (t.is(")") && paren > 0)
-      --paren;
-    else if (!angle && !paren && (t.is("*") || t.is("[")))
-      has_top_star = true;
-  }
-  if (!has_top_star) {
-    Tokens body;
-    angle = paren = 0;
-    for (auto &t : collapsed) {
-      if (t.is("<"))
-        ++angle;
-      else if (t.is(">") && angle > 0)
-        --angle;
-      else if (t.is(">>") && angle > 0)
-        angle = std::max(0, angle - 2);
-      else if (t.is("("))
-        ++paren;
-      else if (t.is(")") && paren > 0)
-        --paren;
-      if (!angle && !paren && t.is("const"))
-        lead_c = true;
-      else if (!angle && !paren && t.is("volatile"))
-        lead_v = true;
-      else
-        body.push_back(std::move(t));
-    }
-    if (!body.empty()) {
-      Tokens result;
-      if (lead_c)
-        result.push_back({Kind::Id, "const", body.front().loc});
-      if (lead_v)
-        result.push_back({Kind::Id, "volatile", body.front().loc});
-      result.insert(result.end(), body.begin(), body.end());
-      return result;
-    }
-  }
-  return collapsed;
+  if (result.empty())
+    return result;
+  auto loc = result.front().loc;
+  if (v)
+    result.insert(result.begin(), Token{Kind::Id, "volatile", loc});
+  if (c)
+    result.insert(result.begin(), Token{Kind::Id, "const", loc});
+  return result;
 }
 
 bool match_owner_type(const Tokens &raw_obj, const Record *owner, bool &out_c,
@@ -1145,6 +1190,39 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     }
     auto first = lexical.pos;
     auto start_loc = lexical.peek().loc;
+    auto emit_type = [&](Tokens type) {
+      while (lexical.is("const") || lexical.is("volatile")) {
+        if (lexical.take("const"))
+          pending_c = true;
+        else if (lexical.take("volatile"))
+          pending_v = true;
+      }
+      type = apply_cv(std::move(type), pending_c, pending_v, start_loc);
+      // Compose before flattening. The rest of this parameter stops at
+      // its own boundary, even inside a larger function declarator.
+      if (!lexical.done() && type.size() > 1) {
+        auto site = declarator_site(type);
+        auto tail = std::span(lexical.tokens).subspan(lexical.pos);
+        if (site.position < type.size() &&
+            (lexical.is("[") || lexical.is("(") || indirect_declarator(tail))) {
+          TemplateNesting nesting;
+          size_t n = 0;
+          for (; n < tail.size(); ++n) {
+            auto &t = tail[n];
+            if (nesting.top_level() && (t.is(",") || t.is(")") || t.is("]") ||
+                                        t.is("...") || t.is("=")))
+              break;
+            nesting.advance(t, tail.first(n));
+          }
+          Tokens rest(tail.begin(), tail.begin() + n);
+          lexical.pos += n;
+          rest =
+              normalize_template_type(def, std::move(rest), depth + 1, mapped);
+          compose_declarator(type, std::move(rest), site, start_loc);
+        }
+      }
+      out.insert(out.end(), type.begin(), type.end());
+    };
     string id = lexical.take("::") ? "::" : "";
     while (lexical.peek().id()) {
       id += lexical.pop().text;
@@ -1162,14 +1240,7 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     // const P is T* const. Plain token replacement would give const T*.
     if (bindings && bindings->contains(id) &&
         (!lexical.is("<") || (is_param && !parameter->template_params))) {
-      while (lexical.is("const") || lexical.is("volatile")) {
-        if (lexical.take("const"))
-          pending_c = true;
-        else if (lexical.take("volatile"))
-          pending_v = true;
-      }
-      auto mapped = apply_cv(bindings->at(id), pending_c, pending_v, start_loc);
-      out.insert(out.end(), mapped.begin(), mapped.end());
+      emit_type(bindings->at(id));
       continue;
     }
     if (lexical.is("<")) {
@@ -1287,14 +1358,7 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
         if (!rhs.empty()) {
           rhs = normalize_template_type(*primary, std::move(rhs), depth + 1,
                                         &replacements);
-          while (lexical.is("const") || lexical.is("volatile")) {
-            if (lexical.take("const"))
-              pending_c = true;
-            else if (lexical.take("volatile"))
-              pending_v = true;
-          }
-          rhs = apply_cv(std::move(rhs), pending_c, pending_v, start_loc);
-          out.insert(out.end(), rhs.begin(), rhs.end());
+          emit_type(std::move(rhs));
           continue;
         }
       }
@@ -1315,17 +1379,7 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     }
     if (!dependent) {
       if (auto resolved = lexical.lookup_type(id, false)) {
-        auto expanded = type_to_tokens(resolved, start_loc);
-        bool trail_c = false, trail_v = false;
-        while (lexical.is("const") || lexical.is("volatile")) {
-          if (lexical.take("const"))
-            trail_c = true;
-          else if (lexical.take("volatile"))
-            trail_v = true;
-        }
-        expanded = apply_cv(std::move(expanded), pending_c || trail_c,
-                            pending_v || trail_v, start_loc);
-        out.insert(out.end(), expanded.begin(), expanded.end());
+        emit_type(type_to_tokens(resolved, start_loc));
         continue;
       }
     }

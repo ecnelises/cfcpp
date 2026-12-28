@@ -5642,6 +5642,46 @@ positive = ["modules/semantic-reflection-signature-function", "modules/semantic-
 negative = ["diagnostics/module-reflection-signature-function-runtime", "diagnostics/module-reflection-signature-member-runtime", "diagnostics/module-reflection-signature-constructor-runtime", "diagnostics/module-reflection-signature-static-runtime", "diagnostics/module-reflection-signature-pack-runtime", "diagnostics/module-reflection-signature-member-template-runtime"]
 boundary = ["modules/semantic-reflection-signature-member-template", "modules/semantic-reflection-signature-static", "modules/semantic-reflection-signature-pack", "modules/semantic-reflection-signature-default-copy", "modules/semantic-reflection-signature-default-assign"]
 
+[constraint-declarator-function]
+clause = "temp.constr.atomic"
+claim = "A pointer or reference applied to an aliased function composes with its return declarator, parameter list and exception specification."
+support = "partial"
+positive = ["templates/constraint-declarator-function", "templates/constraint-declarator-function-ref", "templates/constraint-declarator-pointer-return", "templates/constraint-declarator-arguments"]
+negative = ["diagnostics/constraint-declarator-function-cv", "diagnostics/constraint-declarator-fixed-argument", "diagnostics/constraint-declarator-throwing", "diagnostics/constraint-declarator-function-kind", "diagnostics/constraint-declarator-pointer-result"]
+boundary = ["templates/constraint-declarator-noexcept", "templates/constraint-declarator-function-rref", "templates/constraint-declarator-function-indirect", "templates/constraint-declarator-ellipsis", "templates/constraint-declarator-fixed-ellipsis", "templates/constraint-declarator-fixed-noexcept", "templates/constraint-declarator-decltype-return"]
+
+[constraint-declarator-array]
+clause = "temp.constr.atomic"
+claim = "Constrained array aliases preserve each bound and its position relative to an outer pointer, reference or additional array dimension."
+support = "partial"
+positive = ["templates/constraint-declarator-array", "templates/constraint-declarator-array-ref", "templates/constraint-declarator-multidimensional", "templates/constraint-declarator-new-bound"]
+negative = ["diagnostics/constraint-declarator-fixed-element", "diagnostics/constraint-declarator-precedence", "diagnostics/constraint-declarator-array-kind", "diagnostics/constraint-declarator-reversed-bounds"]
+boundary = ["templates/constraint-declarator-array-rref", "templates/constraint-declarator-outer-bound", "templates/constraint-declarator-array-of-pointers", "templates/constraint-declarator-fixed-bounds", "templates/constraint-declarator-decltype-array"]
+
+[constraint-declarator-qualification]
+clause = "temp.constr.atomic"
+claim = "Alias expansion applies cv at the type being qualified and collapses references at the same level in a mapping."
+support = "partial"
+positive = ["templates/constraint-declarator-const-function-pointer", "templates/constraint-declarator-pointer-reference", "templates/constraint-declarator-const-element", "templates/constraint-declarator-postfix-const"]
+negative = ["diagnostics/constraint-declarator-volatile-pointer", "diagnostics/constraint-declarator-inner-cv", "diagnostics/constraint-declarator-pointee-cv", "diagnostics/constraint-declarator-collapse-kind"]
+boundary = ["templates/constraint-declarator-collapse-function", "templates/constraint-declarator-collapse-array", "templates/constraint-declarator-qualified-function", "templates/constraint-declarator-double-indirect", "templates/constraint-declarator-reference-cv", "templates/constraint-declarator-pointer-cv"]
+
+[constraint-declarator-member]
+clause = "temp.constr.atomic"
+claim = "Mapping a member pointer through an alias preserves the distinction between qualifiers of the pointer and of the implicit object."
+support = "partial"
+positive = ["templates/constraint-declarator-member-function", "templates/constraint-declarator-member-array"]
+negative = ["diagnostics/constraint-declarator-fixed-member-cv", "diagnostics/constraint-declarator-member-cv"]
+boundary = ["templates/constraint-declarator-data-pointer", "templates/constraint-declarator-member-const"]
+
+[constraint-declarator-nested]
+clause = "temp.constr.atomic"
+claim = "Nested aliases and alias templates compose at the local type declarator without consuming surrounding parameters or template arguments."
+support = "partial"
+positive = ["templates/constraint-declarator-template-array", "templates/constraint-declarator-template-function", "templates/constraint-declarator-template-cv", "templates/constraint-declarator-template-argument", "templates/constraint-declarator-template-indirect"]
+negative = ["diagnostics/constraint-declarator-fixed-argument", "diagnostics/constraint-declarator-inner-cv"]
+boundary = ["templates/constraint-declarator-callback-array", "templates/constraint-declarator-array-chain", "templates/constraint-declarator-callback-chain", "templates/constraint-declarator-callback-parameter", "templates/constraint-declarator-array-parameter", "templates/constraint-declarator-template-nested", "templates/constraint-declarator-fixed-callbacks"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
