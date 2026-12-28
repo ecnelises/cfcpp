@@ -6,5 +6,5 @@ export int c_mul(int a, int b);
 export int c_count = 40;
 }
 
-int c_mul(int a, int b) { return a * b; }
+extern "C" int c_mul(int a, int b) { return a * b; }
 export extern "C" int *c_address() { return &c_count; }

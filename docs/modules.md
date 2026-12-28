@@ -809,6 +809,15 @@ re-exports. Forward declarations of function and variable templates still
 need source replay. Merging declarations from independent providers,
 global module fragments and out-of-class definitions needs more work.
 
+[Inheriting C language linkage](https://timsong-cpp.github.io/cppwp/n5050/dcl.link)
+does not move a definition to another module. In a named interface
+the [definition of `c_mul`](../tests/conformance/cases/modules/units/semantic_c_link.cppm)
+repeats the linkage specification. A [bare definition](../tests/conformance/cases/diagnostics/module-c-definition-attachment.cpp)
+there would change attachment. GCC 14 and Clang 19 both diagnose
+that definition. A [global module importer](../tests/conformance/cases/modules/semantic-c-callback.cpp)
+can define the function without repeating `extern "C"` and call it from
+the provider.
+
 A C++26 importer retains the distinction between a declaration and
 [a using-declarator](../tests/conformance/cases/diagnostics/reflect-import-func.cpp).
 A nested type binding carries `from_using` when introduced from a base
