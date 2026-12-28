@@ -237,7 +237,53 @@ bool covariant_return(const Record *current, Ty base_ret, Ty derived_ret,
   needs_adjustment = delta != 0 || d_cls->record->virtual_at(delta) != nullptr;
   return true;
 }
+
+// An override keeps its inherited table on Microsoft x64, even if that
+// table resides inside a virtual base. Only a new virtual function
+// (including a newly virtual destructor) needs another vfptr.
+bool introduces_vfptr(const Record &r) {
+  for (auto f : r.methods) {
+    if (!f->is_virtual)
+      continue;
+    bool inherited = false;
+    for (auto edge : r.bases)
+      for (auto &table : edge->type->record->tables)
+        for (auto &slot : table.slots)
+          if (overrides(f, slot.target))
+            inherited = true;
+    if (!inherited)
+      return true;
+  }
+  return false;
+}
+
+// The default /vd1 layout preserves the displacement requirements of
+// every base. An override first declared here may also need one if a
+// user-provided constructor or destructor can call it during this phase.
+// A destructor by itself never triggers a construction displacement.
+void construction_displacements(Record &r) {
+  bool provided =
+      r.has_provided_constructor_template ||
+      std::ranges::any_of(r.methods, [](auto f) {
+        return (f->ctor || f->dtor) && !f->defaulted_first() && !f->is_deleted;
+      });
+  for (auto edge : r.bases)
+    for (auto field : edge->type->record->virtual_bases)
+      if (field->vtordisp)
+        r.virtual_base(field->type->record)->vtordisp = true;
+  if (!provided)
+    return;
+  for (auto field : r.virtual_bases)
+    for (auto &table : field->type->record->tables)
+      if (!table.virtual_base)
+        for (auto &slot : table.slots)
+          if (!slot.target->dtor)
+            for (auto f : r.methods)
+              if (overrides(f, slot.target))
+                field->vtordisp = true;
+}
 } // namespace
+
 void Record::layout_dispatch(Target target) {
   const bool microsoft = target.windows_x64() && target.abi == Target::MSVC;
   int pointer_align = packing ? std::min(8, int(packing)) : 8;
@@ -250,16 +296,13 @@ void Record::layout_dispatch(Target target) {
   }
   auto first = std::ranges::find(bases, false, &Variable::is_virtual_base);
   bool primary = first != bases.end() && (*first)->type->record->polymorphic();
-  // Polymorphic virtual bases also require construction vfptrs and
-  // vtordisps. Keep their private links until both are representable.
-  bool vbptr = microsoft && !virtual_bases.empty() &&
-               std::ranges::none_of(virtual_bases, [](auto field) {
-                 return field->type->record->polymorphic();
-               });
-  if (vbptr || (microsoft && virtual_bases.empty() && !bases.empty() &&
-                (dynamic || !standard_layout(type))))
+  bool vbptr = microsoft && !virtual_bases.empty();
+  if (vbptr ||
+      (microsoft && !bases.empty() && (dynamic || !standard_layout(type))))
     primary = place_microsoft_bases(*this, target);
-  if (dynamic && !primary) {
+  if (vbptr)
+    construction_displacements(*this);
+  if (dynamic && !primary && (!vbptr || introduces_vfptr(*this))) {
     // This record introduces its own primary dispatch pointer.
     align = std::max(pointer_align, align);
     auto shift = std::max(8, align);
@@ -309,37 +352,56 @@ void Record::layout_dispatch(Target target) {
       table.virtual_base = field;
       int within = table.offset;
       table.offset += field->offset;
+      // Extra covariant slots introduced by an intermediate class
+      // follow the original entries of this shared vfptr.
+      auto rebase = [&](Variable *edge, const DispatchTable &source,
+                        const DispatchSlot &slot) {
+        auto parent = edge->type->record;
+        int position = source.offset + slot.adjustment;
+        if (auto through = parent->virtual_at(position))
+          position = virtual_base(through->type->record)->offset + position -
+                     through->offset;
+        else
+          position += edge->offset;
+        return position - table.offset;
+      };
+      vector<std::pair<Variable *, const DispatchTable *>> parents;
+      for (auto edge : bases) {
+        auto parent = edge->type->record;
+        auto shared = parent->virtual_base(field->type->record);
+        if (!shared)
+          continue;
+        for (auto &source : parent->tables) {
+          if (source.virtual_base != shared ||
+              source.offset != shared->offset + within)
+            continue;
+          parents.emplace_back(edge, &source);
+          if (microsoft)
+            while (table.slots.size() < source.slots.size()) {
+              auto slot = source.slots[table.slots.size()];
+              slot.adjustment = rebase(edge, source, slot);
+              table.slots.push_back(slot);
+            }
+        }
+      }
       for (size_t i = 0; i < table.slots.size(); ++i) {
         auto &slot = table.slots[i];
         bool conflict = false;
-        for (auto edge : bases) {
-          auto parent = edge->type->record;
-          auto shared = parent->virtual_base(field->type->record);
-          if (!shared)
+        for (auto [edge, source] : parents) {
+          if (i >= source->slots.size())
             continue;
-          for (auto &source : parent->tables) {
-            if (source.virtual_base != shared ||
-                source.offset != shared->offset + within)
-              continue;
-            auto inherited = source.slots[i];
-            auto candidate = inherited.target;
-            if (candidate == slot.target)
-              continue;
-            if (slot.target->owner->offset_to(candidate->owner, false) >= 0)
-              continue;
-            if (candidate->owner->offset_to(slot.target->owner, false) < 0) {
-              conflict = true;
-              continue;
-            }
-            // A final overrider can itself belong to a virtual base.
-            int position = source.offset + inherited.adjustment;
-            if (auto through = parent->virtual_at(position))
-              position = virtual_base(through->type->record)->offset +
-                         position - through->offset;
-            else
-              position += edge->offset;
-            slot = {candidate, position - table.offset, slot.return_type};
+          auto inherited = source->slots[i];
+          auto candidate = inherited.target;
+          if (candidate == slot.target)
+            continue;
+          if (slot.target->owner->offset_to(candidate->owner, false) >= 0)
+            continue;
+          if (candidate->owner->offset_to(slot.target->owner, false) < 0) {
+            conflict = true;
+            continue;
           }
+          slot = {candidate, rebase(edge, *source, inherited),
+                  slot.return_type};
         }
         if (conflict)
           conflicts.emplace_back(tables.size(), i);
@@ -354,6 +416,7 @@ void Record::layout_dispatch(Target target) {
   };
   Map<Overloads> introduced;
   for (auto f : methods) {
+    DispatchTable *covariant = nullptr;
     bool matched = false;
     for (auto &table : tables)
       for (size_t i = 0; i < table.slots.size(); ++i) {
@@ -383,9 +446,10 @@ void Record::layout_dispatch(Target target) {
         // A Microsoft override may use an inherited secondary vfptr
         // without acquiring a second slot in the primary table. Prefer
         // the first such base in layout order. Other bases use thunks.
-        if (!slot_adj &&
-            (!table.offset || (microsoft && virtual_bases.empty() && !f->dtor &&
-                               f->vslot.index < 0)))
+        if (microsoft && table.virtual_base && slot_adj && !covariant)
+          covariant = &table;
+        if (!slot_adj && !(covariant == &table && f->result != expected_ret) &&
+            (!table.offset || (microsoft && !f->dtor && f->vslot.index < 0)))
           f->vslot = {int(i), table.offset};
         slot = {f, -table.offset, expected_ret};
       }
@@ -401,8 +465,12 @@ void Record::layout_dispatch(Target target) {
       virtual_destructor = true;
     // A deleting destructor thunk receives the secondary base. The
     // ordinary destructor body itself always receives the complete object.
-    if (microsoft && matched && f->dtor && virtual_bases.empty())
+    if (microsoft && matched && f->dtor)
       continue;
+    if (f->vslot.index < 0 && covariant) {
+      f->vslot = {int(covariant->slots.size()), covariant->offset};
+      covariant->slots.push_back({f, -covariant->offset, f->result});
+    }
     if (f->vslot.index < 0) {
       if (microsoft)
         introduced[f->name].push_back(f);

@@ -527,7 +527,7 @@ int Lower::delete_expression(Expr e) {
     if (slot.index >= 0) {
       // MSVC supplies the ordinary vfptr slots without cfcpp's private
       // header. The deleting entry adjusts this and owns deallocation.
-      int receiver = offset(p, slot.offset);
+      int receiver = subobject_address(p, type->record, slot.offset);
       int vfptr = b.emit(ir::Load, ir::Ptr, {packed(receiver, type->align())});
       int entry = b.emit(ir::Load, ir::Ptr,
                          {offset(vfptr, layout.function(slot.index))});
@@ -539,8 +539,10 @@ int Lower::delete_expression(Expr e) {
       b.mark(end);
       return 0;
     }
-    table = b.emit(ir::Load, ir::Ptr, {packed(p, type->align())});
-    storage = virtual_address(p, table);
+    int receiver =
+        subobject_address(p, type->record, type->record->tables.front().offset);
+    table = b.emit(ir::Load, ir::Ptr, {packed(receiver, type->align())});
+    storage = virtual_address(receiver, table);
   }
   if (checked && !explicit_call) {
     b.loc = e->loc;

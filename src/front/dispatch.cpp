@@ -51,28 +51,68 @@ string vbtable_symbol(const Record &top, int at) {
   return ".Lcf.vbtable." + hex_bytes(top.name) + "." + to_string(at);
 }
 
-// Entry zero points back to the subobject which introduced the vbptr.
-// A derived class can reuse it at a nonzero displacement.
-int vbptr_origin(const Record &part) {
+string construction_symbol(Record &top, int origin, DispatchTable &table) {
+  return table.symbol + ".in." + hex_bytes(top.name) + "." + to_string(origin);
+}
+
+Record *vbptr_base(const Record &part) {
   int offset = part.virtual_bases.front()->link_offset;
   for (auto edge : part.bases) {
     auto base = edge->type->record;
     if (!edge->is_virtual_base && base->has_vbptr() &&
         edge->offset + base->virtual_bases.front()->link_offset == offset)
-      return vbptr_origin(*base);
+      return base;
   }
-  return -offset;
+  return nullptr;
 }
 
-void emit_vbtables(ir::Module &module, Record &top) {
+// Entry zero points back to the subobject which introduced the vbptr.
+int vbptr_origin(const Record &part) {
+  if (auto base = vbptr_base(part))
+    return vbptr_origin(*base);
+  return -part.virtual_bases.front()->link_offset;
+}
+
+// The owner of an object also owns its construction and destruction.
+// Carry the phase-specific vfptrs before the public vbtable, so they
+// occupy no space in the object. The class introducing a shared vbptr
+// gets the slots nearest entry zero. Later classes extend the prefix.
+template <class F> int construction_entries(Record &r, F &visit) {
+  auto base = vbptr_base(r);
+  int bytes = base ? construction_entries(*base, visit) : 0;
+  for (auto &table : r.tables)
+    if (table.virtual_base) {
+      bytes += 8;
+      visit(r, table, -bytes);
+    }
+  return bytes;
+}
+
+int vbtable_prefix(Record &part) {
+  auto count = [](Record &, DispatchTable &, int) {};
+  return construction_entries(part, count);
+}
+
+void emit_vbtables(ir::Module &module, Record &top,
+                   const DispatchLayout &layout) {
   vbtables(top, [&](Record &part, int at) {
+    int prefix = vbtable_prefix(part);
     ir::Data data{vbtable_symbol(top, at),
-                  string(4 * (part.virtual_bases.size() + 1), 0), 4, true,
-                  true};
+                  string(prefix + 4 * (part.virtual_bases.size() + 1), 0),
+                  prefix ? 8 : 4, true, true};
     auto write = [&](int index, int delta) {
       for (int i = 0; i < 4; ++i)
-        data.bytes.at(index * 4 + i) = char(uint32_t(delta) >> (8 * i));
+        data.bytes.at(prefix + index * 4 + i) =
+            char(uint32_t(delta) >> (8 * i));
     };
+    auto entry = [&](Record &r, DispatchTable &table, int offset) {
+      int origin = at - r.virtual_bases.front()->link_offset;
+      auto name =
+          &r == &top ? table.symbol : construction_symbol(top, origin, table);
+      data.fixups.push_back(
+          {prefix + offset, name, layout.address_point(table)});
+    };
+    construction_entries(part, entry);
     write(0, vbptr_origin(part));
     for (auto field : part.virtual_bases) {
       auto shared = top.virtual_base(field->type->record);
@@ -80,10 +120,6 @@ void emit_vbtables(ir::Module &module, Record &top) {
     }
     module.data.push_back(std::move(data));
   });
-}
-
-string construction_symbol(Record &top, int origin, DispatchTable &table) {
-  return table.symbol + ".in." + hex_bytes(top.name) + "." + to_string(origin);
 }
 
 // The link for a virtual base contains its address followed by a table
@@ -320,7 +356,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     if (!r.complete)
       continue;
     if (layout.microsoft && !r.virtual_bases.empty())
-      emit_vbtables(module, r);
+      emit_vbtables(module, r, layout);
     if (!r.polymorphic())
       continue;
     string destructor;
@@ -384,6 +420,7 @@ void Lower::link_bases(int p, Record *top) {
       int storage = packed(packed(p, top->packing), r.packing);
       int address =
           b.emit(ir::Addr, ir::Ptr, {}, 0, 0, vbtable_symbol(*top, at));
+      address = offset(address, vbtable_prefix(r));
       b.emit(ir::Store, ir::Void, {offset(storage, at), address});
     });
   embedded(*top, [&](Record &r, int origin) {
@@ -514,6 +551,11 @@ int Lower::virtual_address(int p, int table, int adjustment) {
   }
   if (!adjustment)
     return top;
+  // The overrider can belong to shared storage outside the current
+  // constructor's non-virtual part. Its entry will verify the actual
+  // declaring class and establish the corresponding bounds.
+  if (eval)
+    return external("__cf_virtual_base", ir::Ptr, {p, adjustment});
   int position = b.emit(ir::Sub, ir::I64, {adjustment, delta});
   return b.emit(ir::Add, ir::Ptr, {top, position});
 }
@@ -527,14 +569,41 @@ int Lower::dynamic_target(int p, Ty type) {
 }
 
 void Lower::set_dynamic_type(int p, Record *r) {
+  if (!r->polymorphic())
+    return;
+  int vbt = 0;
+  int prefix = 0;
+  if (r->has_vbptr() && r->tables.back().virtual_base) {
+    auto link = r->virtual_bases.front()->link_offset;
+    int field = offset(packed(p, r->packing), link);
+    vbt = b.emit(ir::Load, ir::Ptr, {field});
+    if (auto parent = vbptr_base(*r))
+      prefix = vbtable_prefix(*parent);
+    for (auto base : r->virtual_bases) {
+      if (!base->vtordisp)
+        continue;
+      // Compare the position in this complete object with the position
+      // expected by the constructor or destructor currently executing.
+      int index = 4 * base->vbtable_index;
+      int actual = b.emit(ir::Load, ir::I32, {offset(vbt, index)});
+      int expected = b.literal(base->offset - link, ir::I32);
+      int delta = b.emit(ir::Sub, ir::I32, {actual, expected});
+      int start = vbtable_address(field, b.literal(index, ir::I64));
+      b.emit(ir::Store, ir::Void, {offset(start, -4), delta});
+    }
+  }
   for (auto &table : r->tables) {
-    int address =
-        table.virtual_base
-            ? b.emit(ir::Load, ir::Ptr,
-                     {offset(packed(p, r->packing), table_link(*r, table))})
-            : b.emit(ir::Addr, ir::Ptr, {}, 0, 0, table.symbol);
-    if (!table.virtual_base)
+    int address;
+    if (!table.virtual_base) {
+      address = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, table.symbol);
       address = offset(address, DispatchLayout{ctx}.address_point(table));
+    } else if (vbt) {
+      prefix += 8;
+      address = b.emit(ir::Load, ir::Ptr, {offset(vbt, -prefix)});
+    } else {
+      address = b.emit(ir::Load, ir::Ptr,
+                       {offset(packed(p, r->packing), table_link(*r, table))});
+    }
     b.emit(ir::Store, ir::Void,
            {subobject_address(p, r, table.offset), address});
   }

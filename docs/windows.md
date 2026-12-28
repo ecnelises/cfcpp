@@ -623,6 +623,18 @@ layout with MSVC remains unsupported. The separate mixed test passed
 eight object-file runs, four mixed DLL runs and four cfcpp-only DLL
 runs across both optimization levels.
 
+The [polymorphic test](../tests/abi/msvc_virtual_polymorphic.cpp) adds
+an override without a leading vfptr, a new virtual member, a secondary
+vfptr inside a virtual base and a covariant return through a diamond.
+The consumer calls through the provider's tables, checks null returns
+and writes through the second element of three arrays. This passed
+eight mixed object runs, four mixed DLL runs and four cfcpp-only DLL
+runs with MSVC 19.52 and cfcpp at both optimization levels. A separate
+comparison of 240 sizes, alignments and offsets matched MSVC at both
+cfcpp levels. The compiler's [construction tables](layout.md#virtual-base-class)
+and member-function pointer encoding for these classes are private.
+The mixed test passes ordinary object pointers across the boundary.
+
 The [descriptor test](../tests/abi/msvc_typeid.cpp) compares and hashes
 18 types in both compiler directions. These include arrays with known
 and unknown bounds, function types with exception specifications, nested

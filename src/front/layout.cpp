@@ -441,6 +441,8 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
               {"offset", v.offset},       {"alignment", align}};
     if (v.is_virtual_base)
       slot["link_offset"] = v.link_offset;
+    if (v.vtordisp)
+      slot["vtordisp"] = v.offset - 4;
     if (v.vbtable_index)
       slot["vbtable_index"] = v.vbtable_index;
     if (v.no_unique_address)
@@ -593,7 +595,7 @@ bool place_microsoft_bases(Record &record, const Target &target) {
       if (base->is_virtual_base)
         continue;
       auto t = base->type;
-      if (t->record->polymorphic() != dynamic)
+      if (t->record->primary_vfptr() != dynamic)
         continue;
       primary |= dynamic;
       record.align = std::max(record.align, base->alignment);
@@ -654,7 +656,7 @@ void place_virtual_bases(Record &r, const Target &target) {
     r.align = std::max(r.align, field->alignment);
     int a = field_alignment(t, r.packing);
     bool trailing = microsoft && previous && trailing_empty_object(previous);
-    if (trailing && leading_empty_base(t)) {
+    if (field->vtordisp || (trailing && leading_empty_base(t))) {
       int gap_align = r.packing ? std::min(4, int(r.packing)) : 4;
       r.size = int(align_up(r.size, gap_align)) + 4;
     }

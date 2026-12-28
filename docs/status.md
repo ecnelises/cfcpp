@@ -37,8 +37,10 @@ cover non-virtual multiple inheritance, scalar and array deletion,
 secondary dispatch tables, and selected RTTI cross-casts. The
 [layout rules](layout.md#non-virtual-bases-on-microsoft-x64) preserve
 the identity of zero-size bases. [Virtual inheritance](layout.md#virtual-base-class)
-uses Microsoft vbptrs for non-polymorphic shared bases, including
-empty bases. The provider still owns construction and destruction.
+uses Microsoft vbptrs for empty and nonempty shared bases. The
+[polymorphic test](../tests/abi/msvc_virtual_polymorphic.cpp) checks
+dispatch through a shared root, including a secondary vfptr and
+covariant returns. The provider still owns construction and destruction.
 Mixed RTTI for virtual inheritance and exception propagation across
 runtimes remain outside the verified scope.
 

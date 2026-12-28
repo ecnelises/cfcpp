@@ -4648,6 +4648,38 @@ positive = ["language/immediate-origin-ordinary", "language/immediate-origin-sca
 negative = ["diagnostics/immediate-origin-null"]
 boundary = ["language/immediate-origin-union", "language/immediate-origin-rref", "language/immediate-origin-fn", "vm/immediate-origin-pointer", "vm/immediate-origin-reference"]
 
+[virtual-bases-polymorphic]
+clause = "class.mi"
+claim = "Select the final overrider through a shared primary or secondary virtual base, including covariant returns and bases preceding an intermediate class during construction."
+support = "partial"
+positive = ["language/virtual-base-poly-forward", "language/virtual-base-poly-secondary", "language/virtual-base-poly-covariant", "language/virtual-base-poly-return-ref", "language/virtual-base-poly-member", "language/virtual-base-poly-introduced"]
+boundary = ["language/virtual-base-poly-negative", "language/virtual-base-poly-phase", "language/virtual-base-poly-earlier", "language/virtual-base-poly-unwind", "language/virtual-base-poly-deletion", "language/virtual-base-poly-packed"]
+
+[virtual-bases-constant-dispatch]
+years = [26]
+clause = "expr.const"
+claim = "Recover active subobjects while evaluating virtual calls and dynamic casts through shared bases in constants, including construction and pointers to virtual member functions."
+support = "partial"
+positive = ["language/virtual-base-poly-constant", "language/virtual-base-poly-stored", "language/virtual-base-poly-rtti-constant"]
+boundary = ["language/virtual-base-poly-member-constant", "library/reflect-extract-virtual-arm", "language/virtual-base-poly-phase-constant", "language/virtual-base-poly-phase-inherited", "language/virtual-base-poly-phase-rtti"]
+
+[constant-static-result-identity]
+clause = "expr.const"
+claim = "Track the complete object during constant initialization of static classes and arrays when resolving base casts and virtual calls, including class members of the result."
+support = "partial"
+positive = ["language/constant-result-dispatch", "language/constant-result-downcast"]
+negative = ["diagnostics/constant-result-unrelated"]
+boundary = ["language/constant-result-array", "language/constant-result-cast"]
+
+[constant-static-result-virtual]
+clause = "expr.const"
+claim = "Preserve a shared virtual base in a materialized constant initializer, including active construction and arrays of enclosing classes."
+support = "partial"
+years = [26]
+positive = ["language/constant-result-virtual-root", "language/constant-result-virtual-phase"]
+negative = ["diagnostics/constant-result-virtual-overrun"]
+boundary = ["language/constant-result-virtual-rows"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

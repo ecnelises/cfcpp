@@ -88,8 +88,7 @@ in depth-first, left-to-right initialization order. The last virtual
 edge and the ordinary path below it identify a subobject. An ordinary
 base and a virtual base of the same type can coexist.
 
-On `x86_64-windows-msvc`, when every virtual base is non-polymorphic,
-the [layout pass](../src/front/layout.cpp) reuses
+On `x86_64-windows-msvc`, the [layout pass](../src/front/layout.cpp) reuses
 the first available non-virtual base's vbptr or inserts one after the
 ordinary bases. Inherited slots keep their indices even if a new
 virtual base is initialized first. [Lowering](../src/front/dispatch.cpp)
@@ -108,12 +107,29 @@ a terminal empty virtual base can have a vbtable offset equal to the
 complete size. No storage is accessible there. The [Windows checks](windows.md)
 describe the limits of this ABI choice.
 
-Other targets and classes with polymorphic virtual bases retain
-private links. A conversion of a null pointer skips the load
-in both representations. The constant evaluator bounds a base by its
-embedded extent and resolves a virtual adjustment against the actual
-containing object. Independent definition indexes compare vbtable
-indices as well as member and link offsets.
+A [polymorphic arm](../tests/abi/msvc_virtual_polymorphic.cpp) can
+have its first vfptr in shared storage. Overriding a virtual function
+there can reuse its slot. Introducing a new virtual function requires
+a primary vfptr in the non-virtual part. The selected slot can require
+a second adjustment inside the virtual base. A covariant override
+can add a slot for calls with the new return type.
+
+For the default Microsoft construction displacement policy, the
+[dispatch pass](../src/front/inheritance.cpp) tracks which shared bases
+need a signed displacement immediately before the subobject. The
+constructor stores the difference between the actual and standalone
+positions. cfcpp also puts private construction-table addresses
+*before* the vbtable address point. The public displacements retain
+their indices. Cross-compiler calls in the tests use fully constructed
+objects. The constructor and destructor still belong to the provider.
+
+Other targets retain private links. A conversion of a null pointer
+skips the load in both representations. The constant evaluator bounds
+a base by its embedded extent and resolves a virtual adjustment against
+the actual containing object. This also applies while constructing a
+[static result](../tests/conformance/cases/language/constant-result-virtual-phase.cpp).
+Independent definition indexes compare vbtable indices as well as
+member and link offsets.
 
 * [Construction and destruction](../src/front/lower_stmt.cpp) distinguish complete objects from base class subobjects. Only the most derived class executes virtual base class initializers, and even the side effects of arguments are subject to this restriction. When a constructor throws an exception, cleanup is performed in the reverse order of the constructed subobjects.
 * [Virtual calls](../src/front/dispatch.cpp) select the final overrider based on the subobject and adjust `this`. During construction and destruction, the dispatch table switches to the one corresponding to the current phase. Copying and moving re-establish the target's links. Covariant pointer and reference return types are supported, emitting local return-adjusting thunks for nonzero or virtual base offsets (preserving `nullptr` and propagating exceptions before adjustment). Support for complex member name dominance rules, cross-translation-unit ABI, and over-aligned types still needs to be extended.

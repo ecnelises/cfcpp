@@ -129,6 +129,22 @@ one. C++26 adds a [constant array](../tests/conformance/cases/language/virtual-b
 and a [constant object](../tests/conformance/cases/language/virtual-base-slot-constexpr.cpp).
 These exercise language semantics separately from mixed-object ABI tests.
 
+The [construction test](../tests/conformance/cases/language/virtual-base-poly-earlier.cpp)
+puts a shared root before the arm that overrides its function. The
+[C++26 constant version](../tests/conformance/cases/language/virtual-base-poly-phase-rtti.cpp)
+also checks the dynamic type during construction. The VM resolves a
+signed adjustment within the allocation and validates the requested
+class against the active object. Materializing a static initializer
+now records the result type or array stride before construction starts.
+
+For ordinary C++20 inheritance, MSVC 19.52, GCC 14 and Clang 19
+all returned 42 for [virtual dispatch](../tests/conformance/cases/language/constant-result-dispatch.cpp),
+an [array](../tests/conformance/cases/language/constant-result-array.cpp),
+a [dynamic cast](../tests/conformance/cases/language/constant-result-cast.cpp)
+and a [static downcast](../tests/conformance/cases/language/constant-result-downcast.cpp)
+during constant initialization. All three rejected a
+[downcast to an unrelated object](../tests/conformance/cases/diagnostics/constant-result-unrelated.cpp).
+
 ## Class initialization on Windows x64
 
 These focused runs covered the VM, `x86_64-windows` and

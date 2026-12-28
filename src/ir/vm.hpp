@@ -52,9 +52,9 @@ class VM {
   std::map<MemberPath, size_t> path_ids;
   vector<MemberPath> paths{MemberPath{}};
   size_t intern(MemberPath path);
-  // Reflection can publish a temporary data image. Keep its pointer types
-  // alive for the entire evaluation, including subsequent loads.
-  std::set<string, std::less<>> erased_types;
+  // Keep type identifiers that do not live in the IR (published
+  // pointer types and materialized results) for the entire evaluation.
+  std::set<string, std::less<>> stored_types;
   struct Provenance {
     uint64_t owner = 0, lo = 0, hi = 0;
     size_t path = 0;
@@ -456,7 +456,8 @@ public:
   // address can be outside the bytes owned by its static object.
   uint64_t result_owner = 0;
   uint8_t result_packing = 0;
-  string materialize(const string &initializer, Data &dest);
+  string materialize(const string &initializer, Data &dest, string type = {},
+                     size_t stride = 0);
   // Only the compiler's constant evaluator installs this service. No
   // frontend declaration or host address is represented in CFIR.
   std::function<uint64_t(string_view, std::span<const uint64_t>, const Loc &,

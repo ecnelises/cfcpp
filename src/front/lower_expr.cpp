@@ -341,6 +341,8 @@ int Lower::place(Expr e) {
       throw_standard("std::bad_typeid", e->loc);
       b.mark(valid);
     }
+    auto r = e->arg()->type->record;
+    address = subobject_address(address, r, r->tables.front().offset);
     int table =
         b.emit(ir::Load, ir::Ptr, {packed(address, e->arg()->type->align())});
     if (DispatchLayout{ctx}.microsoft)
@@ -697,7 +699,11 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   else if (!indirect && e->fn->implicit_object()) {
     int self = place(e->arg());
     bool dispatch = e->fn->is_virtual && !e->bits;
-    if (dispatch || !eval)
+    // A virtual call follows the actual shared base. A qualified call
+    // goes straight to the ABI entry with its nominal this adjustment.
+    if (dispatch)
+      self = subobject_address(self, e->fn->owner, e->fn->vslot.offset);
+    else if (!eval)
       self = offset(self, e->fn->vslot.offset);
     if (dispatch) {
       int table =

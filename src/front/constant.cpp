@@ -651,6 +651,14 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       evaluator.out.params.push_back(ir::Ptr);
       evaluator.b.loc = var.loc;
       int dest = evaluator.b.emit(ir::Arg, ir::Ptr);
+      string id;
+      size_t stride = 0;
+      if (var.type->array()) {
+        id = similar_type_id(var.type->elem);
+        stride = var.type->elem->size();
+      } else if (var.type->object()) {
+        id = describe_type(m, var.type);
+      }
       evaluator.init(dest, var.type, init);
       evaluator.finish_temps();
       evaluator.b.emit(ir::Ret);
@@ -659,8 +667,9 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       vm.cancel = ctx.opt.cancel;
       EvaluationContext evaluation(required);
       evaluation.install(ctx, vm);
-      auto mask = execute(ctx, event, vm,
-                          [&] { return vm.materialize(".Lcf.initialize", d); });
+      auto mask = execute(ctx, event, vm, [&] {
+        return vm.materialize(".Lcf.initialize", d, std::move(id), stride);
+      });
       // Trial evaluation also needs a complete value. The evaluator
       // masks unknown bits to zero on export, which need not be the
       // zero-initialized value (e.g. a Microsoft data member pointer).

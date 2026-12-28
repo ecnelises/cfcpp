@@ -12,6 +12,6 @@ void emit_microsoft_hierarchy(ir::Module &module, const Record &r);
 void emit_microsoft_type(Context &ctx, ir::Module &module, Ty type,
                          ir::Data &info, bool eval);
 int microsoft_typeid(Lower &code, int table);
-void microsoft_cast(Lower &code, int pointer, int table, Ty from, Ty to,
-                    int result, int done);
+void microsoft_cast(Lower &code, int pointer, int receiver, int table, Ty from,
+                    Ty to, int result, int done);
 } // namespace cf::front

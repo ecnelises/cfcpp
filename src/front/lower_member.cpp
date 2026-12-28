@@ -21,8 +21,11 @@ int Lower::member_value(Expr e) {
   auto storage = allocate(e->type);
   int code = 0, slot = 0, delta = 0;
   if (e->fn && e->fn->is_virtual) {
-    slot = e->fn->vslot.index + 1;
-    delta = e->fn->vslot.offset;
+    VirtualMember member(*e->fn);
+    slot = member.slot;
+    delta = member.adjustment;
+    if (member.path)
+      code = b.literal(member.path, ir::U64);
   } else if (e->fn)
     code = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->fn->symbol);
   b.emit(ir::Store, ir::Void, {storage, code ? code : b.literal(0, ir::Ptr)});
@@ -237,9 +240,23 @@ std::pair<int, int> Lower::member_callee(Expr e) {
   int dynamic = b.label(), ready = b.label();
   b.branch(cast(slot, ir::I32, ir::Bool), dynamic, ready);
   b.mark(dynamic);
+  DispatchLayout layout{ctx};
+  if (layout.microsoft) {
+    int shared = b.label(), lookup = b.label();
+    b.branch(cast(code, ir::Ptr, ir::Bool), shared, lookup);
+    b.mark(shared);
+    auto entry = b.emit(ir::Load, ir::U32, {representation});
+    auto within = b.emit(ir::Load, ir::U32, {offset(representation, 4)});
+    auto p = vbtable_address(object, cast(entry, ir::U32, ir::I64));
+    auto receiver =
+        b.emit(ir::Add, ir::Ptr, {p, cast(within, ir::U32, ir::I64)});
+    b.emit(ir::Store, ir::Void, {self, receiver});
+    b.jump(lookup);
+    b.mark(lookup);
+    object = b.emit(ir::Load, ir::Ptr, {self});
+  }
   auto table = b.emit(ir::Load, ir::Ptr, {object});
   auto index = b.emit(ir::Sub, ir::I32, {slot, b.literal(1)});
-  DispatchLayout layout{ctx};
   auto bytes = b.emit(
       ir::Mul, ir::I64,
       {cast(index, ir::I32, ir::I64), b.literal(layout.stride(), ir::I64)});

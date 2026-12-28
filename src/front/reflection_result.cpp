@@ -1,3 +1,4 @@
+#include "front/dispatch.hpp"
 #include "front/match.hpp"
 #include "front/parser.hpp"
 #include "front/reference.hpp"
@@ -261,8 +262,10 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
       return error("incompatible function pointer");
     auto d = storage(dest);
     if (f->is_virtual) {
-      encode(d, 12, f->vslot.index + 1, 4);
-      encode(d, 8, uint32_t(int32_t(f->vslot.offset)), 4);
+      VirtualMember member(*f);
+      encode(d, 0, member.path, 8);
+      encode(d, 8, uint32_t(member.adjustment), 4);
+      encode(d, 12, member.slot, 4);
     } else {
       // Taking the address needs the definition, even when substitute()
       // produced only a declaration during this very evaluation.

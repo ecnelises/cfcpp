@@ -580,7 +580,7 @@ void VM::relocate(const Data &d, uint64_t base) {
     p.origin.base_stride = fix.base_stride;
     p.origin.subobject = fix.base_stride != 0;
     if (!fix.erased_type.empty())
-      p.origin.erased_type = &*erased_types.emplace(fix.erased_type).first;
+      p.origin.erased_type = &*stored_types.emplace(fix.erased_type).first;
     r.pointers[fix.offset] = p.origin;
   }
 }
@@ -653,11 +653,26 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
 // The synthesized initializer constructs the result in a caller-owned
 // region. Pointers must survive this evaluation. Export symbol + offset
 // relocations, never the addresses chosen by the interpreter.
-string VM::materialize(const string &initializer, Data &dest) {
+string VM::materialize(const string &initializer, Data &dest, string type,
+                       size_t stride) {
   if (!strict)
     error("constant evaluator required");
   auto out = alloc(dest.bytes.size(), Automatic);
   out.type = Ptr;
+  // This argument has no Alloc instruction of its own. Give the result
+  // the same identity as a local object before its constructor starts.
+  // The symbol only becomes a static object after successful export.
+  if (!type.empty()) {
+    auto &r = memory.at(out.bits);
+    auto &id = *stored_types.emplace(std::move(type)).first;
+    if (stride) {
+      r.array_element = id;
+      r.stride = stride;
+    } else {
+      begin_complete(r, out, dest.bytes.size(), id, false,
+                     LifetimeTrace::Action::Construct);
+    }
+  }
   invoke(initializer, {out});
   for (auto &[p, r] : memory)
     if (r.storage >= Heap)
@@ -780,7 +795,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     auto p = pointer(result);
     if (!erased_type.empty())
       p.origin.erased_type =
-          &*erased_types.emplace(std::move(erased_type)).first;
+          &*stored_types.emplace(std::move(erased_type)).first;
     return p;
   }
   if (name == "__cf_string_data" && args.size() == 3) {
@@ -1019,7 +1034,13 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.subobject = true;
     return p;
   }
-  if (operation == "__cf_virtual_base" && args.size() == 2) {
+  // [class.cdtor] In an outer object the shared base can precede
+  // the arm whose constructor is running. In either direction first
+  // validate the vfptr or vbptr and the signed displacement, then
+  // locate the requested subobject in the same active object graph.
+  bool dynamic_top =
+      strict && operation == "__cf_dynamic_top" && args.size() == 3;
+  if (dynamic_top || (operation == "__cf_virtual_base" && args.size() == 2)) {
     auto p = args[0];
     if (!checked && !p.origin.owner)
       p = pointer(p.bits);
@@ -1031,6 +1052,11 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.hi = p.origin.owner + region->bytes.size();
     p.origin.base_stride = 0;
     p.bits = p.origin.owner + start;
+    if (dynamic_top) {
+      if (auto result = downcast(p, hex_bytes(cstring(args[2])), 0))
+        return *result;
+      error("virtual table does not designate the enclosing dynamic object");
+    }
     if (strict && !object_type.empty()) {
       if (auto result = downcast(p, object_type, 0, true))
         return *result;
@@ -1055,12 +1081,6 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       p.origin.subobject = true;
     }
     return p;
-  }
-  if (strict && operation == "__cf_dynamic_top" && args.size() == 3) {
-    if (auto result = downcast(args[0], hex_bytes(cstring(args[2])),
-                               uint64_t(0) - args[1].bits))
-      return *result;
-    error("virtual table does not designate the enclosing dynamic object");
   }
   if (strict && operation == "__cf_dynamic_target" && args.size() == 1) {
     if (!args[0].bits)
@@ -1091,7 +1111,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     // Do not lose the actual bound when a pointer to an array of unknown
     // bound is subsequently converted to void*.
     if (p.bits && !matches_erased_type(p, object_type))
-      p.origin.erased_type = &*erased_types.emplace(object_type).first;
+      p.origin.erased_type = &*stored_types.emplace(object_type).first;
     return p;
   }
   if (strict && operation == "__cf_from_void" && args.size() == 1) {

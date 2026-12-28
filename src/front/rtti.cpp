@@ -423,14 +423,17 @@ int Lower::dynamic_conversion(Expr e) {
   auto source_type = e->arg()->type;
   if (!ref)
     source_type = source_type->elem;
+  auto r = source_type->record;
+  int receiver = subobject_address(pointer, r, r->tables.front().offset);
   int table =
-      b.emit(ir::Load, ir::Ptr, {packed(pointer, source_type->align())});
+      b.emit(ir::Load, ir::Ptr, {packed(receiver, source_type->align())});
   if (!eval && !ctx.opt.source_run && DispatchLayout{ctx}.microsoft &&
       (ctx.opt.windows_sdk || e->children.size() == 1)) {
     Ty to = e->children.size() == 1 ? nullptr : ref ? e->type : e->type->elem;
-    microsoft_cast(*this, pointer, table, source_type, to, result, done);
+    microsoft_cast(*this, pointer, receiver, table, source_type, to, result,
+                   done);
   }
-  int top = virtual_address(pointer, table);
+  int top = virtual_address(receiver, table);
   int adjusted = top;
   if (e->children.size() > 1) {
     int info = b.emit(ir::Load, ir::Ptr,

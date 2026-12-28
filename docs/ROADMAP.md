@@ -43,9 +43,12 @@ library requirement with a reproducible example.
   both directions across Windows x64 objects and DLLs for nonempty,
   non-polymorphic shared bases. Compare strides, shared addresses,
   mutations through either arm and calls using a separate vfptr.
-* [ ] Extend [Microsoft x64 dispatch](windows.md) to empty and
-  polymorphic virtual bases. Verify construction tables, special member
-  entry points and exception unwinding between runtimes independently.
+* [x] Exercise [Microsoft x64 dispatch](windows.md) through empty
+  and polymorphic virtual bases. Check secondary vfptrs, covariant
+  returns and the active constructor in a shared diamond.
+* [ ] Verify Microsoft RTTI through virtual bases and deletion across
+  compiler boundaries. Check special member entry points and exception
+  unwinding between runtimes independently.
 
 ## P0 · Improve frontend analysis
 

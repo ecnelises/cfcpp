@@ -157,8 +157,8 @@ int microsoft_typeid(Lower &code, int table) {
   return b.emit(ir::Load, ir::Ptr, {slot});
 }
 
-void microsoft_cast(Lower &code, int pointer, int table, Ty from, Ty to,
-                    int result, int done) {
+void microsoft_cast(Lower &code, int pointer, int receiver, int table, Ty from,
+                    Ty to, int result, int done) {
   auto &b = code.b;
   int locator = b.emit(ir::Load, ir::Ptr, {code.offset(table, -8)});
   int regular = b.label(), fallback = b.label();
@@ -172,13 +172,20 @@ void microsoft_cast(Lower &code, int pointer, int table, Ty from, Ty to,
         b.emit(ir::Addr, ir::Ptr, {}, 0, 0, microsoft_descriptor(from));
     int target = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, microsoft_descriptor(to));
     int zero = b.literal(0);
+    int displacement = zero;
+    if (pointer != receiver) {
+      int base = code.cast(pointer, ir::Ptr, ir::U64);
+      int address = code.cast(receiver, ir::Ptr, ir::U64);
+      displacement = code.cast(b.emit(ir::Sub, ir::U64, {address, base}),
+                               ir::U64, ir::I32);
+    }
     adjusted = code.external("__RTDynamicCast", ir::Ptr,
-                             {pointer, zero, source, target, zero});
+                             {receiver, displacement, source, target, zero});
   } else {
     int displacement = b.emit(ir::Load, ir::U32, {code.offset(locator, 4)});
     int delta =
         b.emit(ir::Neg, ir::I64, {code.cast(displacement, ir::U32, ir::I64)});
-    adjusted = b.emit(ir::Add, ir::Ptr, {pointer, delta});
+    adjusted = b.emit(ir::Add, ir::Ptr, {receiver, delta});
   }
   b.emit(ir::Store, ir::Void, {result, adjusted});
   b.jump(done);

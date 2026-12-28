@@ -321,6 +321,9 @@ struct Variable {
   // A positive index denotes a signed displacement in a Microsoft
   // vbtable. Otherwise link_offset addresses the private base link.
   int vbtable_index = 0;
+  // MSVC /vd1 may reserve a signed displacement immediately before
+  // the virtual base for overrides called during construction.
+  bool vtordisp = false;
   Record *owner = nullptr;
   Access access = Access::Public;
   string finalizer;
@@ -515,6 +518,10 @@ struct Record {
   Variable *virtual_at(int displacement, const Record *target = nullptr) const;
   vector<DispatchTable> tables;
   bool polymorphic() const { return !tables.empty(); }
+  // A polymorphic class can have all of its vfptrs in shared bases.
+  bool primary_vfptr() const {
+    return polymorphic() && !tables.front().virtual_base;
+  }
   int offset_to(const Record *base, bool public_only = true) const;
   void layout_dispatch(Target target);
   Vars fields;

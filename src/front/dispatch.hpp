@@ -2,6 +2,26 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+// In cfcpp's general member-function pointer representation a nonzero
+// slot denotes a virtual member. The otherwise unused code word can
+// then describe a path through a vbtable. The ordinary adjustment goes
+// to the vbptr, even after conversion to another member-pointer type.
+struct VirtualMember {
+  int slot;
+  int adjustment;
+  uint64_t path = 0;
+
+  explicit VirtualMember(const Function &f)
+      : slot(f.vslot.index + 1), adjustment(f.vslot.offset) {
+    if (f.owner->has_vbptr())
+      if (auto field = f.owner->virtual_at(adjustment)) {
+        uint64_t within = adjustment - field->offset;
+        path = (within << 32) | uint32_t(4 * field->vbtable_index);
+        adjustment = field->link_offset;
+      }
+  }
+};
+
 // Offsets are relative to the pointer stored in the object. On Microsoft
 // x64 the first word must be callable and each subsequent slot is a
 // single pointer. Leave vfptr[-1] for the complete object locator. Keep
@@ -39,7 +59,7 @@ struct DispatchLayout {
   // Search the static type, including inherited slots when its destructor
   // is implicit. A secondary base may own the first such slot.
   VirtualLocation deleting_slot(const Record &record, bool eval) const {
-    if (microsoft_deletion(eval) && record.virtual_bases.empty())
+    if (microsoft_deletion(eval))
       for (auto &table : record.tables)
         if (int i = destructor_index(table); i >= 0)
           return {i, table.offset};
