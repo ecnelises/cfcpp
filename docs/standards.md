@@ -19,7 +19,7 @@ cases. The total includes 2,920 VM-specific checks for undefined,
 erroneous and implementation-policy behavior. These cases do not enter
 the native or reference runs.
 
-The module, ODR, constraint and template parameter check at `9e4b5f3d`
+The module, ODR, constraint and template parameter check at `5e5ce364`
 passed 2,388 observations on each of the VM and two Windows targets
 from 622 sources. The native profiles each executed 1,702 programs.
 The other 686 observations per target checked translation. Independent
@@ -102,6 +102,16 @@ request from an MSVC caller. Mixed tests use class-specific allocation
 and check the argument to sized deallocation. The [separate provider](../tests/abi/msvc_array_release.cpp)
 uses global allocation and leaves the member deallocator to its client.
 An unused declaration in a scalar-only program must still link.
+
+The [diamond case](../tests/conformance/cases/language/delete-shared-diamond.cpp)
+checks a sized class deallocator inherited through a separate base.
+With [multidimensional arrays](../tests/conformance/cases/language/delete-shared-matrix.cpp)
+the destructor trace covers every leaf. The [empty array](../tests/conformance/cases/language/delete-shared-empty.cpp)
+and [deleted deallocator](../tests/conformance/cases/diagnostics/delete-shared-deleted.cpp)
+cases distinguish global selection from ordinary lookup. GCC 14 and
+Clang 19 agreed with cfcpp. MSVC 19.52 invoked the class deallocator
+on the globally qualified empty path and accepted the deleted member
+in the negative case.
 
 The [base layout test](../tests/abi/msvc_virtual_layout.cpp) checks
 addresses, array strides and dispatch through non-virtual bases. In

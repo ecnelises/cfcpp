@@ -43,7 +43,7 @@ For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
 in place of the shorter limits above. Each invocation compiles one
 translation unit at a time and compares both objects and executables.
 
-### Reproducible x64 build at `875a237f`
+### Reproducible x64 build at `67aefba3`
 
 Each target built all 158 C++23 translation units with the MSVC-hosted
 compiler and rebuilt them with the resulting compiler. Both runs used
@@ -57,9 +57,9 @@ returned 42 in each mode.
 | `x86_64-windows` | 158/158 | `12c5f329af977787738d1ec46fdec736078b7bd0311eb168f02fc92282a988e0` |
 | `x86_64-windows-msvc` | 158/158 | `910069d404eab92be9e8f0e9c7f3bf1b9b53bcb0e598b94e769b350bb695b0ca` |
 
-At `823d7440`, the ordinary Windows target matched 154 of 158 objects.
+At `002fb33d`, the ordinary Windows target matched 154 of 158 objects.
 The four differences came from the order in which the host evaluated
-operands while building the member call. The [sequencing fix](https://github.com/ecnelises/cfcpp/commit/24cb2f98)
+operands while building the member call. The [sequencing fix](https://github.com/ecnelises/cfcpp/commit/04bfc275)
 made the generated instructions reproducible here.
 
 The first-generation MSVC-profile compiler also passed 29,079 VM
@@ -552,22 +552,34 @@ globally qualified delete (5). The test checks the size and address
 received by a class-specific deallocation function, including an implicit
 override in a larger derived class.
 
-For classes without virtual bases, the vector deleting entry also
-recognizes the array bit. It recovers the allocation from the first
-complete element, runs destructors in reverse order and selects class
-or global deallocation (flags 3 and 7). The
-[array test](../tests/abi/msvc_array_delete.cpp) covers multiple
-inheritance with the deleting slot in a secondary table, nested arrays
-and over-aligned elements. [Separate allocation and deallocation](../tests/abi/msvc_array_release.cpp)
-also exercise an out-of-line member defined only by the client. When a
-provider does not itself use the member, a COFF library fallback keeps
-that entry optional for scalar-only programs.
+The [scalar virtual-base test](../tests/abi/msvc_virtual_base_delete.cpp)
+uses a secondary vfptr in a shared base that precedes its arm.
+The [array test](../tests/abi/msvc_array_delete.cpp) adds a diamond,
+a virtual arm, nested arrays and over-aligned elements. At both
+optimization levels these tests together passed 16 mixed object runs,
+eight mixed DLL runs and eight cfcpp-only DLL runs.
+
+A nonempty Microsoft array with a virtual destructor dispatches
+through the deleting slot of the first leaf element. This keeps
+destruction of shared bases in the provider, including any private
+construction tables used to switch the active class. The entry
+recovers the allocation from the first complete element, runs
+destructors in reverse order and selects class or global deallocation
+(flags 3 and 7). The zero-count path has no vfptr to read. It releases
+storage directly with the deallocator selected by the expression.
+
+[Separate allocation and deallocation](../tests/abi/msvc_array_release.cpp)
+also exercise an out-of-line member defined only by the client.
+This fixture links both objects into one image. A provider DLL on its
+own would lack the client's definition. When a provider does not
+itself use the member, a COFF library fallback keeps that entry
+optional for scalar-only programs.
 
 MSVC 19.52 differed in two native controls. In the [zero-length case](../tests/conformance/cases/language/class-new-virtual-array-global.cpp)
 it called the class deallocator even with globally qualified delete.
 The [throwing destructor case](../tests/conformance/cases/language/class-new-virtual-array-throw.cpp)
-also differed on cleanup. Deleting through a virtual base and propagating
-C++ exceptions between runtimes remain outside the verified scope. See the
+also differed on cleanup. Propagating C++ exceptions between
+runtimes remains outside the verified scope. See the
 [non-virtual base layout notes](layout.md#non-virtual-bases-on-microsoft-x64)
 for empty base and RTTI limitations.
 

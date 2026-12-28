@@ -62,6 +62,22 @@ struct Joined : First, Side, Storage {
   int value() const override { return id; }
   ~Joined() override { leave_array(id); }
 };
+// The first element's destructor slot is in a secondary vfptr within
+// a shared base. No vfptr exists for the zero-length allocation.
+struct Pair : First, Side {};
+struct Left : virtual Pair {};
+struct Arm : virtual Pair {};
+struct Diamond : Left, Arm, Storage {
+  int id = enter_array();
+  int value() const override { return id; }
+  ~Diamond() override { leave_array(id); }
+};
+struct Outer : virtual Arm, Storage {
+  int id = enter_array();
+  int value() const override { return id; }
+  ~Outer() override { leave_array(id); }
+};
+using VirtualRow = Outer[2];
 using Block = Dynamic[2];
 using Row = Small[3];
 using Grid = Wide[2][3];
@@ -118,6 +134,12 @@ extern "C" API int exercise(Consumer consume) {
       return 9;
     if (!test<Block>(consume, 10, n, 2))
       return 10;
+    if (!test<Diamond>(consume, 12, n, 1))
+      return 12;
+    if (!test<Outer>(consume, 13, n, 1))
+      return 13;
+    if (!test<VirtualRow>(consume, 14, n, 2))
+      return 14;
   }
   // A nonempty virtual array reaches the deleting entry with flag 7.
   // Zero-length global deletion has a separate conformance test.
@@ -125,6 +147,10 @@ extern "C" API int exercise(Consumer consume) {
   consume(::new Dynamic[3], 11);
   if (live || releases || error)
     return 11;
+  live = releases = error = 0;
+  consume(::new Diamond[3], 15);
+  if (live || releases || error)
+    return 15;
   return 42;
 }
 #else
@@ -151,6 +177,14 @@ void release(void *p, int kind) {
     delete[] static_cast<Block *>(p);
   if (kind == 11)
     ::delete[] static_cast<Dynamic *>(p);
+  if (kind == 12)
+    delete[] static_cast<Diamond *>(p);
+  if (kind == 13)
+    delete[] static_cast<Outer *>(p);
+  if (kind == 14)
+    delete[] static_cast<VirtualRow *>(p);
+  if (kind == 15)
+    ::delete[] static_cast<Diamond *>(p);
 }
 int main() { return exercise(release); }
 #endif

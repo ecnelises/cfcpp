@@ -42,9 +42,12 @@ uses Microsoft vbptrs for empty and nonempty shared bases. The
 dispatch through a shared root, including a secondary vfptr and
 covariant returns. Mixed [RTTI](windows.md) covers shared and
 repeated bases, including callbacks during construction where the
-active class supplies a displacement field. The provider still
-owns construction and destruction in these tests. Exception
-propagation between runtimes remains unverified.
+active class supplies a displacement field. [Deletion across objects
+and DLLs](windows.md) includes a virtual destructor in shared storage
+and arrays with nested elements. A nonempty array dispatches through
+the provider's first element. An empty array uses the allocation
+cookie directly. Exception propagation between runtimes remains
+unverified.
 
 ## Predefined language macros
 

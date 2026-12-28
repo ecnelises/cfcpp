@@ -4687,6 +4687,14 @@ support = "partial"
 positive = ["language/rtti-virtual-secondary", "language/rtti-virtual-side", "language/rtti-virtual-visible"]
 boundary = ["language/rtti-virtual-repeated", "language/rtti-virtual-nonunique", "language/rtti-virtual-hidden", "language/rtti-virtual-bad", "language/rtti-virtual-mixed", "language/rtti-virtual-phase"]
 
+[array-deletion-shared]
+clause = "expr.delete"
+claim = "Destroy array elements with shared virtual bases in reverse order and select the class or global deallocator for the complete allocation, including zero-length and nested arrays."
+support = "partial"
+positive = ["language/delete-shared-diamond", "language/delete-shared-earlier", "language/delete-shared-implicit", "language/delete-shared-matrix"]
+negative = ["diagnostics/delete-shared-deleted"]
+boundary = ["language/delete-shared-empty", "language/delete-shared-aligned", "language/delete-shared-bypass", "language/delete-shared-attempt"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -49,9 +49,11 @@ library requirement with a reproducible example.
 * [x] Check [Microsoft virtual-base RTTI](windows.md) through shared
   and repeated subobjects, including callbacks during construction
   and destruction with signed displacements.
-* [ ] Verify deletion through a virtual base across compiler
-  boundaries. Check special member entry points and exception
-  unwinding between runtimes independently.
+* [x] Check [deletion through virtual bases](windows.md) in both
+  compiler directions. Include an earlier shared receiver, class
+  and global array release, nested elements and an empty allocation.
+* [ ] Check special member entry points and exception unwinding
+  between runtimes independently.
 
 ## P0 · Improve frontend analysis
 

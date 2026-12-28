@@ -521,21 +521,25 @@ int Lower::delete_expression(Expr e) {
   int storage = p;
   int bytes = b.literal(type->size(), ir::U64);
   int table = 0;
+  DispatchLayout dispatch{ctx};
+  auto invoke_deleting = [&](Ty object, VirtualLocation slot, int flags) {
+    // The caller may only rely on the public vfptr and vbtable. The
+    // provider owns any construction tables used while destroying bases.
+    int receiver = subobject_address(p, object->record, slot.offset);
+    int vfptr = b.emit(ir::Load, ir::Ptr, {packed(receiver, object->align())});
+    int entry = b.emit(ir::Load, ir::Ptr,
+                       {offset(vfptr, dispatch.function(slot.index))});
+    b.emit(ir::Indirect, ir::Ptr, {entry, receiver, b.literal(flags, ir::U32)});
+    if (ctx.exceptions && !destruction_of(object).no_throw)
+      check_exception();
+  };
   if (dynamic) {
-    DispatchLayout layout{ctx};
-    auto slot = layout.deleting_slot(*type->record, eval);
+    auto slot = dispatch.deleting_slot(*type->record, eval);
     if (slot.index >= 0) {
-      // MSVC supplies the ordinary vfptr slots without cfcpp's private
-      // header. The deleting entry adjusts this and owns deallocation.
-      int receiver = subobject_address(p, type->record, slot.offset);
-      int vfptr = b.emit(ir::Load, ir::Ptr, {packed(receiver, type->align())});
-      int entry = b.emit(ir::Load, ir::Ptr,
-                         {offset(vfptr, layout.function(slot.index))});
-      int flags = explicit_call ? 0 : e->text == "global" ? 5 : 1;
-      b.emit(ir::Indirect, ir::Ptr,
-             {entry, receiver, b.literal(flags, ir::U32)});
-      if (ctx.exceptions && !destruction_of(type).no_throw)
-        check_exception();
+      invoke_deleting(type, slot,
+                      explicit_call         ? 0
+                      : e->text == "global" ? 5
+                                            : 1);
       b.mark(end);
       return 0;
     }
@@ -566,8 +570,24 @@ int Lower::delete_expression(Expr e) {
         count = bounds.count;
         bytes = bounds.size;
       }
-      if (needs_destruction(element))
-        destroy_array(p, element, count);
+      if (needs_destruction(element)) {
+        auto slot = element->object() && element->record->virtual_destructor
+                        ? dispatch.deleting_slot(*element->record, eval)
+                        : VirtualLocation{};
+        if (slot.index < 0) {
+          destroy_array(p, element, count);
+        } else {
+          // The vector deleting entry expects the first leaf element,
+          // adjusted to the base owning the destructor. An empty array
+          // has a cookie but no object from which to fetch a vfptr.
+          int nonempty = b.label(), empty = b.label();
+          b.branch(cast(count, ir::U64, ir::Bool), nonempty, empty);
+          b.mark(nonempty);
+          invoke_deleting(element, slot, e->text == "global" ? 7 : 3);
+          b.jump(end);
+          b.mark(empty);
+        }
+      }
     }
   } else if (dynamic) {
     // The complete-object destructor knows the dynamic size and any class
