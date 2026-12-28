@@ -4194,6 +4194,14 @@ positive = ["language/constexpr-virtual-address"]
 negative = ["vm/base-reference-bounds"]
 boundary = ["diagnostics/constexpr-crosscast-array"]
 
+[typeid-function-qualifiers]
+clause = "expr.typeid"
+claim = "Type queries retain function signatures and exception specifications, reject a cv- or ref-qualified function type in immediate and dependent contexts, and accept pointers to members with those qualifiers."
+support = "partial"
+positive = ["language/typeid-function-constraint"]
+negative = ["diagnostics/typeid-function-cv", "diagnostics/typeid-function-ref"]
+boundary = ["language/rtti-array-function"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

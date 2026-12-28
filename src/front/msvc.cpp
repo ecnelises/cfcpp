@@ -228,8 +228,7 @@ struct Decoration {
 
   void template_type(Ty t) {
     if (t->k == K::Fn) {
-      if (t->function_const || t->function_volatile ||
-          t->function_ref != K::Void) {
+      if (t->qualified_function()) {
         valid = false;
         return;
       }

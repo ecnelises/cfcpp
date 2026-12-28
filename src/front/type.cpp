@@ -211,8 +211,7 @@ Ty TypeSystem::qualify(Ty type, bool c, bool v) {
 // but cannot form an ordinary pointer or reference. Use the same checks
 // in a parsed declarator and during substitution of a dependent type-id.
 Result<Ty> TypeSystem::indirect(Ty t, K kind, const Loc &loc) {
-  if (t->k == K::Fn &&
-      (t->function_const || t->function_volatile || t->function_ref != K::Void))
+  if (t->qualified_function())
     return failure("pointer or reference to a qualified function type",
                    "E.type.function", loc);
   if (kind == K::Ptr) {

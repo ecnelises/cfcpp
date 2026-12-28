@@ -15,6 +15,9 @@ Expr Parser::type_id_expression(Loc loc) {
   need("(");
   Expr operand = nullptr;
   Ty type = enclosed_type();
+  if (type && type->qualified_function())
+    diagnostic(loc, "typeid cannot name a cv- or ref-qualified function type",
+               "E.typeid.function");
   if (!type) {
     ++unevaluated;
     operand = expression();

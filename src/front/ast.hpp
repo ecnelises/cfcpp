@@ -107,6 +107,12 @@ struct Type {
   bool void_pointer() const { return ptr() && elem->k == K::Void; }
   bool member() const { return k == K::Member; }
   bool member_function() const { return member() && elem->k == K::Fn; }
+  // [dcl.fct] cv- and ref-qualifiers constrain the contexts in which a
+  // function type can appear. An exception specification does not.
+  bool qualified_function() const {
+    return k == K::Fn &&
+           (function_const || function_volatile || function_ref != K::Void);
+  }
   bool ms_data_member() const { return ms_member && !member_function(); }
   // Most scalar types use all-zero bits for value-initialization.
   // Microsoft data member pointers store the offset directly, so

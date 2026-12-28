@@ -731,7 +731,7 @@ bool supported_fn_param_type(Ty t, unsigned depth = 0) {
   if (!t || t->unit_local || t->name.contains(".__local."))
     return false;
   if (t->k == K::Fn) {
-    if (t->function_const || t->function_volatile || t->function_ref != K::Void)
+    if (t->qualified_function())
       return false;
     if (!supported_fn_param_type(t->elem, depth + 1))
       return false;
