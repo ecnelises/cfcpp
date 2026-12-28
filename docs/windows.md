@@ -359,8 +359,19 @@ The [stack walk test](../tests/abi/unwind.cpp) uses
 [`RtlVirtualUnwind`](https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtlvirtualunwind)
 to check live frames, including a shared inline definition and a frame
 larger than 512 KiB, at both optimization levels and in both link orders.
-These records describe register and stack restoration. C++ exceptions
-still use the cfcpp runtime and cannot cross the MSVC boundary.
+
+The [exception transit test](../tests/abi/msvc_transit.cpp) throws a
+class object or an integer in an MSVC callback and catches it in the
+MSVC caller. Between them are two cfcpp frames with a large allocation,
+aligned locals and register and stack arguments. It checks cleanup order
+on the MSVC side and normal calls before and after both exceptions. The
+16 executions cover a DLL and a static link, two object orders, two
+optimization levels and both profiles.
+
+These cfcpp frames have no handlers or cleanup work. The tables restore
+the stack and registers. They do not translate exception objects between
+runtimes or run cfcpp destructors during an MSVC unwind. Keep each throw,
+catch and any intervening cleanup in the same runtime.
 
 ## Path comparisons
 

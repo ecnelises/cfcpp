@@ -334,6 +334,31 @@ def check_unwind(compiler, reference):
                     run(exe, expected=42)
 
 
+def check_exception_transit(compiler, reference):
+    source = Path(__file__).resolve().parent / "abi" / "msvc_transit.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp exception transit ") as tmp, chdir(tmp):
+        exe = Path("host.exe").resolve()
+        for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+            for dll in (False, True):
+                flags = ["-DDLL_TEST"] if dll else []
+                # /EHs keeps calls to the extern "C" bridge potentially throwing.
+                run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
+                    "/EHs", level, "/c", *flags, source, "/Fohost.obj")
+                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                    args = [compiler, "--target=" + target, opt, "-ffreestanding", "-c",
+                            *flags, source]
+                    run(*args, "-o", "outer.obj")
+                    run(*args, "-DSECOND_UNIT", "-o", "inner.obj")
+                    for order in (("outer.obj", "inner.obj"), ("inner.obj", "outer.obj")):
+                        if dll:
+                            run(reference, "/nologo", "/LD", *order, "/Febridge.dll",
+                                "/link", "/NOENTRY", "/INCREMENTAL:NO")
+                        inputs = ["bridge.lib"] if dll else order
+                        run(reference, "/nologo", "host.obj", *inputs, "/Fe" + str(exe),
+                            "/link", "/INCREMENTAL:NO", "/STACK:2097152")
+                        run(exe, expected=42)
+
+
 def check(compiler, reference, librarian):
     source = Path(__file__).resolve().parent / "abi" / "msvc.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp abi ") as tmp, chdir(tmp):
@@ -437,6 +462,8 @@ if __name__ == "__main__":
         print("Skipping mixed explicit object tests without reference support")
     check_unwind(args.compiler.resolve(), args.reference)
     print("8 Windows x64 stack walks passed")
+    check_exception_transit(args.compiler.resolve(), args.reference)
+    print("16 Windows x64 MSVC exception transits through passive cfcpp frames passed")
     check_dll(args.compiler.resolve(), args.reference)
     print("12 Windows x64 DLL executions passed")
     check_dll_classes(args.compiler.resolve(), args.reference)
