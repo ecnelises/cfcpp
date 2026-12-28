@@ -46,6 +46,24 @@ also returned 42 in C++20 controls with MSVC 19.52 and Clang 19. GCC 14
 reported an internal error in `build_if_in_charge` for the reduced
 example. Separate cases check ambiguous and inaccessible base conversions.
 
+For [virtual arrays](../tests/abi/msvc_array_delete.cpp), the Microsoft
+profile accepts either an ordinary or globally qualified array deletion
+request from an MSVC caller. Mixed tests use class-specific allocation
+and check the argument to sized deallocation. The [separate provider](../tests/abi/msvc_array_release.cpp)
+uses global allocation and leaves the member deallocator to its client.
+An unused declaration in a scalar-only program must still link.
+
+The [base layout test](../tests/abi/msvc_virtual_layout.cpp) checks
+addresses, array strides and dispatch through non-virtual bases. In
+standalone C++20 tests GCC 14 and Clang 19 agreed with cfcpp for
+[trailing empty bases](../tests/conformance/cases/language/empty-base-trailing.cpp)
+and [repeated empty types in arrays](../tests/conformance/cases/language/empty-base-distinct-array.cpp).
+MSVC 19.52 returned 2 instead of 42 in both controls. The first exposed
+different results for the static conversion and runtime cross-cast. The
+second put a direct base and an array element of the same type at one
+address. Both cases retain the [object model](https://timsong-cpp.github.io/cppwp/n5050/intro.object)
+requirements in the inventory.
+
 ## Class initialization on Windows x64
 
 These focused runs covered the VM, `x86_64-windows` and

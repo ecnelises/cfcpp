@@ -49,14 +49,35 @@ int table_link(Record &r, DispatchTable &wanted) {
   return at;
 }
 
-// Native Microsoft virtual destruction uses a single slot for both a
-// destructor call and scalar delete. The low bit requests deallocation.
-// Bit 2 selects global delete even if the class has its own overload.
-// Return the complete object pointer, including on secondary entries.
-string scalar_destructor(Context &ctx, ir::Module &module, Record &r,
-                         const string &dispose, int displacement) {
+// A different translation unit may define the member and call delete[]
+// on an array created by ::new[]. A scalar-only program need not provide
+// that definition. Let the linker find it, including in an archive, without
+// satisfying any ordinary strong reference to the member with this body.
+void optional_array_delete(Context &ctx, ir::Module &module, Function *method,
+                           std::unordered_set<string> &emitted) {
+  if (!method || !method->owner || method->is_deleted || method->body ||
+      method->body_requested() || method->local || method->imported ||
+      ctx.dll_imports.contains(method->symbol) ||
+      ctx.dll_exports.contains(method->symbol) ||
+      !emitted.insert(method->symbol).second)
+    return;
+  Lower fallback(ctx, module);
+  fallback.out.name = method->symbol;
+  fallback.out.weak = fallback.out.library_fallback = true;
+  CallingConvention convention{module.target};
+  for (auto p : method->params)
+    fallback.out.params.push_back(convention.parameter(p->type));
+  fallback.b.loc = method->loc;
+  fallback.b.emit(ir::Trap);
+}
+
+// Native Microsoft deleting destructor flags request deallocation (1),
+// array destruction (2), and global rather than class deallocation (4).
+// The receiver may point into a secondary base of the first element.
+string deleting_destructor(Context &ctx, ir::Module &module, Record &r,
+                           const string &dispose, int displacement) {
   Lower code(ctx, module);
-  code.out.name = dispose + ".scalar." + to_string(displacement);
+  code.out.name = dispose + ".deleting." + to_string(displacement);
   code.out.local = true;
   code.out.params = {ir::Ptr, ir::U32};
   code.out.result = ir::Ptr;
@@ -69,6 +90,34 @@ string scalar_destructor(Context &ctx, ir::Module &module, Record &r,
   };
   int release = code.cast(test(1), ir::U32, ir::Bool);
   int use_class = b.emit(ir::Eq, ir::Bool, {test(5), b.literal(1, ir::U32)});
+  if (r.global_array_deallocation) {
+    int array = b.label(), scalar = b.label();
+    b.branch(code.cast(test(2), ir::U32, ir::Bool), array, scalar);
+    b.mark(array);
+    auto bounds = ArrayCookie(module.target, r.type).read(code, top);
+    code.destroy_array(top, r.type, bounds.count);
+    int deallocate = b.label(), done = b.label();
+    b.branch(release, deallocate, done);
+    b.mark(deallocate);
+    auto method = r.array_deallocation;
+    if (method != r.global_array_deallocation) {
+      int member = b.label(), global = b.label();
+      b.branch(use_class, member, global);
+      b.mark(member);
+      // Only a caller with a viable usual member may request this form.
+      if (method && !method->is_deleted && (!method->local || method->body)) {
+        code.release_storage(method, bounds.storage, r.type, bounds.size, true);
+        b.jump(done);
+      } else
+        b.emit(ir::Trap);
+      b.mark(global);
+    }
+    code.release_storage(r.global_array_deallocation, bounds.storage, r.type,
+                         bounds.size, true);
+    b.mark(done);
+    b.emit(ir::Ret, ir::Void, {bounds.storage});
+    b.mark(scalar);
+  }
   // The complete-object routine already handles class-specific and
   // destroying delete. A zero size indicates storage was released.
   int bytes = b.emit(ir::Call, ir::U64, {top, use_class}, 0, 0, dispose);
@@ -85,7 +134,7 @@ string scalar_destructor(Context &ctx, ir::Module &module, Record &r,
 template <class SlotSymbol>
 ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
                     const DispatchLayout &layout, bool eval,
-                    const string &scalar, SlotSymbol &&slot_symbol,
+                    const string &deleting, SlotSymbol &&slot_symbol,
                     Record *top = nullptr, int origin = 0) {
   auto relative = [&](int delta) {
     if (top)
@@ -110,8 +159,8 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
   for (size_t i = 0; i < table.slots.size(); ++i) {
     auto slot = table.slots[i];
     auto f = slot.target;
-    if (f->dtor && !scalar.empty()) {
-      d.fixups.push_back({point + layout.function(int(i)), scalar, 0});
+    if (f->dtor && !deleting.empty()) {
+      d.fixups.push_back({point + layout.function(int(i)), deleting, 0});
       continue;
     }
     auto method = relative(table.offset + slot.adjustment);
@@ -250,13 +299,16 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       thunk.destroy(top, r.type);
       b.emit(ir::Ret, ir::Void, {bytes});
     }
+    if (layout.microsoft_deletion(eval) && !destructor.empty())
+      optional_array_delete(ctx, module, r.array_deallocation, emitted_thunks);
     for (auto &table : r.tables) {
-      string scalar;
+      string deleting;
       if (layout.microsoft_deletion(eval) && !destructor.empty() &&
           DispatchLayout::destructor_index(table) >= 0)
-        scalar = scalar_destructor(ctx, module, r, destructor, table.offset);
-      module.data.push_back(
-          table_data(r, table, destructor, layout, eval, scalar, slot_symbol));
+        deleting =
+            deleting_destructor(ctx, module, r, destructor, table.offset);
+      module.data.push_back(table_data(r, table, destructor, layout, eval,
+                                       deleting, slot_symbol));
     }
     embedded(r, [&](Record &part, int origin) {
       if (&part == &r)

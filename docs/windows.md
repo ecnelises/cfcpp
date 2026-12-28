@@ -507,9 +507,26 @@ secondary pointer before destroying the complete object. Its flags
 distinguish an explicit destructor call (0), ordinary delete (1) and
 globally qualified delete (5). The test checks the size and address
 received by a class-specific deallocation function, including an implicit
-override in a larger derived class. This does not establish compatibility
-for vector deleting destructors, virtual base layouts or exception
-propagation between runtimes.
+override in a larger derived class.
+
+For classes without virtual bases, the vector deleting entry also
+recognizes the array bit. It recovers the allocation from the first
+complete element, runs destructors in reverse order and selects class
+or global deallocation (flags 3 and 7). The
+[array test](../tests/abi/msvc_array_delete.cpp) covers multiple
+inheritance with the deleting slot in a secondary table, nested arrays
+and over-aligned elements. [Separate allocation and deallocation](../tests/abi/msvc_array_release.cpp)
+also exercise an out-of-line member defined only by the client. When a
+provider does not itself use the member, a COFF library fallback keeps
+that entry optional for scalar-only programs.
+
+MSVC 19.52 differed in two native controls. In the [zero-length case](../tests/conformance/cases/language/class-new-virtual-array-global.cpp)
+it called the class deallocator even with globally qualified delete.
+The [throwing destructor case](../tests/conformance/cases/language/class-new-virtual-array-throw.cpp)
+also differed on cleanup. Keep virtual base layouts and C++ exception
+propagation across runtimes outside the verified scope. See the
+[non-virtual base layout notes](layout.md#non-virtual-bases-on-microsoft-x64)
+for empty base and RTTI limitations.
 
 A freestanding translation unit can emit a deleting destructor without
 spelling `new` or `delete`. The compiler introduces the implicit global

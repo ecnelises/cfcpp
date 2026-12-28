@@ -4486,6 +4486,23 @@ positive = ["language/class-new-array-alignment", "language/class-new-matrix-lif
 negative = ["diagnostics/class-new-array-overaligned-deleted"]
 boundary = ["language/class-new-matrix-rollback", "language/class-new-zero"]
 
+[virtual-array-deallocation]
+clause = "expr.delete"
+claim = "Destroy virtual array elements in reverse order, distinguish global and class deallocation, and avoid requiring array deallocation during scalar destruction."
+support = "partial"
+years = [20, 23, 26]
+positive = ["language/class-new-virtual-array", "language/class-new-virtual-array-global", "language/class-new-virtual-array-deleted"]
+negative = ["diagnostics/class-new-virtual-array-inherited"]
+boundary = ["language/class-new-virtual-array-inherited", "language/class-new-virtual-array-throw", "language/class-new-virtual-array-unused", "language/class-new-virtual-array-deferred", "language/class-new-virtual-array-qualified", "language/class-new-virtual-array-shared"]
+
+[empty-base-addresses]
+clause = "intro.object"
+claim = "Keep addresses of zero-size base subobjects within their complete objects and distinct from similar array elements during non-virtual multiple inheritance."
+support = "partial"
+years = [20, 23, 26]
+positive = ["language/empty-base-trailing"]
+boundary = ["language/empty-base-distinct-array"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

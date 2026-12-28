@@ -184,6 +184,24 @@ void Parser::select_virtual_deallocation(Record &r) {
         r.deallocation && r.deallocation->owner
             ? select_deallocation(r.type, r.loc, false, true)
             : r.deallocation;
+  if (scalar_slot && r.virtual_bases.empty() && !ctx.opt.source_run) {
+    // Unlike scalar delete, the array form is not required to be
+    // well-formed at a virtual destructor definition. Record the usual
+    // candidates without diagnosing access or instantiating unused bodies.
+    r.global_array_deallocation =
+        usual_deallocation(r.type, "operator delete[]", true, false);
+    try {
+      auto scope = member_owner(&r, "operator delete[]", r.loc);
+      r.array_deallocation =
+          scope ? usual_deallocation(
+                      r.type, scope->name + "::operator delete[]", false, false)
+                : r.global_array_deallocation;
+    } catch (const Error &e) {
+      // An actual array new or delete still performs mandatory lookup.
+      if (e.code != "E.class.ambiguous")
+        throw;
+    }
+  }
   // Deletion through a base does not name the final overrider.
   if (!r.destructor.deleted)
     request_destruction(r, r.loc, true);

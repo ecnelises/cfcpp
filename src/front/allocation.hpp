@@ -2,6 +2,7 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+struct Lower;
 Ty allocation_alignment(TypeSystem &types);
 void declare_storage(Context &ctx);
 
@@ -22,6 +23,10 @@ struct ArrayCookie {
       while (element->array())
         element = element->elem;
   }
+  struct Bounds {
+    int storage, count, size;
+  };
+  Bounds read(Lower &code, int first) const;
 };
 
 inline bool is_storage_operator(string_view id) {

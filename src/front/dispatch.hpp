@@ -47,8 +47,8 @@ struct DispatchLayout {
   }
 
   // Constant evaluation uses virtual_address to restore object bounds.
-  // A fixed signature cannot forward an ellipsis. The scalar deleting
-  // entry performs its own adjustment outside the ordinary call path.
+  // A fixed signature cannot forward an ellipsis. The deleting entry
+  // performs its own adjustment outside the ordinary call path.
   bool caller_adjusts(bool eval, bool variadic, bool destructor) const {
     return !microsoft || eval || source_run || variadic || destructor;
   }

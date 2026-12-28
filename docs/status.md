@@ -32,6 +32,14 @@ The [builtin audit](builtins.md) separates semantic dependencies, optimized oper
 
 The native [exception implementation](threads.md#exceptions) keeps propagation state per thread and shares retained records across threads. A freestanding pool has up to 16 slots per throwing unit. Hosted builds can allocate additional records from the heap. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+On `x86_64-windows-msvc`, [mixed object and DLL tests](windows.md)
+cover non-virtual multiple inheritance, scalar and array deletion,
+secondary dispatch tables, and selected RTTI cross-casts. The
+[layout rules](layout.md#non-virtual-bases-on-microsoft-x64) preserve
+the identity of zero-size bases. Classes with virtual bases still
+use cfcpp's private layout. Avoid passing C++ exceptions or those
+class objects across runtime boundaries.
+
 ## Predefined language macros
 
 The [feature table](../src/front/predefined.hpp) records a separate

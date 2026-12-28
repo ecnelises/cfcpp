@@ -35,10 +35,13 @@ library requirement with a reproducible example.
 * [ ] Reduce remaining external discrepancies into reviewed requirements.
   Increase the share of consumers executed with unmodified headers.
   Run a stable self-hosted compiler through the complete clause suite.
-* [ ] Extend [Microsoft x64 virtual dispatch](windows.md) beyond the
-  verified scalar deleting destructor and fixed-arity calls. Test virtual
-  bases, array destruction and stack unwinding across compiler boundaries
-  separately.
+* [x] Exercise scalar and vector deleting destructors across Microsoft
+  x64 objects and DLLs, including a secondary receiver, over-aligned
+  arrays and a separately defined deallocation function. Keep [layout
+  boundaries](layout.md#non-virtual-bases-on-microsoft-x64) explicit.
+* [ ] Extend [Microsoft x64 dispatch](windows.md) to virtual inheritance.
+  Verify virtual base and construction tables, special member entry
+  points and exception unwinding between runtimes independently.
 
 ## P0 · Improve frontend analysis
 

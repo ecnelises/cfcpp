@@ -14,6 +14,16 @@ uint64_t max_count(Ty type, int prefix) {
 }
 } // namespace
 
+ArrayCookie::Bounds ArrayCookie::read(Lower &code, int first) const {
+  auto &b = code.b;
+  int storage = code.offset(first, -int64_t(bytes));
+  int count = b.emit(ir::Load, ir::U64, {storage});
+  int stride = b.literal(element->size(), ir::U64);
+  int payload = b.emit(ir::Mul, ir::U64, {count, stride});
+  int size = b.emit(ir::Add, ir::U64, {payload, b.literal(bytes, ir::U64)});
+  return {storage, count, size};
+}
+
 // A new-expression keeps the number of elements, the repeated initializer,
 // optional storage and any individually written initializers distinct.
 Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
@@ -548,12 +558,10 @@ int Lower::delete_expression(Expr e) {
       } else {
         ArrayCookie layout(ctx.opt.target, type);
         element = layout.element;
-        storage = offset(p, -int64_t(layout.bytes));
-        count = b.emit(ir::Load, ir::U64, {storage});
-        auto stride = b.literal(element->size(), ir::U64);
-        auto payload = b.emit(ir::Mul, ir::U64, {count, stride});
-        bytes = b.emit(ir::Add, ir::U64,
-                       {payload, b.literal(layout.bytes, ir::U64)});
+        auto bounds = layout.read(*this, p);
+        storage = bounds.storage;
+        count = bounds.count;
+        bytes = bounds.size;
       }
       if (needs_destruction(element))
         destroy_array(p, element, count);

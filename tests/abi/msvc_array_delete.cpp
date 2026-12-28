@@ -19,6 +19,7 @@ extern "C" API void leave_array(int);
 extern "C" API int exercise(Consumer);
 
 struct Storage {
+  static void operator delete(void *p) { return_array(p, 0, false); }
   static void *operator new[](Size n) { return reserve_array(n); }
   static void operator delete[](void *p, Size n) { return_array(p, n, true); }
 };
@@ -40,6 +41,28 @@ struct Unsized {
   static void *operator new[](Size n) { return reserve_array(n); }
   static void operator delete[](void *p) { return_array(p, 0, false); }
 };
+struct Dynamic : Storage {
+  int id = enter_array();
+  virtual ~Dynamic() { leave_array(id); }
+};
+struct alignas(32) Aligned : Storage {
+  int id = enter_array();
+  virtual ~Aligned() { leave_array(id); }
+};
+// The deleting entry belongs to the second base. The array cookie is
+// relative to the complete first element.
+struct First {
+  virtual int value() const = 0;
+};
+struct Side {
+  virtual ~Side() {}
+};
+struct Joined : First, Side, Storage {
+  int id = enter_array();
+  int value() const override { return id; }
+  ~Joined() override { leave_array(id); }
+};
+using Block = Dynamic[2];
 using Row = Small[3];
 using Grid = Wide[2][3];
 
@@ -62,7 +85,7 @@ extern "C" API void leave_array(int id) {
     error = 2;
   --live;
 }
-template<class T> bool test(Consumer consume, int kind, int count, int width) {
+template <class T> bool test(Consumer consume, int kind, int count, int width) {
   live = releases = error = 0;
   T *p = new T[count];
   if (live != count * width || requested < count * sizeof(T) ||
@@ -87,7 +110,21 @@ extern "C" API int exercise(Consumer consume) {
       return 5;
     if (!test<Grid>(consume, 6, n, 6))
       return 6;
+    if (!test<Dynamic>(consume, 7, n, 1))
+      return 7;
+    if (!test<Aligned>(consume, 8, n, 1))
+      return 8;
+    if (!test<Joined>(consume, 9, n, 1))
+      return 9;
+    if (!test<Block>(consume, 10, n, 2))
+      return 10;
   }
+  // A nonempty virtual array reaches the deleting entry with flag 7.
+  // Zero-length global deletion has a separate conformance test.
+  live = releases = error = 0;
+  consume(::new Dynamic[3], 11);
+  if (live || releases || error)
+    return 11;
   return 42;
 }
 #else
@@ -104,6 +141,16 @@ void release(void *p, int kind) {
     delete[] static_cast<Row *>(p);
   if (kind == 6)
     delete[] static_cast<Grid *>(p);
+  if (kind == 7)
+    delete[] static_cast<Dynamic *>(p);
+  if (kind == 8)
+    delete[] static_cast<Aligned *>(p);
+  if (kind == 9)
+    delete[] static_cast<Joined *>(p);
+  if (kind == 10)
+    delete[] static_cast<Block *>(p);
+  if (kind == 11)
+    ::delete[] static_cast<Dynamic *>(p);
 }
 int main() { return exercise(release); }
 #endif

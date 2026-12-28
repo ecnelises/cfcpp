@@ -462,6 +462,11 @@ struct Record {
   Instantiation instantiation = Instantiation::Implicit;
   Function *deallocation = nullptr;
   Function *global_deallocation = nullptr;
+  // An MSVC deleting destructor may receive an array from a separately
+  // compiled caller. Array delete has its own overload set, and is not
+  // required to be usable to define a virtual destructor.
+  Function *array_deallocation = nullptr;
+  Function *global_array_deallocation = nullptr;
   SpecialMember default_ctor, destructor;
   bool const_default = false;
   bool const_copy = true, const_assignment = true;
