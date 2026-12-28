@@ -681,6 +681,16 @@ and [explicit arguments on a call](../tests/conformance/cases/modules/semantic-c
 Reconstructing the type from that binding preserves the head's defaults
 when ordering constrained overloads.
 
+The same representation carries type operands of `sizeof`, `alignof` and
+[type requirements](../tests/conformance/cases/modules/semantic-template-requirement.cpp).
+Naming a class specialization does not require its completion. A
+[size query](../tests/conformance/cases/modules/semantic-template-member.cpp)
+does require a complete object type after substitution. An invalid alias
+can make a requirement false. [Declarators](../tests/conformance/cases/modules/semantic-type-query.cpp)
+preserve references, pointers, cv-qualification and dependent array
+bounds. A [static data member](../tests/conformance/cases/modules/semantic-type-value.cpp)
+remains an expression operand of `sizeof`.
+
 In C++26 a [concept template parameter](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
 has its own parameter head in a declaration-only image. A reference
 to this parameter records its position. A named concept supplied by

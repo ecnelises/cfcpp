@@ -699,7 +699,7 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
         return *p;
     return {};
   }
-  if (value->pack_size_param)
+  if (value->pack_size_param || value->type_query)
     return !bindings ? value : ValuePattern{};
   if (value->type_query_param) {
     if (!bindings)
@@ -747,7 +747,7 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
   // [temp.type] Fixed operands may arise after remapping an alias.
   // Fold from the leaves so shared argument graphs stay bounded.
   auto number = [](const ValuePattern &p) {
-    return !p || (!p->parameter && !p->type_query_param &&
+    return !p || (!p->parameter && !p->type_query_param && !p->type_query &&
                   !p->pack_size_param && !p->left);
   };
   if (number(result->left) && number(result->right)) {
@@ -871,11 +871,17 @@ struct Visited {
                      std::unordered_set<const DependentValue *>>
       values;
 };
+bool same(const DependentType &a, const DependentType &b, Visited &seen);
 bool same(const ValuePattern &a, const ValuePattern &b, Visited &seen) {
   if (!a || !b || a == b)
     return a == b;
   if (!seen.values[a.get()].insert(b.get()).second)
     return true;
+  if (bool(a->type_query) != bool(b->type_query))
+    return false;
+  if (a->type_query && !same(DependentValue::pattern_type(a->type_query),
+                             DependentValue::pattern_type(b->type_query), seen))
+    return false;
   return a->parameter == b->parameter &&
          a->type_query_param == b->type_query_param &&
          a->pack_size_param == b->pack_size_param &&

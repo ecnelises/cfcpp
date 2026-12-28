@@ -223,6 +223,9 @@ library requirement with a reproducible example.
    use the same type patterns as declarations. They can include
    [forwarded templates](../tests/conformance/cases/modules/semantic-concept-template-id.cpp)
    or [defaults from the parameter head](../tests/conformance/cases/modules/semantic-concept-class-head.cpp).
+   [Type requirements](../tests/conformance/cases/modules/semantic-template-alias-requirement.cpp)
+   and [size and alignment queries](../tests/conformance/cases/modules/semantic-template-query.cpp)
+   bind their dependent type operands in the same declaration image.
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).

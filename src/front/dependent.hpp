@@ -356,10 +356,19 @@ struct BodyContext {
 // still determine their types, value and validity at substitution time.
 struct ValueSubstitution;
 struct DependentValue {
+  // A class or alias application can occur in several expression contexts.
+  // Keep the module representation opaque to the expression reader.
+  struct TypeUse;
+  using TypePattern = std::shared_ptr<const TypeUse>;
+  static TypePattern bind_type(Context &ctx, string_view prefix,
+                               DependentType type, bool template_name);
+  static const DependentType &pattern_type(const TypePattern &use);
+  static Json type_image(const TypePattern &use);
   Loc loc;
   std::optional<size_t> parameter;
   std::optional<size_t> method_param;
   std::optional<size_t> type_query_param;
+  TypePattern type_query;
   std::optional<size_t> pack_size_param;
   std::optional<size_t> pack_size_method_param;
   std::optional<size_t> pack_index_param;
@@ -401,11 +410,7 @@ struct DependentValue {
     bool is_decltype = false;
     ConceptRef concept_ref;
     bool expand = false;
-    struct TypeUse;
-    std::shared_ptr<const TypeUse> pattern;
-    void bind_type(Context &ctx, string_view prefix, DependentType type,
-                   bool template_name);
-    const DependentType &bound_type() const;
+    TypePattern pattern;
     Json json() const;
   };
   vector<ConceptArg> callee_template_args;
@@ -440,6 +445,7 @@ struct DependentValue {
     Loc loc;
     ValuePattern expr;
     LocalType type;
+    TypePattern type_pattern;
     bool is_noexcept = false;
     ConceptRef return_concept;
     vector<ConceptArg> return_concept_args;

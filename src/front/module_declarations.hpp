@@ -689,7 +689,7 @@ struct ModuleDeclarations {
 
 // Value expressions carry the same type patterns as declarations. Only
 // the module reader and writer need their provider-relative representation.
-struct DependentValue::ConceptArg::TypeUse {
+struct DependentValue::TypeUse {
   ModuleDeclarations::Pattern image;
   std::optional<DependentType> bound;
 };

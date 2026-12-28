@@ -2704,13 +2704,16 @@ void emit_canonical_value(Tokens &out, const Template &def,
     else
       emit_canonical_qualified(out, ref.name, l);
   };
+  auto emit_pattern = [&](const DependentValue::TypePattern &pattern) {
+    auto tokens = DependentValue::pattern_type(pattern).canonical_tokens(def);
+    out.insert(out.end(), tokens.begin(), tokens.end());
+  };
   auto emit_argument = [&](const DependentValue::ConceptArg &a, const Loc &l) {
     if (a.type)
       emit_type(*a.type, l);
-    else if (a.pattern) {
-      auto tokens = a.bound_type().canonical_tokens(def);
-      out.insert(out.end(), tokens.begin(), tokens.end());
-    } else if (!a.concept_ref.empty()) {
+    else if (a.pattern)
+      emit_pattern(a.pattern);
+    else if (!a.concept_ref.empty()) {
       emit_concept(a.concept_ref, l);
       if (a.expand)
         out.push_back({Kind::Punct, "...", l});
@@ -2808,8 +2811,16 @@ void emit_canonical_value(Tokens &out, const Template &def,
     out.push_back({Kind::Punct, "{", v.loc});
     for (const auto &req : v.requirements) {
       if (req.kind == DependentValue::Requirement::Kind::Type) {
-        emit_canonical_id(out, "typename", req.loc);
-        emit_type(req.type, req.loc);
+        bool qualified = req.type_pattern
+                             ? !DependentValue::pattern_type(req.type_pattern)
+                                    .member_path.empty()
+                             : !req.type.member_path.empty();
+        if (!qualified)
+          emit_canonical_id(out, "typename", req.loc);
+        if (req.type_pattern)
+          emit_pattern(req.type_pattern);
+        else
+          emit_type(req.type, req.loc);
       } else if (req.kind == DependentValue::Requirement::Kind::Nested) {
         emit_canonical_id(out, "requires", req.loc);
         emit_canonical_value(out, def, *req.expr);
@@ -2851,10 +2862,13 @@ void emit_canonical_value(Tokens &out, const Template &def,
     emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
     out.push_back({Kind::Punct, "::", v.loc});
     emit_canonical_id(out, v.field_name, v.loc);
-  } else if (v.type_query_param) {
+  } else if (v.type_query_param || v.type_query) {
     emit_canonical_id(out, v.op, v.loc);
     out.push_back({Kind::Punct, "(", v.loc});
-    emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
+    if (v.type_query)
+      emit_pattern(v.type_query);
+    else
+      emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.op == "decay_copy" && v.left) {
     emit_canonical_id(out, "auto", v.loc);

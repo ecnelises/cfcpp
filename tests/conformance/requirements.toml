@@ -4360,6 +4360,15 @@ years = [20, 23, 26]
 positive = ["library/random-weight-stream"]
 boundary = ["library/random-weight-replace"]
 
+[module-type-query]
+clause = "module.interface"
+claim = "Bind dependent type requirements and size or alignment queries in declaration images. Preserve template heads, member lookup and declarator layers during substitution."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-template-size", "modules/semantic-template-query", "modules/semantic-template-member", "modules/semantic-type-query"]
+negative = ["diagnostics/module-type-requirement"]
+boundary = ["modules/semantic-template-alias-requirement", "modules/semantic-template-requirement", "modules/semantic-template-size-default", "modules/semantic-type-value"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

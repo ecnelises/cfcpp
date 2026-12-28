@@ -53,21 +53,25 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
   }
   for (auto &a : node->call_args)
     a = rebind_expression(a, ctx, scope);
+  auto rebind_type = [&](DependentValue::TypePattern &pattern) {
+    if (!pattern)
+      return;
+    auto use = std::make_shared<DependentValue::TypeUse>(*pattern);
+    use->bound = use->image.intern(ctx, scope);
+    pattern = std::move(use);
+  };
+  rebind_type(node->type_query);
   auto rebind_arguments = [&](auto &args) {
     for (auto &a : args) {
       a.expression = rebind_expression(a.expression, ctx, scope);
-      if (a.pattern) {
-        auto use =
-            std::make_shared<DependentValue::ConceptArg::TypeUse>(*a.pattern);
-        use->bound = use->image.intern(ctx, scope);
-        a.pattern = std::move(use);
-      }
+      rebind_type(a.pattern);
     }
   };
   rebind_arguments(node->callee_template_args);
   rebind_arguments(node->concept_args);
   for (auto &req : node->requirements) {
     req.expr = rebind_expression(req.expr, ctx, scope);
+    rebind_type(req.type_pattern);
     rebind_arguments(req.return_concept_args);
   }
   for (auto &el : node->elements)
@@ -79,9 +83,10 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
 }
 } // namespace
 
-void DependentValue::ConceptArg::bind_type(Context &ctx, string_view prefix,
-                                           DependentType type,
-                                           bool template_name) {
+DependentValue::TypePattern DependentValue::bind_type(Context &ctx,
+                                                      string_view prefix,
+                                                      DependentType type,
+                                                      bool template_name) {
   ModuleScope scope;
   scope.prefix = prefix;
   auto use = std::make_shared<TypeUse>();
@@ -92,10 +97,10 @@ void DependentValue::ConceptArg::bind_type(Context &ctx, string_view prefix,
   else
     use->image = ModuleDeclarations::Pattern::capture(ctx, scope, type);
   use->bound = std::move(type);
-  pattern = std::move(use);
+  return use;
 }
 
-const DependentType &DependentValue::ConceptArg::bound_type() const {
+const DependentType &DependentValue::pattern_type(const TypePattern &pattern) {
   if (!pattern->bound)
     invalid(pattern->image.location, "unbound type in an expression");
   return *pattern->bound;

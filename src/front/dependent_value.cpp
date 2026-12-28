@@ -353,7 +353,8 @@ Json DependentValue::json(bool field_initializer) const {
         rr["expression"] = req.expr->json();
       } else if (req.kind == Requirement::Kind::Type) {
         rr["kind"] = "type";
-        rr["type"] = req.type.json();
+        rr["type"] =
+            req.type_pattern ? type_image(req.type_pattern) : req.type.json();
       } else if (req.kind == Requirement::Kind::Nested) {
         rr["kind"] = "nested";
         rr["expression"] = req.expr->json();
@@ -433,6 +434,9 @@ Json DependentValue::json(bool field_initializer) const {
   } else if (method_param) {
     result["kind"] = "method-parameter";
     result["index"] = int(*method_param);
+  } else if (type_query) {
+    result["kind"] = op + "-type";
+    result["type"] = type_image(type_query);
   } else if (type_query_param) {
     result["kind"] = op;
     result["index"] = int(*type_query_param);
@@ -983,33 +987,50 @@ struct ValueReader : ValueScope {
   size_t count = 0;
   size_t nodes = 0;
 
-  // A concept or explicit call may contain a dependent class/alias
-  // application. Keep its bound pattern, including the template arguments
-  // of a template template parameter, until substitution.
-  bool type_argument(std::span<const Token> tokens, string_view prefix,
-                     vector<DependentValue::ConceptArg> &out,
-                     const TemplateParam *slot = nullptr) {
+  // A dependent class/alias application must keep its template arguments
+  // and the identity of the template until substitution.
+  DependentValue::TypePattern type_use(std::span<const Token> tokens,
+                                       string_view prefix,
+                                       const TemplateParam *slot = nullptr,
+                                       bool query = false) {
     bool is_template = slot && slot->template_params;
-    if (tokens.empty() ||
-        (!is_template &&
+    if (prefix.empty() || tokens.empty() ||
+        (!query && !is_template &&
          std::ranges::find(tokens, "<", &Token::text) == tokens.end()))
-      return false;
+      return {};
     try {
       auto type =
           is_template
               ? TemplateMatch::template_reference(ctx, def, *slot, tokens,
                                                   def.params.size())
               : DependentType::parse(ctx, def, tokens, 0, {}, expansion);
-      if (!type || (!is_template && !type->nested && !type->ttp_param))
-        return false;
-      DependentValue::ConceptArg arg;
-      arg.bind_type(ctx, prefix, std::move(*type), is_template);
-      out.push_back(std::move(arg));
-      return true;
+      if (!type)
+        return {};
+      if (!is_template && !type->nested && !type->ttp_param) {
+        // A raw parameter and a scalar have compact forms. A qualified,
+        // indirect or array type needs the full declarator.
+        if (!query || (!type->parameter && !type->fixed) || type->pack_index ||
+            (type->layers.empty() && type->member_path.empty() &&
+             type->cv == DependentType::Cv{}))
+          return {};
+      }
+      return DependentValue::bind_type(ctx, prefix, std::move(*type),
+                                       is_template);
     } catch (const Error &) {
       // A use that cannot be represented still has source replay.
-      return false;
+      return {};
     }
+  }
+
+  bool type_argument(std::span<const Token> tokens, string_view prefix,
+                     vector<DependentValue::ConceptArg> &out,
+                     const TemplateParam *slot = nullptr) {
+    DependentValue::ConceptArg arg;
+    arg.pattern = type_use(tokens, prefix, slot);
+    if (!arg.pattern)
+      return false;
+    out.push_back(std::move(arg));
+    return true;
   }
 
   // Use the same angle and grouping rules as ordinary template-ids.
@@ -1341,11 +1362,19 @@ struct ValueReader : ValueScope {
         DependentValue::Requirement req;
         req.loc = rspan.front().loc;
         if (rspan.front().is("typename")) {
-          auto rt = DependentValue::LocalType::parse(def, rspan.subspan(1));
-          if (!rt || (!rt->type_param && !rt->scalar_type))
-            return {};
           req.kind = DependentValue::Requirement::Kind::Type;
-          req.type = std::move(*rt);
+          auto name = rspan.subspan(1);
+          req.type_pattern = type_use(name, mod_prefix);
+          if (req.type_pattern) {
+            auto &type = DependentValue::pattern_type(req.type_pattern);
+            if (!type.layers.empty() || type.cv != DependentType::Cv{})
+              return {};
+          } else {
+            auto rt = DependentValue::LocalType::parse(def, name);
+            if (!rt || (!rt->type_param && !rt->scalar_type))
+              return {};
+            req.type = std::move(*rt);
+          }
         } else if (rspan.front().is("requires")) {
           auto expr = parse_with_params(rspan.subspan(1));
           if (!expr)
@@ -1537,6 +1566,17 @@ struct ValueReader : ValueScope {
         node->op = token.text;
         node->cast_kind = *sk;
         return node;
+      }
+      if (auto type = type_use(inner, value_module(def), nullptr, true)) {
+        // A dependent member after :: can name a value in sizeof.
+        // Only a type-id can be the operand of alignof.
+        if (token.is("alignof") || inner.front().is("typename") ||
+            DependentValue::pattern_type(type).member_path.empty()) {
+          input = after;
+          node->op = token.text;
+          node->type_query = std::move(type);
+          return node;
+        }
       }
       if (token.is("sizeof")) {
         auto saved_input = input;
@@ -3316,6 +3356,10 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return failure(e.what(), e.code.empty() ? "E.template" : e.code, where);
       }
     };
+    auto form_type = [&](const TypePattern &pattern) {
+      return pattern_type(pattern).substitute(ctx, def, scope, nullptr, &p,
+                                              bindings);
+    };
     auto form_argument = [&](const ConceptArg &a, const Loc &where,
                              const vector<TemplateArgument> *locals =
                                  nullptr) -> Result<TemplateArgument> {
@@ -3327,8 +3371,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return TemplateArgument{c->placeholder(ctx.types)};
       }
       if (a.pattern) {
-        auto t =
-            a.bound_type().substitute(ctx, def, scope, nullptr, &p, bindings);
+        auto t = form_type(a.pattern);
         if (!t)
           return std::unexpected(t.error());
         return TemplateArgument{*t};
@@ -3408,8 +3451,9 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       }
       for (const auto &req : node.requirements) {
         if (req.kind == DependentValue::Requirement::Kind::Type) {
-          auto tr = resolve_type(req.type, req.loc);
-          if (!tr)
+          auto tr = req.type_pattern ? form_type(req.type_pattern)
+                                     : resolve_type(req.type, req.loc);
+          if (!tr || !*tr)
             return ctx.literal(node.loc, ctx.types[K::Bool], 0);
           continue;
         }
@@ -3818,12 +3862,15 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       e->integer_literal = false;
       return e;
     }
-    if (node.type_query_param) {
-      auto index = *node.type_query_param;
-      if (index >= def.params.size())
-        return failure("unbound type template parameter", "E.template",
-                       node.loc);
-      Ty t = bound_type(index, node.loc);
+    if (node.type_query_param || node.type_query) {
+      Ty t = nullptr;
+      if (node.type_query) {
+        auto formed = form_type(node.type_query);
+        if (!formed)
+          return std::unexpected(formed.error());
+        t = *formed;
+      } else if (*node.type_query_param < def.params.size())
+        t = bound_type(*node.type_query_param, node.loc);
       if (!t)
         return failure("unbound type template parameter", "E.template",
                        node.loc);
@@ -3838,9 +3885,9 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return failure(e.what(), e.code.empty() ? "E.template" : e.code,
                        node.loc);
       }
-      if (!t || t->incomplete())
-        return failure(node.op + " requires a complete type", "E.template",
-                       node.loc);
+      if (!t || t->k == K::Void || t->k == K::Fn || t->incomplete())
+        return failure(node.op + " requires a complete object type",
+                       "E.template", node.loc);
       auto e = ctx.literal(node.loc, ctx.types.size_type(),
                            node.op == "sizeof" ? t->size() : t->align());
       e->integer_literal = false;

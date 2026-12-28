@@ -903,6 +903,31 @@ std::shared_ptr<DependentValue> PatternReader::value(
     --remaining;
     auto node = std::make_shared<DependentValue>();
     node->loc = site(part);
+    auto read_pattern = [&](const Json &arg, bool allow_template,
+                            bool query = false) {
+      require(arg.at("kind").str() == "type-pattern" &&
+              arg.get("expand").null());
+      auto &row = arg.at("pattern");
+      auto &category = row.at("kind").str();
+      auto use = std::make_shared<DependentValue::TypeUse>();
+      if (category == "template") {
+        require(allow_template);
+        use->image.template_argument =
+            template_reference(row, visible, TemplateKind::Type);
+      } else {
+        bool declarator = category == "parameter" || category == "type";
+        require(category == "class" || category == "alias" ||
+                category == "template-param" || (declarator && query));
+        auto inner = *this;
+        require(++inner.argument_depth <= 16);
+        use->image = inner.pattern(row, visible);
+        if (declarator)
+          require(!use->image.layers.empty() ||
+                  !use->image.member_path.empty() ||
+                  use->image.cv != DependentType::Cv{});
+      }
+      return use;
+    };
     auto read_argument =
         [&](const Json &arg,
             bool allow_decltype) -> DependentValue::ConceptArg {
@@ -920,22 +945,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       require(arg.get("expand").null());
       if (kind == "type-pattern") {
-        auto &row = arg.at("pattern");
-        auto &category = row.at("kind").str();
         DependentValue::ConceptArg result;
-        auto use = std::make_shared<DependentValue::ConceptArg::TypeUse>();
-        if (category == "template") {
-          require(allow_decltype);
-          use->image.template_argument =
-              template_reference(row, visible, TemplateKind::Type);
-        } else {
-          require(category == "class" || category == "alias" ||
-                  category == "template-param");
-          auto inner = *this;
-          require(++inner.argument_depth <= 16);
-          use->image = inner.pattern(row, visible);
-        }
-        result.pattern = std::move(use);
+        result.pattern = read_pattern(arg, allow_decltype);
         return result;
       }
       if (kind == "type-parameter") {
@@ -1181,7 +1192,14 @@ std::shared_ptr<DependentValue> PatternReader::value(
           req.expr = self(self, rrow.at("expression"), depth + 1);
         } else if (rk == "type") {
           req.kind = DependentValue::Requirement::Kind::Type;
-          req.type = read_local_type(visible, rrow.at("type"));
+          const auto &type = rrow.at("type");
+          if (type.at("kind").str() == "type-pattern") {
+            auto pattern = read_pattern(type, false);
+            require(pattern->image.cv == DependentType::Cv{} &&
+                    pattern->image.layers.empty());
+            req.type_pattern = std::move(pattern);
+          } else
+            req.type = read_local_type(visible, type);
         } else if (rk == "nested") {
           req.kind = DependentValue::Requirement::Kind::Nested;
           req.expr = self(self, rrow.at("expression"), depth + 1);
@@ -1225,6 +1243,10 @@ std::shared_ptr<DependentValue> PatternReader::value(
       require(i >= 0 && vis_param_ok(size_t(i), true));
       node->op = kind;
       node->type_query_param = size_t(i);
+    } else if (kind == "sizeof-type" || kind == "alignof-type") {
+      require(part.get("index").null());
+      node->op = kind[0] == 's' ? "sizeof" : "alignof";
+      node->type_query = read_pattern(part.at("type"), false, true);
     } else if (kind == "sizeof-scalar" || kind == "alignof-scalar") {
       auto sk = DependentValue::scalar_kind(part.at("type").str());
       require(sk.has_value() && *sk != K::Null);
@@ -1824,6 +1846,10 @@ void identifier(const string &id, const Dialect &dialect, bool function) {
   }
 }
 } // namespace
+Json DependentValue::type_image(const TypePattern &use) {
+  return Json{{"kind", "type-pattern"}, {"pattern", describe(use->image)}};
+}
+
 Json DependentValue::ConceptArg::json() const {
   if (concept_ref.parameter) {
     Json result{{"kind", "concept"},
@@ -1835,8 +1861,7 @@ Json DependentValue::ConceptArg::json() const {
   if (!concept_ref.name.empty())
     return Json{{"kind", "concept"}, {"name", concept_ref.name}};
   if (pattern)
-    return Json{{"kind", "type-pattern"},
-                {"pattern", describe(pattern->image)}};
+    return type_image(pattern);
   if (type) {
     if (type->is_const || type->ref_or_ptr != K::Void ||
         !type->member_path.empty())

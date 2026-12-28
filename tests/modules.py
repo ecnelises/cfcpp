@@ -3474,6 +3474,51 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_type_queries(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name in ("semantic_template_size", "semantic_template_requirement",
+                         "semantic_template_query", "semantic_template_member",
+                         "semantic_template_alias_requirement", "semantic_template_size_default",
+                         "semantic_type_query", "semantic_type_value"):
+                with self.subTest(name=name):
+                    unit, user = name + ".cppm", name.replace("_", "-") + ".cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=api.cfmi", user)
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    templates = image["units"][0]["declarations"]["templates"]
+                    constraints = {t["name"]: t["constraint"] for t in templates
+                                   if "constraint" in t}
+                    if name == "semantic_template_requirement":
+                        req = constraints["Names"]["requirements"][0]
+                        pattern = req["type"]["pattern"]
+                        self.assertEqual(pattern["kind"], "template-param")
+                        invalid = ((pattern, {"index": 1}), (pattern, {"arguments": []}),
+                                   (pattern, {"const": True}), (pattern, {"kind": "template"}))
+                    elif name == "semantic_template_query":
+                        op = constraints["Correct"]["left"]["left"]
+                        self.assertEqual(op["kind"], "alignof-type")
+                        pattern = op["type"]["pattern"]
+                        self.assertEqual(pattern["kind"], "alias")
+                        invalid = ((op, {"index": 0}), (pattern, {"kind": "template"}),
+                                   (pattern, {"name": "Block"}),
+                                   (pattern["arguments"][0], {"index": 99}))
+                    else:
+                        continue
+                    for field, change in invalid:
+                        with self.subTest(change=change):
+                            saved = field.copy()
+                            field.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            field.clear()
+                            field.update(saved)
+                            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                            "--module-file=bad.cfmi", user)
+
         def test_semantic_concept_types(self):
             unit = "semantic_concept_types.cppm"
             user = "semantic-concept-types.cpp"
