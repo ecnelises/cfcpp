@@ -403,7 +403,7 @@ struct Function {
     return !params.empty() && params.front()->object_parameter;
   }
   bool implicit_object() const { return method() && !explicit_object(); }
-  string overload_name() const;
+  string overload_name(const Context *ctx = nullptr, bool global = false) const;
   bool accepts_implicit_object(Expr object) const;
   // A closure may require an object-file-local symbol even when its
   // declaration is reachable through a module interface ([basic.link]).
@@ -954,12 +954,16 @@ struct Context {
   Record &new_record(const string &name, const Loc &loc);
   Function *introduce_function(Function &&declaration);
   Expr string_node(const Token &t, const Quoted &spelling);
+  bool global_attachment(Ty type) const;
+  bool global_attachment(const Template &def) const;
+  bool global_attachment(const Function &f) const;
+  bool global_attachment(const Variable &v) const;
   string mangle(const Function &f, string_view specialization = {},
                 const Template *pattern = nullptr,
-                const Scope *binding = nullptr) const;
+                const Scope *binding = nullptr, bool in_linkage = false) const;
   Json json() const;
 };
-string type_code(Ty type);
+string type_code(Ty type, const Context *ctx = nullptr);
 string info_symbol(Ty type);
 string unqualified(string_view name);
 string scope_of(string_view name);

@@ -457,12 +457,12 @@ void Parser::publish(const string &name, Ty type, Variable *value,
   // module, even when the enclosing namespace uses a module prefix.
   if (linkage_spec) {
     auto &m = *ctx.modules;
-    if (function && name == function->name)
+    if (function && function->first_declaration && name == function->name)
       m.global_overloads.insert(function->first_declaration);
-    else if (definition && name == definition->name)
+    else if (definition && definition->first_declaration &&
+             name == definition->name)
       m.global_overloads.insert(definition->first_declaration);
-    else if ((value && value->name == name) ||
-             (type && type->plain->name == name))
+    else if (type && type->plain->name == name)
       m.global_names.insert(name);
   }
   if (value) {

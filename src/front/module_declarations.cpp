@@ -1556,6 +1556,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     }
     // The image never chooses an arbitrary linker symbol. Recompute
     // it using the same canonical types and owner as a source declaration.
+    if (signature.order)
+      f.first_declaration = base + signature.order;
     f.symbol = ctx.mangle(f);
     bool generic_ok =
         !ctx.generic.contains(f.name) ||

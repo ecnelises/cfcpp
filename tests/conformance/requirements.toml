@@ -4873,6 +4873,13 @@ positive = ["modules/semantic-attachment-alias", "modules/semantic-attachment-re
 negative = ["diagnostics/reflect-import-record", "diagnostics/reflect-import-alias", "diagnostics/reflect-import-enum", "diagnostics/reflect-import-obj", "diagnostics/reflect-import-func", "diagnostics/reflect-import-ftmpl", "diagnostics/reflect-import-template", "diagnostics/reflect-import-concept", "diagnostics/reflect-import-enitem", "diagnostics/reflect-import-enall", "diagnostics/reflect-import-classenum", "diagnostics/reflect-import-nested", "diagnostics/reflect-import-method", "diagnostics/reflect-import-field", "diagnostics/reflect-import-chain", "diagnostics/reflect-import-ctype", "diagnostics/reflect-import-local"]
 boundary = ["modules/semantic-attachment-template", "modules/semantic-attachment-function", "modules/semantic-attachment-variable", "modules/semantic-attachment-type", "modules/semantic-attachment-object"]
 
+[module-global-link]
+clause = "module.unit"
+claim = "Match definitions in a C++ linkage specification with calls and data references in an independent non-module translation unit, including a callback from the module."
+support = "partial"
+positive = ["modules/global-link-free", "modules/global-link-object", "modules/global-link-pair", "modules/global-link-method", "modules/global-link-enum", "modules/global-link-plain", "modules/global-link-data"]
+boundary = ["modules/global-link-nested", "modules/global-link-templ", "modules/global-link-static", "modules/global-link-pointer", "modules/global-link-special", "modules/global-link-bridge"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

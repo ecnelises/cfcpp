@@ -786,8 +786,14 @@ exported bindings again. The [provider](../tests/conformance/cases/modules/units
 can expose `api::add` while keeping `detail::add` out of importer lookup.
 See [export declarations](https://timsong-cpp.github.io/cppwp/n5050/module.interface#5)
 and [module attachment](https://timsong-cpp.github.io/cppwp/n5050/module.unit).
-Cross-provider redeclarations and target symbol identity still need
-separate verification.
+The lookup prefix identifies the provider even when the declaration
+belongs to the global module. Link names for such entities use the
+ordinary namespace path, including in parameter types and the scope
+of out-of-line member definitions. A [plain caller](../tests/conformance/cases/modules/global-link-bridge.cpp)
+and [provider](../tests/conformance/cases/modules/units/global_link_bridge.cppm)
+can call each other without an import. The reader reconstructs linker
+names using the original attachment of each overload. Cross-provider
+redeclarations still need further checks.
 
 A C++26 importer retains the distinction between a declaration and
 [a using-declarator](../tests/conformance/cases/diagnostics/reflect-import-func.cpp).

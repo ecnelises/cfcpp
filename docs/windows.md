@@ -405,6 +405,16 @@ The driver selects this runtime for a hosted Microsoft profile with the
 SDK. Embedders select it explicitly with `CompileRequest::windows_sdk`.
 Use consistent runtime settings for all objects in a link.
 
+A [module interface](../tests/conformance/cases/modules/units/global_link_bridge.cppm)
+can supply definitions inside an `extern "C++"` block to a
+[plain translation unit](../tests/conformance/cases/modules/global-link-bridge.cpp).
+In this case the two compilers share no module file. Each compiles one
+object, then they trade places. The callback, static member, const method,
+nested type, enumeration and class specialization all cross the boundary.
+The [mixed-object test](../tests/msvc.py) checks both link orders at
+`-O0` and `-O2` (eight executions with MSVC 19.52). The other overload of
+`dispatch` stays attached to the named module.
+
 The [template test](../tests/abi/msvc_templates.cpp) puts explicit
 instantiations and their callers in separate objects. Each compiler
 supplies the definitions in turn, including a shared static data member.

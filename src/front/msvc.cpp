@@ -35,8 +35,13 @@ struct Decoration {
     component(id);
   }
 
-  void scope(string name) {
+  void scope(string name, bool global = false) {
     while (valid && !name.empty()) {
+      // Keep the qualified path until all template components have
+      // been resolved. The provider prefix never enters the name table
+      // for declarations attached to the global module.
+      if (global && !name.contains("::") && name.starts_with("__cf_module_"))
+        break;
       auto id = unqualified(name);
       if (id.contains('<')) {
         // Use the folded arguments of the primary, including defaults.
@@ -114,11 +119,11 @@ struct Decoration {
       return;
     case K::Record:
       out += t->record->is_union ? 'T' : t->record->is_class ? 'V' : 'U';
-      scope(t->record->name);
+      scope(t->record->name, ctx.global_attachment(t->record->type));
       return;
     case K::Enum:
       out += "W4";
-      scope(t->plain->name);
+      scope(t->plain->name, ctx.global_attachment(t));
       return;
     case K::Member: {
       if (!t->ms_member) {
@@ -129,13 +134,13 @@ struct Decoration {
       if (!t->member_function()) {
         out += 'E';
         out += char('Q' + cv(t->elem));
-        scope(t->record->name);
+        scope(t->record->name, ctx.global_attachment(t->record->type));
         type(t->elem);
         return;
       }
       auto fn = t->elem;
       out += '8';
-      scope(t->record->name);
+      scope(t->record->name, ctx.global_attachment(t->record->type));
       this_type(fn->function_const, fn->function_volatile, fn->function_ref);
       out += 'A';
       result(fn->elem);
@@ -245,7 +250,7 @@ struct Decoration {
         return;
       }
       out += body[0].is("union") ? 'T' : body[0].is("class") ? 'V' : 'U';
-      scope(t->deduction->name);
+      scope(t->deduction->name, ctx.global_attachment(*t->deduction));
       return;
     }
     if (t->array())
@@ -286,7 +291,7 @@ struct Decoration {
       return;
     }
     function_id(*f);
-    function_signature(*f);
+    function_signature(*f, ctx.global_attachment(*f));
   }
 
   void template_address(Expr value) {
@@ -417,7 +422,7 @@ struct Decoration {
       }
       found = true;
       out += '8';
-      scope(record->name);
+      scope(record->name, ctx.global_attachment(record->type));
       out += f->name + "@@";
     }
   }
@@ -464,7 +469,7 @@ struct Decoration {
       if (r.anonymous_union) {
         out += 'T';
         component("<unnamed-tag>");
-        scope(r.enclosing->name);
+        scope(r.enclosing->name, ctx.global_attachment(r.enclosing->type));
       } else
         type(t->plain);
       if (r.is_union) {
@@ -673,8 +678,8 @@ struct Decoration {
       identifier(id);
   }
 
-  void function_signature(const Function &f) {
-    scope(f.owner ? f.owner->name : scope_of(f.name));
+  void function_signature(const Function &f, bool global) {
+    scope(f.owner ? f.owner->name : scope_of(f.name), global);
     if (!f.owner)
       out += 'Y';
     else {
@@ -702,7 +707,7 @@ struct Decoration {
   }
 
   void data_name(const Variable &v) {
-    scope(v.name);
+    scope(v.name, ctx.global_attachment(v));
     out += !v.owner                        ? '3'
            : v.access == Access::Public    ? '2'
            : v.access == Access::Protected ? '1'
@@ -723,7 +728,7 @@ struct Decoration {
     if (v.type->ms_member) {
       out += 'E';
       out += char('Q' + cv(v.type->elem));
-      scope(v.type->record->name);
+      scope(v.type->record->name, ctx.global_attachment(v.type->record->type));
     } else
       out += char('A' + cv(t));
   }
@@ -732,8 +737,8 @@ struct Decoration {
 
 // Keep internal names for signatures without a supported representation.
 std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
-                                  const Template *pattern,
-                                  const Scope *binding) {
+                                  const Template *pattern, const Scope *binding,
+                                  bool global) {
   if (f.constrained || (f.owner && f.owner->lambda))
     return std::nullopt;
   Decoration d{ctx};
@@ -749,7 +754,7 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
     d.out += inner.out + '@';
   } else
     d.function_id(f);
-  d.function_signature(f);
+  d.function_signature(f, global);
   if (!d.valid)
     return std::nullopt;
   return std::move(d.out);

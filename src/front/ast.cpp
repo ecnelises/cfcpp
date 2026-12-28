@@ -346,10 +346,52 @@ string path(string_view name, bool c = false, bool ctor = false,
   return out + (ctor ? "C1" : dtor ? "D1" : component(name)) + "E";
 }
 } // namespace
-string type_code(Ty t) {
+// A named module keeps its own lookup paths. Linkage specifications
+// attach declarations to the global module without changing those paths.
+bool Context::global_attachment(Ty t) const {
+  if (!modules || !t)
+    return false;
+  t = t->plain;
+  if (t->object()) {
+    auto &r = *t->record;
+    if (r.enclosing)
+      return global_attachment(r.enclosing->type);
+    if (r.primary_template)
+      return global_attachment(*r.primary_template);
+  } else if (t->k == K::Enum) {
+    auto it = type_access.find(t->name);
+    if (it != type_access.end() && it->second.first)
+      return global_attachment(it->second.first->type);
+  }
+  return modules->global_names.contains(t->name);
+}
+bool Context::global_attachment(const Template &def) const {
+  if (!modules)
+    return false;
+  if (def.owner)
+    return global_attachment(def.owner->type);
+  return def.first_declaration &&
+         modules->global_overloads.contains(def.first_declaration);
+}
+bool Context::global_attachment(const Function &f) const {
+  if (!modules)
+    return false;
+  if (f.owner)
+    return global_attachment(f.owner->type);
+  if (f.pattern)
+    return global_attachment(*f.pattern);
+  return f.first_declaration &&
+         modules->global_overloads.contains(f.first_declaration);
+}
+bool Context::global_attachment(const Variable &v) const {
+  if (v.owner)
+    return global_attachment(v.owner->type);
+  return modules && modules->global_names.contains(v.name);
+}
+string type_code(Ty t, const Context *ctx) {
   if (t->is_const || t->is_volatile)
     return string(t->is_volatile ? "V" : "") + (t->is_const ? "K" : "") +
-           type_code(t->plain);
+           type_code(t->plain, ctx);
   static constexpr string_view builtin[] = {
       "v", "b", "c", "a", "h", "Du", "Ds", "Di", "w",     "s",     "t",  "i",
       "j", "l", "m", "x", "y", "f",  "d",  "e",  "DF32_", "DF64_", "Dn", "Da"};
@@ -359,38 +401,47 @@ string type_code(Ty t) {
   if (t->k == K::Info)
     return "u9__cf_info";
   if (t->ptr())
-    return "P" + type_code(t->elem);
+    return "P" + type_code(t->elem, ctx);
   if (t->member())
-    return "M" + type_code(t->record->type) + type_code(t->elem);
+    return "M" + type_code(t->record->type, ctx) + type_code(t->elem, ctx);
   if (t->ref())
-    return (t->k == K::Ref ? "R" : "O") + type_code(t->elem);
+    return (t->k == K::Ref ? "R" : "O") + type_code(t->elem, ctx);
   if (t->array())
-    return "A" + to_string(t->count) + "_" + type_code(t->elem);
+    return "A" + to_string(t->count) + "_" + type_code(t->elem, ctx);
   if (t->k == K::Fn) {
     string s = string(t->function_volatile ? "V" : "") +
                (t->function_const ? "K" : "") + (t->no_throw ? "Do" : "") +
-               "F" + type_code(t->elem);
+               "F" + type_code(t->elem, ctx);
     for (auto a : t->params)
-      s += type_code(a);
+      s += type_code(a, ctx);
     return s + (!t->params.empty() ? "" : "v") + (t->variadic ? "z" : "") +
            (t->function_ref == K::Ref    ? "R"
             : t->function_ref == K::RRef ? "O"
                                          : "") +
            "E";
   }
-  return path(t->name);
+  return path(ctx && ctx->global_attachment(t)
+                  ? ModuleVisibility::relative(t->name)
+                  : string_view(t->name));
 }
 string Context::mangle(const Function &f, string_view specialization,
-                       const Template *pattern, const Scope *binding) const {
+                       const Template *pattern, const Scope *binding,
+                       bool in_linkage) const {
+  // On the first declaration the overload does not have an order yet.
+  bool global = modules && ((in_linkage && !f.owner && !pattern) ||
+                            (pattern && global_attachment(*pattern)) ||
+                            global_attachment(f));
   if (opt.target.abi == Target::MSVC && !f.c_link && f.name != "main")
-    if (auto symbol = msvc_symbol(*this, f, pattern, binding))
+    if (auto symbol = msvc_symbol(*this, f, pattern, binding, global))
       return *symbol;
-  auto symbol = f.overload_name();
+  auto symbol = f.overload_name(this, global);
   if (!specialization.empty())
-    symbol += "$I" + hex_bytes(specialization);
+    symbol +=
+        "$I" + hex_bytes(global ? ModuleVisibility::relative(specialization)
+                                : specialization);
   return symbol;
 }
-string Function::overload_name() const {
+string Function::overload_name(const Context *ctx, bool global) const {
   if (c_link || name == "main") {
     auto id = unqualified(name);
     // An operator-function-id has no spelling as a C identifier.
@@ -399,12 +450,13 @@ string Function::overload_name() const {
       return "_Z" + path(id, false, false, false, K::Void, false, false);
     return id;
   }
-  string s = "_Z" + path(name, is_const, ctor, dtor, ref_qualifier,
+  auto id = global ? ModuleVisibility::relative(name) : string_view(name);
+  string s = "_Z" + path(id, is_const, ctor, dtor, ref_qualifier,
                          explicit_object(), is_volatile);
   if (params.empty() && !variadic)
     s += "v";
   for (auto v : params)
-    s += type_code(v->type->plain);
+    s += type_code(v->type->plain, ctx);
   if (variadic)
     s += "z";
   return s;
@@ -452,9 +504,11 @@ string Variable::object_symbol(const Context &ctx) const {
   if (ctx.opt.target.abi == Target::MSVC)
     if (auto decorated = msvc_symbol(ctx, *this))
       return *decorated;
-  if (name.contains("::") || name.contains("<"))
-    return "_ZN" + to_string(name.size()) + hex_bytes(name) + "E";
-  return name;
+  auto path = ctx.global_attachment(*this) ? ModuleVisibility::relative(name)
+                                           : string_view(name);
+  if (path.contains("::") || path.contains("<"))
+    return "_ZN" + to_string(path.size()) + hex_bytes(path) + "E";
+  return string(path);
 }
 Json Variable::json() const {
   Json obj{{"name", name}, {"type", type->name}, {"location", loc.json()}};

@@ -1072,6 +1072,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       } else if (v->inline_storage)
         v->is_static = false;
       v->c_link = c_link && !v->owner && !v->is_static;
+      if (global && !v->owner && module_scope && linkage_spec)
+        ctx.modules->global_names.insert(v->name);
       v->symbol = global || block_extern
                       ? v->object_symbol(ctx)
                       : ".Lcf.local." + to_string(ctx.unique++);
@@ -1783,7 +1785,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.symbol = ctx.mangle(
       current, specialized ? string_view(specialization) : string_view{},
       instantiating_function,
-      current.function_template ? &scopes.back() : nullptr);
+      current.function_template ? &scopes.back() : nullptr,
+      module_scope && linkage_spec);
   if (module_scope && current.local && !current.owner)
     current.symbol += module_scope->local_suffix;
   if (pending)

@@ -208,6 +208,27 @@ def check_structural_names(compiler):
             raise AssertionError((name, actual, symbols, functions))
 
 
+def check_module_linkage(compiler, reference):
+    # The plain unit supplies the callback and declares the module's
+    # entry points independently. Neither compiler reads the other's BMI.
+    cases = Path(__file__).resolve().parent / "conformance" / "cases" / "modules"
+    module = cases / "units" / "global_link_bridge.cppm"
+    plain = cases / "global-link-bridge.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp module linkage ") as tmp, chdir(tmp):
+        exe = Path("bridge.exe").resolve()
+        target = "--target=x86_64-windows-msvc"
+        for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+            for provider in (False, True):
+                cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                      "/MD", "/GS-", level, "/Ob0", "/c", "/Fopeer.obj"]
+                run(*cl, *([plain] if provider else ["/interface", "/Tp" + str(module)]))
+                run(compiler, target, "-std=c++20", opt, "-c",
+                    module if provider else plain, "-o", "test.obj")
+                for order in (("peer.obj", "test.obj"), ("test.obj", "peer.obj")):
+                    run(compiler, target, *order, "-o", exe)
+                    run(exe, expected=42)
+
+
 def check_objects(compiler, reference, name, year=20, *, dll=False):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
@@ -283,6 +304,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
+    check_module_linkage(args.compiler.resolve(), args.reference)
+    print("8 mixed x64 module linkage executions passed")
     check_bigobj(args.compiler.resolve(), args.reference)
     print("5 mixed x64 large COFF executions passed")
     check_library_fallback(args.compiler.resolve(), args.reference, args.lib)
