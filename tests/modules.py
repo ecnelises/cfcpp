@@ -3418,6 +3418,67 @@ export template<class T> struct Box {
                         self.diagnostic("E.module.image", "-std=c++26", "--target=vm",
                                         "-fsyntax-only", "--module-file=bad.cfmi", "unused.cpp")
 
+        def test_semantic_hidden_concept_arguments(self):
+            # Hidden helpers have no export-index entry to catch a bad argument.
+            self.write("api.cppm", """\
+export module typed;
+template<class... Ts> concept Types = sizeof...(Ts)>0;
+template<int... Ns> concept Values = sizeof...(Ns)>0;
+template<class R, int... Ns> concept Check = sizeof(R)==4 && sizeof...(Ns)>0;
+template<class... Ts> concept ByType = Types<Ts...>;
+template<class... Ts> concept ByValue = Values<sizeof(Ts)...>;
+template<class... Ts> concept Typed = requires(int x) { { x } -> Types<Ts...>; };
+template<class... Ts> concept Sized = requires(int x) { { x } -> Check<sizeof(Ts)...>; };
+template<template<class...> concept C, class... Ts>
+  requires C<Ts...> int by_type() { return 42; }
+template<template<int...> concept C, class... Ts>
+  requires C<sizeof(Ts)...> int by_value() { return 42; }
+template<template<class, class...> concept C, class... Ts>
+  requires requires(int x) { { x } -> C<Ts...>; } int typed_result(){return 42;}
+template<template<class, int...> concept C, class... Ts>
+  requires requires(int x) { { x } -> C<sizeof(Ts)...>; } int sized_result(){return 42;}
+template<template<class, class> concept C, class T>
+  requires requires(int x){ { x } -> C<T>; } int fixed(){return 42;}
+export template<class... Ts>
+  requires (ByType<Ts...> && ByValue<Ts...> && Typed<Ts...> && Sized<Ts...>)
+  int check() { return 42; }
+""")
+            flags = ("-std=c++26", "--target=vm")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            self.write("use.cpp", "import typed;\nint main() { return check<int>(); }")
+            self.check_result(*flags, "--module-file=api.cfmi", "use.cpp")
+            self.write("unused.cpp", "import typed;\n")
+            saved = (self.path / "api.cfmi").read_text()
+
+            def arguments(c):
+                if "arguments" in c:
+                    return c, "arguments"
+                return c["requirements"][0], "concept_args"
+
+            pairs = (("ByType", "ByValue"), ("Typed", "Sized"),
+                     ("by_type", "by_value"), ("typed_result", "sized_result"))
+            for first, second in (*pairs, *((b, a) for a, b in pairs),
+                                  ("fixed", None), ("Typed", None)):
+                with self.subTest(target=first, source=second):
+                    image = json.loads(saved)
+                    templates = image["units"][0]["declarations"]["templates"]
+                    constraints = {t["name"]: t["constraint"] for t in templates}
+                    target, key = arguments(constraints[first])
+                    if second:
+                        # Each argument is valid in isolation. The referenced
+                        # head determines which kind of pack can expand here.
+                        source, other = arguments(constraints[second])
+                        target[key] = source[other]
+                    elif first == "fixed":
+                        del target[key]
+                    else:
+                        del target["concept"]
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "unused.cpp")
+
         def test_semantic_atomic_mappings(self):
             for name in ("mapped-alias-mixed", "mapped-alias-pack", "mapped-default-chain",
                          "mapped-template", "mapped-array", "mapped-arg", "query-alignment",

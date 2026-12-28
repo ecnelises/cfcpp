@@ -82,10 +82,16 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
       auto &head = target->params;
       if (implicit && !type_concept_head(head))
         invalid(loc, "return type concept");
-      for (size_t i = 0; i < args.size(); ++i)
-        if (!args[i].expansion.empty() &&
-            (!head.back().pack || implicit + i < head.size() - 1))
+      for (size_t i = 0; i < args.size(); ++i) {
+        auto &slot = head[std::min(implicit + i, head.size() - 1)];
+        if (!args[i].expansion.empty() && !slot.pack)
           invalid(loc, "concept argument expansion");
+        if (!ModuleDeclarations::matches_concept_argument(
+                args[i], slot.type,
+                slot.template_params ? std::optional{slot.template_kind}
+                                     : std::nullopt))
+          invalid(loc, "concept argument kind");
+      }
     }
     rebind_arguments(args);
   };

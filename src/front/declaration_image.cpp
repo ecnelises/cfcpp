@@ -1052,7 +1052,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
     };
     auto read_concept_arguments = [&](const Json &row, const auto &ref,
                                       auto &out, size_t implicit) {
-      auto &args = row.array();
+      const Json::Array empty;
+      const auto &args = implicit && row.null() ? empty : row.array();
       require(args.size() <= 16);
       // A concept parameter supplies its own defaults. A compound
       // requirement supplies its first argument implicitly.
@@ -1067,9 +1068,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       for (auto &arg : args) {
         auto a = read_expansion(arg, true);
-        if (head && !a.expansion.empty())
-          require(head->back().is_pack &&
-                  implicit + out.size() >= head->size() - 1);
+        if (head) {
+          auto &slot =
+              (*head)[std::min(implicit + out.size(), head->size() - 1)];
+          require((a.expansion.empty() || slot.is_pack) &&
+                  ModuleDeclarations::matches_concept_argument(
+                      a, slot.is_type(), slot.template_kind));
+        }
         out.push_back(std::move(a));
       }
     };
@@ -1347,6 +1352,10 @@ std::shared_ptr<DependentValue> PatternReader::value(
         DependentValue::Requirement req;
         req.loc = site(rrow);
         auto &rk = rrow.at("kind").str();
+        if (rk != "compound")
+          require(rrow.get("concept").null() &&
+                  rrow.get("concept_parameter").null() &&
+                  rrow.get("concept_args").null());
         if (rk == "simple") {
           req.kind = DependentValue::Requirement::Kind::Simple;
           req.expr = self(self, rrow.at("expression"), depth + 1);
@@ -1373,11 +1382,10 @@ std::shared_ptr<DependentValue> PatternReader::value(
               !rrow.get("concept_parameter").null()) {
             req.return_concept = read_concept(rrow.get("concept"),
                                               rrow.get("concept_parameter"));
-            if (!rrow.get("concept_args").null())
-              read_concept_arguments(rrow.at("concept_args"),
-                                     req.return_concept,
-                                     req.return_concept_args, 1);
-          }
+            read_concept_arguments(rrow.get("concept_args"), req.return_concept,
+                                   req.return_concept_args, 1);
+          } else
+            require(rrow.get("concept_args").null());
         }
         node->requirements.push_back(std::move(req));
       }
@@ -2046,6 +2054,18 @@ void identifier(const string &id, const Dialect &dialect, bool function) {
 } // namespace
 Json DependentValue::type_image(const TypePattern &use) {
   return Json{{"kind", "type-pattern"}, {"pattern", describe(use->image)}};
+}
+
+// A template name and an application of that template both have a
+// type pattern. Only the former satisfies a template template parameter.
+bool ModuleDeclarations::matches_concept_argument(
+    const DependentValue::ConceptArg &arg, bool type,
+    std::optional<TemplateKind> kind) {
+  if (!arg.concept_ref.empty())
+    return kind == TemplateKind::Concept;
+  if (arg.pattern && arg.pattern->image.template_argument)
+    return kind == TemplateKind::Type;
+  return !kind && type == (!arg.expression || arg.is_decltype);
 }
 
 Json DependentValue::ConceptArg::json() const {

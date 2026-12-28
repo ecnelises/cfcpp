@@ -663,6 +663,9 @@ struct ModuleDeclarations {
                               const vector<Record *> &spec_records = {}) const;
   void restore_friends(Context &ctx, const ModuleScope &scope,
                        const vector<Record *> &spec_records = {}) const;
+  static bool matches_concept_argument(const DependentValue::ConceptArg &arg,
+                                       bool type,
+                                       std::optional<TemplateKind> kind);
   void capture_templates(const Context &ctx, const ModuleScope &scope);
   void restore_templates(Context &ctx, ModuleScope &scope, unsigned base) const;
   void capture_specializations(Context &ctx, const ModuleScope &scope);

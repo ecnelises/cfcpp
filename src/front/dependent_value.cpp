@@ -1158,6 +1158,9 @@ struct ValueReader : ValueScope {
           head.empty()
               ? nullptr
               : &head[std::min(implicit + out.size(), head.size() - 1)];
+      bool spread = !as.empty() && as.back().is("...");
+      if (slot && spread && !slot->pack)
+        return false;
       if (slot && slot->template_kind == TemplateKind::Concept) {
         if (!concept_argument(as, prefix, out))
           return false;
@@ -1165,12 +1168,9 @@ struct ValueReader : ValueScope {
       }
       // An ellipsis here owns the uses of packs in this argument only.
       // A nested expansion cannot provide a pack for an enclosing fold.
-      bool spread = !as.empty() && as.back().is("...");
       PackExpansion use;
       auto outer = expansion;
       if (spread) {
-        if (slot && !slot->pack)
-          return false;
         expansion = &use;
         as = as.first(as.size() - 1);
       }
