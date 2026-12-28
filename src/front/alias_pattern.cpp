@@ -70,11 +70,17 @@ bool project_bound(Tokens &result, const DependentValue &value,
   return true;
 }
 
+struct ProjectionPack {
+  size_t index;
+  std::span<const Tokens> elements;
+};
+
 // Leave dependent arguments in the caller's scope, even when the alias
 // itself arrived in a declaration table with no source tokens.
-std::optional<Tokens>
-project_type(const DependentType &type, const vector<Tokens> &args,
-             unsigned &budget, const DependentClass::Field *field = nullptr) {
+std::optional<Tokens> project_type(const DependentType &type,
+                                   const vector<Tokens> &args, unsigned &budget,
+                                   const DependentClass::Field *field = nullptr,
+                                   const ProjectionPack *pack = nullptr) {
   if (!budget || type.layers.size() >= budget)
     return {};
   budget -= unsigned(type.layers.size()) + 1;
@@ -84,7 +90,7 @@ project_type(const DependentType &type, const vector<Tokens> &args,
   Tokens result;
   if (pattern->parameter) {
     auto &part = args.at(*pattern->parameter);
-    if (part.size() > budget)
+    if (part.empty() || part.size() > budget)
       return {};
     budget -= unsigned(part.size());
     result = part;
@@ -92,22 +98,51 @@ project_type(const DependentType &type, const vector<Tokens> &args,
     auto &call = *pattern->nested;
     result.push_back({Kind::Id, "::" + call.pattern->name, call.loc});
     result.push_back({Kind::Punct, "<", call.loc});
+    bool first = true;
     for (size_t i = 0; i < call.arguments.size(); ++i) {
-      if (i)
-        result.push_back({Kind::Punct, ",", call.loc});
-      if (auto bound = call.value_argument(i)) {
-        if (!project_bound(result, *bound, args, budget))
+      auto append = [&](const vector<Tokens> &selected, bool expand) {
+        if (!first)
+          result.push_back({Kind::Punct, ",", call.loc});
+        first = false;
+        if (auto bound = call.value_argument(i)) {
+          if (!project_bound(result, *bound, selected, budget))
+            return false;
+        } else {
+          auto inner = project_type(call.type_argument(i), selected, budget,
+                                    nullptr, pack);
+          if (!inner)
+            return false;
+          result.insert(result.end(), inner->begin(), inner->end());
+        }
+        if (expand) {
+          if (!budget)
+            return false;
+          --budget;
+          result.push_back({Kind::Punct, "...", call.loc});
+        }
+        return true;
+      };
+      bool expand = i < call.expansions.size() && !call.expansions[i].empty();
+      if (!expand || !pack) {
+        if (!append(args, expand))
           return {};
-      } else {
-        auto inner = project_type(call.type_argument(i), args, budget);
-        if (!inner)
-          return {};
-        result.insert(result.end(), inner->begin(), inner->end());
+        continue;
       }
-      if (i < call.expansions.size() && !call.expansions[i].empty()) {
-        if (!budget--)
+      // [temp.variadic] Project the whole pattern once per argument. A
+      // forwarded symbolic pack keeps its ellipsis outside the pattern.
+      auto &slots = call.expansions[i].slots;
+      if (slots.size() != 1 || slots.front().method ||
+          slots.front().index != pack->index)
+        return {};
+      auto selected = args;
+      for (auto &part : pack->elements) {
+        bool symbolic = !part.empty() && part.back().is("...");
+        auto &item = selected[pack->index];
+        item = part;
+        if (symbolic)
+          item.pop_back();
+        if (item.empty() || !append(selected, symbolic))
           return {};
-        result.push_back({Kind::Punct, "...", call.loc});
       }
     }
     result.push_back({Kind::Punct, ">", call.loc});
@@ -272,6 +307,23 @@ void compose(Tokens &type, std::span<const Token> prefix,
 std::optional<Tokens> substitute_alias(Context &ctx, const Template &alias,
                                        const vector<Tokens> &args) {
   if (alias.alias_type) {
+    // Project from the bound declaration even if an imported alias has no
+    // token body. Keep its trailing pack as a single positional slot.
+    if (!alias.params.empty() && alias.params.back().pack) {
+      auto index = alias.params.size() - 1;
+      if (args.size() >= index &&
+          std::ranges::none_of(std::span(args).first(index), [](auto &arg) {
+            return arg.empty() || arg.back().is("...");
+          })) {
+        vector<Tokens> bound(args.begin(), args.begin() + index);
+        bound.emplace_back();
+        ProjectionPack pack{index, std::span(args).subspan(index)};
+        unsigned budget = 4096;
+        if (auto form =
+                project_type(*alias.alias_type, bound, budget, nullptr, &pack))
+          return form;
+      }
+    }
     auto shape = alias.alias_type->projection(ctx, alias, args.size());
     if (shape && (!shape->nested || alias.body.empty())) {
       unsigned budget = 4096;

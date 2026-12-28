@@ -4547,6 +4547,15 @@ positive = ["modules/semantic-expand-type", "modules/semantic-expand-forward", "
 negative = ["diagnostics/alias-pointer-expansion"]
 boundary = ["modules/semantic-expand-qualified", "modules/semantic-expand-nested", "modules/semantic-expand-defaulted", "modules/semantic-expand-sfinae", "modules/semantic-expand-fixed"]
 
+[alias-pack-deduction]
+clause = "temp.deduct.type"
+claim = "Deduce through an alias expansion by substituting one element at a time, retaining nested transformations and the enclosing list position."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/alias-deduce-pointer-pack", "templates/alias-deduce-forward-pack", "templates/alias-deduce-constant-pack", "templates/alias-deduce-partial-pack", "modules/semantic-expand-deduce"]
+negative = ["diagnostics/alias-deduce-element-mismatch"]
+boundary = ["templates/alias-deduce-fixed-arguments", "templates/alias-deduce-nested-pack", "templates/alias-deduce-order-pack", "templates/alias-deduce-address-pack"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

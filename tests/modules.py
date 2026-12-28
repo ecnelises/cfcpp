@@ -3369,7 +3369,7 @@ export template<class T> struct Box {
                 ("expand-type", "expand-forward", "expand-values",
                  "expand-qualified", "expand-nested", "expand-storage",
                  "expand-sfinae", "expand-fixed", "expand-order",
-                 "expand-defaulted", "expand-indexed"), inspect)
+                 "expand-defaulted", "expand-indexed", "expand-deduce"), inspect)
 
         def test_semantic_template_bindings(self):
             def inspect(name, items):
