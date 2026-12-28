@@ -104,12 +104,12 @@ class ModuleGraph {
   DefinitionIndex definitions;
   std::deque<ModuleUnit> units;
   Map<ModuleUnit *> providers;
-  Map<string> domains;
   // The serialized names have an independent lifetime from the AST.
   std::unordered_map<const ModuleUnit *, Json> expected_exports,
       observed_exports;
   std::optional<ModuleDeclarations> boundary;
   Json export_index(const PublicNames &names, bool semantic,
+                    const Map<string> &domains,
                     const vector<ir::Data> &strings) const;
   std::unordered_set<ModuleUnit *> visiting, completed;
   vector<ModuleUnit *> roots, ordered;

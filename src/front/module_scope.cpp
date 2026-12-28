@@ -588,7 +588,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
                       ? string{}
                       : "__cf_module_" + hex_bytes(unit.primary());
     if (!domain.empty())
-      domains.try_emplace(domain, unit.primary());
+      access.domains.try_emplace(domain, unit.primary());
     auto &exported_headers = forwarded[&unit];
     auto snapshot = [&] {
       if (!unit.provides() || unit.header)
@@ -598,7 +598,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
         return;
       auto index = export_index(scope.published,
                                 unit.declarations || (semantic && !imported),
-                                ctx.strings);
+                                access.domains, ctx.strings);
       if (stored != expected_exports.end() &&
           stored->second.dump() != index.dump())
         fail(unit.location,

@@ -929,7 +929,7 @@ When directly importing a header unit, a separate preprocessing environment is u
 
 ## Current limitations
 
-* Module link names use cfcpp's own naming and symbol rules. It is not possible to read BMIs from other toolchains, and cross-module ODR, attachment rules, internal linkage entities, and complex template instantiation contexts have not yet been fully handled.
+* cfcpp reads its own interface formats. On Microsoft x64 the [mixed import tests](windows.md) compile the same interfaces with both compilers and link the resulting objects. Other profiles retain cfcpp's module symbol conventions. Cross-module ODR checks, attachment, internal linkage and complex instantiation contexts remain partial.
 * Text headers are merged by the file path of the record during import. The handling of redirected `#line`, different macro configurations for the same file, and interleaved includes remains to be verified. Gaps still exist in the preprocessing syntax of module declarations and import directives, as well as in the macro history boundaries.
 * Standard modules are built from the implemented target header files. Feature macros record the module feature version, and standard headers that are not provided as well as missing overloads remain absent. You can check the availability of individual header files using `cfcpp-check --headers`.
 * [Module clause test cases](../tests/conformance/cases/modules) verify positive examples and required diagnostics. [Tool tests](../tests/modules.py) additionally check image replay, independent linking, option incompatibility, corrupted metadata, and macro import.

@@ -763,6 +763,8 @@ struct ModuleVisibility {
   // namespace can be shared by declarations in several named modules.
   static string_view relative(string_view path);
   string current;
+  // Lookup prefixes map to primary module names, including partitions.
+  Map<string> domains;
   Map<FileSet> origins;
   // Imported names can denote aliases of the same canonical type. Keep
   // the owner's name for reflection independently of the spelling here.

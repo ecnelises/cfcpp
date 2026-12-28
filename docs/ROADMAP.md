@@ -262,6 +262,10 @@ library requirement with a reproducible example.
    [Global module definitions](../tests/conformance/cases/modules/global-link-bridge.cpp)
    link to ordinary callers on both x64 Windows profiles, including
    [mixed MSVC objects](../tests/msvc.py) on the Microsoft ABI.
+   [Named interfaces](../tests/conformance/cases/modules/native-link-defined.cpp),
+   [re-exports](../tests/conformance/cases/modules/native-link-chained.cpp)
+   and [partitions](../tests/conformance/cases/modules/native-link-partition.cpp)
+   also link in both directions using each compiler's own module files.
    C++26 reflection queries follow [class and template linkage](../tests/conformance/cases/modules/units/semantic_link_query_pattern.cppm).
    Importers distinguish [using-declarators](../tests/conformance/cases/diagnostics/reflect-import-nested.cpp)
    from [type aliases](../tests/conformance/cases/modules/semantic-attachment-record.cpp)

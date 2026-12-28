@@ -4880,6 +4880,13 @@ support = "partial"
 positive = ["modules/global-link-free", "modules/global-link-object", "modules/global-link-pair", "modules/global-link-method", "modules/global-link-enum", "modules/global-link-plain", "modules/global-link-data"]
 boundary = ["modules/global-link-nested", "modules/global-link-templ", "modules/global-link-static", "modules/global-link-pointer", "modules/global-link-special", "modules/global-link-bridge"]
 
+[module-native-identity]
+clause = "module.unit"
+claim = "Preserve the primary module identity of imported functions, data and type references, including a signature with types from a different attachment."
+support = "partial"
+positive = ["modules/native-link-fun", "modules/native-link-data", "modules/native-link-cls", "modules/native-link-cls2", "modules/native-link-en", "modules/native-link-tpl", "modules/native-link-mem", "modules/native-link-hid", "modules/native-link-names"]
+boundary = ["modules/native-link-ovr", "modules/native-link-ftpl", "modules/native-link-inl", "modules/native-link-glob", "modules/native-link-defined", "modules/native-link-foreign", "modules/native-link-core", "modules/native-link-chained", "modules/native-link-partition"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

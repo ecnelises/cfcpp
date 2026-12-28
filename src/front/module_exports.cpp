@@ -221,6 +221,7 @@ Json layout(const Record &r) {
 // This index belongs to the module boundary. It contains no Context-local
 // pointers, declaration epochs, or ids allocated by the lookup tracer.
 Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
+                               const Map<string> &domains,
                                const vector<ir::Data> &strings) const {
   auto owner = [&](const string &name) { return module_owner(domains, name); };
   Json::Array visible;

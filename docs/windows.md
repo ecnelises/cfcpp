@@ -415,6 +415,22 @@ The [mixed-object test](../tests/msvc.py) checks both link orders at
 `-O0` and `-O2` (eight executions with MSVC 19.52). The other overload of
 `dispatch` stays attached to the named module.
 
+For a named module, the Microsoft x64 encoder uses the primary module
+name at the end of a function or data symbol. A type from a different
+module carries its own module identifier within the signature. Repeated
+identifiers participate in the name back references. A [partition](../tests/conformance/cases/modules/units/native_link_part_values.cppm)
+shares the primary module's identity. A [re-export](../tests/conformance/cases/modules/units/native_link_reader.cppm)
+keeps the original owner of its parameter types.
+
+The [mixed import tests](../tests/msvc.py) build each interface twice,
+using an MSVC IFC and a cfcpp CFMI. The tests remove the provider source
+before compiling the next unit. They link every mixed choice of objects
+in forward and reverse order at both optimization levels. All 72 runs
+returned 42 with MSVC 19.52 on this host. The two compilers each read
+their own interface format. The results cover the tested signatures and
+ordinary object links. They leave DLL exports of module-attached names,
+full RTTI interchange and other compiler versions unverified.
+
 The [template test](../tests/abi/msvc_templates.cpp) puts explicit
 instantiations and their callers in separate objects. Each compiler
 supplies the definitions in turn, including a shared static data member.

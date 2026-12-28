@@ -3,6 +3,7 @@
 import argparse
 import json
 from contextlib import chdir
+from itertools import product
 from pathlib import Path
 import struct
 import subprocess
@@ -229,6 +230,47 @@ def check_module_linkage(compiler, reference):
                     run(exe, expected=42)
 
 
+def check_module_imports(compiler, reference):
+    # Each compiler reads its own interface. Only the COFF objects
+    # cross the compiler boundary, with the provider source removed.
+    cases = Path(__file__).resolve().parent / "conformance" / "cases" / "modules"
+    target = "--target=x86_64-windows-msvc"
+    for case, units in (
+        ("core", [("core", "interop.core")]),
+        ("defined", [("defined", "interop.definition")]),
+        ("foreign", [("foreign", "interop.type")]),
+        ("chained", [("core", "interop.core"), ("reader", "interop.reader")]),
+        ("partition", [("part_values", "interop.part:values"), ("part", "interop.part")]),
+    ):
+        caller = cases / f"native-link-{case}.cpp"
+        for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
+            with tempfile.TemporaryDirectory(prefix="cfcpp mixed imports ") as tmp, chdir(tmp):
+                exe = Path("client.exe").resolve()
+                cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
+                      "/MD", "/GS-", level, "/Ob0", "/c"]
+                cf = [compiler, target, "-std=c++20", opt, "-c"]
+                for stem, name in units:
+                    module = Path(stem + ".cppm")
+                    source = cases / "units" / f"native_link_{stem}.cppm"
+                    module.write_bytes(source.read_bytes())
+                    run(*cl, "/interface", "/Tp" + str(module), "/ifcOutput",
+                        stem + ".ifc", f"/Focl-{stem}.obj")
+                    run(*cf, module, f"--module-output={stem}.cfmi", "-o", f"cf-{stem}.obj")
+                    module.unlink()
+                    cl.extend(["/reference", f"{name}={stem}.ifc"])
+                    cf.append(f"--module-file={stem}.cfmi")
+                run(*cl, caller, "/Focl-user.obj")
+                run(*cf, caller, "-o", "cf-user.obj")
+                stems = [stem for stem, _ in units] + ["user"]
+                for tools in product(("cl", "cf"), repeat=len(stems)):
+                    if len(set(tools)) == 1:
+                        continue
+                    objects = [f"{tool}-{stem}.obj" for tool, stem in zip(tools, stems)]
+                    for order in (objects, objects[::-1]):
+                        run(compiler, target, *order, "-o", exe)
+                        run(exe, expected=42)
+
+
 def check_objects(compiler, reference, name, year=20, *, dll=False):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
@@ -306,6 +348,8 @@ if __name__ == "__main__":
     print("8 mixed x64 C++ executions passed")
     check_module_linkage(args.compiler.resolve(), args.reference)
     print("8 mixed x64 module linkage executions passed")
+    check_module_imports(args.compiler.resolve(), args.reference)
+    print("72 mixed x64 named module executions passed")
     check_bigobj(args.compiler.resolve(), args.reference)
     print("5 mixed x64 large COFF executions passed")
     check_library_fallback(args.compiler.resolve(), args.reference, args.lib)

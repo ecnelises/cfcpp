@@ -13,6 +13,25 @@ struct Decoration {
   vector<string> names;
   Types parameters;
   bool valid = true;
+  // One symbol can mention records owned by several modules. The
+  // outer declaration supplies the default module for its signature.
+  const string *home = nullptr;
+
+  const string *attachment(const string &name, bool global) const {
+    if (global || !ctx.modules || !name.starts_with("__cf_module_"))
+      return nullptr;
+    const auto &domains = ctx.modules->domains;
+    auto it = domains.find(name.substr(0, name.find("::")));
+    return it == domains.end() ? nullptr : &it->second;
+  }
+
+  std::optional<string> symbol() {
+    if (!valid)
+      return std::nullopt;
+    if (home)
+      out += "::<!" + *home + ">";
+    return std::move(out);
+  }
 
   void component(const string &id) {
     auto pos = std::ranges::find(names, id);
@@ -35,12 +54,12 @@ struct Decoration {
     component(id);
   }
 
-  void scope(string name, bool global = false) {
+  void scope(string name, const string *type_owner = nullptr) {
     while (valid && !name.empty()) {
-      // Keep the qualified path until all template components have
-      // been resolved. The provider prefix never enters the name table
-      // for declarations attached to the global module.
-      if (global && !name.contains("::") && name.starts_with("__cf_module_"))
+      // Preserve the full lookup key until we resolve a class
+      // specialization. The provider prefix is never an identifier.
+      if (ctx.modules && name.starts_with("__cf_module_") &&
+          !name.contains("::") && ctx.modules->domains.contains(name))
         break;
       auto id = unqualified(name);
       if (id.contains('<')) {
@@ -59,15 +78,30 @@ struct Decoration {
           return;
         }
         Decoration inner{ctx, "?$"};
+        inner.home = attachment(name, ctx.global_attachment(t));
         inner.identifier(unqualified(instance->second.name));
         inner.template_arguments(*primary, instance->second);
         valid = inner.valid;
         component(inner.out);
       } else
         identifier(id);
+      // A foreign type names its primary module immediately after
+      // the innermost identifier. The module shares the name table
+      // with ordinary components in this signature.
+      if (type_owner && type_owner != home) {
+        out += "$$_A";
+        component(*type_owner);
+        out += '@';
+        type_owner = nullptr;
+      }
       name = scope_of(name);
     }
     out += '@';
+  }
+
+  void type_scope(Ty type) {
+    auto &name = type->plain->name;
+    scope(name, attachment(name, ctx.global_attachment(type)));
   }
 
   void number(uint64_t n) {
@@ -119,11 +153,11 @@ struct Decoration {
       return;
     case K::Record:
       out += t->record->is_union ? 'T' : t->record->is_class ? 'V' : 'U';
-      scope(t->record->name, ctx.global_attachment(t->record->type));
+      type_scope(t);
       return;
     case K::Enum:
       out += "W4";
-      scope(t->plain->name, ctx.global_attachment(t));
+      type_scope(t);
       return;
     case K::Member: {
       if (!t->ms_member) {
@@ -134,13 +168,13 @@ struct Decoration {
       if (!t->member_function()) {
         out += 'E';
         out += char('Q' + cv(t->elem));
-        scope(t->record->name, ctx.global_attachment(t->record->type));
+        scope(t->record->name);
         type(t->elem);
         return;
       }
       auto fn = t->elem;
       out += '8';
-      scope(t->record->name, ctx.global_attachment(t->record->type));
+      scope(t->record->name);
       this_type(fn->function_const, fn->function_volatile, fn->function_ref);
       out += 'A';
       result(fn->elem);
@@ -250,7 +284,9 @@ struct Decoration {
         return;
       }
       out += body[0].is("union") ? 'T' : body[0].is("class") ? 'V' : 'U';
-      scope(t->deduction->name, ctx.global_attachment(*t->deduction));
+      scope(
+          t->deduction->name,
+          attachment(t->deduction->name, ctx.global_attachment(*t->deduction)));
       return;
     }
     if (t->array())
@@ -291,7 +327,7 @@ struct Decoration {
       return;
     }
     function_id(*f);
-    function_signature(*f, ctx.global_attachment(*f));
+    function_signature(*f);
   }
 
   void template_address(Expr value) {
@@ -422,7 +458,7 @@ struct Decoration {
       }
       found = true;
       out += '8';
-      scope(record->name, ctx.global_attachment(record->type));
+      scope(record->name);
       out += f->name + "@@";
     }
   }
@@ -469,7 +505,7 @@ struct Decoration {
       if (r.anonymous_union) {
         out += 'T';
         component("<unnamed-tag>");
-        scope(r.enclosing->name, ctx.global_attachment(r.enclosing->type));
+        type_scope(r.enclosing->type);
       } else
         type(t->plain);
       if (r.is_union) {
@@ -678,8 +714,8 @@ struct Decoration {
       identifier(id);
   }
 
-  void function_signature(const Function &f, bool global) {
-    scope(f.owner ? f.owner->name : scope_of(f.name), global);
+  void function_signature(const Function &f) {
+    scope(f.owner ? f.owner->name : scope_of(f.name));
     if (!f.owner)
       out += 'Y';
     else {
@@ -707,7 +743,7 @@ struct Decoration {
   }
 
   void data_name(const Variable &v) {
-    scope(v.name, ctx.global_attachment(v));
+    scope(v.name);
     out += !v.owner                        ? '3'
            : v.access == Access::Public    ? '2'
            : v.access == Access::Protected ? '1'
@@ -728,7 +764,7 @@ struct Decoration {
     if (v.type->ms_member) {
       out += 'E';
       out += char('Q' + cv(v.type->elem));
-      scope(v.type->record->name, ctx.global_attachment(v.type->record->type));
+      scope(v.type->record->name);
     } else
       out += char('A' + cv(t));
   }
@@ -742,11 +778,13 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
   if (f.constrained || (f.owner && f.owner->lambda))
     return std::nullopt;
   Decoration d{ctx};
+  d.home = d.attachment(f.name, global);
   if (f.function_template) {
     if (!pattern || !binding || !pattern->constraint.empty() ||
         !pattern->trailing.empty() || binding->local_arguments)
       return std::nullopt;
     Decoration inner{ctx, "?$"};
+    inner.home = d.home;
     inner.function_id(f);
     inner.template_arguments(*pattern, template_instance(*pattern, *binding));
     if (!inner.valid)
@@ -754,18 +792,15 @@ std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
     d.out += inner.out + '@';
   } else
     d.function_id(f);
-  d.function_signature(f, global);
-  if (!d.valid)
-    return std::nullopt;
-  return std::move(d.out);
+  d.function_signature(f);
+  return d.symbol();
 }
 
 std::optional<string> msvc_symbol(const Context &ctx, const Variable &v) {
   Decoration d{ctx};
+  d.home = d.attachment(v.name, ctx.global_attachment(v));
   d.data_name(v);
-  if (!d.valid)
-    return std::nullopt;
-  return std::move(d.out);
+  return d.symbol();
 }
 
 string msvc_type_name(const Context &ctx, Ty type) {
