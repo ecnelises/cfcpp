@@ -424,6 +424,10 @@ if __name__ == "__main__":
         check_objects(args.compiler.resolve(), args.reference, fixture)
         check_dll_classes(args.compiler.resolve(), args.reference, fixture)
     print("16 mixed object and 16 DLL variadic virtual method executions passed")
+    for fixture in ("msvc_virtual_override.cpp", "msvc_virtual_adjust_import.cpp"):
+        check_objects(args.compiler.resolve(), args.reference, fixture)
+        check_dll_classes(args.compiler.resolve(), args.reference, fixture)
+    print("16 mixed object and 16 DLL implicit virtual override executions passed")
     check_destructor_archive(args.compiler.resolve(), args.lib)
     print("2 destructor archive executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_virtual_empty.cpp")

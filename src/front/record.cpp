@@ -308,12 +308,25 @@ void Parser::complete_layout(Record &record) {
   // Abstractness determines which virtual bases are potentially
   // constructed subobjects of this class ([class.base.init]).
   record.layout_dispatch(ctx.opt.target);
-  // An override can be virtual without spelling the specifier. On
-  // Microsoft targets that distinction is part of its decorated name.
+  // An override can be virtual without spelling the specifier. Microsoft
+  // decoration includes virtualness, so carry the declaration's DLL
+  // linkage from its provisional spelling to the final one.
   if (ctx.opt.target.abi == Target::MSVC)
-    for (auto f : record.methods)
-      if (f->is_virtual && f->symbol.starts_with('?'))
-        f->symbol = ctx.mangle(*f);
+    for (auto f : record.methods) {
+      if (!f->is_virtual || !f->symbol.starts_with('?'))
+        continue;
+      auto symbol = ctx.mangle(*f);
+      if (symbol == f->symbol)
+        continue;
+      auto dll = DllStorage::None;
+      if (ctx.dll_imports.erase(f->symbol))
+        dll = DllStorage::Import;
+      else if (ctx.dll_exports.erase(f->symbol))
+        dll = DllStorage::Export;
+      f->symbol = std::move(symbol);
+      ctx.dll_linkage(f->symbol, dll, f->loc,
+                      f->defined && !(f->inline_decl && f->weak), f->local);
+    }
   finish_layout(record, ctx.opt.target);
 }
 

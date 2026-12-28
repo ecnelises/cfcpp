@@ -289,6 +289,14 @@ require a declared DLL import with no addend, bounds or subobject path.
 The COFF relocation names the function. Plain static relocations to
 imports remain invalid, including addresses of imported data.
 
+On the Microsoft profile, layout can change the decoration of a member
+when it [overrides an inherited function](../tests/abi/msvc_virtual_override.cpp)
+without spelling `virtual`. The final name carries the original import
+or export, including for conflict checks on later declarations. The
+[multiple base test](../tests/abi/msvc_virtual_adjust_import.cpp)
+also uses secondary entries that adjust the receiver and jump through
+the DLL slot for an imported override.
+
 The optional IR lists `dll_exports` and `dll_imports` contain decorated
 symbol names. Only definitions emit [export directives](https://learn.microsoft.com/en-us/cpp/build/reference/export-exports-a-function)
 in [`.drectve`](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-drectve-section-object-only).

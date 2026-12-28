@@ -267,6 +267,44 @@ __declspec(dllexport) inline int extra() { return 42; }
                     for name in (".drectve", "__imp_fetch", "__imp_input", "/EXPORT:result,DATA"):
                         self.assertIn(name, listing)
 
+        def test_dll_override_decoration(self):
+            # Layout identifies overrides even when no 'virtual' was written.
+            code = """
+struct Base { virtual int f(int) = 0; virtual int f(double) = 0; };
+struct D : Base {
+  API int f(int) override;
+  API int f(double) final;
+  API int plain(int);
+};
+"""
+            defs = """
+int D::f(int x) { return x; }
+int D::f(double x) { return int(x); }
+int D::plain(int x) { return x; }
+"""
+            fe = ("fe", "--target=x86_64-windows-msvc", "-")
+            api = code.replace("API", "__declspec(dllimport)")
+            expected = ["?f@D@@UEAAHH@Z", "?f@D@@UEAAHN@Z", "?plain@D@@QEAAHH@Z"]
+            provider = code.replace("API", "__declspec(dllexport)") + defs
+            client = api + "int call() { D d; return d.D::f(42); }"
+            server = json.loads(tool(*fe, input=provider))
+            caller = json.loads(tool(*fe, input=client))
+            self.assertCountEqual(server["dll_exports"], expected)
+            self.assertCountEqual(caller["dll_imports"], expected)
+            # The same final name must participate in redeclaration checks.
+            for declarator in ("int f(int) override;", "int f(int);", "int f(int) final;"):
+                unit = api.replace("int f(int) override;", declarator)
+                for attr in ("", "__declspec(dllexport) "):
+                    with self.subTest(declarator=declarator, attr=attr):
+                        error = tool(*fe, input=unit + attr + "int D::f(int n) { return n; }", ok=False)
+                        self.assertIn("E.windows.dll", error)
+            for attr in ("", "__declspec(dllexport) "):
+                unit = ("struct B { virtual ~B() {} };"
+                        "struct D : B { __declspec(dllimport) ~D() override; };"
+                        + attr + "D::~D() {}")
+                error = tool(*fe, input=unit, ok=False)
+                self.assertIn("E.windows.dll", error)
+
         def test_dll_function_thunks(self):
             # Virtual dispatch stores a callable address. A qualified call
             # to the same import still uses the import address table.
