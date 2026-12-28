@@ -4163,6 +4163,15 @@ support = "partial"
 positive = ["modules/semantic-fold-satisfaction"]
 boundary = ["templates/constraint-fold-satisfaction", "modules/semantic-concept-pack"]
 
+[concept-fold-pack-kinds]
+clause = "temp.constr.normal"
+years = [26]
+claim = "Reject a logical constraint fold expanding both a concept template pack and another template parameter pack, excluding occurrences bound by inner expansions."
+support = "partial"
+positive = ["templates/constraint-fold-distinct"]
+negative = ["diagnostics/constraint-fold-mixed-types", "diagnostics/constraint-fold-mixed-values"]
+boundary = ["templates/constraint-concept-pack-nested"]
+
 [deduction-omitted-constant]
 clause = "temp.deduct.type"
 claim = "Compare omitted constant arguments using bound defaults and the parameter's conversion, including references, functions, structural classes and imported defaults."

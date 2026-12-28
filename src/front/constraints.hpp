@@ -3,6 +3,7 @@
 #include <span>
 
 namespace cf::front {
+struct Template;
 // Split only at the operators that determine satisfaction. In particular,
 // nested requires-expressions and template arguments are kept intact.
 struct ConstraintForm {
@@ -15,5 +16,7 @@ struct ConstraintForm {
 
   static ConstraintForm parse(std::span<const Token> source, int year,
                               int depth = 0);
+  static vector<size_t> unexpanded_packs(const Template &def,
+                                         std::span<const Token> operand);
 };
 } // namespace cf::front

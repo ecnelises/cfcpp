@@ -239,15 +239,10 @@ bool Parser::more_constrained(const Template &a, const Template &b,
       auto right = dots + 1 < source.size() ? source.subspan(dots + 2) : View{};
       auto packs = [&](View body) {
         vector<string> names;
-        for (auto &param : def.params) {
-          if (!param.pack)
-            continue;
-          for (size_t i = 0; i < body.size(); ++i)
-            if (body[i].text == param.name && !pack_query(body, i)) {
-              if (arguments.tokens.contains(param.name))
-                names.push_back(param.name);
-              break;
-            }
+        for (auto index : ConstraintForm::unexpanded_packs(def, body)) {
+          auto &name = def.params[index].name;
+          if (arguments.tokens.contains(name))
+            names.push_back(name);
         }
         return names;
       };

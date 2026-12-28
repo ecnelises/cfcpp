@@ -1,3 +1,4 @@
+#include "front/constraints.hpp"
 #include "front/function_pattern.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
@@ -54,6 +55,77 @@ bool closing(const Token &t) {
   return t.is(")") || t.is("]") || t.is("}") || t.is(":]");
 }
 
+// Expansion and constraint normalization must assign each ellipsis to
+// the same pattern, including inside a template-id or another fold.
+struct FoldSyntax {
+  bool unary_left, unary_right, binary;
+};
+
+FoldSyntax fold_syntax(std::span<const Token> tokens, size_t i) {
+  auto &before = tokens[i - 1];
+  auto &after = tokens[i + 1];
+  bool unary_left = before.is("(") && fold_operator(after);
+  bool unary_right = after.is(")") && fold_operator(before);
+  bool binary = fold_operator(before) && fold_operator(after) &&
+                before.text == after.text;
+  // A template-id can end immediately before an ellipsis, as in
+  // Box<Wrap<T>...>. Its '>' is a delimiter, not a fold operator.
+  if (before.is(">") || before.is(">>")) {
+    int angles = 0;
+    for (auto j = i; j > 0;) {
+      auto &t = tokens[--j];
+      if (t.is(">") || t.is(">>"))
+        angles += t.is(">") ? 1 : 2;
+      else if (t.is("<") && --angles == 0) {
+        if (j && tokens[j - 1].id())
+          unary_right = binary = false;
+        break;
+      } else if (t.is(";") || t.is("(") || t.is("{"))
+        break;
+    }
+  }
+  return {unary_left, unary_right, binary};
+}
+
+std::pair<size_t, size_t> fold_group(std::span<const Token> tokens, size_t i) {
+  size_t first = i, last = i + 1;
+  int nested = 0;
+  while (first) {
+    auto &t = tokens[--first];
+    if (opening(t) && !nested)
+      break;
+    nested += int(closing(t)) - int(opening(t));
+  }
+  nested = 0;
+  while (last < tokens.size()) {
+    auto &t = tokens[last];
+    if (closing(t) && !nested)
+      break;
+    nested += int(opening(t)) - int(closing(t));
+    ++last;
+  }
+  return {first, last};
+}
+
+size_t list_pattern(std::span<const Token> tokens, size_t i) {
+  size_t start = i;
+  int nested = 0;
+  while (start) {
+    auto &t = tokens[start - 1];
+    if (!nested && (opening(t) || t.is("<") || t.is(",") || t.is(";") ||
+                    t.is("=") || t.is(":") || t.is("using") || t.is("friend")))
+      break;
+    if (closing(t) || t.is(">"))
+      ++nested;
+    else if (t.is(">>"))
+      nested += 2;
+    else if (opening(t) || t.is("<"))
+      --nested;
+    --start;
+  }
+  return start;
+}
+
 // [temp.dep] Save the syntactic list that owns the ellipsis before
 // erasing it. Earlier arguments can contain nested calls and type-ids.
 void mark_expansion(Tokens &tokens, size_t first) {
@@ -92,6 +164,49 @@ bool pack_query(std::span<const Token> pattern, size_t i) {
           pattern[i - 1].is("(")) ||
          (i + 2 < pattern.size() && pattern[i + 1].is("...") &&
           pattern[i + 2].is("["));
+}
+
+// [temp.variadic] A pack used by an inner ellipsis is not an
+// unexpanded occurrence in this operand. Mask occurrences, not names:
+// the same pack may also occur directly in the outer fold.
+vector<size_t>
+ConstraintForm::unexpanded_packs(const Template &def,
+                                 std::span<const Token> operand) {
+  vector<bool> bound(operand.size());
+  for (size_t i = 1; i < operand.size(); ++i) {
+    if (!operand[i].is("...") || operand[i - 1].is("sizeof") ||
+        (i + 1 < operand.size() && operand[i + 1].is("[")))
+      continue;
+    if (i + 1 < operand.size()) {
+      auto syntax = fold_syntax(operand, i);
+      if (syntax.unary_left || syntax.unary_right || syntax.binary) {
+        auto [first, last] = fold_group(operand, i);
+        if (last < operand.size() && operand[first].is("(") &&
+            operand[last].is(")")) {
+          for (auto j = first; j <= last; ++j)
+            bound[j] = true;
+          i = last;
+          continue;
+        }
+      }
+    }
+    for (auto j = list_pattern(operand, i); j < i; ++j)
+      bound[j] = true;
+  }
+  vector<size_t> result;
+  for (size_t k = 0; k < def.params.size(); ++k) {
+    auto &p = def.params[k];
+    if (!p.pack)
+      continue;
+    for (size_t i = 0; i < operand.size(); ++i)
+      if (!bound[i] && operand[i].text == p.name && !pack_query(operand, i) &&
+          (!i || !(operand[i - 1].is("::") || operand[i - 1].is(".") ||
+                   operand[i - 1].is("->")))) {
+        result.push_back(k);
+        break;
+      }
+  }
+  return result;
 }
 
 // Specializations have a distinct type/variable binding for each element.
@@ -133,26 +248,7 @@ void Parser::expand_packs(unsigned depth) {
     auto dots = tokens[i];
     Token left{Kind::Punct, "(", dots.loc}, right{Kind::Punct, ")", dots.loc};
     auto before = tokens[i - 1], after = tokens[i + 1];
-    bool unary_left = before.is("(") && fold_operator(after);
-    bool unary_right = after.is(")") && fold_operator(before);
-    bool binary = fold_operator(before) && fold_operator(after) &&
-                  before.text == after.text;
-    // A template-id can end immediately before an ellipsis, as in
-    // Box<Wrap<T>...>. Its '>' is a delimiter, not a fold operator.
-    if (before.is(">") || before.is(">>")) {
-      int angles = 0;
-      for (auto j = i; j > 0;) {
-        auto &t = tokens[--j];
-        if (t.is(">") || t.is(">>"))
-          angles += t.is(">") ? 1 : 2;
-        else if (t.is("<") && --angles == 0) {
-          if (j && tokens[j - 1].id())
-            unary_right = binary = false;
-          break;
-        } else if (t.is(";") || t.is("(") || t.is("{"))
-          break;
-      }
-    }
+    auto [unary_left, unary_right, binary] = fold_syntax(tokens, i);
     // f(T&&...) declares an unnamed parameter pack. In (v && ...)
     // the same punctuation makes a fold over a value pack. Preserve
     // that distinction even if no elements were supplied.
@@ -171,22 +267,7 @@ void Parser::expand_packs(unsigned depth) {
           }
     }
     if (unary_left || unary_right || binary) {
-      size_t first = i, last = i + 1;
-      int nested = 0;
-      while (first) {
-        auto &t = tokens[--first];
-        if (opening(t) && !nested)
-          break;
-        nested += int(closing(t)) - int(opening(t));
-      }
-      nested = 0;
-      while (last < tokens.size()) {
-        auto &t = tokens[last];
-        if (closing(t) && !nested)
-          break;
-        nested += int(opening(t)) - int(closing(t));
-        ++last;
-      }
+      auto [first, last] = fold_group(tokens, i);
       if (last == tokens.size() || !tokens[first].is("(") ||
           !tokens[last].is(")"))
         continue;
@@ -265,22 +346,7 @@ void Parser::expand_packs(unsigned depth) {
       continue;
     }
     // A list expansion may include nested calls and template-ids.
-    size_t start = i, end = i + 1;
-    int nested = 0;
-    while (start) {
-      auto &t = tokens[start - 1];
-      if (!nested &&
-          (opening(t) || t.is("<") || t.is(",") || t.is(";") || t.is("=") ||
-           t.is(":") || t.is("using") || t.is("friend")))
-        break;
-      if (closing(t) || t.is(">"))
-        ++nested;
-      else if (t.is(">>"))
-        nested += 2;
-      else if (opening(t) || t.is("<"))
-        --nested;
-      --start;
-    }
+    size_t start = list_pattern(tokens, i), end = i + 1;
     Tokens pattern(tokens.begin() + start, tokens.begin() + i);
     int n = arity(pattern);
     if (n < 0)

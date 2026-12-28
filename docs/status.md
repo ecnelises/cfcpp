@@ -560,8 +560,14 @@ logical operation in the two-element fold has type `bool`.
 
 A constraint that still contains a [concept-dependent constraint](../tests/conformance/cases/diagnostics/constraint-concept-dependent.cpp)
 is ineligible for subsumption under [partial ordering](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.order).
-Comparisons involving a dependent concept on just one side, mixed pack
-kinds, and invalid mappings still need further coverage.
+The front end rejects [mixing a concept and a type pack](../tests/conformance/cases/diagnostics/constraint-fold-mixed-types.cpp)
+or [a concept and a constant pack](../tests/conformance/cases/diagnostics/constraint-fold-mixed-values.cpp)
+in the same logical constraint fold, even for an unused declaration.
+The [positive cases](../tests/conformance/cases/templates/constraint-fold-distinct.cpp)
+cover inner expansions, pack size queries, separate folds and ordinary
+expressions. Comparisons involving a dependent concept on just one side,
+packs in more complex nested requirements and invalid mappings still
+need further coverage.
 
 ## Class template instantiation
 

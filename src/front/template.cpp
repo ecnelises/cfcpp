@@ -1,3 +1,4 @@
+#include "front/constraints.hpp"
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
 #include "front/match.hpp"
@@ -298,9 +299,48 @@ void check_parameters(const Template &def, std::span<const Token> list) {
       check_template_binding(def, decl[id]);
 }
 
+// [temp.constr.normal] A fold over a concept template parameter pack
+// cannot simultaneously expand another kind of template parameter pack.
+// Check the constraint at declaration, even for an unused overload.
+void check_fold_parameters(const Template &def, const ConstraintForm &form,
+                           int year, int depth = 0) {
+  for (auto &child : form.operands)
+    check_fold_parameters(def, child, year, depth + 1);
+  if (form.fold == std::dynamic_extent)
+    return;
+  auto check = [&](std::span<const Token> operand) {
+    bool concepts = false, other = false;
+    for (auto index : ConstraintForm::unexpanded_packs(def, operand)) {
+      if (def.params[index].template_kind == TemplateKind::Concept)
+        concepts = true;
+      else
+        other = true;
+    }
+    if (concepts && other)
+      fail(form.tokens[form.fold].loc,
+           "a constraint fold cannot expand a concept pack with another kind "
+           "of template parameter pack",
+           "E.template.fold");
+    if (std::ranges::any_of(operand, [](auto &t) { return t.is("..."); }))
+      check_fold_parameters(def,
+                            ConstraintForm::parse(operand, year, depth + 1),
+                            year, depth + 1);
+  };
+  if (form.fold)
+    check(form.tokens.first(form.fold - 1));
+  if (form.fold + 1 < form.tokens.size())
+    check(form.tokens.subspan(form.fold + 2));
+}
+
 // Look inside the predicate even if it has no dependent expression
 // representation. The leading 'requires' of a clause is not part of it.
-void check_requirements(const Template &def, std::span<const Token> predicate) {
+void check_requirements(const Template &def, std::span<const Token> predicate,
+                        int year) {
+  if (year >= 26 && !predicate.empty() &&
+      std::ranges::any_of(def.params, [](const auto &p) {
+        return p.pack && p.template_kind == TemplateKind::Concept;
+      }))
+    check_fold_parameters(def, ConstraintForm::parse(predicate, year), year);
   for (size_t i = 0; i + 1 < predicate.size(); ++i) {
     if (!predicate[i].is("requires") || !predicate[i + 1].is("("))
       continue;
@@ -2363,8 +2403,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
                  "E.template.specialization");
     return;
   }
-  check_requirements(def, def.constraint);
-  check_requirements(def, def.trailing);
+  check_requirements(def, def.constraint, ctx.opt.dialect.year);
+  check_requirements(def, def.trailing, ctx.opt.dialect.year);
   if ((qualified_member || def.record) && body_start)
     check_definition_names(def, {}, body_start, true);
   if (qualified_member && member_definition(def, prefix, abbreviated_member))
@@ -2376,7 +2416,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       diagnostic(loc, "missing concept definition", "E.constraint.definition");
     def.body.erase(def.body.begin(), equal + 1);
     def.body.pop_back();
-    check_requirements(def, def.body);
+    check_requirements(def, def.body, ctx.opt.dialect.year);
   }
   if (!def.constructor && !def.variable && !def.record && !def.alias &&
       def.body.size() >= 4) {
