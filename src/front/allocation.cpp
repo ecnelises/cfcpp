@@ -497,6 +497,23 @@ int Lower::delete_expression(Expr e) {
   int bytes = b.literal(type->size(), ir::U64);
   int table = 0;
   if (dynamic) {
+    DispatchLayout layout{ctx};
+    auto slot = layout.deleting_slot(*type->record, eval);
+    if (slot.index >= 0) {
+      // MSVC supplies the ordinary vfptr slots without cfcpp's private
+      // header. The deleting entry adjusts this and owns deallocation.
+      int receiver = offset(p, slot.offset);
+      int vfptr = b.emit(ir::Load, ir::Ptr, {packed(receiver, type->align())});
+      int entry = b.emit(ir::Load, ir::Ptr,
+                         {offset(vfptr, layout.function(slot.index))});
+      int flags = explicit_call ? 0 : e->text == "global" ? 5 : 1;
+      b.emit(ir::Indirect, ir::Ptr,
+             {entry, receiver, b.literal(flags, ir::U32)});
+      if (ctx.exceptions && !destruction_of(type).no_throw)
+        check_exception();
+      b.mark(end);
+      return 0;
+    }
     table = b.emit(ir::Load, ir::Ptr, {packed(p, type->align())});
     storage = virtual_address(p, table);
   }

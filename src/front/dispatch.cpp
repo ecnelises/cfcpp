@@ -49,11 +49,44 @@ int table_link(Record &r, DispatchTable &wanted) {
   return at;
 }
 
+// Native Microsoft virtual destruction uses a single slot for both a
+// destructor call and scalar delete. The low bit requests deallocation.
+// Bit 2 selects global delete even if the class has its own overload.
+// Return the complete object pointer, including on secondary entries.
+string scalar_destructor(Context &ctx, ir::Module &module, Record &r,
+                         const string &dispose, int displacement) {
+  Lower code(ctx, module);
+  code.out.name = dispose + ".scalar." + to_string(displacement);
+  code.out.local = true;
+  code.out.params = {ir::Ptr, ir::U32};
+  code.out.result = ir::Ptr;
+  auto &b = code.b;
+  b.loc = r.loc;
+  int top = code.offset(b.emit(ir::Arg, ir::Ptr), -displacement);
+  int flags = b.emit(ir::Arg, ir::U32, {}, 1);
+  auto test = [&](int mask) {
+    return b.emit(ir::BitAnd, ir::U32, {flags, b.literal(mask, ir::U32)});
+  };
+  int release = code.cast(test(1), ir::U32, ir::Bool);
+  int use_class = b.emit(ir::Eq, ir::Bool, {test(5), b.literal(1, ir::U32)});
+  // The complete-object routine already handles class-specific and
+  // destroying delete. A zero size indicates storage was released.
+  int bytes = b.emit(ir::Call, ir::U64, {top, use_class}, 0, 0, dispose);
+  int remaining = code.cast(bytes, ir::U64, ir::Bool);
+  int global = b.label(), done = b.label();
+  b.branch(b.emit(ir::BitAnd, ir::Bool, {release, remaining}), global, done);
+  b.mark(global);
+  code.release_storage(r.global_deallocation, top, r.type, bytes, false);
+  b.mark(done);
+  b.emit(ir::Ret, ir::Void, {top});
+  return code.out.name;
+}
+
 template <class SlotSymbol>
 ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
                     const DispatchLayout &layout, bool eval,
-                    SlotSymbol &&slot_symbol, Record *top = nullptr,
-                    int origin = 0) {
+                    const string &scalar, SlotSymbol &&slot_symbol,
+                    Record *top = nullptr, int origin = 0) {
   auto relative = [&](int delta) {
     if (top)
       if (auto field = r.virtual_at(delta)) {
@@ -77,6 +110,10 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
   for (size_t i = 0; i < table.slots.size(); ++i) {
     auto slot = table.slots[i];
     auto f = slot.target;
+    if (f->dtor && !scalar.empty()) {
+      d.fixups.push_back({point + layout.function(int(i)), scalar, 0});
+      continue;
+    }
     auto method = relative(table.offset + slot.adjustment);
     // Native Microsoft overrides expect the selected subobject at ABI
     // entry. Evaluation calls the body directly with its full object.
@@ -213,15 +250,20 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       thunk.destroy(top, r.type);
       b.emit(ir::Ret, ir::Void, {bytes});
     }
-    for (auto &table : r.tables)
+    for (auto &table : r.tables) {
+      string scalar;
+      if (layout.microsoft_deletion(eval) && !destructor.empty() &&
+          DispatchLayout::destructor_index(table) >= 0)
+        scalar = scalar_destructor(ctx, module, r, destructor, table.offset);
       module.data.push_back(
-          table_data(r, table, destructor, layout, eval, slot_symbol));
+          table_data(r, table, destructor, layout, eval, scalar, slot_symbol));
+    }
     embedded(r, [&](Record &part, int origin) {
       if (&part == &r)
         return;
       for (auto &table : part.tables)
         if (table.virtual_base)
-          module.data.push_back(table_data(part, table, {}, layout, eval,
+          module.data.push_back(table_data(part, table, {}, layout, eval, {},
                                            slot_symbol, &r, origin));
     });
   }

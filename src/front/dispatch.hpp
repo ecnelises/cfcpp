@@ -25,9 +25,30 @@ struct DispatchLayout {
   int function(int i) const { return (microsoft ? 0 : 24) + stride() * i; }
   int adjustment(int i) const { return microsoft ? -40 - 8 * i : 32 + 16 * i; }
 
+  bool microsoft_deletion(bool eval) const {
+    return microsoft && !eval && !source_run;
+  }
+
+  static int destructor_index(const DispatchTable &table) {
+    for (size_t i = 0; i < table.slots.size(); ++i)
+      if (table.slots[i].target->dtor)
+        return int(i);
+    return -1;
+  }
+
+  // Search the static type, including inherited slots when its destructor
+  // is implicit. A secondary base may own the first such slot.
+  VirtualLocation deleting_slot(const Record &record, bool eval) const {
+    if (microsoft_deletion(eval) && record.virtual_bases.empty())
+      for (auto &table : record.tables)
+        if (int i = destructor_index(table); i >= 0)
+          return {i, table.offset};
+    return {};
+  }
+
   // Constant evaluation uses virtual_address to restore object bounds.
-  // A fixed signature cannot forward an ellipsis. Virtual destruction
-  // uses cfcpp's separate complete-object protocol.
+  // A fixed signature cannot forward an ellipsis. The scalar deleting
+  // entry performs its own adjustment outside the ordinary call path.
   bool caller_adjusts(bool eval, bool variadic, bool destructor) const {
     return !microsoft || eval || source_run || variadic || destructor;
   }

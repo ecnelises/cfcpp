@@ -166,6 +166,23 @@ bool Parser::array_cookie(Ty type, Loc loc) {
   return false;
 }
 
+void Parser::select_virtual_deallocation(Record &r) {
+  if (!r.virtual_destructor || r.abstract)
+    return;
+  r.deallocation = select_deallocation(r.type, r.loc, false, false);
+  // A Microsoft caller can request ::delete through the same slot.
+  // Resolve both operations while the defining scope is available.
+  auto &target = ctx.opt.target;
+  if (target.windows_x64() && target.abi == Target::MSVC)
+    r.global_deallocation =
+        r.deallocation && r.deallocation->owner
+            ? select_deallocation(r.type, r.loc, false, true)
+            : r.deallocation;
+  // Deletion through a base does not name the final overrider.
+  if (!r.destructor.deleted)
+    request_destruction(r, r.loc, true);
+}
+
 Function *Parser::select_deallocation(Ty type, Loc loc, bool array, bool global,
                                       Expr allocation, bool cleanup) {
   string name = array ? "operator delete[]" : "operator delete";

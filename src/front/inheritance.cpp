@@ -369,6 +369,10 @@ void Record::layout_dispatch(Target target) {
       continue;
     if (f->dtor)
       virtual_destructor = true;
+    // A deleting destructor thunk receives the secondary base. The
+    // ordinary destructor body itself always receives the complete object.
+    if (microsoft && matched && f->dtor && virtual_bases.empty())
+      continue;
     if (f->vslot.index < 0) {
       if (microsoft)
         introduced[f->name].push_back(f);

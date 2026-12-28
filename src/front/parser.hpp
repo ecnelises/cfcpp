@@ -460,6 +460,7 @@ class Parser {
   Function *select_deallocation(Ty type, Loc loc, bool array, bool global,
                                 Expr allocation = nullptr,
                                 bool cleanup = false);
+  void select_virtual_deallocation(Record &record);
   void check_storage_operator(const Function &method);
   Expr storage_operation(Loc loc, bool release);
   Expr arrow_pointer(Expr object, Loc loc);

@@ -658,6 +658,16 @@ When instantiating the layout of a class, the declaration of a non-virtual destr
 
 Destructor instantiation also covers [conversions during reference binding](../tests/conformance/cases/language/destructor-use-argument.cpp), [initializer-list backing arrays](../tests/conformance/cases/language/destructor-use-backing-array.cpp), [virtual destruction through a base pointer](../tests/conformance/cases/language/destructor-use-virtual-implicit.cpp), and [rollback after construction failure](../tests/conformance/cases/language/destructor-use-member-unwind.cpp). A non-delegating constructor must clean up completed subobjects. If a [delegating constructor](../tests/conformance/cases/language/destructor-use-delegating-unwind.cpp) throws after the target constructor completes, it cleans up the complete object. [Scalar new](../tests/conformance/cases/language/destructor-demand-scalar-new.cpp) may construct an object without instantiating the body of its nonvirtual destructor.
 
+A [scalar delete](../tests/conformance/cases/language/class-new-virtual-secondary.cpp)
+through a secondary base supplies the complete address and dynamic size.
+An [explicit destructor call](../tests/conformance/cases/language/class-new-virtual-explicit.cpp)
+does not deallocate. If a destructor exits via an exception,
+[the selected deallocation function still runs](https://timsong-cpp.github.io/cppwp/n5050/expr.delete).
+In the [throwing case](../tests/conformance/cases/language/class-new-virtual-unwind.cpp),
+the base destructor and deallocator together record 3 on the VM, both
+Windows targets, GCC 14 and Clang 19. MSVC 19.52 with `/EHsc` recorded
+2 in a C++20 control, from the base destructor alone.
+
 A constructor function try block covers the initializer list. Its handler
 runs after cleanup of [completed members](../tests/conformance/cases/language/ctor-try-members.cpp)
 and [partially constructed arrays](../tests/conformance/cases/language/ctor-try-partial-array.cpp).

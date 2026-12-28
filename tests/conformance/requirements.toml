@@ -4300,6 +4300,14 @@ positive = ["templates/reflection-object-link", "language/odr-injection-structur
 negative = ["diagnostics/odr-injection-structural"]
 boundary = ["templates/reflection-object-distinct"]
 
+[virtual-scalar-delete]
+clause = "expr.delete"
+claim = "Dispatch scalar delete through primary and secondary bases, preserve the complete object address and dynamic size, and keep explicit destruction and global delete distinct."
+support = "partial"
+years = [20, 23, 26]
+positive = ["language/class-new-virtual-secondary", "language/class-new-virtual-destroying-secondary"]
+boundary = ["language/class-new-virtual-explicit", "language/class-new-virtual-base", "language/class-new-virtual-unwind"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

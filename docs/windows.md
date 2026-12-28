@@ -456,6 +456,17 @@ two secondary bases. Its ABI receiver is the first of these bases and
 the other entry adjusts to that address. These tests use fixed-arity
 methods without virtual bases or virtual destructors.
 
+The [virtual destruction test](../tests/abi/msvc_virtual_delete.cpp)
+exchanges objects between MSVC and cfcpp in both directions, with
+directly linked objects or a provider DLL. The scalar deleting destructor adjusts a
+secondary pointer before destroying the complete object. Its flags
+distinguish an explicit destructor call (0), ordinary delete (1) and
+globally qualified delete (5). The test checks the size and address
+received by a class-specific deallocation function, including an implicit
+override in a larger derived class. This does not establish compatibility
+for vector deleting destructors, virtual base layouts or exception
+propagation between runtimes.
+
 The [RTTI test](../tests/abi/msvc_rtti.cpp) passes a live object through
 its primary and secondary base pointers. The SDK build of
 `x86_64-windows-msvc` emits a complete object locator at `vfptr[-1]`,

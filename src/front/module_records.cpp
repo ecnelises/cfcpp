@@ -1867,6 +1867,11 @@ void ModuleDeclarations::define_records(
     }
     observe_layout(ctx, r, "module");
     parser.complete_special_members(r);
+    if (r.virtual_destructor) {
+      parser.owner = &r;
+      parser.select_virtual_deallocation(r);
+      parser.owner = nullptr;
+    }
     for (auto method : r.methods) {
       if (!method->defaulted || !transfer_member(*method))
         continue;

@@ -481,12 +481,7 @@ void Parser::record_body(Record *r) {
     class_contracts.resize(contracts_start);
   }
   define_comparisons(*r);
-  if (r->virtual_destructor && !r->abstract) {
-    r->deallocation = select_deallocation(r->type, r->loc, false, false);
-    // Deletion through a base does not name the final overrider.
-    if (!r->destructor.deleted)
-      request_destruction(*r, r->loc, true);
-  }
+  select_virtual_deallocation(*r);
   // [class.mem.general] A nested class member function body is also a
   // complete-class context of the enclosing class. Keep the inner lookup
   // environment above, then parse bodies after the outer layout is known.

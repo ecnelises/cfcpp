@@ -73,12 +73,7 @@ void Parser::instantiate_members(const Template &def,
   merge_members(record);
   observe_layout(ctx, record, "definition");
   complete_special_members(record);
-  if (record.virtual_destructor && !record.abstract) {
-    record.deallocation =
-        select_deallocation(record.type, record.loc, false, false);
-    if (!record.destructor.deleted)
-      request_destruction(record, record.loc, true);
-  }
+  select_virtual_deallocation(record);
 }
 
 void Parser::instantiate_nested_types(const Template &def,

@@ -461,6 +461,7 @@ struct Record {
   bool explicit_specialization = false;
   Instantiation instantiation = Instantiation::Implicit;
   Function *deallocation = nullptr;
+  Function *global_deallocation = nullptr;
   SpecialMember default_ctor, destructor;
   bool const_default = false;
   bool const_copy = true, const_assignment = true;
