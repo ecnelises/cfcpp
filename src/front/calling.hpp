@@ -12,6 +12,9 @@ struct CallResult {
 struct CallingConvention {
   Target target;
   bool microsoft() const { return target.abi == Target::MSVC; }
+  bool microsoft_vbases(const Record &r) const;
+  // Index of the hidden complete-object flag, counting 'this' at zero.
+  std::optional<size_t> vbase_flag(const Function &f) const;
   ir::Type parameter(Ty type) const;
   CallResult result(Ty type, bool member, bool constructor) const;
   CallResult result(const Function &f) const {

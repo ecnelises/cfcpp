@@ -376,11 +376,11 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
          "E.copy.arguments");
   }
   if (method) {
-    auto name = method->symbol;
-    if (!assignment && as_base && !type->record->virtual_bases.empty())
-      name += ".base";
+    vector<int> args{dest, src};
+    auto name =
+        assignment ? method->symbol : constructor_entry(*method, as_base, args);
     auto result = CallingConvention{module.target}.result(*method);
-    external(name, result.type, {dest, src});
+    external(name, result.type, std::move(args));
     if (ctx.exceptions && !plan.no_throw && method->can_propagate)
       check_exception();
     return;

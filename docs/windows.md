@@ -707,6 +707,23 @@ Source execution with `--run` can use the Microsoft data layout
 without linking VCRuntime. The exception matcher and constant
 evaluator retain private type records.
 
+The [virtual base constructor test](../tests/abi/msvc_virtual_ctor.cpp)
+separates the constructor definition from the caller that constructs a
+complete object or a base subobject. For classes with non-polymorphic
+virtual bases the [Microsoft x64 entry](../src/front/calling.cpp)
+accepts one extra 32-bit argument. MSVC 19.52 places it last for fixed
+parameters and immediately after `this` for a variadic constructor,
+consistent with [Clang's Microsoft ABI](https://github.com/llvm/llvm-project/blob/main/clang/lib/CodeGen/MicrosoftCXXABI.cpp#L1457-L1476).
+Only a nonzero value initializes the shared storage. Delegation and
+copy or move construction preserve that choice. The two paths have
+independent cleanup state and share the parameter bindings.
+
+Both compilers took turns defining the constructor at both optimization
+levels. Eight mixed object links and four mixed DLL links ran successfully.
+The four cfcpp-only DLL runs also checked the separate base entry on
+`x86_64-windows`. Constructors using private vfptrs inside a virtual base
+still require cfcpp on both sides.
+
 The [virtual inheritance test](../tests/abi/msvc_virtual_bases.cpp)
 keeps object lifetime in the provider. Both compilers read and modify
 the same virtual base with non-virtual and virtual arms, a secondary

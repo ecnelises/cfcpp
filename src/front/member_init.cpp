@@ -72,7 +72,11 @@ Args Parser::member_prelude(Function *f, const Map<Expr> &init, Expr delegate,
           auto saved_base = initializing_base;
           if (field->is_base)
             initializing_base = field->type->record;
-          value = default_initialize(field->type, field->loc);
+          // A virtual base can be inherited through an intermediate
+          // class. Its omitted initializer belongs to this constructor,
+          // even when the first virtual edge is in another file.
+          value = default_initialize(
+              field->type, field->is_virtual_base ? f->loc : field->loc);
           initializing_base = saved_base;
         }
         if (!value && field->type->ref())

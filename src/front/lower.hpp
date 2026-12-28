@@ -78,7 +78,8 @@ struct Lower {
   void preconditions();
   void postconditions(int result);
   void normal_return(int result, const Loc &loc);
-  void bind_parameters(Function &f);
+  void function_body(Function &f);
+  int bind_parameters(Function &f);
   void contract(Expr e);
   void violation(Expr e, bool exception);
   std::unordered_map<Variable *, int> initializer_objects;
@@ -232,6 +233,7 @@ struct Lower {
   InheritedCall *inherited_call = nullptr;
   unsigned call_arguments(Expr e, Ty signature, size_t first, vector<int> &args,
                           bool indirect = false);
+  string constructor_entry(const Function &f, bool as_base, vector<int> &args);
   int call(Expr e, int destination = 0, vector<int> *arguments = nullptr,
            bool as_base = false);
   int external(const string &symbol, ir::Type t, vector<int> args);

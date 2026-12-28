@@ -42,6 +42,23 @@ bool register_result(const Record &r) {
 }
 } // namespace
 
+bool CallingConvention::microsoft_vbases(const Record &r) const {
+  // A construction vfptr in a virtual base still depends on private
+  // entries before the vbtable. Never use those with a foreign vbptr.
+  return microsoft() && r.has_vbptr() &&
+         std::ranges::none_of(r.virtual_bases, [](Variable *base) {
+           return base->type->record->polymorphic();
+         });
+}
+
+std::optional<size_t> CallingConvention::vbase_flag(const Function &f) const {
+  if (!f.ctor || !microsoft_vbases(*f.owner))
+    return std::nullopt;
+  // Fixed-arity constructors append the flag. For an ellipsis it
+  // follows 'this' so va_start still follows the last named parameter.
+  return f.variadic ? 1 : 1 + f.params.size();
+}
+
 ir::Type CallingConvention::parameter(Ty type) const {
   if (microsoft() && type->object())
     return record_parameter(type);

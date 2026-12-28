@@ -1,3 +1,4 @@
+#include "front/calling.hpp"
 #include "front/immediate.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
@@ -1177,17 +1178,28 @@ ir::Module lower_unit(Context &ctx) {
       Lower(ctx, module).finalize_all();
     }
   }
-  for (auto &f : ctx.functions)
-    if (f.body && !f.immediate && !f.imported &&
-        !ctx.dll_imports.contains(f.symbol) &&
-        f.instantiation != Instantiation::Declaration) {
-      Lower(ctx, module).function(f);
-      if ((f.ctor || f.dtor) && !f.owner->virtual_bases.empty())
-        Lower(ctx, module).function(f, true);
+  module.dll_imports = ctx.dll_imports;
+  CallingConvention abi{module.target};
+  for (auto &f : ctx.functions) {
+    bool separate = (f.ctor || f.dtor) && !f.owner->virtual_bases.empty() &&
+                    !abi.vbase_flag(f);
+    if (ctx.dll_imports.contains(f.symbol)) {
+      if (separate)
+        module.dll_imports.insert(f.symbol + ".base");
+      continue;
     }
+    if (!f.body || f.immediate || f.imported ||
+        f.instantiation == Instantiation::Declaration)
+      continue;
+    Lower(ctx, module).function(f);
+    if (separate) {
+      Lower(ctx, module).function(f, true);
+      if (ctx.dll_exports.contains(f.symbol))
+        module.dll_exports.insert(f.symbol + ".base");
+    }
+  }
   if (trace || ctx.opt.stacktrace)
     attach_stacktrace(ctx, module);
-  module.dll_imports = ctx.dll_imports;
   // An exported declaration can appear in every source including a
   // header. Only the object providing the definition contributes an
   // export directive, including for an otherwise unused inline function.

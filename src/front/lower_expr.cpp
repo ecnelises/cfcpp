@@ -662,6 +662,18 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
   return plan->add(out, start, std::move(regions), std::move(name), e->loc);
 }
 
+string Lower::constructor_entry(const Function &f, bool as_base,
+                                vector<int> &args) {
+  if (f.owner->virtual_bases.empty())
+    return f.symbol;
+  if (!eval)
+    if (auto index = CallingConvention{module.target}.vbase_flag(f)) {
+      args.insert(args.begin() + *index, b.literal(!as_base, ir::I32));
+      return f.symbol;
+    }
+  return as_base ? f.symbol + ".base" : f.symbol;
+}
+
 int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   bool indirect = e->kind == N::Indirect;
   bool member = indirect && e->arg()->kind == N::MemberAccess &&
@@ -738,8 +750,11 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     *arguments = args;
   b.loc = e->loc;
   auto symbol = indirect ? string{} : e->fn->symbol;
-  if (constructor && as_base && !e->fn->owner->virtual_bases.empty())
-    symbol += ".base";
+  if (constructor) {
+    auto size = args.size();
+    symbol = constructor_entry(*e->fn, as_base, args);
+    fixed += args.size() - size;
+  }
   auto id =
       b.emit(indirect ? ir::Indirect : ir::Call, result.type, std::move(args),
              0, signature->variadic ? int(fixed + 1) : 0, symbol);

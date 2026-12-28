@@ -913,8 +913,25 @@ void Lower::function(Function &f, bool as_base) {
   }
   if (f.coroutine)
     return outline_coroutine(f);
-  bind_parameters(f);
+  int complete = bind_parameters(f);
   preconditions();
+  if (complete) {
+    // Keep one incoming signature, including any unnamed arguments.
+    // Each path owns its constructor initializers, labels and cleanups.
+    int whole = b.label(), part = b.label();
+    b.branch(cast(complete, ir::I32, ir::Bool), whole, part);
+    b.mark(part);
+    Lower base = *this;
+    base.base_subobject = true;
+    base.function_body(f);
+    b.id = base.b.id;
+    b.label_id = base.b.label_id;
+    b.mark(whole);
+  }
+  function_body(f);
+}
+
+void Lower::function_body(Function &f) {
   if (f.dtor && !f.owner->is_union &&
       std::ranges::any_of(f.owner->fields, [](Variable *part) {
         return needs_destruction(part->type);
@@ -926,15 +943,15 @@ void Lower::function(Function &f, bool as_base) {
         f.body->arg()->text == "function")
       destructor_body = f.body->arg()->arg();
   }
-  if (f.ctor && !as_base)
+  if (f.ctor && !base_subobject)
     link_bases(object, f.owner);
   if (f.defaulted && transfer_member(f)) {
     auto param = f.non_object_parameters().front();
     if (f.explicit_object())
       object = locals.at(f.params.front());
     transfer(object, locals.at(param), f.owner->type, !f.ctor,
-             param->type->k == K::RRef, param->type->elem->is_const, as_base,
-             f.body);
+             param->type->k == K::RRef, param->type->elem->is_const,
+             base_subobject, f.body);
     if (!f.ctor) {
       postconditions(object);
       normal_return(object, f.loc);
@@ -956,7 +973,7 @@ void Lower::function(Function &f, bool as_base) {
     if (!defined.contains(label))
       fail(f.loc, "undefined label '" + label + "'", "E.jump");
 }
-void Lower::bind_parameters(Function &f) {
+int Lower::bind_parameters(Function &f) {
   CallingConvention abi{module.target};
   auto result = abi.result(f);
   auto argument = [&](ir::Type t) {
@@ -979,6 +996,10 @@ void Lower::bind_parameters(Function &f) {
       b.emit(ir::Store, ir::Void, {locals.at(f.self), object});
     }
   }
+  auto flag = eval ? std::nullopt : abi.vbase_flag(f);
+  int complete = 0;
+  if (flag && f.variadic)
+    complete = argument(ir::I32);
   for (auto v : f.params) {
     auto t = v->type;
     if (checked && t->indirect_value() && v->indeterminate)
@@ -1005,6 +1026,9 @@ void Lower::bind_parameters(Function &f) {
     if (!f.coroutine)
       bind_reflection(v);
   }
+  if (flag && !f.variadic)
+    complete = argument(ir::I32);
   parameters_end = live.size();
+  return complete;
 }
 } // namespace cf::front

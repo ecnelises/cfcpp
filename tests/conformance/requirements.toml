@@ -5173,6 +5173,14 @@ positive = ["modules/semantic-nested-args-greater", "modules/semantic-nested-arg
 negative = ["diagnostics/module-nested-args-greater", "diagnostics/module-nested-args-shift", "diagnostics/module-nested-args-less", "diagnostics/module-nested-args-grouped", "diagnostics/module-nested-args-query"]
 boundary = ["modules/semantic-nested-args-grouped", "modules/semantic-nested-args-query"]
 
+[virtual-ctor-most-derived]
+clause = "class.base.init"
+claim = "Only a complete constructor initializes the shared subobjects, including delegated and inherited calls and copies of a base."
+support = "partial"
+positive = ["language/virtual-ctor-delegate", "language/virtual-ctor-argument", "language/virtual-ctor-same", "language/virtual-ctor-wide", "language/virtual-ctor-varargs", "language/virtual-ctor-multiple", "language/virtual-ctor-inherited", "language/virtual-ctor-copy", "language/virtual-ctor-move", "language/virtual-ctor-twoarg"]
+negative = ["diagnostics/virtual-ctor-deleted", "diagnostics/virtual-ctor-private", "diagnostics/virtual-ctor-unavailable", "diagnostics/virtual-ctor-ambiguous", "diagnostics/virtual-ctor-unbound"]
+boundary = ["language/virtual-ctor-varzero", "language/virtual-ctor-value", "language/virtual-ctor-fail", "language/virtual-ctor-ignored", "language/virtual-ctor-array"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
