@@ -522,6 +522,7 @@ DependentClass::parse(Context &ctx, const Template &def,
   };
   while (!members.empty()) {
     ValueScope visible{.aliases = result->aliases};
+    ValueScope constraints{.fields = static_data, .aliases = result->aliases};
     if (members.front().is(";")) {
       members = members.subspan(1);
       continue;
@@ -1070,7 +1071,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           ValuePattern constraint_expr;
           if (tail < limit && members[tail].is("requires")) {
             if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                     false, visible))
+                                     false, constraints))
               return {};
           }
           if (tail + 2 != limit || !members[tail].is("=") ||
@@ -1214,14 +1215,14 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (!inner_def.constraint.empty()) {
         constraint_expr =
             DependentValue::parse(ctx, combined_def, inner_def.constraint,
-                                  ValueForm::Expression, visible);
+                                  ValueForm::Expression, constraints);
         if (!constraint_expr)
           return {};
       }
       if (tail < members.size() && members[tail].is("requires")) {
         ValuePattern extra;
         if (!parse_requires_expr(ctx, combined_def, members, tail, extra, false,
-                                 visible))
+                                 constraints))
           return {};
         if (constraint_expr) {
           auto both = std::make_shared<DependentValue>();
@@ -1356,7 +1357,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   false, visible))
+                                   false, constraints))
             return {};
         }
         if (tail < members.size() && members[tail].is("{")) {
@@ -1460,7 +1461,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   false, visible))
+                                   false, constraints))
             return {};
         }
         string del_reason;
@@ -1518,7 +1519,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   true, visible))
+                                   true, constraints))
             return {};
         }
         string del_reason;
@@ -1820,7 +1821,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           ValuePattern constraint_expr;
           if (tail < members.size() && members[tail].is("requires")) {
             if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                     false, visible))
+                                     false, constraints))
               return {};
           }
           if (tail + 3 < members.size() && members[tail].is("{")) {
@@ -2012,7 +2013,7 @@ DependentClass::parse(Context &ctx, const Template &def,
               ValuePattern constraint_expr;
               if (tail < members.size() && members[tail].is("requires")) {
                 if (!parse_requires_expr(ctx, def, members, tail,
-                                         constraint_expr, false, visible))
+                                         constraint_expr, false, constraints))
                   return {};
               }
               string del_reason;
@@ -2769,7 +2770,14 @@ void emit_canonical_value(Tokens &out, const Template &def,
   } else if (v.method_param) {
     emit_canonical_id(out, "__cf_mp_" + to_string(*v.method_param), v.loc);
   } else if (!v.object_name.empty()) {
+    // The image stores a path relative to the module. A global object
+    // can be hidden by a template parameter or a class member when the
+    // spelling is used again for constraint ordering.
+    if (!v.object_name.contains("::"))
+      out.push_back({Kind::Punct, "::", v.loc});
     emit_canonical_qualified(out, v.object_name, v.loc);
+  } else if (v.op.empty() && !v.field_name.empty()) {
+    emit_canonical_id(out, v.field_name, v.loc);
   } else if (v.op == "pack-expansion" && v.expansion && v.left) {
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, "...", v.loc});

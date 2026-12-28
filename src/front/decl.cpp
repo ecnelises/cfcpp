@@ -317,7 +317,7 @@ void Parser::using_decl() {
         declare_alias(name, t, loc, values);
         if (member && template_depth) {
           auto pattern = member_pattern(start, pos);
-          ctx.declarations.member_aliases[owner].push_back(
+          ctx.declarations.member_patterns[owner].push_back(
               {name, Tokens(pattern.begin(), pattern.end())});
         }
         break;
@@ -876,6 +876,33 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  "E.union.anonymous");
     if (spec.mutable_field)
       check_mutable(d.type, d.loc, d.function);
+    // Preserve the common specifiers but only this declarator, without
+    // its name. The initializer belongs to this declarator alone.
+    const auto declarator_end = pos;
+    auto remember_member = [&](Variable *variable, size_t initializer) {
+      if (!field || !template_depth)
+        return;
+      auto end = tokens.begin() + declarator_end;
+      auto id = std::find_if(
+          tokens.begin() + declarator_start, end, [&](const Token &t) {
+            return t.is(d.name) && t.loc.file == d.loc.file &&
+                   t.loc.line == d.loc.line && t.loc.column == d.loc.column;
+          });
+      if (id == end)
+        return;
+      auto specifiers = member_pattern(declaration_start + size_t(typedef_decl),
+                                       first_declarator);
+      auto index = size_t(id - tokens.begin());
+      auto prefix = member_pattern(declarator_start, index);
+      auto suffix = member_pattern(index + 1, declarator_end);
+      Tokens type(specifiers.begin(), specifiers.end());
+      type.insert(type.end(), prefix.begin(), prefix.end());
+      type.insert(type.end(), suffix.begin(), suffix.end());
+      auto value = member_pattern(initializer, pos);
+      ctx.declarations.member_patterns[owner].push_back(
+          {d.name, std::move(type), variable,
+           Tokens(value.begin(), value.end())});
+    };
     if (typedef_decl) {
       if (d.function && d.abbreviated())
         diagnostic(d.loc, "a typedef cannot declare a function template",
@@ -885,28 +912,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         diagnostic(d.loc, "a typedef cannot specify default arguments",
                    "E.param.default");
       declare_alias(d.name, d.type, d.loc, values);
-      if (field && owner && template_depth) {
-        // Separate declarators in a typedef share the specifier sequence.
-        auto specifiers =
-            member_pattern(declaration_start + 1, first_declarator);
-        Tokens pattern(specifiers.begin(), specifiers.end());
-        auto id = std::find_if(tokens.begin() + declarator_start,
-                               tokens.begin() + pos, [&](const Token &t) {
-                                 return t.is(d.name) &&
-                                        t.loc.file == d.loc.file &&
-                                        t.loc.line == d.loc.line &&
-                                        t.loc.column == d.loc.column;
-                               });
-        if (id != tokens.begin() + pos) {
-          auto index = size_t(id - tokens.begin());
-          auto prefix = member_pattern(declarator_start, index);
-          auto suffix = member_pattern(index + 1, pos);
-          pattern.insert(pattern.end(), prefix.begin(), prefix.end());
-          pattern.insert(pattern.end(), suffix.begin(), suffix.end());
-          ctx.declarations.member_aliases[owner].push_back(
-              {d.name, std::move(pattern)});
-        }
-      }
+      remember_member(nullptr, pos);
       continue;
     }
     if (d.function) {
@@ -1166,6 +1172,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
             "E.bitfield.unnamed");
     }
     bool equal = take("=");
+    const auto initializer_start = pos;
     bool direct = !equal && (is("{") || is("("));
     if (block_extern && (equal || direct))
       diagnostic(d.loc,
@@ -1265,6 +1272,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         auto init = capture_initializer(v->loc, false, equal);
         source.insert(source.end(), init.begin(), init.end());
       }
+      remember_member(v, initializer_start);
       source.push_back({Kind::Punct, ";", v->loc});
       ctx.static_definitions.emplace(
           v, StaticDefinition{
@@ -1324,6 +1332,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       init = braced();
     else if (equal)
       init = expression(2);
+    if (field && spec.is_static)
+      remember_member(v, initializer_start);
     namespace_initializer = previous_initializer;
     if (v->block_static)
       --static_init_depth;

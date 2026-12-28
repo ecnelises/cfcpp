@@ -853,13 +853,15 @@ struct DeclarationIndex {
   Map<Map<Point>> directives;
   Map<std::unordered_map<unsigned, Point>> introductions;
   FileSet using_names;
-  // Ordinary lookup uses the substituted type. Ordering a member must
-  // still see how an alias depends on the enclosing template parameters.
-  struct MemberAlias {
+  // Lookup sees a substituted declaration. Constraint ordering still needs
+  // the type and initializer as written in the enclosing template.
+  struct MemberPattern {
     string name;
-    Tokens pattern;
+    Tokens type;
+    Variable *variable = nullptr;
+    Tokens initializer;
   };
-  std::unordered_map<const Record *, vector<MemberAlias>> member_aliases;
+  std::unordered_map<const Record *, vector<MemberPattern>> member_patterns;
   void bind(Map<Point> &table, const string &path, const Loc &loc,
             unsigned import_point = 0);
   void introduce(const string &path, unsigned entity, const Loc &loc,

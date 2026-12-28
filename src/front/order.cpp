@@ -398,8 +398,12 @@ bool Parser::more_constrained(const Template &a, const Template &b,
             parameters.concepts.emplace(name, nullptr);
       }
     for (size_t i = 0; i < def.params.size(); ++i) {
+      // A method template parameter can hide a static member.
+      parameters.constants.erase(def.params[i].name);
+      parameters.parameter_type(def.params[i]);
       parameters.tokens[def.params[i].name] = {
           {Kind::Id, "$" + to_string(i), def.loc}};
+      parameters.tokens[def.params[i].name].front().template_parameter = true;
       if (def.params[i].template_kind == TemplateKind::Concept)
         parameters.concepts[def.params[i].name] = nullptr;
     }

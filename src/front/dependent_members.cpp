@@ -146,7 +146,7 @@ void Parser::instantiate_nested_types(const Template &def,
     member_access = a.access;
     alias(a.name, type, a.loc);
     if (!def.params.empty())
-      ctx.declarations.member_aliases[&record].push_back(
+      ctx.declarations.member_patterns[&record].push_back(
           {a.name, a.type.canonical_tokens(def)});
   }
 }
@@ -173,6 +173,10 @@ void Parser::instantiate_fields(const Template &def,
     v->is_static = record.type->unit_local;
     v->symbol = v->object_symbol(ctx);
     ctx.globals.emplace(id, v);
+    if (!def.params.empty())
+      ctx.declarations.member_patterns[&record].push_back(
+          {s.name, s.type.canonical_tokens(def), v,
+           s.value->canonical_tokens(def)});
     if (expr) {
       initialize_constant(*v, expr, false);
     } else {
@@ -320,7 +324,8 @@ void Parser::instantiate_methods(const Template &def,
     return constrained_overload(f, decl);
   };
   for (auto &eq : pattern.defaulted_eqs) {
-    if (eq.constraint_expr && !satisfies_pattern(def, *eq.constraint_expr))
+    if (eq.constraint_expr &&
+        !satisfies_pattern(def, *eq.constraint_expr, &record))
       continue;
     Function f;
     f.loc = eq.loc;
@@ -443,7 +448,8 @@ void Parser::instantiate_methods(const Template &def,
     constrained_overload(f, ta);
   }
   for (auto &td : pattern.dtors) {
-    if (td.constraint_expr && !satisfies_pattern(def, *td.constraint_expr))
+    if (td.constraint_expr &&
+        !satisfies_pattern(def, *td.constraint_expr, &record))
       continue;
     auto f = member(td);
     f.name = record.name + "::~" + unqualified(record.name);

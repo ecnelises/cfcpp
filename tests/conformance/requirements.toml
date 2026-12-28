@@ -5778,6 +5778,173 @@ positive = ["templates/constraint-member-pack-typedef-function", "templates/cons
 negative = ["diagnostics/constraint-member-pack-pointer-fixed"]
 boundary = ["templates/constraint-member-pack-list-callback", "templates/constraint-member-pack-callback-result", "templates/constraint-member-pack-typedef-callback-empty", "templates/constraint-member-pack-method"]
 
+[constraint-static-value]
+clause = "temp.dep.constexpr"
+claim = "A dependent static initializer gives a member a distinct identity from the value or expression used to initialize it."
+support = "partial"
+positive = ["templates/constraint-static-repeated", "templates/constraint-static-constant"]
+negative = ["diagnostics/constraint-static-parameter", "diagnostics/constraint-static-literal", "diagnostics/constraint-static-constant-parameter", "diagnostics/constraint-static-addition", "diagnostics/constraint-static-formula", "diagnostics/constraint-static-sum", "diagnostics/constraint-static-conversion", "diagnostics/constraint-static-parenthesized", "diagnostics/constraint-static-comparison"]
+boundary = ["templates/constraint-static-fixed-sum"]
+
+[constraint-static-identity]
+clause = "temp.constr.atomic"
+claim = "Qualification by the current specialization preserves the declaring member in a constant argument, even within arithmetic."
+support = "partial"
+positive = ["templates/constraint-static-injected", "templates/constraint-static-explicit", "templates/constraint-static-qualified-sum"]
+negative = ["diagnostics/constraint-static-concrete", "diagnostics/constraint-static-positions"]
+boundary = ["templates/constraint-static-class-alias", "templates/constraint-static-method", "templates/constraint-static-global-class", "templates/constraint-static-constant-qualified"]
+
+[constraint-static-indirect]
+clause = "temp.dep.constexpr"
+claim = "A second constant initialized by the first can inherit dependence without denoting the same entity."
+support = "partial"
+positive = ["templates/constraint-static-indirect-fixed", "templates/constraint-static-nested-fixed"]
+negative = ["diagnostics/constraint-static-indirect", "diagnostics/constraint-static-distinct", "diagnostics/constraint-static-distinct-qualified", "diagnostics/constraint-static-indirect-alias", "diagnostics/constraint-static-shadow"]
+boundary = ["templates/constraint-static-qualified-chain", "templates/constraint-static-global"]
+
+[constraint-static-declaration]
+clause = "temp.dep.constexpr"
+claim = "Determine dependence separately for the type and initializer of a static member, including each declarator of a list."
+support = "partial"
+positive = ["templates/constraint-static-list-fixed", "templates/constraint-static-list-sum"]
+negative = ["diagnostics/constraint-static-declared-type", "diagnostics/constraint-static-auto", "diagnostics/constraint-static-cast-type", "diagnostics/constraint-static-list-last", "diagnostics/constraint-static-list-type", "diagnostics/constraint-static-brace", "diagnostics/constraint-static-integral", "diagnostics/constraint-static-pack", "diagnostics/constraint-static-pack-empty"]
+boundary = ["templates/constraint-static-alias-fixed", "templates/constraint-static-variable-size"]
+
+[constraint-operand-type]
+clause = "temp.constr.atomic"
+claim = "A dependent sizeof or alignof argument preserves the declarator to which cv-qualification applies."
+support = "partial"
+positive = ["templates/constraint-operand-pointer-const", "templates/constraint-operand-pointer-postfix", "templates/constraint-operand-volatile"]
+negative = ["diagnostics/constraint-operand-pointed-to", "diagnostics/constraint-operand-cv"]
+boundary = ["templates/constraint-operand-nested", "templates/constraint-operand-callback", "templates/constraint-operand-indirect"]
+
+[constraint-operand-composition]
+clause = "temp.constr.atomic"
+claim = "Composition within a type query retains a pointer to an array or function and the other operands of arithmetic expressions."
+support = "partial"
+positive = ["templates/constraint-operand-array", "templates/constraint-operand-function", "templates/constraint-operand-addition", "templates/constraint-operand-prefix"]
+negative = ["diagnostics/constraint-operand-literal", "diagnostics/constraint-operand-fixed"]
+boundary = ["templates/constraint-operand-multiple", "templates/constraint-operand-group", "templates/constraint-operand-qualified-array"]
+
+[constraint-operand-member]
+clause = "temp.dep.constexpr"
+claim = "A qualified alias in a type query can be dependent even if its pointer size is known for the target."
+support = "partial"
+positive = ["templates/constraint-operand-injected", "templates/constraint-operand-nested-qualified"]
+negative = ["diagnostics/constraint-operand-initializer", "diagnostics/constraint-operand-expression"]
+boundary = ["templates/constraint-operand-fixed-alias", "templates/constraint-operand-qualified-fixed", "templates/constraint-operand-explicit-fixed"]
+
+[constraint-operand-size]
+clause = "temp.dep.constexpr"
+claim = "A declared object type can determine a fixed size despite a dependent initializer, while a dependent bound inside a queried array retains its identity."
+support = "partial"
+positive = ["templates/constraint-operand-object", "templates/constraint-operand-object-type"]
+negative = ["diagnostics/constraint-operand-array-fixed", "diagnostics/constraint-operand-array-formula"]
+boundary = ["templates/constraint-operand-grouped-object", "templates/constraint-operand-array-qualified"]
+
+[module-static-constraint-lookup]
+clause = "module.import"
+claim = "A named module binds an earlier class constant before a same-named namespace constant when restoring a trailing constraint."
+support = "partial"
+positive = ["modules/semantic-static-constraint-lookup", "modules/semantic-static-constraint-comparison", "modules/semantic-static-constraint-global", "modules/semantic-static-constraint-local"]
+negative = ["diagnostics/module-static-constraint-hidden", "diagnostics/module-static-constraint-unavailable"]
+boundary = ["modules/semantic-static-constraint-negation", "modules/semantic-static-constraint-disjunction", "modules/semantic-static-constraint-chain", "modules/semantic-static-constraint-fallback"]
+
+[module-static-constraint-initialization]
+clause = "temp.dep.constexpr"
+claim = "Imported constraints read the static value in their own class specialization, including values computed with a pack or declared with a placeholder."
+support = "partial"
+positive = ["modules/semantic-static-constraint-type", "modules/semantic-static-constraint-boolean", "modules/semantic-static-constraint-auto", "modules/semantic-static-constraint-brace"]
+negative = ["diagnostics/module-static-constraint-empty"]
+boundary = ["modules/semantic-static-constraint-list", "modules/semantic-static-constraint-pack"]
+
+[module-static-constraint-method]
+clause = "module.import"
+claim = "Ordinary, static and immediate functions and member templates can use an earlier constant in their associated constraints after import."
+support = "partial"
+positive = ["modules/semantic-static-constraint-static", "modules/semantic-static-constraint-immediate", "modules/semantic-static-constraint-method-head"]
+negative = ["diagnostics/module-static-constraint-hidden"]
+boundary = ["modules/semantic-static-constraint-method-order"]
+
+[module-static-constraint-special]
+clause = "module.import"
+claim = "Special members can use an earlier static member in their eligibility checks after separate compilation."
+support = "partial"
+positive = ["modules/semantic-static-constraint-constructor", "modules/semantic-static-constraint-copy", "modules/semantic-static-constraint-move", "modules/semantic-static-constraint-assignment"]
+boundary = ["modules/semantic-static-constraint-default-copy", "modules/semantic-static-constraint-move-assignment", "modules/semantic-static-constraint-equality"]
+
+[module-static-mapping-identity]
+clause = "temp.constr.order"
+claim = "Imported class constants retain symbolic dependence across a chain of initializers and through the declared type of each member."
+support = "partial"
+positive = ["modules/semantic-static-mapping-fixed", "modules/semantic-static-mapping-folded"]
+negative = ["diagnostics/module-static-mapping-fixed-value", "diagnostics/module-static-mapping-distinct", "diagnostics/module-static-mapping-indirect", "diagnostics/module-static-mapping-member-type"]
+boundary = ["modules/semantic-static-mapping-list-fixed"]
+
+[module-static-mapping-query]
+clause = "temp.dep.constexpr"
+claim = "An imported constant initialized by a dependent type query or pack length remains dependent during ordering."
+support = "partial"
+positive = ["modules/semantic-static-mapping-alias-fixed"]
+negative = ["diagnostics/module-static-mapping-query", "diagnostics/module-static-mapping-alias", "diagnostics/module-static-mapping-empty-order"]
+boundary = ["modules/semantic-static-mapping-object"]
+
+[module-static-mapping-global]
+clause = "module.import"
+claim = "A semantic image preserves global qualification when a static member hides the namespace object used in a constraint."
+support = "partial"
+positive = ["modules/semantic-static-mapping-global-literal", "modules/semantic-static-mapping-global-initializer"]
+negative = ["diagnostics/module-static-mapping-hidden", "diagnostics/module-static-mapping-hidden-first", "diagnostics/module-static-mapping-hidden-sum", "diagnostics/module-static-mapping-global-member", "diagnostics/module-static-mapping-global-different"]
+boundary = ["modules/semantic-static-mapping-fixed-global", "modules/semantic-static-mapping-equal-sum"]
+
+[module-static-mapping-qualification]
+clause = "temp.constr.atomic"
+claim = "A global object and a template parameter keep separate identities in an imported constraint, also when the argument is composed."
+support = "partial"
+positive = ["modules/semantic-static-mapping-parameter-fixed", "modules/semantic-static-mapping-namespace"]
+negative = ["diagnostics/module-static-mapping-parameter", "diagnostics/module-static-mapping-parameter-sum", "diagnostics/module-static-mapping-parameter-cast", "diagnostics/module-static-mapping-namespace-member"]
+boundary = ["modules/semantic-static-mapping-parameter-size"]
+
+[constraint-measure-parameter]
+clause = "temp.dep.constexpr"
+claim = "The fixed declared type of a constant parameter determines its size in a mapping. A dependent or deduced type retains the written operand."
+support = "partial"
+positive = ["templates/constraint-measure-parameter", "templates/constraint-measure-boolean", "templates/constraint-measure-alias"]
+negative = ["diagnostics/constraint-measure-placeholder", "diagnostics/constraint-measure-dependent", "diagnostics/constraint-measure-different"]
+boundary = ["templates/constraint-measure-group", "templates/constraint-measure-unary", "templates/constraint-measure-pointer"]
+
+[constraint-measure-expression]
+clause = "expr.sizeof"
+claim = "Determine the type of unevaluated arithmetic on fixed scalar operands without using a specialization value."
+support = "partial"
+positive = ["templates/constraint-measure-sum", "templates/constraint-measure-conditional", "templates/constraint-measure-two"]
+negative = ["diagnostics/constraint-measure-mixed"]
+boundary = ["templates/constraint-measure-arithmetic"]
+
+[constraint-measure-member]
+clause = "temp.dep.constexpr"
+claim = "An enclosing parameter or static member can have a known type in a size query that initializes another member."
+support = "partial"
+positive = ["templates/constraint-measure-class", "templates/constraint-measure-member", "templates/constraint-measure-initializer"]
+negative = ["diagnostics/constraint-measure-type-operand", "diagnostics/constraint-measure-class-placeholder"]
+boundary = ["templates/constraint-measure-unary-member", "templates/constraint-measure-initializer-sum"]
+
+[constraint-measure-method]
+clause = "temp.constr.atomic"
+claim = "Member templates retain the declared types and positions of constant parameters when comparing mappings."
+support = "partial"
+positive = ["templates/constraint-measure-method"]
+negative = ["diagnostics/constraint-measure-method-pointer", "diagnostics/constraint-measure-method-placeholder"]
+boundary = ["templates/constraint-measure-method-sum"]
+
+[constraint-measure-composition]
+clause = "temp.dep.constexpr"
+claim = "A concept can pass the size of its own constant parameter to a second concept."
+support = "partial"
+positive = ["templates/constraint-measure-concept", "templates/constraint-measure-concept-expression"]
+negative = ["diagnostics/constraint-measure-concept-placeholder"]
+boundary = ["templates/constraint-measure-shadow", "templates/constraint-measure-enum"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

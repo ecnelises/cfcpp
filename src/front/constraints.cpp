@@ -174,7 +174,8 @@ bool Parser::eligible(Function *method) {
       p.expand_packs();
     method->constraint_satisfied =
         saved.semantic_body
-            ? p.satisfies_pattern(*saved.semantic_def, *saved.semantic_body)
+            ? p.satisfies_pattern(*saved.semantic_def, *saved.semantic_body,
+                                  saved.owner)
             : p.constraint_expression(p.tokens);
   } catch (const Error &error) {
     saved.evaluating = false;
@@ -336,7 +337,8 @@ bool Parser::check_constraint(const Template *pattern, string_view key) {
   }
 }
 bool Parser::satisfies_pattern(const Template &def,
-                               const DependentValue &constraint) {
+                               const DependentValue &constraint,
+                               Record *member_owner) {
   auto eval = [&](auto &&visit, const DependentValue &v,
                   const Scope &scope) -> bool {
     bool fold = ctx.opt.dialect.year >= 26 && v.op == "fold" && v.expansion &&
@@ -400,7 +402,10 @@ bool Parser::satisfies_pattern(const Template &def,
       return part.satisfied(result);
     }
     try {
-      auto value = require_input(v.substitute(ctx, def, scope));
+      // A constraint defined in a class can use an earlier static member.
+      // Substitute in that specialization, independent of the call site.
+      auto value = require_input(v.substitute(
+          ValueSubstitution{ctx, def, scope, nullptr, member_owner}));
       if (!value->type || value->type->k != K::Bool)
         diagnostic(value->loc, "constraint expression must be of type bool",
                    "E.constraint.type");

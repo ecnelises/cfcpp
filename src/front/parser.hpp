@@ -402,7 +402,8 @@ class Parser {
   Ty constant_type(const Template &def, const DependentType &pattern,
                    Expr &auto_init, bool direct, Ty &replacement,
                    const Loc &loc);
-  bool satisfies_pattern(const Template &def, const DependentValue &constraint);
+  bool satisfies_pattern(const Template &def, const DependentValue &constraint,
+                         Record *member_owner = nullptr);
   void save_default(Variable *v, DelayedBody saved);
   Tokens capture_initializer(const Loc &loc, bool parameter, bool equal);
   void save_default(Variable *field, bool equal);
@@ -700,6 +701,12 @@ class Parser {
   bool check_constraint(const Template *pattern, string_view key);
   bool constraint_expression(const Tokens &source);
   void enclosing_mappings(const Template &def, NormalizedArguments &args) const;
+  Tokens member_variables(const Template &def, Tokens tokens,
+                          const NormalizedArguments &args,
+                          unsigned depth) const;
+  Tokens value_operands(const Template &def, Tokens tokens,
+                        const NormalizedArguments &args, unsigned depth,
+                        bool project) const;
   bool more_constrained(const Template &a, const Template &b,
                         bool strict = true) const;
   Expr requires_expression();

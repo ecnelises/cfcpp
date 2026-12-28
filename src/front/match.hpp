@@ -45,8 +45,18 @@ struct NormalizedArguments {
     const Record *record;
     Tokens type;
     Map<Tokens> members;
+    Map<string> variables;
   };
   vector<Instance> enclosing;
+  // A member or constant parameter can have a dependent value but a
+  // fixed type for an unevaluated operand.
+  Map<Ty> object_types;
+  void parameter_type(const TemplateParam &param) {
+    if (param.value_type && !param.pack)
+      object_types[param.name] = param.value_type;
+    else
+      object_types.erase(param.name);
+  }
 };
 
 struct TemplateValue {

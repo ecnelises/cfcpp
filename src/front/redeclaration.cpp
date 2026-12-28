@@ -833,6 +833,17 @@ void inject_class(const Parser &parser, const Template &def,
   args.enclosing.push_back({&record, std::move(type), {}});
 }
 
+bool depends_on_binding(Spelling tokens, const NormalizedArguments &args) {
+  bool qualified = false;
+  for (auto &token : tokens) {
+    if (!qualified && args.tokens.contains(token.text) &&
+        !args.constants.contains(token.text))
+      return true;
+    qualified = selector(token) || (qualified && token.is("template"));
+  }
+  return false;
+}
+
 bool match_owner_type(const Tokens &raw_obj, const Record *owner, bool &out_c,
                       bool &out_v, string &out_ref) {
   auto obj = raw_obj;
@@ -895,6 +906,178 @@ bool match_owner_type(const Tokens &raw_obj, const Record *owner, bool &out_c,
 }
 } // namespace
 
+// [temp.dep.type] Resolve a qualified variable using its whole
+// symbolic qualifier. Different written template-ids can select the same
+// concrete record without designating the current instantiation.
+Tokens Parser::member_variables(const Template &def, Tokens tokens,
+                                const NormalizedArguments &args,
+                                unsigned depth) const {
+  if (depth >= 16 || args.enclosing.empty() ||
+      std::ranges::find(tokens, "::", &Token::text) == tokens.end())
+    return tokens;
+  Parser input(ctx, std::move(tokens));
+  Tokens out;
+  while (!input.done()) {
+    auto start = input.pos;
+    if (start) {
+      auto &prev = input.tokens[start - 1];
+      if (selector(prev) ||
+          (input.is("::") && (prev.id() || prev.is(">") || prev.is(">>")))) {
+        out.push_back(input.pop());
+        continue;
+      }
+    }
+    size_t i = size_t(input.is("::"));
+    while (input.peek(i).id()) {
+      ++i;
+      if (input.is("<", i))
+        i = input.following_scope(i);
+      if (!i || !input.is("::", i) || !input.peek(i + 1).id())
+        break;
+      auto &id = input.peek(i + 1);
+      if (std::ranges::any_of(args.enclosing, [&](const auto &scope) {
+            return scope.variables.contains(id.text);
+          })) {
+        Tokens prefix(input.tokens.begin() + start,
+                      input.tokens.begin() + start + i);
+        try {
+          auto type =
+              normalize_template_type(def, std::move(prefix), depth + 1, &args);
+          if (auto instance = current_instance(args, type)) {
+            auto at = instance->variables.find(id.text);
+            if (at != instance->variables.end()) {
+              out.push_back({Kind::Id, at->second, id.loc});
+              input.pos += i + 2;
+              break;
+            }
+          }
+        } catch (const Error &) {
+          // A comparison can also start with an identifier and '<'.
+          break;
+        }
+      }
+      ++i;
+    }
+    if (input.pos == start)
+      out.push_back(input.pop());
+  }
+  return out;
+}
+
+// [temp.dep.constexpr] A type operand is composed at its declarator-id,
+// including cv qualifiers and layers on an alias. For sizeof on a variable
+// a fixed declared type suffices even when the initializer is dependent.
+Tokens Parser::value_operands(const Template &def, Tokens tokens,
+                              const NormalizedArguments &args, unsigned depth,
+                              bool project) const {
+  if (depth >= 16 || std::ranges::none_of(tokens, [](auto &t) {
+        return t.is("sizeof") || t.is("alignof");
+      })) {
+    if (project)
+      replace_tokens(tokens, args.tokens);
+    return tokens;
+  }
+  Parser input(ctx, std::move(tokens));
+  Tokens out;
+  size_t begin = 0;
+  auto emit = [&](size_t end) {
+    Tokens part(input.tokens.begin() + begin, input.tokens.begin() + end);
+    if (project)
+      replace_tokens(part, args.tokens);
+    out.insert(out.end(), part.begin(), part.end());
+  };
+  // For arithmetic on values of known type, let the ordinary expression
+  // parser handle promotions in an unevaluated context. Do not install
+  // the actual template arguments or invent a constant for an array bound.
+  auto expression_type = [&](Spelling operand, bool grouped) -> Ty {
+    if (args.object_types.empty() || operand.empty())
+      return nullptr;
+    Scope scope;
+    for (auto &t : operand) {
+      if (!t.id() || keyword(t.text))
+        continue;
+      auto at = args.object_types.find(t.text);
+      if (at == args.object_types.end() || !at->second->scalar())
+        return nullptr;
+      if (!scope.vars.contains(t.text))
+        scope.vars[t.text] =
+            ctx.variable(t.text, at->second, t.loc, Storage::Parameter);
+    }
+    if (scope.vars.empty())
+      return nullptr;
+    Parser probe(ctx, Tokens(operand.begin(), operand.end()));
+    probe.scopes.push_back(std::move(scope));
+    probe.unevaluated = 1;
+    probe.template_depth = template_depth + 1;
+    auto expr = grouped ? probe.expression() : probe.prefix();
+    if (!expr || !expr->type || expr->bit_field() || (grouped && !probe.done()))
+      return nullptr;
+    if (!grouped)
+      input.pos += probe.pos;
+    return expr->type;
+  };
+  while (!input.done()) {
+    auto op = input.pop();
+    if ((!op.is("sizeof") && !op.is("alignof")) || input.is("..."))
+      continue;
+    auto first = input.pos;
+    Tokens type;
+    try {
+      if (!input.is("(")) {
+        auto known =
+            expression_type(Spelling(input.tokens).subspan(first), false);
+        if (!known)
+          continue;
+        type = type_to_tokens(known, op.loc);
+      } else {
+        auto operand = input.group("(", ")");
+        if (operand.empty())
+          continue;
+        auto id = Spelling(operand);
+        while (id.size() >= 3 && id.front().is("(") && id.back().is(")"))
+          id = id.subspan(1, id.size() - 2);
+        if (id.size() == 1) {
+          auto at = args.object_types.find(id.front().text);
+          if (at != args.object_types.end())
+            type = type_to_tokens(at->second, op.loc);
+        }
+        if (type.empty()) {
+          Parser probe(ctx, operand);
+          probe.scopes = def.environment;
+          probe.owner = def.owner;
+          probe.ns = def.scope;
+          auto param = std::ranges::find(def.params, operand.front().text,
+                                         &TemplateParam::name);
+          if (op.is("sizeof") &&
+              !(param != def.params.end() ? param->type : probe.type_start())) {
+            auto known = expression_type(operand, true);
+            if (!known)
+              continue;
+            type = type_to_tokens(known, op.loc);
+          } else {
+            type = normalize_template_type(def, std::move(operand), depth + 1,
+                                           &args);
+            // Preserve dependent syntax in the original scope until projection.
+            if (!project &&
+                std::ranges::any_of(type, &Token::template_parameter))
+              continue;
+          }
+        }
+      }
+    } catch (const Error &) {
+      // An operand can require bindings only available at satisfaction.
+      continue;
+    }
+    emit(first);
+    out.push_back({Kind::Punct, "(", op.loc});
+    out.insert(out.end(), type.begin(), type.end());
+    out.push_back({Kind::Punct, ")", op.loc});
+    begin = input.pos;
+  }
+  emit(input.tokens.size());
+  return out;
+}
+
 // [temp.constr.atomic] Use the same enclosing positions as declaration
 // matching. Substituting X<int>::T as int here would order overloads
 // differently for different specializations of X.
@@ -902,13 +1085,20 @@ void Parser::enclosing_mappings(const Template &def,
                                 NormalizedArguments &args) const {
   if (!def.owner)
     return;
-  for (auto &[name, slot] : enclosing_parameters(def))
-    args.tokens[name] = {{Kind::Id, slot, def.loc}};
+  for (auto &scope : def.environment)
+    if (auto head = scope.parameter_head)
+      for (auto &param : head->params)
+        args.parameter_type(param);
+  for (auto &[name, slot] : enclosing_parameters(def)) {
+    Token id{Kind::Id, slot, def.loc};
+    id.template_parameter = true;
+    args.tokens[name] = {std::move(id)};
+  }
   if (args.tokens.empty())
     return;
 
-  // Only expand aliases used in a constraint. Follow references back to
-  // earlier aliases, then compose the mappings in declaration order.
+  // Follow references in constraints back to earlier declarations,
+  // then compose only the required mappings in declaration order.
   FileSet names;
   auto collect = [&](const Tokens &tokens) {
     for (auto &t : tokens)
@@ -920,40 +1110,75 @@ void Parser::enclosing_mappings(const Template &def,
   vector<const Record *> owners;
   for (auto *r = def.owner; r; r = r->enclosing) {
     owners.push_back(r);
-    auto saved = ctx.declarations.member_aliases.find(r);
-    if (saved == ctx.declarations.member_aliases.end())
+    auto saved = ctx.declarations.member_patterns.find(r);
+    if (saved == ctx.declarations.member_patterns.end())
       continue;
     auto &members = saved->second;
     for (auto i = members.size(); i > 0; --i)
-      if (names.contains(members[i - 1].name))
-        collect(members[i - 1].pattern);
+      if (names.contains(members[i - 1].name)) {
+        collect(members[i - 1].type);
+        collect(members[i - 1].initializer);
+      }
   }
 
   size_t count = 0;
   std::ranges::reverse(owners);
   for (auto *r : owners) {
     inject_class(*this, def, *r, args);
-    auto saved = ctx.declarations.member_aliases.find(r);
-    if (saved == ctx.declarations.member_aliases.end())
+    auto saved = ctx.declarations.member_patterns.find(r);
+    if (saved == ctx.declarations.member_patterns.end())
       continue;
-    for (auto &alias : saved->second) {
-      if (!names.contains(alias.name))
+    for (auto &member : saved->second) {
+      auto &name = member.name;
+      if (!names.contains(name))
         continue;
-      bool qualified = false, dependent = false;
-      for (auto &token : alias.pattern) {
-        if (!qualified && args.tokens.contains(token.text)) {
+      auto current =
+          !args.enclosing.empty() && args.enclosing.back().record == r
+              ? &args.enclosing.back()
+              : nullptr;
+      bool dependent = depends_on_binding(member.type, args);
+      if (auto *var = member.variable) {
+        // [temp.dep.constexpr] A dependent initializer makes the name a
+        // value-dependent expression. It does not make its mapping equal
+        // to that of the initializer or to its concrete value.
+        auto init = member_variables(def, member.initializer, args, 0);
+        init = value_operands(def, std::move(init), args, 0, false);
+        bool value_dependent =
+            dependent || init.empty() || depends_on_binding(init, args);
+        if (value_dependent &&
+            std::ranges::find(member.type, "auto", &Token::text) !=
+                member.type.end())
           dependent = true;
-          break;
-        }
-        qualified = selector(token) || (qualified && token.is("template"));
+        string scope = current ? key(current->type, {}) : r->name;
+        auto symbol = "$member(" + scope + "::" + name + ")";
+        if (current)
+          current->variables[name] = symbol;
+        auto bind = [&](const string &id) {
+          Token token{Kind::Id, symbol, def.loc};
+          token.template_parameter = value_dependent;
+          args.tokens[id] = {std::move(token)};
+          if (value_dependent)
+            args.constants.erase(id);
+          else
+            args.constants[id] = var;
+          if (dependent)
+            args.object_types.erase(id);
+          else
+            args.object_types[id] = var->type;
+        };
+        bind(name);
+        bind(symbol);
+        continue;
       }
+      args.constants.erase(name);
+      args.object_types.erase(name);
       Tokens mapped;
       if (dependent) {
-        mapped = normalize_template_type(def, alias.pattern, 0, &args);
-        args.tokens[alias.name] = mapped;
+        mapped = normalize_template_type(def, member.type, 0, &args);
+        args.tokens[name] = mapped;
       } else {
-        args.tokens.erase(alias.name);
-        auto fixed = ctx.names.find(r->name + "::" + alias.name);
+        args.tokens.erase(name);
+        auto fixed = ctx.names.find(r->name + "::" + name);
         if (fixed == ctx.names.end())
           continue;
         mapped = type_to_tokens(fixed->second, def.loc);
@@ -962,8 +1187,8 @@ void Parser::enclosing_mappings(const Template &def,
       if (count > 1000000)
         diagnostic(def.loc, "constraint alias expansion limit exceeded",
                    "E.constraint.complexity");
-      if (!args.enclosing.empty() && args.enclosing.back().record == r)
-        args.enclosing.back().members[alias.name] = std::move(mapped);
+      if (current)
+        current->members[name] = std::move(mapped);
     }
   }
 }
@@ -1110,18 +1335,26 @@ Tokens TemplateMatch::Normalizer::project(const Tokens &tokens,
     return parser.normalize_template_type(head, tokens, depth, &source);
   Tokens result;
   if (!param->type) {
-    if (auto value = constant(tokens, source, *param))
+    mapped.parameter_type(*param);
+    auto expression = parser.member_variables(head, tokens, source, depth);
+    if (!source.enclosing.empty() || !source.object_types.empty())
+      expression = parser.value_operands(head, std::move(expression), source,
+                                         depth, false);
+    if (auto value = constant(expression, source, *param))
       return {std::move(*value)};
     if (param->pack)
       mapped.constant_packs[param->name].push_back(nullptr);
     // Composition substitutes expression trees. Keep an operand grouped
     // when it is inserted into an enclosing arithmetic expression.
-    if (tokens.size() > 1 && !tokens.back().is("...")) {
-      auto expr = DependentValue::parse(parser.ctx, head, tokens);
+    if (expression.size() > 1 && !expression.back().is("...")) {
+      auto expr = DependentValue::parse(parser.ctx, head, expression);
       if (expr && expr->right &&
           (expr->op == "?:" || DependentValue::operation(expr->op, false)))
         result = expr->canonical_tokens(head);
     }
+    if (result.empty())
+      result = std::move(expression);
+    return parser.value_operands(head, std::move(result), source, depth, true);
   } else if (param->template_kind == TemplateKind::Type && !tokens.empty()) {
     // [temp.local] As a template template argument an injected-class-name
     // denotes the template itself.
@@ -1135,8 +1368,7 @@ Tokens TemplateMatch::Normalizer::project(const Tokens &tokens,
         return {{Kind::Id, ref->fixed->deduction->name, tokens.front().loc}};
     }
   }
-  if (result.empty())
-    result = tokens;
+  result = tokens;
   replace_tokens(result, source.tokens);
   return result;
 }

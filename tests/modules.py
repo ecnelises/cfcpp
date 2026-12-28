@@ -3537,6 +3537,31 @@ export template<class... Ts>
                     lines = (self.sources / "units" / (module + ".cppm")).read_text().splitlines()
                     self.assertIn(declaration, lines[location["line"] - 1])
 
+        def test_semantic_static_constraints(self):
+            for name in ("copy", "assignment", "constructor", "fallback", "list",
+                         "method-head", "method-order", "pack", "global", "lookup"):
+                with self.subTest(case=name):
+                    case = "semantic-static-constraint-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+
+            # The last module has both a namespace Q and a static Q. Bind
+            # the latter independently in two specializations of the same image.
+            flags = ("--target=vm", "-std=c++20")
+            self.write("use.cpp", "import semantic_static_constraint_lookup;\n"
+                       "int main() { return X<0>{}.f() == 1 ? X<4>{}.f() : 0; }")
+            self.check_result(*flags, "--module-file=api.cfmi", "use.cpp")
+            image = json.loads((self.path / "api.cfmi").read_text())
+            templates = image["units"][0]["declarations"]["templates"]
+            cls, = [t for t in templates if t["name"] == "X"]
+            method = cls["record"]["methods"][0]
+            use = method["constraint_expr"]["arguments"][0]["expression"]
+            self.assertEqual((use["kind"], use["name"]), ("field", "Q"))
+            use["name"] = "missing"
+            self.write("bad.cfmi", json.dumps(image))
+            self.write("unused.cpp", "import semantic_static_constraint_lookup;")
+            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                            "--module-file=bad.cfmi", "unused.cpp")
+
         def test_semantic_transfer_constraints(self):
             for name in ("copy-fallback", "move-copy-fallback", "copy-trivial-strong",
                          "move-inhibit-copy", "copy-assign-disabled", "move-assign-no-trivial"):

@@ -3721,8 +3721,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             ValuePattern constraint_expr;
             if (!eq.get("constraint_expr").null())
-              constraint_expr =
-                  reader.value(eq.at("constraint_expr"), entry.parameters);
+              constraint_expr = reader.value(eq.at("constraint_expr"),
+                                             entry.parameters, static_data);
             bool is_spaceship =
                 !eq.get("spaceship").null() && eq.at("spaceship").boolean();
             string ordering;
@@ -3829,8 +3829,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                   reader.value(crow.at("noexcept_expr"), entry.parameters);
             }
             if (!crow.get("constraint_expr").null())
-              tc.constraint_expr =
-                  reader.value(crow.at("constraint_expr"), entry.parameters);
+              tc.constraint_expr = reader.value(crow.at("constraint_expr"),
+                                                entry.parameters, static_data);
             reader.parameters(crow, entry.parameters, tc.params,
                               ParameterForm::Ordinary);
             FileSet seen_fields;
@@ -3899,8 +3899,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             ValuePattern constraint_expr;
             if (!arow.get("constraint_expr").null())
-              constraint_expr =
-                  reader.value(arow.at("constraint_expr"), entry.parameters);
+              constraint_expr = reader.value(arow.at("constraint_expr"),
+                                             entry.parameters, static_data);
             string del_msg;
             if (!arow.get("deletion_message").null()) {
               del_msg = arow.at("deletion_message").str();
@@ -3927,8 +3927,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             ValuePattern constraint_expr;
             if (!drow.get("constraint_expr").null())
-              constraint_expr =
-                  reader.value(drow.at("constraint_expr"), entry.parameters);
+              constraint_expr = reader.value(drow.at("constraint_expr"),
+                                             entry.parameters, static_data);
             ValuePattern body_val;
             if (!drow.get("body").null()) {
               require(!is_defaulted && !is_deleted);
@@ -3983,8 +3983,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             ValuePattern constraint_expr;
             if (!mrow.get("constraint_expr").null())
-              constraint_expr =
-                  reader.value(mrow.at("constraint_expr"), entry.parameters);
+              constraint_expr = reader.value(mrow.at("constraint_expr"),
+                                             entry.parameters, static_data);
             K ref_qualifier = K::Void;
             if (!mrow.get("ref").null()) {
               auto &rk = mrow.at("ref").str();
@@ -4108,8 +4108,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                   reader.value(mtrow.at("noexcept_expr"), combined_params);
             }
             if (!mtrow.get("constraint_expr").null())
-              mt.constraint_expr =
-                  reader.value(mtrow.at("constraint_expr"), combined_params);
+              mt.constraint_expr = reader.value(mtrow.at("constraint_expr"),
+                                                combined_params, static_data);
             auto cur_method_pack =
                 reader.parameters(mtrow, combined_params, mt.params,
                                   ParameterForm::MemberTemplate);
