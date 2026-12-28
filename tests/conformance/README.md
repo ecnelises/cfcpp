@@ -193,9 +193,13 @@ with `/Zc:__cplusplus`, `/Zc:preprocessor`, `/permissive-` and `/utf-8`.
 It tries the published edition switch before `c++23preview` or
 `c++latest`. An ignored option does not count as a supported edition.
 The report records the selected options, macro values and compiler version.
-Provisional C++26 modes require `--reference-draft`. The driver builds
-module interfaces in fixture order and passes their IFC files to later
-units using [`/reference`](https://learn.microsoft.com/en-us/cpp/build/reference/module-reference).
+Provisional C++26 modes require `--reference-draft`. For each `.cppm`
+unit the driver reads the provider reported by [`/scanDependencies`](https://learn.microsoft.com/en-us/cpp/build/reference/scandependencies).
+It builds interfaces with `/interface` and implementation partitions
+with [`/internalPartition`](https://learn.microsoft.com/en-us/cpp/build/reference/internal-partition).
+The driver passes their IFC files to later units in fixture order
+using [`/reference`](https://learn.microsoft.com/en-us/cpp/build/reference/module-reference).
+A scanner or provider failure counts as a reference error.
 For a negative case it checks the source and line of an error and records
 the diagnostic code. A warning, a note or an internal compiler failure
 cannot satisfy that check.

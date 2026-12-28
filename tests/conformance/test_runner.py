@@ -1459,14 +1459,33 @@ class TestHarness(unittest.TestCase):
 
     def test_msvc_reference(self):
         case = replace(self.case, mode="run", code="", stdout="ok\n", result=42, stdin="data",
-                       units=(("m.cppm", "a" * 64), ("impl.cppu", "b" * 64)))
+                       units=(("part.cppm", "c" * 64), ("m.cppm", "a" * 64),
+                              ("impl.cppu", "b" * 64)))
         job, = schedule([case], "host", [], [0], "cl.exe", reference_kind="msvc")
         self.assertEqual(job.level, 0)
         built = CompletedProcess([], 0, b"", b"")
         ran = CompletedProcess([], 42, b"ok\r\n", b"")
-        with patch("runner.limits.capture", side_effect=[built] * 3 + [ran]) as compiler:
+
+        def capture(args, *unused, **kwargs):
+            if "/scanDependencies" in args:
+                out = args[args.index("/scanDependencies") + 1]
+                partition = args[-1].name == "part.cppm"
+                unit = {"logical-name": "m:hidden" if partition else "m",
+                        "is-interface": not partition}
+                out.write_text(json.dumps({"rules": [{"provides": [unit]}]}),
+                               encoding="utf-8-sig")
+            return built if len(args) > 1 else ran
+
+        with patch("runner.limits.capture", side_effect=capture) as compiler:
             self.assertEqual(run_one(job, Path("."), "host", 20).status, "PASS")
-        module, implementation, main, execute = compiler.call_args_list
+        scan, part, scan_module, module, implementation, main, execute = compiler.call_args_list
+        self.assertIn("/scanDependencies", scan.args[0])
+        self.assertIn("/internalPartition", part.args[0])
+        self.assertIn("/ifcOutput", part.args[0])
+        self.assertNotIn("/interface", part.args[0])
+        self.assertIn("/scanDependencies", scan_module.args[0])
+        self.assertIn("/reference", module.args[0])
+        self.assertEqual(main.args[0].count("/reference"), 2)
         self.assertIn("/interface", module.args[0])
         self.assertIn("/ifcOutput", module.args[0])
         self.assertNotIn("/interface", implementation.args[0])
@@ -1474,6 +1493,11 @@ class TestHarness(unittest.TestCase):
         self.assertIn("/reference", main.args[0])
         self.assertIn("/Od", main.args[0])
         self.assertEqual(execute.args[3], b"data")
+        failed = CompletedProcess([], 2, b"partition scan failed", b"")
+        with patch("runner.limits.capture", return_value=failed) as compiler:
+            verdict = run_one(job, Path("."), "host", 20)
+            self.assertEqual((verdict.status, verdict.phase), ("ERROR", "reference-unit"))
+            compiler.assert_called_once()
         job = replace(job, case=replace(case, profile="wide-utf8", units=()))
         with patch("runner.limits.capture", return_value=built) as compiler:
             self.assertEqual(run_one(job, Path("."), "host", 20).phase, "reference-translate")
@@ -1499,6 +1523,14 @@ class TestHarness(unittest.TestCase):
             job = Invocation(case, "host", 0, cl, reference_kind="msvc",
                              reference_standard=standards[20])
             verdict = run_one(job, Path("."), "host", 30)
+            self.assertEqual((verdict.status, verdict.phase), ("PASS", "reference-execute"),
+                             verdict.detail)
+            (directory / "part.cppm").write_text(
+                "module answer:hidden;\nint helper() { return 42; }\n")
+            (directory / "answer.cppm").write_text(
+                "export module answer;\nimport :hidden;\nexport int value() { return helper(); }\n")
+            case = replace(case, units=(("part.cppm", "b" * 64), *case.units))
+            verdict = run_one(replace(job, case=case), Path("."), "host", 30)
             self.assertEqual((verdict.status, verdict.phase), ("PASS", "reference-execute"),
                              verdict.detail)
             path.write_text("\nstatic_assert(false);\n")

@@ -1,4 +1,5 @@
 """Black-box checks against cl.exe in a Visual Studio developer shell."""
+import json
 import os
 from pathlib import Path
 import re
@@ -63,6 +64,22 @@ def probe(exe, extra, source, years, standards):
     return available
 
 
+def module_switch(report):
+    # Ask the same preprocessor that will compile the unit. The .cppm
+    # suffix alone cannot distinguish exported and internal partitions.
+    data = json.loads(report.read_bytes())
+    rules = data["rules"]
+    require(len(rules) == 1, "expected one MSVC dependency rule")
+    provided = rules[0]["provides"]
+    require(len(provided) == 1, "expected one module provider in a .cppm unit")
+    unit = provided[0]
+    if unit["is-interface"] is True:
+        return "/interface"
+    require(unit["is-interface"] is False and ":" in unit["logical-name"],
+            "expected a module interface or an internal partition")
+    return "/internalPartition"
+
+
 def compile_case(job, tmp, timeout):
     case = job.case
     standard = job.reference_standard or STANDARDS[case.year][0]
@@ -70,15 +87,21 @@ def compile_case(job, tmp, timeout):
     objects = []
     for index, path in enumerate(case.extra_sources()):
         obj = tmp / f"unit{index}.obj"
-        interface = path.suffix == ".cppm"
-        ifc = obj.with_suffix(".ifc")
-        options = ["/interface", "/ifcOutput", ifc] if interface else []
+        options = []
+        if path.suffix == ".cppm":
+            report = obj.with_suffix(".json")
+            scan = [*args, "/c", "/TP", "/scanDependencies", report, path]
+            p = limits.capture(scan, tmp, timeout)
+            if p.returncode or FAULT.search(p.stdout + p.stderr):
+                return "reference-unit", p, None
+            ifc = obj.with_suffix(".ifc")
+            options = [module_switch(report), "/ifcOutput", ifc]
         cmd = [*args, "/c", "/TP", "/Fo" + str(obj), *options, path]
         p = limits.capture(cmd, tmp, timeout)
         if p.returncode or FAULT.search(p.stdout + p.stderr):
             return "reference-unit", p, None
         objects.append(obj)
-        if interface:
+        if options:
             args.extend(["/reference", ifc])
     exe = None
     if case.mode == "run" and not job.translation_only:
