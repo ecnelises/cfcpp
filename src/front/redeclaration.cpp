@@ -1463,6 +1463,23 @@ bool merge_function_template(Template &previous, Template &def, bool in_class) {
 bool Parser::merge_redeclaration(Template &def,
                                  const vector<Template *> &declarations) {
   auto loc = def.loc;
+  if (ctx.modules && !def.owner && !def.friend_class && !def.partial &&
+      !def.guide && !def.is_concept) {
+    auto current_module = ctx.modules->module_for(def.name, linkage_spec);
+    for (auto previous : declarations) {
+      if (previous->owner || previous->friend_class || previous->partial ||
+          previous->guide || previous->is_concept ||
+          previous->kind() != def.kind())
+        continue;
+      bool global = ctx.global_attachment(*previous);
+      if (ctx.modules->module_for(previous->name, global) == current_module)
+        continue;
+      if (!def.record && !def.alias && !def.variable &&
+          !corresponding_templates(ctx, *previous, def))
+        continue;
+      same_module_entity(def.name, previous->name, global, loc);
+    }
+  }
   if ((def.record || def.alias) && !def.partial) {
     for (auto previous : declarations) {
       if (previous->partial || (!previous->record && !previous->alias))

@@ -844,10 +844,15 @@ void Parser::declare(Variable *v, bool injected) {
     bool compatible_array = prior->array() && v->type->array() &&
                             (!prior->count || !v->type->count) &&
                             prior->elem == v->type->elem;
+    bool same_name = previous->name == v->name;
+    if (ctx.modules && v->storage == Storage::Global && !v->owner &&
+        !previous->owner && !injected && !previous->binding)
+      same_name = same_module_entity(v->name, previous->name,
+                                     ctx.global_attachment(*previous), v->loc);
     // An injected anonymous union member denotes a subobject, even
     // when an extern declaration has the same name and type.
     if (v->storage == Storage::Global && !injected && !previous->binding &&
-        previous->name == v->name && (prior == v->type || compatible_array) &&
+        same_name && (prior == v->type || compatible_array) &&
         (previous->external || v->external)) {
       if (linkage_spec && !v->owner && previous->c_link != v->c_link)
         diagnostic(v->loc, "conflicting language linkage for '" + v->name + "'",

@@ -1086,7 +1086,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       } else if (v->inline_storage)
         v->is_static = false;
       v->c_link = c_link && !v->owner && !v->is_static;
-      if (global && !v->owner && module_scope && linkage_spec)
+      if (global && !v->owner && module_scope && linkage_spec &&
+          (!ctx.globals.contains(name) || ctx.globals.at(name)->name != name))
         ctx.modules->global_names.insert(v->name);
       v->symbol = global || block_extern
                       ? v->object_symbol(ctx)
@@ -1957,6 +1958,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                    "E.class.ref");
       continue;
     }
+    if (ctx.modules && !block && !current.owner && !current.instantiated &&
+        !prev->instantiated && !current.explicit_specialization)
+      same_module_entity(current.name, prev->name, ctx.global_attachment(*prev),
+                         d.loc);
     if (exporting && !owner && !friend_class && !prev->exported)
       diagnostic(d.loc, "export follows non-exported function declaration",
                  "E.module.redeclaration");

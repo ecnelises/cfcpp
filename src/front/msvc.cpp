@@ -18,11 +18,7 @@ struct Decoration {
   const string *home = nullptr;
 
   const string *attachment(const string &name, bool global) const {
-    if (global || !ctx.modules || !name.starts_with("__cf_module_"))
-      return nullptr;
-    const auto &domains = ctx.modules->domains;
-    auto it = domains.find(name.substr(0, name.find("::")));
-    return it == domains.end() ? nullptr : &it->second;
+    return ctx.modules ? ctx.modules->module_for(name, global) : nullptr;
   }
 
   std::optional<string> symbol() {

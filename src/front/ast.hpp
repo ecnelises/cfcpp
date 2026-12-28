@@ -762,6 +762,7 @@ struct ModuleVisibility {
   // Names in a provider's tables have a storage prefix. The containing
   // namespace can be shared by declarations in several named modules.
   static string_view relative(string_view path);
+  const string *module_for(const string &path, bool global) const;
   string current;
   // Lookup prefixes map to primary module names, including partitions.
   Map<string> domains;

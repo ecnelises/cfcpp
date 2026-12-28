@@ -4909,6 +4909,30 @@ support = "partial"
 positive = ["modules/semantic-export-scope-member", "modules/semantic-export-scope-nested", "modules/semantic-export-scope-repeat", "modules/semantic-export-scope-memberref", "modules/native-link-named"]
 boundary = ["modules/semantic-export-scope-data", "modules/semantic-export-scope-link"]
 
+[module-attachment-redeclaration]
+clause = "module.unit"
+claim = "Compare the module attachment of corresponding namespace declarations. Preserve global attachment inside language linkage specifications and distinguish ordinary type aliases from alias templates."
+support = "partial"
+positive = ["modules/attach-cross-cglob", "modules/attach-cross-xxglob", "modules/attach-cross-globobj", "modules/attach-cross-recordext", "modules/attach-cross-globfn"]
+negative = ["diagnostics/module-attachment-fwd", "diagnostics/module-attachment-rev", "diagnostics/module-attachment-cfirst", "diagnostics/module-attachment-obj", "diagnostics/module-attachment-obj2", "diagnostics/module-attachment-cobj", "diagnostics/module-attachment-record", "diagnostics/module-attachment-record2", "diagnostics/module-attachment-en", "diagnostics/module-attachment-enrev", "diagnostics/module-attachment-tpl", "diagnostics/module-attachment-ftpl", "diagnostics/module-attachment-ftplrv", "diagnostics/module-attachment-vtemp", "diagnostics/module-attachment-malias"]
+boundary = ["modules/attach-cross-al", "modules/attach-cross-globfd", "modules/attach-cross-alias"]
+
+[module-attachment-import]
+clause = "basic.link"
+claim = "Reject matching declarations in a different module after import while allowing distinct overloads, nested namespace declarations and elaborated type uses."
+support = "partial"
+positive = ["modules/attach-cross-fnover", "modules/attach-cross-ftpover", "modules/attach-cross-nsown", "modules/attach-cross-recordel"]
+negative = ["diagnostics/module-attach-import-func", "diagnostics/module-attach-import-fstat", "diagnostics/module-attach-import-fns", "diagnostics/module-attach-import-fext", "diagnostics/module-attach-import-obj", "diagnostics/module-attach-import-objd", "diagnostics/module-attach-import-record", "diagnostics/module-attach-import-recorddef", "diagnostics/module-attach-import-enum", "diagnostics/module-attach-import-enumdef", "diagnostics/module-attach-import-temp", "diagnostics/module-attach-import-ftpl", "diagnostics/module-attach-import-vtpl", "diagnostics/module-attach-import-atpl"]
+boundary = ["modules/attach-cross-globfn", "modules/attach-cross-al"]
+
+[module-attachment-signature]
+clause = "basic.link"
+claim = "Check matching signatures, including the return type and constraints of function templates, after importing a definition. Retain separate overloads with distinct signatures."
+support = "partial"
+positive = ["modules/attach-cross-fptr", "modules/attach-cross-fdiff", "modules/attach-cross-fdiffr", "modules/attach-cross-samenamed"]
+negative = ["diagnostics/module-attach-import-fdmi", "diagnostics/module-attach-import-fdmi2", "diagnostics/module-attach-import-fdmi3", "diagnostics/module-attach-import-fdmi4", "diagnostics/module-attach-import-fdiffnt", "diagnostics/module-attach-import-fcon", "diagnostics/module-attach-import-classlink", "diagnostics/module-attach-import-vtmi"]
+boundary = ["modules/attach-cross-globale", "modules/attach-cross-enumx", "modules/attach-cross-objexternal", "modules/attach-cross-objarray"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

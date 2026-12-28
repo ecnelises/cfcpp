@@ -3496,6 +3496,37 @@ export template<class T> struct Box {
                  "link-late", "link-ordinary", "link-shownmix", "link-shownself"),
                 lambda name, items: [])
 
+        def test_redeclaration_after_import(self):
+            flags = ("--target=vm", "-std=c++20")
+            base = self.sources.parent / "diagnostics"
+            for name in ("func", "fstat", "fns", "fext", "obj", "objd", "record",
+                         "recorddef", "enum", "enumdef", "temp", "atpl", "classlink",
+                         "fdmi", "fdmi2", "fdmi3", "fdmi4", "fdiffnt", "vtmi", "fcon"):
+                with self.subTest(name=name):
+                    module = "attach_cross_" + name
+                    unit = module + ".cppm"
+                    user = "module-attach-import-" + name + ".cpp"
+                    self.write(unit, (base / "units" / unit).read_text())
+                    use = (base / user).read_text()
+                    self.write(user, use)
+                    direct = self.diagnostic("E.module.redeclaration", *flags,
+                                             "-fsyntax-only", unit, user)
+                    self.invoke("", *flags, "--precompile", unit,
+                                "--module-semantic-only", "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.assertEqual(direct, self.diagnostic(
+                        "E.module.redeclaration", *flags, "-fsyntax-only",
+                        "--module-file=api.cfmi", user))
+                    self.write("bridge.cppm", f"export module bridge; export import {module};")
+                    self.invoke("", *flags, "--precompile", "bridge.cppm",
+                                "--module-file=api.cfmi", "--module-semantic-only",
+                                "-o", "bridge.cfmi")
+                    (self.path / "bridge.cppm").unlink()
+                    (self.path / "api.cfmi").unlink()
+                    self.write(user, use.replace("import " + module, "import bridge"))
+                    self.diagnostic("E.module.redeclaration", *flags, "-fsyntax-only",
+                                    "--module-file=bridge.cfmi", user)
+
         def test_semantic_global_attachment(self):
             flags = ("--target=vm", "-std=c++20")
             self.fixture("semantic_link_external.cppm")

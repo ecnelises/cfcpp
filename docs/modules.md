@@ -792,8 +792,22 @@ ordinary namespace path, including in parameter types and the scope
 of out-of-line member definitions. A [plain caller](../tests/conformance/cases/modules/global-link-bridge.cpp)
 and [provider](../tests/conformance/cases/modules/units/global_link_bridge.cppm)
 can call each other without an import. The reader reconstructs linker
-names using the original attachment of each overload. Cross-provider
-redeclarations still need further checks.
+names using the original attachment of each overload.
+
+For [corresponding declarations](https://timsong-cpp.github.io/cppwp/n5050/basic.scope.scope#4)
+in the same target namespace, the parser checks [module attachment](https://timsong-cpp.github.io/cppwp/n5050/basic.link#10)
+before merging declarations. An importer can complete an
+[extern array](../tests/conformance/cases/modules/attach-cross-objarray.cpp)
+or a [class](../tests/conformance/cases/modules/attach-cross-recordext.cpp)
+belonging to the global module. Defining a [named module's function](../tests/conformance/cases/diagnostics/module-attach-import-func.cpp)
+in the global module is ill-formed. A distinct [parameter pattern](../tests/conformance/cases/modules/attach-cross-fptr.cpp),
+[return type of a function template](../tests/conformance/cases/modules/attach-cross-fdiffr.cpp)
+or [constraint](../tests/conformance/cases/modules/attach-cross-fdiff.cpp)
+can identify a separate overload. The [import tests](../tests/modules.py)
+compare diagnostics from source and from declaration images, including
+re-exports. Forward declarations of function and variable templates still
+need source replay. Merging declarations from independent providers,
+global module fragments and out-of-class definitions needs more work.
 
 A C++26 importer retains the distinction between a declaration and
 [a using-declarator](../tests/conformance/cases/diagnostics/reflect-import-func.cpp).
@@ -821,6 +835,9 @@ It can appear in a [braced declaration sequence](../tests/conformance/cases/modu
 or [exported namespace](../tests/conformance/cases/modules/units/semantic_export_scope_ns.cppm).
 GCC 14 and Clang 19 accepted the five direct forms in the C++20 probes,
 including [this unbraced declaration](../tests/conformance/cases/diagnostics/module-direct-instantiation-link.cpp).
+MSVC 19.52 diagnosed all five forms at their declaration lines in all
+three modes. It also rejected an [instantiation in a braced linkage specification](../tests/conformance/cases/modules/units/semantic_instantiated_cxx.cppm)
+with C7760. GCC 14 and Clang 19 accepted that case in C++20.
 
 A qualified definition of a [static data member](../tests/conformance/cases/modules/units/native_link_named.cppm)
 in an exported namespace updates the class member. It creates no

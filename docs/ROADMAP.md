@@ -264,6 +264,10 @@ library requirement with a reproducible example.
    and [using-declaration positions](../tests/conformance/cases/modules/semantic-using-both.cpp).
    Exported using-declarations check [each overload](../tests/conformance/cases/diagnostics/module-using-mixed.cpp)
    and retain [global module attachment](../tests/conformance/cases/modules/semantic-link-external.cpp).
+   [Corresponding declarations](../tests/conformance/cases/diagnostics/module-attach-import-fns.cpp)
+   must agree on attachment even after a re-export. A distinct
+   [template signature](../tests/conformance/cases/modules/attach-cross-fptr.cpp)
+   can introduce an overload.
    [Global module definitions](../tests/conformance/cases/modules/global-link-bridge.cpp)
    link to ordinary callers on both x64 Windows profiles, including
    [mixed MSVC objects](../tests/msvc.py) on the Microsoft ABI.

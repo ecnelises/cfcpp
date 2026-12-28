@@ -19,6 +19,34 @@ string_view ModuleVisibility::relative(string_view path) {
   return end == string_view::npos ? string_view{} : path.substr(end + 2);
 }
 
+const string *ModuleVisibility::module_for(const string &path,
+                                           bool global) const {
+  if (global || !path.starts_with("__cf_module_"))
+    return nullptr;
+  auto it = domains.find(path.substr(0, path.find("::")));
+  return it == domains.end() ? nullptr : &it->second;
+}
+
+// [basic.link] Compare declarations in their target namespace, after
+// matching overload signatures. An imported binding can retain a different
+// lookup prefix even when both declarations belong to the global module.
+bool Parser::same_module_entity(const string &name, const string &prior,
+                                bool prior_global, const Loc &loc) const {
+  if (!ctx.modules || fn || owner || friend_class ||
+      (!module_scope && name.starts_with("__cf_module_")))
+    return name == prior;
+  auto path = ModuleVisibility::relative(name);
+  if (path != ModuleVisibility::relative(prior))
+    return false;
+  auto &m = *ctx.modules;
+  if (m.module_for(name, linkage_spec) != m.module_for(prior, prior_global))
+    diagnostic(loc,
+               "declarations of '" + string(path) +
+                   "' are attached to different modules",
+               "E.module.redeclaration");
+  return true;
+}
+
 ModuleBinding &ModuleScope::binding(const string &name) {
   auto bare = prefix.empty() || !name.starts_with(prefix + "::")
                   ? name
@@ -462,8 +490,6 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     else if (definition && definition->first_declaration &&
              name == definition->name)
       m.global_overloads.insert(definition->first_declaration);
-    else if (type && type->plain->name == name)
-      m.global_names.insert(name);
   }
   if (value) {
     // An extern redeclaration can retain the old binding. Conversely

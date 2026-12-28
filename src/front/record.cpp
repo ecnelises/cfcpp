@@ -58,10 +58,14 @@ Ty Parser::record(bool define) {
   if (spec.dll != DllStorage::None && (!class_head || unnamed || fn))
     diagnostic(key.loc, "DLL linkage requires a named non-local class",
                "E.windows.dll");
+  bool same_scope = t && t->name == full;
+  if (ctx.modules && t && declares && !fn && !owner)
+    same_scope =
+        same_module_entity(full, t->name, ctx.global_attachment(t), key.loc);
   // A block declaration can hide an outer class with the same spelling.
   // An elaborated type in an object declaration still finds that class.
-  if (!t || (declares &&
-             (fn ? !scopes.back().names.contains(name) : t->name != full))) {
+  if (!t ||
+      (declares && (fn ? !scopes.back().names.contains(name) : !same_scope))) {
     if (!define && name.contains("::"))
       diagnostic(key.loc, "unknown class '" + name + "'");
     // Template keys and member symbols use qualified type names. Keep the
@@ -86,6 +90,8 @@ Ty Parser::record(bool define) {
     // Canonical paths for local declarations carry a unique block
     // component. They support qualified lookup without leaking a spelling.
     ctx.names[full] = t;
+    if (module_scope && linkage_spec && !fn && !owner)
+      ctx.modules->global_names.insert(full);
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
@@ -542,8 +548,12 @@ Ty Parser::enumeration(bool define) {
     diagnostic(loc, "nested enum declaration in an anonymous union",
                "E.union.anonymous");
   Ty t = lookup_type(id);
+  bool same_scope = t && t->name == full;
+  if (ctx.modules && t && define && (body || is(";")) && !fn && !owner)
+    same_scope =
+        same_module_entity(full, t->name, ctx.global_attachment(t), loc);
   if (body && t &&
-      ((fn && !scopes.back().names.contains(id)) || (!fn && t->name != full)))
+      ((fn && !scopes.back().names.contains(id)) || (!fn && !same_scope)))
     t = nullptr;
   if (!t) {
     if (!body && !fixed)
@@ -561,6 +571,8 @@ Ty Parser::enumeration(bool define) {
       t->scoped = scoped;
       t->fixed_base = fixed;
     }
+    if (module_scope && linkage_spec && !fn && !owner)
+      ctx.modules->global_names.insert(full);
     alias(id, t, loc);
   }
   if (t->k != K::Enum)
