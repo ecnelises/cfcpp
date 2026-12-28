@@ -475,6 +475,8 @@ Json Variable::json() const {
   if (is_virtual_base) {
     obj["virtual_base"] = true;
     obj["link_offset"] = link_offset;
+    if (vbtable_index)
+      obj["vbtable_index"] = vbtable_index;
   }
   if (is_bit_field()) {
     obj["bit_width"] = bit_width;

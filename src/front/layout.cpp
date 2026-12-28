@@ -62,7 +62,12 @@ bool hierarchy(Record *r, Records &bases, Record *&data_owner) {
 Vars declarations(Record *r) {
   Vars result;
   auto pad = r->padding.begin();
-  for (size_t i = r->bases.size(); i <= r->fields.size(); ++i) {
+  // Virtual bases occur once each at the start of fields, including
+  // inherited ones with no corresponding direct edge.
+  size_t first = 0;
+  while (first < r->fields.size() && r->fields[first]->is_base)
+    ++first;
+  for (size_t i = first; i <= r->fields.size(); ++i) {
     while (pad != r->padding.end() && pad->first == i) {
       result.push_back(pad->second);
       ++pad;
@@ -433,6 +438,8 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
               {"offset", v.offset},       {"alignment", align}};
     if (v.is_virtual_base)
       slot["link_offset"] = v.link_offset;
+    if (v.vbtable_index)
+      slot["vbtable_index"] = v.vbtable_index;
     if (v.no_unique_address)
       slot["no_unique_address"] = true;
     if (v.mutable_field)
@@ -517,18 +524,68 @@ static bool trailing_empty_object(Ty type) {
   }
 }
 
+// [class.mi] Microsoft x64 shares the first available non-virtual
+// base's vbptr. Its inherited slots keep their indices even when a
+// newly named virtual base occurs earlier in construction order.
+static void place_vbptr(Record &r, int end) {
+  Variable *sharing = nullptr;
+  for (auto base : r.bases) {
+    if (!base->is_virtual_base && base->type->record->has_vbptr()) {
+      sharing = base;
+      break;
+    }
+  }
+  int at;
+  int next = 1;
+  if (sharing) {
+    auto parent = sharing->type->record;
+    at = sharing->offset + parent->virtual_bases.front()->link_offset;
+    next += int(parent->virtual_bases.size());
+  } else {
+    int align = r.packing ? std::min(8, int(r.packing)) : 8;
+    at = int(align_up(end, align));
+    // Insert after the ordinary bases. Preserve alignment and the gaps
+    // between fields, including bit-fields sharing an allocation unit.
+    int shift = int(align_up(at + 8 - end, r.align));
+    if (int64_t(r.size) + shift > INT_MAX / 2)
+      fail(r.loc, "class size exceeds implementation limit", "E.class.size");
+    for (auto field : r.fields)
+      if (!field->is_virtual_base && field->offset >= end)
+        field->offset += shift;
+    for (auto &entry : r.padding)
+      entry.second->offset += shift;
+    r.size += shift;
+    r.align = std::max(r.align, align);
+  }
+  for (auto field : r.virtual_bases) {
+    field->link_offset = at;
+    if (sharing)
+      if (auto inherited =
+              sharing->type->record->virtual_base(field->type->record)) {
+        field->vbtable_index = inherited->vbtable_index;
+        continue;
+      }
+    field->vbtable_index = next++;
+  }
+}
+
 bool place_microsoft_bases(Record &record, const Target &target) {
   // Only change physical offsets. Construction and destruction still
   // traverse the declared base list in [class.base.init] order.
   bool primary = false;
   Ty previous = nullptr;
   record.size = 0;
+  if (!record.virtual_bases.empty())
+    record.align = 1;
   for (bool dynamic : {true, false}) {
     for (auto base : record.bases) {
+      if (base->is_virtual_base)
+        continue;
       auto t = base->type;
       if (t->record->polymorphic() != dynamic)
         continue;
       primary |= dynamic;
+      record.align = std::max(record.align, base->alignment);
       bool trailing = !dynamic && previous && trailing_empty_object(previous);
       int gap = trailing && leading_empty_base(t);
       base->offset = int(align_up(record.size + gap, base->alignment));
@@ -543,7 +600,10 @@ bool place_microsoft_bases(Record &record, const Target &target) {
       previous = t;
     }
   }
+  int end = record.size;
   reflow_members(record, target);
+  if (!record.virtual_bases.empty())
+    place_vbptr(record, end);
   return primary;
 }
 

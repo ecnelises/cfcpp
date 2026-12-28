@@ -1001,6 +1001,25 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     p.origin.subobject = true;
     return p;
   }
+  if (operation == "__cf_virtual_base" && args.size() == 2) {
+    auto p = args[0];
+    if (!checked && !p.origin.owner)
+      p = pointer(p.bits);
+    auto [region, at] = resolve(p, 8, false, 1, true);
+    auto start = at + args[1].bits;
+    if (start >= region->bytes.size())
+      ub("bounds", "virtual base adjustment leaves the enclosing object");
+    p.origin.lo = p.origin.owner;
+    p.origin.hi = p.origin.owner + region->bytes.size();
+    p.bits = p.origin.owner + start;
+    if (strict && !object_type.empty()) {
+      if (auto result = downcast(p, object_type, 0))
+        return *result;
+      error(
+          "virtual base adjustment does not designate the requested subobject");
+    }
+    return p;
+  }
   if (strict && operation == "__cf_upcast" && args.size() == 2) {
     auto p = args[0];
     if (p.bits) {

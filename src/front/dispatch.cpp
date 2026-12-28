@@ -4,6 +4,7 @@
 #include "front/lower.hpp"
 #include "front/msvc_rtti.hpp"
 #include "front/union.hpp"
+#include <algorithm>
 
 namespace cf::front {
 namespace {
@@ -29,6 +30,55 @@ template <class F> void embedded(Record &top, F visit) {
   walk(walk, top, 0);
   for (auto field : top.virtual_bases)
     walk(walk, *field->type->record, field->offset);
+}
+
+// Every physical vbptr has one table for a complete object. The walk
+// visits a derived class before the base whose vbptr it reuses, so that
+// the longest table supplies the slots of both subobjects.
+template <class F> void vbtables(Record &top, F visit) {
+  std::unordered_set<int> seen;
+  embedded(top, [&](Record &part, int origin) {
+    if (!part.has_vbptr())
+      return;
+    int at = origin + part.virtual_bases.front()->link_offset;
+    if (seen.insert(at).second)
+      visit(part, at);
+  });
+}
+
+string vbtable_symbol(const Record &top, int at) {
+  return ".Lcf.vbtable." + hex_bytes(top.name) + "." + to_string(at);
+}
+
+// Entry zero points back to the subobject which introduced the vbptr.
+// A derived class can reuse it at a nonzero displacement.
+int vbptr_origin(const Record &part) {
+  int offset = part.virtual_bases.front()->link_offset;
+  for (auto edge : part.bases) {
+    auto base = edge->type->record;
+    if (!edge->is_virtual_base && base->has_vbptr() &&
+        edge->offset + base->virtual_bases.front()->link_offset == offset)
+      return vbptr_origin(*base);
+  }
+  return -offset;
+}
+
+void emit_vbtables(ir::Module &module, Record &top) {
+  vbtables(top, [&](Record &part, int at) {
+    ir::Data data{vbtable_symbol(top, at),
+                  string(4 * (part.virtual_bases.size() + 1), 0), 4, true,
+                  true};
+    auto write = [&](int index, int delta) {
+      for (int i = 0; i < 4; ++i)
+        data.bytes.at(index * 4 + i) = char(uint32_t(delta) >> (8 * i));
+    };
+    write(0, vbptr_origin(part));
+    for (auto field : part.virtual_bases) {
+      auto shared = top.virtual_base(field->type->record);
+      write(field->vbtable_index, shared->offset - at);
+    }
+    module.data.push_back(std::move(data));
+  });
 }
 
 string construction_symbol(Record &top, int origin, DispatchTable &table) {
@@ -266,7 +316,11 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     return name;
   };
   for (auto &r : ctx.records) {
-    if (!r.complete || !r.polymorphic())
+    if (!r.complete)
+      continue;
+    if (layout.microsoft && !r.virtual_bases.empty())
+      emit_vbtables(module, r);
+    if (!r.polymorphic())
       continue;
     string destructor;
     if (r.virtual_destructor && !r.abstract) {
@@ -324,7 +378,16 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
 void Lower::link_bases(int p, Record *top) {
   if (top->virtual_bases.empty())
     return;
+  if (DispatchLayout{ctx}.microsoft)
+    vbtables(*top, [&](Record &r, int at) {
+      int storage = packed(packed(p, top->packing), r.packing);
+      int address =
+          b.emit(ir::Addr, ir::Ptr, {}, 0, 0, vbtable_symbol(*top, at));
+      b.emit(ir::Store, ir::Void, {offset(storage, at), address});
+    });
   embedded(*top, [&](Record &r, int origin) {
+    if (r.has_vbptr())
+      return;
     int storage = packed(packed(p, top->packing), r.packing);
     for (auto base : r.virtual_bases) {
       auto shared = top->virtual_base(base->type->record);
@@ -354,6 +417,22 @@ void Lower::zero_base(int p, Record *r) {
       b.emit(ir::Fill, ir::Void, {offset(p, begin), b.literal(0, ir::U8)},
              end - begin);
   };
+  if (r->has_vbptr()) {
+    // Preserve every distinct embedded vbptr. The shared bases after
+    // base_size() belong to the complete object, outside this operation.
+    vector<int> links;
+    vbtables(*r, [&](Record &, int at) {
+      if (at < r->base_size())
+        links.push_back(at);
+    });
+    std::ranges::sort(links);
+    for (int at : links) {
+      clear(at);
+      begin = at + 8;
+    }
+    clear(r->base_size());
+    return;
+  }
   for (auto edge : r->bases) {
     auto sub = edge->type->record;
     if (edge->is_virtual_base || sub->virtual_bases.empty())
@@ -365,11 +444,34 @@ void Lower::zero_base(int p, Record *r) {
   clear(r->virtual_bases.front()->link_offset);
 }
 
+// VBTable entries are signed byte displacements relative to the
+// address of the vbptr, including a base shared at a lower address.
+int Lower::vbtable_address(int field, int slot, Ty type) {
+  int table = b.emit(ir::Load, ir::Ptr, {field});
+  int entry = b.emit(ir::Add, ir::Ptr, {table, slot});
+  int delta = cast(b.emit(ir::Load, ir::I32, {entry}), ir::I32, ir::I64);
+  // The shared base need not be inside the arm's non-virtual part.
+  // This is a change of subobject, not arithmetic on the arm pointer.
+  if (checked || ctx.opt.source_run) {
+    string name = "__cf_virtual_base";
+    if (eval && type)
+      name += "$" + similar_type_id(type);
+    return external(name, ir::Ptr, {field, delta});
+  }
+  return b.emit(ir::Add, ir::Ptr, {field, delta});
+}
+
 int Lower::subobject_address(int p, const Record *source, int delta) {
   if (source) {
     p = packed(p, source->packing);
     if (auto base = source->virtual_at(delta)) {
-      auto address = b.emit(ir::Load, ir::Ptr, {offset(p, base->link_offset)});
+      int field = offset(p, base->link_offset);
+      int address =
+          base->vbtable_index
+              ? vbtable_address(field,
+                                b.literal(4 * base->vbtable_index, ir::I64),
+                                base->type)
+              : b.emit(ir::Load, ir::Ptr, {field});
       return offset(address, delta - base->offset);
     }
   }
@@ -379,8 +481,10 @@ int Lower::subobject_address(int p, const Record *source, int delta) {
 int Lower::base_bounds(int p, Ty type) {
   if (!eval)
     return p;
+  // A base subobject excludes storage reserved for its virtual bases
+  // and may not have the trailing alignment padding of a complete object.
   return external("__cf_upcast", ir::Ptr,
-                  {p, b.literal(type->size(), ir::U64)});
+                  {p, b.literal(type->record->base_size(), ir::U64)});
 }
 
 // A vtable displacement describes a change of subobject, not pointer

@@ -224,8 +224,15 @@ void Record::layout_dispatch(Target target) {
   }
   auto first = std::ranges::find(bases, false, &Variable::is_virtual_base);
   bool primary = first != bases.end() && (*first)->type->record->polymorphic();
-  if (microsoft && virtual_bases.empty() && !bases.empty() &&
-      (dynamic || !standard_layout(type)))
+  // Polymorphic virtual bases also require construction vfptrs and
+  // vtordisps. Keep their private links until both are representable.
+  bool vbptr =
+      microsoft && !virtual_bases.empty() &&
+      std::ranges::none_of(virtual_bases, [](auto field) {
+        return field->type->record->polymorphic() || empty_class(field->type);
+      });
+  if (vbptr || (microsoft && virtual_bases.empty() && !bases.empty() &&
+                (dynamic || !standard_layout(type))))
     primary = place_microsoft_bases(*this, target);
   if (dynamic && !primary) {
     // This record introduces its own primary dispatch pointer.
@@ -233,26 +240,32 @@ void Record::layout_dispatch(Target target) {
     auto shift = std::max(8, align);
     for (auto field : fields)
       field->offset += shift;
+    if (vbptr)
+      for (auto field : virtual_bases)
+        field->link_offset += shift;
     for (auto &entry : padding)
       entry.second->offset += shift;
     size += shift;
     tables.emplace_back();
   }
-  // Each subobject stores a link for each of its virtual bases. A
-  // subobject embedded in another class omits the shared storage itself.
+  // An embedded subobject omits the shared storage. Private links
+  // include one construction table pointer per polymorphic subobject.
   if (!virtual_bases.empty()) {
-    align = std::max(align, pointer_align);
-    size = int(align_up(size, pointer_align));
-    for (auto field : virtual_bases) {
-      field->link_offset = size;
-      size += 8;
-      for (auto &table : field->type->record->tables)
-        if (!table.virtual_base)
-          size += 8;
+    if (!vbptr) {
+      align = std::max(align, pointer_align);
+      size = int(align_up(size, pointer_align));
+      for (auto field : virtual_bases) {
+        field->link_offset = size;
+        size += 8;
+        for (auto &table : field->type->record->tables)
+          if (!table.virtual_base)
+            size += 8;
+      }
     }
     embedded_size = int(align_up(size, align));
     size = embedded_size;
     for (auto field : virtual_bases) {
+      align = std::max(align, field->alignment);
       field->offset =
           int(align_up(size, field_alignment(field->type, packing)));
       int bytes = field->type->record->base_size();

@@ -73,7 +73,8 @@ void DefinitionIndex::Layout::observe(const Record &r) {
   fields.reserve(r.fields.size());
   for (auto field : r.fields)
     fields.push_back({field->offset, field->bit_shift,
-                      std::max(0, field->bit_width), field->link_offset});
+                      std::max(0, field->bit_width), field->link_offset,
+                      field->vbtable_index});
 }
 
 void DefinitionIndex::type_use(Definition &definition, Ty type,
@@ -401,7 +402,10 @@ void DefinitionIndex::merge(string key, Definition current) {
       auto at = position + " at byte " + to_string(f.offset);
       if (f.width)
         at += " bit " + to_string(f.shift) + " width " + to_string(f.width);
-      if (f.link)
+      if (f.vbtable_index)
+        at += " with vbptr at byte " + to_string(f.link) +
+              " and vbtable slot " + to_string(f.vbtable_index);
+      else if (f.link)
         at += " with virtual base link at byte " + to_string(f.link);
       return at;
     };

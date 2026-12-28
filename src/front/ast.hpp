@@ -318,6 +318,9 @@ struct Variable {
   bool is_base = false, is_virtual_base = false;
   bool dependent_base = false;
   int link_offset = 0;
+  // A positive index denotes a signed displacement in a Microsoft
+  // vbtable. Otherwise link_offset addresses the private base link.
+  int vbtable_index = 0;
   Record *owner = nullptr;
   Access access = Access::Public;
   string finalizer;
@@ -505,6 +508,9 @@ struct Record {
   Vars inherited_bases;
   int embedded_size = 0;
   int base_size() const { return embedded_size ? embedded_size : size; }
+  bool has_vbptr() const {
+    return !virtual_bases.empty() && virtual_bases.front()->vbtable_index != 0;
+  }
   Variable *virtual_base(const Record *base) const;
   Variable *virtual_at(int displacement) const;
   vector<DispatchTable> tables;

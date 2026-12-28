@@ -79,13 +79,18 @@ Json DefinitionIndex::image(const CompileRequest &request) const {
       row["characteristic"] = std::move(sequence);
     }
     if (d.layout.size) {
-      Json::Array fields;
-      for (const auto &f : d.layout.fields)
+      Json::Array fields, slots;
+      for (const auto &f : d.layout.fields) {
         fields.emplace_back(Json::Array{f.offset, f.shift, f.width, f.link});
+        if (f.vbtable_index)
+          slots.emplace_back(f.vbtable_index);
+      }
       row["layout"] = Json{{"size", d.layout.size},
                            {"alignment", d.layout.alignment},
                            {"base_size", d.layout.base_size},
                            {"fields", std::move(fields)}};
+      if (!slots.empty())
+        row["layout"]["vbtable"] = std::move(slots);
     }
     records.emplace(key, std::move(row));
   }
@@ -152,6 +157,27 @@ void DefinitionIndex::read(const CompileRequest &request, const string &path) {
               (!field.width && field.shift) ||
               (field.link && field.link > r.size - 8))
             fail(loc, "invalid field position in index", "E.odr.image");
+        }
+        if (auto &vb = layout.get("vbtable"); !vb.null()) {
+          // The virtual-base prefix is in construction order. Its
+          // vbtable slots form a permutation, all reached via one vbptr.
+          const auto &slots = vb.array();
+          if (!request.target.windows_x64() ||
+              request.target.abi != Target::MSVC || slots.empty() ||
+              slots.size() > r.fields.size())
+            fail(loc, "invalid vbtable in index", "E.odr.image");
+          vector<bool> used(slots.size());
+          int link = r.fields.front().link;
+          for (size_t i = 0; i < slots.size(); ++i) {
+            auto &field = r.fields[i];
+            int slot = natural(slots[i]);
+            if (field.link != link || link > r.base_size - 8 ||
+                field.offset < r.base_size || field.width || slot == 0 ||
+                size_t(slot) > slots.size() || used[slot - 1])
+              fail(loc, "invalid vbtable slot in index", "E.odr.image");
+            used[slot - 1] = true;
+            field.vbtable_index = slot;
+          }
         }
       } else if (key.starts_with("layout:"))
         fail(loc, "missing record layout in index", "E.odr.image");

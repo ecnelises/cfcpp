@@ -566,8 +566,8 @@ that entry optional for scalar-only programs.
 MSVC 19.52 differed in two native controls. In the [zero-length case](../tests/conformance/cases/language/class-new-virtual-array-global.cpp)
 it called the class deallocator even with globally qualified delete.
 The [throwing destructor case](../tests/conformance/cases/language/class-new-virtual-array-throw.cpp)
-also differed on cleanup. Keep virtual base layouts and C++ exception
-propagation across runtimes outside the verified scope. See the
+also differed on cleanup. Deleting through a virtual base and propagating
+C++ exceptions between runtimes remain outside the verified scope. See the
 [non-virtual base layout notes](layout.md#non-virtual-bases-on-microsoft-x64)
 for empty base and RTTI limitations.
 
@@ -592,10 +592,21 @@ null results, `dynamic_cast<void*>`, equality and hashing of `typeid`
 results. The object stays owned by its provider. On this target cfcpp's
 `type_info::name()` returns the decorated spelling at run time.
 
-These checks cover supported decorated class names and non-virtual
-inheritance. Virtual bases retain cfcpp's private layout. Source execution
-with `--run` can use the Microsoft data layout without linking VCRuntime.
-The exception matcher and constant evaluator retain private type records.
+These RTTI checks cover supported decorated class names and non-virtual
+inheritance. Source execution with `--run` can use the Microsoft data
+layout without linking VCRuntime. The exception matcher and constant
+evaluator retain private type records.
+
+The [virtual inheritance test](../tests/abi/msvc_virtual_bases.cpp)
+keeps object lifetime in the provider. Both compilers read and modify
+the same virtual base with non-virtual and virtual arms, a secondary
+vbptr, a packed member and an array stride. A separate class has
+both a vfptr and a vbptr. MSVC 19.52 and cfcpp passed eight mixed
+object runs with both link orders, four mixed DLL runs and four
+cfcpp-only DLL runs at the two optimization levels. This checks
+[shared base access](layout.md#virtual-base-class) independently of
+cross-compiler constructor signatures, virtual-base RTTI, deletion and
+[construction displacements](https://learn.microsoft.com/en-us/cpp/build/reference/vd-disable-construction-displacements?view=msvc-170).
 
 The [descriptor test](../tests/abi/msvc_typeid.cpp) compares and hashes
 18 types in both compiler directions. These include arrays with known

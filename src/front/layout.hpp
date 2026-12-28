@@ -14,7 +14,8 @@ BitGroup bit_group(Variable *field);
 int field_alignment(Ty type, int packing);
 int access_packing(const Variable &field);
 void align_base(Record &record, Variable &base);
-// Non-virtual bases only. Returns true if a base supplies the primary vfptr.
+// Place non-virtual bases, members and an optional vbptr.
+// Returns true if a base supplies the primary vfptr.
 bool place_microsoft_bases(Record &record, const Target &target);
 void place_field(Record &record, Variable &field, const Target &target);
 void finish_layout(Record &record, const Target &target);

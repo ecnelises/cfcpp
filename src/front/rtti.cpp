@@ -90,7 +90,8 @@ namespace {
 struct ClassGraph {
   struct Part {
     Ty type;
-    int delta, link;
+    int delta;
+    int64_t link;
     // Include inaccessible bases when counting derived objects. Two
     // paths to a shared base can differ in access.
     std::map<int, bool> bases;
@@ -99,7 +100,7 @@ struct ClassGraph {
   std::map<string, vector<int>> copies;
   std::unordered_map<const Record *, int> shared;
 
-  int include(Ty type, int delta, int link) {
+  int include(Ty type, int delta, int64_t link) {
     int id = int(parts.size());
     parts.push_back({type, delta, link, {}});
     parts[id].bases[id] = true;
@@ -119,7 +120,11 @@ struct ClassGraph {
           // class. Follow its actual links at run time, including for
           // non-virtual subobjects nested within a shared base.
           auto field = parts.front().type->record->virtual_base(base);
-          sub = include(edge->type, 0, field->link_offset + 1);
+          // Keep the low word compatible with private base links.
+          // The high word selects a Microsoft vbtable byte displacement.
+          int64_t slot = int64_t(field->vbtable_index) * 4;
+          int64_t location = (slot << 32) | (field->link_offset + 1);
+          sub = include(edge->type, 0, location);
           shared.emplace(base, sub);
         }
       }
@@ -259,7 +264,23 @@ int lookup(Lower &code, int entries, int name, int top, int miss,
   b.branch(code.cast(link, ir::I64, ir::Bool), shared, adjust);
   b.mark(shared);
   int displacement = b.emit(ir::Sub, ir::I64, {link, b.literal(1, ir::I64)});
+  int slot_offset = 0;
+  if (DispatchLayout{code.ctx}.microsoft) {
+    slot_offset =
+        b.emit(ir::Shr, ir::I64, {displacement, b.literal(32, ir::I64)});
+    displacement =
+        code.cast(code.cast(displacement, ir::I64, ir::U32), ir::U32, ir::I64);
+  }
   int field = b.emit(ir::Add, ir::Ptr, {top, displacement});
+  if (slot_offset) {
+    int via_table = b.label(), direct = b.label();
+    b.branch(code.cast(slot_offset, ir::I64, ir::Bool), via_table, direct);
+    b.mark(via_table);
+    b.emit(ir::Store, ir::Void,
+           {base, code.vbtable_address(code.packed(field, 1), slot_offset)});
+    b.jump(adjust);
+    b.mark(direct);
+  }
   b.emit(ir::Store, ir::Void, {base, b.emit(ir::Load, ir::Ptr, {field})});
   b.jump(adjust);
   b.mark(adjust);

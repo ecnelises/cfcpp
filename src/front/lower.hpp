@@ -242,6 +242,7 @@ struct Lower {
   void destroy(int p, Ty type, bool as_base = false);
   void link_bases(int p, Record *r);
   void zero_base(int p, Record *r);
+  int vbtable_address(int field, int slot, Ty type = nullptr);
   int subobject_address(int p, const Record *source, int delta);
   int virtual_address(int p, int table, int adjustment = 0);
   int dynamic_target(int p, Ty type);

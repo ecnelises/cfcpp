@@ -77,6 +77,12 @@ requested link because it does not track external linker inputs.
 `--odr-output=FILE.cfodr` records the source locations, token spellings,
 resolved names, default arguments and subobject selections used by the
 [definition index](SEMANTIC-ARCHITECTURE.md#compare-definitions-across-source-units).
+For classes using [Microsoft x64 virtual base tables](layout.md#virtual-base-class),
+the optional `layout.vbtable` array gives one slot per shared base in
+initialization order. Slots start at one and form a permutation.
+An invalid slot or inconsistent vbptr position gives `E.odr.image`.
+Two different valid layouts for one definition give `E.odr.layout`.
+
 The output is optional with `-c` and `-fsyntax-only`. For example, these
 two files have the same inline definition but disagree on the spelling
 of a nested default.

@@ -36,9 +36,11 @@ On `x86_64-windows-msvc`, [mixed object and DLL tests](windows.md)
 cover non-virtual multiple inheritance, scalar and array deletion,
 secondary dispatch tables, and selected RTTI cross-casts. The
 [layout rules](layout.md#non-virtual-bases-on-microsoft-x64) preserve
-the identity of zero-size bases. Classes with virtual bases still
-use cfcpp's private layout. Avoid passing C++ exceptions or those
-class objects across runtime boundaries.
+the identity of zero-size bases. [Virtual inheritance](layout.md#virtual-base-class)
+uses Microsoft vbptrs when every shared base is nonempty and
+non-polymorphic. The provider still owns construction and destruction.
+Mixed RTTI for virtual inheritance and exception propagation across
+runtimes remain outside the verified scope.
 
 ## Predefined language macros
 

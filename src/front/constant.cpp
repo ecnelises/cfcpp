@@ -14,8 +14,12 @@ namespace {
 // A successful cast to an array element also recovers the array bounds.
 // The evaluator resolves active union alternatives before this walk.
 using ObjectRange = std::optional<ir::ObjectRange>;
-ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0) {
-  if (!t || t->incomplete() || t->size() <= 0 || offset >= size_t(t->size()))
+ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0,
+                     bool as_base = false) {
+  if (!t || t->incomplete() || t->size() <= 0)
+    return {};
+  size_t extent = as_base ? t->record->base_size() : t->size();
+  if (offset >= extent)
     return {};
   if (t->array()) {
     size_t index = offset - offset % t->elem->size();
@@ -26,21 +30,22 @@ ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0) {
   if (!t->object())
     return {};
   if (!offset && t->plain->name == name)
-    return ir::ObjectRange{start, size_t(t->size())};
+    return ir::ObjectRange{start, extent};
   if (t->record->is_union)
     return {};
   auto find = [&](const auto &fields) -> ObjectRange {
     for (auto field : fields)
-      if (!field->is_bit_field() && !field->type->ref() &&
-          size_t(field->offset) <= offset)
+      if (!(as_base && field->is_virtual_base) && !field->is_bit_field() &&
+          !field->type->ref() && size_t(field->offset) <= offset)
         if (auto result = class_at(field->type, offset - field->offset, name,
-                                   start + field->offset))
+                                   start + field->offset, field->is_base))
           return result;
     return {};
   };
   if (auto result = find(t->record->fields))
     return result;
-  return find(t->record->virtual_bases);
+  // Only the complete object's layout says where shared storage lives.
+  return as_base ? ObjectRange{} : find(t->record->virtual_bases);
 }
 
 // Region identifiers for class objects are hex-encoded type names. The

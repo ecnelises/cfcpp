@@ -317,6 +317,34 @@ template <> template <> struct api::Box<int>::Cell<long> {
                     self.write("bad.cfodr", json.dumps(image))
                     self.diagnostic("E.odr.image", *flags, "bad.cfodr")
 
+        def test_definition_vbtable(self):
+            self.write("a.cpp", """struct Root { int shared; };
+struct Stamp { long long value; };
+struct Arm : virtual Root { int arm; };
+struct Joined : virtual Stamp, Arm { int payload; };""")
+            flags = ("-std=c++23", "--target=x86_64-windows-msvc", "-fsyntax-only")
+            self.invoke("", *flags, "a.cpp", "--odr-output=a.cfodr")
+            self.invoke("", *flags, "a.cfodr", "a.cpp")
+            image = json.loads((self.path / "a.cfodr").read_text())
+            row = image["definitions"]["type:Joined"]
+            layout = row["layout"]
+            self.assertEqual(layout["vbtable"], [2, 1])
+            self.assertEqual([f[3] for f in layout["fields"][:2]], [0, 0])
+            fields = copy.deepcopy(layout["fields"])
+            fields[1][3] = 8
+            for patch in (dict(vbtable=1), dict(vbtable=[]), dict(vbtable=[1, 1]),
+                          dict(vbtable=[0, 1]), dict(vbtable=[2, 3]),
+                          dict(vbtable=[2, 1, 3]), dict(fields=fields)):
+                with self.subTest(patch=patch):
+                    row["layout"] = {**layout, **patch}
+                    self.write("bad.cfodr", json.dumps(image))
+                    self.diagnostic("E.odr.image", *flags, "bad.cfodr")
+            row["layout"] = {**layout, "vbtable": [1, 2]}
+            image["source"] = "b.cpp"
+            self.write("b.cfodr", json.dumps(image))
+            self.invoke("", *flags, "b.cfodr")
+            self.diagnostic("E.odr.layout", *flags, "a.cfodr", "b.cfodr")
+
         def test_definition_output_aliases(self):
             self.write("a.cpp", "inline int id(){return 42;}")
             self.write("out.cfodr", "preserve")

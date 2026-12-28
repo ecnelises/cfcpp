@@ -4583,6 +4583,22 @@ positive = ["templates/pack-index-class", "templates/pack-index-structural", "te
 negative = ["diagnostics/pack-index-explicit", "diagnostics/pack-index-ambiguous", "diagnostics/pack-index-inaccessible", "diagnostics/pack-index-deleted", "diagnostics/pack-index-nonconstant", "diagnostics/pack-index-floating"]
 boundary = ["templates/pack-index-conversion", "templates/pack-index-rank", "templates/pack-index-requirement", "diagnostics/pack-index-negative", "diagnostics/pack-index-wide"]
 
+[shared-base-storage]
+clause = "class.mi"
+claim = "Reach the same virtual base through embedded arms even when initialization order, subobject order and the static access type differ."
+support = "partial"
+positive = ["language/virtual-base-inherited-order", "language/virtual-base-inherited-dispatch", "language/virtual-base-outer-address"]
+negative = ["diagnostics/virtual-base-ambiguous-indirect", "diagnostics/virtual-base-downcast-indirect"]
+boundary = ["language/virtual-base-outer-copy", "language/virtual-base-outer-slice", "language/virtual-base-packed-shared"]
+
+[shared-base-constant]
+clause = "expr.const"
+claim = "Use the embedded size of a base and the actual shared subobject of the complete class during constant evaluation."
+support = "partial"
+years = [26]
+positive = ["language/virtual-base-outer-constexpr"]
+boundary = ["language/virtual-base-slot-constexpr", "language/virtual-base-constexpr-diamond"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

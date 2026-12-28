@@ -102,6 +102,21 @@ second put a direct base and an array element of the same type at one
 address. Both cases retain the [object model](https://timsong-cpp.github.io/cppwp/n5050/intro.object)
 requirements in the inventory.
 
+The [imported structural class](../tests/conformance/cases/modules/semantic-structural-nonagg.cpp)
+combines an empty base, a base containing one `int` and one data
+member. MSVC 19.52, GCC 14 and Clang 19 placed both bases at offset
+zero and measured eight bytes. The Microsoft x64 profile checks the
+same size and addresses. The private layout checks twelve bytes and
+distinct base addresses. Both checks also verify that the member
+function in the separately compiled provider reads the same fields.
+
+The [shared-base tests](layout.md#virtual-base-class) compare access
+through both arms, copy and move operations, a sliced object, packed
+arrays and a derived class that adds a virtual base before an inherited
+one. C++26 adds a [constant array](../tests/conformance/cases/language/virtual-base-outer-constexpr.cpp)
+and a [constant object](../tests/conformance/cases/language/virtual-base-slot-constexpr.cpp).
+These exercise language semantics separately from mixed-object ABI tests.
+
 ## Class initialization on Windows x64
 
 These focused runs covered the VM, `x86_64-windows` and

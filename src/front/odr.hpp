@@ -32,6 +32,7 @@ class DefinitionIndex {
   struct Layout {
     struct Field {
       int offset, shift, width, link;
+      int vbtable_index = 0;
       bool operator==(const Field &) const = default;
     };
     int size = 0, alignment = 0, base_size = 0;

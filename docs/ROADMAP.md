@@ -39,9 +39,13 @@ library requirement with a reproducible example.
   x64 objects and DLLs, including a secondary receiver, over-aligned
   arrays and a separately defined deallocation function. Keep [layout
   boundaries](layout.md#non-virtual-bases-on-microsoft-x64) explicit.
-* [ ] Extend [Microsoft x64 dispatch](windows.md) to virtual inheritance.
-  Verify virtual base and construction tables, special member entry
-  points and exception unwinding between runtimes independently.
+* [x] Check [virtual base tables](layout.md#virtual-base-class) in
+  both directions across Windows x64 objects and DLLs for nonempty,
+  non-polymorphic shared bases. Compare strides, shared addresses,
+  mutations through either arm and calls using a separate vfptr.
+* [ ] Extend [Microsoft x64 dispatch](windows.md) to empty and
+  polymorphic virtual bases. Verify construction tables, special member
+  entry points and exception unwinding between runtimes independently.
 
 ## P0 · Improve frontend analysis
 
