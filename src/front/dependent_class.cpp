@@ -2707,9 +2707,11 @@ void emit_canonical_value(Tokens &out, const Template &def,
   auto emit_argument = [&](const DependentValue::ConceptArg &a, const Loc &l) {
     if (a.type)
       emit_type(*a.type, l);
-    else if (!a.concept_ref.empty())
+    else if (!a.concept_ref.empty()) {
       emit_concept(a.concept_ref, l);
-    else if (a.is_decltype) {
+      if (a.expand)
+        out.push_back({Kind::Punct, "...", l});
+    } else if (a.is_decltype) {
       emit_canonical_id(out, "decltype", l);
       out.push_back({Kind::Punct, "(", l});
       emit_canonical_value(out, def, *a.expression);

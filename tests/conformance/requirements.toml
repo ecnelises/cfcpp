@@ -4140,6 +4140,14 @@ support = "partial"
 positive = ["modules/semantic-concept-argument", "modules/semantic-concept-result"]
 boundary = ["modules/semantic-concept-head"]
 
+[module-concept-packs]
+clause = "temp.variadic"
+years = [26]
+claim = "Preserve concept template packs through declaration-only import, forwarding in a concept-id, constraint folds, inner head defaults and compound requirements."
+support = "partial"
+positive = ["modules/semantic-concept-pack"]
+boundary = ["modules/semantic-concept-pack-requirement", "templates/constraint-concept-pack"]
+
 [deduction-omitted-constant]
 clause = "temp.deduct.type"
 claim = "Compare omitted constant arguments using bound defaults and the parameter's conversion, including references, functions, structural classes and imported defaults."

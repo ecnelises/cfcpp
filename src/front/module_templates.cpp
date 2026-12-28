@@ -608,8 +608,8 @@ vector<TemplateParam> ModuleDeclarations::TemplateParameter::intern_all(
     param.pack = item.is_pack;
     if (item.template_kind) {
       param.template_kind = *item.template_kind;
-      if (item.is_pack || item.template_params.empty() || item.fallback ||
-          item.default_value)
+      if ((item.is_pack && param.template_kind != TemplateKind::Concept) ||
+          item.template_params.empty() || item.fallback || item.default_value)
         invalid(loc, "invalid template template parameter");
       vector<TemplateParam> enclosing(outer.begin(), outer.end());
       enclosing.insert(enclosing.end(), out.begin(), out.end() - 1);

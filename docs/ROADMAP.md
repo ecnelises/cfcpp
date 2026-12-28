@@ -214,8 +214,10 @@ library requirement with a reproducible example.
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).
    [Concrete concept packs](../tests/conformance/cases/templates/constraint-concept-pack.cpp)
-   participate in ordering from source. Extend the standalone image to
-   represent these packs.
+   participate in ordering from source and
+   [declaration-only interfaces](../tests/conformance/cases/modules/semantic-concept-pack.cpp).
+   Forwarding a pack in a concept-id or compound requirement preserves
+   the inner expansion separately from an enclosing fold.
    [Alias mappings](../tests/conformance/cases/modules/semantic-alias-mapping.cpp)
    support composition and defaults in overload ordering. Extend
    subsumption to more nested constraints and non-type parameter mappings.

@@ -574,6 +574,15 @@ distinguishes concepts from class and alias templates, and checks the
 argument against the declared parameter before instantiation.
 Dependent qualified names and variable template defaults still need replay.
 
+In C++26 a [concept template pack](../tests/conformance/cases/modules/semantic-concept-pack.cpp)
+can be the operand of a logical fold or supply arguments to another
+concept. The two ellipses have different scopes. In
+`(Apply<T, Cs> && ...)` each element replaces `Cs` inside the fold.
+In `All<T, Cs...>` the argument list receives the entire pack, including
+the empty case. The image marks an expanded argument explicitly and
+reconstructs the fold's pack list from its pattern. This distinction
+also applies to [compound requirements](../tests/conformance/cases/modules/semantic-concept-pack-requirement.cpp).
+
 An `outer_constraint` flag gives a head constraint access to the same
 prefix. The constraint can use all of its own parameters, including
 ones bound by default, before the supplied template is applied. The

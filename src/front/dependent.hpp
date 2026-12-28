@@ -398,6 +398,7 @@ struct DependentValue {
     ValuePattern expression;
     bool is_decltype = false;
     ConceptRef concept_ref;
+    bool expand = false;
     Json json() const;
   };
   vector<ConceptArg> callee_template_args;
@@ -490,8 +491,8 @@ struct DependentValue {
                               string &resolved_rel, bool require_template);
   static std::span<const TemplateParam>
   lookup_concept(Context &ctx, const Template &def, string_view mod_prefix,
-                 const string &spelling, ConceptRef &resolved,
-                 size_t arity = std::dynamic_extent);
+                 const string &spelling, ConceptRef &resolved, size_t arity,
+                 PackExpansion *expansion);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,

@@ -3264,6 +3264,31 @@ export template<class T> struct Box {
             self.check_template_bindings(("template-application", "template-head-name",
                                           "concept-application"), inspect)
 
+        def test_semantic_concept_packs(self):
+            def inspect(name, items):
+                if name == "concept-pack":
+                    head = items["All"]["parameters"][1]
+                    fold = items["All"]["constraint"]
+                    arg = items["Forward"]["constraint"]["arguments"][1]
+                    self.assertTrue(head["pack"])
+                    self.assertEqual(fold["pattern"]["parameter"], 1)
+                    self.assertEqual(arg, {"kind": "concept", "parameter": 1, "expand": True})
+                    return [(head, {"kind": "template"}), (head, {"pack": False}),
+                            (fold, {"pack": 0}), (fold["pattern"], {"parameter": 0}),
+                            (arg, {"expand": False}), (arg, {"parameter": 0})]
+                fold = items["Each"]["constraint"]
+                ref = fold["pattern"]["arguments"][1]
+                req = items["Checks"]["constraint"]["requirements"][0]
+                arg = req["concept_args"][0]
+                self.assertNotIn("expand", ref)
+                self.assertTrue(arg["expand"])
+                # A forwarded pack belongs to the argument list. Its use
+                # cannot satisfy the surrounding fold's need for a pack.
+                return [(ref, {"expand": True}), (ref, {"parameter": 0}),
+                        (arg, {"expand": False}), (arg, {"name": "Each"})]
+
+            self.check_template_bindings(("concept-pack", "concept-pack-requirement"), inspect)
+
         def test_semantic_deduce_default(self):
             unit = "semantic_deduce_default.cppm"
             user = "semantic-deduce-default.cpp"

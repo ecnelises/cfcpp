@@ -19,7 +19,8 @@ bool supported_template_parameters(std::span<const TemplateParam> params,
       return false;
     if (!param.template_params)
       continue;
-    if (param.pack || param.template_params->empty() ||
+    if ((param.pack && param.template_kind != TemplateKind::Concept) ||
+        param.template_params->empty() ||
         (!param.template_constraint.empty() && !param.template_constraint_expr))
       return false;
     if ((param.template_kind != TemplateKind::Type &&
