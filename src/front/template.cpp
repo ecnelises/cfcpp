@@ -3541,7 +3541,8 @@ Overloads Parser::specialize(const string &name,
     if (reflected && reflected->target && def != reflected->target)
       continue;
     if (later_member(def) ||
-        context.later(name, def, limit, excluded.limit ? &excluded : nullptr)) {
+        context.excluded(name, def, limit,
+                         excluded.limit ? &excluded : nullptr)) {
       if (probe && !excluded.excluded.empty()) {
         probe->exclude(excluded.excluded, true);
         excluded.excluded.clear();

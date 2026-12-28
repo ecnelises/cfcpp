@@ -832,6 +832,14 @@ void Parser::declare(Variable *v, bool injected) {
   }
   if (v->storage == Storage::Local)
     check_redeclaration(v->name, v->loc);
+  if (module_scope && v->storage == Storage::Global && !v->owner && !injected) {
+    auto path = prior_header_name(v->name);
+    if (!path.empty()) {
+      auto prior = ctx.globals.find(path);
+      if (prior != ctx.globals.end() && !prior->second->owner)
+        same_module_entity(v->name, prior->second->name, true, v->loc);
+    }
+  }
   if (!previous && v->storage == Storage::Global &&
       ctx.block_externals.contains(v->name))
     previous = ctx.block_externals.at(v->name);
@@ -991,7 +999,7 @@ bool Parser::type_start() const {
     if (auto found = ctx.overloads.find(path); found != ctx.overloads.end())
       for (auto f : found->second)
         if (!f->ctor && !f->block_only && f->hidden_in.empty() &&
-            !context.later(path, f, context.definition))
+            !context.excluded(path, f, context.definition))
           return false;
     if (ctx.names.contains(path) &&
         context.visible(ctx.declarations.types, path))
@@ -1001,7 +1009,7 @@ bool Parser::type_start() const {
       continue;
     for (auto def : entries->second) {
       if (def->friend_class || def->guide || def->constructor ||
-          context.later(path, def, context.definition))
+          context.excluded(path, def, context.definition))
         continue;
       return introduces_type(*def);
     }

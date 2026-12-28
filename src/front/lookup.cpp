@@ -131,7 +131,7 @@ bool Parser::visible_template(const string &path, unsigned limit,
   for (auto def : it->second) {
     if (!def->friend_class && !later_member(def) &&
         (def->kind() != TemplateKind::Function ||
-         !context.later(path, def, limit, buffer))) {
+         !context.excluded(path, def, limit, buffer))) {
       if (!buffer)
         return true;
       found = true;
@@ -148,7 +148,7 @@ Overloads Parser::visible_functions(const string &path, unsigned limit,
     for (auto function : it->second)
       if (!later_member(function) && !function->block_only &&
           function->hidden_in.empty() &&
-          !context.later(path, function, limit, buffer))
+          !context.excluded(path, function, limit, buffer))
         result.push_back(function);
   return result;
 }
@@ -223,7 +223,9 @@ vector<Template *> Parser::nominable_templates(const string &name) const {
     if (it == ctx.generic.end() || hidden_header_name(path))
       continue;
     for (auto primary : it->second)
-      if (bare(primary->name) == bare(path) &&
+      if (!semantic_context().hidden_header_name(path,
+                                                 primary->first_declaration) &&
+          bare(primary->name) == bare(path) &&
           std::ranges::find(result, primary) == result.end())
         result.push_back(primary);
   }
@@ -265,7 +267,8 @@ vector<Template *> Parser::declarator_templates(const string &name,
                   context.visible(ctx.declarations.types, path));
     if (auto it = ctx.generic.find(path); it != ctx.generic.end())
       for (auto candidate : it->second) {
-        if (candidate->friend_class || later_member(candidate))
+        if (candidate->friend_class || later_member(candidate) ||
+            context.hidden_header_name(path, candidate->first_declaration))
           continue;
         if (candidate->kind() != TemplateKind::Function) {
           has_other = true;
@@ -535,7 +538,8 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   if (auto it = ctx.overloads.find(name); it != ctx.overloads.end()) {
     for (auto f : it->second) {
       if (later_member(f) ||
-          context.later(name, f, limit, excluded.limit ? &excluded : nullptr) ||
+          context.excluded(name, f, limit,
+                           excluded.limit ? &excluded : nullptr) ||
           f->block_only || explicit_list.specified ||
           (implicit && f->explicit_ctor) || (generic && f->function_template))
         continue;

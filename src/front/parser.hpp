@@ -103,6 +103,8 @@ class Parser {
   bool exporting = false;
   string module_prefix() const;
   bool hidden_header_name(const string &path) const;
+  string prior_header_name(const string &name) const;
+  void check_header_tag(const string &name, const Loc &loc) const;
   bool same_module_entity(const string &name, const string &prior,
                           bool prior_global, const Loc &loc) const;
   bool foreign_module(const string &path) const;

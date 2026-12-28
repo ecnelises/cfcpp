@@ -34,15 +34,19 @@ struct SemanticContext {
   const ModuleVisibility *modules;
   string module;
   const string &file;
-  bool hidden_header_name(const string &path) const;
+  bool hidden_header_name(const string &path, unsigned entity = 0) const;
   bool foreign_module(const string &path) const;
   bool visible(const Map<DeclarationIndex::Point> &bindings,
                const string &path) const;
-  bool later(const string &path, const auto *item, unsigned limit,
-             LookupBuffer *buffer = nullptr) const {
-    if (!limit || item->owner)
+  bool excluded(const string &path, const auto *item, unsigned limit,
+                LookupBuffer *buffer = nullptr) const {
+    if (item->owner)
       return false;
     auto first = item->first_declaration;
+    if (modules && hidden_header_name(path, first))
+      return true;
+    if (!limit)
+      return false;
     const DeclarationIndex::Point *point = nullptr;
     if (first <= limit) {
       auto bindings = declarations.introductions.find(path);

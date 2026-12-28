@@ -766,7 +766,14 @@ struct ModuleVisibility {
   string current;
   // Lookup prefixes map to primary module names, including partitions.
   Map<string> domains;
-  Map<FileSet> origins;
+  // A using-declaration, import, or redeclaration can make just one
+  // overload visible without exposing its siblings from a private header.
+  struct Origins {
+    FileSet files;
+    std::unordered_map<unsigned, FileSet> overloads;
+    void add(const string &file, unsigned entity = 0);
+  };
+  Map<Origins> origins;
   // Imported names can denote aliases of the same canonical type. Keep
   // the owner's name for reflection independently of the spelling here.
   Map<string> type_declarations;

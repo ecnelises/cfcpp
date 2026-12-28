@@ -71,6 +71,8 @@ Ty Parser::record(bool define) {
   if (spec.dll != DllStorage::None && (!class_head || unnamed || fn))
     diagnostic(key.loc, "DLL linkage requires a named non-local class",
                "E.windows.dll");
+  if (module_scope && declares)
+    check_header_tag(full, key.loc);
   bool same_scope = t && t->name == full;
   if (ctx.modules && t && declares && !fn && !owner)
     same_scope =
@@ -561,6 +563,8 @@ Ty Parser::enumeration(bool define) {
     diagnostic(loc, "nested enum declaration in an anonymous union",
                "E.union.anonymous");
   Ty t = lookup_type(id);
+  if (module_scope && define && (body || is(";")))
+    check_header_tag(full, loc);
   bool same_scope = t && t->name == full;
   if (ctx.modules && t && define && (body || is(";")) && !fn && !owner)
     same_scope =

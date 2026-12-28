@@ -1466,18 +1466,29 @@ bool Parser::merge_redeclaration(Template &def,
   if (ctx.modules && !def.owner && !def.friend_class && !def.partial &&
       !def.guide && !def.is_concept) {
     auto current_module = ctx.modules->module_for(def.name, linkage_spec);
-    for (auto previous : declarations) {
+    auto check_attachment = [&](const Template *previous) {
       if (previous->owner || previous->friend_class || previous->partial ||
           previous->guide || previous->is_concept ||
           previous->kind() != def.kind())
-        continue;
+        return;
       bool global = ctx.global_attachment(*previous);
       if (ctx.modules->module_for(previous->name, global) == current_module)
-        continue;
+        return;
       if (!def.record && !def.alias && !def.variable &&
           !corresponding_templates(ctx, *previous, def))
-        continue;
+        return;
       same_module_entity(def.name, previous->name, global, loc);
+    };
+    for (auto previous : declarations)
+      check_attachment(previous);
+    auto path = prior_header_name(def.name);
+    if (!path.empty()) {
+      auto it = ctx.generic.find(path);
+      if (it != ctx.generic.end())
+        for (auto previous : it->second)
+          if (!semantic_context().hidden_header_name(
+                  path, previous->first_declaration))
+            check_attachment(previous);
     }
   }
   // An import can bind a global template under the provider's lookup

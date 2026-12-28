@@ -27,6 +27,28 @@ const string *ModuleVisibility::module_for(const string &path,
   return it == domains.end() ? nullptr : &it->second;
 }
 
+// A declaration in a visible header may precede this declaration even
+// though its global module binding has no named-module lookup prefix.
+// Do not introduce the header's unrelated overloads into qualified lookup.
+string Parser::prior_header_name(const string &name) const {
+  if (!module_scope || linkage_spec || fn || owner || friend_class ||
+      !name.starts_with("__cf_module_"))
+    return {};
+  string path(ModuleVisibility::relative(name));
+  if (!ctx.modules->origins.contains(path) || hidden_header_name(path))
+    return {};
+  return path;
+}
+
+void Parser::check_header_tag(const string &name, const Loc &loc) const {
+  auto path = prior_header_name(name);
+  if (path.empty())
+    return;
+  auto prior = ctx.names.find(path);
+  if (prior != ctx.names.end())
+    same_module_entity(name, prior->second->name, true, loc);
+}
+
 // [basic.link] Compare declarations in their target namespace, after
 // matching overload signatures. An imported binding can retain a different
 // lookup prefix even when both declarations belong to the global module.
@@ -106,19 +128,34 @@ bool SemanticContext::foreign_module(const string &path) const {
          path.substr(0, path.find("::")) != module;
 }
 
+void ModuleVisibility::Origins::add(const string &file, unsigned entity) {
+  files.insert(file);
+  if (entity)
+    overloads[entity].insert(file);
+}
+
 bool Parser::hidden_header_name(const string &path) const {
   return ctx.modules && semantic_context().hidden_header_name(path);
 }
-bool SemanticContext::hidden_header_name(const string &path) const {
+bool SemanticContext::hidden_header_name(const string &path,
+                                         unsigned entity) const {
   if (!modules)
     return false;
   auto declaration = modules->origins.find(path);
   if (declaration == modules->origins.end() || modules->headers.contains(file))
     return false;
+  auto &origins = declaration->second;
+  const FileSet *from = &origins.files;
+  if (entity) {
+    auto binding = origins.overloads.find(entity);
+    if (binding == origins.overloads.end())
+      return false;
+    from = &binding->second;
+  }
   auto files = modules->visible.find(module);
   if (files == modules->visible.end())
     return true;
-  return std::ranges::none_of(declaration->second, [&](auto &file) {
+  return std::ranges::none_of(*from, [&](auto &file) {
     return files->second.contains(file) ||
            ((path.starts_with("std::") || path.starts_with("operator new") ||
              path.starts_with("operator delete")) &&
@@ -474,10 +511,15 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     auto &loc = pos ? tokens[pos - 1].loc : peek().loc;
     index.bind(type ? index.types : index.objects, name, loc);
   }
-  if (ctx.modules && pos && !module_scope) {
+  if (ctx.modules && pos && !module_scope &&
+      !name.starts_with("__cf_module_")) {
     auto &file = tokens[pos - 1].loc.file;
-    if (ctx.modules->headers.contains(file))
-      ctx.modules->origins[name].insert(file);
+    auto &access = *ctx.modules;
+    if (access.headers.contains(file) || access.origins.contains(name))
+      access.origins[name].add(file, function ? function->first_declaration
+                                     : definition
+                                         ? definition->first_declaration
+                                         : 0);
   }
   if (!module_scope)
     return;
@@ -524,6 +566,16 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
   auto point = ++index.epoch;
   for (auto &[name, entry] : names) {
     auto id = prefix.empty() ? name : prefix + "::" + name;
+    if (prefix.empty() && ctx.modules) {
+      // An importer can name an exported overload even if its provider
+      // included a private header declaring other functions of that name.
+      auto &origin = ctx.modules->origins[id];
+      origin.add(loc.file);
+      for (auto f : entry.functions)
+        origin.add(loc.file, f->first_declaration);
+      for (auto def : entry.templates)
+        origin.add(loc.file, def->first_declaration);
+    }
     if (entry.is_namespace || !entry.namespace_alias.empty())
       index.bind(index.spaces, id, loc, point);
     if (entry.type)
@@ -615,6 +667,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
                       : "__cf_module_" + hex_bytes(unit.primary());
     if (!domain.empty())
       access.domains.try_emplace(domain, unit.primary());
+    if (!unit.header && domain.empty())
+      access.visible[domain].insert(unit.path);
     auto &exported_headers = forwarded[&unit];
     auto snapshot = [&] {
       if (!unit.provides() || unit.header)

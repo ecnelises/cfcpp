@@ -423,7 +423,7 @@ const Template *TemplateMatch::primary(Parser &scope,
     if (found == scope.ctx.generic.end())
       continue;
     for (auto candidate : found->second) {
-      if (context.later(path, candidate, context.definition))
+      if (context.excluded(path, candidate, context.definition))
         continue;
       if ((candidate->record && !candidate->partial) || candidate->alias)
         return candidate;

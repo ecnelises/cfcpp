@@ -1850,6 +1850,26 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.local_closure_symbol = target->local_closure_symbol;
     current.weak &= !current.local;
   }
+  auto matching_parameters = [&](const Function &candidate) {
+    return candidate.variadic == current.variadic &&
+           std::ranges::equal(candidate.params, d.params, [](auto a, auto b) {
+             return a->type->plain == b->type->plain;
+           });
+  };
+  if (module_scope && !block && !current.owner && !current.instantiated &&
+      !current.explicit_specialization) {
+    auto path = prior_header_name(current.name);
+    if (!path.empty()) {
+      auto it = ctx.overloads.find(path);
+      if (it != ctx.overloads.end())
+        for (auto prior : it->second)
+          if (!prior->owner && !prior->instantiated &&
+              !semantic_context().hidden_header_name(
+                  path, prior->first_declaration) &&
+              matching_parameters(*prior))
+            same_module_entity(current.name, prior->name, true, d.loc);
+    }
+  }
   auto &set = ctx.overloads[current.name];
   // Distinct function templates can substitute to the same parameter
   // and return types with the same template arguments. A Microsoft
@@ -1923,14 +1943,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       }
       continue;
     }
-    if (prev->variadic != current.variadic ||
-        prev->params.size() != d.params.size())
-      continue;
-    bool matches = true;
-    for (size_t i = 0; i < d.params.size(); ++i)
-      if (prev->params[i]->type->plain != d.params[i]->type->plain)
-        matches = false;
-    if (!matches)
+    if (!matching_parameters(*prev))
       continue;
     // An out-of-class template definition may arrive after a member
     // has been explicitly specialized. It still defines other instances.

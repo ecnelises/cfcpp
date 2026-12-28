@@ -267,7 +267,9 @@ library requirement with a reproducible example.
    [Corresponding declarations](../tests/conformance/cases/diagnostics/module-attach-import-fns.cpp)
    must agree on attachment even after a re-export. A distinct
    [template signature](../tests/conformance/cases/modules/attach-cross-fptr.cpp)
-   can introduce an overload.
+   can introduce an overload. The [global fragment tests](../tests/modules.py)
+   check attachment against included declarations and keep private
+   overloads out of the importer's lookup set.
    Global templates can be [completed in an importer](../tests/conformance/cases/modules/attach-global-pointer.cpp)
    with the identity of existing specializations preserved.
    [Global module definitions](../tests/conformance/cases/modules/global-link-bridge.cpp)

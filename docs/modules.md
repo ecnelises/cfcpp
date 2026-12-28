@@ -805,9 +805,20 @@ in the global module is ill-formed. A distinct [parameter pattern](../tests/conf
 or [constraint](../tests/conformance/cases/modules/attach-cross-fdiff.cpp)
 can identify a separate overload. The [import tests](../tests/modules.py)
 compare diagnostics from source and from declaration images, including
-re-exports. Forward declarations of function and variable templates still
-need source replay. Merging declarations from independent providers,
-global module fragments and out-of-class definitions needs more work.
+re-exports.
+
+A [global module fragment](https://timsong-cpp.github.io/cppwp/n5050/module.global.frag)
+can include a header declaring a function, object, tag or template.
+A corresponding declaration in the named module's purview must still
+agree on attachment. For instance, after a header declares `int f(int);`,
+the module can define `int f(long);` but cannot redeclare `int f(int);`
+outside a linkage specification. In the [header tests](../tests/modules.py)
+the importer sees the exported overload and can introduce its own.
+The parser records which files introduce each overload so that the
+other declarations from the private header stay hidden. Forward
+declarations of function and variable templates still need source replay.
+Merging declarations across independent providers and out-of-class
+definitions needs more work.
 
 When both declarations belong to the global module, the lookup prefix
 can differ between the importer and the provider. The first declaration

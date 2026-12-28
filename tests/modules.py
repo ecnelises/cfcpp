@@ -3496,6 +3496,93 @@ export template<class T> struct Box {
                  "link-late", "link-ordinary", "link-shownmix", "link-shownself"),
                 lambda name, items: [])
 
+        def test_global_fragment_redeclaration(self):
+            flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
+            cases = (
+                ("int f(); int g();", "export using ::f; int g();"),
+                ("int f(const int);", "int f(int);"),
+                ("int f(int a[2]);", "int f(int *x);"),
+                ("int f(int, ...);", "int f(int, ...);"),
+                ("struct X {}; int f(X);", "int f(X n) {return 42;}"),
+                ("namespace api {int f(int);}", "namespace api {int f(int);}"),
+                ("struct X;", "struct X {int n;};"),
+                ("namespace api {struct X;}", "namespace api {struct X {int n;};}"),
+                ("namespace api {enum class E;}", "namespace api {enum class E {a};}"),
+                ("enum class E;", "enum class E {a};"),
+                ("namespace api {extern int x;}", "namespace api {int x = 42;}"),
+                ("template<class T> struct A;", "template<class T> struct A {T n;};"),
+                ("template<class T> using A = T;", "template<class U> using A = U;"),
+                ("template<class T> extern T x;", "template<class T> T x = T(42);"),
+                ("template<class T> T get(T);", "template<class U> U get(U x) {return x;}"),
+            )
+            prefix = 'module;\n#include "decls.hpp"\nexport module provider;\n'
+            for header, body in cases:
+                with self.subTest(header=header):
+                    self.write("decls.hpp", header)
+                    self.write("api.cppm", prefix + body)
+                    error = self.diagnostic("E.module.redeclaration", *flags, "api.cppm")
+                    self.assertEqual(error["location"]["line"], 4)
+
+            self.write("decls.hpp", """int f(); int g(int); int sum(int, ...);
+struct X; extern int v;
+template<class T> T get(T);
+""")
+            self.write("api.cppm", prefix + """export using ::f;
+export int g(long n) {return int(n);}
+export int sum(int n) {return n;}
+export template<class U> U get(U *p) {return *p;}
+extern "C++" {struct X {int n;}; int v = 42;}
+namespace local {int g(int n) {return n;}}
+""")
+            self.invoke("", *flags, "api.cppm")
+
+        def test_hidden_header_attachment(self):
+            # Importing a unit does not implicitly import the names in its
+            # global module fragment. Keep the header visible only to the
+            # provider and check a different overload in its named purview.
+            flags = ("--target=vm", "-std=c++20")
+            self.write("decls.hpp", """int f(int); int f(short);
+extern int v;
+struct Item;
+template<class T> int pick(T *);""")
+            self.write("api.cppm", """module;
+#include "decls.hpp"
+export module api;
+export int f(long n) {return int(n + 1);}""")
+            for body in (
+                "int main() {return f(41);}",
+                """struct Item {int i;};
+int v = 42;
+int f(int n) {return n;}
+int main() {return f(short(Item{v}.i));}""",
+                """template<class T> int pick(T p) {return *p;}
+int main() {int v = 42; return pick(&v);}""",
+                """template<class T> int pick(T p) {return *p;}
+int main() {int v = 42; return pick<int*>(&v);}""",
+            ):
+                with self.subTest(body=body):
+                    self.write("use.cpp", "import api;\n" + body)
+                    self.check_result(*flags, "api.cppm", "use.cpp")
+
+            for body, code in (
+                ("int main() {int v = 42; return pick(&v);}", "E.lookup.name"),
+                ("using Fn = int (*)(short); Fn ptr = f;", "E.type.conversion"),
+            ):
+                with self.subTest(body=body):
+                    self.write("use.cpp", "import api;\n" + body)
+                    error = self.diagnostic(code, *flags, "-fsyntax-only",
+                                            "api.cppm", "use.cpp")
+                    self.assertEqual(error["location"]["line"], 2)
+
+            self.write("other.cppm", """export module other;
+import api;
+struct Item {int i;};
+int v = 42;
+int f(int n) {return n;}
+export int run() {return f(Item{v}.i);}""")
+            self.write("use.cpp", "import other;\nint main() {return run();}")
+            self.check_result(*flags, "api.cppm", "other.cppm", "use.cpp")
+
         def test_redeclaration_after_import(self):
             flags = ("--target=vm", "-std=c++20")
             base = self.sources.parent / "diagnostics"
