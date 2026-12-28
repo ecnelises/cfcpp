@@ -33,16 +33,16 @@ configurations and do not measure the fraction of a standard implemented.
 ## Class template constraints and aliases on Windows
 
 The [inventory](../tests/conformance/README.md#standards-inventory)
-at `3dd59cec` contains 14,192 independent test files. Of 732 reviewed
-requirements, 140 are marked implemented and 592 partial. The following
+at `231fccb7` contains 14,437 independent test files. Of 751 reviewed
+requirements, 140 are marked implemented and 611 partial. The following
 counts describe the examples and the draft labels they cite. Each file
 can apply to more than one edition.
 
 | Edition | Applicable sources | Distinct labels cited / indexed |
 | --- | ---: | ---: |
-| C++20 | 10,279 | 1,555 / 2,464 |
-| C++23 | 11,552 | 1,779 / 3,003 |
-| C++26 | 14,086 | 2,139 / 3,460 |
+| C++20 | 10,444 | 1,555 / 2,464 |
+| C++23 | 11,717 | 1,779 / 3,003 |
+| C++26 | 14,331 | 2,140 / 3,460 |
 
 At `406654dc`, 172 sources exercised ordering with parameters of the
 enclosing template. Each of the VM and the two Windows profiles passed
@@ -58,6 +58,30 @@ It accepted five negative cases in all three modes, including two
 [distinct enclosing parameters](../tests/conformance/cases/diagnostics/module-member-map-alias-position.cpp)
 bound to the same type. GCC 14 and Clang 19 rejected those cases in
 C++20 mode.
+
+## Constrained special members and immediate signatures
+
+At `231fccb7`, 245 additional files covered constrained special members,
+pack substitution and C++26 signatures involving reflection. The VM and
+each Windows profile passed all 951 observations, with 275 in each of
+C++20 and C++23 and 401 in C++26. Each profile ran 752 executions at O0
+and O2 and checked 199 diagnostics. See the [Windows module
+runs](windows.md#rebuilding-and-running-module-tests) for separate
+provider and consumer checks on a subset.
+
+MSVC 19.52 agreed with 487 of 502 expectations on the first 172 files at
+`5304b426`. The [default argument](../tests/conformance/cases/templates/member-pack-order-argument.cpp)
+returned 1 in all three modes. GCC 14 and Clang 19 returned 42 in C++20
+and C++23. MSVC reported ambiguity for five C++26 cases involving
+[fold-expanded constraints](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.fold).
+Of seven C++26 library cases using reflection, three had syntax errors
+and four compiler processes exited with code 3221225477.
+
+For the remaining 73 C++26 files at `231fccb7`, MSVC ran four positive
+cases successfully and rejected 14 negative cases on the expected line.
+It failed to compile 30 positive cases and missed 25 diagnostic locations.
+An error on the expected line can result from unrecognized reflection
+syntax. These 14 matches alone establish no semantic agreement.
 
 ## Reference comparison at `12f06430`
 

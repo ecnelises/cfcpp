@@ -45,6 +45,23 @@ translation unit at a time and compares both objects and executables.
 
 ### Rebuilding and running module tests
 
+The MSVC Release build at `231fccb7` passed 14/14 CTest entries including
+253/253 module tests. Two additional comparisons exercised independent
+compilation with both Windows targets and the VM. Providers emitted
+semantic images without source tokens and separate COFF objects or VM
+CFIR. Consumers compiled after removal of the provider sources. Positive
+cases then linked and ran at O0 and O2. Diagnostics were checked once
+per target and language mode.
+
+| Provider and consumer selection | Executions | Diagnostic checks |
+| --- | ---: | ---: |
+| 41 interfaces for constrained special members, C++20/23/26 | 558/558 | 90/90 |
+| 18 interfaces for [immediate signatures](../tests/conformance/cases/modules/semantic-reflection-signature-member-template.cpp), C++26 | 72/72 | 18/18 |
+
+Four further negative cases in the module suite checked the provider
+filename and declaration text when a reflected type appeared in a
+declaration that required an immediate function.
+
 Both x64 profiles at `41a2418a` completed two 160-unit builds with
 `--bootstrap-stages 2 --timeout 2700 --memory-mib 3072`. For each profile
 the two generated executables matched and both returned 42 in VM and
