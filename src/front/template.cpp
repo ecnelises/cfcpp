@@ -2,6 +2,7 @@
 #include "front/constraints.hpp"
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
+#include "front/immediate.hpp"
 #include "front/match.hpp"
 #include "front/odr.hpp"
 #include "front/precedence.hpp"
@@ -3503,6 +3504,7 @@ void Parser::instantiate_semantic_function(const Template &def) {
   }
   if (fp.is_deleted && f.return_pattern && f.result->placeholder())
     f.result = ty[K::Void];
+  check_immediate_signature(ctx, f);
   f.set_linkage(local_specialization || ns.contains("__anonymous"));
   f.weak = !f.local;
   f.symbol = ctx.mangle(f, specialization, &def, &sscope);

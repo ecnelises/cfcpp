@@ -3511,6 +3511,32 @@ export template<class... Ts>
                     self.diagnostic("E.overload.ambiguous", *flags, "-fsyntax-only",
                                     "--module-file=api.cfmi", "use.cpp")
 
+        def test_semantic_immediate_signatures(self):
+            for name in ("function", "member", "member-template", "static", "constructor",
+                         "pack", "default-copy", "default-assign"):
+                with self.subTest(case=name):
+                    case = "semantic-reflection-signature-" + name
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(26,))
+
+        def test_semantic_immediate_declaration(self):
+            for name, declaration in (("deleted-copy", "X(const X &"),
+                                      ("deleted-assign", "operator=(const X &"),
+                                      ("deleted-method", "void f(T)"), ("unused", "int f(T)")):
+                with self.subTest(case=name):
+                    case = "semantic-reflection-signature-" + name
+                    module = case.replace("-", "_")
+                    self.check_semantic_program(module, case, years=(26,))
+                    # The same class template accepts an integer. Substituting
+                    # a reflection makes the unused signature ill-formed.
+                    self.write("use.cpp", f"import {module};\n"
+                               "static_assert(sizeof(X<decltype(^^::)>) > 0);")
+                    problem = self.diagnostic("E.reflect.function", "--target=vm", "-std=c++26",
+                                              "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
+                    location = problem["location"]
+                    self.assertEqual(Path(location["file"]).name, module + ".cppm")
+                    lines = (self.sources / "units" / (module + ".cppm")).read_text().splitlines()
+                    self.assertIn(declaration, lines[location["line"] - 1])
+
         def test_semantic_transfer_constraints(self):
             for name in ("copy-fallback", "move-copy-fallback", "copy-trivial-strong",
                          "move-inhibit-copy", "copy-assign-disabled", "move-assign-no-trivial"):

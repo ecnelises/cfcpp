@@ -1,3 +1,4 @@
+#include "front/immediate.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
@@ -106,6 +107,7 @@ const Handles &ReflectionStore::implicit_members(Record *r) {
     if (parameter)
       f.params.push_back(
           ctx.variable("", parameter, f.loc, Storage::Parameter));
+    check_immediate_signature(ctx, f);
     f.symbol = ctx.mangle(f);
     implicit_set.insert(&f);
     result.push_back(function(&f));

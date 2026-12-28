@@ -456,6 +456,8 @@ a [change of alternative](../tests/conformance/cases/library/reflection-transfer
 and a [tuple tail](../tests/conformance/cases/library/reflection-transfer-tuple-tail.cpp)
 during constant evaluation. The internal overload that selects a
 variant alternative can also take a consteval-only argument.
+See [consteval-only signatures](reflection.md#consteval-only-signatures)
+for the rules applied during substitution and return type deduction.
 
 ## Class template argument deduction
 

@@ -71,6 +71,34 @@ storage duration. `extract<T&>` binds a reference when permitted.
   evaluator. A promoted array of integers or characters can be used by
   native code.
 
+## Consteval-only signatures
+
+A [function type](https://timsong-cpp.github.io/cppwp/n5050/basic.types.general#12)
+can be consteval-only through a parameter or the return type. For
+example, the following specialization becomes an immediate function
+even though the body ignores the reflection.
+
+~~~cpp
+template<class T> constexpr int read(T, int n) { return n; }
+int value = read(^^int, 42);
+~~~
+
+An [ordinary runtime argument](../tests/conformance/cases/diagnostics/reflection-signature-function-runtime.cpp)
+would make that invocation ill-formed. The front end checks the
+[escalation rules](https://timsong-cpp.github.io/cppwp/n5050/expr.const.imm)
+when forming a declaration, after return type deduction and when
+[instantiating an imported template](../tests/conformance/cases/modules/semantic-reflection-signature-member-template.cpp).
+It checks earlier declarations again at the end of the translation
+unit. A [later field](../tests/conformance/cases/diagnostics/reflection-signature-member-type.cpp)
+can affect a signature through a cycle of pointers.
+
+The restriction also applies to an [unused deleted declaration](../tests/conformance/cases/diagnostics/reflection-signature-copy.cpp).
+A copy operation [defaulted on its first declaration](../tests/conformance/cases/templates/reflection-signature-copy-default.cpp)
+can become immediate. These checks cover individual signatures and
+selected library operations. For example, `unique_ptr` still declares
+its deleted copy operations without `constexpr`, so instantiating
+`unique_ptr<info>` currently produces `E.reflect.function`.
+
 ## Queries and generation
 
 Use `access_context::current()` for access checks in the caller's lexical
@@ -230,7 +258,7 @@ path, failed probes and when generated classes become visible.
 
 ~~~sh
 build/bin/cfcpp-check --headers -std=c++26
-python3 tests/conformance/run.py --bin build/bin --strict --filter '/(reflect-|type-order-)'
+python3 tests/conformance/run.py --bin build/bin --strict --filter '/(.*reflect-|.*reflection-signature-|reflection-transfer-|type-order-)'
 python3 tests/run.py build/bin Source.test_reflection_traits
 ~~~
 

@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/immediate.hpp"
 #include "front/lexical.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
@@ -675,6 +676,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     if (opt.track_definitions())
       parser.definitions = &definitions;
     parser.translation_unit();
+    finish_immediate_signatures(ctx);
     if (parser.definitions)
       definitions.finish_unit(ctx);
     return;
@@ -828,6 +830,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     return views.emplace(&unit, std::move(scope.published)).first->second;
   };
   parse(parse, root);
+  finish_immediate_signatures(ctx);
   if (opt.track_definitions())
     definitions.finish_unit(ctx);
 }

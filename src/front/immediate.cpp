@@ -118,6 +118,29 @@ Expr evaluate(Context &ctx, Expr e) {
 }
 } // namespace
 
+// [basic.types.general], [expr.const.imm] This applies to the declared
+// signature, even when the function is deleted or its body is never used.
+void check_immediate_signature(const Context &ctx, Function &f,
+                               bool defaulted) {
+  if (f.immediate || !ctx.reflections || !ctx.reflections->active ||
+      (!consteval_only(f.result) && std::ranges::none_of(f.params, [](auto v) {
+        return consteval_only(v->type);
+      })))
+    return;
+  if (!defaulted && !may_escalate(ctx, &f))
+    fail(f.loc, "a function of consteval-only type must be immediate",
+         "E.reflect.function");
+  f.immediate = f.constant = true;
+}
+
+// Forward declarations can mention an incomplete class that later
+// acquires a consteval-only data member, including through another class.
+void finish_immediate_signatures(Context &ctx) {
+  if (ctx.reflections && ctx.reflections->active)
+    for (auto &f : ctx.functions)
+      check_immediate_signature(ctx, f);
+}
+
 void check_immediate_result(const Context &ctx, const Variable &value) {
   if (value.image)
     for (auto &fixup : value.image->fixups)

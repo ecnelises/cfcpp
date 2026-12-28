@@ -1813,17 +1813,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                      "when the return type is deduced",
                      "E.contract.result");
   }
-  if (!current.immediate && ctx.reflections && ctx.reflections->active &&
-      (consteval_only(current.result) ||
-       std::ranges::any_of(current.params,
-                           [](auto v) { return consteval_only(v->type); }))) {
-    if ((current.constant && current.instantiated && !dtor) ||
-        (owner && owner->lambda) || (is("=") && is("default", 1)))
-      current.immediate = current.constant = true;
-    else
-      diagnostic(d.loc, "a function of consteval-only type must be immediate",
-                 "E.reflect.function");
-  }
+  check_immediate_signature(ctx, current, is("=") && is("default", 1));
   bool specialized =
       current.instantiated && (!friend_class || current.function_template);
   current.symbol = ctx.mangle(
@@ -2650,6 +2640,7 @@ void Parser::finish_function_body(Function *f, const Template *pattern) {
     constrain_deduction(f->return_constraint, f->return_pattern, f->result,
                         f->loc);
   }
+  check_immediate_signature(ctx, *f);
   check_contracts(*f);
   resolve_immediate(ctx, f->body, f);
   if (f->instantiated && pattern && pattern->interface_template &&

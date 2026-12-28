@@ -371,6 +371,10 @@ library requirement with a reproducible example.
    annotations preserve reflected fields in bases, arrays and the
    active members of unions. Extend the checks to generated members
    with template dependencies across module boundaries.
+   [Consteval-only function types](reflection.md#consteval-only-signatures)
+   are checked in parsed and imported specializations. Exercise the
+   timing of escalation when an injected definition changes a type
+   after an earlier call or address expression.
 
 ## P1 · Explain and replay
 

@@ -5588,6 +5588,60 @@ positive = ["templates/member-pack-order-requires", "templates/member-pack-order
 negative = ["diagnostics/member-pack-order-none", "diagnostics/member-pack-order-argument-types", "diagnostics/member-pack-order-fold-argument", "diagnostics/member-pack-order-nested-operator", "diagnostics/member-pack-order-nested-types", "diagnostics/member-pack-order-body-operator", "diagnostics/member-pack-order-argument-unused"]
 boundary = ["templates/member-pack-order-argument", "templates/member-pack-order-initializer", "templates/member-pack-order-body", "templates/member-pack-order-if"]
 
+[reflection-signature-instantiation]
+clause = "expr.const.imm"
+claim = "Promote constexpr function and member specializations whose substituted signatures use consteval-only types before evaluating their calls."
+support = "partial"
+years = [26]
+positive = ["templates/reflection-signature-function", "templates/reflection-signature-member", "templates/reflection-signature-static", "templates/reflection-signature-member-template", "templates/reflection-signature-constructor"]
+negative = ["diagnostics/reflection-signature-function", "diagnostics/reflection-signature-member", "diagnostics/reflection-signature-constructor-runtime", "diagnostics/reflection-signature-member-template-runtime"]
+boundary = ["templates/reflection-signature-pack", "templates/reflection-signature-return", "templates/reflection-signature-pointer", "templates/reflection-signature-member-pointer"]
+
+[reflection-signature-transfer]
+clause = "basic.types.general"
+claim = "Validate disabled copy and move declarations and allow immediate escalation of eligible defaulted and constexpr specializations."
+support = "partial"
+years = [26]
+positive = ["templates/reflection-signature-copy-constexpr", "templates/reflection-signature-copy-assign-constexpr"]
+negative = ["diagnostics/reflection-signature-copy", "diagnostics/reflection-signature-move", "diagnostics/reflection-signature-copy-assign", "diagnostics/reflection-signature-move-assign"]
+boundary = ["templates/reflection-signature-copy-default", "templates/reflection-signature-copy-assign-default"]
+
+[reflection-signature-deduction]
+clause = "expr.const.imm"
+claim = "Apply the signature rule after deduction of the function result and of lambda call operator parameters."
+support = "partial"
+years = [26]
+positive = ["templates/reflection-signature-auto-constexpr", "templates/reflection-signature-return"]
+negative = ["diagnostics/reflection-signature-auto", "diagnostics/reflection-signature-auto-template", "diagnostics/reflection-signature-generic-runtime"]
+boundary = ["templates/reflection-signature-lambda", "templates/reflection-signature-generic"]
+
+[reflection-signature-forward]
+clause = "basic.types.general"
+claim = "Check functions declared before a class becomes consteval-only through fields, function pointers, member pointers or mutually recursive records."
+support = "partial"
+years = [26]
+positive = ["language/reflection-signature-ordinary", "language/reflection-signature-static-data"]
+negative = ["diagnostics/reflection-signature-forward", "diagnostics/reflection-signature-return-type", "diagnostics/reflection-signature-member-type", "diagnostics/reflection-signature-nested", "diagnostics/reflection-signature-callback", "diagnostics/reflection-signature-nested-member"]
+boundary = ["language/reflection-signature-forward-consteval", "language/reflection-signature-later-member"]
+
+[reflection-signature-late-member]
+clause = "basic.types.general"
+claim = "Check member and friend signatures that depend on fields declared later in the same class."
+support = "partial"
+years = [26]
+positive = ["language/reflection-signature-late-default"]
+negative = ["diagnostics/reflection-signature-late-copy", "diagnostics/reflection-signature-late-assign", "diagnostics/reflection-signature-late-friend", "diagnostics/reflection-signature-late-constexpr"]
+boundary = ["language/reflection-signature-later-member", "language/reflection-signature-static-data"]
+
+[module-reflection-signature]
+clause = "expr.const.imm"
+claim = "A specialization instantiated from a module image can require an immediate invocation independently of the original source text."
+support = "partial"
+years = [26]
+positive = ["modules/semantic-reflection-signature-function", "modules/semantic-reflection-signature-member", "modules/semantic-reflection-signature-constructor"]
+negative = ["diagnostics/module-reflection-signature-function-runtime", "diagnostics/module-reflection-signature-member-runtime", "diagnostics/module-reflection-signature-constructor-runtime", "diagnostics/module-reflection-signature-static-runtime", "diagnostics/module-reflection-signature-pack-runtime", "diagnostics/module-reflection-signature-member-template-runtime"]
+boundary = ["modules/semantic-reflection-signature-member-template", "modules/semantic-reflection-signature-static", "modules/semantic-reflection-signature-pack", "modules/semantic-reflection-signature-default-copy", "modules/semantic-reflection-signature-default-assign"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

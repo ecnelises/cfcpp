@@ -1,4 +1,5 @@
 #include "front/dependent.hpp"
+#include "front/immediate.hpp"
 #include "front/layout.hpp"
 #include "front/match.hpp"
 #include "front/parser.hpp"
@@ -269,6 +270,7 @@ void Parser::instantiate_methods(const Template &def,
     f.set_linkage(false);
     f.weak = !f.local;
     f.instantiated = !specialization.empty();
+    check_immediate_signature(ctx, f);
     // A member of a class specialization need not itself be a function
     // template. Its enclosing pattern lives with the delayed definition.
     f.constrained = bool(constraint);
