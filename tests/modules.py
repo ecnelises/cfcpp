@@ -3708,6 +3708,26 @@ int main() { return run(N::X{}); }
                     self.diagnostic(code, *flags, "-fsyntax-only",
                                     "--module-file=api.cfmi", "use.cpp")
 
+        def test_semantic_instantiated_templates(self):
+            # A generated specialization must not enter ordinary lookup as
+            # an extra, non-template overload in a source-free importer.
+            for case, functions, templates in (
+                ("use", ["total"], ["add"]),
+                ("same", [], ["twice"]),
+                ("overload", ["rank"], ["rank"]),
+                ("choose", [], ["rank", "rank"]),
+                ("addr", ["pick"], ["add"]),
+                ("pack", [], ["total"]),
+            ):
+                with self.subTest(case=case):
+                    self.check_semantic_program("semantic_instantiated_" + case,
+                                                "semantic-instantiated-" + case)
+                    unit = json.loads((self.path / "api.cfmi").read_text())["units"][0]
+                    self.assertNotIn("tokens", unit)
+                    decls = unit["declarations"]
+                    self.assertEqual([f["name"] for f in decls["functions"]], functions)
+                    self.assertEqual([t["name"] for t in decls["templates"]], templates)
+
         def test_semantic_ordinary_templates(self):
             def inspect(name, items):
                 if name != "ordinary-plain":

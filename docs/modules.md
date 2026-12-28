@@ -802,6 +802,17 @@ class. Re-exporting an import preserves this information. An
 [explicit template-id](../tests/conformance/cases/modules/semantic-attachment-function.cpp)
 can still name a specialization through that binding.
 
+A provider can [instantiate an exported function template](../tests/conformance/cases/modules/units/semantic_instantiated_same.cppm)
+implicitly or with an explicit instantiation definition. The object or IR
+retains the generated body. The declaration image stores the primary
+once and preserves [ordinary overloads](../tests/conformance/cases/modules/semantic-instantiated-overload.cpp)
+separately. After source removal, the importer can deduce different
+arguments and [compare function addresses](../tests/conformance/cases/modules/semantic-instantiated-addr.cpp)
+across the link. This follows the [explicit instantiation rules](https://timsong-cpp.github.io/cppwp/n5050/temp.explicit#5).
+An explicit specialization can have a different body and an explicit
+instantiation declaration can suppress emission. These cases still
+require replay.
+
 A declaration and its definition share a function pattern after merging
 [default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).
 A lone `void` denotes an empty parameter list. Substitution adjusts

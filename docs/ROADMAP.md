@@ -253,7 +253,8 @@ library requirement with a reproducible example.
    retains the definition-time binding of its qualifier and performs
    member lookup after substitution. Ordinary free function templates
    retain their [definitions](../tests/conformance/cases/modules/semantic-ordinary-plain.cpp)
-   across independent imports. Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
+   across independent imports, including after a [provider-side instantiation](../tests/conformance/cases/modules/semantic-instantiated-overload.cpp).
+   Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
    preserve qualification, argument packs, and virtual dispatch.
    Imported templates retain [ordinary overload sets](../tests/conformance/cases/modules/semantic-lookup-definition.cpp)
    and [using-declaration positions](../tests/conformance/cases/modules/semantic-using-both.cpp).

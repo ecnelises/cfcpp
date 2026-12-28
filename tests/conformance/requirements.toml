@@ -4887,6 +4887,13 @@ support = "partial"
 positive = ["modules/native-link-fun", "modules/native-link-data", "modules/native-link-cls", "modules/native-link-cls2", "modules/native-link-en", "modules/native-link-tpl", "modules/native-link-mem", "modules/native-link-hid", "modules/native-link-names"]
 boundary = ["modules/native-link-ovr", "modules/native-link-ftpl", "modules/native-link-inl", "modules/native-link-glob", "modules/native-link-defined", "modules/native-link-foreign", "modules/native-link-core", "modules/native-link-chained", "modules/native-link-partition"]
 
+[module-instantiated-function]
+clause = "temp.explicit"
+claim = "Preserve the function template without introducing extra overloads for provider-side instantiations. Importers can deduce arguments and select the same specialization after a definition has emitted code."
+support = "partial"
+positive = ["modules/semantic-instantiated-use", "modules/semantic-instantiated-expr", "modules/semantic-instantiated-nontype", "modules/semantic-instantiated-pack", "modules/semantic-instantiated-constexpr", "modules/semantic-instantiated-deduced", "modules/semantic-instantiated-same"]
+boundary = ["modules/semantic-instantiated-addr", "modules/semantic-instantiated-choose", "modules/semantic-instantiated-overload", "modules/semantic-instantiated-internal", "modules/semantic-instantiated-constrain", "modules/semantic-instantiated-private"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -500,6 +500,10 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         result.namespace_aliases.at(name).exported = true;
     }
 
+  std::unordered_set<unsigned> function_templates;
+  for (const auto &entry : result.templates)
+    if (entry.function && entry.order)
+      function_templates.insert(entry.order);
   for (auto &f : ctx.functions) {
     if (!f.name.starts_with(prefix))
       continue;
@@ -509,6 +513,16 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         continue;
       unsupported(f.loc, "function '" + unqualified(f.name) + "'");
     }
+    // [temp.explicit] Instantiating a function template introduces no
+    // new overload. Its provider body stays in the object file. An importer
+    // forms its own calls from the captured template, including deduction
+    // and constraints. A specialization or extern template needs more state.
+    if (f.instantiated && f.function_template && f.pattern && !f.exported &&
+        !f.explicit_specialization &&
+        f.instantiation != Instantiation::Declaration &&
+        f.name == f.pattern->name &&
+        function_templates.contains(f.pattern->first_declaration))
+      continue;
     bool defaulted_eq = f.defaulted && !f.defaulted_late &&
                         unqualified(f.name) == "operator==" &&
                         f.result->k == K::Bool && f.params.size() == 2 &&
