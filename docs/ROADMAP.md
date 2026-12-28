@@ -78,7 +78,10 @@ library requirement with a reproducible example.
    including members, and on concepts. A [saved function template](reflection.md#reflect-a-function-specialization)
    remains distinct from overloads added later.
    A reverse index now links a forward declaration to pending class
-   and function instantiations. Extend dependency tracking to changes in
+   and function instantiations. A declaration-only module can preserve an
+   [incomplete primary](../tests/conformance/cases/modules/semantic-forward-primary.cpp)
+   or partial specialization, including defaults and the class-key.
+   Extend dependency tracking to changes in
    lookup results before reusing instantiations across translations.
 3. Exercise the [module boundary](modules.md) with generated declarations,
    partial specializations and re-exports. Validate the semantic index

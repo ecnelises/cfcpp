@@ -69,6 +69,8 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
   };
   rebind_arguments(node->callee_template_args);
   rebind_arguments(node->concept_args);
+  for (auto &param : node->req_params)
+    rebind_type(param.type_pattern);
   for (auto &req : node->requirements) {
     req.expr = rebind_expression(req.expr, ctx, scope);
     rebind_type(req.type_pattern);
@@ -536,6 +538,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         }
         return body;
       };
+      entry.forward = def->forward;
       entry.record = capture_class(capture_class, pattern, 0);
     }
     entry.parameters = TemplateParameter::capture_all(
@@ -769,6 +772,7 @@ void ModuleDeclarations::restore_templates(Context &ctx,
     def.is_concept = entry.is_concept;
     def.partial = entry.is_partial;
     def.record = entry.record.has_value();
+    def.forward = entry.forward;
     def.variable = entry.variable.has_value() || entry.is_concept;
     def.alias = !def.record && !def.variable && !fn_template;
     def.constraint_expr = rebind_expression(entry.constraint, ctx, scope);

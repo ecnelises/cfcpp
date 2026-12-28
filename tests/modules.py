@@ -3474,6 +3474,97 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_forward_templates(self):
+            flags = ("--target=vm", "-std=c++20")
+            for name, key in (("semantic_template_incomplete", "struct"),
+                              ("semantic_opaque", "class"),
+                              ("semantic_forward_primary", "struct"),
+                              ("semantic_forward_partial", "struct"),
+                              ("semantic_forward_specialization", "struct"),
+                              ("semantic_opaque_union", "union")):
+                with self.subTest(name=name):
+                    unit, user = name + ".cppm", name.replace("_", "-") + ".cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=api.cfmi", user)
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    self.assertNotIn("tokens", image["units"][0])
+                    templates = image["units"][0]["declarations"]["templates"]
+                    forward, = (row for row in templates if "forward" in row)
+                    self.assertEqual(forward["forward"], key)
+                    self.assertNotIn("record", forward)
+                    if name == "semantic_template_incomplete":
+                        self.write("size.cpp", f"import {name}; int n = sizeof(Box<int>);")
+                        self.diagnostic("E.sema", *flags, "-fsyntax-only",
+                                        "--module-file=api.cfmi", "size.cpp")
+                    if name == "semantic_forward_primary":
+                        self.write("member.cpp", """import semantic_forward_primary;
+template<class T> requires HasField<T> int get() { return 42; }
+int n = get<int>();""")
+                        self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                                        "--module-file=api.cfmi", "member.cpp")
+                    if name != "semantic_forward_partial":
+                        continue
+                    record = next(t["record"] for t in templates if "record" in t)
+                    for change in ({"forward": "enum"}, {"record": record}, {"target": {}},
+                                   {"function": {}}, {"variable": {}}, {"concept": True},
+                                   {"exported": True}, {"name": "Missing"}):
+                        with self.subTest(change=change):
+                            saved = forward.copy()
+                            forward.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            forward.clear()
+                            forward.update(saved)
+                            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                            "--module-file=bad.cfmi", user)
+
+        def test_semantic_forward_definition(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.cppm", """export module semantic_forward_complete;
+export template<class T, class U = T *> struct Cell;
+export using Link = Cell<int> *;
+export int result();""")
+            self.write("impl.cpp", """module semantic_forward_complete;
+template<class X, class Y> struct Cell { X value; Y ptr; };
+int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
+            self.write("use.cpp", "import semantic_forward_complete; int main(){return result();}")
+            self.invoke("", *flags, "--precompile", "api.cppm", "--module-semantic-only",
+                        "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            self.check_result(*flags, "--module-file=api.cfmi", "impl.cpp", "use.cpp")
+
+        def test_semantic_requirement_parameters(self):
+            flags = ("--target=vm", "-std=c++20")
+            for suffix in ("nested", "template", "alias", "decay", "indirect", "parameter"):
+                with self.subTest(suffix=suffix):
+                    unit = f"semantic_local_{suffix}.cppm"
+                    user = f"semantic-local-{suffix}.cpp"
+                    self.fixture(unit)
+                    self.fixture(user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.check_result(*flags, "--module-file=api.cfmi", user)
+                    if suffix != "template":
+                        continue
+                    image = json.loads((self.path / "api.cfmi").read_text())
+                    templates = image["units"][0]["declarations"]["templates"]
+                    param, = templates[0]["constraint"]["parameters"]
+                    pattern = param["type"]["pattern"]
+                    self.assertEqual(pattern["kind"], "template-param")
+                    for change in ({"index": 1}, {"arguments": []}, {"kind": "template"}):
+                        with self.subTest(change=change):
+                            saved = pattern.copy()
+                            pattern.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            pattern.clear()
+                            pattern.update(saved)
+                            self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                            "--module-file=bad.cfmi", user)
+
         def test_semantic_type_queries(self):
             flags = ("--target=vm", "-std=c++20")
             for name in ("semantic_template_size", "semantic_template_requirement",

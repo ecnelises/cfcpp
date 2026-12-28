@@ -336,7 +336,11 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             frow["noexcept_expr"] = fp.noexcept_expr->json();
           pattern["function"] = std::move(frow);
         }
-        if (t->class_pattern && (semantic || t->body.empty())) {
+        if (t->class_pattern && t->forward && (semantic || t->body.empty()))
+          pattern["class_key"] = t->class_pattern->is_union   ? "union"
+                                 : t->class_pattern->is_class ? "class"
+                                                              : "struct";
+        else if (t->class_pattern && (semantic || t->body.empty())) {
           auto export_class = [&](auto &&self_ec,
                                   const DependentClass &r) -> Json {
             Json::Array fields;

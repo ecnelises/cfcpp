@@ -1177,8 +1177,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
         auto &pn = prow.at("name").str();
         require(!pn.empty() && !pn.contains("::") && !keyword(pn));
         require(rpseen.insert(pn).second);
-        node->req_params.push_back(
-            {pn, site(prow), read_local_type(visible, prow.at("type"))});
+        DependentValue::LocalParameter param{pn, site(prow)};
+        auto &type = prow.at("type");
+        if (type.at("kind").str() == "type-pattern")
+          param.type_pattern = read_pattern(type, false, true);
+        else
+          param.type = read_local_type(visible, type);
+        node->req_params.push_back(std::move(param));
         ++cur_mp;
       }
       auto &rrows = part.at("requirements").array();
@@ -2242,7 +2247,11 @@ Json ModuleDeclarations::json() const {
           pargs.push_back(describe(arg));
       row["partial_arguments"] = std::move(pargs);
     }
-    if (def.record) {
+    if (def.forward) {
+      row["forward"] = def.record->is_union   ? "union"
+                       : def.record->is_class ? "class"
+                                              : "struct";
+    } else if (def.record) {
       auto write_class = [&](auto &&self_wc, const ClassTemplate &r) -> Json {
         Json::Array fields;
         for (auto &f : r.fields) {
@@ -3285,7 +3294,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       entry.constraint = reader.value(row.at("constraint"), entry.parameters);
     if (!row.get("partial").null() && row.at("partial").boolean()) {
       require(!entry.exported &&
-              (!row.get("record").null() || !row.get("variable").null()));
+              (!row.get("record").null() || !row.get("variable").null() ||
+               !row.get("forward").null()));
       entry.is_partial = true;
       auto &pargs = row.at("partial_arguments").array();
       require(!pargs.empty());
@@ -3297,7 +3307,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           entry.partial_arguments.push_back(
               reader.pattern(arg, entry.parameters));
     }
-    if (!row.get("record").null()) {
+    if (!row.get("forward").null()) {
+      require(row.get("record").null() && row.get("target").null() &&
+              row.get("concept").null() && row.get("variable").null() &&
+              row.get("function").null());
+      auto &key = row.at("forward").str();
+      require(key == "struct" || key == "class" || key == "union");
+      entry.forward = true;
+      entry.record = ClassTemplate{key == "class", key == "union", false};
+    } else if (!row.get("record").null()) {
       require(row.get("target").null() && row.get("concept").null());
       auto read_class = [&](auto &&self_rc, const Json &record,
                             unsigned depth) -> ClassTemplate {

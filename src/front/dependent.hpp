@@ -420,6 +420,7 @@ struct DependentValue {
     string name;
     Loc loc;
     LocalType type;
+    TypePattern type_pattern;
   };
   struct Lambda {
     struct Capture {

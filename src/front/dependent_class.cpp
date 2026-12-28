@@ -377,9 +377,10 @@ DependentClass::parse(Context &ctx, const Template &def,
                       unsigned nest_depth) {
   auto body = override_body.empty() ? std::span(def.body) : override_body;
   bool is_nested = !override_body.empty();
-  if ((is_nested ? false : (def.forward || def.owner)) || def.params.empty() ||
-      body.size() < 5 || !body.back().is(";") ||
-      !body[body.size() - 2].is("}") ||
+  bool forward = !is_nested && def.forward;
+  if ((!is_nested && def.owner) || def.params.empty() ||
+      (forward ? body.size() != 3 : body.size() < 5) || !body.back().is(";") ||
+      (!forward && !body[body.size() - 2].is("}")) ||
       !(body[0].is("struct") || body[0].is("class") || body[0].is("union")) ||
       (is_nested ? (!body[1].id() || keyword(body[1].text))
                  : !body[1].is(unqualified(def.name))))
@@ -392,6 +393,10 @@ DependentClass::parse(Context &ctx, const Template &def,
   result->end_packing = body[body.size() - 2].packing;
   result->is_class = body[0].is("class");
   result->is_union = body[0].is("union");
+  // A forward declaration supplies a class-key for an incomplete instance.
+  // Definition selection and completion still consult Template::forward.
+  if (forward)
+    return result;
   result->is_final = body[2].is("final");
   auto open = result->is_final ? 3u : 2u;
   if (!result->is_union && open < body.size() && body[open].is(":")) {
@@ -2803,8 +2808,12 @@ void emit_canonical_value(Tokens &out, const Template &def,
       for (size_t i = 0; i < v.req_params.size(); ++i) {
         if (i)
           out.push_back({Kind::Punct, ",", v.loc});
-        emit_type(v.req_params[i].type, v.req_params[i].loc);
-        emit_canonical_id(out, v.req_params[i].name, v.req_params[i].loc);
+        auto &param = v.req_params[i];
+        if (param.type_pattern)
+          emit_pattern(param.type_pattern);
+        else
+          emit_type(param.type, param.loc);
+        emit_canonical_id(out, param.name, param.loc);
       }
       out.push_back({Kind::Punct, ")", v.loc});
     }

@@ -683,13 +683,27 @@ when ordering constrained overloads.
 
 The same representation carries type operands of `sizeof`, `alignof` and
 [type requirements](../tests/conformance/cases/modules/semantic-template-requirement.cpp).
-Naming a class specialization does not require its completion. A
+[Local parameters](../tests/conformance/cases/modules/semantic-local-nested.cpp)
+of a requires-expression can use a nested template-id. Substitution
+forms each type before checking the body, including the adjustment of
+[array or function parameters](../tests/conformance/cases/modules/semantic-local-parameter.cpp)
+to pointers. Naming a class specialization does not require its completion. A
 [size query](../tests/conformance/cases/modules/semantic-template-member.cpp)
 does require a complete object type after substitution. An invalid alias
 can make a requirement false. [Declarators](../tests/conformance/cases/modules/semantic-type-query.cpp)
 preserve references, pointers, cv-qualification and dependent array
 bounds. A [static data member](../tests/conformance/cases/modules/semantic-type-value.cpp)
 remains an expression operand of `sizeof`.
+
+A [forward declaration](../tests/conformance/cases/modules/semantic-template-incomplete.cpp)
+of a class template stores its class-key in `forward` and omits the
+definition. This keeps a [pointer alias](../tests/conformance/cases/modules/semantic-opaque.cpp)
+usable while the specialization remains incomplete. The importer checks
+the constraints before forming the type and selects specializations
+before attempting completion. An [incomplete partial specialization](../tests/conformance/cases/modules/semantic-forward-partial.cpp)
+can therefore prevent use of an otherwise complete primary. Only class
+template heads and partial arguments supported by the declaration table
+use this path. Other forms still require replay.
 
 In C++26 a [concept template parameter](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
 has its own parameter head in a declaration-only image. A reference

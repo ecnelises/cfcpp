@@ -4387,6 +4387,24 @@ positive = ["modules/exposure-control-shadow"]
 negative = ["diagnostics/module-exposure-control-end", "diagnostics/module-exposure-control-global"]
 boundary = ["diagnostics/module-exposure-range-initializer"]
 
+[module-incomplete-templates]
+clause = "temp.inst"
+claim = "Preserve an imported incomplete primary or partial class template when forming an id, and defer completeness checks until selecting and using its definition."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-template-incomplete", "modules/semantic-opaque", "modules/semantic-forward-primary"]
+negative = ["diagnostics/module-forward-incomplete"]
+boundary = ["modules/semantic-forward-partial", "modules/semantic-opaque-union", "modules/semantic-forward-specialization"]
+
+[module-requirement-parameters]
+clause = "expr.prim.req"
+claim = "Form local parameters of a requires-expression from imported class and alias template-ids, adjust array and function parameters and reject failed substitutions."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-local-nested", "modules/semantic-local-template", "modules/semantic-local-alias"]
+negative = ["diagnostics/module-local-requirement"]
+boundary = ["modules/semantic-local-decay", "modules/semantic-local-parameter", "modules/semantic-local-indirect"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

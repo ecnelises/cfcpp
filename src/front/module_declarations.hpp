@@ -546,6 +546,7 @@ struct ModuleDeclarations {
     bool exported;
     bool is_concept = false;
     bool is_partial = false;
+    bool forward = false;
     vector<Pattern> partial_arguments;
     std::optional<Pattern> target;
     std::optional<ClassTemplate> record;

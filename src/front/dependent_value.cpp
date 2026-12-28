@@ -341,7 +341,8 @@ Json DependentValue::json(bool field_initializer) const {
       rloc.site = 0;
       ps.push_back({{"name", rp.name},
                     {"location", rloc.json()},
-                    {"type", rp.type.json()}});
+                    {"type", rp.type_pattern ? type_image(rp.type_pattern)
+                                             : rp.type.json()}});
     }
     Json::Array rs;
     for (const auto &req : requirements) {
@@ -1274,6 +1275,8 @@ struct ValueReader : ValueScope {
               ++a2;
             else if (!p2 && t.is(">") && a2 > 0)
               --a2;
+            else if (!p2 && t.is(">>") && a2 >= 2)
+              a2 -= 2;
             else if (!p2 && !a2 && t.is(","))
               break;
             ++comma;
@@ -1289,12 +1292,15 @@ struct ValueReader : ValueScope {
           if (!name_tok.id() || keyword(name_tok.text) ||
               !rpseen.insert(name_tok.text).second)
             return {};
-          auto rt = DependentValue::LocalType::parse(
-              def, part.first(part.size() - 1));
-          if (!rt)
+          auto type = part.first(part.size() - 1);
+          DependentValue::LocalParameter param{name_tok.text, name_tok.loc};
+          if (auto rt = LocalType::parse(def, type))
+            param.type = std::move(*rt);
+          else if (auto use = type_use(type, value_module(def), nullptr, true))
+            param.type_pattern = std::move(use);
+          else
             return {};
-          node->req_params.push_back(
-              {name_tok.text, name_tok.loc, std::move(*rt)});
+          node->req_params.push_back(std::move(param));
           extended_params.push_back(name_tok.text);
           if (comma == plist.size())
             break;
@@ -3442,10 +3448,16 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       if (method_bindings)
         local_bindings = *method_bindings;
       for (const auto &rp : node.req_params) {
-        auto tr = resolve_type(rp.type, rp.loc);
+        auto tr = rp.type_pattern ? form_type(rp.type_pattern)
+                                  : resolve_type(rp.type, rp.loc);
         if (!tr || !*tr || (*tr)->k == K::Void)
           return ctx.literal(node.loc, ctx.types[K::Bool], 0);
-        auto *v = ctx.variable(rp.name, *tr, rp.loc, Storage::Parameter);
+        // [expr.prim.req] Local parameters undergo the adjustments of
+        // function parameters, including array and function decay.
+        auto t = *tr;
+        if (t->array() || t->k == K::Fn)
+          t = ctx.types.decay(t);
+        auto *v = ctx.variable(rp.name, t, rp.loc, Storage::Parameter);
         v->requirement_parameter = true;
         local_bindings.push_back({nullptr, ctx.use(v, rp.loc)});
       }
