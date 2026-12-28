@@ -968,6 +968,8 @@ void Lower::bind_parameters(Function &f) {
     result_address = result.hidden ? argument(ir::Ptr) : allocate(f.result);
   if (f.implicit_object()) {
     object = argument(ir::Ptr);
+    if (!eval)
+      object = offset(object, -f.vslot.offset);
     if (result.after_this)
       result_address = argument(ir::Ptr);
     if (f.is_virtual && !f.coroutine)

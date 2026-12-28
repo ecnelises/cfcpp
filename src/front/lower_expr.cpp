@@ -687,15 +687,19 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     args.push_back(destination);
   else if (!indirect && e->fn->implicit_object()) {
     int self = place(e->arg());
-    if (e->fn->is_virtual && !e->bits) {
+    bool dispatch = e->fn->is_virtual && !e->bits;
+    if (dispatch || !eval)
+      self = offset(self, e->fn->vslot.offset);
+    if (dispatch) {
       int table =
           b.emit(ir::Load, ir::Ptr, {packed(self, e->fn->owner->align)});
       DispatchLayout layout{ctx};
-      int entry = offset(table, layout.function(e->fn->vslot));
+      int entry = offset(table, layout.function(e->fn->vslot.index));
       int code = b.emit(ir::Load, ir::Ptr, {entry});
       if (layout.caller_adjusts(eval, e->fn->variadic, e->fn->dtor)) {
-        int delta = b.emit(ir::Load, ir::I64,
-                           {offset(table, layout.adjustment(e->fn->vslot))});
+        int delta =
+            b.emit(ir::Load, ir::I64,
+                   {offset(table, layout.adjustment(e->fn->vslot.index))});
         self = virtual_address(self, table, delta);
       }
       args.insert(args.begin(), code);

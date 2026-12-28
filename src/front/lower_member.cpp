@@ -19,14 +19,16 @@ int Lower::member_value(Expr e) {
   if (!e->type->member_function())
     return b.literal(e->bits, e->type->ir_type());
   auto storage = allocate(e->type);
-  int code = 0, slot = 0;
-  if (e->fn && e->fn->is_virtual)
-    slot = e->fn->vslot + 1;
-  else if (e->fn)
+  int code = 0, slot = 0, delta = 0;
+  if (e->fn && e->fn->is_virtual) {
+    slot = e->fn->vslot.index + 1;
+    delta = e->fn->vslot.offset;
+  } else if (e->fn)
     code = b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->fn->symbol);
   b.emit(ir::Store, ir::Void, {storage, code ? code : b.literal(0, ir::Ptr)});
   if (e->type->size() > 8) {
-    b.emit(ir::Store, ir::Void, {offset(storage, adjustment), b.literal(0)});
+    b.emit(ir::Store, ir::Void,
+           {offset(storage, adjustment), b.literal(delta)});
     b.emit(ir::Store, ir::Void,
            {offset(storage, virtual_index), b.literal(slot)});
   }

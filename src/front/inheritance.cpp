@@ -212,7 +212,8 @@ bool covariant_return(const Record *current, Ty base_ret, Ty derived_ret,
   return true;
 }
 } // namespace
-void Record::layout_dispatch() {
+void Record::layout_dispatch(Target target) {
+  const bool microsoft = target.windows_x64() && target.abi == Target::MSVC;
   int pointer_align = packing ? std::min(8, int(packing)) : 8;
   bool dynamic =
       std::ranges::any_of(methods, [](auto f) { return f->is_virtual; });
@@ -316,6 +317,12 @@ void Record::layout_dispatch() {
       tables.push_back(std::move(table));
     }
   }
+  auto append_slot = [&](Function *f) {
+    auto &slots = tables.front().slots;
+    f->vslot = {int(slots.size()), 0};
+    slots.push_back({f, 0, f->result});
+  };
+  Map<Overloads> introduced;
   for (auto f : methods) {
     bool matched = false;
     for (auto &table : tables)
@@ -343,8 +350,13 @@ void Record::layout_dispatch() {
           fail(f->loc, "virtual override with contract specifiers",
                "E.contract.function");
         f->is_virtual = true;
-        if (!table.offset && !slot_adj)
-          f->vslot = int(i);
+        // A Microsoft override may use an inherited secondary vfptr
+        // without acquiring a second slot in the primary table. Prefer
+        // the first such base in layout order. Other bases use thunks.
+        if (!slot_adj &&
+            (!table.offset || (microsoft && virtual_bases.empty() && !f->dtor &&
+                               f->vslot.index < 0)))
+          f->vslot = {int(i), table.offset};
         slot = {f, -table.offset, expected_ret};
       }
     if (f->is_override && !matched)
@@ -357,12 +369,26 @@ void Record::layout_dispatch() {
       continue;
     if (f->dtor)
       virtual_destructor = true;
-    if (f->vslot < 0) {
-      auto &slots = tables.front().slots;
-      f->vslot = int(slots.size());
-      slots.push_back({f, 0, f->result});
+    if (f->vslot.index < 0) {
+      if (microsoft)
+        introduced[f->name].push_back(f);
+      else
+        append_slot(f);
     }
   }
+  // Microsoft orders the new slots by the first declaration of each
+  // name (including nonvirtual members and overrides), then in reverse
+  // declaration order within an overload set. Inherited slots stay put.
+  if (!introduced.empty())
+    for (auto f : methods) {
+      auto it = introduced.find(f->name);
+      if (it == introduced.end())
+        continue;
+      auto &group = it->second;
+      for (size_t i = group.size(); i > 0; --i)
+        append_slot(group[i - 1]);
+      group.clear();
+    }
   for (auto [table, index] : conflicts) {
     auto target = tables[table].slots[index].target;
     if (target->owner != this && !target->dtor)

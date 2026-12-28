@@ -1671,7 +1671,7 @@ void ModuleDeclarations::define_records(
       ctx.introduce_function(std::move(f));
     }
     try {
-      r.layout_dispatch();
+      r.layout_dispatch(ctx.opt.target);
     } catch (const Error &e) {
       invalid(r.loc, e.what());
     }

@@ -286,7 +286,7 @@ void Parser::merge_members(Record &r) {
 void Parser::complete_layout(Record &record) {
   // Abstractness determines which virtual bases are potentially
   // constructed subobjects of this class ([class.base.init]).
-  record.layout_dispatch();
+  record.layout_dispatch(ctx.opt.target);
   // An override can be virtual without spelling the specifier. On
   // Microsoft targets that distinction is part of its decorated name.
   if (ctx.opt.target.abi == Target::MSVC)

@@ -75,7 +75,9 @@ ir::Data table_data(Record &r, DispatchTable &table, const string &destructor,
     auto slot = table.slots[i];
     auto f = slot.target;
     auto method = relative(table.offset + slot.adjustment);
-    auto adjustment = method - displacement;
+    // Native Microsoft overrides expect the selected subobject at ABI
+    // entry. Evaluation calls the body directly with its full object.
+    auto adjustment = method - displacement + (eval ? 0 : f->vslot.offset);
     integer_at(d.bytes, point + layout.adjustment(int(i)), adjustment);
     if (!f->pure && !f->is_deleted && (!eval || (f->constant && f->body))) {
       auto delta =

@@ -441,8 +441,13 @@ receiver-adjusting thunk. Both directions cover integer and floating-point
 parameters, a hidden class result after `this`, stack arguments and writes
 through the second base. Constant initializers use the same address point
 as runtime construction. The other targets retain their original tables.
-This test uses non-overloaded, fixed-arity methods without virtual bases
-or virtual destructors. Deletion and RTTI still use cfcpp's own metadata.
+The [overload test](../tests/abi/msvc_virtual_overloads.cpp) checks the
+order of overload groups, reuse of secondary slots and the receiver of
+a qualified call to an override. In one case a single definition serves
+two secondary bases. Its ABI receiver is the first of these bases and
+the other entry adjusts to that address. These tests use fixed-arity
+methods without virtual bases or virtual destructors. Deletion and RTTI
+still use cfcpp's own metadata.
 
 The [function try block test](../tests/abi/windows_try.cpp) compiles a
 constructor and destructor separately from a client that defines a

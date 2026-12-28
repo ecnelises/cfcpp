@@ -282,9 +282,10 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
     if (!fn_ptr_convertible(ty, t, dest->elem))
       return error("incompatible function pointer");
     auto d = storage(dest);
-    if (f->is_virtual)
-      encode(d, 12, f->vslot + 1, 4);
-    else {
+    if (f->is_virtual) {
+      encode(d, 12, f->vslot.index + 1, 4);
+      base_delta += f->vslot.offset;
+    } else {
       // Taking the address needs the definition, even when substitute()
       // produced only a declaration during this very evaluation.
       Parser(ctx, {}).require_body(f, loc);

@@ -330,6 +330,11 @@ struct Coroutine {
   bool return_void = false;
 };
 enum class Instantiation { Implicit, Declaration, Definition };
+// The selected virtual slot can belong to a non-primary base. Carry the
+// displacement with the slot when merging out-of-class definitions.
+struct VirtualLocation {
+  int index = -1, offset = 0;
+};
 struct Function {
   string name, symbol;
   unsigned first_declaration = 0;
@@ -378,7 +383,7 @@ struct Function {
   ContractSet *contracts = nullptr;
   bool has_postconditions() const;
   bool can_propagate = false;
-  int vslot = -1;
+  VirtualLocation vslot;
   Function *conversion = nullptr;
   size_t declared_at = 0;
   bool method() const { return owner && !is_static; }
@@ -493,7 +498,7 @@ struct Record {
   vector<DispatchTable> tables;
   bool polymorphic() const { return !tables.empty(); }
   int offset_to(const Record *base, bool public_only = true) const;
-  void layout_dispatch();
+  void layout_dispatch(Target target);
   Vars fields;
   // Unnamed bit-fields contribute to layout, never to aggregate elements.
   vector<std::pair<size_t, Variable *>> padding;
