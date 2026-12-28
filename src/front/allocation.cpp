@@ -448,6 +448,12 @@ void Lower::release_storage(Function *function, int storage, Ty type, int bytes,
   auto form = delete_form(function, ctx.types);
   vector<int> args{storage};
   if (form.destroying) {
+    // [expr.delete] A destroying delete takes its declaring class pointer,
+    // even when inherited by a larger object. Only the address is adjusted.
+    if (function->owner != type->record) {
+      int delta = type->record->offset_to(function->owner, false);
+      args.front() = subobject_address(storage, type->record, delta);
+    }
     auto tag = function->params[1]->type;
     auto pt = CallingConvention{module.target}.parameter(tag);
     if (pt != ir::Ptr)

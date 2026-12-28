@@ -4308,6 +4308,15 @@ years = [20, 23, 26]
 positive = ["language/class-new-virtual-secondary", "language/class-new-virtual-destroying-secondary"]
 boundary = ["language/class-new-virtual-explicit", "language/class-new-virtual-base", "language/class-new-virtual-unwind"]
 
+[inherited-destroying-delete]
+clause = "expr.delete"
+claim = "Convert the complete object pointer to the declaring class of an inherited destroying delete. Check base accessibility and ambiguity, preserve the complete size and follow a shared virtual base once."
+support = "partial"
+years = [20, 23, 26]
+positive = ["language/class-new-destroying-inherited", "language/class-new-destroying-size"]
+negative = ["diagnostics/class-new-destroying-repeat", "diagnostics/class-new-destroying-private"]
+boundary = ["language/class-new-destroying-shared"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

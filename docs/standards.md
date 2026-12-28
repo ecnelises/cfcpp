@@ -30,6 +30,22 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Virtual destruction on Windows x64
+
+Five scalar deletion cases ran 90 times across the three editions, three
+targets and both optimization levels. These cover secondary receivers,
+implicit overrides, globally qualified delete, explicit destruction and
+unwinding. The [mixed test](../tests/abi/msvc_virtual_delete.cpp) separately
+ran eight times with directly linked objects and eight with a DLL.
+
+Three [inherited destroying delete](../tests/conformance/cases/language/class-new-destroying-size.cpp)
+cases passed 54 executions under the same configurations. The address is
+converted to the declaring base while the size still describes the whole
+object. The [virtual diamond](../tests/conformance/cases/language/class-new-destroying-shared.cpp)
+also returned 42 in C++20 controls with MSVC 19.52 and Clang 19. GCC 14
+reported an internal error in `build_if_in_charge` for the reduced
+example. Separate cases check ambiguous and inaccessible base conversions.
+
 ## Class initialization on Windows x64
 
 These focused runs covered the VM, `x86_64-windows` and

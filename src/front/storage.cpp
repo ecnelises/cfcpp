@@ -220,6 +220,12 @@ Function *Parser::select_deallocation(Ty type, Loc loc, bool array, bool global,
     if (selected->is_deleted)
       diagnostic(loc, selected->deleted_diagnostic(name), "E.overload.deleted");
     require_access(*selected, loc, record);
+    if (delete_form(selected, ty).destroying &&
+        base_offset(record, selected->owner) < 0)
+      diagnostic(loc,
+                 "destroying delete requires an unambiguous accessible "
+                 "base subobject",
+                 "E.delete.destroying");
     if (!unevaluated)
       require_body(selected, loc);
   }
