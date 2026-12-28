@@ -8,6 +8,32 @@ namespace std {
 namespace filesystem {
 class path;
 }
+namespace __cf {
+// The external sequence for a stateful conversion or its termination
+// can exceed max_length(). Keep ordinary conversions on the stack.
+class FileBytes {
+  char local[64];
+  string storage;
+
+public:
+  explicit FileBytes(int cap = 0) {
+    if (cap > int(sizeof(local)))
+      storage.resize(static_cast<size_t>(cap));
+  }
+  char *data() { return storage.empty() ? local : storage.data(); }
+  size_t size() const {
+    return storage.empty() ? sizeof(local) : storage.size();
+  }
+  bool grow(size_t extra = 0) {
+    if (!extra)
+      extra = size();
+    if (extra > storage.max_size() - size())
+      return false;
+    storage.resize(size() + extra);
+    return true;
+  }
+};
+} // namespace __cf
 template <class C, class Traits>
 class basic_filebuf : public basic_streambuf<C, Traits> {
 public:
@@ -85,18 +111,18 @@ private:
     // for a state-dependent encoding. [filebuf.members] On close,
     // unshift and the final virtual overflow are both observable.
     if (closing || cv.encoding() < 0) {
-      char buf[64];
+      __cf::FileBytes bytes;
       for (;;) {
+        char *buf = bytes.data();
         char *last = buf;
-        auto result =
-            cv.unshift(__data.conversion, buf, buf + sizeof(buf), last);
-        if (result == codecvt_base::error)
+        State state = __data.conversion;
+        auto result = cv.unshift(state, buf, buf + bytes.size(), last);
+        if (result == codecvt_base::error || !__emit(buf, last - buf))
           return false;
-        if (!__emit(buf, last - buf))
-          return false;
+        __data.conversion = state;
         if (result != codecvt_base::partial)
           break;
-        if (last == buf)
+        if (last == buf && !bytes.grow())
           return false;
       }
     }
@@ -128,47 +154,56 @@ private:
         return std::fputc(static_cast<unsigned char>(ch), __data.file) != EOF;
     }
     C input[2]{ch, C()};
-    int count = 1;
-    if constexpr (sizeof(C) == 2) {
-      if (__data.pending) {
-        input[0] = __data.lead;
-        input[1] = ch;
-        count = 2;
-        __data.pending = false;
-      } else if (static_cast<unsigned>(ch) >= 0xd800 &&
-                 static_cast<unsigned>(ch) <= 0xdbff) {
-        __data.lead = ch;
-        __data.pending = true;
-        return true;
-      }
-    }
     const C *next = input;
-    const C *end = input + count;
-    char local[64];
-    string storage;
-    auto cap = cv.max_length();
-    if (cap > int(sizeof(local)))
-      storage.resize(static_cast<size_t>(cap));
-    char *bytes = storage.empty() ? local : storage.data();
-    size_t size = storage.empty() ? sizeof(local) : storage.size();
+    const C *end = input + 1;
+    if (__data.pending) {
+      input[0] = __data.lead;
+      input[1] = ch;
+      ++end;
+    }
+    __cf::FileBytes buffer(cv.max_length());
     while (next != end) {
+      char *bytes = buffer.data();
       char *last = bytes;
       const C *first = next;
-      auto result = cv.out(__data.conversion, first, end, next, bytes,
-                           bytes + size, last);
+      State state = __data.conversion;
+      auto result =
+          cv.out(state, first, end, next, bytes, bytes + buffer.size(), last);
       if (result == codecvt_base::error)
         return false;
       if (result == codecvt_base::noconv) {
-        if constexpr (is_same_v<C, char>)
-          return __emit(first, end - first);
+        if constexpr (is_same_v<C, char>) {
+          if (!__emit(first, end - first))
+            return false;
+          __data.pending = false;
+          return true;
+        }
         return false;
       }
-      if (last == bytes && next == first)
-        return false;
+      if (last == bytes && next == first) {
+        // Only the facet can decide whether a code unit stands alone.
+        // A variable-width facet can leave a prefix (such as a UTF-16
+        // lead surrogate) unconverted until the next unit arrives.
+        if (result == codecvt_base::partial && end - first == 1 &&
+            cv.encoding() == 0) {
+          __data.lead = *first;
+          __data.pending = true;
+          return true;
+        }
+        if (cv.encoding() >= 0 || !buffer.grow())
+          return false;
+        continue;
+      }
       if (!__emit(bytes, last - bytes))
         return false;
-      if (result == codecvt_base::ok)
-        return next == end;
+      __data.conversion = state;
+      if (next != first)
+        __data.pending = false;
+      // [locale.codecvt.virtuals] Even ok may emit a shift sequence
+      // from the state without consuming any input. Increase capacity
+      // by the emitted length instead of doubling for each shift.
+      else if (result == codecvt_base::ok && !buffer.grow(last - bytes))
+        return false;
     }
     return true;
   }
@@ -183,21 +218,20 @@ private:
         return 1;
       }
     }
-    char local[64];
-    string storage;
-    auto cap = cv.max_length();
-    if (cap > int(sizeof(local)))
-      storage.resize(static_cast<size_t>(cap));
-    char *bytes = storage.empty() ? local : storage.data();
-    size_t size = storage.empty() ? sizeof(local) : storage.size();
-    for (size_t n = 1; n <= size; ++n) {
+    __cf::FileBytes buffer(cv.max_length());
+    size_t n = 0;
+    bool incomplete = false;
+    for (;;) {
+      if (n == buffer.size() && (cv.encoding() >= 0 || !buffer.grow()))
+        throw ios_base::failure("file conversion limit");
       int c = std::fgetc(__data.file);
       if (c == EOF) {
-        if (n == 1)
+        if (!n && !incomplete)
           return 0;
         throw ios_base::failure("incomplete encoded character");
       }
-      bytes[n - 1] = static_cast<char>(c);
+      char *bytes = buffer.data();
+      bytes[n++] = static_cast<char>(c);
       State state = __data.conversion;
       const char *next = bytes;
       C *last = first;
@@ -207,26 +241,33 @@ private:
         throw ios_base::failure("invalid encoded character");
       if (result == codecvt_base::noconv) {
         if constexpr (is_same_v<C, char>) {
-          first[0] = bytes[0];
-          return 1;
-        }
-        throw ios_base::failure("incompatible character conversion");
+          *last++ = bytes[0];
+          next = bytes + 1;
+        } else
+          throw ios_base::failure("incompatible character conversion");
       }
       if (last != first) {
-        if (next != bytes + n)
-          throw ios_base::failure("invalid conversion position");
+        // A character may come entirely from the previous conversion
+        // state. Return any lookahead so tell and the next read use
+        // the first byte that the facet has not consumed.
+        const char *end = bytes + n;
+        while (end != next)
+          if (std::ungetc(static_cast<unsigned char>(*--end), __data.file) ==
+              EOF)
+            throw ios_base::failure("invalid conversion position");
         __data.conversion = state;
         return static_cast<int>(last - first);
       }
-      // A complete shift sequence or byte order mark can consume
-      // input without producing a character. Commit that state so
-      // EOF at the next boundary is a normal end of file.
-      if (result == codecvt_base::ok && next == bytes + n) {
+      // Commit consumed shift sequences without replaying them. A
+      // partial character still needs input even if no bytes remain.
+      if (next != bytes) {
         __data.conversion = state;
-        n = 0;
+        incomplete = result == codecvt_base::partial;
+        n -= static_cast<size_t>(next - bytes);
+        if (n)
+          char_traits<char>::move(bytes, next, n);
       }
     }
-    throw ios_base::failure("file conversion limit");
   }
 
 public:

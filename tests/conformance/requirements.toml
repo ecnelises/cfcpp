@@ -4503,6 +4503,14 @@ years = [20, 23, 26]
 positive = ["language/empty-base-trailing"]
 boundary = ["language/empty-base-distinct-array"]
 
+[filebuf-conversion-progress]
+clause = "filebuf.virtuals"
+claim = "Track consumed input independently of produced output across stateful codecvt calls, preserve unconsumed units and retry conversion after an error."
+support = "partial"
+years = [20, 23, 26]
+positive = ["library/fstream-wide-unit", "library/fstream-output-shift", "library/fstream-input-shift"]
+boundary = ["library/fstream-wide-retry", "library/fstream-output-retry", "library/fstream-input-progress", "library/fstream-output-large", "library/fstream-unshift-large"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

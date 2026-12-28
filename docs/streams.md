@@ -81,6 +81,22 @@ last decoded character. Tests cover [single and block reads](../tests/conformanc
 and [multibyte input](../tests/conformance/cases/library/fstream-wide-putback-eof.cpp)
 followed by positioning or synchronization.
 
+The active [conversion facet](https://timsong-cpp.github.io/cppwp/n5050/locale.codecvt.virtuals)
+decides whether a wide code unit stands alone. A variable-width encoding
+can leave one unit pending between writes. A failed continuation preserves
+the prefix and the state of the last successful transfer. Tests cover
+[custom single-unit mapping](../tests/conformance/cases/library/fstream-wide-unit.cpp),
+[retry after a malformed continuation](../tests/conformance/cases/library/fstream-wide-retry.cpp)
+and [moving a partial sequence with a header](../tests/conformance/cases/library/codecvt-legacy-file-prefix.cpp).
+
+A stateful encoding can consume several shifts before delivering a character
+or produce a character without consuming the next byte. File input records
+the consumed prefix and returns lookahead to the C stream before exposing
+the character. [Position and state](../tests/conformance/cases/library/fstream-input-shift.cpp)
+therefore round-trip together. Conversion and [termination](../tests/conformance/cases/library/fstream-unshift-large.cpp)
+use expandable byte storage. A facet requiring more pushback than the
+underlying C stream supports can still cause a conversion failure.
+
 When unread input remains, `sync` tries to seek back to the saved
 position. A position inside a decoded UTF-16 surrogate pair can lack
 a corresponding external file offset. In that case positioning can fail.
