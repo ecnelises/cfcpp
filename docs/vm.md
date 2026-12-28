@@ -404,6 +404,15 @@ access or a successful laundering operation to the replacement.
   Nested projections keep the smaller limit. A static pointer relocation
   can carry the same limit in `packing`. The original pointer, object
   bounds, lifetime checks and required atomic alignment are unchanged.
+* [Base pointer arithmetic](https://timsong-cpp.github.io/cppwp/n5050/expr.add)
+  treats a base as one element even when it omits the shared storage
+  or final padding of a complete object. A relocation's optional
+  `base_stride` records the larger complete size. Its addend can
+  designate the base or exactly one stride past it. The `lo` and `hi`
+  bounds still govern every memory access. Reading through the end
+  pointer fails even if the next object occupies that address.
+  [Global initializers](../tests/conformance/cases/language/base-stride-global.cpp)
+  preserve the original object's identity across evaluations.
 * [Array decay](https://timsong-cpp.github.io/cppwp/n4950/conv.array)
   narrows pointer arithmetic to the current row. A `bounds` instruction
   with `extra` equal to 1 preserves metadata on an already exact range.

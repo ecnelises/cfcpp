@@ -4599,6 +4599,15 @@ years = [26]
 positive = ["language/virtual-base-outer-constexpr"]
 boundary = ["language/virtual-base-slot-constexpr", "language/virtual-base-constexpr-diamond"]
 
+[base-pointer-stride]
+clause = "expr.add"
+claim = "Permit one hypothetical element past an embedded base even when its pointer stride exceeds its storage extent, without granting access to neighboring bytes."
+support = "partial"
+years = [26]
+positive = ["language/base-stride-tail", "language/base-stride-global", "language/base-stride-aligned"]
+negative = ["diagnostics/base-stride-overrun", "diagnostics/base-stride-dereference", "diagnostics/base-stride-member"]
+boundary = ["language/base-stride-union", "language/base-stride-immediate", "language/base-stride-object"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

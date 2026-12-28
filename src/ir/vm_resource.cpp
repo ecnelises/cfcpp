@@ -57,6 +57,7 @@ VM::Value VM::memory_resource(string_view name, const vector<Value> &args) {
         region->initialized[i] = Uninitialized;
     p.origin.lo = p.bits;
     p.origin.hi = p.bits + size;
+    p.origin.base_stride = 0;
     p.origin.allocation = id;
     return p;
   }

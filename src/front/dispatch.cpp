@@ -479,12 +479,15 @@ int Lower::subobject_address(int p, const Record *source, int delta) {
 }
 
 int Lower::base_bounds(int p, Ty type) {
-  if (!eval)
+  int bytes = type->record->base_size();
+  if (!eval && (!checked || bytes == type->size()))
     return p;
-  // A base subobject excludes storage reserved for its virtual bases
-  // and may not have the trailing alignment padding of a complete object.
-  return external("__cf_upcast", ir::Ptr,
-                  {p, b.literal(type->record->base_size(), ir::U64)});
+  // A base excludes shared storage and can omit final alignment
+  // padding. Pointer arithmetic still uses the complete object size.
+  vector<int> args{p, b.literal(bytes, ir::U64)};
+  if (bytes < type->size())
+    args.push_back(b.literal(type->size(), ir::U64));
+  return external("__cf_upcast", ir::Ptr, std::move(args));
 }
 
 // A vtable displacement describes a change of subobject, not pointer

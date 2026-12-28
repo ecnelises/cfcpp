@@ -19,6 +19,7 @@ namespace cf::ir {
 // Offsets are relative to the object whose layout the frontend inspects.
 struct ObjectRange {
   size_t first, size;
+  int base_stride = 0;
 };
 
 // A constant evaluation owns one VM and one root frame. A frontend
@@ -68,6 +69,10 @@ class VM {
     // Zero is a storage pointer without a tracked complete object.
     uint32_t incarnation = 0;
     const string *erased_type = nullptr;
+    int base_stride = 0;
+    bool past_base(uint64_t address) const {
+      return base_stride && address - lo == uint64_t(base_stride);
+    }
     bool operator==(const Provenance &) const = default;
   };
   enum Storage { Static, Automatic, Heap, ScalarNew, ArrayNew, Allocator };
@@ -272,6 +277,7 @@ class VM {
   Value alloc(size_t n, Storage storage, bool initialized = false,
               bool writable = true, size_t alignment = 16);
   Value pointer(uint64_t addr) const;
+  void check_position(Value p);
   void release(uint64_t p);
   std::pair<Region *, size_t> resolve(Value p, size_t n, bool writing = false,
                                       size_t alignment = 1,
@@ -444,7 +450,9 @@ public:
   vector<string> program_arguments;
   void seed(uint32_t value) { rand_state = value; }
   uint64_t run(const string &name, const vector<uint64_t> &args = {});
-  // Alignment of a packed address returned by a scalar constant expression.
+  // Keep the returned pointer's origin. A hypothetical one-past base
+  // address can be outside the bytes owned by its static object.
+  uint64_t result_owner = 0;
   uint8_t result_packing = 0;
   string materialize(const string &initializer, Data &dest);
   // Only the compiler's constant evaluator installs this service. No
@@ -460,7 +468,8 @@ public:
       constant_subobject;
   uint64_t publish(const Data &data);
   void publish(Function function);
-  std::pair<string, int64_t> symbol_at(uint64_t address) const;
+  std::pair<string, int64_t> symbol_at(uint64_t address,
+                                       uint64_t owner = 0) const;
   std::optional<string> snapshot(uint64_t address, Data &dest);
   uint64_t local_address(uint64_t id) const;
   const auto &call_trace() const { return current->trace; }

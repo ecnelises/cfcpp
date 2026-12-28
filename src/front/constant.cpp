@@ -30,7 +30,8 @@ ObjectRange class_at(Ty t, size_t offset, string_view name, size_t start = 0,
   if (!t->object())
     return {};
   if (!offset && t->plain->name == name)
-    return ir::ObjectRange{start, extent};
+    return ir::ObjectRange{start, extent,
+                           extent < size_t(t->size()) ? t->size() : 0};
   if (t->record->is_union)
     return {};
   auto find = [&](const auto &fields) -> ObjectRange {
@@ -743,7 +744,7 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
     if (!evaluation.pending.empty())
       ctx.reflections->commit(evaluation);
     if (e->type->ptr() && value) {
-      auto [name, offset] = vm.symbol_at(value);
+      auto [name, offset] = vm.symbol_at(value, vm.result_owner);
       if (!name.empty() && !std::ranges::any_of(m.data, [&](const auto &data) {
             return (data.thread_storage || data.unknown_binding) &&
                    data.name == name;

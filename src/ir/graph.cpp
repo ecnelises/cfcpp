@@ -235,14 +235,22 @@ void Module::verify() const {
     }
     std::set<std::pair<int, int>> offsets;
     for (auto &r : d.fixups) {
-      if (r.rva && (target.os != Target::Windows || r.addend < INT_MIN ||
-                    r.addend > INT_MAX || r.lo || r.hi != -1 ||
-                    !r.path.empty() || r.packing || !r.erased_type.empty()))
+      if (r.rva &&
+          (target.os != Target::Windows || r.addend < INT_MIN ||
+           r.addend > INT_MAX || r.lo || r.hi != -1 || !r.path.empty() ||
+           r.packing || r.base_stride || !r.erased_type.empty()))
         reject("invalid image-relative relocation in '" + d.name + "'");
+      if (r.base_stride &&
+          (r.lo < 0 || r.hi <= r.lo || r.hi - r.lo >= r.base_stride ||
+           r.addend < r.lo ||
+           (r.addend != r.lo && r.addend - r.lo != r.base_stride)))
+        reject("invalid base stride in '" + d.name + "'");
       for (auto &member : r.path) {
         check_state(member);
-        if (r.addend < member.offset ||
-            r.addend > int64_t(member.offset) + member.extent)
+        auto start = r.base_stride ? r.lo : r.addend;
+        auto end = r.base_stride ? r.hi : r.addend;
+        if (start < member.offset ||
+            end > int64_t(member.offset) + member.extent)
           reject("relocation outside its union path");
       }
       symbol(r.symbol);
@@ -255,7 +263,7 @@ void Module::verify() const {
       if (tls.contains(r.symbol))
         reject("relocation to thread storage '" + r.symbol + "'");
       if (r.lo < 0 || r.hi < -1 || (r.hi < 0 && r.lo != 0) ||
-          (r.hi >= 0 && (r.lo > r.addend || r.addend > r.hi)))
+          (r.hi >= 0 && !r.base_stride && (r.lo > r.addend || r.addend > r.hi)))
         reject("invalid relocation bounds in '" + d.name + "'");
       if (r.offset < 0 || size_t(r.offset) + r.width() > d.bytes.size() ||
           !offsets.emplace(r.offset, r.width()).second)

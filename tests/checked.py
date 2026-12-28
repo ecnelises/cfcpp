@@ -240,6 +240,43 @@ static_assert(check());
                     self.assertEqual((report["location"]["line"], report["location"]["column"]), (4, 8))
                     self.assertIn("terminator", report["message"])
 
+        def test_embedded_base_stride(self):
+            source = """struct Root { int x = 39; };
+struct Arm : virtual Root { int y = 3; };
+struct Top : virtual Arm {};
+constexpr Top objects[2]{};
+constexpr const Arm *first = &objects[1];
+constexpr const Arm *last = first + 1;
+int main() { return (last - first == 1) ? first->x + (last - 1)->y : 0; }
+"""
+            ir = json.loads(tool("fe", "-std=c++26", "--target=vm", "-", input=source))
+
+            def fixups(image):
+                objects = {d["name"]: d for d in image["data"]}
+                return [objects[key]["fixups"][0] for key in ("first", "last")]
+
+            first, last = fixups(ir)
+            self.assertEqual(first["lo"], first["addend"])
+            self.assertEqual(first["base_stride"], last["base_stride"])
+            self.assertEqual(first["hi"], last["hi"])
+            self.assertGreater(last["addend"], last["hi"])
+            self.assertEqual(last["addend"] - first["addend"], first["base_stride"])
+            for level in ("-O0", "-O2"):
+                with self.subTest(level=level):
+                    optimized = tool("opt", level, "-", input=json.dumps(ir))
+                    self.assertEqual(fixups(json.loads(optimized)), [first, last])
+                    image = tool("codegen", "-o", "-", input=optimized)
+                    self.assertEqual(json.loads(tool("vm", "-", input=image))["result"], 42)
+            for patch in (dict(base_stride=0), dict(base_stride=-1),
+                          dict(base_stride=last["hi"] - last["lo"]),
+                          dict(addend=last["lo"] + 1), dict(addend=last["addend"] + 1),
+                          dict(hi=-1), dict(lo=-1), dict(rva=True)):
+                with self.subTest(patch=patch):
+                    bad = copy.deepcopy(ir)
+                    fixups(bad)[1].update(patch)
+                    error = tool("opt", "--verify", "--json", "-", input=json.dumps(bad), ok=False)
+                    self.assertEqual(json.loads(error)["code"], "E.ir.verify")
+
         def test_partial_union_image(self):
             source = """#include <memory>
 union U { int previous; int items[4]; };

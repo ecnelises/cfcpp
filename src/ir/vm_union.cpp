@@ -28,6 +28,7 @@ VM::Value VM::project(Value p, const Inst &inst, uint64_t index) {
       intern({p.origin.path, off, inst.symbol, layout.size, int(index), false});
   p.origin.lo = p.bits;
   p.origin.hi = p.bits + layout.fields.at(index).size;
+  p.origin.base_stride = 0;
   return p;
 }
 

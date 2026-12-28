@@ -1,6 +1,7 @@
 #include "ir/vm.hpp"
 #include <algorithm>
 #include <bit>
+#include <climits>
 #include <ranges>
 #include <sstream>
 
@@ -307,6 +308,14 @@ VM::Value VM::pointer(uint64_t p) const {
   }
   return p;
 }
+// [expr.add] The hypothetical element after a single base may be
+// beyond the allocation. Validate its origin for arithmetic without
+// authorizing any access at that address.
+void VM::check_position(Value p) {
+  if (p.origin.past_base(p.bits))
+    p.bits = p.origin.lo;
+  resolve(p, 0);
+}
 std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
                                             size_t alignment, bool storage_only,
                                             int bit_end, int bit_begin) {
@@ -467,8 +476,9 @@ uint64_t VM::address(const string &sym) {
     return bind_function(*f);
   error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
 }
-std::pair<string, int64_t> VM::symbol_at(uint64_t addr) const {
-  auto owner = pointer(addr).origin.owner;
+std::pair<string, int64_t> VM::symbol_at(uint64_t addr, uint64_t owner) const {
+  if (!owner)
+    owner = pointer(addr).origin.owner;
   if (owner)
     for (auto &[name, base] : addresses)
       if (base == owner)
@@ -567,6 +577,8 @@ void VM::relocate(const Data &d, uint64_t base) {
                               state.extent, state.index, state.subobject});
     }
     p.origin.packing = uint8_t(fix.packing);
+    p.origin.base_stride = fix.base_stride;
+    p.origin.subobject = fix.base_stride != 0;
     if (!fix.erased_type.empty())
       p.origin.erased_type = &*erased_types.emplace(fix.erased_type).first;
     r.pointers[fix.offset] = p.origin;
@@ -605,6 +617,7 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
     if (result.state != Initialized)
       uninitialized(result.state);
     status = result.bits;
+    result_owner = result.origin.owner;
     result_packing = result.origin.packing;
   } catch (const RequestedExit &stop) {
     // exit and quick_exit abandon the active frames without unwinding.
@@ -711,7 +724,8 @@ string VM::export_object(Value out, Data &dest) {
           name = symbol;
           break;
         }
-    if (name.empty() || bits < provenance.lo || bits > provenance.hi)
+    if (name.empty() || bits < provenance.lo ||
+        (bits > provenance.hi && !provenance.past_base(bits)))
       error("constant initializer refers to expired or transient storage");
     if ((owner == out.bits && dest.thread_storage) ||
         std::ranges::any_of(mod.data, [&](const Data &d) {
@@ -724,7 +738,9 @@ string VM::export_object(Value out, Data &dest) {
     auto bounds = pointer(owner).origin;
     Fixup fix{int(off), name, int64_t(bits - owner)};
     fix.packing = provenance.packing;
-    if (provenance.lo != bounds.lo || provenance.hi != bounds.hi) {
+    fix.base_stride = provenance.base_stride;
+    if (provenance.lo != bounds.lo || provenance.hi != bounds.hi ||
+        provenance.base_stride) {
       fix.lo = provenance.lo - owner;
       fix.hi = provenance.hi - owner;
     }
@@ -776,6 +792,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       ub("bounds", "string data and terminator exceed allocated storage");
     p.origin.lo = p.bits;
     p.origin.hi = p.bits + (count + 1) * width;
+    p.origin.base_stride = 0;
     p.origin.terminator = uint8_t(width);
     return p;
   }
@@ -998,6 +1015,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       ub("bounds", "base adjustment leaves the enclosing object");
     p.bits = p.origin.lo = top;
     p.origin.hi = top + size;
+    p.origin.base_stride = 0;
     p.origin.subobject = true;
     return p;
   }
@@ -1011,6 +1029,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
       ub("bounds", "virtual base adjustment leaves the enclosing object");
     p.origin.lo = p.origin.owner;
     p.origin.hi = p.origin.owner + region->bytes.size();
+    p.origin.base_stride = 0;
     p.bits = p.origin.owner + start;
     if (strict && !object_type.empty()) {
       if (auto result = downcast(p, object_type, 0))
@@ -1020,14 +1039,19 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     }
     return p;
   }
-  if (strict && operation == "__cf_upcast" && args.size() == 2) {
+  if (operation == "__cf_upcast" &&
+      ((strict && args.size() == 2) || args.size() == 3)) {
     auto p = args[0];
     if (p.bits) {
+      if (args.size() == 3 && (!args[1].bits || args[2].bits <= args[1].bits ||
+                               args[2].bits > INT_MAX))
+        error("invalid embedded base stride");
       // [expr.add] A base is a single subobject even when the derived
       // object is an array element. Keep its union and lifetime identity.
       resolve(p, args[1].bits, false, 1, true);
       p.origin.lo = p.bits;
       p.origin.hi = p.bits + args[1].bits;
+      p.origin.base_stride = args.size() == 3 ? int(args[2].bits) : 0;
       p.origin.subobject = true;
     }
     return p;
@@ -1133,6 +1157,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     }
     p.origin.lo = p.bits;
     p.origin.hi = p.bits + bytes;
+    p.origin.base_stride = 0;
     return p;
   }
   if (((operation == "__cf_within_lifetime" ||
@@ -1203,6 +1228,7 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     region->initialized.replace(offset, bytes, bytes, Inactive);
     p.origin.lo = p.bits;
     p.origin.hi = p.bits + bytes;
+    p.origin.base_stride = 0;
     return p;
   }
   if (!strict && operation == "__cf_allocator_end" && args.size() == 3) {
@@ -1858,6 +1884,7 @@ void VM::execute_frame() {
       v.origin.subobject = true;
       v.origin.lo = a.bits;
       v.origin.hi = a.bits + uint64_t(x.imm);
+      v.origin.base_stride = 0;
       if (v.origin.hi != a.origin.hi)
         v.origin.terminator = 0;
       if (a.origin.path && !paths[a.origin.path].subobject) {
@@ -1879,16 +1906,16 @@ void VM::execute_frame() {
     case Distance: {
       auto same_object = [](const Provenance &x, const Provenance &y) {
         return x.owner == y.owner && x.lo == y.lo && x.hi == y.hi &&
-               x.path == y.path && x.allocation == y.allocation &&
-               x.incarnation == y.incarnation;
+               x.base_stride == y.base_stride && x.path == y.path &&
+               x.allocation == y.allocation && x.incarnation == y.incarnation;
       };
       if (!same_object(a.origin, b.origin) ||
           (!a.origin.owner && (a.bits || b.bits)))
         ub("pointer-difference",
            "subtraction of pointers into different objects");
       if (a.origin.owner) {
-        resolve(a, 0);
-        resolve(b, 0);
+        check_position(a);
+        check_position(b);
       }
       v = a.bits - b.bits;
       break;
@@ -2190,7 +2217,7 @@ void VM::execute_frame() {
             error("pointer arithmetic on array of unknown bound");
         }
         if (checked && (a.bits || b.bits))
-          resolve(v, 0);
+          check_position(v);
         break;
       }
       Type from = types[r];

@@ -272,7 +272,9 @@ std::optional<VM::Value> VM::downcast(Value p, string_view type,
   p.bits -= delta;
   p.origin.lo = p.origin.owner + bounds->first;
   p.origin.hi = p.origin.lo + bounds->size;
-  p.origin.subobject = p.origin.path || bounds->size != r.bytes.size();
+  p.origin.base_stride = bounds->base_stride;
+  p.origin.subobject =
+      p.origin.path || bounds->size != r.bytes.size() || p.origin.base_stride;
   return p;
 }
 
@@ -369,6 +371,7 @@ VM::Value VM::launder(Value p, size_t n, size_t alignment, string_view type) {
     if (!path.subobject && off == path.at && type == hex_bytes(path.type)) {
       p.origin.path = path.parent;
       p.origin.hi = p.bits + path.extent;
+      p.origin.base_stride = 0;
     } else {
       auto it = r->unions.find({path.at, path.type});
       if (it == r->unions.end())
@@ -381,6 +384,7 @@ VM::Value VM::launder(Value p, size_t n, size_t alignment, string_view type) {
         path.index = it->second.index;
         p.origin.path = intern(path);
         p.origin.hi = p.bits + field.size;
+        p.origin.base_stride = 0;
       }
     }
     for (auto id = p.origin.path; id; id = paths[id].parent) {

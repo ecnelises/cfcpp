@@ -69,7 +69,13 @@ Expr evaluate(Context &ctx, Expr e) {
   auto type = e->type;
   const auto &loc = e->loc;
   bool glvalue = e->lvalue || e->xvalue;
-  if (!glvalue && (type->object() || type->member_function())) {
+  // Keep a relocation for pointers whose stride can exceed the storage
+  // extent of a base. Rebuilding the address with a plain addition would
+  // lose both the physical bound and the one-past designation.
+  bool base_pointer = type->ptr() && type->elem->object() &&
+                      !type->elem->incomplete() &&
+                      type->elem->record->base_size() < type->elem->size();
+  if (!glvalue && (type->object() || type->member_function() || base_pointer)) {
     // Only publish a backing image once evaluation succeeds. A failed
     // trial in a template may instead promote the enclosing function.
     Variable value{"<immediate>", type, loc, Storage::Global};
