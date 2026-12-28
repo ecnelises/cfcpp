@@ -1652,6 +1652,11 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         fail(ue.location, "conflicting using enum in module interface",
              "E.module.image");
       ctx.declarations.bind(ctx.declarations.objects, id, ue.location);
+      if (ctx.opt.dialect.year >= 26) {
+        ctx.declarations.using_names.insert(id);
+        if (ue.exported)
+          scope.binding(id).from_using = true;
+      }
       if (ue.exported)
         scope.publish_object(ctx, id, *member);
     }
@@ -1756,6 +1761,11 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     } else {
       fail(u.location, "invalid using-declaration kind in module interface",
            "E.module.image");
+    }
+    if (ctx.opt.dialect.year >= 26) {
+      ctx.declarations.using_names.insert(id);
+      if (u.exported)
+        scope.binding(id).from_using = true;
     }
   }
 }

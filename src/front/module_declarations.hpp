@@ -205,6 +205,7 @@ struct ModuleDeclarations {
       Loc location;
       Type target;
       Access access = Access::Public;
+      bool from_using = false;
     };
     struct StaticField {
       string name;

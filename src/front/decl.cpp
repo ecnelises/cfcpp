@@ -169,6 +169,20 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
   if (!values.empty())
     store.annotate(id, values);
 }
+// [expr.reflect] Keep the lookup step that introduced a declaration
+// separate from the identity of the entity it names.
+void Parser::note_using(const string &id) {
+  if (ctx.opt.dialect.year < 26)
+    return;
+  if (block_scope()) {
+    scopes.back().using_names.insert(id);
+    return;
+  }
+  auto path = qualify(id);
+  ctx.declarations.using_names.insert(path);
+  if (module_scope && exporting && !owner && !fn)
+    module_scope->binding(path).from_using = true;
+}
 void Parser::import_enumerator(Variable *member, const Loc &loc) {
   bool local = block_scope();
   auto &table = local ? scopes.back().vars : ctx.globals;
@@ -176,6 +190,7 @@ void Parser::import_enumerator(Variable *member, const Loc &loc) {
   auto [it, inserted] = table.emplace(id, member);
   if (!inserted && it->second != member)
     diagnostic(loc, "conflicting using enum declaration", "E.enum.conflict");
+  note_using(member->name);
   if (!local)
     publish(id, nullptr, member);
 }
@@ -406,6 +421,7 @@ void Parser::using_decl() {
         if (!found)
           diagnostic(loc, "unknown name in using declaration '" + name + "'");
       }
+      note_using(unqualified(name));
     } while (take(","));
   }
   need(";");

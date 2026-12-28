@@ -4847,6 +4847,32 @@ years = [26]
 positive = ["modules/semantic-link-query-object", "modules/semantic-link-query-function", "modules/semantic-link-query-record", "modules/semantic-link-query-call", "modules/semantic-link-query-class", "modules/semantic-link-query-nested", "modules/semantic-link-query-pattern"]
 boundary = ["modules/semantic-link-query-member", "modules/semantic-link-query-value", "modules/semantic-link-query-generic", "modules/semantic-link-query-scope"]
 
+[reflection-using-name]
+clause = "expr.reflect"
+claim = "Reject a reflection-name whose lookup passed through a using-declarator in a namespace, block or class. Longer type-ids and explicit template-ids still reflect their targets."
+support = "partial"
+years = [26]
+positive = ["language/reflect-using-orig", "language/reflect-using-pointer", "language/reflect-using-ref", "language/reflect-using-cv", "language/reflect-using-qualifier", "language/reflect-using-tparam", "language/reflect-using-local", "language/reflect-using-localvar", "language/reflect-using-inner"]
+negative = ["diagnostics/reflect-using-namespace-type", "diagnostics/reflect-using-namespace-alias", "diagnostics/reflect-using-namespace-variable", "diagnostics/reflect-using-namespace-function", "diagnostics/reflect-using-namespace-enum", "diagnostics/reflect-using-namespace-templ", "diagnostics/reflect-using-namespace-vtemp", "diagnostics/reflect-using-namespace-ftemp", "diagnostics/reflect-using-namespace-concept", "diagnostics/reflect-using-namespace-talias", "diagnostics/reflect-using-namespace-en", "diagnostics/reflect-using-block-alias", "diagnostics/reflect-using-block-variable", "diagnostics/reflect-using-block-function", "diagnostics/reflect-using-block-templ", "diagnostics/reflect-using-block-en", "diagnostics/reflect-using-qualified-type", "diagnostics/reflect-using-qualified-function", "diagnostics/reflect-using-qualified-variable", "diagnostics/reflect-using-qualified-ftemp", "diagnostics/reflect-using-member-enum", "diagnostics/reflect-using-member-class", "diagnostics/reflect-using-member-base", "diagnostics/reflect-using-member-typealias", "diagnostics/reflect-using-member-field", "diagnostics/reflect-using-member-member", "diagnostics/reflect-using-member-static", "diagnostics/reflect-using-member-membert", "diagnostics/reflect-using-member-nested", "diagnostics/reflect-using-member-memberchain", "diagnostics/reflect-using-member-param"]
+boundary = ["language/reflect-using-directive", "language/reflect-using-enum", "language/reflect-using-data", "language/reflect-using-special", "language/reflect-using-talias", "language/reflect-using-ftemp", "language/reflect-using-vtemp", "language/reflect-using-classdirect", "language/reflect-using-member", "language/reflect-using-shadow", "language/reflect-using-hidden", "language/reflect-using-classptr", "language/reflect-using-declaration"]
+
+[reflection-member-introduction]
+clause = "meta.reflection.member.queries"
+claim = "Exclude foreign namespace templates and introduced nested types from the direct members reported by members_of."
+support = "partial"
+years = [26]
+positive = ["language/reflect-using-nslist"]
+boundary = ["language/reflect-using-rlist"]
+
+[reflection-import-using]
+clause = "expr.reflect"
+claim = "Distinguish a direct declaration from a binding made by a using-declarator across a module import, including nested types and enumerators."
+support = "partial"
+years = [26]
+positive = ["modules/semantic-attachment-alias", "modules/semantic-attachment-record", "modules/semantic-attachment-nested", "modules/semantic-attachment-enum", "modules/semantic-attachment-hidden"]
+negative = ["diagnostics/reflect-import-record", "diagnostics/reflect-import-alias", "diagnostics/reflect-import-enum", "diagnostics/reflect-import-obj", "diagnostics/reflect-import-func", "diagnostics/reflect-import-ftmpl", "diagnostics/reflect-import-template", "diagnostics/reflect-import-concept", "diagnostics/reflect-import-enitem", "diagnostics/reflect-import-enall", "diagnostics/reflect-import-classenum", "diagnostics/reflect-import-nested", "diagnostics/reflect-import-method", "diagnostics/reflect-import-field", "diagnostics/reflect-import-chain", "diagnostics/reflect-import-ctype", "diagnostics/reflect-import-local"]
+boundary = ["modules/semantic-attachment-template", "modules/semantic-attachment-function", "modules/semantic-attachment-variable", "modules/semantic-attachment-type", "modules/semantic-attachment-object"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

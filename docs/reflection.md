@@ -252,6 +252,16 @@ Non-static data members have none. Reflected [template specializations](../tests
 use the owning template even when the implementation emits local storage.
 More cases remain for friend redeclarations and mixed module attachments.
 
+[Reflection-name lookup](https://timsong-cpp.github.io/cppwp/n5050/expr.reflect#5.1)
+diagnoses a name found through a using-declarator. For example,
+after `using Lib::T`, the simple reflection `^^T` is ill-formed.
+The original [qualified name](../tests/conformance/cases/language/reflect-using-orig.cpp)
+and a [pointer type](../tests/conformance/cases/language/reflect-using-pointer.cpp)
+remain available. A more local declaration can hide the introduction.
+A [namespace directive](../tests/conformance/cases/language/reflect-using-directive.cpp)
+has different lookup rules. `members_of` leaves out types and templates
+[only introduced from elsewhere](../tests/conformance/cases/language/reflect-using-nslist.cpp).
+
 [`std::meta::extract`](https://timsong-cpp.github.io/cppwp/n5050/meta.reflection.extract)
 checks qualifications on each pointer layer. A pointer to a data member
 or an implicit object function must name the declaring class. To use it

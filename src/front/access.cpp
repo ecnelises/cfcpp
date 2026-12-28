@@ -108,13 +108,6 @@ int Parser::base_offset(Record *derived, Record *base) const {
   return -3;
 }
 
-const Record::Import *Record::introduced(Record *base, const string &id) const {
-  if (auto found = imports.find(id); found != imports.end())
-    for (auto &entry : found->second)
-      if (entry.declaring == base)
-        return &entry;
-  return nullptr;
-}
 std::optional<MemberIntroduction>
 member_introduction(Record *lookup, Record *declaring, const string &id) {
   if (!lookup || !declaring || lookup == declaring || lookup->bases.empty())
@@ -166,6 +159,7 @@ bool Parser::import_member(Ty base, const string &name, const Loc &loc,
   if (type) {
     require_type_access(name, loc);
     alias(id, type, loc);
+    note_using(id);
     return true;
   }
   auto source = member_owner(base->record, id, loc);

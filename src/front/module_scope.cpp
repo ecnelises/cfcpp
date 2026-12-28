@@ -527,6 +527,8 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
         fail(loc, "conflicting imported declarations for '" + name + "'",
              "E.module.conflict");
     };
+    if (entry.from_using)
+      index.using_names.insert(id);
     bind(ctx.names, entry.type);
     if (entry.type && !entry.type_domain.empty())
       ctx.modules->type_declarations.try_emplace(id, entry.type_domain +
@@ -546,6 +548,7 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
         dest.value = entry.value;
       dest.is_namespace |= entry.is_namespace;
       dest.is_inline |= entry.is_inline;
+      dest.from_using |= entry.from_using;
       if (!entry.namespace_alias.empty())
         dest.namespace_alias = entry.namespace_alias;
       extend(dest.functions, entry.functions);

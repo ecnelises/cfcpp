@@ -26,10 +26,39 @@ Expr Parser::reflect_expression(Loc loc) {
       ty.builtins.contains(peek().text))
     return result(store.type(reflect_type()));
 
-  auto name = qualified_id(true);
+  Qualifier qualifier;
+  auto name = qualified_id(true, nullptr, nullptr, &qualifier);
   auto end = pos;
   auto paths_found = paths(name, is("<"));
   auto type = lookup_type(name, true);
+  // [expr.reflect]/5.1 applies to a reflection-name. Do not reject a
+  // larger type-id or an explicit specialization using the same spelling.
+  auto reject_using = [&] {
+    diagnostic(loc, "reflection names a using-declaration", "E.reflect.using");
+  };
+  auto check_path = [&](const string &path) {
+    if (ctx.declarations.using_names.contains(path))
+      reject_using();
+  };
+  auto check_member = [&](Record *declaring) {
+    auto lookup = qualifier.type && qualifier.type->object()
+                      ? qualifier.type->record
+                  : name.contains("::") ? nullptr
+                                        : owner;
+    if (member_introduction(lookup, declaring, unqualified(name)))
+      reject_using();
+  };
+  auto local_binding = [&] {
+    if (!name.contains("::"))
+      for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+        if (it->using_names.contains(name))
+          reject_using();
+        if (it->vars.contains(name) || it->names.contains(name) ||
+            it->block_functions.contains(name))
+          return true;
+      }
+    return false;
+  };
   auto bound = type ? type->deduction : nullptr;
   if (bound) {
     if (!is("<"))
@@ -77,6 +106,9 @@ Expr Parser::reflect_expression(Loc loc) {
       if (!pattern)
         continue;
       if (!is("<")) {
+        if (!local_binding())
+          check_path(path);
+        check_member(pattern->owner);
         auto set = visible_functions(path);
         if (std::ranges::any_of(set,
                                 [](auto f) { return !f->function_template; }))
@@ -123,6 +155,8 @@ Expr Parser::reflect_expression(Loc loc) {
     if (pos == end && t == type) {
       for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
         if (it->names.contains(name)) {
+          if (it->using_names.contains(name))
+            reject_using();
           if (auto alias = it->alias_reflections.find(name);
               alias != it->alias_reflections.end())
             return result(alias->second);
@@ -130,6 +164,7 @@ Expr Parser::reflect_expression(Loc loc) {
         }
       for (auto &p : paths_found)
         if (ctx.names.contains(p) && ctx.names.at(p) == t) {
+          check_path(p);
           if (auto entity = store.named_alias(p, t))
             return result(entity);
           break;
@@ -143,14 +178,20 @@ Expr Parser::reflect_expression(Loc loc) {
       auto id = unqualified(name);
       auto declaring = member_owner(enclosing->record, id, loc);
       if (declaring) {
-        if (enclosing->record->introduced(declaring, id))
-          diagnostic(loc, "reflection names a using-declaration",
-                     "E.reflect.using");
         var = lookup_field(declaring, id, loc);
       }
     }
   }
   if (var) {
+    if (!local_binding()) {
+      check_member(var->owner);
+      for (auto &path : paths_found)
+        if (auto it = ctx.globals.find(path);
+            it != ctx.globals.end() && it->second == var) {
+          check_path(path);
+          break;
+        }
+    }
     require_access(*var, loc);
     if (var->requirement_parameter)
       diagnostic(loc, "cannot reflect a requires-expression parameter",
@@ -175,7 +216,14 @@ Expr Parser::reflect_expression(Loc loc) {
         return result(reflect_template_function(path, arguments, loc));
     diagnostic(loc, "cannot reflect '" + name + "'", "E.reflect.name");
   }
+  bool local = local_binding();
   auto functions = candidates(name);
+  for (auto *f : functions)
+    check_member(f->owner);
+  if (!local)
+    for (auto &path : function_paths(name))
+      if (ctx.overloads.contains(path) && !visible_functions(path).empty())
+        check_path(path);
   std::erase_if(functions, [](auto f) { return f->function_template; });
   auto f = reflect_function(name, std::move(functions), loc);
   if (f->pattern)

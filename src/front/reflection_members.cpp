@@ -337,12 +337,13 @@ Handles ReflectionStore::list(const EvaluationContext &evaluation,
         continue;
       for (auto pattern : entries)
         if (pattern->owner == record && !pattern->partial && !pattern->guide &&
-            !pattern->friend_class)
+            !pattern->friend_class && logical(pattern->name) == logical(key))
           append(pattern->declared_at, this->pattern(pattern));
     }
     for (auto &[key, member] : ctx.names) {
       if (!belongs(key) || unqualified(key).contains('<') ||
-          logical(key).starts_with("__cf"))
+          logical(key).starts_with("__cf") ||
+          ctx.declarations.using_names.contains(key))
         continue;
       auto order = record && record->declared_types.contains(key)
                        ? record->declared_types.at(key)

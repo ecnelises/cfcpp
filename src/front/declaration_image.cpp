@@ -2151,6 +2151,8 @@ Json ModuleDeclarations::json() const {
                 {"target", describe(a.target)}};
       if (a.access != Access::Public)
         arow["access"] = access_name(a.access);
+      if (a.from_using)
+        arow["from_using"] = true;
       nested_aliases.push_back(std::move(arow));
     }
     for (auto &sf : r.static_fields) {
@@ -3236,7 +3238,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         identifier(aname, dialect);
         require(alias_names.insert(aname).second && !seen.contains(aname));
         record.nested_aliases.push_back(
-            {aname, site(arow), type(arow.at("target")), read_access(arow)});
+            {aname, site(arow), type(arow.at("target")), read_access(arow),
+             !arow.get("from_using").null() &&
+                 arow.at("from_using").boolean()});
       }
     }
     if (!row.get("static_fields").null()) {

@@ -425,6 +425,7 @@ class Parser {
   void namespace_decl(bool inlined);
   void using_decl();
   void import_enumerator(Variable *member, const Loc &loc);
+  void note_using(const string &id);
   void parse_static_assert();
   Expr declaration(bool global, bool field = false, bool decision = false,
                    DeclarationAttributes prefix = {},

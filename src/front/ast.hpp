@@ -500,7 +500,6 @@ struct Record {
   vector<EnumImport> using_enums;
   size_t declaration_count = 0;
   Map<size_t> declared_types;
-  const Import *introduced(Record *base, const string &id) const;
   bool permits(Access access, const Record *context, const Function *function,
                const Record *through = nullptr) const;
   bool aggregate() const;
@@ -605,6 +604,7 @@ struct Scope {
   // A simple reflection-name can denote an alias declaration, while
   // ordinary lookup continues to use its canonical target.
   Map<uint64_t> alias_reflections;
+  std::unordered_set<string> using_names;
   vector<string> using_ns;
   Map<string> namespace_alias;
   Map<vector<string>> using_functions;
@@ -832,6 +832,7 @@ struct DeclarationIndex {
   Map<Point> objects, types, spaces;
   Map<Map<Point>> directives;
   Map<std::unordered_map<unsigned, Point>> introductions;
+  FileSet using_names;
   void bind(Map<Point> &table, const string &path, const Loc &loc,
             unsigned import_point = 0);
   void introduce(const string &path, unsigned entity, const Loc &loc,

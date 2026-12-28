@@ -899,7 +899,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     }
     result.nested_aliases.push_back(
         {unqualified(full), loc, Type::capture(ctx, scope, found->second, loc),
-         ait->second.second});
+         ait->second.second, ctx.declarations.using_names.contains(full)});
   }
   vector<Variable *> ordered_statics;
   for (auto &[id, v] : ctx.globals)
@@ -1706,6 +1706,8 @@ void ModuleDeclarations::define_records(
             ctx.globals.emplace(r.name + "::" + member->name, member);
         if (!added && ins->second != member)
           invalid(ue.location, "conflicting class-scope using enum");
+        if (ctx.opt.dialect.year >= 26)
+          ctx.declarations.using_names.insert(r.name + "::" + member->name);
       }
       r.using_enums.push_back({et, ue.location, ue.access});
     }
@@ -1927,7 +1929,9 @@ void ModuleDeclarations::restore_nested_aliases(
       ctx.type_access[id] = {&r, a.access};
       r.declared_types.try_emplace(id, ++r.declaration_count);
       ctx.declarations.bind(ctx.declarations.types, id, a.location);
-      if (ctx.opt.dialect.year >= 26)
+      if (a.from_using)
+        ctx.declarations.using_names.insert(id);
+      else if (ctx.opt.dialect.year >= 26)
         reflections(ctx).locations.try_emplace(id, a.location);
     }
   };

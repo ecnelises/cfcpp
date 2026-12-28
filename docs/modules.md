@@ -789,6 +789,13 @@ and [module attachment](https://timsong-cpp.github.io/cppwp/n5050/module.unit).
 Cross-provider redeclarations and target symbol identity still need
 separate verification.
 
+A C++26 importer retains the distinction between a declaration and
+[a using-declarator](../tests/conformance/cases/diagnostics/reflect-import-func.cpp).
+A nested type binding carries `from_using` when introduced from a base
+class. Re-exporting an import preserves this information. An
+[explicit template-id](../tests/conformance/cases/modules/semantic-attachment-function.cpp)
+can still name a specialization through that binding.
+
 A declaration and its definition share a function pattern after merging
 [default arguments](../tests/conformance/cases/modules/semantic-parameter-renamed.cpp).
 A lone `void` denotes an empty parameter list. Substitution adjusts

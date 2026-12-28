@@ -3526,6 +3526,46 @@ export template<class T> struct Box {
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_using_reflections(self):
+            flags = ("--target=vm", "-std=c++26")
+            base = self.sources.parent / "diagnostics"
+            for name in ("record", "alias", "enum", "obj", "func", "ftmpl", "template",
+                         "concept", "enitem", "enall", "classenum", "nested", "method",
+                         "field", "chain", "ctype", "local"):
+                with self.subTest(name=name):
+                    module = "reflect_import_" + name
+                    unit = module + ".cppm"
+                    user = "reflect-import-" + name + ".cpp"
+                    self.write(unit, (base / "units" / unit).read_text())
+                    use = (base / user).read_text()
+                    self.write(user, use)
+                    direct = self.diagnostic("E.reflect.using", *flags, "-fsyntax-only",
+                                             unit, user)
+                    self.invoke("", *flags, "--precompile", unit, "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / unit).unlink()
+                    self.assertEqual(direct, self.diagnostic(
+                        "E.reflect.using", *flags, "-fsyntax-only", "--module-file=api.cfmi",
+                        user))
+                    if name in ("record", "func", "nested", "enall", "template", "chain"):
+                        self.write("bridge.cppm", f"export module bridge; export import {module};")
+                        self.invoke("", *flags, "--precompile", "bridge.cppm",
+                                    "--module-file=api.cfmi", "--module-semantic-only",
+                                    "-o", "bridge.cfmi")
+                        (self.path / "bridge.cppm").unlink()
+                        (self.path / "api.cfmi").unlink()
+                        self.write(user, use.replace("import " + module, "import bridge"))
+                        self.diagnostic("E.reflect.using", *flags, "-fsyntax-only",
+                                        "--module-file=bridge.cfmi", user)
+
+        def test_semantic_attachment_queries(self):
+            self.check_template_bindings(
+                ("attachment-alias", "attachment-record", "attachment-nested",
+                 "attachment-enum", "attachment-hidden", "attachment-template",
+                 "attachment-function", "attachment-variable", "attachment-type",
+                 "attachment-object"),
+                lambda name, items: [])
+
         def test_semantic_using_positions(self):
             flags = ("--target=vm", "-std=c++20")
             self.fixture("semantic_using_repeated.cppm")
