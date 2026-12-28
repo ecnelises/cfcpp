@@ -742,7 +742,19 @@ An unparenthesized address can form a [member pointer](../tests/conformance/case
 The image reader verifies the pack positions from the type in an enclosing
 [fold](../tests/conformance/cases/modules/semantic-qualified-pack.cpp)
 or [call expansion](../tests/conformance/cases/modules/semantic-qualified-arg.cpp).
-This support does not extend to arbitrary dependent member template-ids.
+
+For calls such as `x.template read<T, N>()` the `dot-call` and
+`arrow-call` nodes preserve the receiver and an optional `template_args`
+array. A present but empty array excludes non-template overloads for
+[member](../tests/conformance/cases/modules/semantic-memberid-empty.cpp)
+and [free calls](../tests/conformance/cases/modules/semantic-memberid-freeempty.cpp).
+[Nested types](../tests/conformance/cases/modules/semantic-memberid-nested.cpp)
+keep their provider binding. The importer substitutes each argument
+and uses ordinary member lookup, overload resolution, access checks
+and receiver evaluation. Failure to form a member template-id in a
+[dependent requirement](../tests/conformance/cases/modules/semantic-memberid-requirement.cpp)
+makes the requirement false. Qualified base calls, member variable
+template-ids and arbitrary conversion-function-ids can still require replay.
 
 A [forward declaration](../tests/conformance/cases/modules/semantic-template-incomplete.cpp)
 of a class template stores its class-key in `forward` and omits the

@@ -4752,6 +4752,22 @@ positive = ["modules/semantic-ordinary-plain", "modules/semantic-ordinary-overlo
 negative = ["diagnostics/semantic-ordinary-runtime"]
 boundary = ["modules/semantic-ordinary-address", "modules/semantic-ordinary-extern"]
 
+[template-disambiguator-member]
+clause = "temp.names"
+claim = "Track the template disambiguator per member access component, reject non-template targets during substitution and form static member variable template specializations."
+support = "partial"
+positive = ["templates/disambiguate-member-operator", "templates/disambiguate-member-qualifier", "templates/disambiguate-member-alias-base", "templates/disambiguate-member-base-call", "templates/disambiguate-member-variable-once", "templates/disambiguate-member-variable-pointer"]
+negative = ["diagnostics/disambiguate-member-template-less", "diagnostics/disambiguate-member-template-ordinary", "diagnostics/disambiguate-member-template-list", "diagnostics/disambiguate-member-template-dtor", "diagnostics/disambiguate-member-template-base", "diagnostics/disambiguate-member-variable-private", "diagnostics/disambiguate-member-template-qualified", "diagnostics/disambiguate-member-template-not-template"]
+boundary = ["templates/disambiguate-member-less", "templates/disambiguate-member-constraint", "templates/disambiguate-member-static-constraint", "templates/disambiguate-member-base-constraint", "templates/disambiguate-member-substitution", "templates/disambiguate-member-template-empty", "templates/disambiguate-member-variable-base", "templates/disambiguate-member-variable-partial", "templates/disambiguate-member-variable-known"]
+
+[dependent-member-template-call-image]
+clause = "temp.names"
+claim = "Represent explicit member function template-ids in semantic modules, substitute type and value arguments and resolve overloads with the original receiver."
+support = "partial"
+positive = ["modules/semantic-memberid-scalar", "modules/semantic-memberid-type", "modules/semantic-memberid-value", "modules/semantic-memberid-arrow", "modules/semantic-memberid-base", "modules/semantic-memberid-alias", "modules/semantic-memberid-args", "modules/semantic-memberid-defaults", "modules/semantic-memberid-constexpr", "modules/semantic-memberid-reference"]
+negative = ["diagnostics/disambiguate-member-template-not-template"]
+boundary = ["modules/semantic-memberid-empty", "modules/semantic-memberid-receiver", "modules/semantic-memberid-staticcall", "modules/semantic-memberid-nested", "modules/semantic-memberid-ordered", "modules/semantic-memberid-chain", "modules/semantic-memberid-requirement", "modules/semantic-memberid-freeempty", "modules/semantic-memberid-argpack"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

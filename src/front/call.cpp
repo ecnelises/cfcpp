@@ -454,6 +454,17 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     return project(object, field, loc, through, naming);
   }
   string qualified = record->name + "::" + name;
+  if (read_arguments && is("<") && ctx.generic.contains(qualified)) {
+    for (auto *def : ctx.generic.at(qualified)) {
+      if (!def->variable || def->partial || later_member(def))
+        continue;
+      require_access(def->owner, def->access, def->name, loc, through, naming);
+      auto use = template_variable(*def, loc);
+      if (evaluate_object(object, self))
+        use->children.push_back(object);
+      return use;
+    }
+  }
   if (ctx.globals.contains(qualified)) {
     auto data = ctx.globals.at(qualified);
     require_access(*data, loc, through, naming);
@@ -1155,7 +1166,11 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
   call_result(*e, f->ctor ? f->owner->type : f->result);
   return e;
 }
-Expr Parser::call(Expr callee, Args args, Loc loc) {
+Expr Parser::call(Expr callee, Args args, Loc loc,
+                  const vector<TemplateArgument> *resolved) {
+  if (resolved &&
+      (callee->kind != N::Function || !ctx.generic.contains(callee->text)))
+    diagnostic(loc, "expected a member template-id", "E.template");
   if (callee->kind == N::Function) {
     string name = callee->text;
     auto object = callee->children.empty() ? nullptr : callee->arg();
@@ -1165,7 +1180,7 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto block =
         block_calls.contains(callee) ? &block_calls.at(callee) : nullptr;
     bool spliced = callee->bits == 2 && callee->fn;
-    if (object && !explicit_list && !spliced && !block &&
+    if (object && !resolved && !explicit_list && !spliced && !block &&
         name.ends_with("::operator=") && !ctx.overloads.contains(name) &&
         !ctx.generic.contains(name)) {
       if (args.size() != 1)
@@ -1208,6 +1223,15 @@ Expr Parser::call(Expr callee, Args args, Loc loc) {
     auto limit = definition_epoch();
     auto pinned = pinned_templates.find(callee);
     auto candidates = [&](const string &path) {
+      // A semantic member template-id has no tokens to reparse. Keep it
+      // on the ordinary member-call path for access and object handling.
+      if (resolved) {
+        if (!ctx.generic.contains(path))
+          return Overloads{};
+        return specialize(path, TemplateArguments(*resolved), args, loc,
+                          nullptr, object, nullptr, false, limit, probe,
+                          TemplateLookup::Ordinary, defaults);
+      }
       if (pinned != pinned_templates.end() && pinned->second) {
         ReflectedFunctions rf{pinned->second};
         return specialize(path,

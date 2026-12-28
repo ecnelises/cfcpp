@@ -413,7 +413,8 @@ struct DependentValue {
     TypePattern pattern;
     Json json() const;
   };
-  vector<ConceptArg> callee_template_args;
+  // An explicit empty list still excludes non-template overloads.
+  std::optional<vector<ConceptArg>> callee_template_args;
   ConceptRef concept_ref;
   vector<ConceptArg> concept_args;
   struct LocalParameter {

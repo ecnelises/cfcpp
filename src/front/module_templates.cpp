@@ -67,7 +67,8 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
       rebind_type(a.pattern);
     }
   };
-  rebind_arguments(node->callee_template_args);
+  if (node->callee_template_args)
+    rebind_arguments(*node->callee_template_args);
   rebind_arguments(node->concept_args);
   for (auto &param : node->req_params)
     rebind_type(param.type_pattern);
@@ -311,9 +312,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           (def->partial && !semantic_partial) || def->params.empty() ||
           (!def->constraint.empty() && !def->constraint_expr) ||
           !has_valid_trailing)
-        unsupported(
-            def->loc,
-            "a template other than an unconstrained alias or aggregate");
+        unsupported(def->loc, "this template head, scope or definition");
       bool extra_primary = false;
       for (auto *other : items)
         if (other != def && other->name == id &&
@@ -329,9 +328,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
                 (other->params.empty() || other->partial_pattern)))))
           extra_primary = true;
       if (extra_primary)
-        unsupported(
-            def->loc,
-            "a template other than an unconstrained alias or aggregate");
+        unsupported(def->loc, "this combination of primary templates");
       ordered.push_back(def);
     }
   }

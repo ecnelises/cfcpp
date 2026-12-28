@@ -3393,6 +3393,66 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_member_template_id(self):
+            def inspect(name, items):
+                if name not in ("memberid-scalar", "memberid-type", "memberid-value",
+                                "memberid-arrow", "memberid-empty", "memberid-freeempty",
+                                "memberid-reference", "memberid-nested"):
+                    return []
+                call = items["eval"]["function"]["return_expr"]
+                kind = {"memberid-arrow": "arrow-call", "memberid-freeempty": "call"}
+                self.assertEqual(call["kind"], kind.get(name, "dot-call"))
+                arguments = call["template_args"]
+                changes = [(call, {"template_args": "invalid"}),
+                           (call, {"template_args": [{"kind": "type-parameter", "index": 99}]})]
+                if name.endswith("empty"):
+                    self.assertEqual(arguments, [])
+                    return changes
+                self.assertEqual(len(arguments), 1)
+                arg = arguments[0]
+                changes += [(arg, {"kind": "unknown"}), (call, {"template_args": arguments * 17}),
+                            (call["object"], {"template_args": []})]
+                if name == "memberid-type":
+                    self.assertEqual(arg, {"kind": "type-parameter", "index": 1})
+                elif name == "memberid-value":
+                    self.assertEqual(arg["kind"], "value")
+                    changes += [(arg, {"expression": None})]
+                elif name == "memberid-reference":
+                    self.assertEqual(arg["type"]["ref"], "lvalue")
+                    changes += [(arg["type"], {"ref": "unknown"})]
+                elif name == "memberid-nested":
+                    self.assertEqual(arg["pattern"]["name"], "Tag")
+                    changes += [(arg["pattern"], {"name": "Missing"})]
+                else:
+                    self.assertEqual(arg, {"kind": "scalar", "type": "int"})
+                return changes
+
+            self.check_template_bindings(
+                ("memberid-scalar", "memberid-type", "memberid-value", "memberid-arrow",
+                 "memberid-base", "memberid-alias", "memberid-empty", "memberid-args",
+                 "memberid-receiver", "memberid-staticcall", "memberid-nested",
+                 "memberid-ordered", "memberid-defaults", "memberid-constexpr",
+                 "memberid-reference", "memberid-chain", "memberid-requirement",
+                 "memberid-freeempty", "memberid-argpack"),
+                inspect)
+
+        def test_semantic_member_template_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_memberid_scalar.cppm")
+            self.invoke("", *flags, "--precompile", "semantic_memberid_scalar.cppm",
+                        "--module-semantic-only", "-o", "api.cfmi")
+            (self.path / "semantic_memberid_scalar.cppm").unlink()
+            for decl, code in (
+                    ("struct Target { int get(); };", "E.template"),
+                    ("struct Target { int get; };", "E.template"),
+                    ("class Target { template<class T> int get(); };", "E.member.access"),
+                    ("struct Target { template<int N> int get(); };", "E.overload.none")):
+                with self.subTest(decl=decl):
+                    self.write("use.cpp", f"import semantic_memberid_scalar; {decl}\n"
+                               "int main() { Target t; return eval(t); }")
+                    self.diagnostic(code, *flags, "-fsyntax-only",
+                                    "--module-file=api.cfmi", "use.cpp")
+
         def test_semantic_ordinary_templates(self):
             def inspect(name, items):
                 if name != "ordinary-plain":

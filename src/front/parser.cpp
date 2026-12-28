@@ -529,9 +529,16 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
   };
   string name;
   Ty context = nullptr;
+  // Each :: starts a new component. Only the final disambiguator
+  // applies to the name consumed by member().
+  auto template_prefix = [&] {
+    bool present = take("template");
+    if (member)
+      member->template_keyword = present;
+  };
   if (!prefix.empty()) {
     name = prefix == "::" ? "::" : anchor(prefix) + "::";
-    take("template");
+    template_prefix();
   } else {
     name = take("::") ? "::" : "";
     if (is("template") && is("[:", 1)) {
@@ -554,7 +561,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       if (qualifier)
         qualifier->type = type;
       name = anchor(type->plain->name) + "::";
-      take("template");
+      template_prefix();
     } else if (is("[:")) {
       auto where = peek().loc;
       auto id = splice();
@@ -571,7 +578,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
         context = r.type;
       if (qualifier && r.represents_type())
         qualifier->type = r.type;
-      take("template");
+      template_prefix();
     } else if (is("decltype")) {
       auto where = peek().loc;
       auto type = decltype_specifier();
@@ -580,7 +587,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
         diagnostic(where, "decltype does not name a class or enumeration",
                    "E.type.decltype");
       need("::");
-      take("template");
+      template_prefix();
       if (member && is("~") && ctx.opt.dialect.year >= 23)
         diagnostic(where, "decltype cannot qualify a destructor name",
                    "E.dtor.type");
@@ -593,6 +600,9 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
   for (;;) {
     if (ops && is("operator"))
       return name + operator_id(member ? &member->conversion : nullptr);
+    if (member && member->template_keyword && is("~"))
+      diagnostic(peek().loc, "template cannot prefix a destructor",
+                 "E.template");
     if (member && is("~")) {
       if (!context || context->ref())
         diagnostic(peek().loc, "invalid destructor qualifier", "E.dtor.type");
@@ -605,6 +615,8 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     if (ops && take("~"))
       name += "~";
     auto part = identifier();
+    if (member && member->template_keyword && is("::"))
+      diagnostic(part.loc, "expected a template-id before '::'", "E.template");
     // [basic.lookup.qual] The first qualifier after . or -> is looked
     // up in the object's class. Only a failed search falls back to the
     // surrounding scopes. Leave the terminal member for member().
@@ -637,7 +649,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     if (qualifier)
       *qualifier = {part.text, type};
     name += "::";
-    take("template");
+    template_prefix();
   }
   return name;
 }

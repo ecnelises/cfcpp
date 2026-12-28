@@ -1001,7 +1001,18 @@ std::shared_ptr<DependentValue> PatternReader::value(
       return {std::nullopt, self(self, arg.at("expression"), depth + 1),
               kind == "decltype"};
     };
+    auto read_template_arguments = [&] {
+      if (part.get("template_args").null())
+        return;
+      auto &targs = part.at("template_args").array();
+      require(targs.size() <= 16);
+      auto &args = node->callee_template_args.emplace();
+      for (auto &arg : targs)
+        args.push_back(read_argument(arg, false));
+    };
     auto &kind = part.at("kind").str();
+    require(part.get("template_args").null() || kind == "call" ||
+            kind == "dot-call" || kind == "arrow-call");
     require(part.get("direct").null() || kind == "init" ||
             kind == "designated-init");
     if (kind == "bool") {
@@ -1184,12 +1195,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       auto &cname = part.at("callee").str();
       require(!cname.empty());
       node->callee_name = cname;
-      if (!part.get("template_args").null()) {
-        auto &targs = part.at("template_args").array();
-        require(!targs.empty() && targs.size() <= 16);
-        for (auto &arg : targs)
-          node->callee_template_args.push_back(read_argument(arg, false));
-      }
+      read_template_arguments();
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
       for (auto &a : args)
@@ -1416,6 +1422,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       node->is_member_call = true;
       node->callee_name = cname;
       node->left = self(self, part.at("object"), depth + 1);
+      read_template_arguments();
       for (auto &a : args)
         node->call_args.push_back(
             self(self, a, depth + 1, false, false, false, false, true));

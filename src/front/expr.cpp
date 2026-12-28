@@ -681,13 +681,21 @@ Expr Parser::primary() {
     need(")");
     return ctx.make(N::Trap, t.loc, ty[K::Void]);
   }
+  auto named_expression = [&](const string &name, const MemberId &component) {
+    auto first = pos;
+    auto use = named(name, t.loc);
+    if (component.template_keyword && pos == first)
+      diagnostic(t.loc, "expected a template-id", "E.template");
+    return use;
+  };
   if (type_start() &&
       (is("::", 1) || is("::") || is("<", 1) || (is("...", 1) && is("[", 2)) ||
        (is("decltype") && followed_by_scope()))) {
     auto start = pos;
-    auto name = qualified_id(true);
+    MemberId named_component;
+    auto name = qualified_id(true, nullptr, &named_component);
     if (lookup(name) || !candidates(name).empty())
-      return named(name, t.loc);
+      return named_expression(name, named_component);
     // A dependent qualifier can name a base specialization. Route its
     // non-static data members through the ordinary implicit object and
     // unevaluated-operand checks before considering a functional cast.
@@ -697,7 +705,7 @@ Expr Parser::primary() {
         auto id = unqualified(name);
         auto parent = member_owner(scope->record, id, t.loc);
         if (parent && parent->field(id))
-          return named(name, t.loc);
+          return named_expression(name, named_component);
       }
     }
     // A class template-id at the head of a qualified-id does not say
@@ -712,7 +720,7 @@ Expr Parser::primary() {
                    !decl->constructor && !decl->is_concept &&
                    !decl->friend_class;
           }))
-        return named(name, t.loc);
+        return named_expression(name, named_component);
       break;
     }
     pos = start;
@@ -786,8 +794,9 @@ Expr Parser::primary() {
   }
   if (!t.id() && !is("::"))
     error("expected an expression");
-  auto name = qualified_id(true);
-  return named(name, t.loc);
+  MemberId component;
+  auto name = qualified_id(true, nullptr, &component);
+  return named_expression(name, component);
 }
 Expr Parser::postfix(Expr e) {
   for (;;) {
@@ -823,18 +832,24 @@ Expr Parser::postfix(Expr e) {
         e = explicit_destructor(e, t.is("->"), t.loc);
         continue;
       }
-      take("template");
+      MemberId selected;
+      selected.template_keyword = take("template");
       if (t.is("->"))
         e = deref(arrow_pointer(e, t.loc), t.loc);
       auto object = e->type && e->type->object() ? e->type->record : nullptr;
       if (object)
         complete_class(e->type, t.loc);
-      MemberId selected;
       auto id = qualified_id(true, object, &selected);
       if (selected.destructor)
         e = explicit_destructor(e, false, t.loc, &selected);
-      else
+      else {
+        auto start = pos;
         e = member(e, id, t.loc, false, true, selected.conversion);
+        // [temp.names] After 'template', '<' cannot start a comparison.
+        // A non-template member is a substitution failure in a requirement.
+        if (selected.template_keyword && start == pos)
+          diagnostic(t.loc, "expected a member template-id", "E.template");
+      }
     } else if (take("++") || take("--"))
       e = unary(t.text, e, t.loc, true);
     else

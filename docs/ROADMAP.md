@@ -252,9 +252,13 @@ library requirement with a reproducible example.
    member lookup after substitution. Ordinary free function templates
    retain their [definitions](../tests/conformance/cases/modules/semantic-ordinary-plain.cpp)
    across independent imports. Dependent [destructor calls](../tests/conformance/cases/modules/semantic-dtor-qualified.cpp)
-   preserve qualification, argument packs, and virtual dispatch. Cover
-   dependent member template-ids, distinct destructor qualifiers and
-   additional nested expansions in qualified calls.
+   preserve qualification, argument packs, and virtual dispatch.
+   [Explicit member template calls](../tests/conformance/cases/modules/semantic-memberid-ordered.cpp)
+   now resolve against the substituted receiver. An
+   [empty argument list](../tests/conformance/cases/modules/semantic-memberid-empty.cpp)
+   still selects templates only. In source, [static member variable templates](../tests/conformance/cases/templates/disambiguate-member-variable-once.cpp)
+   evaluate the discarded receiver once. Cover distinct destructor
+   qualifiers and additional nested expansions in qualified calls.
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).

@@ -266,6 +266,7 @@ class Parser {
     Ty conversion = nullptr;
     Ty destructor = nullptr;
     string prefix;
+    bool template_keyword = false;
   };
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
                       MemberId *member = nullptr,
@@ -531,7 +532,8 @@ class Parser {
   void declare_comparison(Function *comparison);
   void define_comparisons(Record &record);
   void define_comparison(Record &record, Function &comparison);
-  Expr call(Expr callee, Args args, Loc loc);
+  Expr call(Expr callee, Args args, Loc loc,
+            const vector<TemplateArgument> *resolved = nullptr);
   Expr invoke(Function *function, Args args, Expr object, Loc loc,
               const BlockFunctions *block = nullptr,
               Record *constructed = nullptr, Record *lookup = nullptr);

@@ -555,12 +555,6 @@ Json DependentValue::json(bool field_initializer) const {
       args.push_back(a->json());
     result["kind"] = is_member_call ? "member-call" : "call";
     result["callee"] = callee_name;
-    if (!is_member_call && !callee_template_args.empty()) {
-      Json::Array targs;
-      for (auto &a : callee_template_args)
-        targs.push_back(a.json());
-      result["template_args"] = std::move(targs);
-    }
     result["arguments"] = std::move(args);
   } else if ((op == "sizeof" || op == "alignof") && cast_kind) {
     result["kind"] = op + "-scalar";
@@ -685,6 +679,12 @@ Json DependentValue::json(bool field_initializer) const {
     result["left"] = left->json();
     if (right)
       result["right"] = right->json();
+  }
+  if (callee_template_args) {
+    Json::Array targs;
+    for (auto &a : *callee_template_args)
+      targs.push_back(a.json());
+    result["template_args"] = std::move(targs);
   }
   if (parenthesized)
     result["parenthesized"] = true;
@@ -1088,6 +1088,43 @@ struct ValueReader : ValueScope {
     if (!expansion)
       return false;
     expansion->add(index, is_method);
+    return true;
+  }
+
+  // Both an explicit free template-id and a dependent member use the
+  // same argument grammar. The callee's parameter kinds may be unknown.
+  bool template_arguments(const vector<Tokens> &args, unsigned depth,
+                          vector<DependentValue::ConceptArg> &out) {
+    if (args.size() > 16)
+      return false;
+    auto prefix = value_module(def);
+    for (auto &as : args) {
+      if (as.empty())
+        return false;
+      if (as.size() == 1 && as[0].id()) {
+        auto tp =
+            std::ranges::find(def.params, as[0].text, &TemplateParam::name);
+        if (tp != def.params.end() && tp->type) {
+          auto slot = size_t(tp - def.params.begin());
+          if (tp->template_params || (tp->pack && !record_pack(slot)))
+            return false;
+          out.push_back({LocalType{slot}});
+          continue;
+        }
+      }
+      if (type_argument(as, prefix, out))
+        continue;
+      // T::member without 'typename' is an expression here.
+      if (auto type = LocalType::parse(def, as);
+          type && (type->member_path.empty() || as.front().is("typename"))) {
+        out.push_back({std::move(type)});
+        continue;
+      }
+      auto val = parse_sub(as, depth);
+      if (!val)
+        return false;
+      out.push_back({std::nullopt, std::move(val)});
+    }
     return true;
   }
 
@@ -1906,7 +1943,7 @@ struct ValueReader : ValueScope {
                 if (!qualified_member(*node, source, rest))
                   return {};
                 parsed_id = true;
-              } else if (!args.empty() && args.size() <= 16) {
+              } else if (rest.size() < input.size() && args.size() <= 16) {
                 vector<std::span<const Token>> arg_spans;
                 for (auto &arg : args)
                   arg_spans.emplace_back(arg);
@@ -1998,41 +2035,7 @@ struct ValueReader : ValueScope {
                       DependentValue::lookup_callable(ctx, def, mod_prefix,
                                                       spelling, rel_fn, true)) {
                     vector<DependentValue::ConceptArg> parsed_targs;
-                    bool ok = true;
-                    for (auto &as : arg_spans) {
-                      if (as.empty()) {
-                        ok = false;
-                        break;
-                      }
-                      if (as.size() == 1 && as[0].id()) {
-                        auto tp = std::ranges::find(def.params, as[0].text,
-                                                    &TemplateParam::name);
-                        if (tp != def.params.end() && tp->type &&
-                            (!tp->pack ||
-                             record_pack(size_t(tp - def.params.begin())))) {
-                          parsed_targs.push_back(
-                              {LocalType{size_t(tp - def.params.begin())}});
-                          continue;
-                        }
-                      }
-                      if (type_argument(as, mod_prefix, parsed_targs))
-                        continue;
-                      // Without a known parameter kind, an unmarked T::member
-                      // is a value, while typename T::member is a type.
-                      if (auto type = LocalType::parse(def, as);
-                          type && (type->member_path.empty() ||
-                                   as.front().is("typename"))) {
-                        parsed_targs.push_back({std::move(type)});
-                        continue;
-                      }
-                      auto val = parse_sub(as, depth);
-                      if (!val) {
-                        ok = false;
-                        break;
-                      }
-                      parsed_targs.push_back({std::nullopt, std::move(val)});
-                    }
-                    if (ok) {
+                    if (template_arguments(args, depth, parsed_targs)) {
                       input = rest.subspan(1);
                       vector<ValuePattern> parsed_args;
                       if (call_arguments(parsed_args, depth)) {
@@ -2152,15 +2155,29 @@ struct ValueReader : ValueScope {
         result = std::move(call);
       } else if ((input.front().is(".") || input.front().is("->")) &&
                  input.size() >= 2 && input[1].id() &&
-                 !keyword(input[1].text)) {
+                 (input[1].is("template") || !keyword(input[1].text))) {
         if (++nodes > 512)
           return {};
         auto &op_tok = next();
+        bool explicit_id = input.front().is("template");
+        if (explicit_id) {
+          next();
+          if (input.size() < 3 || !input[0].id() || keyword(input[0].text) ||
+              !input[1].is("<"))
+            return {};
+        }
         auto &mem_tok = next();
         auto next_node = std::make_shared<DependentValue>();
         next_node->loc = op_tok.loc;
         next_node->op = op_tok.text;
         next_node->left = std::move(result);
+        if (explicit_id) {
+          auto args = arguments(input);
+          if (input.empty() || !input.front().is("(") ||
+              !template_arguments(args, depth,
+                                  next_node->callee_template_args.emplace()))
+            return {};
+        }
         if (!input.empty() && input.front().is("(")) {
           next();
           vector<ValuePattern> parsed_args;
@@ -3698,8 +3715,17 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
           target = p.deref(p.arrow_pointer(target, node.loc), node.loc);
         if (target->type && target->type->object())
           p.complete_class(target->type, node.loc);
-        return p.call(p.member(target, node.callee_name, node.loc, false, true),
-                      std::move(eval_args), node.loc);
+        auto callee =
+            p.member(target, node.callee_name, node.loc, false, false);
+        vector<TemplateArgument> resolved;
+        if (node.callee_template_args) {
+          auto r =
+              append_arguments(resolved, *node.callee_template_args, node.loc);
+          if (!r)
+            return std::unexpected(r.error());
+        }
+        return p.call(callee, std::move(eval_args), node.loc,
+                      node.callee_template_args ? &resolved : nullptr);
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
                        node.loc);
@@ -3844,7 +3870,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       Args eval_args;
       if (auto result = call_arguments(eval_args); !result)
         return std::unexpected(result.error());
-      if (node.callee_template_args.empty() && !ctx.generic.contains(full)) {
+      if (!node.callee_template_args && !ctx.generic.contains(full)) {
         auto it = ctx.overloads.find(full);
         if (it != ctx.overloads.end() && it->second.size() == 1) {
           auto *f = it->second.front();
@@ -3860,17 +3886,17 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       }
       try {
         Overloads set;
-        if (!node.callee_template_args.empty()) {
+        if (node.callee_template_args) {
+          if (!ctx.generic.contains(full))
+            return failure("expected a function template", "E.template",
+                           node.loc);
           vector<TemplateArgument> targs;
-          targs.reserve(node.callee_template_args.size());
-          for (auto &a : node.callee_template_args) {
-            auto arg = form_argument(a, node.loc);
-            if (!arg)
-              return std::unexpected(arg.error());
-            targs.push_back(*arg);
-          }
-          set = p.specialize(full, TemplateArguments(std::move(targs)),
-                             eval_args, node.loc);
+          auto r =
+              append_arguments(targs, *node.callee_template_args, node.loc);
+          if (!r)
+            return std::unexpected(r.error());
+          set =
+              p.specialize(full, TemplateArguments(targs), eval_args, node.loc);
         } else {
           set = p.functions(full, eval_args, node.loc);
         }
