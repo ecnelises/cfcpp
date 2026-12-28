@@ -138,10 +138,15 @@ int Lower::base_conversion(Expr e, int address) {
   Ty src = pointer ? e->arg()->type->elem : e->arg()->type;
   Ty dst = pointer ? e->type->elem : e->type;
   int delta = int(e->bits);
-  if (eval && (delta < 0 ||
-               (!delta && dst->record->offset_to(src->record, false) >= 0 &&
-                src->record != dst->record))) {
+  if ((checked || ctx.opt.source_run) &&
+      (delta < 0 ||
+       (!delta && dst->record->offset_to(src->record, false) >= 0 &&
+        src->record != dst->record))) {
     b.loc = e->loc;
+    if (!eval)
+      return external("__cf_adjust_base", ir::Ptr,
+                      {address, b.literal(delta, ir::I64),
+                       b.literal(dst->size(), ir::U64)});
     return external(
         "__cf_downcast$" + similar_type_id(dst), ir::Ptr,
         {address, b.literal(-delta, ir::U64), b.literal(pointer, ir::Bool)});

@@ -81,8 +81,8 @@ Expr Parser::dynamic_conversion(Expr e, Ty target, Loc loc) {
 }
 
 namespace {
-// A descriptor starts with a type_info object and is followed by a list of
-// unique public subobjects. Compare names by contents so separately compiled
+// A private descriptor starts with a type_info object, the dynamic extent
+// and a list of unique public subobjects. Compare names by contents so
 // translation units do not depend on pointer identity or linker coalescing.
 void emit_find(Context &ctx, ir::Module &module, bool eval) {
   Lower code(ctx, module, eval);
@@ -96,7 +96,7 @@ void emit_find(Context &ctx, ir::Module &module, bool eval) {
   int top = b.emit(ir::Arg, ir::Ptr, {}, 1);
   int name = b.emit(ir::Arg, ir::Ptr, {}, 2);
   int slot = b.alloc(8, 8), position = b.alloc(8, 8);
-  b.emit(ir::Store, ir::Void, {slot, code.offset(type, 16)});
+  b.emit(ir::Store, ir::Void, {slot, code.offset(type, 24)});
   int test = b.label(), start = b.label(), compare = b.label(),
       match = b.label(), step = b.label();
   int next = b.label(), hit = b.label(), miss = b.label();
@@ -172,6 +172,10 @@ void emit_rtti(Context &ctx, ir::Module &module, bool eval) {
     d.fixups.push_back({8, name_of(t), 0});
     if (layout.microsoft)
       emit_microsoft_type(ctx, module, t, d, eval);
+    d.bytes.resize(24);
+    if (t->object())
+      for (int i = 0; i < 8; ++i)
+        d.bytes[16 + i] = char(uint64_t(t->size()) >> (8 * i));
     auto add = [&](Ty base, int64_t delta) {
       int pos = int(d.bytes.size());
       d.fixups.push_back({pos, name_of(base), 0});
@@ -211,7 +215,7 @@ int Lower::dynamic_conversion(Expr e) {
     source_type = source_type->elem;
   int table =
       b.emit(ir::Load, ir::Ptr, {packed(pointer, source_type->align())});
-  if (!eval && DispatchLayout{ctx}.microsoft &&
+  if (!eval && !ctx.opt.source_run && DispatchLayout{ctx}.microsoft &&
       (ctx.opt.windows_sdk || e->children.size() == 1)) {
     Ty to = e->children.size() == 1 ? nullptr : ref ? e->type : e->type->elem;
     microsoft_cast(*this, pointer, table, source_type, to, result, done);

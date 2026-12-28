@@ -289,6 +289,16 @@ int main() { C c; return query(&c); }
                                   opt, "-", input=source)
                     self.assertEqual(json.loads(report)["result"], 42)
 
+        def test_native_base_relocation_replay(self):
+            path = (Path(__file__).resolve().parent / "conformance" / "cases" /
+                    "language" / "rtti-constant-descriptor.cpp")
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for opt in ("-O0", "-O2"):
+                    with self.subTest(target=target, opt=opt):
+                        report = tool("", "--target=" + target, "--run", "--json",
+                                      "-std=c++23", opt, path)
+                        self.assertEqual(json.loads(report)["result"], 42)
+
         def test_coff_image_relative(self):
             # A pointer and two adjacent RVAs share the same contribution.
             # Moving or discarding a COMDAT must preserve both RVAs.

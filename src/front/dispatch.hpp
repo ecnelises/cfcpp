@@ -9,11 +9,13 @@ namespace cf::front {
 // order so a caller need not know the dynamic class's slot count.
 struct DispatchLayout {
   bool microsoft;
+  bool source_run;
   // Evaluation runs on the VM, but a constant initializer exports its
   // vfptr relocation, including the addend, to the destination object.
   explicit DispatchLayout(const Context &ctx)
       : microsoft(ctx.opt.target.windows_x64() &&
-                  ctx.opt.target.abi == Target::MSVC) {}
+                  ctx.opt.target.abi == Target::MSVC),
+        source_run(ctx.opt.source_run) {}
 
   int address_point(const DispatchTable &table) const {
     return microsoft ? 32 + 8 * int(table.slots.size()) : 0;
@@ -27,7 +29,7 @@ struct DispatchLayout {
   // A fixed signature cannot forward an ellipsis. Virtual destruction
   // uses cfcpp's separate complete-object protocol.
   bool caller_adjusts(bool eval, bool variadic, bool destructor) const {
-    return !microsoft || eval || variadic || destructor;
+    return !microsoft || eval || source_run || variadic || destructor;
   }
 };
 } // namespace cf::front

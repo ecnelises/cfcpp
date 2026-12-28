@@ -88,7 +88,7 @@ Result<int> compile(const Options &opt) {
     return status;
   };
   bool sources = !request.inputs.empty();
-  request.link_replay =
+  request.source_run =
       opt.action == Vm && units.empty() && opt.module_output.empty();
   if (!sources && (opt.export_definitions || !opt.module_output.empty() ||
                    opt.action == EmitBMI))

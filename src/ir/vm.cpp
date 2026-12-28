@@ -971,6 +971,36 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     }
     return frame;
   }
+  if (!strict && operation == "__cf_adjust_base" && args.size() == 3) {
+    // A constant pointer initializer can retain the range of a single
+    // base. An adjustment to its enclosing object is not array arithmetic.
+    // The displacement and extent come from the cast or the vtable, not
+    // from the pointer. Keep lifetime, union and allocation identities.
+    auto p = args[0];
+    if (!p.bits)
+      return p;
+    if (!checked && !p.origin.owner)
+      p = pointer(p.bits);
+    auto region = resolve(p, 1, false, 1, true).first;
+    auto top = p.bits + args[1].bits;
+    auto size = args[2].bits;
+    // During construction a virtual base may be outside the extent
+    // of the current class. Its link still lies in the complete object.
+    if (top >= p.origin.lo && top < p.origin.hi &&
+        (size <= p.origin.hi - top ||
+         (p.origin.hi - p.origin.owner == region->bytes.size() &&
+          p.origin.lo == p.origin.owner))) {
+      p.bits = top;
+      return p;
+    }
+    if (top < p.origin.owner || top > p.bits || p.bits - top >= size ||
+        size > region->bytes.size() - (top - p.origin.owner))
+      ub("bounds", "base adjustment leaves the enclosing object");
+    p.bits = p.origin.lo = top;
+    p.origin.hi = top + size;
+    p.origin.subobject = true;
+    return p;
+  }
   if (strict && operation == "__cf_upcast" && args.size() == 2) {
     auto p = args[0];
     if (p.bits) {

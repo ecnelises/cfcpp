@@ -293,15 +293,22 @@ int Lower::base_bounds(int p, Ty type) {
 // arithmetic within the base. Recover the dynamic object's range before
 // adjusting to the final overrider. Native code needs just one addition.
 int Lower::virtual_address(int p, int table, int adjustment) {
-  if (!eval && adjustment)
+  bool interpreted = checked || ctx.opt.source_run;
+  if (!interpreted && adjustment)
     return b.emit(ir::Add, ir::Ptr, {p, adjustment});
   int header = offset(table, DispatchLayout{ctx}.header());
   int delta = b.emit(ir::Load, ir::I64, {header});
-  if (!eval)
+  if (!interpreted)
     return b.emit(ir::Add, ir::Ptr, {p, delta});
   int info = b.emit(ir::Load, ir::Ptr, {offset(header, 16)});
-  int name = b.emit(ir::Load, ir::Ptr, {offset(info, 8)});
-  int top = external("__cf_dynamic_top", ir::Ptr, {p, delta, name});
+  int top;
+  if (eval) {
+    int name = b.emit(ir::Load, ir::Ptr, {offset(info, 8)});
+    top = external("__cf_dynamic_top", ir::Ptr, {p, delta, name});
+  } else {
+    int size = b.emit(ir::Load, ir::U64, {offset(info, 16)});
+    top = external("__cf_adjust_base", ir::Ptr, {p, delta, size});
+  }
   if (!adjustment)
     return top;
   int position = b.emit(ir::Sub, ir::I64, {adjustment, delta});
