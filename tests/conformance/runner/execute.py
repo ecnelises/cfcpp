@@ -480,7 +480,9 @@ def run_one(job, binary, host, timeout, translation=None):
             exe = tmp / ("test.cfvm" if target == "vm" else "test")
             binary_output = tool("codegen", "--link", *flags, "-o", exe, "-", input=optimized.stdout)
             if binary_output.returncode:
-                text = excerpt(binary_output.stderr)
+                # link.exe writes diagnostics to stdout, even when the
+                # driver requests JSON diagnostics from its own stages.
+                text = excerpt(binary_output.stderr or binary_output.stdout)
                 return (error if binary_output.returncode < 0 else failure)(phase, text)
             phase = "execute"
             if target != "vm":

@@ -55,6 +55,20 @@ def make_job(handles, memory_mib):
     return job
 
 
+def stop_process(process):
+    if win.WaitForSingleObject(process, 0) == win.WAIT_OBJECT_0:
+        return
+    try:
+        win.TerminateProcess(process, 1)
+    except PermissionError:
+        # A process can finish between the poll and TerminateProcess.
+        # Preserve the original limit error only after confirming exit.
+        if win.WaitForSingleObject(process, 5000) != win.WAIT_OBJECT_0:
+            raise
+    else:
+        win.WaitForSingleObject(process, 5000)
+
+
 def run(command, cwd, timeout, streams, memory_mib, file_mib, env):
     # Use the same CreateProcess binding as subprocess. Popen closes the
     # primary thread handle before we can assign the suspended process.
@@ -95,7 +109,5 @@ def run(command, cwd, timeout, streams, memory_mib, file_mib, env):
                 if wait == win.WAIT_OBJECT_0:
                     return win.GetExitCodeProcess(process)
         except BaseException:
-            if win.WaitForSingleObject(process, 0) == win.WAIT_TIMEOUT:
-                win.TerminateProcess(process, 1)
-                win.WaitForSingleObject(process, 5000)
+            stop_process(process)
             raise

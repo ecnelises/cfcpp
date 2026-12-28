@@ -857,6 +857,21 @@ class TestHarness(unittest.TestCase):
         result = limits.capture([*python, allocation], memory_mib=64)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, b"limited"))
 
+    @unittest.skipUnless(os.name == "nt", "requires a Windows job")
+    def test_windows_compiler_exit_race(self):
+        from runner import windows_job
+        win = windows_job.win
+        for state in (win.WAIT_OBJECT_0, win.WAIT_TIMEOUT):
+            with self.subTest(state=state), \
+                    patch.object(win, "WaitForSingleObject",
+                                 side_effect=[win.WAIT_TIMEOUT, state]), \
+                    patch.object(win, "TerminateProcess", side_effect=PermissionError):
+                if state == win.WAIT_OBJECT_0:
+                    windows_job.stop_process(42)
+                else:
+                    with self.assertRaises(PermissionError):
+                        windows_job.stop_process(42)
+
     def test_bootstrap_stages(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1270,6 +1285,18 @@ class TestHarness(unittest.TestCase):
                     self.assertEqual(command[0].name, name)
                     self.assertEqual([arg for arg in command[1:] if str(arg).startswith(
                         ("-ffreestanding", "--sysroot="))], flags)
+
+    def test_linker_diagnostic_on_stdout(self):
+        host = "x86_64-windows-msvc"
+        module = json.dumps({"format": "cfcpp.ir/1", "standard": "c++20", "target": host}).encode()
+        job = Invocation(replace(self.case, mode="run", result=42), host, 0)
+        replies = [CompletedProcess([], 0, data, b"")
+                   for data in (module, b'{"valid":true}', module)]
+        replies.append(CompletedProcess([], 1120, b"error LNK2019: unresolved external", b""))
+        with patch("runner.execute.invoke", side_effect=replies):
+            verdict = run_one(job, Path("bin"), host, 1)
+        self.assertEqual((verdict.status, verdict.phase), ("FAIL", "link"))
+        self.assertIn("LNK2019", verdict.detail)
 
     def test_same_verified_input_per_optimization_sweep(self):
         host = "x86_64-linux"
