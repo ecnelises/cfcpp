@@ -301,10 +301,24 @@ methods (including `override`, `final`, and defaulted virtual destructors),
 defaulted assignment operators, simple return-expression `constexpr`,
 `consteval`, and `inline` non-virtual member functions (including `const`
 overloads, `static` methods, unambiguous same-class member calls, and
-explicit specialization methods), and
-non-inline member functions. The [importer](../src/front/module_records.cpp)
-resolves mutually recursive pointers and recomputes field offsets and
-implicit special members. The table preserves array bounds, including
+explicit specialization methods), and non-inline member functions.
+Ordinary constructors and destructors can live in a separately compiled
+provider. Their declaration images preserve parameter defaults, access
+and exception specifications. The importing translation unit links to
+the provider for construction and cleanup, including unwinding after a
+later constructor throws. Non-constexpr inline constructor bodies and
+user-written inline destructor bodies still need source replay.
+
+For [in-class definitions](https://timsong-cpp.github.io/cppwp/n5050/dcl.inline)
+and [friend definitions](https://timsong-cpp.github.io/cppwp/n5050/class.friend),
+implicit inline from the class context applies in the global module.
+Inside a named module an ordinary function body can use a translation-unit-local
+helper. Explicitly inline and constexpr definitions still undergo the
+exposure check. A function defaulted on its first declaration remains inline.
+
+The [importer](../src/front/module_records.cpp)
+rebuilds virtual slots, resolves mutually recursive pointers and recomputes
+field offsets and implicit special members. The table preserves array bounds, including
 a missing outer bound in an alias, and the element qualifiers. Fields
 can contain multidimensional arrays of classes and arrays of pointers
 to an enclosing class. The [tests](../tests/modules.py) check the

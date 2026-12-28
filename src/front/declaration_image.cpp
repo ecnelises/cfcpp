@@ -2919,10 +2919,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         m.no_return = mrow.at("noreturn").boolean();
         m.dll_import =
             !mrow.get("dllimport").null() && mrow.at("dllimport").boolean();
-        require(!m.no_throw || m.explicit_noexcept || m.is_defaulted);
-        require(!m.is_dtor || m.is_defaulted || m.is_deleted);
+        require(!m.no_throw || m.explicit_noexcept || m.is_defaulted ||
+                m.is_dtor);
+        if (m.is_ctor || m.is_dtor)
+          require(!m.is_static && !m.is_const && !m.is_volatile &&
+                  !m.is_conversion && !m.is_consteval && !m.is_inline &&
+                  mrow.get("ref").null());
         if (m.is_dtor) {
-          require(!m.is_conversion && m.name.starts_with("~"));
+          require(!m.is_ctor && !m.is_explicit && !m.variadic &&
+                  mrow.at("parameters").array().empty() &&
+                  (!m.is_constexpr || m.is_defaulted || m.is_deleted) &&
+                  m.name.starts_with("~"));
           identifier(m.name.substr(1), dialect);
         } else if (m.is_conversion) {
           require(m.name == "operator" && !m.is_ctor && !m.is_static &&

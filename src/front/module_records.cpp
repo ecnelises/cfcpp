@@ -965,8 +965,11 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     if (m->immediate && (m->ctor || m->dtor || m->is_virtual || m->pure ||
                          m->defaulted || m->is_deleted))
       unsupported(m->loc, "an unsupported consteval member");
-    if (m->dtor && !m->defaulted && !m->is_deleted)
-      unsupported(m->loc, "a user-provided destructor");
+    // Strong special members are supplied by the provider's object.
+    // An inline definition would have to be replayable in the importer.
+    if ((m->ctor || m->dtor) && !m->defaulted && !m->is_deleted &&
+        !(m->ctor && m->constant) && (m->constant || m->weak || m->inline_decl))
+      unsupported(m->loc, "an inline constructor or destructor");
     if (m->defaulted_late)
       unsupported(m->loc, "an out-of-line defaulted special member");
     bool defaulted_spaceship_member = !m->ctor && !m->dtor && m->defaulted &&
@@ -1036,9 +1039,9 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       }
       entry.parameters.push_back(std::move(item));
     }
-    if (m->ctor && !m->defaulted && !m->is_deleted) {
-      if (!m->constant || !m->body || m->body->kind != N::Block)
-        unsupported(m->loc, "a non-constexpr or unsupported constructor");
+    if (m->ctor && m->constant && !m->defaulted && !m->is_deleted) {
+      if (!m->body || m->body->kind != N::Block)
+        unsupported(m->loc, "an unsupported constexpr constructor");
       for (auto stmt : m->body->children) {
         if (stmt->kind == N::SetDynamic)
           continue;
@@ -1533,6 +1536,8 @@ void ModuleDeclarations::define_records(
       f.owner = &r;
       f.access = m.access;
       f.result = m.result.intern(ctx, scope, m.location);
+      if ((m.is_ctor || m.is_dtor) && f.result->k != K::Void)
+        invalid(m.location, "invalid special member result");
       auto expected_owner = string(
           unqualified(r.primary_template ? r.primary_template->name : r.name));
       if (m.is_conversion) {

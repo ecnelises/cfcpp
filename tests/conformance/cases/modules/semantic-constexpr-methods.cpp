@@ -1,6 +1,6 @@
 /* cf-test
 purpose = "Preserve simple return-expression constexpr, consteval, and inline member functions (including const overloads, static methods, same-class member calls, and explicit specializations) across semantic modules."
-clauses = ["dcl.constexpr", "class.mfct", "module.interface"]
+clauses = ["dcl.constexpr", "class.mfct", "dcl.inline", "module.interface"]
 years = [20, 23, 26]
 mode = "run"
 result = 42

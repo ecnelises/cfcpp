@@ -4140,6 +4140,29 @@ positive = ["language/virtual-secondary-result"]
 negative = ["diagnostics/virtual-override"]
 boundary = ["language/constexpr-virtual-address", "language/virtual-covariant-return"]
 
+[virtual-overload-reuse]
+clause = "class.virtual"
+claim = "Select inherited virtual slots and preserve the receiver for overloaded members, qualified calls and overrides shared by more than one secondary base, including imported declarations."
+support = "partial"
+positive = ["language/virtual-secondary-overload", "modules/semantic-virtual-slots"]
+negative = ["diagnostics/virtual-base-final-overrider"]
+boundary = ["language/member-pointer-virtual", "language/virtual-secondary-result"]
+
+[module-member-inline]
+clause = "dcl.inline"
+claim = "Ordinary in-class member and friend definitions in a named module can use TU-local helpers in their bodies. Explicit inline definitions remain subject to exposure checks."
+support = "partial"
+positive = ["modules/module-exposure-noninline-class"]
+negative = ["diagnostics/module-exposure-member-inline", "diagnostics/module-exposure-friend-inline"]
+boundary = ["modules/semantic-constexpr-methods"]
+
+[module-runtime-special-members]
+clause = "module.interface"
+claim = "A semantic module can declare a constructor with default arguments and a non-inline destructor whose bodies are supplied by its implementation unit, including exceptional cleanup."
+support = "partial"
+positive = ["modules/semantic-special-members"]
+boundary = ["modules/semantic-virtual-slots"]
+
 [module-concept-parameters]
 clause = "module.interface"
 years = [26]

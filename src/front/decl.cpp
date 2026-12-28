@@ -1532,11 +1532,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   // Constraints on the enclosing class do not distinguish its members.
   current.constrained = current.function_template && constrained;
   current.explicit_ctor = spec.explicit_ctor;
-  current.inline_decl =
-      spec.inline_decl || current.constant || owner || friend_class;
+  current.inline_decl = spec.inline_decl || current.constant;
   current.weak =
-      !current.local && (spec.inline_decl || current.constant || owner ||
-                         friend_class || current.instantiated);
+      !current.local && (current.inline_decl || current.instantiated);
   while (is("const") || is("volatile")) {
     auto specifier = pop();
     if (!current.method() || ctor || dtor)
@@ -1697,6 +1695,14 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (storage_operator)
     check_storage_operator(current);
   bool defined = is("{") || is(":") || is("=") || is("try");
+  // [dcl.inline], [class.friend] An in-class definition is implicitly
+  // inline in the global module. A function defaulted on its first
+  // declaration remains inline even in a named module.
+  if (defined && declaring_class && !declaring_class->complete &&
+      (is("=") ? is("default", 1) || is("delete", 1) : !module_scope)) {
+    current.inline_decl = true;
+    current.weak = !current.local;
+  }
   // [class.friend] A qualified friend can grant access to an existing
   // function, but cannot provide its definition here.
   if (defined && spec.friend_decl && friend_class &&
@@ -1931,8 +1937,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       current.is_override = prev->is_override;
       current.vslot = prev->vslot;
       current.explicit_ctor = prev->explicit_ctor;
-      current.weak = !current.local && (current.constant || spec.inline_decl ||
-                                        current.instantiated);
+      current.weak =
+          !current.local &&
+          (current.inline_decl || prev->inline_decl || current.instantiated);
       if (dtor && !current.explicit_noexcept)
         current.no_throw = prev->no_throw;
     }

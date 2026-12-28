@@ -1,0 +1,8 @@
+module semantic_special_members;
+int count;
+Token::Token(int x) : value(x) {
+  if (x < 0) throw x;
+  count += x;
+}
+Token::~Token() { count += value * 2; }
+int total() { return count; }

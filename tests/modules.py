@@ -5473,6 +5473,51 @@ export template<class T> struct Box {
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_runtime_members(self):
+            for file in ("semantic_special_members.cppm", "semantic_special_members.cppu",
+                         "semantic-special-members.cpp"):
+                self.fixture(file)
+            self.invoke("", "-c", "semantic_special_members.cppm", "-o", "api.o",
+                        "--module-semantic-only", "--module-output=api.cfmi")
+            (self.path / "semantic_special_members.cppm").unlink()
+            saved = json.loads((self.path / "api.cfmi").read_text())
+            self.invoke("", "--module-file=api.cfmi", "-c", "semantic_special_members.cppu",
+                        "-o", "impl.o")
+            (self.path / "semantic_special_members.cppu").unlink()
+            self.invoke("", "-O2", "--module-file=api.cfmi", "semantic-special-members.cpp",
+                        "api.o", "impl.o", "-o", "members-app")
+            self.assertEqual(
+                subprocess.run([self.path / "members-app"], timeout=15).returncode, 42)
+            self.write("use.cpp", "import semantic_special_members;")
+            for kind, field, value in (
+                ("ctor", "static", True), ("ctor", "inline", True),
+                ("ctor", "ref", "rvalue"), ("ctor", "dtor", True),
+                ("ctor", "initializers", []), ("dtor", "const", True),
+                ("dtor", "variadic", True), ("dtor", "explicit", True),
+                ("dtor", "constexpr", True), ("dtor", "inline", True),
+            ):
+                with self.subTest(kind=kind, field=field):
+                    bad = copy.deepcopy(saved)
+                    records = bad["units"][0]["declarations"]["records"]
+                    record = next(r for r in records if r["name"] == "Token")
+                    method = next(m for m in record["methods"]
+                                  if m[kind] and not m.get("deleted"))
+                    method[field] = value
+                    self.write("bad.cfmi", json.dumps(bad))
+                    self.diagnostic("E.module.image", "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_virtual_slots(self):
+            for file in ("semantic_virtual_slots.cppm", "semantic-virtual-slots.cpp"):
+                self.fixture(file)
+            self.invoke("", "-c", "semantic_virtual_slots.cppm", "-o", "api.o",
+                        "--module-semantic-only", "--module-output=api.cfmi")
+            (self.path / "semantic_virtual_slots.cppm").unlink()
+            self.invoke("", "-O2", "--module-file=api.cfmi", "semantic-virtual-slots.cpp",
+                        "api.o", "-o", "slots-app")
+            self.assertEqual(
+                subprocess.run([self.path / "slots-app"], timeout=15).returncode, 42)
+
         def test_semantic_virtual(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_virtual.cppm", "semantic-virtual.cpp"):
