@@ -596,6 +596,15 @@ The matcher also normalizes multi-token integer synonyms, top-level
 cv-qualifiers, type aliases, and positional dependent parameter types
 across [template template arguments](../tests/conformance/cases/templates/template-param-constant-equiv.cpp).
 
+Across all three editions, [atomic constraint identity](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.atomic)
+uses the argument mapping of the declaration. A [variadic alias](../tests/conformance/cases/templates/constraint-pack-alias.cpp)
+can combine fixed arguments and an expansion of unknown length.
+Each ellipsis selects its own elements. A [nested expansion](../tests/conformance/cases/templates/constraint-pack-nested.cpp)
+still sees the full pack. A [concrete call](../tests/conformance/cases/diagnostics/constraint-pack-concrete.cpp)
+cannot make a named pack equivalent to a list of fixed types.
+The normalizer can pair packs with matching expansion positions. It
+does not infer the relative lengths of unrelated symbolic expansions.
+
 For C++26 [constraint normalization](https://timsong-cpp.github.io/cppwp/n5050/temp.constr.normal),
 the [ordering pass](../src/front/order.cpp) substitutes a known concept
 before comparing its atomic constraints. A [forwarded argument](../tests/conformance/cases/templates/constraint-concept-argument.cpp)

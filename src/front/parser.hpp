@@ -11,6 +11,7 @@ struct DeclarationAttributes {
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };
+struct NormalizedArguments;
 Result<size_t> checked_pack_index(Context &ctx, Expr index, size_t count,
                                   const Loc &loc);
 struct Spec {
@@ -733,8 +734,9 @@ public:
                                   Template &inner_def, size_t &consumed);
   Parser(Context &c, Tokens tokens);
   void translation_unit();
-  Tokens normalize_template_type(const Template &def, Tokens tokens,
-                                 unsigned depth = 0,
-                                 const Map<Tokens> *bindings = nullptr) const;
+  Tokens
+  normalize_template_type(const Template &def, Tokens tokens,
+                          unsigned depth = 0,
+                          const NormalizedArguments *mapped = nullptr) const;
 };
 } // namespace cf::front

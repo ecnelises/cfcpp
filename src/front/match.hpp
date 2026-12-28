@@ -28,6 +28,16 @@ void merge_template_defaults(Template &target, const Template &source, Loc loc);
 void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
                        const vector<TemplateParam> &to);
 
+// [temp.constr.atomic] Keep the elements of a mapped pack separate from
+// its spelling. A mapped argument may itself end in an unexpanded ellipsis.
+struct NormalizedArguments {
+  Map<Tokens> tokens;
+  Map<vector<Tokens>> packs;
+  void append_types(const Parser &parser, const Template &head,
+                    const Tokens &arg, unsigned depth,
+                    vector<Tokens> &result) const;
+};
+
 struct TemplateValue {
   Expr expression;
   string key;

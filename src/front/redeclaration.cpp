@@ -1,3 +1,4 @@
+#include "front/constraints.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 #include <ranges>
@@ -760,9 +761,67 @@ std::optional<string> template_identity(const Template &def) {
   return out;
 }
 
-Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
+void NormalizedArguments::append_types(const Parser &parser,
+                                       const Template &head, const Tokens &arg,
                                        unsigned depth,
-                                       const Map<Tokens> *bindings) const {
+                                       vector<Tokens> &result) const {
+  auto single = [&] {
+    result.push_back(parser.normalize_template_type(head, arg, depth, this));
+  };
+  if (packs.empty() || arg.size() < 2 || !arg.back().is("..."))
+    return single();
+  Tokens pattern(arg.begin(), arg.end() - 1);
+  auto indices = ConstraintForm::unexpanded_packs(head, pattern);
+  if (indices.empty())
+    return single();
+  // Expand only if the mapped packs can be zipped without guessing the
+  // length of a symbolic expansion. Inner ellipses keep the full bindings.
+  const vector<Tokens> *first = nullptr;
+  for (auto index : indices) {
+    auto it = packs.find(head.params[index].name);
+    if (it == packs.end() ||
+        std::ranges::any_of(it->second,
+                            [](const Tokens &item) { return item.empty(); }))
+      return single();
+    if (!first) {
+      first = &it->second;
+      continue;
+    }
+    if (first->size() != it->second.size())
+      return single();
+    for (size_t i = 0; i < first->size(); ++i)
+      if ((*first)[i].back().is("...") != it->second[i].back().is("..."))
+        return single();
+  }
+  if (first->empty())
+    return;
+  auto element = *this;
+  size_t size = 0;
+  for (size_t i = 0; i < first->size(); ++i) {
+    bool expansion = (*first)[i].back().is("...");
+    for (auto index : indices) {
+      auto &name = head.params[index].name;
+      auto &value = element.tokens[name];
+      value = packs.at(name)[i];
+      if (expansion)
+        value.pop_back();
+    }
+    auto type = parser.normalize_template_type(head, pattern, depth, &element);
+    if (expansion)
+      type.push_back(arg.back());
+    size += type.size();
+    if (size > 1000000)
+      fail(arg.back().loc, "pack expansion size limit exceeded",
+           "E.template.pack");
+    result.push_back(std::move(type));
+  }
+}
+
+Tokens
+Parser::normalize_template_type(const Template &def, Tokens tokens,
+                                unsigned depth,
+                                const NormalizedArguments *mapped) const {
+  auto *bindings = mapped ? &mapped->tokens : nullptr;
   if (depth >= 16 || tokens.empty()) {
     if (bindings)
       replace_tokens(tokens, *bindings);
@@ -895,25 +954,43 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
       }
       // Explicit arguments belong to the using scope. Bind defaults
       // successively in the declaring scope, before expanding an alias.
-      bool expansion = false;
+      vector<Tokens> projected;
       for (auto &arg : actual) {
-        if (!arg.empty() && arg.back().is("..."))
-          expansion = true;
-        arg = normalize_template_type(def, std::move(arg), depth + 1, bindings);
+        if (mapped)
+          mapped->append_types(*this, def, arg, depth + 1, projected);
+        else
+          projected.push_back(
+              normalize_template_type(def, std::move(arg), depth + 1));
       }
-      auto complete = [&](const Template &head, Map<Tokens> &values) {
+      actual = std::move(projected);
+      auto complete = [&](const Template &head, NormalizedArguments &values) {
         size_t i = 0;
         for (auto &param : head.params) {
-          if (param.pack)
-            return false;
+          if (param.pack) {
+            if (&param != &head.params.back())
+              return false;
+            auto &items = values.packs[param.name];
+            items.assign(actual.begin() + i, actual.end());
+            auto &joined = values.tokens[param.name];
+            joined.clear();
+            for (auto &item : items) {
+              if (!joined.empty())
+                joined.push_back({Kind::Punct, ",", start_loc});
+              joined.insert(joined.end(), item.begin(), item.end());
+            }
+            return true;
+          }
+          // A symbolic expansion cannot fill a fixed slot by itself.
           if (i == actual.size()) {
-            if (!param.has_default() || expansion)
+            if (!param.has_default())
               return false;
             auto value = normalize_template_type(
                 head, param.default_tokens(head), depth + 1, &values);
             actual.push_back(std::move(value));
           }
-          values[param.name] = actual[i++];
+          if (actual[i].empty() || actual[i].back().is("..."))
+            return false;
+          values.tokens[param.name] = actual[i++];
         }
         return i == actual.size();
       };
@@ -923,12 +1000,12 @@ Tokens Parser::normalize_template_type(const Template &def, Tokens tokens,
           actual.size() < parameter->template_params->size()) {
         auto inner = parameter->parameter_head(start_loc);
         inner.environment = def.environment;
-        Map<Tokens> values;
-        if (bindings)
-          values = *bindings;
+        NormalizedArguments values;
+        if (mapped)
+          values = *mapped;
         complete(inner, values);
       }
-      Map<Tokens> replacements;
+      NormalizedArguments replacements;
       bool complete_args = false;
       if (primary && (primary->alias || actual.size() < primary->params.size()))
         complete_args = complete(*primary, replacements);

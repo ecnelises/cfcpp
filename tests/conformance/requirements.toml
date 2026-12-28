@@ -4520,6 +4520,15 @@ years = [20, 23, 26]
 positive = ["library/filesystem-exact-name"]
 boundary = ["library/filesystem-exact-parent"]
 
+[constraint-pack-mapping]
+clause = "temp.constr.atomic"
+claim = "Compose type packs through aliases and concept-ids, preserving empty, explicit and unexpanded template arguments without substituting concrete call arguments during ordering."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/constraint-pack-alias", "templates/constraint-pack-concept", "templates/constraint-pack-concept-id", "templates/constraint-pack-repeat"]
+negative = ["diagnostics/constraint-pack-permuted", "diagnostics/constraint-pack-concrete"]
+boundary = ["templates/constraint-pack-empty", "templates/constraint-pack-qualifiers", "templates/constraint-pack-nested"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

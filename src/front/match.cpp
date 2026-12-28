@@ -114,7 +114,11 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
         scope_def.params.push_back(std::move(dummy));
       }
     }
-    toks = parser->normalize_template_type(scope_def, p.declared, 0, bindings);
+    NormalizedArguments mapped;
+    if (bindings)
+      mapped.tokens = *bindings;
+    toks = parser->normalize_template_type(scope_def, p.declared, 0,
+                                           bindings ? &mapped : nullptr);
   } else
     toks = p.declared;
   if (toks.empty())

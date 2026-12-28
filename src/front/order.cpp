@@ -7,8 +7,7 @@
 
 namespace cf::front {
 namespace {
-struct Mapping {
-  Map<Tokens> tokens;
+struct Mapping : NormalizedArguments {
   // An inner mapping or a default may compute another constant using
   // one already converted by an enclosing concept-id.
   Map<Variable *> constants;
@@ -340,7 +339,7 @@ bool Parser::more_constrained(const Template &a, const Template &b,
           auto project = [&](const Template &head, const Tokens &tokens,
                              const Mapping &bindings) {
             if (param.type && !param.template_params)
-              return normalize_template_type(head, tokens, 0, &bindings.tokens);
+              return normalize_template_type(head, tokens, 0, &bindings);
             if (param.template_params &&
                 param.template_kind == TemplateKind::Type && !tokens.empty() &&
                 !bindings.tokens.contains(tokens.front().text)) {
@@ -405,13 +404,20 @@ bool Parser::more_constrained(const Template &a, const Template &b,
             }
           }
           if (param.pack) {
+            auto &items = mapped.packs[param.name];
             for (; i < args.size(); ++i) {
+              if (param.type && !param.template_params)
+                arguments.append_types(*this, def, args[i], 0, items);
+              else
+                items.push_back(project(def, args[i], arguments));
+            }
+            for (auto &item : items) {
               if (!value.empty())
                 value.push_back({Kind::Punct, ",", target.loc});
-              auto item = project(def, args[i], arguments);
+              auto end = item.end();
               if (!item.empty() && item.back().is("..."))
-                item.pop_back();
-              value.insert(value.end(), item.begin(), item.end());
+                --end;
+              value.insert(value.end(), item.begin(), end);
             }
           } else if (i < args.size())
             value = project(def, args[i++], arguments);
