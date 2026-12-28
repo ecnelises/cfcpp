@@ -165,8 +165,26 @@ string parameter_key(const TemplateParam &p, const Names &names) {
   return p.value_type ? p.value_type->name + " " : key(p.declared, names);
 }
 
+// The first parameter of an inner head is distinct from the first
+// parameter of every enclosing head, including in their constraints.
+string parameter_slot(size_t depth, size_t index) {
+  return depth ? "$T" + to_string(depth) + "." + to_string(index)
+               : "$T" + to_string(index);
+}
+
+string nested_constraint(const TemplateParam &param, const Names &names,
+                         bool semantic) {
+  if (!semantic || !param.template_constraint_expr)
+    return key(param.template_constraint, names);
+  auto head = param.parameter_head({});
+  auto &context = head.constraint_context ? *head.constraint_context : head;
+  return key(head.constraint_expr->canonical_tokens(context), names);
+}
+
 bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
-                Names &left, Names &right) {
+                Names &left, Names &right, size_t depth = 0,
+                const Parser *parser = nullptr, const Template *first = nullptr,
+                const Template *second = nullptr) {
   if (a.size() != b.size())
     return false;
   for (size_t i = 0; i < a.size(); ++i) {
@@ -174,20 +192,41 @@ bool equivalent(const vector<TemplateParam> &a, const vector<TemplateParam> &b,
     auto &y = b[i];
     if (x.pack != y.pack || x.type != y.type ||
         x.template_kind != y.template_kind ||
-        bool(x.template_params) != bool(y.template_params) ||
-        parameter_key(x, left) != parameter_key(y, right))
+        bool(x.template_params) != bool(y.template_params))
       return false;
-    if (x.template_params) {
-      auto nested_left = left, nested_right = right;
-      if (!equivalent(*x.template_params, *y.template_params, nested_left,
-                      nested_right) ||
-          key(x.template_constraint, nested_left) !=
-              key(y.template_constraint, nested_right))
+    if (!x.type && parameter_key(x, left) != parameter_key(y, right)) {
+      auto lhs = canonical_value_type(x, parser, first, left);
+      if (!lhs || lhs != canonical_value_type(y, parser, second, right))
         return false;
     }
-    left[x.name] = right[y.name] = "$T" + to_string(i);
+    if (x.template_params) {
+      auto nested_left = left, nested_right = right;
+      bool semantic =
+          (x.template_constraint.empty() && x.template_constraint_expr) ||
+          (y.template_constraint.empty() && y.template_constraint_expr);
+      if (!equivalent(*x.template_params, *y.template_params, nested_left,
+                      nested_right, depth + 1, parser, first, second) ||
+          nested_constraint(x, nested_left, semantic) !=
+              nested_constraint(y, nested_right, semantic))
+        return false;
+    }
+    left[x.name] = right[y.name] = parameter_slot(depth, i);
   }
   return true;
+}
+
+// [basic.link, temp.over.link] Keep the written form for two source
+// declarations. For a declaration-only import compare the bound operands
+// on both sides, without its synthetic grouping parentheses.
+bool matching_heads(const Template &a, const Template &b, Names &left,
+                    Names &right, const Parser *parser) {
+  if (!equivalent(a.params, b.params, left, right, 0, parser, &a, &b))
+    return false;
+  if ((a.semantic_constraint || b.semantic_constraint) && a.constraint_expr &&
+      b.constraint_expr)
+    return key(a.constraint_expr->canonical_tokens(a), left) ==
+           key(b.constraint_expr->canonical_tokens(b), right);
+  return key(a.constraint, left) == key(b.constraint, right);
 }
 
 struct Signature {
@@ -684,7 +723,7 @@ std::optional<string> template_identity(const Template &def) {
     out += to_string(value.size()) + ":" + value;
   };
   auto head = [&](auto &&visit, const vector<TemplateParam> &params,
-                  Names &names) -> void {
+                  Names &names, size_t depth) -> void {
     out += '<';
     for (size_t i = 0; i < params.size(); ++i) {
       const auto &p = params[i];
@@ -695,15 +734,15 @@ std::optional<string> template_identity(const Template &def) {
       if (p.template_params) {
         out += to_string(int(p.template_kind));
         auto inner = names;
-        visit(visit, *p.template_params, inner);
+        visit(visit, *p.template_params, inner, depth + 1);
         add(key(p.template_constraint, inner));
       }
-      names[p.name] = "$T" + to_string(i);
+      names[p.name] = parameter_slot(depth, i);
     }
     out += '>';
   };
   auto names = enclosing_parameters(def);
-  head(head, def.params, names);
+  head(head, def.params, names, 0);
   if (def.kind() != TemplateKind::Function) {
     // Primary class and variable templates cannot be overloaded. A
     // partial specialization also needs its pattern and constraints.
@@ -1029,10 +1068,10 @@ bool equivalent_parameters(const vector<TemplateParam> &a,
   return equivalent(a, b, left, right);
 }
 
-bool equivalent_heads(const Template &a, const Template &b) {
-  Names left, right;
-  return equivalent(a.params, b.params, left, right) &&
-         key(a.constraint, left) == key(b.constraint, right);
+bool equivalent_heads(const Template &a, const Template &b,
+                      const Parser *parser) {
+  auto left = enclosing_parameters(a), right = enclosing_parameters(b);
+  return matching_heads(a, b, left, right, parser);
 }
 
 // [temp.param] A default can come from a previous declaration. Check
@@ -1227,14 +1266,23 @@ bool Parser::merge_redeclaration(Template &def,
       if (def.alias) {
         // Distinct dependent spellings can denote equivalent aliases.
         // Diagnose a type mismatch only when both have a semantic form.
-        if (!equivalent_heads(*previous, def) ||
+        if (!equivalent_heads(*previous, def, this) ||
             (previous->alias_type && def.alias_type &&
              !previous->alias_type->equivalent(ctx, *def.alias_type)))
           diagnostic(loc, "conflicting alias template '" + def.name + "'",
                      "E.template.redecl");
-      } else if (!previous->forward && !def.forward)
-        diagnostic(loc, "redefinition of class template '" + def.name + "'",
-                   "E.template.redecl");
+      } else {
+        if ((class_template_key(*previous) == "union") !=
+                (class_template_key(def) == "union") ||
+            !equivalent_heads(*previous, def, this))
+          diagnostic(loc,
+                     "conflicting declaration of class template '" + def.name +
+                         "'",
+                     "E.template.redecl");
+        if (!previous->forward && !def.forward)
+          diagnostic(loc, "redefinition of class template '" + def.name + "'",
+                     "E.template.redecl");
+      }
       if (exporting && !owner && !previous->exported)
         diagnostic(loc, "export follows non-exported template declaration",
                    "E.module.redeclaration");
@@ -1276,12 +1324,17 @@ bool Parser::merge_redeclaration(Template &def,
     check_defaults(def, loc);
   if (def.record && def.partial) {
     for (auto previous : declarations) {
+      if (previous->record && !previous->partial &&
+          (class_template_key(*previous) == "union") !=
+              (class_template_key(def) == "union"))
+        diagnostic(loc, "class key does not match primary template",
+                   "E.template.specialization");
       if (!previous->record || !previous->partial ||
           previous->pattern.size() != def.pattern.size())
         continue;
-      Names left, right;
-      if (!equivalent(previous->params, def.params, left, right) ||
-          key(previous->constraint, left) != key(def.constraint, right))
+      auto left = enclosing_parameters(*previous),
+           right = enclosing_parameters(def);
+      if (!matching_heads(*previous, def, left, right, this))
         continue;
       bool same = true;
       for (size_t i = 0; i < def.pattern.size(); ++i)

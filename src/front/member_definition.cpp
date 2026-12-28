@@ -7,9 +7,9 @@ namespace {
 // Identify the class pattern named by the out-of-class definition. The
 // declarator may use fresh parameter names, including in partial
 // specializations.
-bool match_class_head(const Template &record, const Template &head,
-                      vector<Tokens> args) {
-  if (!record.record || !equivalent_heads(record, head) ||
+bool match_class_head(const Parser &parser, const Template &record,
+                      const Template &head, vector<Tokens> args) {
+  if (!record.record || !equivalent_heads(record, head, &parser) ||
       (record.partial ? record.pattern.size() : record.params.size()) !=
           args.size())
     return false;
@@ -178,7 +178,7 @@ bool Parser::member_definition(const Template &head, size_t prefix,
     if (it == ctx.generic.end())
       continue;
     for (auto record : it->second) {
-      if (!match_class_head(*record, head, args))
+      if (!match_class_head(*this, *record, head, args))
         continue;
       in_scope(record->scope);
       if (body.front().is("template")) {

@@ -3506,10 +3506,17 @@ template<class T> requires HasField<T> int get() { return 42; }
 int n = get<int>();""")
                         self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
                                         "--module-file=api.cfmi", "member.cpp")
+                    if name == "semantic_forward_specialization":
+                        spec, = image["units"][0]["declarations"]["specializations"]
+                        spec["body"]["key"] = "union"
+                        self.write("bad.cfmi", json.dumps(image))
+                        self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                        "--module-file=bad.cfmi", user)
                     if name != "semantic_forward_partial":
                         continue
                     record = next(t["record"] for t in templates if "record" in t)
-                    for change in ({"forward": "enum"}, {"record": record}, {"target": {}},
+                    for change in ({"forward": "enum"}, {"forward": "union"},
+                                   {"record": record}, {"target": {}},
                                    {"function": {}}, {"variable": {}}, {"concept": True},
                                    {"exported": True}, {"name": "Missing"}):
                         with self.subTest(change=change):
@@ -3535,6 +3542,27 @@ int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
                         "-o", "api.cfmi")
             (self.path / "api.cppm").unlink()
             self.check_result(*flags, "--module-file=api.cfmi", "impl.cpp", "use.cpp")
+
+        def test_semantic_class_redeclaration(self):
+            flags = ("--target=vm", "-std=c++20")
+            for declaration, definition in (
+                    ("template<class T> requires (sizeof(T) > 1) struct C;",
+                     "template<class U> requires (sizeof(U) > 1) class C {};"),
+                    ("template<template<class A> requires (sizeof(A) > 1) class Z> struct C;",
+                     "template<template<class X> requires (sizeof(X) > 1) class Y> struct C {};"),
+                    ("template<class T> struct C;\ntemplate<class T> struct C<T *>;",
+                     "template<class X> struct C<X *> {};")):
+                with self.subTest(declaration=declaration):
+                    self.write("api.cppm", "export module app;\nexport " + declaration)
+                    self.write("impl.cpp", "module app;\n" + definition)
+                    self.invoke("", *flags, "--precompile", "api.cppm", "--module-semantic-only",
+                                "-o", "api.cfmi")
+                    (self.path / "api.cppm").unlink()
+                    self.invoke("", *flags, "-fsyntax-only", "--module-file=api.cfmi", "impl.cpp")
+                    if "> 1" in definition:
+                        self.write("impl.cpp", "module app;\n" + definition.replace("> 1", "> 2"))
+                        self.diagnostic("E.template.redecl", *flags, "-fsyntax-only",
+                                        "--module-file=api.cfmi", "impl.cpp")
 
         def test_semantic_requirement_parameters(self):
             flags = ("--target=vm", "-std=c++20")

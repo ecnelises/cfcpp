@@ -202,6 +202,25 @@ They do not establish complete checking of dependent bodies.
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(templates|diagnostics)/template-shadow-' --json build-win/template-scope.json
 ~~~
 
+## Class template redeclarations
+
+[Linkage](https://timsong-cpp.github.io/cppwp/n5050/basic.link) requires
+equivalent heads on declarations of one class template. The comparison
+uses the depth and position of each parameter, including an outer name
+inside a [nested requires-clause](../tests/conformance/cases/diagnostics/template-head-nested-requires.cpp).
+For [constant parameters](../tests/conformance/cases/templates/template-head-dependent.cpp)
+it expands supported aliases and ignores top-level cv-qualification.
+[Qualification inside a template argument](../tests/conformance/cases/diagnostics/template-head-inner-cv.cpp)
+is significant. The [class-key](https://timsong-cpp.github.io/cppwp/n5050/temp.class.general)
+can change between `class` and `struct`. A union must remain a union,
+including in partial and explicit specializations.
+
+Declaration-only imports compare bound constraint expressions on both
+sides of a redeclaration. The [module tests](../tests/modules.py) cover
+renaming and a changed predicate after removing the interface source.
+This check covers representable heads. It does not decide functional
+equivalence of arbitrary predicates or dependent expressions.
+
 ## Converted constant template arguments
 
 For a scalar constant template parameter, [N4861](https://timsong-cpp.github.io/cppwp/n4861/expr.const)

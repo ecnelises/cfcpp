@@ -749,6 +749,9 @@ void ModuleDeclarations::restore_templates(Context &ctx,
       if (!partial_primary ||
           entry.partial_arguments.size() > partial_primary->params.size())
         invalid(entry.location, "partial specialization primary");
+      if (entry.record && entry.record->is_union !=
+                              (class_template_key(*partial_primary) == "union"))
+        invalid(entry.location, "partial specialization class key");
       for (size_t i = entry.partial_arguments.size();
            i < partial_primary->params.size(); ++i)
         if (!partial_primary->params[i].has_default())

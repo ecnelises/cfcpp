@@ -1022,6 +1022,9 @@ ModuleDeclarations::declare_specializations(Context &ctx,
       fail(spec.location,
            "duplicate explicit specialization in module interface",
            "E.module.image");
+    if (type->record->is_union != spec.body.is_union)
+      fail(spec.location, "class key does not match the primary template",
+           "E.module.image");
     auto &info = ctx.instances.at(type);
     if (info.explicit_class)
       fail(spec.location,

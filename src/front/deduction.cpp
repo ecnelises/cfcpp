@@ -122,18 +122,9 @@ Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
                      scopes.back().local_arguments;
   r.enclosing = def.owner;
   r.primary_template = &def;
-  if (def.class_pattern) {
-    r.is_union = def.class_pattern->is_union;
-    r.is_class = def.class_pattern->is_class;
-  } else {
-    for (auto &token : def.body) {
-      if (token.is("class") || token.is("struct") || token.is("union")) {
-        r.is_union = token.is("union");
-        r.is_class = token.is("class");
-        break;
-      }
-    }
-  }
+  auto class_key = class_template_key(def);
+  r.is_union = class_key == "union";
+  r.is_class = class_key == "class";
   ctx.instances[type] = template_instance(def, scopes.back());
   ctx.names.emplace(key, type);
   ctx.type_instances.emplace(key, type);

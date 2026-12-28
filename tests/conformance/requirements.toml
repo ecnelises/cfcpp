@@ -4405,6 +4405,24 @@ positive = ["modules/semantic-local-nested", "modules/semantic-local-template", 
 negative = ["diagnostics/module-local-requirement"]
 boundary = ["modules/semantic-local-decay", "modules/semantic-local-parameter", "modules/semantic-local-indirect"]
 
+[class-template-heads]
+clause = "temp.over.link"
+claim = "Compare class template parameter kinds, nested heads, dependent constant parameter types and requires-clauses by depth and position when merging redeclarations."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/template-head-constraint", "templates/template-head-nested", "templates/template-head-renamed"]
+negative = ["diagnostics/template-head-value", "diagnostics/template-head-nested", "diagnostics/template-head-kind", "diagnostics/template-head-requires", "diagnostics/template-head-position"]
+boundary = ["diagnostics/template-head-nested-requires", "diagnostics/template-head-depth", "diagnostics/template-head-cv", "templates/template-head-dependent", "templates/template-head-array", "templates/template-head-cv", "diagnostics/template-head-inner-cv"]
+
+[class-template-kind]
+clause = "dcl.type.elab"
+claim = "Check that a class template retains its union or non-union kind across declarations, definitions and partial specializations."
+support = "partial"
+years = [20, 23, 26]
+positive = ["templates/template-head-keys"]
+negative = ["diagnostics/template-head-partial-union", "diagnostics/template-head-union"]
+boundary = ["templates/template-head-renamed"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

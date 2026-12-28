@@ -22,13 +22,18 @@ void bind_specialization(Context &ctx, TemplateInstance &instance,
   ctx.generic[def.name].push_back(&def);
 }
 
-bool is_union_body(const Tokens &body) {
-  for (auto &token : body)
-    if (token.is("class") || token.is("struct") || token.is("union"))
-      return token.is("union");
-  return false;
-}
 } // namespace
+
+string_view class_template_key(const Template &def) {
+  if (def.class_pattern)
+    return def.class_pattern->is_union   ? "union"
+           : def.class_pattern->is_class ? "class"
+                                         : "struct";
+  for (auto &token : def.body)
+    if (token.is("class") || token.is("struct") || token.is("union"))
+      return token.text;
+  return {};
+}
 
 bool Parser::encloses_namespace(string_view target_scope) const {
   auto bare = [&](string_view path) {
@@ -144,7 +149,7 @@ void Parser::register_explicit_class(Template &def, unsigned heads) {
     diagnostic(def.loc,
                "specialization does not name a class template instance",
                "E.template.specialization");
-  if (type->record->is_union != is_union_body(def.body))
+  if (type->record->is_union != (class_template_key(def) == "union"))
     diagnostic(def.loc, "class key does not match primary template",
                "E.template.specialization");
   auto &info = found->second;
@@ -199,7 +204,7 @@ void Parser::register_explicit_member_class(Template &def, const string &name,
     diagnostic(def.loc,
                "wrong number of template<> heads for '" + target->name + "'",
                "E.template.specialization");
-  if (target->record->is_union != is_union_body(def.body))
+  if (target->record->is_union != (class_template_key(def) == "union"))
     diagnostic(def.loc, "class key does not match member class declaration",
                "E.template.specialization");
   if (target->record->complete)

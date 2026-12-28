@@ -87,8 +87,10 @@ string canonical_builtin_int(const Tokens &tokens) {
   return {};
 }
 
-// Canonicalize a non-type template parameter type for [temp.arg.template]:
-// returns std::nullopt for placeholder 'auto'.
+} // namespace
+
+// Shared by matching [temp.arg.template] and equivalence [temp.over.link].
+// A placeholder has no concrete type to compare in relaxed matching.
 std::optional<string> canonical_value_type(const TemplateParam &p,
                                            const Parser *parser,
                                            const Template *owner_def,
@@ -116,6 +118,7 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
     toks = p.declared;
   if (toks.empty())
     return std::nullopt;
+  adjust_array_parameter(toks);
   // Strip top-level cv-qualifiers per [temp.param]/6.
   int angle = 0, paren = 0;
   bool has_top_ref = false;
@@ -145,28 +148,15 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
       }
     }
   }
-  if (!has_top_ref) {
-    if (last_top_star < toks.size()) {
-      Tokens stripped(toks.begin(), toks.begin() + last_top_star + 1);
-      for (size_t i = last_top_star + 1; i < toks.size(); ++i)
-        if (!toks[i].is("const") && !toks[i].is("volatile"))
-          stripped.push_back(toks[i]);
-      toks = std::move(stripped);
-    } else {
-      std::erase_if(toks, [](const Token &t) {
-        return t.is("const") || t.is("volatile");
-      });
-    }
+  if (!has_top_ref && last_top_star < toks.size()) {
+    // Remove only qualifiers of the outer pointer. A cv-qualifier in
+    // a template argument or a function parameter belongs to that type.
+    while (toks.back().is("const") || toks.back().is("volatile"))
+      toks.pop_back();
   }
-  if (toks.empty())
-    return std::nullopt;
-  // Canonicalize leaf cv order before the first top-level '*' or '&'/'&&'.
+  // The leaf is the outer type only if there is no top-level indirection.
+  // Extract its qualifiers while visiting it, before dropping any tokens.
   size_t leaf_end = first_top_indirection;
-  for (size_t i = 0; i < toks.size(); ++i)
-    if (toks[i].is("*") || toks[i].is("&") || toks[i].is("&&")) {
-      leaf_end = i;
-      break;
-    }
   bool leaf_c = false, leaf_v = false;
   Tokens leaf_core;
   angle = paren = 0;
@@ -189,6 +179,8 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
     else
       leaf_core.push_back(t);
   }
+  if (leaf_end == toks.size())
+    leaf_c = leaf_v = false;
   string builtin = canonical_builtin_int(leaf_core);
   Tokens normalized;
   if (leaf_c)
@@ -220,6 +212,7 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
   return out;
 }
 
+namespace {
 bool accepts_parameters(const vector<TemplateParam> &expected,
                         const vector<TemplateParam> &provided,
                         const Parser *parser = nullptr,

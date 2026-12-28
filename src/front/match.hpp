@@ -16,7 +16,13 @@ bool corresponding_templates(Context &ctx, const Template &a,
 std::optional<string> template_identity(const Template &def);
 bool equivalent_parameters(const vector<TemplateParam> &a,
                            const vector<TemplateParam> &b);
-bool equivalent_heads(const Template &a, const Template &b);
+string_view class_template_key(const Template &def);
+std::optional<string> canonical_value_type(const TemplateParam &param,
+                                           const Parser *parser,
+                                           const Template *owner,
+                                           const Map<string> &names);
+bool equivalent_heads(const Template &a, const Template &b,
+                      const Parser *parser = nullptr);
 void rename_parameters(Tokens &tokens, const Map<string> &renames);
 void merge_template_defaults(Template &target, const Template &source, Loc loc);
 void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
