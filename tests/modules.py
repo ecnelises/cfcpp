@@ -3336,6 +3336,58 @@ export template<class T> struct Box {
                             self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                             "--module-file=bad.cfmi", user)
 
+        def test_semantic_qualified_members(self):
+            def inspect(name, items):
+                def result(fn):
+                    return items[fn]["function"]["return_expr"]
+
+                if name == "qualified-shadow":
+                    member = result("count")
+                    self.assertEqual(member["kind"], "type-member")
+                    self.assertNotIn("index", member)
+                    owner = member["type"]["pattern"]
+                    self.assertEqual(owner["name"], "provider::Data")
+                    return [(member, {"name": "n::value"}),
+                            (member, {"name": "n()"}),
+                            (member, {"index": 0}),
+                            (member, {"type": None}),
+                            (owner, {"const": True}),
+                            (owner, {"name": "unknown::Data"})]
+                if name == "qualified-nested":
+                    owner = result("count")["type"]["pattern"]
+                    self.assertEqual(owner["members"], ["Inner"])
+                    return [(owner, {"members": ["Inner()"]}),
+                            (owner["arguments"][0], {"index": 1})]
+                if name == "qualified-pack":
+                    fold = result("sum")
+                    self.assertEqual(fold["pattern"]["kind"], "type-member")
+                    self.assertEqual(fold["pack"], 0)
+                    return [(fold, {"pack": 1}), (fold, {"method_pack": True})]
+                if name == "qualified-directindex":
+                    owner = result("read")["type"]["pattern"]
+                    self.assertEqual(owner["kind"], "pack-index")
+                    return [(owner, {"index": 1}),
+                            (owner, {"pack_index": None})]
+                return []
+
+            self.check_template_bindings(
+                ("qualified-size", "qualified-alias",
+                 "qualified-member", "qualified-nested",
+                 "qualified-fixed", "qualified-query",
+                 "qualified-def", "qualified-bound",
+                 "qualified-sfinae", "qualified-priv",
+                 "qualified-ttp", "qualified-defaulted",
+                 "qualified-calls", "qualified-pack",
+                 "qualified-address", "qualified-chain",
+                 "qualified-fold", "qualified-deeper",
+                 "qualified-arg", "qualified-value",
+                 "qualified-fn", "qualified-base",
+                 "qualified-shadow", "qualified-same",
+                 "qualified-index", "qualified-globalns",
+                 "qualified-outside", "qualified-nestedfold",
+                 "qualified-reqpack", "qualified-directindex",
+                 "qualified-qryindex"), inspect)
+
         def test_semantic_argument_expansions(self):
             def inspect(name, items):
                 if name == "expand-type":

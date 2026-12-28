@@ -164,6 +164,17 @@ constraint satisfaction. An [alias template](../tests/conformance/cases/template
 can supply the fixed argument. Ordinary function parameters still admit
 implicit conversions during overload resolution.
 
+A [transformed alias pack](../tests/conformance/cases/templates/alias-deduce-nested-pack.cpp)
+projects each supplied argument into the complete expansion pattern.
+A forwarded pack retains its ellipsis during deduction. The importer
+can use the same [alias declaration](../tests/conformance/cases/modules/semantic-expand-deduce.cpp)
+without the provider's source. When an expansion precedes another
+argument, the [whole argument list](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.type#9)
+is non-deduced. The [template name](../tests/conformance/cases/templates/nondeduced-expansion-nested.cpp)
+and other function parameters can still provide deductions. A
+[partial specialization](../tests/conformance/cases/templates/nondeduced-expansion-partial.cpp)
+checks the deferred list after binding the remaining arguments.
+
 A [deduced constant argument](https://timsong-cpp.github.io/cppwp/n5050/temp.deduct.type)
 can supply deductions for its own declared type. For example, matching
 `Box<V>` with `template<class T, T V>` can deduce both `T` and `V`.

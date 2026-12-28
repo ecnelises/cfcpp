@@ -4565,6 +4565,15 @@ positive = ["templates/nondeduced-expansion-bind", "templates/nondeduced-expansi
 negative = ["diagnostics/nondeduced-expansion-suffix"]
 boundary = ["templates/nondeduced-expansion-list", "templates/nondeduced-expansion-empty", "templates/nondeduced-expansion-prefix", "templates/nondeduced-expansion-partial"]
 
+[dependent-qualified-member-image]
+clause = "temp.dep"
+claim = "Bind a template-id in a dependent member qualifier in its defining module, then look up the final member after substitution in the importer."
+support = "partial"
+years = [20, 23, 26]
+positive = ["modules/semantic-qualified-size", "modules/semantic-qualified-nested", "modules/semantic-qualified-def", "modules/semantic-qualified-shadow", "modules/semantic-qualified-ttp", "modules/semantic-qualified-member"]
+negative = ["diagnostics/semantic-qualified-inaccessible"]
+boundary = ["modules/semantic-qualified-defaulted", "modules/semantic-qualified-priv", "modules/semantic-qualified-deeper", "modules/semantic-qualified-sfinae", "modules/semantic-qualified-pack", "modules/semantic-qualified-value"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

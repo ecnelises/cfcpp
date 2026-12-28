@@ -947,8 +947,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
       } else {
         bool declarator = category == "parameter" || category == "type";
         require(category == "class" || category == "alias" ||
-                category == "template-param" || (declarator && query));
+                category == "template-param" ||
+                (query && category == "pack-index" && dialect.year >= 26) ||
+                (declarator && query));
         auto inner = *this;
+        // A type inside a fold or an argument expansion belongs to its
+        // innermost pattern, just like a direct value parameter.
+        inner.expansion = active;
         require(++inner.argument_depth <= 16);
         use->image = inner.pattern(row, visible);
         if (declarator)
@@ -1266,13 +1271,20 @@ std::shared_ptr<DependentValue> PatternReader::value(
       for (auto &arg : args)
         node->concept_args.push_back(read_argument(arg, true));
     } else if (kind == "type-member") {
-      auto i = part.at("index").integer();
-      require(i >= 0 && vis_param_ok(size_t(i), true));
-      auto &fname = part.at("name").str();
-      require(!fname.empty() && !fname.contains("::") && !keyword(fname));
       node->op = "::";
-      node->type_query_param = size_t(i);
-      node->field_name = fname;
+      if (part.get("index").null()) {
+        node->type_query = read_pattern(part.at("type"), false, true);
+        auto &qualifier = node->type_query->image;
+        require(!qualifier.fixed && qualifier.layers.empty() &&
+                qualifier.cv == DependentType::Cv{});
+      } else {
+        require(part.get("type").null());
+        auto i = part.at("index").integer();
+        require(i >= 0 && vis_param_ok(size_t(i), true));
+        node->type_query_param = size_t(i);
+      }
+      node->field_name = part.at("name").str();
+      identifier(node->field_name, dialect);
     } else if (kind == "sizeof" || kind == "alignof") {
       auto i = part.at("index").integer();
       require(i >= 0 && vis_param_ok(size_t(i), true));
@@ -1804,7 +1816,7 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     require(!members.empty() && members.size() <= 16);
     for (auto &m : members) {
       auto &mname = m.str();
-      require(!mname.empty() && !mname.contains("::") && !keyword(mname));
+      identifier(mname, dialect);
       result.member_path.push_back(mname);
     }
   }

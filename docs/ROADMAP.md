@@ -235,6 +235,10 @@ library requirement with a reproducible example.
    [Type requirements](../tests/conformance/cases/modules/semantic-template-alias-requirement.cpp)
    and [size and alignment queries](../tests/conformance/cases/modules/semantic-template-query.cpp)
    bind their dependent type operands in the same declaration image.
+   A [dependent member](../tests/conformance/cases/modules/semantic-qualified-shadow.cpp)
+   retains the definition-time binding of its qualifier and performs
+   member lookup after substitution. Cover dependent member template-ids
+   and additional nested expansions in qualified calls.
    [C++26 concept template parameters](../tests/conformance/cases/modules/semantic-concept-argument.cpp)
    retain their heads and positional uses in imported constraints and
    [dependent class template-ids](../tests/conformance/cases/modules/semantic-concept-application.cpp).

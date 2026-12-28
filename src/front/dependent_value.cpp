@@ -330,9 +330,13 @@ Json DependentValue::json(bool field_initializer) const {
     for (auto &arg : call_args)
       args.push_back(arg->json());
     result["arguments"] = std::move(args);
-  } else if (op == "::" && type_query_param && !field_name.empty()) {
+  } else if (op == "::" && (type_query_param || type_query) &&
+             !field_name.empty()) {
     result["kind"] = "type-member";
-    result["index"] = int(*type_query_param);
+    if (type_query)
+      result["type"] = type_image(type_query);
+    else
+      result["index"] = int(*type_query_param);
     result["name"] = field_name;
   } else if (op == "requires") {
     Json::Array ps;
@@ -1012,9 +1016,10 @@ struct ValueReader : ValueScope {
       if (!is_template && !type->nested && !type->ttp_param) {
         // A raw parameter and a scalar have compact forms. A qualified,
         // indirect or array type needs the full declarator.
-        if (!query || (!type->parameter && !type->fixed) || type->pack_index ||
-            (type->layers.empty() && type->member_path.empty() &&
-             type->cv == DependentType::Cv{}))
+        if (!query || (!type->parameter && !type->fixed) ||
+            (type->pack_index && ctx.opt.dialect.year < 26) ||
+            (!type->pack_index && type->layers.empty() &&
+             type->member_path.empty() && type->cv == DependentType::Cv{}))
           return {};
       }
       return DependentValue::bind_type(ctx, prefix, std::move(*type),
@@ -1134,10 +1139,72 @@ struct ValueReader : ValueScope {
     return token;
   }
 
+  // input begins with the ellipsis of a pack-index-expression or a
+  // pack-index-specifier. Leave it untouched until the whole use is known.
+  std::optional<size_t> index_end() const {
+    int bd = 1, pd = 0, brd = 0;
+    for (size_t i = 2; i < input.size(); ++i) {
+      auto &t = input[i];
+      if (t.is("["))
+        ++bd;
+      else if (t.is("]")) {
+        if (--bd == 0) {
+          if (i > 2 && !pd && !brd)
+            return i;
+          return {};
+        }
+      } else if (t.is("("))
+        ++pd;
+      else if (t.is(")") && pd > 0)
+        --pd;
+      else if (t.is("{"))
+        ++brd;
+      else if (t.is("}") && brd > 0)
+        --brd;
+    }
+    return {};
+  }
+
+  bool indexed_value(DependentValue &node, size_t slot, unsigned depth,
+                     bool method = false) {
+    auto end = index_end();
+    if (!end)
+      return false;
+    node.left = parse_sub(input.subspan(2, *end - 2), depth);
+    if (!node.left)
+      return false;
+    input = input.subspan(*end + 1);
+    node.op = "pack-index";
+    node.pack_index_param = slot;
+    node.pack_index_is_method = method;
+    return true;
+  }
+
+  bool qualified_member(DependentValue &node, std::span<const Token> source,
+                        std::span<const Token> rest) {
+    // Bind the whole nested-name-specifier at definition time.
+    // Only the final member is looked up in the formed type.
+    if (rest.size() < 2 || !rest.front().is("::"))
+      return false;
+    while (rest.size() >= 4 && rest[1].id() && rest[2].is("::"))
+      rest = rest.subspan(2);
+    if (!rest[1].id() || keyword(rest[1].text))
+      return false;
+    auto qualifier = source.first(source.size() - rest.size());
+    node.type_query = type_use(qualifier, value_module(def), nullptr, true);
+    if (!node.type_query)
+      return false;
+    node.op = "::";
+    node.field_name = rest[1].text;
+    input = rest.subspan(2);
+    return true;
+  }
+
   ValuePattern primary(unsigned depth) {
     // Bound both the expression stack and the serialized operator tree.
     if (input.empty() || depth >= 64 || ++count > 64 || ++nodes > 512)
       return {};
+    auto source = input;
     auto &token = next();
     ValuePattern result;
     std::shared_ptr<DependentValue> node;
@@ -1166,10 +1233,14 @@ struct ValueReader : ValueScope {
           ++brd;
         else if (t.is("}") && brd > 0)
           --brd;
-        else if (!bd && !brd && t.is("<"))
-          ++ad;
-        else if (!bd && !brd && t.is(">") && ad > 0)
-          --ad;
+        else if (pd == 1 && !bd && !brd) {
+          if (t.is("<"))
+            ++ad;
+          else if (t.is(">") && ad > 0)
+            --ad;
+          else if (t.is(">>") && ad >= 2)
+            ad -= 2;
+        }
         if (pd > 0)
           ++close;
       }
@@ -1665,7 +1736,7 @@ struct ValueReader : ValueScope {
         node->enum_type = t;
         node->enum_name = string(ModuleVisibility::relative(t->name));
       }
-    } else if (token.id()) {
+    } else if (token.id() || token.is("::")) {
       bool is_func_cast = false;
       if (!input.empty() && input.front().is("(")) {
         if (auto sk = DependentValue::parse_scalar_type(std::span(&token, 1))) {
@@ -1701,37 +1772,8 @@ struct ValueReader : ValueScope {
           size_t mp_idx = size_t(mp - method_params.begin());
           if (std::ranges::find(method_packs, mp_idx) != method_packs.end()) {
             if (input.size() >= 3 && input[0].is("...") && input[1].is("[")) {
-              next();
-              next();
-              int bd = 1, pd = 0, brd = 0;
-              size_t close = 0;
-              while (close < input.size() && bd > 0) {
-                auto &t = input[close];
-                if (t.is("["))
-                  ++bd;
-                else if (t.is("]"))
-                  --bd;
-                else if (t.is("("))
-                  ++pd;
-                else if (t.is(")") && pd > 0)
-                  --pd;
-                else if (t.is("{"))
-                  ++brd;
-                else if (t.is("}") && brd > 0)
-                  --brd;
-                if (bd > 0)
-                  ++close;
-              }
-              if (bd != 0 || pd != 0 || brd != 0 || close == 0)
+              if (!indexed_value(*node, mp_idx, depth, true))
                 return {};
-              auto idx = parse_sub(input.first(close), depth);
-              if (!idx)
-                return {};
-              input = input.subspan(close + 1);
-              node->op = "pack-index";
-              node->pack_index_param = mp_idx;
-              node->pack_index_is_method = true;
-              node->left = std::move(idx);
             } else if (record_pack(mp_idx, true)) {
               node->method_param = mp_idx;
             } else {
@@ -1743,51 +1785,32 @@ struct ValueReader : ValueScope {
         } else {
           auto p =
               std::ranges::find(def.params, token.text, &TemplateParam::name);
-          if (p != def.params.end() && p->pack && !p->type &&
-              DependentValue::supported(*p) && input.size() >= 3 &&
+          if (p != def.params.end() && p->pack && input.size() >= 3 &&
               input[0].is("...") && input[1].is("[")) {
-            next();
-            next();
-            int bd = 1, pd = 0, brd = 0;
-            size_t close = 0;
-            while (close < input.size() && bd > 0) {
-              auto &t = input[close];
-              if (t.is("["))
-                ++bd;
-              else if (t.is("]"))
-                --bd;
-              else if (t.is("("))
-                ++pd;
-              else if (t.is(")") && pd > 0)
-                --pd;
-              else if (t.is("{"))
-                ++brd;
-              else if (t.is("}") && brd > 0)
-                --brd;
-              if (bd > 0)
-                ++close;
+            if (p->type) {
+              auto end = index_end();
+              if (!end ||
+                  !qualified_member(*node, source, input.subspan(*end + 1)))
+                return {};
+            } else if (!DependentValue::supported(*p) ||
+                       !indexed_value(*node, size_t(p - def.params.begin()),
+                                      depth))
+              return {};
+          } else if (p != def.params.end() && p->type && input.size() >= 2 &&
+                     input[0].is("::") && input[1].id() &&
+                     !keyword(input[1].text)) {
+            if (input.size() > 2 && input[2].is("::")) {
+              if (!qualified_member(*node, source, input))
+                return {};
+            } else {
+              auto slot = size_t(p - def.params.begin());
+              if (p->pack && !record_pack(slot))
+                return {};
+              node->op = "::";
+              node->type_query_param = slot;
+              node->field_name = input[1].text;
+              input = input.subspan(2);
             }
-            if (bd != 0 || pd != 0 || brd != 0 || close == 0)
-              return {};
-            auto idx = parse_sub(input.first(close), depth);
-            if (!idx)
-              return {};
-            input = input.subspan(close + 1);
-            node->op = "pack-index";
-            node->pack_index_param = size_t(p - def.params.begin());
-            node->left = std::move(idx);
-          } else if (p != def.params.end() &&
-                     (!p->pack ||
-                      record_pack(size_t(p - def.params.begin()))) &&
-                     p->type && input.size() >= 2 && input[0].is("::") &&
-                     input[1].id() && !keyword(input[1].text)) {
-            next();
-            auto &mem_tok = next();
-            if (!input.empty() && input.front().is("::"))
-              return {};
-            node->op = "::";
-            node->type_query_param = size_t(p - def.params.begin());
-            node->field_name = mem_tok.text;
           } else if (p != def.params.end() &&
                      (!p->pack ||
                       record_pack(size_t(p - def.params.begin()))) &&
@@ -1799,12 +1822,17 @@ struct ValueReader : ValueScope {
             node->field_name = token.text;
           } else {
             string spelling = token.text;
+            if (token.is("::")) {
+              if (input.empty() || !input.front().id())
+                return {};
+              spelling += next().text;
+            }
             while (input.size() >= 2 && input[0].is("::") && input[1].id()) {
               next();
               spelling += "::" + next().text;
             }
             auto mod_prefix = value_module(def);
-            bool parsed_concept = false;
+            bool parsed_id = false;
             if (!input.empty() && input.front().is("<") &&
                 !mod_prefix.empty()) {
               auto saved_input = input;
@@ -1812,7 +1840,12 @@ struct ValueReader : ValueScope {
               auto saved_nodes = nodes;
               auto rest = input;
               auto args = arguments(rest);
-              if (!args.empty() && args.size() <= 16) {
+              if (rest.size() < input.size() && rest.size() >= 2 &&
+                  rest.front().is("::")) {
+                if (!qualified_member(*node, source, rest))
+                  return {};
+                parsed_id = true;
+              } else if (!args.empty() && args.size() <= 16) {
                 vector<std::span<const Token>> arg_spans;
                 for (auto &arg : args)
                   arg_spans.emplace_back(arg);
@@ -1897,7 +1930,7 @@ struct ValueReader : ValueScope {
                   node->op = "concept";
                   node->concept_ref = std::move(ref);
                   node->concept_args = std::move(parsed_cargs);
-                  parsed_concept = true;
+                  parsed_id = true;
                 } else {
                   string rel_fn;
                   if (!rest.empty() && rest.front().is("(") &&
@@ -1945,19 +1978,19 @@ struct ValueReader : ValueScope {
                         node->callee_name = std::move(rel_fn);
                         node->callee_template_args = std::move(parsed_targs);
                         node->call_args = std::move(parsed_args);
-                        parsed_concept = true;
+                        parsed_id = true;
                       }
                     }
                   }
                 }
               }
-              if (!parsed_concept) {
+              if (!parsed_id) {
                 input = saved_input;
                 count = saved_count;
                 nodes = saved_nodes;
               }
             }
-            if (parsed_concept) {
+            if (parsed_id) {
               // handled above
             } else if (!input.empty() && input.front().is("(") &&
                        (!methods.empty() || !mod_prefix.empty())) {
@@ -3368,6 +3401,14 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       return pattern_type(pattern).substitute(ctx, def, scope, nullptr, &p,
                                               bindings);
     };
+    auto query_type = [&](const DependentValue &id) -> Result<Ty> {
+      if (id.type_query)
+        return form_type(id.type_query);
+      auto t = bound_type(*id.type_query_param, id.loc);
+      if (!t)
+        return failure("unbound type template parameter", "E.template", id.loc);
+      return t;
+    };
     auto form_argument = [&](const ConceptArg &a, const Loc &where,
                              const vector<TemplateArgument> *locals =
                                  nullptr) -> Result<TemplateArgument> {
@@ -3536,10 +3577,12 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
     bool address = node.op == "&" && !node.right && node.left &&
                    !node.left->parenthesized && node.left->op == "::";
     auto &id = address ? *node.left : node;
-    if (id.op == "::" && id.type_query_param && !id.field_name.empty()) {
-      auto t = bound_type(*id.type_query_param, id.loc);
-      if (!t)
-        return failure("unbound type template parameter", "E.template", id.loc);
+    if (id.op == "::" && (id.type_query_param || id.type_query) &&
+        !id.field_name.empty()) {
+      auto formed = query_type(id);
+      if (!formed)
+        return std::unexpected(formed.error());
+      auto t = *formed;
       try {
         p.complete_class(t, id.loc);
         if (!t->object() || t->incomplete())
@@ -3877,17 +3920,10 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       return e;
     }
     if (node.type_query_param || node.type_query) {
-      Ty t = nullptr;
-      if (node.type_query) {
-        auto formed = form_type(node.type_query);
-        if (!formed)
-          return std::unexpected(formed.error());
-        t = *formed;
-      } else if (*node.type_query_param < def.params.size())
-        t = bound_type(*node.type_query_param, node.loc);
-      if (!t)
-        return failure("unbound type template parameter", "E.template",
-                       node.loc);
+      auto formed = query_type(node);
+      if (!formed)
+        return std::unexpected(formed.error());
+      auto t = *formed;
       if (t->ref())
         t = t->elem;
       if (node.op == "alignof")

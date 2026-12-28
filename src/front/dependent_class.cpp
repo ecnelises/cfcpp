@@ -2867,8 +2867,12 @@ void emit_canonical_value(Tokens &out, const Template &def,
       emit_argument(v.concept_args[i], v.loc);
     }
     out.push_back({Kind::Punct, ">", v.loc});
-  } else if (v.op == "::" && v.type_query_param && !v.field_name.empty()) {
-    emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
+  } else if (v.op == "::" && (v.type_query_param || v.type_query) &&
+             !v.field_name.empty()) {
+    if (v.type_query)
+      emit_pattern(v.type_query);
+    else
+      emit_canonical_id(out, def.params[*v.type_query_param].name, v.loc, true);
     out.push_back({Kind::Punct, "::", v.loc});
     emit_canonical_id(out, v.field_name, v.loc);
   } else if (v.type_query_param || v.type_query) {

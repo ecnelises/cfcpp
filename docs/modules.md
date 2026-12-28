@@ -630,7 +630,7 @@ can also take a provider template directly. An imported
 can use a provider or consumer concept passed through an alias. The image
 distinguishes concepts from class and alias templates, and checks the
 argument against the declared parameter before instantiation.
-Dependent qualified names and variable template defaults still need replay.
+Some dependent template names and variable template defaults still need replay.
 
 In C++26 a [concept template pack](../tests/conformance/cases/modules/semantic-concept-pack.cpp)
 can be the operand of a logical fold or supply arguments to another
@@ -712,6 +712,20 @@ can make a requirement false. [Declarators](../tests/conformance/cases/modules/s
 preserve references, pointers, cv-qualification and dependent array
 bounds. A [static data member](../tests/conformance/cases/modules/semantic-type-value.cpp)
 remains an expression operand of `sizeof`.
+
+For a dependent qualified-id such as `Box<T>::n`, the `type-member`
+node holds the member name and one qualifier. A simple `T::n` uses
+the parameter index. A [class or alias application](../tests/conformance/cases/modules/semantic-qualified-alias.cpp),
+[nested type path](../tests/conformance/cases/modules/semantic-qualified-nested.cpp)
+or [C++26 indexed type](../tests/conformance/cases/modules/semantic-qualified-directindex.cpp)
+uses a type pattern. The template name retains its
+[provider binding](../tests/conformance/cases/modules/semantic-qualified-shadow.cpp).
+The importer forms the class, checks access and looks up the member.
+An unparenthesized address can form a [member pointer](../tests/conformance/cases/modules/semantic-qualified-member.cpp).
+The image reader verifies the pack positions from the type in an enclosing
+[fold](../tests/conformance/cases/modules/semantic-qualified-pack.cpp)
+or [call expansion](../tests/conformance/cases/modules/semantic-qualified-arg.cpp).
+This support does not extend to arbitrary dependent member template-ids.
 
 A [forward declaration](../tests/conformance/cases/modules/semantic-template-incomplete.cpp)
 of a class template stores its class-key in `forward` and omits the
