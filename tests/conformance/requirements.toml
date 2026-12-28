@@ -4344,6 +4344,14 @@ positive = ["modules/semantic-concept-class-id", "modules/semantic-concept-templ
 negative = ["diagnostics/module-concept-class-argument"]
 boundary = ["modules/semantic-concept-class-head", "modules/semantic-concept-identity"]
 
+[charconv-input-rounding]
+clause = "charconv.from.chars"
+claim = "Round binary32 and binary64 significands from decimal and hexadecimal input, including halfway values, subnormals and underflow with an unchanged destination."
+support = "partial"
+years = [20, 23, 26]
+positive = ["library/charconv-significand", "library/charconv-hex"]
+boundary = ["library/charconv-significand-subnormal", "library/charconv-tie"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -13,6 +13,9 @@ struct natural {
     limb[0] = n;
     size = 1;
   }
+  word low_word() const {
+    return size == 1 ? limb[0] : (word(limb[1]) << 32) | limb[0];
+  }
   int width() const {
     unsigned top = limb[size - 1];
     int n = (size - 1) * 32;
@@ -82,11 +85,14 @@ struct natural {
 // precision, including the narrower significand of a subnormal.
 inline word rounded(natural &n, natural &d, int scale, int fraction, int bias,
                     bool sticky) {
-  int shift = n.width() - d.width();
+  int width = d.width();
+  int shift = n.width() - width;
   if (shift < 0)
     n.left(-shift);
-  else
+  else {
     d.left(shift);
+    width += shift;
+  }
   if (n.compare(d) < 0) {
     n.multiply(2);
     --shift;
@@ -99,15 +105,40 @@ inline word rounded(natural &n, natural &d, int scale, int fraction, int bias,
   int normal = exponent < 1 - bias ? 1 - bias : exponent;
   int bits = fraction + 1 + exponent - normal;
   word mantissa = 0;
-  for (int i = 0; i < bits; ++i) {
-    mantissa <<= 1;
-    if (n.compare(d) >= 0) {
-      ++mantissa;
-      n.subtract(d);
+  int half;
+  if (bits && width < 64) {
+    // Normalization gives d <= n < 2*d. The leading bit is one,
+    // and each remainder is below d. Shift in as many bits as fit
+    // in a word before the next division.
+    word divisor = d.low_word();
+    word remainder = n.low_word() - divisor;
+    mantissa = 1;
+    int left = bits - 1;
+    while (left && remainder) {
+      int take = left < 64 - width ? left : 64 - width;
+      remainder <<= take;
+      mantissa = (mantissa << take) | (remainder / divisor);
+      remainder %= divisor;
+      left -= take;
     }
-    n.multiply(2);
+    mantissa <<= left;
+    remainder *= 2;
+    half = remainder < divisor ? -1 : remainder > divisor ? 1 : 0;
+  } else {
+    for (int i = 0; i < bits; ++i) {
+      mantissa <<= 1;
+      if (n.compare(d) >= 0) {
+        ++mantissa;
+        n.subtract(d);
+        if (n.size == 1 && !n.limb[0]) {
+          mantissa <<= bits - i - 1;
+          break;
+        }
+      }
+      n.multiply(2);
+    }
+    half = n.compare(d);
   }
-  int half = n.compare(d);
   if (half > 0 || (half == 0 && (sticky || (mantissa & 1))))
     ++mantissa;
   // A carry into the all-ones exponent represents overflow. Preserve
