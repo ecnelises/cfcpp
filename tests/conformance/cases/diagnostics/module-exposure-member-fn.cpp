@@ -1,6 +1,6 @@
 /* cf-test
-purpose = "Reject an in-class member function definition in a module interface whose body exposes a TU-local variable"
-clauses = ["basic.link", "module.interface"]
+purpose = "Reject an explicitly inline in-class member function definition whose body exposes a TU-local variable."
+clauses = ["basic.link", "dcl.inline", "module.interface"]
 mode = "diagnose"
 code = "E.module.exposure"
 */
@@ -9,5 +9,5 @@ namespace {
 int secret = 7;
 }
 export struct Box {
-  int get() const { return secret; } // cf-fail
+  inline int get() const { return secret; } // cf-fail
 };

@@ -4152,8 +4152,8 @@ boundary = ["language/member-pointer-virtual", "language/virtual-secondary-resul
 clause = "dcl.inline"
 claim = "Ordinary in-class member and friend definitions in a named module can use TU-local helpers in their bodies. Explicit inline definitions remain subject to exposure checks."
 support = "partial"
-positive = ["modules/module-exposure-noninline-class"]
-negative = ["diagnostics/module-exposure-member-inline", "diagnostics/module-exposure-friend-inline"]
+positive = ["modules/module-exposure-noninline-class", "modules/module-exposure-member-fn"]
+negative = ["diagnostics/module-exposure-member-inline", "diagnostics/module-exposure-friend-inline", "diagnostics/module-exposure-member-fn"]
 boundary = ["modules/semantic-constexpr-methods"]
 
 [module-runtime-special-members]

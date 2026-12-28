@@ -315,6 +315,10 @@ implicit inline from the class context applies in the global module.
 Inside a named module an ordinary function body can use a translation-unit-local
 helper. Explicitly inline and constexpr definitions still undergo the
 exposure check. A function defaulted on its first declaration remains inline.
+The [ordinary member](../tests/conformance/cases/modules/units/expose_member_fn.cppm)
+and [explicit inline member](../tests/conformance/cases/diagnostics/module-exposure-member-fn.cpp)
+exercise both sides of the function-body exception in
+[basic.link](https://timsong-cpp.github.io/cppwp/n5050/basic.link).
 
 The [importer](../src/front/module_records.cpp)
 rebuilds virtual slots, resolves mutually recursive pointers and recomputes
