@@ -296,7 +296,8 @@ static string member_path(const Context &ctx, Record *r, const string &id,
   auto it = ctx.instances.find(r->type);
   return as_template && it != ctx.instances.end() ? it->second.name : r->name;
 }
-vector<string> Parser::paths(const string &name, bool as_template) const {
+vector<string> Parser::paths(const string &name, bool as_template,
+                             LookupKind kind, bool fixed_bases) const {
   vector<string> result;
   auto append = [&](string path) {
     if (hidden_header_name(path))
@@ -309,7 +310,8 @@ vector<string> Parser::paths(const string &name, bool as_template) const {
         auto r = it->second->record;
         if (!r->bases.empty()) {
           auto id = unqualified(path);
-          if (auto found = member_owner(r, id, peek().loc, as_template);
+          if (auto found = member_owner(r, id, peek().loc, as_template,
+                                        fixed_bases, kind);
               found && found != r)
             path = member_path(ctx, found, id, as_template);
         }
@@ -465,7 +467,7 @@ bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
   bool arguments = is("<");
   auto matches = [&](const string &name) {
     auto type = arguments
-                    ? template_type(name, id.loc, true)
+                    ? template_type(name, id.loc, true, LookupKind::TypeOnly)
                     : lookup_type(name, false, &id.loc, LookupKind::TypeOnly);
     if (!type || type->ref() || type->plain != target)
       return false;
@@ -695,6 +697,38 @@ Record *Parser::hiding_member(const Scope &scope, const string &name,
   return nullptr;
 }
 
+// [basic.lookup.general] In an ordinary lookup the nearest object or
+// function hides a type, even when the grammar already requires a type.
+// A class-key or nested-name-specifier instead uses type-only lookup.
+bool Parser::hides_type(const string &path,
+                        const SemanticContext &context) const {
+  if (auto it = ctx.globals.find(path);
+      it != ctx.globals.end() && !later_member(it->second) &&
+      context.visible(ctx.declarations.objects, path))
+    return true;
+  if (auto it = ctx.overloads.find(path); it != ctx.overloads.end())
+    for (auto f : it->second)
+      if (!f->ctor && !f->block_only && f->hidden_in.empty() &&
+          !later_member(f) && !context.excluded(path, f, context.definition))
+        return true;
+  if (auto it = ctx.generic.find(path); it != ctx.generic.end())
+    for (auto def : it->second)
+      if (!def->record && !def->alias && !def->is_concept &&
+          !def->friend_class && !def->guide && !def->constructor &&
+          !later_member(def) &&
+          !context.excluded(path, def, context.definition))
+        return true;
+  if (path.contains("::")) {
+    auto scope = ctx.names.find(scope_of(path));
+    if (scope != ctx.names.end() && scope->second->object()) {
+      auto field = scope->second->record->field(unqualified(path));
+      if (field && !field->is_base && !later_member(field))
+        return true;
+    }
+  }
+  return false;
+}
+
 Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
                        LookupKind kind) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
@@ -720,15 +754,18 @@ Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
                 unqualified(owner->name).starts_with(name + "<")))
     return owner->type;
   auto context = semantic_context();
+  const bool fixed = context.definition && !name.contains("::");
   for (auto &p : use || context.definition
-                     ? ordinary_paths(name, use, as_template, kind)
-                     : paths(name, as_template)) {
+                     ? ordinary_paths(name, use, as_template, kind, fixed)
+                     : paths(name, as_template, kind)) {
     if (static_initializer) {
       auto &declared = static_initializer->owner->declared_types;
       if (auto it = declared.find(p);
           it != declared.end() && it->second > static_initializer->declared_at)
         continue;
     }
+    if (kind == LookupKind::Ordinary && !as_template && hides_type(p, context))
+      return nullptr;
     if (ctx.names.contains(p) && context.visible(ctx.declarations.types, p))
       return ctx.names.at(p);
   }
@@ -1021,15 +1058,11 @@ bool Parser::type_start() const {
     if (auto items = pack(name))
       return items->empty() || lookup_type(items->front());
   auto context = semantic_context();
-  for (auto &path : ordinary_paths(name, nullptr, is("<", i))) {
-    if (ctx.globals.contains(path) &&
-        context.visible(ctx.declarations.objects, path))
+  for (auto &path :
+       ordinary_paths(name, nullptr, is("<", i), LookupKind::Ordinary,
+                      context.definition && !name.contains("::"))) {
+    if (hides_type(path, context))
       return false;
-    if (auto found = ctx.overloads.find(path); found != ctx.overloads.end())
-      for (auto f : found->second)
-        if (!f->ctor && !f->block_only && f->hidden_in.empty() &&
-            !context.excluded(path, f, context.definition))
-          return false;
     if (ctx.names.contains(path) &&
         context.visible(ctx.declarations.types, path))
       return true;

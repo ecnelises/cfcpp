@@ -240,6 +240,10 @@ Ty Parser::enclosed_type() {
     // In (bool(ns::f<I>())) the speculative function type would
     // require f to name a class template. Retry as an expression if
     // that lookup failed in the immediate context.
+    // An error in the instantiated class body is outside the
+    // tentative type-id. Retrying as an expression loses its location.
+    if (ex.code == "E.lookup.type" && !ex.notes.empty())
+      throw;
     if (ex.code != "E.parse" && ex.code != "E.lookup.type" &&
         !((ex.code == "E.splice.type" || ex.code == "E.splice.qualifier") &&
           !tokens[saved].is("typename")) &&
@@ -700,7 +704,8 @@ Expr Parser::primary() {
     // non-static data members through the ordinary implicit object and
     // unevaluated-operand checks before considering a functional cast.
     if (name.contains("::")) {
-      auto scope = lookup_type(scope_of(name));
+      auto scope =
+          lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
       if (scope && scope->object()) {
         auto id = unqualified(name);
         auto parent = member_owner(scope->record, id, t.loc);

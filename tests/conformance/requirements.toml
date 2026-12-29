@@ -6673,6 +6673,59 @@ support = "partial"
 positive = ["templates/class-binding-incomplete"]
 negative = ["diagnostics/class-binding-assertion", "diagnostics/class-binding-nonstatic", "diagnostics/class-binding-bound", "diagnostics/class-binding-alias", "diagnostics/class-binding-alignment", "diagnostics/class-binding-zero-layout"]
 
+[lookup-hidden-class-types]
+clause = "basic.lookup.unqual"
+claim = "Stop unqualified lookup for an ordinary type name when the class declares a non-type of the same name."
+support = "partial"
+positive = ["templates/hidden-type-global-static", "templates/hidden-type-global-field"]
+negative = ["diagnostics/hidden-type-static-alias", "diagnostics/hidden-type-field", "diagnostics/hidden-type-enumerator", "diagnostics/hidden-type-method", "diagnostics/hidden-type-static-method", "diagnostics/hidden-type-method-template", "diagnostics/hidden-type-ordinary", "diagnostics/hidden-type-nested", "diagnostics/hidden-type-nested-template"]
+boundary = ["templates/hidden-type-global-alias", "templates/hidden-type-global-function-template"]
+
+[lookup-hidden-inherited-types]
+clause = "basic.lookup.unqual"
+claim = "Consider members of non-dependent bases before enclosing scopes and exclude dependent bases at the template definition."
+support = "partial"
+positive = ["templates/hidden-type-dependent", "templates/hidden-type-dependent-argument"]
+negative = ["diagnostics/hidden-type-base", "diagnostics/hidden-type-base-static", "diagnostics/hidden-type-base-fixed", "diagnostics/hidden-type-base-specialization"]
+boundary = ["templates/hidden-type-base-tag"]
+
+[lookup-using-directive-types]
+clause = "basic.lookup.unqual"
+claim = "Consult nominated namespaces only after accounting for closer non-type members, including inherited members."
+support = "partial"
+positive = ["templates/hidden-type-using-dependent"]
+negative = ["diagnostics/hidden-type-using-field", "diagnostics/hidden-type-using-empty", "diagnostics/hidden-type-using-base", "diagnostics/hidden-type-using-function", "diagnostics/hidden-type-using-inline"]
+boundary = ["templates/hidden-type-using-qualifier"]
+
+[lookup-hidden-namespace-types]
+clause = "basic.lookup.unqual"
+claim = "Respect ordinary lookup of non-types at block and namespace scope while leaving hidden friends invisible to ordinary lookup."
+support = "partial"
+positive = ["templates/hidden-type-friend", "templates/hidden-type-friend-dependent"]
+negative = ["diagnostics/hidden-type-namespace", "diagnostics/hidden-type-namespace-function", "diagnostics/hidden-type-local-alias", "diagnostics/hidden-type-ordinary-function", "diagnostics/hidden-type-ordinary-enum", "diagnostics/hidden-type-namespace-variable-template"]
+boundary = ["templates/hidden-type-block-extern", "templates/hidden-type-constant"]
+
+[lookup-hidden-tag-types]
+clause = "basic.lookup.elab"
+claim = "Look past non-type declarations for an elaborated class or enum name, including a type in a base class or an enclosing namespace."
+support = "partial"
+positive = ["templates/hidden-type-tag-alias", "templates/hidden-type-tag-function", "templates/hidden-type-tag-inherited", "templates/hidden-type-tag-namespace", "templates/hidden-type-tag-function-template"]
+boundary = ["templates/hidden-type-tag-friend", "templates/hidden-type-tag-enum", "templates/hidden-type-tag-block-function", "templates/hidden-type-tag-local"]
+
+[lookup-hidden-scope-qualifiers]
+clause = "basic.lookup.qual"
+claim = "Allow a name before the scope operator to designate a type even when an intervening non-type has the same spelling."
+support = "partial"
+positive = ["templates/hidden-type-qualifier-template", "templates/hidden-type-qualifier-static", "templates/hidden-type-qualifier-inherited", "templates/hidden-type-qualifier-namespace", "templates/hidden-type-qualifier-block", "templates/hidden-type-qualifier-member"]
+boundary = ["templates/hidden-type-qualifier-member-function", "templates/hidden-type-qualifier-enum"]
+
+[lookup-hidden-template-id]
+clause = "temp.names"
+claim = "Perform ordinary lookup of a simple template name before the opening angle bracket, even when the template-id is followed by the scope operator."
+support = "partial"
+positive = ["templates/hidden-type-template-global"]
+negative = ["diagnostics/hidden-type-template-class", "diagnostics/hidden-type-template-alias", "diagnostics/hidden-type-template-qualifier", "diagnostics/hidden-type-template-alias-qualifier"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

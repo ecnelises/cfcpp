@@ -33,7 +33,7 @@ Ty Parser::record(bool define) {
   string name = !unnamed ? qualified_id()
                          : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
-  Ty t = lookup_type(name);
+  Ty t = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
   // The definition of a global-module template can have a different
   // lexical prefix from its first declaration. Complete the type already
   // formed for this specialization, including in a replayed class body.
@@ -572,7 +572,7 @@ Ty Parser::enumeration(bool define) {
   if (owner && owner->anonymous_union && define && (body || is(";")))
     diagnostic(loc, "nested enum declaration in an anonymous union",
                "E.union.anonymous");
-  Ty t = lookup_type(id);
+  Ty t = lookup_type(id, false, nullptr, LookupKind::TypeOnly);
   if (module_scope && define && (body || is(";")))
     check_header_tag(full, loc);
   bool same_scope = t && t->name == full;

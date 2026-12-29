@@ -239,7 +239,9 @@ void Parser::require_type_access(const string &name, const Loc &loc,
   Record *lookup_record = owner;
   if (name.contains("::")) {
     lookup_record = nullptr;
-    if (auto scope = lookup_type(scope_of(name)); scope && scope->object())
+    if (auto scope =
+            lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
+        scope && scope->object())
       lookup_record = scope->record;
   }
   for (const auto &path : paths(name, as_template)) {
@@ -328,7 +330,8 @@ bool Parser::friend_type(Record &record, Template *pattern) {
         pos = start;
         return false;
       }
-      type = is("<") ? template_type(name, loc, true) : lookup_type(name);
+      type = is("<") ? template_type(name, loc, true, LookupKind::TypeOnly)
+                     : lookup_type(name, false, nullptr, LookupKind::TypeOnly);
     } else {
       if (key.id() && pack(key.text) && (is(";", 1) || is(",", 1)))
         diagnostic(loc, "unexpanded friend type pack", "E.template.pack");

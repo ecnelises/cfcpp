@@ -3354,47 +3354,74 @@ void Parser::name_instance(const Template &def, const string &key) {
   pos = saved;
 }
 
-Ty Parser::template_type(string name, Loc loc, bool name_only) {
+// [temp.names] The identifier in M<T>:: is followed by '<', not
+// '::'. Ordinary lookup may find a non-type before an outer template.
+// Keep the same search for a template-id and a deduction placeholder.
+vector<Template *> Parser::type_templates(const string &name, const Loc &loc,
+                                          LookupKind kind) const {
+  if (kind == LookupKind::Ordinary && !name.contains("::"))
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+      if (it->names.contains(name))
+        break;
+      if (it->vars.contains(name) || it->block_functions.contains(name) ||
+          it->using_functions.contains(name))
+        return {};
+    }
+  auto context = semantic_context();
+  bool fixed = context.definition && !name.contains("::");
+  for (auto &path : ordinary_paths(name, &loc, true, kind, fixed)) {
+    if (kind == LookupKind::Ordinary && hides_type(path, context))
+      return {};
+    if (auto it = ctx.generic.find(path); it != ctx.generic.end()) {
+      vector<Template *> candidates;
+      for (auto def : it->second)
+        if (((def->record && !def->partial) || def->alias) &&
+            !later_member(def))
+          candidates.push_back(def);
+      if (!candidates.empty())
+        return candidates;
+    }
+  }
+  return {};
+}
+
+Ty Parser::template_type(string name, Loc loc, bool name_only,
+                         LookupKind kind) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   auto site = peek().template_site;
   auto args = template_args();
   std::unique_ptr<Parser> use;
-  if (auto type = lookup_type(name, true); type && type->k == K::Deduced) {
+  if (auto type = lookup_type(name, true, nullptr, kind);
+      type && type->k == K::Deduced) {
     if (type->deduction && type->deduction->variable)
       diagnostic(loc, "expected a type template", "E.template");
     use = parameter_arguments(name, args, loc);
     name = "::" + type->name;
   }
-  for (auto &path : paths(name, true))
-    if (ctx.generic.contains(path)) {
-      auto patterns = ctx.generic.at(path);
-      for (auto def : patterns)
-        if ((def->record && !def->partial) || def->alias) {
-          require_access(def->owner, def->access, def->name, loc);
-          Parser p(ctx, def->record ? Tokens{} : def->body);
-          p.template_depth = template_depth + 1;
-          p.scopes = scopes;
-          p.ns = scope_name();
-          p.push();
-          vector<TemplateDefault> defaults;
-          FunctionDeduction state{false};
-          if (site)
-            state.defaults = &defaults;
-          auto key =
-              p.bind(*def, args, {}, loc, use ? *use : *this, nullptr, &state);
-          if (key.empty())
-            continue;
-          auto type = def->record ? p.name_class(*def, key, loc)
-                                  : p.instantiate_class(*def, key, loc);
-          if (!name_only || is("::"))
-            complete_class(type, loc);
-          if (!defaults.empty())
-            DefinitionIndex::remember_template_id(ctx, site, loc, *def,
-                                                  std::move(defaults));
-          return type;
-        }
-    }
+  for (auto def : type_templates(name, loc, kind)) {
+    require_access(def->owner, def->access, def->name, loc);
+    Parser p(ctx, def->record ? Tokens{} : def->body);
+    p.template_depth = template_depth + 1;
+    p.scopes = scopes;
+    p.ns = scope_name();
+    p.push();
+    vector<TemplateDefault> defaults;
+    FunctionDeduction state{false};
+    if (site)
+      state.defaults = &defaults;
+    auto key = p.bind(*def, args, {}, loc, use ? *use : *this, nullptr, &state);
+    if (key.empty())
+      continue;
+    auto type = def->record ? p.name_class(*def, key, loc)
+                            : p.instantiate_class(*def, key, loc);
+    if (!name_only || is("::"))
+      complete_class(type, loc);
+    if (!defaults.empty())
+      DefinitionIndex::remember_template_id(ctx, site, loc, *def,
+                                            std::move(defaults));
+    return type;
+  }
   diagnostic(loc, "no matching class template '" + name + "'", "E.template");
 }
 // [over.match.funcs] An unconditionally explicit constructor or conversion

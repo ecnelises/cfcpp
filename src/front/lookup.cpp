@@ -448,8 +448,9 @@ std::optional<string> Parser::namespace_target(const string &name,
 // A using-declaration can give the same entity several paths.
 // Different functions still belong to one overload set.
 vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
-                                      bool as_template, LookupKind kind) const {
-  auto chain = paths(name, as_template);
+                                      bool as_template, LookupKind kind,
+                                      bool fixed_bases) const {
+  auto chain = paths(name, as_template, kind, fixed_bases);
   bool qualified = name.contains("::");
   auto limit = definition_epoch();
   if (ctx.namespace_uses.empty() && ctx.inline_namespaces.empty() &&
@@ -473,7 +474,10 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
   for (auto &path : chain) {
     auto scope = scope_of(path);
     if (!scope.empty() && !ctx.namespaces.contains(scope)) {
-      if (visible(path))
+      // A non-static field has no namespace table entry. It still
+      // stops unqualified lookup before a using-directive takes effect.
+      if (visible(path) ||
+          (kind == LookupKind::Ordinary && hides_type(path, context)))
         return chain;
       continue;
     }

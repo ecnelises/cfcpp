@@ -248,11 +248,11 @@ void Parser::using_decl() {
         string prefix = type ? "::" + type->plain->name
                              : (r.name.empty() ? "::" : "::" + r.name);
         auto name = qualified_id(false, nullptr, nullptr, nullptr, 0, prefix);
-        type = lookup_type(name);
+        type = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
       }
     } else {
       auto name = qualified_id();
-      type = lookup_type(name);
+      type = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
     }
     if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
       diagnostic(loc, "using enum requires a defined enumeration",
@@ -643,7 +643,7 @@ void Parser::item(bool direct_linkage) {
       auto qualifier =
           qualified_id(false, nullptr, nullptr, nullptr, pos + sep);
       need("::");
-      auto scope = lookup_type(qualifier);
+      auto scope = lookup_type(qualifier, false, nullptr, LookupKind::TypeOnly);
       if (!scope || !scope->object() || !scope->record->complete)
         diagnostic(loc, "expected a complete class", "E.member.definition");
       owner = scope->record;
@@ -967,7 +967,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       if (!abbreviated_declaration(d, spec, declaration_start)) {
         auto previous = owner;
         if (!owner && d.name.contains("::"))
-          if (auto scope = lookup_type(scope_of(d.name));
+          if (auto scope = lookup_type(scope_of(d.name), false, nullptr,
+                                       LookupKind::TypeOnly);
               scope && scope->object())
             owner = scope->record;
         auto f = function(d, spec);

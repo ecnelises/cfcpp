@@ -184,7 +184,8 @@ Expr Parser::named(string name, Loc loc) {
   // member without an object. Preserve the declared type for decltype.
   if (name.contains("::") && (unevaluated || self)) {
     auto id = unqualified(name);
-    auto scope = lookup_type(scope_of(name));
+    auto scope =
+        lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
     if (scope && scope->object())
       if (auto base = member_owner(scope->record, id, loc))
         if (auto field = lookup_field(base, id, loc)) {
@@ -231,7 +232,8 @@ Expr Parser::named(string name, Loc loc) {
     auto record = type->record;
     auto id = name;
     if (name.contains("::")) {
-      auto qualifier = lookup_type(scope_of(name));
+      auto qualifier =
+          lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
       if (qualifier && qualifier->object() &&
           record->offset_to(qualifier->record, false) >= 0) {
         record = qualifier->record;
@@ -431,7 +433,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     object->access_through = through;
   };
   if (qualified_call) {
-    auto selected = lookup_type(scope_of(name));
+    auto selected =
+        lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
     if (!selected || !selected->object())
       diagnostic(loc, "invalid member qualifier");
     naming = owner_type = selected->record;

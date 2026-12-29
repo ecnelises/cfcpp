@@ -265,7 +265,9 @@ class Parser {
   bool accessible(Record *declaring, Access access,
                   Record *through = nullptr) const;
   bool accessible_base(Record *derived, Record *base) const;
-  vector<string> paths(const string &name, bool as_template = false) const;
+  vector<string> paths(const string &name, bool as_template = false,
+                       LookupKind kind = LookupKind::Ordinary,
+                       bool fixed_bases = false) const;
   vector<string> inline_namespace_set(const string &root) const;
   vector<Template *> nominable_templates(const string &name) const;
   vector<Template *> declarator_templates(const string &name,
@@ -276,7 +278,11 @@ class Parser {
                   unsigned limit, LookupKind kind = LookupKind::Ordinary) const;
   vector<string> ordinary_paths(const string &name, const Loc *use,
                                 bool as_template = false,
-                                LookupKind kind = LookupKind::Ordinary) const;
+                                LookupKind kind = LookupKind::Ordinary,
+                                bool fixed_bases = false) const;
+  bool hides_type(const string &path, const SemanticContext &context) const;
+  vector<Template *> type_templates(const string &name, const Loc &loc,
+                                    LookupKind kind) const;
   struct MemberId {
     Ty conversion = nullptr;
     Ty destructor = nullptr;
@@ -341,7 +347,7 @@ class Parser {
   bool type_start() const;
   bool decl_start() const;
   Ty specifiers(Spec &spec, bool allow_definition = false,
-                bool name_only = false);
+                bool name_only = false, LookupKind kind = LookupKind::Ordinary);
   Ty type_id(bool name_only = false);
   Ty enclosed_type();
   int alignment_specifier(const Loc &loc);
@@ -744,7 +750,8 @@ class Parser {
   string bind(const Template &def, TemplateArguments args,
               const Args &call_args, Loc loc, const Parser &use,
               Ty address_target = nullptr, FunctionDeduction *state = nullptr);
-  Ty template_type(string name, Loc loc, bool name_only = false);
+  Ty template_type(string name, Loc loc, bool name_only = false,
+                   LookupKind kind = LookupKind::Ordinary);
   Ty name_class(const Template &def, const string &key, Loc loc);
   void complete_class(Ty type, const Loc &loc) const;
   std::optional<std::pair<const Template *, Scope>>

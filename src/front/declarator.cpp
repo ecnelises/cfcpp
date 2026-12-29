@@ -113,7 +113,8 @@ void Parser::windows_declspec(Spec &spec, bool class_head) {
   }
 }
 
-Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
+Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
+                      LookupKind kind) {
   Depth guard(*this);
   bool c = false, v = false, sg = false, us = false;
   bool sized = false;
@@ -294,21 +295,14 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
     // Access checking must repeat lookup in the same context. Distinct
     // injected base names can denote one primary template [temp.local].
     bool as_template = is("<");
-    t = as_template ? template_type(name, where, name_only)
-                    : lookup_type(name, false, &where);
+    t = as_template ? template_type(name, where, name_only, kind)
+                    : lookup_type(name, false, &where, kind);
     if (t)
       require_type_access(name, where, as_template);
     if (!t)
-      for (auto &path : paths(name))
-        if (ctx.generic.contains(path)) {
-          for (auto spec : ctx.generic.at(path))
-            if ((spec->record && !spec->partial) || spec->alias) {
-              t = spec->placeholder(ty);
-              break;
-            }
-          if (t)
-            break;
-        }
+      if (auto candidates = type_templates(name, where, kind);
+          !candidates.empty())
+        t = candidates.front()->placeholder(ty);
     if (!t)
       diagnostic(where, "unknown type '" + name + "'", "E.lookup.type");
   }
@@ -348,7 +342,7 @@ Ty Parser::pointer_ops(Ty t) {
     if (!is("*") && !is("&") && !is("&&")) {
       auto loc = peek().loc;
       auto name = qualified_id();
-      auto type = lookup_type(name);
+      auto type = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
       if (!type || !type->object() || t->k == K::Void || t->ref())
         diagnostic(loc, "invalid pointer-to-member type", "E.member.type");
       member_of = type->record;
@@ -539,7 +533,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   if (is("(")) {
     auto previous = owner;
     if (!owner && d.name.contains("::"))
-      if (auto scope = lookup_type(scope_of(d.name)); scope && scope->object())
+      if (auto scope = lookup_type(scope_of(d.name), false, nullptr,
+                                   LookupKind::TypeOnly);
+          scope && scope->object())
         owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {

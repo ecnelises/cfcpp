@@ -396,9 +396,9 @@ void Parser::instantiate_record(Instantiation kind, Loc loc) {
     SpecializationDeclarator access{specialization_declarator};
     auto name = qualified_id();
     if (is("<")) {
-      type = template_type(name, loc);
+      type = template_type(name, loc, false, LookupKind::TypeOnly);
     } else {
-      type = lookup_type(name);
+      type = lookup_type(name, false, &loc, LookupKind::TypeOnly);
       if (!type || !type->object() || !type->record->enclosing ||
           !enclosing_template_heads(type->record->enclosing))
         diagnostic(loc, "expected a class template-id",
