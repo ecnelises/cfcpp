@@ -12,6 +12,10 @@ and the [implementation guide](status.md) for feature limits.
 
 ## Windows x64 handoff
 
+Windows tables use the current `x86_64-windows-gnu` label for the original
+GNU ABI. Earlier reports stored the shorter name `x86_64-windows`.
+See the [target migration notes](windows.md#windows-on-x64).
+
 An MSVC Release build of `6139fbd2` on x64 Windows passed all 52,006 VM
 observations from 11,817 sources. C++20 accounted for 14,457, C++23 for
 16,756 and C++26 for 20,793. Both `-O0` and `-O2` ran for executable
@@ -258,7 +262,7 @@ The following totals include these checks.
 
 | Target and outcome | C++20 | C++23 | C++26 | Total |
 | --- | ---: | ---: | ---: | ---: |
-| `x86_64-windows` pass | 17,415 | 19,632 | 24,082 | 61,129 |
+| `x86_64-windows-gnu` pass | 17,415 | 19,632 | 24,082 | 61,129 |
 | `x86_64-windows-msvc` pass | 17,408 | 19,625 | 24,075 | 61,108 |
 | `x86_64-windows-msvc` execution error | 7 | 7 | 7 | 21 |
 
@@ -340,7 +344,7 @@ defined in the class template.
 At `656f6419`, 208 files exercised lookup during a class template
 definition, earlier explicit and partial specializations, nested
 injected names and [default template arguments](../tests/conformance/cases/templates/definition-default-type.cpp).
-The VM, `x86_64-windows` and `x86_64-windows-msvc` each passed all
+The VM, `x86_64-windows-gnu` and `x86_64-windows-msvc` each passed all
 973 observations. Each target ran 698 executables at O0 or O2
 and checked 275 diagnostics, including the marked source lines.
 The totals by edition were 313 in C++20 and 330 in each later mode.
@@ -371,7 +375,7 @@ the compiler and headers from the corresponding run. MSVC used the same
 | Tool and target | Executions passed | Diagnostic checks passed | All observations passed |
 | --- | ---: | ---: | ---: |
 | cfcpp VM | 1,758 | 471 | 2,229 / 2,229 |
-| cfcpp `x86_64-windows` | 1,758 | 471 | 2,229 / 2,229 |
+| cfcpp `x86_64-windows-gnu` | 1,758 | 471 | 2,229 / 2,229 |
 | cfcpp `x86_64-windows-msvc` | 1,758 | 471 | 2,229 / 2,229 |
 | MSVC 19.52 reference | 807 | 249 | 1,056 / 1,350 |
 
@@ -455,7 +459,7 @@ verification checks and 48,578 attempted executions.
 
 | Target | C++20 | C++23 | C++26 | All editions |
 | --- | ---: | ---: | ---: | ---: |
-| `x86_64-windows` | 15,958/15,958 | 18,175/18,175 | 22,337/22,337 | 56,470/56,470 |
+| `x86_64-windows-gnu` | 15,958/15,958 | 18,175/18,175 | 22,337/22,337 | 56,470/56,470 |
 | `x86_64-windows-msvc` | 15,951/15,958 | 18,168/18,175 | 22,330/22,337 | 56,449/56,470 |
 | `x86_64-linux` | 15,958/15,958 | 18,175/18,175 | 22,337/22,337 | 56,470/56,470 |
 
@@ -478,7 +482,7 @@ attempted executions.
 | Target | C++20 | C++23 | C++26 | All editions |
 | --- | ---: | ---: | ---: | ---: |
 | VM | 15,331/15,331 | 17,639/17,639 | 21,837/21,837 | 54,807/54,807 |
-| `x86_64-windows` | 14,489/14,489 | 16,705/16,705 | 20,687/20,687 | 51,881/51,881 |
+| `x86_64-windows-gnu` | 14,489/14,489 | 16,705/16,705 | 20,687/20,687 | 51,881/51,881 |
 | `x86_64-windows-msvc` | 14,482/14,489 | 16,698/16,705 | 20,680/20,687 | 51,860/51,881 |
 | `x86_64-linux` | 14,489/14,489 | 16,705/16,705 | 20,687/20,687 | 51,881/51,881 |
 
@@ -673,7 +677,7 @@ profile preserves the direct base address in both operations.
 
 ## Class initialization on Windows x64
 
-These focused runs covered the VM, `x86_64-windows` and
+These focused runs covered the VM, `x86_64-windows-gnu` and
 `x86_64-windows-msvc` across the three editions. Each passing total
 includes translation checks as well as execution at both optimization
 levels. The sources and configurations overlap.

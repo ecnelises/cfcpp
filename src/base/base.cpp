@@ -64,8 +64,8 @@ string Target::name() const {
     return "wasm64";
   if (arch == VM)
     return "vm";
-  if (abi == MSVC)
-    return "x86_64-windows-msvc";
+  if (windows_x64())
+    return abi == MSVC ? "x86_64-windows-msvc" : "x86_64-windows-gnu";
   return string(arch == X64     ? "x86_64"
                 : arch == ARM64 ? "aarch64"
                                 : "riscv64") +
@@ -85,6 +85,10 @@ string Target::format() const {
   return os == Linux ? "elf" : os == Darwin ? "mach-o" : "coff";
 }
 Result<Target> Target::parse(string name) {
+  if (name == "x86_64-windows")
+    return failure("ambiguous target 'x86_64-windows': choose "
+                   "'x86_64-windows-gnu' or 'x86_64-windows-msvc'",
+                   "E.driver.target.abi");
   if (name == "wasm64-unknown-unknown")
     name = "wasm64";
   if (name == "cfcpp-vm" || name == "vm64")
@@ -102,8 +106,8 @@ Result<Target> Target::parse(string name) {
     if (target.abi == MSVC && name == a + "-pc-windows-msvc")
       return target;
     if (target.os == Windows && target.abi == Default &&
-        (name == n + "-gnu" || name == a + "-w64-mingw32" ||
-         name == a + "-pc-windows-gnu"))
+        (name == a + "-windows-gnu" || name == a + "-w64-mingw32" ||
+         name == a + "-w64-windows-gnu" || name == a + "-pc-windows-gnu"))
       return target;
     if (target.os == Darwin && name == a + "-apple-darwin")
       return target;

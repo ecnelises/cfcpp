@@ -1,3 +1,4 @@
+#include "base/image_target.hpp"
 #include "front/modules.hpp"
 #include <algorithm>
 
@@ -159,7 +160,7 @@ ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
            "E.module.import_only");
     if (!import_only && image.at("format").str() != "cfcpp.bmi/1")
       fail(loc, "unsupported module interface format", "E.module.image");
-    if (image.at("target").str() != opt.target.name())
+    if (image_target_name(image) != opt.target.name())
       fail(loc, "interface target does not match this compilation",
            "E.module.target");
     auto dialect = Dialect::from_ir(image);

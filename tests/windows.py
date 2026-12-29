@@ -23,7 +23,7 @@ def run(*command, data=b"", expected=0, env=None, stderr=False):
 def check_imports(driver, exe, host):
     # An ordinary link consumes the prebuilt imports with one linker
     # invocation. Link a PE for each architecture, run only the host one.
-    for target, machine in (("x86_64-windows", 0x8664), ("aarch64-windows", 0xaa64)):
+    for target, machine in (("x86_64-windows-gnu", 0x8664), ("aarch64-windows", 0xaa64)):
         log = run(driver, "-v", "--target=" + target, "-", "-o", exe,
                   data=b"int main() { return 42; }", stderr=True)
         assert b"/def:" not in log and log.count(b"cfcpp-imports") == 3, log
@@ -626,7 +626,7 @@ int main() {
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
-    assert host in ("x86_64-windows", "aarch64-windows"), host
+    assert host in ("x86_64-windows-gnu", "aarch64-windows"), host
     with tempfile.TemporaryDirectory(prefix="cfcpp win ") as tmp, chdir(tmp):
         source = Path("源 file.cpp")
         source.write_bytes(b'#include <cstddef>\r\n'
@@ -671,9 +671,9 @@ int main(int argc, char **argv) {
         assert run(exe, "a b", expected=42).splitlines() == [b"a b", b"done"]
         check_imports(driver, exe, host)
         check_startup(driver, exe)
-        if host == "x86_64-windows":
+        if host == "x86_64-windows-gnu":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 check_executable_options(driver, exe, "--target=" + target)
                 check_ucrt_string_compare(driver, exe, "--target=" + target)
                 check_service_headers(driver, exe, "--target=" + target)

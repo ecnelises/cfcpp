@@ -34,6 +34,8 @@ ctest --test-dir build-win -j 2 --output-on-failure
 
 The Windows driver uses the configured MSVC linker by default. Use `--ld=path` to select another linker and `-shared` to build an [x64 DLL and import library](docs/windows.md#dynamic-libraries). Run the Python tools as `python build-win/bin/cfcpp-verify.py` and `python build-win/bin/cfcpp-sysroot.py`.
 
+Select `--target=x86_64-windows-gnu` or `--target=x86_64-windows-msvc` for Windows x64. The default on an x64 Windows host is the GNU profile. `cfcpp-cl` selects the MSVC profile and accepts [a subset of CL options](docs/windows.md#driver-options). See the [Ninja toolchain](cmake/cfcpp.cmake) for C++ projects using CMake.
+
 The [CMake build](CMakeLists.txt) splits the compiler into layered library targets (`cfcpp_base`, `cfcpp_ir`, `cfcpp_front`, `cfcpp_engine`, `cfcpp_backend`) and, with MSVC, upstream Clang or GCC providing dependency scanning, builds layered C++23 named module libraries (`cfcpp_base_modules`, `cfcpp_ir_modules`, `cfcpp_front_modules`, `cfcpp_backend_modules`, `cfcpp_engine_modules`, `cfcpp_tools_modules`, and the `cfcpp_modules` umbrella) exporting `cfcpp.base` (`:core`, `:project`, `:observe`), `cfcpp.ir` (`:model`, `:analysis`, `:vm`), `cfcpp.front` (`:pp`, `:ast`, `:reflection`, `:odr`, `:parser`, `:modules`, `:lower`), `cfcpp.backend` (`:object`, `:codegen`), `cfcpp` (`:engine`, `:protocol`), and `cfcpp.tools` (`:fs`, `:link`).
 
 For example, with Clang and Ninja, use the following commands.
@@ -103,7 +105,7 @@ Run `cfcpp --run -std=c++23 examples/generator.cpp` for an [in-order binary tree
 | `x86_64-linux` | ELF64 | Native GNU ld and glibc |
 | `aarch64-linux`, `riscv64-linux` | ELF64 | ld.lld, QEMU user mode, and target glibc |
 | `aarch64-darwin` | Mach-O | Native Apple ld and libSystem on Apple Silicon. Cross-host tests use ld64.lld and Unicorn. |
-| `x86_64-windows`, `aarch64-windows` | COFF and PE32+ | link.exe or lld-link, MinGW-w64/UCRT-oriented imports, native x64 execution and Unicorn |
+| `x86_64-windows-gnu`, `aarch64-windows` | COFF and PE32+ | link.exe or lld-link, MinGW-w64/UCRT-oriented imports, native x64 execution and Unicorn |
 | `x86_64-windows-msvc` | COFF and PE32+ | [Microsoft x64 ABI subset](docs/windows.md), MSVC and Windows SDK libraries, native mixed-object tests |
 | `wasm64` | WebAssembly Memory64 | [Experimental freestanding modules](docs/wasm.md), single-threaded |
 | `vm` | Verified VM image | cfcpp-vm. See [VM semantics and limitations](docs/vm.md) |

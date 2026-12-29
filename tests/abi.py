@@ -15,7 +15,7 @@ TRIPLES = {
     "aarch64-linux": "aarch64-linux-gnu",
     "riscv64-linux": "riscv64-linux-gnu",
     "aarch64-darwin": "arm64-apple-macos11",
-    "x86_64-windows": "x86_64-w64-windows-gnu",
+    "x86_64-windows-gnu": "x86_64-w64-windows-gnu",
     "x86_64-windows-msvc": "x86_64-pc-windows-msvc",
     "aarch64-windows": "aarch64-w64-windows-gnu",
 }
@@ -56,7 +56,7 @@ def compare(args):
     cl = Path(args.reference).stem.lower() == "cl"
     if cl:
         targets = args.targets or ["x86_64-windows-msvc"]
-        if set(targets) - {"x86_64-windows", "x86_64-windows-msvc"}:
+        if set(targets) - {"x86_64-windows-gnu", "x86_64-windows-msvc"}:
             raise ValueError("use the x64 cl toolchain and an x64 Windows target")
         info = subprocess.run([args.reference], capture_output=True, text=True,
                               errors="replace", timeout=10)

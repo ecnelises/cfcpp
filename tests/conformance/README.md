@@ -180,7 +180,7 @@ Supports target prefixes containing `lib/crt1.o` directly and Debian cross-insta
 
 On Apple Silicon, `--targets vm,host` selects the checked VM and native Darwin. The native runner uses system `ld`, dyld and libSystem. Use `make darwin` for additional split-object and mixed-compiler tests.
 
-On x64 Windows, `--targets x86_64-windows,x86_64-windows-msvc` runs both
+On x64 Windows, `--targets x86_64-windows-gnu,x86_64-windows-msvc` runs both
 [native ABI profiles](../../docs/windows.md). Hosted filesystem tests
 can request `filesystem_links = true` to check the host's link privileges
 independently of the implementation. Their native Windows observations
@@ -321,7 +321,7 @@ Clause test `--filter '/bitset-'` See also proxy references, shifts, conversions
 
 ~~~sh
 make ratio RATIO_FLAGS='--standard 26 --target vm --count 512 --seed 314159'
-make ratio RATIO_FLAGS='--standard 20 --target x86_64-windows --count 128 --seed 271828'
+make ratio RATIO_FLAGS='--standard 20 --target x86_64-windows-gnu --count 128 --seed 271828'
 ~~~
 
 Report `build/ratio.json` retains a summary of the target, version, seed, count, compiler, and generated source code. The target is 64-bit `intmax_t`. The [score implementation](../../lib/c++/include/__cf/ratio_arithmetic) stores the product and difference using two unsigned words. The denominator is first reduced by the greatest common divisor, and then reducible factors are eliminated from the sum or difference. Comparison uses double-word cross-products, including the case where [the two products differ by only 1](cases/library/ratio-neighbor.cpp). The actually declarable SI ratios range from `atto` to `exa`.

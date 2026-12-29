@@ -1,3 +1,4 @@
+#include "base/image_target.hpp"
 #include "front/odr.hpp"
 #include <bit>
 #include <climits>
@@ -123,7 +124,7 @@ void DefinitionIndex::read(const CompileRequest &request, const string &path) {
     const auto &image = *data;
     if (image.at("format").str() != "cfcpp.odr/1")
       fail(loc, "unsupported definition index format", "E.odr.image");
-    if (image.at("target").str() != request.target.name())
+    if (image_target_name(image) != request.target.name())
       fail(loc, "definition index target mismatch", "E.odr.target");
     auto dialect = Dialect::from_ir(image);
     if (!dialect || *dialect != request.dialect ||

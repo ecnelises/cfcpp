@@ -38,6 +38,66 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_explicit_windows_target(self):
+        old = "x86_64-windows"
+        gnu = old + "-gnu"
+        msvc = old + "-msvc"
+        names = tool("", "--list-targets").splitlines()
+        self.assertNotIn(old, names)
+        self.assertIn(gnu, names)
+        self.assertIn(msvc, names)
+        self.assertNotEqual(json.loads(tool("", "--version", "--json"))["host"], old)
+        for name in ("", "fe", "check", "opt", "vm", "codegen", "cl", "scan-deps"):
+            error = tool(name, "--target=" + old, "--json", "--version", ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.driver.target.abi")
+            self.assertIn(gnu, error)
+            self.assertIn(msvc, error)
+        for flags in (["--target", old], ["-target", old], ["-target=" + old],
+                      ["--target=" + old, "--target=" + gnu]):
+            self.assertIn("E.driver.target.abi", tool("", *flags, "--version", ok=False))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "options").write_text("--target=" + old + " -c missing.cpp -o obj")
+            self.assertIn("E.driver.target.abi", tool("", "@options", ok=False, cwd=base))
+            self.assertFalse((base / "obj").exists())
+
+    def test_legacy_windows_artifacts(self):
+        old = "x86_64-windows"
+        gnu = "--target=" + old + "-gnu"
+        msvc = "--target=" + old + "-msvc"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            def historical(file):
+                path = base / file
+                image = json.loads(path.read_bytes())
+                self.assertEqual(image["target"], old + "-gnu")
+                image["target"] = old
+                path.write_text(json.dumps(image))
+
+            tool("fe", gnu, "-", "-o", "old.cfir", input="int main(){return 42;}", cwd=base)
+            historical("old.cfir")
+            module = json.loads(tool("opt", "old.cfir", cwd=base))
+            self.assertEqual(module["target"], old + "-gnu")
+            self.assertEqual(json.loads(tool("vm", "old.cfir", cwd=base))["result"], 42)
+            tool("", gnu, "-c", "old.cfir", cwd=base)
+            error = tool("", msvc, "-c", "old.cfir", cwd=base, ok=False)
+            self.assertIn("input target does not match", error)
+            (base / "m.cppm").write_text("export module M;\nexport int answer(int);\n")
+            (base / "client.cpp").write_text("import M;\nstatic_assert(sizeof(answer(0)) == 4);\n")
+            for mode in ([], ["--module-import-only"], ["--module-semantic-only"]):
+                tool("", gnu, "--precompile", *mode, "m.cppm", "-o", "M.cfmi", cwd=base)
+                historical("M.cfmi")
+                flags = ("--module-file=M.cfmi", "-fsyntax-only", "client.cpp")
+                tool("", gnu, *flags, cwd=base)
+                self.assertIn("E.module.target", tool("", msvc, *flags, cwd=base, ok=False))
+            tool("", gnu, "-fsyntax-only", "--odr-output=old.cfodr", "-",
+                 input="int value() { return 42; }", cwd=base)
+            historical("old.cfodr")
+            tool("", gnu, "-fsyntax-only", "old.cfodr", cwd=base)
+            self.assertIn("E.odr.target", tool("", msvc, "-fsyntax-only", "old.cfodr",
+                                               cwd=base, ok=False))
+
     def test_dependency_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -82,7 +142,7 @@ class Driver(unittest.TestCase):
             self.assertIn("data.bin", (base / "a file.d").read_text())
             self.assertNotIn("data.bin", (base / "other.d").read_text())
             for opts in (["-MF", "a.d"], ["-MMD", "-MF", "other.cpp"],
-                         ["-MD", "-MF", "other.obj", "--target=x86_64-windows"],
+                         ["-MD", "-MF", "other.obj", "--target=x86_64-windows-gnu"],
                          ["-MD", "-MFsame.d", src.name], ["-MMD", "-MQ", ""]):
                 with self.subTest(opts=opts):
                     self.assertIn("E.driver", tool("", "-c", "other.cpp", *opts,
@@ -170,7 +230,7 @@ class Driver(unittest.TestCase):
             (base / "options").write_text("-std=c++2a -x c++ -D VALUE=42\n")
             rsp = base / "sources.rsp"
             rsp.write_text("@options 'name one.cpp' two.cpp")
-            tool("", "--driver-mode=g++", "--target=x86_64-windows", "-c", "@sources.rsp",
+            tool("", "--driver-mode=g++", "--target=x86_64-windows-gnu", "-c", "@sources.rsp",
                  cwd=base)
             for path in (base / "name one.obj", base / "two.obj"):
                 self.assertEqual(path.read_bytes()[:2], b"\x64\x86")
@@ -367,7 +427,7 @@ static_assert(noexcept(echo(42)));
 static_assert(!noexcept(maybe(false)));
 int run() { Handler h=&get; return h(); }
 """
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 for option in ("-isystem", "-idirafter"):
                     flags = ("--target=" + target, option, "sdk")
                     for year in (20, 23, 26):
@@ -413,7 +473,7 @@ int run() { Handler h=&get; return h(); }
                     self.assertEqual(json.loads(msg)["code"], "E.cpp.macro")
                 msg = tool("", *win, *flags, "sdk/shield.h", cwd=root, ok=False)
                 self.assertEqual(json.loads(msg)["code"], "E.cpp.macro")
-            for target, flags in (("vm", ["-isystem", "sdk"]), ("x86_64-windows", ["-I", "sdk"])):
+            for target, flags in (("vm", ["-isystem", "sdk"]), ("x86_64-windows-gnu", ["-I", "sdk"])):
                 failure = tool("", "--target=" + target, "-fsyntax-only", "--json", *flags, "-",
                                cwd=root, input="#include <shield.h>\n", ok=False)
                 self.assertEqual(json.loads(failure)["code"], "E.cpp.macro")
@@ -446,7 +506,7 @@ int main() { return execute(); }
             return {d["name"] for kind in ("data", "functions") for d in module[kind]}
 
         with tempfile.TemporaryDirectory() as tmp:
-            for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows",
+            for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows-gnu",
                            "x86_64-windows-msvc"):
                 flags = ("--target=" + target, "--emit-ir")
                 files = [Path(tmp) / name for name in ("left.cfir", "right.cfir")]
@@ -496,7 +556,7 @@ int unused() {return imported();}
 }
 int main() {return 42;}
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             data = tool("", "--target=" + target, "--emit-ir", "--gc-ir", "-", input=source)
             module = json.loads(data)
             self.assertEqual(set(module["dll_exports"]), {"exported", "exported_data"})
@@ -526,7 +586,7 @@ int main() {
   return selected ? execute(&item) : 0;
 }
 """
-        for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows",
+        for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows-gnu",
                        "x86_64-windows-msvc"):
             with self.subTest(target=target):
                 flags = ("--target=" + target, "--emit-ir")
@@ -934,7 +994,7 @@ struct S { char tag; int n; };
 #pragma pack(pop)
 int main() { S s{2, 40}; return s.tag + s.n; }
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             native = json.loads(tool("fe", "--target=" + target, "-", input=source))
             self.assertFalse(any(x["op"] == "packed" for f in native["functions"]
                                  for x in f["code"]))
@@ -959,7 +1019,7 @@ S object{1, 42};
 int *address = &object.n;
 int main() { return *address; }
 """
-        for target in ("vm", "x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc"):
             ir = json.loads(tool("fe", "--target=" + target, "-", input=source))
             fix = next(r for d in ir["data"] for r in d.get("fixups", []))
             if target == "vm":
@@ -1245,7 +1305,7 @@ struct A { static int input; };
 int A::input = 5;
 }
 """
-        for target in ("vm", "x86_64-linux", "x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("vm", "x86_64-linux", "x86_64-windows-gnu", "x86_64-windows-msvc"):
             with self.subTest(target=target):
                 module = json.loads(tool("fe", "--target=" + target, "-", input=source))
                 data = {d["name"]: d for d in module["data"]}
@@ -1335,7 +1395,7 @@ using ssize_t = void;
                      "-fsyntax-only", "-", input=source)
         # Nested linkage declarations must restore the outer linkage.
         bad = 'extern "C" {\n#include <string.h>\ntemplate<class T> int bad(T);\n}'
-        for target in ("vm", "x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc"):
             error = tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
             self.assertIn("E.linkage.template", error)
             self.assertIn("-:3:", error)
@@ -1428,9 +1488,10 @@ int main() { return user::check(); }
                     tool("", "--run", f"-std=c++{year}", "-", input=prefix + source)
 
     def test_windows_abis(self):
-        for triple, canonical in (("x86_64-windows-gnu", "x86_64-windows"),
-                                  ("x86_64-w64-mingw32", "x86_64-windows"),
-                                  ("x86_64-pc-windows-gnu", "x86_64-windows"),
+        for triple, canonical in (("x86_64-windows-gnu", "x86_64-windows-gnu"),
+                                  ("x86_64-w64-mingw32", "x86_64-windows-gnu"),
+                                  ("x86_64-w64-windows-gnu", "x86_64-windows-gnu"),
+                                  ("x86_64-pc-windows-gnu", "x86_64-windows-gnu"),
                                   ("x86_64-pc-windows-msvc", "x86_64-windows-msvc")):
             for year in (20, 23, 26):
                 with self.subTest(triple=triple, year=year):
@@ -1605,7 +1666,7 @@ using Q = void (C::*)();
             source = head + f"{dst} f({src} p) {{ return reinterpret_cast<{dst}>(p); }}"
             error = tool("fe", target, "-", input=source, ok=False)
             self.assertIn("E.cast.reinterpret", error)
-            tool("fe", "--target=x86_64-windows", "-", input=source)
+            tool("fe", "--target=x86_64-windows-gnu", "-", input=source)
 
     def test_microsoft_data_member_pointers(self):
         src = ROOT / "tests/abi/msvc_fields.cpp"
@@ -1736,7 +1797,7 @@ int main() {
             text = f"#include <{header}>\n" + wide
             if header in ("cstring", "string.h"):
                 text += narrow
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 with self.subTest(header=header, target=target):
                     flags = ("--target=" + target, "-fsyntax-only")
                     tool("", *flags, "-", input=text)
@@ -1755,7 +1816,7 @@ int main() {
 
     def test_windows_service_headers(self):
         source = ROOT / "tests/abi/windows_services.cpp"
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             flags = ("--target=" + target, "-fsyntax-only")
             for order in ((), ("-DLIBRARY_FIRST",)):
                 with self.subTest(target=target, order=order):
@@ -1823,7 +1884,7 @@ int main() {
   return *i.data;
 }
 """)
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             arg = "--target=" + target
             for year in (20, 23, 26):
                 for index, source in enumerate(sources):
@@ -1883,7 +1944,7 @@ int main() {
   return invoke(fn, int(base - _int64(0x100000000LL) + p->value));
 }
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for year in (20, 23, 26):
                 with self.subTest(target=target, year=year):
                     flags = ("--target=" + target, f"-std=c++{year}")
@@ -1937,7 +1998,7 @@ static_assert(sizeof(Empty) == 8 && offsetof(Empty, items) == 8);
 static_assert(sizeof(Tail<int, 2>) == 12 && sizeof(Packet<int>) == 4);
 int main() { Binary *f = add; return f(40, 2); }
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             flags = ("--target=" + target, "-fms-extensions")
             with self.subTest(target=target):
                 module = tool("fe", *flags, "-", input=source)
@@ -2019,7 +2080,7 @@ int main() {
   return (a.*field).flags + b.numa.node;
 }
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             flags = ("--target=" + target,)
             for year in (20, 23, 26):
                 with self.subTest(target=target, year=year):
@@ -2124,7 +2185,7 @@ int main() {
   return x.right + Deep{}.x;
 }
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for year in (20, 23, 26):
                 with self.subTest(target=target, year=year):
                     flags = ("--target=" + target, f"-std=c++{year}")
@@ -2215,7 +2276,7 @@ int main() {
   return n == 42 ? choose(q)+choose(&n) : 1;
 }
 """
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for year in (20, 23, 26):
                 with self.subTest(target=target, year=year):
                     flags = ("--target=" + target, f"-std=c++{year}")
@@ -2252,13 +2313,13 @@ static_assert(sizeof(wchar_t)==2);
 #endif
 #endif
 """
-        for target in ("x86_64-windows-msvc", "x86_64-windows", "x86_64-linux", "vm"):
+        for target in ("x86_64-windows-msvc", "x86_64-windows-gnu", "x86_64-linux", "vm"):
             for year in (20, 23, 26):
                 tool("", "--target=" + target, f"-std=c++{year}", "-nostdinc",
                      "-fsyntax-only", "-", input=source)
 
     def test_windows_dll(self):
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for bad in (
                 "__declspec(dllimport) int x = 0;",
                 "__declspec(dllimport) int f() { return 7; }",
@@ -2278,7 +2339,7 @@ static_assert(sizeof(wchar_t)==2);
                     self.assertIn("E.windows.dll", error)
         for args in (("-shared", "-c"), ("--implib=x.lib",), ("-shared", "--implib="),
                      ("-shared", "--target=vm"), ("-shared", "--target=x86_64-linux"),
-                     ("-shared", "--target=x86_64-windows", "-o", "x.dll", "--implib=./x.dll"),
+                     ("-shared", "--target=x86_64-windows-gnu", "-o", "x.dll", "--implib=./x.dll"),
                      ("-shared", "--target=x86_64-windows-msvc", "-nostdlib")):
             with self.subTest(args=args), tempfile.TemporaryDirectory() as tmp:
                 error = tool("", *args, "-", input="int f(); int x = f();", ok=False, cwd=tmp)
@@ -2386,7 +2447,7 @@ int read() { return plus(S{}.load()); }
         # Both patterns substitute to int *(int *) with T = int *. They
         # have one decorated name but remain distinct overload candidates.
         root = ROOT / "tests/conformance/cases"
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             flags = ("--target=" + target, "-fsyntax-only")
             tool("", *flags, root / "templates/address-function-split.cpp")
             error = tool("", *flags, root / "diagnostics/address-function-split.cpp", ok=False)
@@ -2409,7 +2470,7 @@ int read() { return plus(S{}.load()); }
         listing = json.loads(tool("", "--list-targets", "--json"))
         self.assertEqual(len(listing), 9)
         abi = {item["target"]: item["abi"] for item in listing}
-        self.assertEqual(abi["x86_64-windows"], "mingw-ucrt")
+        self.assertEqual(abi["x86_64-windows-gnu"], "mingw-ucrt")
         self.assertEqual(abi["x86_64-windows-msvc"], "msvc-ucrt")
         self.assertEqual({x["format"] for x in listing}, {"elf", "coff", "mach-o", "wasm", "cfcpp.vm/1"})
 

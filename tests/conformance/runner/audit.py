@@ -12,7 +12,7 @@ from .plan import require
 
 LINUX = "x86_64-linux"
 DARWIN = "aarch64-darwin"
-WINDOWS = ("x86_64-windows", "x86_64-windows-msvc")
+WINDOWS = ("x86_64-windows-gnu", "x86_64-windows-msvc")
 
 
 def invoke(command, work, options, *, file_mib=64):

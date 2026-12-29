@@ -58,7 +58,7 @@ def check_bigobj(compiler, reference):
         run(reference, "/nologo", "/c", "/MD", client, "strong.cpp")
         codegen = compiler.with_name("cfcpp-codegen.exe")
         exe = Path("big.exe").resolve()
-        for target, count in (("x86_64-windows", 0xfeff), ("x86_64-windows-msvc", 0x10003)):
+        for target, count in (("x86_64-windows-gnu", 0xfeff), ("x86_64-windows-msvc", 0x10003)):
             run(codegen, "-o", "large.obj", data=large_coff(target, count).encode())
             for inputs, result in ((["bigobj.obj", "large.obj"], 42),
                                    (["large.obj", "strong.obj", "bigobj.obj"], 17)):
@@ -113,7 +113,7 @@ def check_library_fallback(compiler, reference, librarian):
 
 def check_dll(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "dll.cpp"
-    for target in ("x86_64-windows", "x86_64-windows-msvc"):
+    for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             with tempfile.TemporaryDirectory(prefix="cfcpp dll ") as tmp, chdir(tmp):
                 exe = Path("client.exe").resolve()
@@ -178,7 +178,7 @@ def check_dll_classes(compiler, reference, name="dll_class.cpp"):
             run(*cf, "-DPROVIDER", "-shared", "-o", "mine.dll")
             run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", "mine.lib")
             run(exe, expected=42)
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 args = [compiler, "--target=" + target, "-std=c++20", opt, "-DDLL_TEST", source]
                 run(*args, "-DPROVIDER", "-shared", "-o", "self.dll")
                 run(*args, "-L.", "-lself", "-o", exe)
@@ -217,7 +217,7 @@ def check_error_conditions(compiler, reference):
         run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
             "/EHsc", "/O2", source, "/Feconditions.exe", "/link", "/INCREMENTAL:NO")
         expected = dict(line.split(b"=") for line in run(exe, expected=42).splitlines())
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for opt in ("-O0", "-O2"):
                 run(compiler, "--target=" + target, "-std=c++20", opt, source, "-o", exe)
                 actual = dict(line.split(b"=") for line in run(exe, expected=42).splitlines())
@@ -369,7 +369,7 @@ def check_unwind(compiler, reference):
         exe = Path("unwind.exe").resolve()
         run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
             "/O2", "/c", source, "/Fowalk.obj")
-        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for opt in ("-O0", "-O2"):
                 args = [compiler, "--target=" + target, opt, "-ffreestanding", "-c", source]
                 run(*args, "-o", "first.obj")
@@ -390,7 +390,7 @@ def check_exception_transit(compiler, reference):
                 # /EHs keeps calls to the extern "C" bridge potentially throwing.
                 run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
                     "/EHs", level, "/c", *flags, source, "/Fohost.obj")
-                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                     args = [compiler, "--target=" + target, opt, "-ffreestanding", "-c",
                             *flags, source]
                     run(*args, "-o", "outer.obj")

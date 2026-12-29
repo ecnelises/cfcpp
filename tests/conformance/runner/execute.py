@@ -167,7 +167,7 @@ def compare(case, status, out, err, phase="execute", *, windows_text=False):
 
 
 def runs_natively(host, target):
-    return target == host or (host == "x86_64-windows" and target == "x86_64-windows-msvc")
+    return target == host or (host == "x86_64-windows-gnu" and target == "x86_64-windows-msvc")
 
 
 def native_command(host, target, program, sysroot, models):

@@ -1,20 +1,107 @@
 # Windows on x64
 
-The host build and the target ABI can be selected independently. An MSVC
-build of the compiler still defaults to the existing `x86_64-windows`
-target. Both profiles use LLP64, two-byte `wchar_t`, native COFF objects
-and PE32+ executables.
+The default `cfcpp` target on an x64 Windows host is
+`x86_64-windows-gnu`, including when MSVC built the compiler.
+`cfcpp-cl` selects `x86_64-windows-msvc`. Both use LLP64, two-byte
+`wchar_t`, COFF objects and PE32+ executables. Choose one C++ ABI for the
+program and its libraries.
 
 | Target | Accepted spellings | ABI in `--list-targets --json` |
 | --- | --- | --- |
-| `x86_64-windows` | `x86_64-w64-mingw32`, `x86_64-windows-gnu`, `x86_64-pc-windows-gnu` | `mingw-ucrt` |
+| `x86_64-windows-gnu` | `x86_64-w64-mingw32`, `x86_64-w64-windows-gnu`, `x86_64-pc-windows-gnu` | `mingw-ucrt` |
 | `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` | `msvc-ucrt` |
+
+A command that specifies the former name `x86_64-windows` fails with
+`E.driver.target.abi`. Set `--target=x86_64-windows-gnu` to preserve the
+original profile. The version report, target list and newly written files
+use explicit names. Readers still recognize the former name in IR, module
+and ODR files as the GNU profile. MSVC-profile compilations reject those
+files. Earlier measurements below use the current names for the same ABIs.
+The GNU profile has MinGW-w64 and UCRT conventions. Interoperation with
+arbitrary MinGW C++ libraries remains unverified.
 
 Both define `_WIN32` and `_WIN64`. The first defines `__MINGW32__` and
 `__MINGW64__`. The second defines `__CFCPP_MSVC_ABI__`, `_M_X64`,
 `_M_AMD64` and `_MSVC_LANG`. The compiler identifies itself with
 `__CFCPP__` and leaves `_MSC_VER` undefined. Select the same target
 for each translation unit and the link.
+
+## Driver options
+
+In x64 Developer PowerShell, either pair of commands compiles and links
+the same C++23 program using the shared Microsoft runtime.
+
+```powershell
+$bin = (Resolve-Path build-win/bin).Path
+& "$bin/cfcpp" --target=x86_64-windows-msvc -std=c++23 -O2 -c examples/records.cpp -o build-win/records.obj
+& "$bin/cfcpp" --target=x86_64-windows-msvc build-win/records.obj -o build-win/records.exe
+
+& "$bin/cfcpp-cl" /nologo /std:c++23preview /MD /EHsc /O2 /c examples/records.cpp /Fobuild-win/records.obj
+& "$bin/cfcpp-cl" /nologo build-win/records.obj /Febuild-win/records.exe
+```
+
+Use `cfcpp --driver-mode=cl` with the mode switch first to get the same
+parser as `cfcpp-cl`. The ordinary driver treats slash-prefixed paths as
+filenames. The target selects layout, mangling and runtime conventions.
+The driver mode selects the command syntax.
+
+| Purpose | Ordinary driver | CL mode |
+| --- | --- | --- |
+| Language | `-std=c++20`, `-std=c++23`, `-std=c++26` | `/std:c++20`, `/std:c++23preview`, `/std:c++latest` |
+| Optimization | `-O0`, `-O1`, `-O2` | `/Od`, `/O1`, `/O2` |
+| Includes and macros | `-I`, `-isystem`, `-D`, `-U` | `/I`, `/external:I`, `/D`, `/U` |
+| Check or preprocess | `-fsyntax-only`, `-E` | `/Zs`, `/E`, `/EP` |
+| Objects and programs | `-c -o file.obj`, `-o file.exe` | `/c /Fofile.obj`, `/Fefile.exe` |
+| Shared libraries | `-shared`, `--implib=file.lib` | `/LD`, `/link /IMPLIB:file.lib` |
+| Dependencies | `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP` | `/showIncludes` |
+
+The ordinary driver also accepts `-std=c++2a`, `-std=c++2b` and
+`-x c++`. With multiple sources `-c` and `-S` produce separate outputs.
+CL mode accepts an existing output directory with a trailing separator
+after `/Fo`. Use `/Fo` with `/c` and `/Fe` when linking. Supply
+`/link` options last. The subset includes `/OUT`, `/LIBPATH`,
+`/IMPLIB`, `/STACK`, `/MACHINE:X64` and `/DLL`.
+
+CL mode enables `-fms-extensions` and searches directories from `INCLUDE`
+after the target headers on Windows unless `/X`, `-nostdinc` or a sysroot
+is in use. `/TP` treats C inputs as C++. The shared CRT, exceptions and
+RTTI are on by default. Accepted flags such as `/MD`, `/EHsc`, `/GR`,
+`/permissive-`, `/utf-8` and `/Zc:__cplusplus` use cfcpp's existing
+behavior. `/std:c++latest` selects cfcpp's C++26 working draft.
+The flags do not promise identical optimizer passes, diagnostics,
+preprocessor text or exception handling. Use of `/MT`, `/MDd`, `/TC`,
+`/GR-`, `/Zi`, `/W4` or `/WX` produces a diagnostic.
+
+Both modes expand `@file` before `--`. Use UTF-8 text with an optional
+BOM. Ordinary mode accepts single or double quotes, escapes and nested
+response files. CL mode uses Windows double quotes and backslashes and
+rejects nesting. An explicit dependency output covers one input.
+`-MMD` omits headers found through system paths and their subtrees.
+`-MD` includes them. The files record successful header and embed probes,
+imports and physical paths. A newly created file at a previously missing
+path can still require a clean rebuild.
+
+### Building a CMake project
+
+For a native C++ project using Ninja, use the [toolchain file](../cmake/cfcpp.cmake)
+from a fresh build directory. Pass the full compiler path or put `cfcpp`
+on `PATH`. Select the same ABI at compile and link time.
+
+```powershell
+$compiler = (Resolve-Path build-win/bin/cfcpp.exe).Path
+$toolchain = (Resolve-Path cmake/cfcpp.cmake).Path
+cmake -S ../app -B build-win/app -G Ninja --toolchain "$toolchain" "-DCMAKE_CXX_COMPILER=$compiler" "-DCMAKE_CXX_FLAGS=--target=x86_64-windows-msvc"
+cmake --build build-win/app --parallel 2
+```
+
+CMake can report an unknown compiler ID. Its compiler and ABI probes
+remain enabled. The toolchain supplies C++20, C++23 and C++26 standard
+flags and Make-style dependency files. The [Ninja test](../tests/driver_cmake.py)
+builds two sources, checks a no-op rebuild, changes a transitive header
+and checks that only the dependent object is rebuilt and the executable
+changes its result. All six edition and x64 ABI combinations passed here.
+An arbitrary Visual Studio solution, a project dispatching on compiler ID,
+a CMake module build and the entire LLVM project require separate validation.
 
 ## Bootstrap audit
 
@@ -25,7 +112,7 @@ stores intermediate objects beside the report. Add
 
 ```powershell
 python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --bootstrap-target x86_64-windows-msvc --memory-mib 2048 --timeout 180 --progress 1 --json build-win/bootstrap-msvc.json
-python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --bootstrap-target x86_64-windows --memory-mib 2048 --timeout 180 --progress 1 --json build-win/bootstrap-windows.json
+python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --bootstrap-target x86_64-windows-gnu --memory-mib 2048 --timeout 180 --progress 1 --json build-win/bootstrap-windows.json
 ```
 
 Only these builds add [narrow host declarations](../lib/runtime/windows/bootstrap)
@@ -61,7 +148,7 @@ reproduced every object and the first-stage executable.
 
 | Target | Identical objects | Executable SHA-256 |
 | --- | ---: | --- |
-| `x86_64-windows` | 160/160 | `b59c99b261e191caab5d16dea88cffb3227b04f2c0f304aac324ce1badc7fa6b` |
+| `x86_64-windows-gnu` | 160/160 | `b59c99b261e191caab5d16dea88cffb3227b04f2c0f304aac324ce1badc7fa6b` |
 | `x86_64-windows-msvc` | 160/160 | `e8d253942e0434346179074fafb72941b1918455e5d10deacdb4af0b7ce99129` |
 
 The MSVC Release builds at `231fccb7`, `362dca8a` and `d15fd097` each
@@ -93,7 +180,7 @@ the object files and executables.
 
 | Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
 | --- | ---: | --- |
-| `x86_64-windows` | 160/160 | `5ebd3eb8e299855154d9e09ac22e217adcbd6f088c7deb7db9452dedf814925e` |
+| `x86_64-windows-gnu` | 160/160 | `5ebd3eb8e299855154d9e09ac22e217adcbd6f088c7deb7db9452dedf814925e` |
 | `x86_64-windows-msvc` | 160/160 | `e3393238df4e27a183f9a85682bc8ecde9ed5b466df31c4e83ef2a08242edb7d` |
 
 At `656f6419`, all 14 CTest entries passed. The host module suite ran
@@ -153,7 +240,7 @@ confirmed all object pairs and executables.
 
 | Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
 | --- | ---: | --- |
-| `x86_64-windows` | 160/160 | `01ed6cb285825d17d3cf2003ead4d74d0f3e8d9ebf5d6e9000b458ef2b1f8c1e` |
+| `x86_64-windows-gnu` | 160/160 | `01ed6cb285825d17d3cf2003ead4d74d0f3e8d9ebf5d6e9000b458ef2b1f8c1e` |
 | `x86_64-windows-msvc` | 160/160 | `2e4905a6d818f2b2de49d295c8e30ecb0bfacf371495e58279c5442a5500a63d` |
 
 At `972dd54a`, the MSVC-built driver compiled all 160 C++23 translation
@@ -168,7 +255,7 @@ on each profile.
 
 | Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
 | --- | ---: | --- |
-| `x86_64-windows` | 160/160 | `e4d5025da4388a071b5957ffd3c214133dc01ff5c4c8a2c30c03b3b49b73f049` |
+| `x86_64-windows-gnu` | 160/160 | `e4d5025da4388a071b5957ffd3c214133dc01ff5c4c8a2c30c03b3b49b73f049` |
 | `x86_64-windows-msvc` | 160/160 | `9eb3ca0c1f4dee80fbf0e1922c9d6c33d1e32589e0aeadc4c8ed275c786f18a4` |
 
 At `a1fffe93`, both profiles completed two 159-unit builds with
@@ -179,7 +266,7 @@ each profile.
 
 | Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
 | --- | ---: | --- |
-| `x86_64-windows` | 159/159 | `e1af34590b66d905b39f092612d59b0d2d2c9da86077b4ce8c42701b6c26f0a9` |
+| `x86_64-windows-gnu` | 159/159 | `e1af34590b66d905b39f092612d59b0d2d2c9da86077b4ce8c42701b6c26f0a9` |
 | `x86_64-windows-msvc` | 159/159 | `5fe765fd00e5146451526f2fbb8e9c9bf94ee5820da790b275dacb366e9c2dad` |
 
 At `549138d7`, both profiles compiled all 159 translation units in each
@@ -188,7 +275,7 @@ Each compiler passed both the VM and native smoke programs.
 
 | Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
 | --- | ---: | --- |
-| `x86_64-windows` | 159/159 | `9bddbab3e2a3d811172ac4ca56d603009508c8d4c5bc8848b5f40e959c1a4e87` |
+| `x86_64-windows-gnu` | 159/159 | `9bddbab3e2a3d811172ac4ca56d603009508c8d4c5bc8848b5f40e959c1a4e87` |
 | `x86_64-windows-msvc` | 159/159 | `77179f93cc8dd936ec40a6eedd1a042e4f71a6692f9613592facdcbe5c89d825` |
 
 ### Two-stage x64 builds at `d6581134`
@@ -201,7 +288,7 @@ over each object and compiler in both build directories.
 
 | Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
 | --- | ---: | --- |
-| `x86_64-windows` | 159/159 | `e80a3d63f32e28be3f731dd2b53483a94353b1ca40807e543f588a771bbe10b1` |
+| `x86_64-windows-gnu` | 159/159 | `e80a3d63f32e28be3f731dd2b53483a94353b1ca40807e543f588a771bbe10b1` |
 | `x86_64-windows-msvc` | 159/159 | `88acc3e35aed073f25dc4dace78cfb590e5bb38da9b06183104bcdf2dc7359d2` |
 
 The hashes cover one checkout and its toolchain. The two profiles use
@@ -219,7 +306,7 @@ returned 42 in each mode.
 
 | Target | Byte-identical objects | SHA-256 of both compiler executables |
 | --- | ---: | --- |
-| `x86_64-windows` | 158/158 | `12c5f329af977787738d1ec46fdec736078b7bd0311eb168f02fc92282a988e0` |
+| `x86_64-windows-gnu` | 158/158 | `12c5f329af977787738d1ec46fdec736078b7bd0311eb168f02fc92282a988e0` |
 | `x86_64-windows-msvc` | 158/158 | `910069d404eab92be9e8f0e9c7f3bf1b9b53bcb0e598b94e769b350bb695b0ca` |
 
 At `002fb33d`, the ordinary Windows target matched 154 of 158 objects.
@@ -278,7 +365,7 @@ All 750,960 cfcpp observations matched. The first two rows use names
 from `llvm/test/Demangle/*.test` including invalid names. The last two
 share the [initializer table](../tests/llvm-cases.cpp) compiled by
 MSVC. Counts overlap across APIs and builds. The six
-`x86_64-windows` links reported LNK4210 with the [custom
+`x86_64-windows-gnu` links reported LNK4210 with the [custom
 startup](#linking). The six Microsoft ABI links did not. This test
 does not exercise all LLVM command-line options, run lit or build a
 complete toolchain.
@@ -1174,7 +1261,7 @@ independent cleanup state and share the parameter bindings.
 Both compilers took turns defining the constructor at both optimization
 levels. Eight mixed object links and four mixed DLL links ran successfully.
 The four cfcpp-only DLL runs also checked the separate base entry on
-`x86_64-windows`. Constructors using private vfptrs inside a virtual base
+`x86_64-windows-gnu`. Constructors using private vfptrs inside a virtual base
 still require cfcpp on both sides.
 
 The [virtual base destructor test](../tests/abi/msvc_virtual_dtor.cpp)
@@ -1264,7 +1351,7 @@ All objects in these exception tests use cfcpp's runtime.
 
 ```powershell
 ctest --test-dir build-win -R 'windows|msvc' --output-on-failure
-python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets x86_64-windows x86_64-windows-msvc
+python tests/abi.py --compiler build-win/bin/cfcpp.exe --reference cl --targets x86_64-windows-gnu x86_64-windows-msvc
 ```
 
 The Microsoft name encoder falls back to cfcpp's internal names for

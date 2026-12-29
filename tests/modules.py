@@ -92,7 +92,7 @@ int main() {
                         self.write("bad.cpp", "import api;\n" + statement)
                         self.diagnostic(code, *use, "-fsyntax-only", "bad.cpp")
             # A fresh importer sees only the object and the declarations.
-            targets = (("x86_64-windows", "x86_64-windows-msvc")
+            targets = (("x86_64-windows-gnu", "x86_64-windows-msvc")
                        if os.name == "nt" else (None,))
             for target in targets:
                 flags = ("--target=" + target,) if target else ()
@@ -7862,7 +7862,7 @@ export int ok() { return 42; }""")
 import api;
 int read() { Box b{7}; return b.add(total) + Box::shared + twice(2); }
 """)
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 flags = ("--target=" + target, "-std=c++20")
                 self.write("api.cppm", """
 export module api;
@@ -9608,7 +9608,7 @@ int (*f)(int *) = &select;
 int (*g)(__unaligned int *) = &select;
 """
             self.write("use.cpp", client)
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 for year in (20, 23, 26):
                     with self.subTest(target=target, year=year):
                         self.write("kind.cppm", unit)

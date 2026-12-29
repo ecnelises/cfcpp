@@ -9,7 +9,7 @@ import unittest
 import importlib.util
 
 TARGETS = {"x86_64-linux": 62, "aarch64-linux": 183, "riscv64-linux": 243,
-           "x86_64-windows": 0x8664, "x86_64-windows-msvc": 0x8664,
+           "x86_64-windows-gnu": 0x8664, "x86_64-windows-msvc": 0x8664,
            "aarch64-windows": 0xaa64, "aarch64-darwin": 0x100000c}
 
 
@@ -18,7 +18,7 @@ def host_target(tool):
 
 
 def runs_natively(host, target):
-    return target == host or (host == "x86_64-windows" and target == "x86_64-windows-msvc")
+    return target == host or (host == "x86_64-windows-gnu" and target == "x86_64-windows-msvc")
 
 
 def linker_for(target, host):
@@ -155,7 +155,7 @@ def make_suite(tool, loop):
             module = dict(format="cfcpp.ir/1", functions=[normal, fallback])
             with tempfile.TemporaryDirectory() as tmp:
                 obj = Path(tmp) / "weak.obj"
-                for target in ("x86_64-windows", "x86_64-windows-msvc", "aarch64-windows"):
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc", "aarch64-windows"):
                     with self.subTest(target=target):
                         ir = json.dumps(module | dict(target=target))
                         optimized = tool("opt", "-O2", "-", input=ir)
@@ -184,8 +184,8 @@ def make_suite(tool, loop):
                     self.assertIn("library fallback", error)
 
         def test_coff_section_limits(self):
-            cases = [(0xfeff, "x86_64-windows"), (0xff00, "x86_64-windows-msvc"),
-                     (0x10003, "x86_64-windows")]
+            cases = [(0xfeff, "x86_64-windows-gnu"), (0xff00, "x86_64-windows-msvc"),
+                     (0x10003, "x86_64-windows-gnu")]
             with tempfile.TemporaryDirectory() as tmp:
                 obj = Path(tmp) / "large.obj"
                 for count, target in cases:
@@ -240,7 +240,7 @@ __declspec(dllexport) inline int extra() { return 42; }
 }
 """
             with tempfile.TemporaryDirectory() as tmp:
-                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                     module = tool("fe", "--target=" + target, "-", input=source)
                     optimized = tool("opt", "-O2", "-", input=module)
                     ir = json.loads(optimized)
@@ -314,7 +314,7 @@ int use(Base *p) { return p->sum(1, 3.5); }
 int fn() { Base b; return b.Base::sum(2, 5, 7) + use(&b); }
 """
             with tempfile.TemporaryDirectory() as tmp:
-                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                     module = tool("fe", "--target=" + target, "-", input=source)
                     for opt in ("-O0", "-O2"):
                         with self.subTest(target=target, opt=opt):
@@ -366,7 +366,7 @@ int fn() { Base b; return b.Base::sum(2, 5, 7) + use(&b); }
                     self.assertIn("definition of DLL import", tool("", "--emit-ir", *order, ok=False))
 
         def test_invalid_dll_ir(self):
-            m = dict(format="cfcpp.ir/1", target="x86_64-windows", functions=[])
+            m = dict(format="cfcpp.ir/1", target="x86_64-windows-gnu", functions=[])
             def obj(name, **kw):
                 return dict(name=name, bytes="0000000000000000", align=8, **kw)
             for change in (
@@ -430,7 +430,7 @@ int fn() { Base b; return b.Base::sum(2, 5, 7) + use(&b); }
             op = dict(op="adjust_this", imm=-8, symbol="callee")
             fn = {"name": "adjust", "params": ["ptr"], "return": "void", "local": True, "code": [op]}
             m = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=[fn])
-            invalid = [dict(target=t) for t in ("vm", "x86_64-windows", "x86_64-linux", "aarch64-windows")]
+            invalid = [dict(target=t) for t in ("vm", "x86_64-windows-gnu", "x86_64-linux", "aarch64-windows")]
             invalid.extend(dict(functions=[fn | x]) for x in (
                 dict(local=False), dict(constexpr=True), dict(params=[]), dict(params=["i64"]),
                 dict(params=["ptr", "i32"], code=[op | dict(extra=1)]),
@@ -470,7 +470,7 @@ int main() { C c; return query(&c); }
         def test_native_base_relocation_replay(self):
             path = (Path(__file__).resolve().parent / "conformance" / "cases" /
                     "language" / "rtti-constant-descriptor.cpp")
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 for opt in ("-O0", "-O2"):
                     with self.subTest(target=target, opt=opt):
                         report = tool("", "--target=" + target, "--run", "--json",
@@ -495,7 +495,7 @@ int main() { C c; return query(&c); }
                          fixups=[dict(offset=0, symbol="payload"),
                                  dict(offset=8, symbol="payload", rva=True),
                                  dict(offset=12, symbol="payload", rva=True, addend=42)])]
-            for target in ("x86_64-windows", "x86_64-windows-msvc", "aarch64-windows"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc", "aarch64-windows"):
                 with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                     ir = json.dumps(dict(format="cfcpp.ir/1", target=target,
                                          functions=[fn], data=data))
@@ -525,12 +525,12 @@ int main() { C c; return query(&c); }
             ref = dict(offset=0, symbol="value", rva=True)
             for target, fixups in (
                 ("vm", [ref]), ("x86_64-linux", [ref]), ("aarch64-darwin", [ref]),
-                ("x86_64-windows", [ref | dict(addend=1 << 31)]),
-                ("x86_64-windows", [ref | dict(addend=-(1 << 31) - 1)]),
-                ("x86_64-windows", [ref | dict(lo=0, hi=1)]),
-                ("x86_64-windows", [ref | dict(offset=9)]),
-                ("x86_64-windows", [ref, ref | dict(offset=3)]),
-                ("x86_64-windows", [ref | dict(offset=6), ref | dict(rva=False)]),
+                ("x86_64-windows-gnu", [ref | dict(addend=1 << 31)]),
+                ("x86_64-windows-gnu", [ref | dict(addend=-(1 << 31) - 1)]),
+                ("x86_64-windows-gnu", [ref | dict(lo=0, hi=1)]),
+                ("x86_64-windows-gnu", [ref | dict(offset=9)]),
+                ("x86_64-windows-gnu", [ref, ref | dict(offset=3)]),
+                ("x86_64-windows-gnu", [ref | dict(offset=6), ref | dict(rva=False)]),
             ):
                 with self.subTest(target=target, fixups=fixups):
                     data = [dict(name="value", bytes="00" * 12, align=4, fixups=fixups)]
@@ -547,7 +547,7 @@ int apply(Owner *object, int (Owner::*member)() const) {
   return (object->*member)();
 }
 """
-            for target in ("x86_64-windows", "x86_64-linux", "aarch64-darwin"):
+            for target in ("x86_64-windows-gnu", "x86_64-linux", "aarch64-darwin"):
                 with self.subTest(target=target):
                     unit = json.loads(tool("fe", "--target=" + target, "-", input=source))
                     code = [op for fn in unit["functions"] for op in fn["code"]]
@@ -568,7 +568,7 @@ int apply(Owner *object, int (Owner::*member)() const) {
             self.assertIn("/INCLUDE:__dyn_tls_on_demand_init", listing)
             self.assertNotIn(".CRT$XPU", listing)
             for change in (
-                dict(target="x86_64-windows"),
+                dict(target="x86_64-windows-gnu"),
                 dict(target="x86_64-linux"),
                 dict(functions=[f | dict(startup=3)]),
                 dict(functions=[f | dict(params=["i32"])]),
@@ -589,7 +589,7 @@ int apply(Owner *object, int (Owner::*member)() const) {
                 functions.append({"name": f"frame{size}", "params": [], "return": "void",
                                   "weak": size == 4088, "code": code})
             with tempfile.TemporaryDirectory() as tmp:
-                for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                     source = json.dumps(dict(format="cfcpp.ir/1", target=target, functions=functions))
                     obj = Path(tmp) / "frames.obj"
                     tool("codegen", "-o", obj, input=source)
@@ -661,8 +661,8 @@ struct Status {
 thread_local Status status{41};
 extern "C" int worker() { return ++status.counter; }
 """)
-                for target in ("aarch64-darwin", "x86_64-windows", "aarch64-windows"):
-                    win = target.endswith("windows")
+                for target in ("aarch64-darwin", "x86_64-windows-gnu", "aarch64-windows"):
+                    win = "-windows" in target
                     if not shutil.which("lld-link" if win else "ld64.lld"):
                         continue
                     entry = "worker" if win else "_worker"

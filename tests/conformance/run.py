@@ -239,6 +239,8 @@ def arguments():
 
 def main():
     args = arguments().parse_args()
+    require("x86_64-windows" not in args.targets.split(","),
+            "ambiguous target x86_64-windows, choose x86_64-windows-gnu or x86_64-windows-msvc")
     require(args.reference or not args.reference_arg, "--reference-arg requires --reference")
     require(args.reference or not (args.reference_kind or args.reference_only or args.reference_draft),
             "reference options require --reference")

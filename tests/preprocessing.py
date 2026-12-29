@@ -87,7 +87,7 @@ OPEN struct B { char c; int n; };
 struct C { char c; int n; };
 static_assert(sizeof(A) == 5 && sizeof(B) == 6 && sizeof(C) == 8);
 """
-                for target in ("vm", "x86_64-windows", "x86_64-windows-msvc"):
+                for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc"):
                     flag = f"--target={target}"
                     out = tool("", flag, "-E", "-", cwd=d, input=source)
                     pragmas = [s for s in out.splitlines() if s.startswith("#pragma")]
@@ -127,7 +127,7 @@ MAX(1,2)
 DIRECTIVE(warning(disable: 4996))
 RESTORE(MAX) MAX(3,4)
 '''
-            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 with self.subTest(target=target):
                     flag = f"--target={target}"
                     out = tool("", flag, "-E", "-", input=source)
@@ -336,7 +336,7 @@ static_assert(__builtin_offsetof(Table<Row>, c) == 0);
 static_assert(__builtin_offsetof(Table<Row>, rows[0].item[1]) == 8);
 int main(){return int(offset<Row>())-24;}
 """
-            for target in ("vm", "x86_64-windows", "x86_64-windows-msvc",
+            for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc",
                            "x86_64-linux", "aarch64-darwin"):
                 for year in (20, 23, 26):
                     tool("", "--target=" + target, f"-std=c++{year}",

@@ -84,7 +84,7 @@ def main():
         result = subprocess.run([exe], input=data, check=True, capture_output=True, timeout=120)
         return result.stdout.decode("utf-8").splitlines()
 
-    targets = ("x86_64-windows", "x86_64-windows-msvc") if windows else (None,)
+    targets = ("x86_64-windows-gnu", "x86_64-windows-msvc") if windows else (None,)
     with TemporaryDirectory() as directory:
         exe = Path(directory) / ("probe.exe" if windows else "probe")
         if windows and Path(args.reference).stem.lower() in ("cl", "clang-cl"):

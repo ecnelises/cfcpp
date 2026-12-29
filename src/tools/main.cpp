@@ -52,6 +52,7 @@ string usage() {
   --module-import-only  --module-semantic-only
   --odr-output=file.cfodr  write definition index with -c or -fsyntax-only
   -fsyntax-only a.cfodr b.cfodr  compare previously compiled definitions
+  --target=x86_64-windows-gnu | --target=x86_64-windows-msvc
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   --gc-ir [--keep-symbol=name]  keep definitions reachable from the program entry
@@ -193,7 +194,7 @@ Result<void> Options::parse(int count, char **raw) {
         return std::unexpected(std::move(parsed).error());
       dialect = std::move(*parsed);
       std_set = true;
-    } else if (a.starts_with("--target=")) {
+    } else if (a.starts_with("--target=") || a.starts_with("-target=")) {
       auto parsed = Target::parse(value());
       if (!parsed)
         return std::unexpected(std::move(parsed).error());

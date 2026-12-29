@@ -11,7 +11,7 @@ from conformance.runner.msvc import decode
 
 
 HERE = Path(__file__).resolve().parent
-TARGETS = ("x86_64-windows", "x86_64-windows-msvc")
+TARGETS = ("x86_64-windows-gnu", "x86_64-windows-msvc")
 LIMIT = 16 * 1024**2
 
 

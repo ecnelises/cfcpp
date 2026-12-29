@@ -1,4 +1,5 @@
 #include "ir/ir.hpp"
+#include "base/image_target.hpp"
 #include <algorithm>
 #include <array>
 
@@ -334,7 +335,7 @@ Module Module::parse(const Json &j) {
   if (j.at("format").str() != "cfcpp.ir/1")
     fail({}, "expected cfcpp.ir/1", "E.ir");
   Module m;
-  m.target = require_input(Target::parse(j.at("target").str()));
+  m.target = require_input(Target::parse(image_target_name(j)));
   m.dialect = require_input(Dialect::from_ir(j));
   auto linkage = [&](const char *key, auto &names) {
     if (!j.get(key).null())
