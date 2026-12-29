@@ -87,6 +87,23 @@ review. For example, cfcpp accepts a friend declaration with a single
 template head for a member template of `A<int>` when the enclosing
 specialization is implicit. GCC 14 and Clang 19 reject this form.
 
+## Elaborated type specifiers
+
+An [elaborated type specifier](https://timsong-cpp.github.io/cppwp/n4950/dcl.type.elab)
+can introduce a class in the nearest enclosing namespace or block.
+For example, in `struct A { struct S *p; };` a new `S` belongs to the
+enclosing scope. A separate `struct S;` inside `A` declares a nested
+class. Type-only lookup distinguishes a [using-declaration](../tests/conformance/cases/language/elaborated-tag-using-declaration.cpp)
+from a [same-spelled typedef-name](../tests/conformance/cases/diagnostics/elaborated-tag-alias-spelling.cpp).
+
+In a template a non-dependent parameter type can introduce a class
+[needed by a later template](../tests/conformance/cases/templates/elaborated-tag-signature.cpp)
+even when the first template is never instantiated. Earlier members
+retain their original lookup point. A class in a non-dependent base
+can supply the tag. A [dependent base](../tests/conformance/cases/templates/elaborated-tag-dependent-base.cpp)
+does not participate in this search at definition time. Further work
+includes more complex dependent base lists and imported declarations.
+
 ## Predefined language macros
 
 The [feature table](../src/front/predefined.hpp) records a separate

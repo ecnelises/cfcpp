@@ -311,9 +311,10 @@ python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/bu
 | --- | ---: | ---: | ---: |
 | cfcpp `84963844` | 4/6 | 24/165 | 0/5 |
 | cfcpp `b2890ee2` | 6/6 | 116/165 | 2/5 |
+| cfcpp `ffaa91bc` | 6/6 | 123/165 | 3/5 |
 | MSVC 19.52 | 6/6 | 165/165 | 5/5 |
 
-The two later runs used identical source, configuration and project file
+The last three runs used identical source, configuration and project file
 hashes. Rereading the successful objects confirmed x64 COFF machine
 identifiers and matching file digests. The 52 remaining failures at
 `b2890ee2` included unavailable platform headers, premature uses of an
@@ -329,6 +330,20 @@ function templates. Another consumer, `AMDGPUMetadata.cpp`, still failed
 to find `IO` in the YAML traits header. These probes are separate from
 the complete project counts above.
 
+At `ffaa91bc`, eight additional units compiled with no losses from
+`b2890ee2`. These include `AMDGPUMetadata.cpp`, `VirtualFileSystem.cpp`,
+`FileOutputBuffer.cpp` and `MemoryBuffer.cpp`. The new tag binding
+makes `IO` visible to later templates. The fifth regex source to try,
+`regfree.c`, also compiled as C++. Both remaining C sources use implicit
+conversions from `void *` that C++ does not provide.
+
+The 42 remaining C++ failures include 15 missing `windows.h` and one
+missing `objbase.h`. Three additional trials with the installed SDK
+and MSVC include paths encountered a reserved keyword in a macro
+directive in `vcruntime.h`. Eight other units needed a still incomplete
+`llvm::json::ObjectKey`, and five failed on a base class using-declaration.
+The object tests do not establish that the full library links.
+
 ## Windows declarations
 
 For Windows targets, an explicit SDK or user include directory takes
@@ -338,6 +353,24 @@ The file offset type is 32 bits. The nonstandard aliases also include
 a pointer-sized signed `ssize_t` as a cfcpp extension. Defining
 `_CRT_DECLARE_NONSTDC_NAMES=0` omits those aliases. The bundled extension
 directory is absent on other targets and with `-nostdinc`.
+
+The Windows [extension headers](../lib/runtime/windows/include) declare
+UCRT descriptor I/O, file sharing, file status, directory operations
+and aligned allocation. The [status layouts](../lib/runtime/windows/include/sys/stat.h)
+distinguish the width of the timestamps from the width of the file
+size. The `unistd.h` compatibility header supplies a small set of
+descriptor and directory operations on the Windows CRT. POSIX process
+and signal APIs are outside this subset.
+
+At `e1fdc7ff`, the [descriptor program](../tests/abi/windows_descriptors.cpp)
+checks a wide path, file sharing conflicts, a shared descriptor position
+above 8 GiB without growing the file, binary and text pipes, aligned
+allocation and the caller's packing state. With the `ffaa91bc` build
+it ran successfully 12 times across the two x64 profiles, three language
+modes and both optimization levels. MSVC ran the same source six times.
+Six Windows ARM64 cross-links produced ARM64 PE images. Execution on
+ARM64 remains unverified.
+
 Hosted Windows builds expose the UCRT function `strerror_s` through
 `<cstring>` and `<string.h>`. [Native tests](../tests/windows.py) check the
 terminator and bounds and compare the message against `strerror` in the

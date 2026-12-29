@@ -46,6 +46,11 @@ library requirement with a reproducible example.
   by namespace or class, overload, signature and accessibility.
 * [ ] Check friend declarations that name members of dependent class
   specializations and grant access across independently compiled modules.
+* [x] Check [elaborated types](standards.md#elaborated-type-specifiers-on-windows)
+  in local classes, template declarations and inherited members. Keep
+  type aliases distinct from using-declarations.
+* [x] Exercise [Windows CRT descriptors](windows.md#windows-declarations)
+  in both x64 ABIs, including wide paths, sharing and large offsets.
 * [x] Compile, archive and run [LLVMDemangle](windows.md#building-llvmdemangle)
   on both Windows x64 targets across all three editions. Compare API
   results against MSVC and upstream expected strings separately.

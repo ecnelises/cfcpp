@@ -41,18 +41,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `ccbd5313`
-has 917 entries, 140 implemented and 777 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) at `ffaa91bc`
+has 925 entries, 140 implemented and 785 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 12,008 | 1,558 / 2,464 | 92 | 633 |
-| C++23 | 13,281 | 1,781 / 3,003 | 123 | 671 |
-| C++26 | 15,895 | 2,142 / 3,460 | 137 | 777 |
+| C++20 | 12,138 | 1,558 / 2,464 | 92 | 641 |
+| C++23 | 13,411 | 1,781 / 3,003 | 123 | 679 |
+| C++26 | 16,025 | 2,142 / 3,460 | 137 | 785 |
 
-There are 16,001 distinct files. A clause label can cover many rules,
+There are 16,131 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -61,6 +61,22 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Elaborated type specifiers on Windows
+
+At `ffaa91bc`, 130 new cases passed 528 executions and 126 diagnostic
+checks on each of the VM and both Windows targets. The selection
+covers [new class names](status.md#elaborated-type-specifiers), prior
+declarations, aliases and lookup in dependent and non-dependent bases.
+A separate VM selection of 1,403 existing files passed 6,737 checks.
+CTest passed 14/14, including the 263 module tests.
+
+MSVC 19.52 matched 345/390 observations on the new cases. In all three
+modes it accepted an [alias in a base class](../tests/conformance/cases/diagnostics/elaborated-tag-base-alias.cpp)
+as a class-name and rejected a [new tag in a local class](../tests/conformance/cases/language/elaborated-tag-local.cpp).
+GCC 14 and Clang 19 agreed with the expected results for the 130
+C++20 reductions. Unresolved cases include member classes defined
+outside a class template and some uses of incomplete return types.
 
 ## Friend templates and C callbacks on Windows
 
