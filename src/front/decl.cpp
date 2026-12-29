@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/c_linkage.hpp"
 #include "front/diagnostic.hpp"
 #include "front/immediate.hpp"
 #include "front/layout.hpp"
@@ -393,7 +394,7 @@ void Parser::using_decl() {
         if (!fn)
           id = qualify(id);
         auto [it, inserted] = table.emplace(id, v);
-        if (!inserted && it->second != v)
+        if (!inserted && !same_entity(it->second, v))
           diagnostic(loc, "conflicting using declaration for '" + id + "'",
                      "E.decl.redefinition");
         if (!fn)

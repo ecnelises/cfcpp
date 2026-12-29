@@ -7291,6 +7291,62 @@ positive = ["templates/qualified-subobject-field", "templates/qualified-subobjec
 negative = ["diagnostics/qualified-subobject-unrelated-field", "diagnostics/qualified-subobject-unrelated-method"]
 boundary = ["templates/qualified-subobject-prior", "templates/qualified-subobject-alias", "templates/qualified-subobject-parameter"]
 
+[c-linkage-lookup-identity]
+clause = "dcl.link"
+claim = "Treat matching external C function declarations in distinct namespaces as one function while rejecting incompatible types, conflicting kinds and repeated definitions."
+support = "partial"
+positive = ["language/c-linkage-lookup-using", "language/c-linkage-lookup-reverse", "language/c-linkage-lookup-global", "language/c-linkage-lookup-alias", "language/c-linkage-lookup-decay"]
+negative = ["diagnostics/c-linkage-lookup-result", "diagnostics/c-linkage-lookup-parameter", "diagnostics/c-linkage-lookup-exception", "diagnostics/c-linkage-lookup-duplicate-definition", "diagnostics/c-linkage-lookup-kind", "diagnostics/c-linkage-lookup-internal", "diagnostics/c-linkage-lookup-mixed"]
+boundary = ["language/c-linkage-lookup-variadic", "language/c-linkage-lookup-noexcept"]
+
+[c-linkage-lookup-adl]
+clause = "basic.lookup.argdep"
+claim = "Combine argument-dependent and ordinary lookup of external C names without merging distinct C++ functions."
+support = "partial"
+positive = ["language/c-linkage-lookup-adl", "language/c-linkage-lookup-pointer", "language/c-linkage-lookup-reference", "language/c-linkage-lookup-enum", "language/c-linkage-lookup-dependent", "language/c-linkage-lookup-later", "language/c-linkage-lookup-dependent-using"]
+negative = ["diagnostics/c-linkage-lookup-cxx-adl"]
+boundary = ["language/c-linkage-lookup-only-adl", "language/c-linkage-lookup-parenthesized", "language/c-linkage-lookup-local-object", "language/c-linkage-lookup-additional"]
+
+[c-linkage-lookup-using]
+clause = "namespace.udecl"
+claim = "Allow using-declarations and directives to expose a shared C function without accepting unrelated same-signature overloads or wrong arguments."
+support = "partial"
+positive = ["language/c-linkage-lookup-directives", "language/c-linkage-lookup-block", "language/c-linkage-lookup-list"]
+negative = ["diagnostics/c-linkage-lookup-distinct", "diagnostics/c-linkage-lookup-missing", "diagnostics/c-linkage-lookup-conversion"]
+boundary = ["language/c-linkage-lookup-repeated-using", "language/c-linkage-lookup-local-adl"]
+
+[c-linkage-lookup-address]
+clause = "over.over"
+claim = "Resolve the address, decay or reference of one external C function across declarations, preserving real overloads and target type checks."
+support = "partial"
+positive = ["language/c-linkage-lookup-address", "language/c-linkage-lookup-decay-address", "language/c-linkage-lookup-auto-directives", "language/c-linkage-lookup-function-reference", "language/c-linkage-lookup-local-address", "language/c-linkage-lookup-auto-reference", "language/c-linkage-lookup-auto-decay", "language/c-linkage-lookup-compare", "language/c-linkage-lookup-cast", "language/c-linkage-lookup-address-overload"]
+negative = ["diagnostics/c-linkage-lookup-distinct-address", "diagnostics/c-linkage-lookup-wrong-cast", "diagnostics/c-linkage-lookup-wrong-arity", "diagnostics/c-linkage-lookup-unresolved"]
+boundary = ["language/c-linkage-lookup-address-defaults", "language/c-linkage-lookup-decltype"]
+
+[c-linkage-lookup-defaults]
+clause = "dcl.fct.default"
+claim = "Use defaults only from declarations visible in lookup, retaining the scope that made a declaration viable."
+support = "partial"
+positive = ["language/c-linkage-lookup-associated-default", "language/c-linkage-lookup-global-default", "language/c-linkage-lookup-local-default", "language/c-linkage-lookup-qualified-default", "language/c-linkage-lookup-first-default", "language/c-linkage-lookup-later-default", "language/c-linkage-lookup-three-declarations"]
+negative = ["diagnostics/c-linkage-lookup-hidden-default", "diagnostics/c-linkage-lookup-other-default"]
+boundary = ["language/c-linkage-lookup-transitive-default", "language/c-linkage-lookup-repeated-default", "language/c-linkage-lookup-unevaluated"]
+
+[c-linkage-lookup-winner]
+clause = "over.match.best"
+claim = "Diagnose defaults used from distinct scopes only for the best viable function. Explicit arguments and losing candidates do not trigger this rule."
+support = "partial"
+positive = ["language/c-linkage-lookup-better-c", "language/c-linkage-lookup-better-cxx", "language/c-linkage-lookup-losing-defaults", "language/c-linkage-lookup-losing-template", "language/c-linkage-lookup-not-viable"]
+negative = ["diagnostics/c-linkage-lookup-adl-defaults", "diagnostics/c-linkage-lookup-equal-defaults", "diagnostics/c-linkage-lookup-list-defaults", "diagnostics/c-linkage-lookup-winner-defaults", "diagnostics/c-linkage-lookup-ellipsis-defaults", "diagnostics/c-linkage-lookup-third-defaults", "diagnostics/c-linkage-lookup-crossed-ranks"]
+boundary = ["language/c-linkage-lookup-explicit-adl", "language/c-linkage-lookup-explicit-list", "language/c-linkage-lookup-all-supplied"]
+
+[c-linkage-lookup-object]
+clause = "dcl.link"
+claim = "Preserve a single external C object and its address through namespace imports and reject incompatible declarations."
+support = "partial"
+positive = ["language/c-linkage-lookup-object", "language/c-linkage-lookup-object-address", "language/c-linkage-lookup-array", "language/c-linkage-lookup-local-variable", "language/c-linkage-lookup-mutate", "language/c-linkage-lookup-mutate-first"]
+negative = ["diagnostics/c-linkage-lookup-distinct-object", "diagnostics/c-linkage-lookup-using-conflict", "diagnostics/c-linkage-lookup-object-type"]
+boundary = ["language/c-linkage-lookup-initializer"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -1,3 +1,4 @@
+#include "front/c_linkage.hpp"
 #include "front/parser.hpp"
 #include "front/reference.hpp"
 #include <algorithm>
@@ -504,7 +505,9 @@ vector<string> Parser::ordinary_paths(const string &name, const Loc *use,
     const auto &first = group.front();
     auto entity = identity(first);
     for (auto &other : group)
-      if (entity != identity(other)) {
+      if (auto found = identity(other);
+          entity.second != found.second ||
+          !same_entity(entity.first, found.first)) {
         const auto &where =
             qualified && pos && pos <= tokens.size() && tokens[pos - 1].is(id)
                 ? tokens[pos - 1].loc
@@ -683,6 +686,11 @@ Function *Parser::select_signature(const Overloads &selected) {
                                    .value_or(false);
         }))
       continue;
+    if (chosen && same_entity(chosen, f)) {
+      if (f->defined)
+        chosen = f;
+      continue;
+    }
     if (chosen)
       return nullptr;
     chosen = f;

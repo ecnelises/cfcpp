@@ -1,4 +1,5 @@
 #include "front/assignment.hpp"
+#include "front/c_linkage.hpp"
 #include "front/constraints.hpp"
 #include "front/parser.hpp"
 #include "front/partial.hpp"
@@ -325,7 +326,9 @@ Expr Parser::named(string name, Loc loc) {
         e->type_dependence = TypeDependence::Dependent;
       explicit_template_args[e] = template_args();
     }
-    if (generic && !is("(") && explicit_address(e)) {
+    bool c_address = !generic && !set.empty() && set.front()->c_link &&
+                     (paths_found.size() > 1 || set.size() > 1);
+    if (!is("(") && (c_address || (generic && explicit_address(e)))) {
       // With a complete explicit argument list even an undeduced target
       // can denote a single specialization (e.g. auto p = &f<int>).
       if (auto chosen = select_address(e)) {
@@ -826,6 +829,7 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     bool rewritten, reversed;
     int result_rank;
     string_view loss;
+    bool repeated_default = false;
   };
   vector<Match> viable;
   // [over.ics.rank] Direct binding with added top-level cv is still
@@ -937,6 +941,22 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         }
       }
       if (ok) {
+        // [over.match.best.general] Two declarations of one C function
+        // are one candidate. Only viable declarations participate, so a
+        // default in just one scope can still make that declaration win.
+        if (f->c_link) {
+          auto same = std::ranges::find_if(viable, [&](const Match &m) {
+            return m.rewritten == rewritten && m.reversed == reversed &&
+                   same_entity(m.fn, f);
+          });
+          if (same != viable.end()) {
+            if (same->fn != f && args.size() < params.size())
+              same->repeated_default = true;
+            if (f->defined && !same->fn->defined)
+              same->fn = f;
+            continue;
+          }
+        }
         // Keep scores in source operand order even when the implicit
         // object is the right operand of a synthesized comparison.
         if (reversed)
@@ -1046,6 +1066,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
         break;
       }
     if (wins) {
+      // The duplicate-default restriction applies only to the winner.
+      if (a.repeated_default)
+        break;
       best = a.fn;
       if (rewrites) {
         rewrites->selected = a.rewritten;
