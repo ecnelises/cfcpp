@@ -7101,6 +7101,70 @@ positive = ["templates/member-pattern-slot-qualified", "templates/member-pattern
 negative = ["diagnostics/member-pattern-slot-other-instance", "diagnostics/member-pattern-slot-wrong-swap", "diagnostics/member-pattern-slot-wrong-swap-second", "diagnostics/member-pattern-slot-wrong-partial", "diagnostics/member-pattern-slot-wrong-separate", "diagnostics/member-pattern-slot-wrong-element"]
 boundary = ["templates/member-pattern-slot-qualified-cv", "templates/member-pattern-slot-partial-direct", "templates/member-pattern-slot-separate-direct"]
 
+[defaulted-member-definition]
+clause = "dcl.fct.def.default"
+claim = "Define a constructor defaulted on its first declaration when it is needed and preserve subobject cleanup requirements."
+support = "partial"
+positive = ["templates/delayed-member-construct", "templates/delayed-member-cleanup", "templates/delayed-member-nested-cleanup", "templates/delayed-member-assertion", "templates/delayed-member-layout", "templates/delayed-member-both", "templates/delayed-member-base"]
+negative = ["diagnostics/delayed-member-missing-constructor", "diagnostics/delayed-member-missing-cleanup", "diagnostics/delayed-member-missing-helper", "diagnostics/delayed-member-missing-layout", "diagnostics/delayed-member-missing-constant"]
+boundary = ["templates/delayed-member-unused-constructor", "templates/delayed-member-unused-cleanup", "templates/delayed-member-unused-nested", "templates/delayed-member-unused-layout", "templates/delayed-member-unused-assertion", "templates/delayed-member-unused-destructor", "templates/delayed-member-unused-both", "templates/delayed-member-unused-base", "templates/delayed-member-deleted", "templates/delayed-member-implicit"]
+
+[defaulted-member-transfer]
+clause = "class.copy.ctor"
+claim = "Keep the copy and move bodies of class template subobjects on demand across a defaulted construction."
+support = "partial"
+positive = ["templates/delayed-member-copy", "templates/delayed-member-move"]
+negative = ["diagnostics/delayed-member-copy-incomplete", "diagnostics/delayed-member-move-incomplete"]
+boundary = ["templates/delayed-member-no-copy", "templates/delayed-member-no-move", "templates/delayed-member-unused-copy", "templates/delayed-member-unused-move"]
+
+[delayed-member-lifetime]
+clause = "class.base.init"
+claim = "Instantiate construction and destruction of template subobjects with the completed element type and preserve their observable effects."
+support = "partial"
+positive = ["templates/delayed-member-lifetime", "templates/delayed-member-base-lifetime", "templates/delayed-member-default-lifetime", "templates/delayed-member-nested-lifetime", "templates/delayed-member-dynamic-lifetime", "templates/delayed-member-temporary-lifetime", "templates/delayed-member-field-array", "templates/delayed-member-object-array"]
+negative = ["diagnostics/delayed-member-missing-lifetime", "diagnostics/delayed-member-missing-base", "diagnostics/delayed-member-missing-array", "diagnostics/delayed-member-missing-dynamic", "diagnostics/delayed-member-missing-temporary", "diagnostics/delayed-member-missing-constexpr"]
+boundary = ["templates/delayed-member-local-static", "templates/delayed-member-constant"]
+
+[delayed-member-unevaluated]
+clause = "temp.inst"
+claim = "Keep special member declarations usable for unevaluated queries without instantiating their dependent bodies."
+support = "partial"
+positive = ["templates/delayed-member-noexcept", "templates/delayed-member-requires", "templates/delayed-member-signature", "templates/delayed-member-decltype", "templates/delayed-member-concept", "templates/delayed-member-trait-default", "templates/delayed-member-trait-trivial", "templates/delayed-member-trait-construct", "templates/delayed-member-trait-destruct", "templates/delayed-member-trait-trivial-dtor", "templates/delayed-member-trait-nothrow", "templates/delayed-member-trait-nothrow-dtor"]
+negative = ["diagnostics/delayed-member-used-assertion", "diagnostics/delayed-member-used-helper"]
+boundary = ["templates/delayed-member-size", "templates/delayed-member-unused"]
+
+[delayed-member-unit]
+clause = "temp.point"
+claim = "Retain runtime requests for member specializations with incomplete class arguments through the final instantiation point."
+support = "partial"
+positive = ["templates/delayed-member-call", "templates/delayed-member-free-call", "templates/delayed-member-repeated", "templates/delayed-member-static-call", "templates/delayed-member-pointer", "templates/delayed-member-const-call", "templates/delayed-member-default-argument", "templates/delayed-member-sizeof", "templates/delayed-member-helper", "templates/delayed-member-alias", "templates/delayed-member-pair", "templates/delayed-member-array-call"]
+negative = ["diagnostics/delayed-member-missing-class", "diagnostics/delayed-member-missing-free", "diagnostics/delayed-member-missing-repeated", "diagnostics/delayed-member-missing-static", "diagnostics/delayed-member-missing-address", "diagnostics/delayed-member-missing-size", "diagnostics/delayed-member-missing-level", "diagnostics/delayed-member-missing-pair", "diagnostics/delayed-member-unrelated", "diagnostics/delayed-member-missing-field"]
+boundary = ["templates/delayed-member-self", "templates/delayed-member-specialization", "templates/delayed-member-global-initializer", "templates/delayed-member-two-functions", "templates/delayed-member-second-point", "templates/delayed-member-unused-wrapper"]
+
+[delayed-member-owners]
+clause = "temp.point"
+claim = "Preserve enclosing scope, access and deduced types in late member requests, including partial specializations."
+support = "partial"
+positive = ["templates/delayed-member-nested-call", "templates/delayed-member-inherited", "templates/delayed-member-method-template", "templates/delayed-member-out-of-line", "templates/delayed-member-partial", "templates/delayed-member-nested-owner", "templates/delayed-member-friendship"]
+negative = ["diagnostics/delayed-member-missing-inherited", "diagnostics/delayed-member-missing-template", "diagnostics/delayed-member-missing-out-of-line", "diagnostics/delayed-member-missing-partial", "diagnostics/delayed-member-missing-nested", "diagnostics/delayed-member-inaccessible"]
+boundary = ["templates/delayed-member-virtual-wrapper", "templates/delayed-member-multiple-sites"]
+
+[delayed-member-construction]
+clause = "temp.point"
+claim = "Request the constructor and cleanup member definitions from the correct class context at the final instantiation point."
+support = "partial"
+positive = ["templates/delayed-member-out-defaulted", "templates/delayed-member-user-provided", "templates/delayed-member-delegate", "templates/delayed-member-overloaded", "templates/delayed-member-local-construction", "templates/delayed-member-local-destruction"]
+negative = ["diagnostics/delayed-member-missing-out-defaulted", "diagnostics/delayed-member-missing-user", "diagnostics/delayed-member-missing-delegate", "diagnostics/delayed-member-missing-local-construction", "diagnostics/delayed-member-missing-local-destruction"]
+boundary = ["templates/delayed-member-cleanup-later", "templates/delayed-member-destruction-later"]
+
+[delayed-member-immediate-context]
+clause = "temp.inst"
+claim = "Keep return type deduction, exception specifications, default arguments and immediate calls at their required point."
+support = "partial"
+positive = ["templates/delayed-member-value-result"]
+negative = ["diagnostics/delayed-member-deduction", "diagnostics/delayed-member-immediate", "diagnostics/delayed-member-exception-spec", "diagnostics/delayed-member-evaluated-default", "diagnostics/delayed-member-early-layout"]
+boundary = ["templates/delayed-member-other-operation"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -578,8 +578,12 @@ void Parser::record_body(Record *r) {
                           saved->second.tokens.front().library_body;
       if (f->instantiated && f->is_virtual)
         ctx.pending_bodies->push_back(f);
-      else if ((!f->instantiated && !library_body) || f->is_virtual ||
-               f->body_requested())
+      // [dcl.fct.def.default] Defaulting a constructor on its first
+      // declaration does not define it yet. Building its prelude can
+      // instantiate subobject constructors and cleanup destructors.
+      else if ((!f->instantiated && !library_body &&
+                !(f->ctor && f->defaulted_first())) ||
+               f->is_virtual || f->body_requested())
         require_body(f, f->loc);
     }
     deferred.resize(pending_start);

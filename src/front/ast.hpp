@@ -959,6 +959,10 @@ struct Context {
   vector<ActiveConstraint> active_constraints;
   std::unordered_map<Function *, DelayedBody> delayed;
   Overloads *pending_bodies = nullptr;
+  // Member bodies whose enclosing template has incomplete arguments can
+  // use the final point of instantiation in this translation unit.
+  using DeferredMembers = vector<std::pair<Function *, Loc>>;
+  DeferredMembers *deferred_members = nullptr;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;

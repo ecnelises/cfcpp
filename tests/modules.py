@@ -36,6 +36,35 @@ def module_suite(tool):
             self.assertEqual((result["result"], result["stdout"], result["stderr"]),
                              (expected, "", ""))
 
+        def test_member_instantiation_boundaries(self):
+            prefix = """export module handles;
+struct Key;
+template<class T> struct View {
+  int read() { return T{}.value; }
+};
+int read_key(View<Key>& view) { return view.read(); }
+"""
+            complete = "struct Key { int value = 42; };\n"
+            client = "export int answer() { View<Key> view; return read_key(view); }\n"
+            private = "module :private;\n"
+            self.write("use.cpp", "import handles;\nint main(){return answer();}")
+            for year in (20, 23, 26):
+                flags = ("--target=vm", f"-std=c++{year}")
+                with self.subTest(year=year):
+                    # The final point for an interface precedes its private fragment.
+                    self.write("handles.cppm", prefix + client + complete + private)
+                    self.check_result(*flags, "handles.cppm", "use.cpp")
+                    self.write("handles.cppm", prefix + client + private + complete)
+                    self.diagnostic("E.sema", *flags, "--precompile", "handles.cppm")
+                    self.write("handles.cppm", prefix + client)
+                    self.diagnostic("E.sema", *flags, "-fsyntax-only", "handles.cppm", "use.cpp")
+                    # A request originating inside the private fragment can
+                    # use a class completed in the same fragment.
+                    self.write("handles.cppm", "export module handles;\nexport int answer();\n" +
+                               private + prefix.split("\n", 1)[1] + client.removeprefix("export ") +
+                               complete)
+                    self.check_result(*flags, "handles.cppm", "use.cpp")
+
         def test_packed_layout(self):
             self.write("packed.cppm", """export module packed;
 #pragma pack(push, 1)
