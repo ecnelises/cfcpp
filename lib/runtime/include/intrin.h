@@ -1,4 +1,5 @@
 #pragma once
+#include <__cf/wide_product>
 #include <atomic>
 
 // Compiler barriers. A signal fence never synchronizes guest threads.

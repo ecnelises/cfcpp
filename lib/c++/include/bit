@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/version_bit>
+#include <__cf/wide_product>
 #include <type_traits>
 
 namespace std {

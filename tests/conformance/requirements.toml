@@ -6876,6 +6876,23 @@ positive = ["templates/friend-primary-function-defaults", "templates/friend-prim
 negative = ["diagnostics/friend-primary-function-decl-default", "diagnostics/friend-primary-function-decl-argument", "diagnostics/friend-primary-function-after-default", "diagnostics/friend-primary-function-prior-default", "diagnostics/friend-primary-function-after-argument"]
 boundary = ["templates/friend-primary-function-inherited", "templates/friend-primary-function-preserve-default"]
 
+[c-library-qsort]
+clause = "alg.c.library"
+claim = "Sort trivially copyable records through qsort while preserving object representations and propagating comparator exceptions."
+support = "partial"
+positive = ["library/c-algorithm-records", "library/c-algorithm-odd", "library/c-algorithm-partitions", "library/c-algorithm-sort-hosted"]
+negative = ["diagnostics/c-algorithm-sort-const", "diagnostics/c-algorithm-sort-typed"]
+boundary = ["library/c-algorithm-addresses", "library/c-algorithm-union", "library/c-algorithm-nested", "library/c-algorithm-sort-throw"]
+
+[c-library-bsearch]
+clause = "alg.c.library"
+claim = "Search a sorted range with the key as the first argument and preserve the edition-specific result type for a const base."
+support = "partial"
+positive = ["library/c-algorithm-key-first", "library/c-algorithm-positions", "library/c-algorithm-mutable", "library/c-algorithm-result", "library/c-algorithm-global"]
+negative = ["diagnostics/c-algorithm-search-callback"]
+boundary = ["library/c-algorithm-empty", "library/c-algorithm-one", "library/c-algorithm-duplicates", "library/c-algorithm-search-throw"]
+difference = ["library/c-algorithm-search-const"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

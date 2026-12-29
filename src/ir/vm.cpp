@@ -22,6 +22,7 @@ const Function *runtime_function(const string &name) {
   static const Function functions[] = {
       {"memcpy", Ptr, {Ptr, Ptr, U64}},
       {"memmove", Ptr, {Ptr, Ptr, U64}},
+      {"__cf_exchange_bytes", Void, {Ptr, Ptr, U64}},
       {"memset", Ptr, {Ptr, I32, U64}},
       {"memcmp", I32, {Ptr, Ptr, U64}},
       {"strcmp", I32, {Ptr, Ptr}},
@@ -1549,6 +1550,21 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     if (args.size() == 3) {
       auto a = args[0], b = args[1];
       auto n = args[2].bits;
+      if (name == "__cf_exchange_bytes") {
+        // Swap complete representations, including padding, provenance and
+        // active union members, without interpreting any byte as a value.
+        if (a.bits == b.bits || !n)
+          return 0;
+        if (a.origin.owner == b.origin.owner &&
+            std::max(a.bits, b.bits) - std::min(a.bits, b.bits) < n)
+          ub("overlap", "overlapping exchange ranges");
+        auto work = alloc(n, Automatic);
+        copy(work, a, n, true);
+        copy(a, b, n, true);
+        copy(b, work, n, true);
+        release(work.bits);
+        return 0;
+      }
       if (name == "memcpy" || name == "memmove") {
         if (name == "memcpy" && a.origin.owner == b.origin.owner &&
             std::max(a.bits, b.bits) - std::min(a.bits, b.bits) < n)

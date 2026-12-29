@@ -175,10 +175,7 @@ inline char *strdup(const char *s) noexcept {
 } // namespace std
 
 #if defined(_WIN32) && __STDC_HOSTED__
-#ifndef _ERRNO_T_DEFINED
-#define _ERRNO_T_DEFINED
-typedef int errno_t;
-#endif
+#include <__cf/errno_t>
 extern "C" errno_t strerror_s(char *buffer, size_t count, int error);
 #endif
 

@@ -57,6 +57,3 @@ inline int QueryPerformanceFrequency(LARGE_INTEGER *value) {
 using std::__cf::_get_dstbias;
 using std::__cf::_get_timezone;
 using std::__cf::_get_tzname;
-inline int localtime_s(std::tm *out, const std::time_t *time) {
-  return std::__cf::_localtime64_s(out, time);
-}

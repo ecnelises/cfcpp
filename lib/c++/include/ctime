@@ -1,3 +1,50 @@
 #pragma once
 #include <__cf/time_conversion>
 #include <__cf/time_format>
+
+using std::asctime;
+using std::clock;
+using std::clock_t;
+using std::ctime;
+using std::difftime;
+using std::gmtime;
+using std::localtime;
+using std::mktime;
+using std::size_t;
+using std::strftime;
+using std::time;
+using std::time_t;
+using std::timespec;
+using std::timespec_get;
+using std::tm;
+#if __cplusplus >= 202603L
+using std::gmtime_r;
+using std::localtime_r;
+using std::timegm;
+using std::timespec_getres;
+#endif
+
+#if defined(_WIN32) && __STDC_HOSTED__
+#include <__cf/errno_t>
+#ifndef _CRT_USE_CONFORMING_ANNEX_K_TIME
+#define _CRT_USE_CONFORMING_ANNEX_K_TIME 0
+#endif
+
+using std::__cf::_localtime64_s;
+extern "C" errno_t _gmtime64_s(tm *, const time_t *);
+#if _CRT_USE_CONFORMING_ANNEX_K_TIME
+inline tm *gmtime_s(const time_t *time, tm *out) {
+  return _gmtime64_s(out, time) == 0 ? out : nullptr;
+}
+inline tm *localtime_s(const time_t *time, tm *out) {
+  return _localtime64_s(out, time) == 0 ? out : nullptr;
+}
+#else
+inline errno_t gmtime_s(tm *out, const time_t *time) {
+  return _gmtime64_s(out, time);
+}
+inline errno_t localtime_s(tm *out, const time_t *time) {
+  return _localtime64_s(out, time);
+}
+#endif
+#endif

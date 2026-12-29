@@ -9,6 +9,7 @@
 #include <__cf/string_iterator>
 #include <__cf/string_view>
 #include <__cf/version_string>
+#include <cctype>
 #include <initializer_list>
 
 namespace std {

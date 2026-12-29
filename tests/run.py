@@ -947,6 +947,42 @@ int main() {
                 with self.subTest(year=year, prefix=prefix):
                     tool("", "--run", f"-std=c++{year}", "-", input=prefix + source)
 
+    def test_c_library_names(self):
+        source = """
+#include <cmath>
+#include <ctime>
+#include <string>
+#include <cstdlib>
+
+int compare(const void *p, const void *q) {
+  return *static_cast<const int *>(p) - *static_cast<const int *>(q);
+}
+namespace user {
+int check() {
+  struct tm t = {};
+  ::timespec ts = {};
+  ::time_t zero = 0;
+  double x = ::round(1.5) + rint(2.25);
+  if (x != 4 || ::sqrt(16.0) != std::sqrt(16.0)) return 1;
+  if (::tolower('A') != 'a' || ::toupper('a') != 'A') return 2;
+  if (sizeof(t) != sizeof(std::tm) || ::difftime(zero, ts.tv_sec)) return 3;
+  int a[] = {3, 1, 2};
+  ::qsort(a, 3, sizeof(int), compare);
+  return a[0] == 1 && a[1] == 2 && a[2] == 3 ? 0 : 4;
+}
+}
+#include <math.h>
+#include <time.h>
+#include <ctype.h>
+#include <stdlib.h>
+int main() { return user::check(); }
+"""
+        c_headers = "#include <time.h>\n#include <math.h>\n#include <stdlib.h>\n#include <ctype.h>\n"
+        for year in (20, 23, 26):
+            for prefix in ("", c_headers):
+                with self.subTest(year=year, prefix=prefix):
+                    tool("", "--run", f"-std=c++{year}", "-", input=prefix + source)
+
     def test_windows_abis(self):
         for triple, canonical in (("x86_64-windows-gnu", "x86_64-windows"),
                                   ("x86_64-w64-mingw32", "x86_64-windows"),

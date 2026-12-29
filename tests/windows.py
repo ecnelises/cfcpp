@@ -222,6 +222,116 @@ int main() {
             run(exe, expected=42)
 
 
+def check_ucrt_numbers(driver, exe, target):
+    source = br"""
+#include <bit>
+#include <float.h>
+#include <intrin.h>
+#include <stdint.h>
+
+static int classify() {
+  struct Row {
+    uint64_t binary64;
+    uint32_t binary32;
+    int classification;
+  };
+  const Row rows[] = {
+      {0x7ff0000000000001ULL, 0x7f800001U, _FPCLASS_SNAN},
+      {0x7ff8000000000000ULL, 0x7fc00000U, _FPCLASS_QNAN},
+      {0xfff0000000000000ULL, 0xff800000U, _FPCLASS_NINF},
+      {0xbff0000000000000ULL, 0xbf800000U, _FPCLASS_NN},
+      {0x8000000000000001ULL, 0x80000001U, _FPCLASS_ND},
+      {0x8000000000000000ULL, 0x80000000U, _FPCLASS_NZ},
+      {0, 0, _FPCLASS_PZ},
+      {1, 1, _FPCLASS_PD},
+      {0x3ff0000000000000ULL, 0x3f800000U, _FPCLASS_PN},
+      {0x7ff0000000000000ULL, 0x7f800000U, _FPCLASS_PINF}};
+  for (int i = 0; i != 10; ++i) {
+    if (_fpclass(std::bit_cast<double>(rows[i].binary64)) != rows[i].classification)
+      return i + 1;
+    if (_fpclassf(std::bit_cast<float>(rows[i].binary32)) != rows[i].classification)
+      return i + 11;
+  }
+  return 0;
+}
+
+static bool product(uint64_t a, uint64_t b, uint64_t lo, uint64_t hi) {
+  uint64_t result = ~hi;
+  return _umul128(a, b, &result) == lo && result == hi && __umulh(a, b) == hi;
+}
+
+int main() {
+  if (int error = classify()) return error;
+  constexpr auto m = UINT64_MAX;
+  if (!product(0, m, 0, 0) || !product(m, 1, m, 0)) return 21;
+  if (!product(m, m, 1, m - 1)) return 22;
+  if (!product(1ULL << 32, 1ULL << 32, 0, 1)) return 23;
+  if (!product(0x123456789abcdef0ULL, 0xfedcba9876543210ULL,
+               0x236d88fe5618cf00ULL, 0x121fa00ad77d7422ULL)) return 24;
+  return 42;
+}
+"""
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, "-o", exe, "-", data=source)
+        run(exe, expected=42)
+
+
+def check_ucrt_time(driver, exe, target):
+    source = br"""
+#include <ctime>
+#include <time.h>
+#include <cstring>
+#include <cerrno>
+
+int main() {
+  const time_t when = 1709164800; // 2024-02-29 00:00:00 UTC
+  tm utc = {}, local = {}, expected = {};
+  errno_t rc = _localtime64_s(&expected, &when);
+  if (rc) return 1;
+#if _CRT_USE_CONFORMING_ANNEX_K_TIME
+  if (gmtime_s(&when, &utc) != &utc || localtime_s(&when, &local) != &local)
+    return 2;
+#else
+  if (gmtime_s(&utc, &when) || localtime_s(&local, &when))
+    return 3;
+#endif
+  if (utc.tm_year != 124 || utc.tm_mon != 1 || utc.tm_mday != 29 ||
+      utc.tm_hour || utc.tm_min || utc.tm_sec || utc.tm_wday != 4 ||
+      utc.tm_yday != 59 || utc.tm_isdst) return 4;
+  if (local.tm_year != expected.tm_year || local.tm_mon != expected.tm_mon ||
+      local.tm_mday != expected.tm_mday || local.tm_hour != expected.tm_hour ||
+      local.tm_min != expected.tm_min || local.tm_sec != expected.tm_sec ||
+      local.tm_isdst != expected.tm_isdst) return 5;
+
+  // Compare the near-epoch boundary to this host's UCRT. Some
+  // implementations permit a short interval before midnight UTC.
+  const time_t last_second = -1;
+  rc = _gmtime64_s(&expected, &last_second);
+#if _CRT_USE_CONFORMING_ANNEX_K_TIME
+  if (gmtime_s(&last_second, &utc) != (rc ? nullptr : &utc)) return 9;
+#else
+  if (gmtime_s(&utc, &last_second) != rc) return 10;
+#endif
+  if (!rc && (utc.tm_year != 69 || utc.tm_mon != 11 || utc.tm_mday != 31 ||
+              utc.tm_hour != 23 || utc.tm_min != 59 || utc.tm_sec != 59))
+    return 11;
+
+  const time_t before_epoch = -2147483648LL;
+#if _CRT_USE_CONFORMING_ANNEX_K_TIME
+  if (gmtime_s(&before_epoch, &utc) != nullptr) return 6;
+#else
+  if (gmtime_s(&utc, &before_epoch) != EINVAL) return 7;
+#endif
+  return utc.tm_year == -1 && utc.tm_sec == -1 ? 42 : 8;
+}
+"""
+    for opt in ("-O0", "-O2"):
+        for annex_k in ("0", "1"):
+            flag = "-D_CRT_USE_CONFORMING_ANNEX_K_TIME=" + annex_k
+            run(driver, target, opt, flag, "-o", exe, "-", data=source)
+            run(exe, expected=42)
+
+
 def check_ucrt_error_buffer(driver, exe, target):
     source = br"""
 #include <sys/types.h>
@@ -478,6 +588,8 @@ int main(int argc, char **argv) {
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_dll_thread_lifetime(driver, exe, "--target=" + target)
                 check_ucrt_error_buffer(driver, exe, "--target=" + target)
+                check_ucrt_numbers(driver, exe, "--target=" + target)
+                check_ucrt_time(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)
                 check_junction(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
