@@ -687,15 +687,27 @@ Expr Parser::primary() {
   }
   Qualifier qualifier;
   auto named_expression = [&](const string &name, const MemberId &component) {
-    // An implicit assignment has no ordinary declaration to find. Keep
-    // the substituted qualifier even when the base was declared later.
-    if (self && qualifier.type && qualifier.type->object() &&
-        unqualified(name) == "operator=" && !component.template_keyword &&
-        !is("<"))
-      return member(id_expression(self, t.loc), name, t.loc, true, true,
-                    nullptr, qualifier.type);
     auto first = pos;
-    auto use = named(name, t.loc);
+    auto bind = [&]() -> Expr {
+      // A qualified-id that uses the implicit object must keep the
+      // qualifier's base subobject, even if lookup found a method in a
+      // more distant base. Use the same route as this->Base::member.
+      if (self && owner && qualifier.type && qualifier.type->object() &&
+          owner->offset_to(qualifier.type->record, false) >= 0) {
+        auto id = unqualified(name);
+        auto from = member_owner(qualifier.type->record, id, t.loc);
+        if (from) {
+          auto key = from->name + "::" + id;
+          if (from->field(id) || id == "operator=" ||
+              ((is("(") || is(")") || is("<")) &&
+               (ctx.overloads.contains(key) || ctx.generic.contains(key))))
+            return member(id_expression(self, t.loc), name, t.loc, true, true,
+                          component.conversion, qualifier.type);
+        }
+      }
+      return named(name, t.loc);
+    };
+    auto use = bind();
     if (component.template_keyword && pos == first)
       diagnostic(t.loc, "expected a template-id", "E.template");
     return use;
@@ -713,8 +725,9 @@ Expr Parser::primary() {
     // non-static data members through the ordinary implicit object and
     // unevaluated-operand checks before considering a functional cast.
     if (name.contains("::")) {
-      auto scope =
-          lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
+      auto scope = qualifier.type ? qualifier.type
+                                  : lookup_type(scope_of(name), false, nullptr,
+                                                LookupKind::TypeOnly);
       if (scope && scope->object()) {
         auto id = unqualified(name);
         auto parent = member_owner(scope->record, id, t.loc);

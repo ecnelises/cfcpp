@@ -7243,6 +7243,54 @@ positive = ["templates/using-assignment-dependent-qualifier", "templates/using-a
 negative = ["diagnostics/using-assignment-non-member-qualifier"]
 boundary = ["templates/using-assignment-substituted-local", "templates/using-assignment-substituted-ref", "templates/using-assignment-substituted-cast"]
 
+[nested-function-definition-qualifier]
+clause = "basic.lookup.qual"
+claim = "Resolve each class or namespace component of a nested member template definition before binding the member declaration."
+support = "partial"
+positive = ["templates/nested-function-directive", "templates/nested-function-declaration", "templates/nested-function-namespace-alias", "templates/nested-function-type-alias", "templates/nested-function-intermediate", "templates/nested-function-indirect", "templates/nested-function-deep", "templates/nested-function-member-alias"]
+negative = ["diagnostics/nested-function-missing", "diagnostics/nested-function-ambiguous-global", "diagnostics/nested-function-ambiguous-import"]
+boundary = ["templates/nested-function-short-alias", "templates/nested-function-global", "templates/nested-function-full"]
+
+[nested-function-definition-scope]
+clause = "namespace.udir"
+claim = "Retain namespace visibility, type-only lookup and the enclosing scope rule for nested member template definitions."
+support = "partial"
+positive = ["templates/nested-function-enclosing", "templates/nested-function-inline-alias", "templates/nested-function-inline", "templates/nested-function-namespace-directive", "templates/nested-function-value-first", "templates/nested-function-value-last"]
+negative = ["diagnostics/nested-function-wrong-scope", "diagnostics/nested-function-wrong-qualified"]
+boundary = ["templates/nested-function-redundant", "templates/nested-function-same-namespace"]
+
+[nested-function-definition-match]
+clause = "temp.mem.func"
+claim = "Match an out-of-line template to the declared overload of the selected nested class and retain its access context."
+support = "partial"
+positive = ["templates/nested-function-renamed-parameter", "templates/nested-function-unsigned", "templates/nested-function-static", "templates/nested-function-pointer", "templates/nested-function-overload"]
+negative = ["diagnostics/nested-function-different-parameter", "diagnostics/nested-function-different-cv", "diagnostics/nested-function-undeclared", "diagnostics/nested-function-private-use"]
+boundary = ["templates/nested-function-private-definition"]
+
+[qualified-subobject-call]
+clause = "class.member.lookup"
+claim = "Preserve the base path of an implicit object when accessing a member shared by repeated base subobjects."
+support = "partial"
+positive = ["language/qualified-subobject-two-bases", "language/qualified-subobject-updates", "language/qualified-subobject-receiver-argument", "language/qualified-subobject-field-argument", "language/qualified-subobject-aliases", "language/qualified-subobject-parentheses", "language/qualified-subobject-local", "language/qualified-subobject-sequenced"]
+negative = ["diagnostics/qualified-subobject-ambiguous", "diagnostics/qualified-subobject-unqualified", "diagnostics/qualified-subobject-ambiguous-explicit", "diagnostics/qualified-subobject-unrelated", "diagnostics/qualified-subobject-const-update"]
+boundary = ["language/qualified-subobject-fields", "language/qualified-subobject-explicit-this", "language/qualified-subobject-nested-this", "language/qualified-subobject-const-source"]
+
+[qualified-subobject-overloads]
+clause = "expr.ref"
+claim = "Retain the selected qualifier for functions introduced by using-declarations, virtual calls and template specializations."
+support = "partial"
+positive = ["language/qualified-subobject-virtual", "language/qualified-subobject-virtual-nested", "language/qualified-subobject-introduced", "language/qualified-subobject-explicit-template", "language/qualified-subobject-deduced-template", "language/qualified-subobject-capture-this", "language/qualified-subobject-overloaded", "language/qualified-subobject-private-using", "language/qualified-subobject-protected", "language/qualified-subobject-virtual-path", "language/qualified-subobject-capture-copy", "language/qualified-subobject-capture-default", "language/qualified-subobject-using-explicit", "language/qualified-subobject-using-local"]
+negative = ["diagnostics/qualified-subobject-private", "diagnostics/qualified-subobject-missing-path"]
+boundary = ["language/qualified-subobject-static", "language/qualified-subobject-address", "language/qualified-subobject-redeclaration", "language/qualified-subobject-conversion", "language/qualified-subobject-virtual-explicit", "language/qualified-subobject-local-alias"]
+
+[qualified-subobject-late-type]
+clause = "temp.dep.type"
+claim = "Bind type qualifiers on dependent receivers without reopening lookup of the substituted class at template definition time."
+support = "partial"
+positive = ["templates/qualified-subobject-field", "templates/qualified-subobject-method", "templates/qualified-subobject-template", "templates/qualified-subobject-injected", "templates/qualified-subobject-mutate", "templates/qualified-subobject-constant", "templates/qualified-subobject-take-address", "templates/qualified-subobject-static-member", "templates/qualified-subobject-injected-field"]
+negative = ["diagnostics/qualified-subobject-unrelated-field", "diagnostics/qualified-subobject-unrelated-method"]
+boundary = ["templates/qualified-subobject-prior", "templates/qualified-subobject-alias", "templates/qualified-subobject-parameter"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

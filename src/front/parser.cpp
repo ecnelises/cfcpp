@@ -635,7 +635,10 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       name += part.text;
     if (is("...") && is("[", 1) && pack(name))
       name = pack_index(name, part.loc);
-    Ty type = nullptr;
+    // An injected-class-name found in the object is already bound.
+    // Looking up its spelling again could hide a substituted base whose
+    // declaration follows the definition of the template.
+    Ty type = found && name == "::" + found->name ? found->type : nullptr;
     if (is("<") && followed_by_scope()) {
       if (friend_class)
         require_type_access(name, part.loc, true);

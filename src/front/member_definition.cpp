@@ -100,13 +100,19 @@ bool Parser::member_definition(const Template &head, size_t prefix,
   while (start >= 2 && body[start - 1].is("::") && body[start - 2].id() &&
          !keyword(body[start - 2].text))
     start -= 2;
-  string name;
-  for (auto i = start; i <= base; ++i)
+  // Resolve each qualifier before looking up the next component. For
+  // instance, a using-directive can make Outer visible without placing
+  // Outer::Inner in the current namespace. Preserve the token range for
+  // redeclaration matching, including an initial global qualifier.
+  bool global = start && body[start - 1].is("::");
+  string name = global ? "::" : "";
+  for (auto i = start; i <= base; ++i) {
+    if (body[i].is("::"))
+      resolve_qualifier(name, body[i - 1].loc);
     name += body[i].text;
-  if (start && body[start - 1].is("::")) {
-    --start;
-    name = "::" + name;
   }
+  if (global)
+    --start;
   auto in_scope = [&](const string &scope) {
     if (!ns.empty() && ns != scope && !scope.starts_with(ns + "::"))
       diagnostic(head.loc, "member definition outside an enclosing namespace",
@@ -138,7 +144,9 @@ bool Parser::member_definition(const Template &head, size_t prefix,
     // A member template of a non-template class uses its only template
     // head for the member. Retain that head for ordinary redeclaration
     // matching in the member's own scope.
-    auto type = exact ? exact : lookup_type(name);
+    auto type =
+        exact ? exact
+              : lookup_type(name, false, &body[base].loc, LookupKind::TypeOnly);
     auto space = type ? std::optional<string>{} : namespace_target(name);
     if (!space && (!type || !type->object()))
       diagnostic(body[start].loc,

@@ -262,11 +262,12 @@ Expr Parser::named(string name, Loc loc) {
           return !def->record && !def->alias && !def->variable &&
                  !def->is_concept && !def->hidden_friend();
         };
-        if (source->field(id) || ctx.overloads.contains(key) ||
+        if (source->field(id) || id == "operator=" ||
+            ctx.overloads.contains(key) ||
             (ctx.generic.contains(key) &&
              std::ranges::any_of(ctx.generic.at(key), function_template)))
-          return member(host, name.contains("::") ? key : id, loc,
-                        host->type->ptr());
+          return member(host, name, loc, host->type->ptr(), true, nullptr,
+                        record->type);
       }
     }
   }
@@ -1177,16 +1178,28 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
     if (!object)
       diagnostic(loc, "call to non-static member requires an object");
     if (object->type->object() && object->type->record != f->owner) {
-      auto delta = member_offset(object->type->record, f->owner,
-                                 unqualified(f->name), lookup);
-      if (delta < 0)
-        diagnostic(loc, "ambiguous or inaccessible base member",
-                   "E.class.conversion");
-      object = base_cast(object,
-                         ty.qualify(f->owner->type, object->type->is_const,
-                                    object->type->is_volatile,
-                                    object->type->is_unaligned),
-                         delta);
+      auto adjust = [&](Record *base, int delta) {
+        if (delta < 0)
+          diagnostic(loc, "ambiguous or inaccessible base member",
+                     "E.class.conversion");
+        object = base_cast(object,
+                           ty.qualify(base->type, object->type->is_const,
+                                      object->type->is_volatile,
+                                      object->type->is_unaligned),
+                           delta);
+      };
+      auto id = unqualified(f->name);
+      auto from = object->type->record;
+      auto delta = member_offset(from, f->owner, id, lookup);
+      // A using-declaration can leave the declaring class ambiguous
+      // until overload resolution chooses the implicit object member.
+      // Walk the qualified path in two steps, including virtual bases.
+      if (delta < 0 && lookup && lookup != from && lookup != f->owner &&
+          member_introduction(lookup, f->owner, id)) {
+        adjust(lookup, base_offset(from, lookup));
+        delta = member_offset(lookup, f->owner, id, lookup);
+      }
+      adjust(f->owner, delta);
     }
     args.insert(args.begin(), object);
   }

@@ -3747,8 +3747,13 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         if (address)
           if (auto member = p.member_address(t, id.field_name, node.loc))
             return member;
-        auto value =
-            p.named("::" + t->record->name + "::" + id.field_name, id.loc);
+        auto name = "::" + t->record->name + "::" + id.field_name;
+        if (self && p.owner && p.owner->offset_to(t->record, false) >= 0)
+          if (auto parent = p.member_owner(t->record, id.field_name, id.loc);
+              parent && parent->field(id.field_name))
+            return p.member(ctx.use(self, id.loc), name, id.loc, true, false,
+                            nullptr, t);
+        auto value = p.named(name, id.loc);
         return address ? p.unary("&", value, node.loc) : value;
       } catch (const Error &e) {
         return std::unexpected(e);
