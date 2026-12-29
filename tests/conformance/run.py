@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Traceable, black-box checks for the installed cfcpp binaries."""
 import argparse
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 import hashlib
-from itertools import chain, groupby, islice
+from itertools import chain, groupby
 import json
 import os
 from pathlib import Path
@@ -18,6 +18,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from runner import edg, limits, msvc
+from runner.parallel import bounded_map
 from runner.execute import Invocation, Translation, Verdict, outcome, run_one
 from runner.snapshot import snapshot, verify_snapshot
 from runner.plan import (BASE, DRAFTS, PROFILES, VM_MODES, YEARS, load_cases,
@@ -170,17 +171,6 @@ def sweeps(plan, repeat_front):
         return
     for _, jobs in groupby(plan, lambda job: replace(job, level=None)):
         yield tuple(jobs)
-
-
-def bounded_map(pool, func, items, limit):
-    # Python 3.11's Executor.map eagerly submits the entire input. Keep a
-    # second batch ready per worker while reporting in stable plan order.
-    items = iter(items)
-    pending = deque(pool.submit(func, item) for item in islice(items, limit))
-    while pending:
-        yield pending.popleft().result()
-        for item in islice(items, 1):
-            pending.append(pool.submit(func, item))
 
 
 def progress(rows, interval, total, stream):

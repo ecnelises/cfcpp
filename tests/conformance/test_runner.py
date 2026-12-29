@@ -18,7 +18,9 @@ import tomllib
 from types import SimpleNamespace
 import hashlib
 from runner import audit, bootstrap, edg, limits, links, msvc
-from runner.snapshot import TOOLS, alias_tool, digest, snapshot, tool_name, verify_snapshot
+from runner.parallel import bounded_map
+from runner.snapshot import (TOOLS, alias_tool, copy_inputs, digest, snapshot, tool_name,
+                             tree_digest, verify_snapshot)
 from subprocess import CompletedProcess
 import unittest
 from unittest.mock import patch
@@ -37,7 +39,7 @@ from runner.audit import verdict as audit_verdict
 from runner.execute import (Invocation, Translation, Verdict, compare, diagnostic,
                             native_command, negative_reference, outcome, run_one, runtime_dir)
 from runner.plan import Case, Gap, load_cases, load_gaps, VM_MODES
-from run import (bounded_map, counts, junit, probe_reference, progress, schedule, sweeps, runtime_roots,
+from run import (counts, junit, probe_reference, progress, schedule, sweeps, runtime_roots,
                  report_row, reference_mode, reference_skip, worker_count, write)
 
 
@@ -168,6 +170,36 @@ class TestHarness(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "42 True")
             self.assertEqual(sorted(p.name for p in models.iterdir()), ["emulate.py", "runtime_model.py"])
 
+    def test_snapshot_tree_digest(self):
+        with TemporaryDirectory() as work:
+            source, destination = Path(work) / "inputs", Path(work) / "frozen"
+            (source / "empty").mkdir(parents=True)
+            for number in reversed(range(25)):
+                path = source / ("Z" if number % 3 else "a") / f"unit{number}.cc"
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(bytes([number]) * number + b"\r\n")
+            (source / "a-b").write_bytes(b"")
+            copy_inputs(source, destination)
+            self.assertTrue((destination / "empty").is_dir())
+            # Compute the serialized digest independently, in Path order.
+            expected = hashlib.sha256()
+            indexed = {}
+            for path in sorted(source.rglob("*")):
+                if path.is_file():
+                    relative = path.relative_to(source)
+                    value = hashlib.sha256(path.read_bytes())
+                    expected.update(relative.as_posix().encode() + b"\0" + value.digest())
+                    indexed[destination / relative] = value.hexdigest()
+            hashes = {}
+            self.assertEqual(tree_digest(destination, file_hashes=hashes), expected.hexdigest())
+            self.assertEqual(hashes, indexed)
+            with patch("runner.snapshot.digest", side_effect=OSError("read failed")):
+                with self.assertRaisesRegex(OSError, "read failed"):
+                    tree_digest(destination)
+            with patch("runner.snapshot.shutil.copy", side_effect=OSError("copy failed")):
+                with self.assertRaisesRegex(OSError, "copy failed"):
+                    copy_inputs(source, Path(work) / "broken")
+
     def test_snapshot_isolated(self):
         with TemporaryDirectory() as work:
             prefix = Path(work)
@@ -191,11 +223,17 @@ class TestHarness(unittest.TestCase):
                 (base / file).write_bytes(b"data")
             file = base / "cases/valid.cpp"
             file.write_bytes(b"first case")
+            unit = file.parent / "units/extra.cc"
+            unit.parent.mkdir()
+            unit.write_bytes(b"helper")
+            other = file.parent / "unselected.cpp"
+            other.write_bytes(b"sibling")
             old = 946684800
             for path in (source / tool_name("cfcpp"), headers / "string", file, base.parent / "emulate.py"):
                 os.utime(path, (old, old))
             (source / tool_name("cfcpp")).chmod(0o755)
-            case = replace(self.case, path=file, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
+            case = replace(self.case, path=file, sha256=digest(file),
+                           units=(("units/extra.cc", digest(unit)),))
             root = prefix / "snapshot"
             root.mkdir()
             binary, frozen, hashes = snapshot(source, [case], root, base)
@@ -215,6 +253,12 @@ class TestHarness(unittest.TestCase):
             self.assertEqual(frozen[0].path.read_bytes(), b"first case")
             self.assertEqual(hashes["tools"]["cfcpp-vm"], hashes["tools"]["cfcpp"])
             verify_snapshot(root, hashes)
+            sibling = frozen[0].path.parent / other.name
+            sibling.write_bytes(b"changed sibling")
+            with self.assertRaisesRegex(ValueError, "snapshot inputs changed: cases"):
+                verify_snapshot(root, hashes)
+            sibling.write_bytes(other.read_bytes())
+            verify_snapshot(root, hashes)
             (binary / archive).write_bytes(b"modified imports")
             with self.assertRaisesRegex(ValueError, "snapshot inputs changed: bin/cfcpp-imports"):
                 verify_snapshot(root, hashes)
@@ -224,8 +268,14 @@ class TestHarness(unittest.TestCase):
                 verify_snapshot(root, hashes)
             second = prefix / "new"
             second.mkdir()
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "source changed during setup"):
                 snapshot(source, [case], second, base)
+            third = prefix / "newer"
+            third.mkdir()
+            file.write_bytes(b"first case")
+            unit.write_bytes(b"modified helper")
+            with self.assertRaisesRegex(ValueError, "translation unit changed during setup"):
+                snapshot(source, [case], third, base)
 
     def test_inventory_counts_only_matched_vm_results(self):
         cases = [self.case, replace(self.case, id="other/missing", mode="run")]

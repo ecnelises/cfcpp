@@ -1,13 +1,18 @@
 """Freeze tool, header and source bytes before issuing any test jobs."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import hashlib
 import os
 import shutil
 
+from .parallel import bounded_map
 from .plan import BASE, require
 
 TOOLS = ("cfcpp", "cfcpp-fe", "cfcpp-opt", "cfcpp-codegen", "cfcpp-vm", "cfcpp-check")
+# These threads only copy or read files. All finish before starting any
+# compiler processes. Avoid scheduling one future per file in the corpus.
+IO_WORKERS = 4
 
 
 def tool_name(name):
@@ -27,20 +32,58 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def tree_digest(root):
+def _file_digest(path):
+    return digest(path) if path.is_file() else None
+
+
+def _tree_entries(paths):
+    if os.name == "nt" and len(paths) > IO_WORKERS:
+        with ThreadPoolExecutor(max_workers=IO_WORKERS) as pool:
+            yield from bounded_map(pool, _file_digest, paths, 2 * IO_WORKERS)
+    else:
+        yield from map(_file_digest, paths)
+
+
+def tree_digest(root, *, file_hashes=None):
+    # Keep the historical Path ordering even when reads finish out of
+    # order. Only the caller updates the tree and the per-file index.
+    paths = sorted(root.rglob("*"))
     tree = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
-        if path.is_file():
+    for path, value in zip(paths, _tree_entries(paths), strict=True):
+        if value is not None:
             tree.update(path.relative_to(root).as_posix().encode() + b"\0")
-            tree.update(bytes.fromhex(digest(path)))
+            tree.update(bytes.fromhex(value))
+            if file_hashes is not None:
+                file_hashes[path] = value
     return tree.hexdigest()
+
+
+def _copy_directory(source, destination, pool):
+    destination.mkdir(parents=True)
+    directories, files = [], []
+    with os.scandir(source) as entries:
+        for entry in entries:
+            (directories if entry.is_dir() else files).append(entry.name)
+
+    def copy(name):
+        shutil.copy(source / name, destination / name)
+
+    for _ in bounded_map(pool, copy, files, 2 * IO_WORKERS):
+        pass
+    for name in directories:
+        _copy_directory(source / name, destination / name, pool)
+    shutil.copystat(source, destination)
 
 
 def copy_inputs(source, destination):
     # copytree's default copy2 preserves old mtimes. A temporary-file
     # cleaner can then remove fresh inputs in the middle of a long run.
     # Keep the contents and permissions, giving each file a new timestamp.
-    shutil.copytree(source, destination, copy_function=shutil.copy)
+    if os.name == "nt":
+        with ThreadPoolExecutor(max_workers=IO_WORKERS) as pool:
+            _copy_directory(source, destination, pool)
+    else:
+        shutil.copytree(source, destination, copy_function=shutil.copy)
 
 
 def verify_snapshot(root, artifacts):
@@ -95,13 +138,15 @@ def snapshot(source, cases, destination, base=BASE):
     frozen = destination / "cases"
     copy_inputs(base / "cases", frozen)
     files = {case.path: frozen / case.path.relative_to(base / "cases") for case in cases}
-    helpers = {files[c.path].parent / name for c in cases for name, _ in c.units}
-    hashes = {file: digest(file) for file in set(files.values()) | helpers}
+    # Compare metadata and the whole tree against one read of the private
+    # files. verify_snapshot independently rereads every file after the run.
+    hashes = {}
+    cases_digest = tree_digest(frozen, file_hashes=hashes)
     for case in cases:
-        require(hashes[files[case.path]] == case.sha256, f"source changed during setup: {case.id}")
+        require(hashes.get(files[case.path]) == case.sha256, f"source changed during setup: {case.id}")
         for name, expected in case.units:
-            require(hashes[files[case.path].parent / name] == expected,
+            require(hashes.get(files[case.path].parent / name) == expected,
                     f"translation unit changed during setup: {case.id} / {name}")
-    artifacts.update(cases=tree_digest(frozen), emulator_models=tree_digest(models),
+    artifacts.update(cases=cases_digest, emulator_models=tree_digest(models),
                      clause_index=digest(base / "clauses.tsv"), known_gaps=digest(base / "gaps.toml"))
     return binary, [replace(case, path=files[case.path]) for case in cases], artifacts

@@ -144,6 +144,7 @@ def parse_case(path, root, lookup):
     require(not calls or (len(calls) == 1 and expected and calls[0] not in expected),
             "use one // cf-call on a distinct caller line with a // cf-fail location")
     variants = []
+    checksum = hashlib.sha256(raw).hexdigest()
     for y in years:
         override = data.get(f"cxx{y}", {})
         require(isinstance(override, dict) and override.keys() <= FIELDS, f"invalid cxx{y} fields")
@@ -209,7 +210,7 @@ def parse_case(path, root, lookup):
             if mode == "vm-erroneous":
                 require(y >= 26, "erroneous behavior is a C++26 category")
         require(cfg.keys() <= fields, f"irrelevant fields in {mode} case {sorted(cfg.keys()-fields)}")
-        variants.append(Case(ident, path, hashlib.sha256(raw).hexdigest(), purpose, y,
+        variants.append(Case(ident, path, checksum, purpose, y,
                              mode, tuple(labels), units=tuple(units),
                              primary_module_token=primary_module_token,
                              reference_requires=tuple(sorted(features.items())), **cfg))

@@ -29,6 +29,14 @@ python3 tests/conformance/run.py --bin build/bin --targets vm \
 
 On each run, the compiler, tools, target standard library, simulation loader, and test cases are first copied to an independent temporary directory, and the integrity of the files under test and the parsed metadata is verified by checking that their digests match, after which concurrent tasks are started. Rebuilds during execution do not replace the files used in that round. The `snapshot_sha256` in the JSON records the digests of the tools, standard library directory, test case directory, clause index, and known gap table. Directory digests are computed by sorting relative paths and sequentially appending the UTF-8 path, a zero byte, and the raw SHA-256 bytes of the corresponding file. The system linker, simulator, and reference compiler are provided by the execution environment.
 
+Windows uses up to four I/O threads to prepare and check the snapshot.
+The runner reads each private source file once during setup to compare the
+parsed metadata and compute the full directory digest in stable path order.
+It includes unselected files and extra translation units even during a
+filtered run. After the jobs finish, it reads the private files again and
+rejects any change to the snapshot. File preparation and test execution run
+in separate phases, so `-j` still controls the number of compiler jobs.
+
 Under the same source code, standard version, target, and frontend options, the tester first generates and independently validates an unoptimized IR, then feeds the identical bytes to each optimization level. Each level independently runs the optimizer, code generation, linking, and execution using a separate working directory. The `front_ir_sha256` recorded for each item can be used to verify that the inputs for each level are identical. Failed translations are not reused. Specifying `--repeat-front` allows each optimization level to translate independently from the source code. Since the IR contains paths from the snapshot directory, cross-round comparisons should use the digests of the test case, compiler, and libraries.
 
 When the driver has a sibling `cfcpp-imports` directory, the snapshot also
