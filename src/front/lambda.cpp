@@ -117,6 +117,7 @@ Expr Parser::lambda() {
     auto type =
         in_contract ? (v->type->ref() ? v->type->elem : v->type) : e->type;
     capture(t, ref ? ty.ref(e->type) : type, e);
+    closure.lambda_bindings[t.text] = v;
   };
 
   bool has_capture = !is("]");
@@ -356,20 +357,21 @@ Expr Parser::lambda() {
                       !def->hidden_friend();
              });
     };
-    std::optional<LexicalUses> scan;
-    if (ctx.opt.dialect.year >= 26 &&
-        (std::ranges::any_of(
-             qualifiers, [](auto &t) { return t.is("pre") || t.is("post"); }) ||
-         std::ranges::find(body, "contract_assert", &Token::text) !=
-             body.end())) {
-      scan.emplace(body, qualifiers);
-      scan->order_captures();
-    }
-    auto &refs = scan ? scan->tokens : body;
-    auto count = scan ? scan->order.size() : body.size();
-    for (size_t index = scan ? 0 : 1; index < count; ++index) {
-      auto i = scan ? scan->order[index] : index;
-      predicate_only = scan && index >= scan->predicate_start;
+    // Only parameter bindings hide an enclosing variable. A qualified
+    // type, array bound, nested prototype or default argument can mention
+    // that spelling without declaring it as a parameter of this lambda.
+    std::set<string> bindings;
+    for (auto part : split_argument_views(parameters))
+      if (auto id = LexicalUses::binding(part); id < part.size())
+        bindings.insert(part[id].text);
+    for (auto &parameter : def.params)
+      bindings.insert(parameter.name);
+    LexicalUses scan(body, qualifiers);
+    scan.order_captures();
+    auto &refs = scan.tokens;
+    for (size_t index = 0; index < scan.order.size(); ++index) {
+      auto i = scan.order[index];
+      predicate_only = index >= scan.predicate_start;
       auto &t = refs[i];
       if (!t.id() || closure.field(t.text) || capture_packs.contains(t.text) ||
           refs[i - 1].is(".") || refs[i - 1].is("->"))
@@ -385,8 +387,7 @@ Expr Parser::lambda() {
         }
         continue;
       }
-      if (std::ranges::any_of(parameters,
-                              [&](const Token &p) { return p.text == t.text; }))
+      if (bindings.contains(t.text))
         continue;
       auto v = lookup(t.text);
       if (v &&
@@ -409,14 +410,21 @@ Expr Parser::lambda() {
   }
   finish_closure(closure);
 
-  // Keep the defining scope's type aliases and template bindings. Ordinary
-  // automatic variables are only reachable through the closure's fields.
+  // A parameter type and an unevaluated use in the body can refer to
+  // enclosing declarations without requiring a capture. Do not expose
+  // those variables to an evaluated use or create extra closure fields.
+  closure.lambda_copy_default = mode == '=' && !is_mutable;
   def.environment = scopes;
-  for (auto &scope : def.environment) {
+  for (auto it = def.environment.rbegin(); it != def.environment.rend(); ++it) {
+    auto &scope = *it;
     std::erase_if(scope.vars, [&](auto &item) {
       auto v = item.second;
-      return closure.field(item.first) || v->storage == Storage::Parameter ||
-             v->storage == Storage::Local || v->storage == Storage::Field;
+      if (closure.field(item.first))
+        return true;
+      if (v->storage == Storage::Local || v->storage == Storage::Parameter)
+        closure.lambda_bindings.try_emplace(item.first, v);
+      return v->storage == Storage::Parameter || v->storage == Storage::Local ||
+             v->storage == Storage::Field;
     });
   }
   for (auto &[pname, names] : capture_packs)

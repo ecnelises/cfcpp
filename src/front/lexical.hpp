@@ -53,6 +53,28 @@ struct LexicalUses {
   }
 
   void order_captures() {
+    // These operands do not cause an implicit capture. In particular,
+    // typeid cannot be treated this way ([expr.prim.lambda.capture]).
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      bool size = at(i, "sizeof");
+      if (size || at(i, "decltype") || at(i, "noexcept") || at(i, "alignof")) {
+        if (at(i + 1, "(") && ends[i + 1] < tokens.size()) {
+          auto last = ends[i + 1];
+          while (i < last)
+            uses[++i] = Hidden;
+        } else if (size && i + 1 < tokens.size() && tokens[i + 1].id())
+          uses[++i] = Hidden;
+      } else if (at(i, "requires")) {
+        auto open = i + 1;
+        if (at(open, "("))
+          open = ends[open] + 1;
+        if (at(open, "{") && ends[open] < tokens.size()) {
+          auto last = ends[open];
+          while (i < last)
+            uses[++i] = Hidden;
+        }
+      }
+    }
     for (size_t i = 1; i < tokens.size(); ++i)
       if (uses[i] == Body && !shadowed[i])
         order.push_back(i);
@@ -97,9 +119,28 @@ struct LexicalUses {
     return std::span<const Token>(tokens).subspan(open + 1, end - open - 1);
   }
 
+  // A local value can be shadowed by a parenthesized parameter name.
+  // Limit this extra spelling to capture analysis. An unnamed function
+  // parameter type T(U) must retain U for template signature matching.
+  static size_t binding(std::span<const Token> part) {
+    auto id = parameter_id(part);
+    if (id != part.size() || id < 4)
+      return id;
+    for (size_t i = 2; i + 1 < part.size(); ++i) {
+      if (part[i - 1].is("="))
+        break;
+      if (part[i - 1].is("(") && part[i + 1].is(")") &&
+          (i + 2 == part.size() || part[i + 2].is("=")) &&
+          !part[i - 2].is("decltype") && !part[i - 2].is("noexcept") &&
+          !part[i - 2].is("sizeof") && part[i].id() && !keyword(part[i].text))
+        return i;
+    }
+    return id;
+  }
+
   void parameters(size_t open, size_t end, size_t last) {
     for (auto part : split_argument_views(inside(open, end))) {
-      auto id = parameter_id(part);
+      auto id = binding(part);
       if (at(open, "<") && part.size() >= 2 &&
           (part.front().is("class") || part.front().is("typename"))) {
         auto name = part[1].is("...") ? 2u : 1u;

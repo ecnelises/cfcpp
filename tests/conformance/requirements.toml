@@ -7403,6 +7403,22 @@ positive = ["language/function-typedef-list", "language/function-typedef-pointer
 negative = ["diagnostics/function-typedef-mixed-definition", "diagnostics/function-typedef-second-body", "diagnostics/function-typedef-second-noexcept"]
 boundary = ["language/function-typedef-block", "language/function-typedef-aggregate", "language/function-typedef-pure"]
 
+[lambda-binding-parameters]
+clause = "expr.prim.lambda.capture"
+claim = "Determine which parameters hide a local before taking an implicit capture, accounting for type names, nested prototypes and ordinary parameter declarators."
+support = "partial"
+positive = ["language/lambda-binding-path", "language/lambda-binding-bound", "language/lambda-binding-type", "language/lambda-binding-unnamed", "language/lambda-binding-function", "language/lambda-binding-nested", "language/lambda-binding-generic", "language/lambda-binding-attribute"]
+negative = ["diagnostics/lambda-binding-missing", "diagnostics/lambda-binding-deleted"]
+boundary = ["language/lambda-binding-array", "language/lambda-binding-parens", "language/lambda-binding-inner", "language/lambda-binding-explicit"]
+
+[lambda-binding-unevaluated]
+clause = "expr.prim.lambda.capture"
+claim = "Keep enclosing declarations available to unevaluated operands without introducing unnecessary closure state or changing the declared types of simple captures."
+support = "partial"
+positive = ["language/lambda-binding-reference", "language/lambda-binding-copy-ref", "language/lambda-binding-ref-ref", "language/lambda-binding-init-ref", "language/lambda-binding-implicit", "language/lambda-binding-evaluated", "language/lambda-binding-decl-nested", "language/lambda-binding-parameter"]
+negative = ["diagnostics/lambda-binding-evaluated-missing", "diagnostics/lambda-binding-const-copy"]
+boundary = ["language/lambda-binding-local", "language/lambda-binding-empty", "language/lambda-binding-sizeof", "language/lambda-binding-no-default", "language/lambda-binding-requires"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

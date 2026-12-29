@@ -9,9 +9,21 @@ namespace cf::front {
 // [dcl.type.decltype] Unparenthesized names and member accesses
 // denote the declared type. Other operands use their value category.
 Result<Ty> TypeSystem::decltype_of(Expr e, const Loc &loc) {
-  if (!e->parenthesized &&
-      ((e->kind == N::Name && (e->lvalue || e->xvalue)) || e->kind == N::Field))
-    return e->var->type;
+  if (!e->parenthesized && ((e->kind == N::Name && (e->lvalue || e->xvalue)) ||
+                            e->kind == N::Field)) {
+    auto v = e->var;
+    // A simple capture still names the original entity. A reference
+    // member of the closure does not make the variable a reference (and
+    // copying a reference does not change its declared type either).
+    while (v->owner && v->owner->lambda) {
+      auto &bindings = v->owner->lambda_bindings;
+      auto it = bindings.find(v->name);
+      if (it == bindings.end() || it->second == v)
+        break;
+      v = it->second;
+    }
+    return v->type;
+  }
   if (!e->type)
     return failure("decltype of unresolved overloaded function",
                    "E.type.decltype", loc);

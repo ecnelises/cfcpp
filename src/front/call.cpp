@@ -193,7 +193,17 @@ Expr Parser::named(string name, Loc loc) {
         return &ctx.nodes.emplace_back(*v->folded);
       return v->folded;
     }
-    return id_expression(v, loc);
+    auto result = id_expression(v, loc);
+    // [expr.prim.id.unqual] An unevaluated use in the body sees the
+    // const view a non-mutable by-copy lambda would have provided.
+    if (unevaluated && self && owner && owner->lambda_copy_default &&
+        result->type->k != K::Fn) {
+      auto it = owner->lambda_bindings.find(name);
+      if (it != owner->lambda_bindings.end() && it->second == v)
+        result->type =
+            ty.qualify(result->type, true, result->type->is_volatile);
+    }
+    return result;
   }
   // [expr.prim.id] An unevaluated operand may name a non-static
   // member without an object. Preserve the declared type for decltype.

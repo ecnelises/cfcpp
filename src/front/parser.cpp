@@ -831,6 +831,11 @@ Variable *Parser::lookup_field(Record *record, const string &name,
 Variable *Parser::lookup(const string &name, const Loc *use) const {
   auto member = [&]() -> Variable * {
     auto field = implicit_field(name);
+    if (unevaluated && owner && owner->lambda && (!field || !self)) {
+      auto it = owner->lambda_bindings.find(name);
+      if (it != owner->lambda_bindings.end())
+        return it->second;
+    }
     if (field && use && name == "_" && field->owner)
       lookup_field(field->owner, name, *use);
     return field;

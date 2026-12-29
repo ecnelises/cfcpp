@@ -468,6 +468,10 @@ struct Record {
   bool anonymous_union = false, anonymous_struct = false;
   bool has_anonymous_struct = false;
   bool lambda = false, captureless = false, contract_scope = false;
+  // Captures describe storage. Lookup in unevaluated operands also needs
+  // the original declarations, including locals with no closure field.
+  Map<Variable *> lambda_bindings;
+  bool lambda_copy_default = false;
   // The presence of a constructor template affects aggregate status even
   // before any specialization has entered the method table.
   bool has_constructor_template = false;
