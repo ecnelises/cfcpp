@@ -637,6 +637,8 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       name = pack_index(name, part.loc);
     Ty type = nullptr;
     if (is("<") && followed_by_scope()) {
+      if (friend_class)
+        require_type_access(name, part.loc, true);
       type = template_type(name, part.loc);
       complete_class(type, part.loc);
       name = (type->object() || type->k == K::Enum) ? anchor(type->plain->name)
@@ -647,8 +649,13 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     // Preserve both the written name (for inherited constructors) and
     // the resolved class. Repeating namespace lookup for a substituted
     // type would hide classes declared after the template definition.
-    if (!type)
+    if (!type) {
+      // Check the written qualifier before resolving it to the underlying
+      // class. A public alias can designate a private type and vice versa.
+      if (friend_class)
+        require_type_access(name, part.loc);
       type = resolve_qualifier(name, part.loc);
+    }
     context = type;
     if (qualifier)
       *qualifier = {part.text, type};

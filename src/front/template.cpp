@@ -2006,6 +2006,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   size_t body_start = 0;
   size_t qualifier = 0, qualifier_size = 0;
   bool qualified_member = false;
+  std::optional<string> qualified_friend;
+  Record *friend_owner = nullptr;
   bool abbreviated_member = false;
   // A namespace-qualified specialization can be written in an enclosing
   // namespace. Resolve the template-id here, then replay the declaration
@@ -2144,6 +2146,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     size_t before_attributes = 0, after_attributes = 0;
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
+    vector<std::pair<size_t, size_t>> qualifier_ids;
     while (!is(";") && !is("{") && !is("=")) {
       if (owner && is("virtual"))
         diagnostic(peek().loc, "a member function template cannot be virtual",
@@ -2204,6 +2207,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         last_open = pos;
         last_args = template_args();
         last_end = pos;
+        if (owner && is("::"))
+          qualifier_ids.emplace_back(last_open - 1, last_end);
         continue;
       }
       if (is("[") && pos > start && tokens[pos - 1].id() && !is("[", 1)) {
@@ -2330,6 +2335,51 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       def.friend_class = owner;
       def.owner = nullptr;
       def.scope = ns;
+      if (!def.variable && first > start && tokens[first - 1].is("::")) {
+        // A qualified friend refers to an existing primary. Keep its
+        // nested-name-specifier out of the dependent return type, including
+        // when the owner is a specialization with nested template arguments.
+        auto begin = first;
+        while (begin > start && tokens[begin - 1].is("::")) {
+          --begin;
+          if (!qualifier_ids.empty() && qualifier_ids.back().second == begin) {
+            begin = qualifier_ids.back().first;
+            qualifier_ids.pop_back();
+            if (begin > start && tokens[begin - 1].is("template"))
+              --begin;
+          } else if (begin > start && tokens[begin - 1].id() &&
+                     !keyword(tokens[begin - 1].text))
+            --begin;
+          else
+            break;
+        }
+        Qualifier target;
+        auto saved = pos;
+        pos = begin;
+        auto prior = std::exchange(friend_class, owner);
+        auto name = qualified_id(false, nullptr, nullptr, &target);
+        friend_class = prior;
+        pos = saved;
+        auto scope = scope_of(name);
+        if (target.type) {
+          if (!target.type->object())
+            diagnostic(loc, "invalid class in friend declaration",
+                       "E.friend.function");
+          friend_owner = target.type->record;
+          scope = friend_owner->name;
+        } else if (!scope.empty()) {
+          auto space = namespace_target(scope, loc);
+          if (!space)
+            diagnostic(
+                loc, "unknown namespace '" + scope + "' in friend declaration",
+                "E.friend.function");
+          scope = *space;
+        }
+        qualified_friend =
+            (scope.empty() ? "" : scope + "::") + tokens[match].text;
+        qualifier = begin - start;
+        qualifier_size = first - begin;
+      }
     }
     if (def.owner && !def.variable) {
       auto class_name = unqualified(owner->name);
@@ -2480,6 +2530,29 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (abbreviated && def.params.empty())
     diagnostic(loc, "invalid placeholder in a function parameter",
                "E.template.placeholder");
+  if (qualified_friend) {
+    // Preserve the grantor's lexical scope for signature types. Only the
+    // declarator-id names the nominated namespace or class.
+    def.name = *qualified_friend;
+    def.owner = friend_owner;
+    auto candidates = nominable_templates(def.name);
+    auto context = semantic_context();
+    auto epoch = definition_epoch();
+    std::erase_if(candidates, [&](Template *t) {
+      return t->hidden_friend() || t->partial || later_member(t) ||
+             context.excluded(t->name, t, epoch);
+    });
+    Parser reference(ctx, {});
+    reference.written_qualified = true;
+    reference.owner = owner;
+    reference.template_depth = template_depth;
+    if (!reference.merge_redeclaration(def, candidates))
+      diagnostic(loc, "no matching friend template '" + def.name + "'",
+                 "E.friend.function");
+    if (&ctx.templates.back() == &def)
+      ctx.templates.pop_back();
+    return;
+  }
   if (def.record && !def.partial && !def.owner &&
       !ctx.unbound_class_templates.empty()) {
     if (auto hidden = ctx.unbound_class_templates.extract(def.name)) {

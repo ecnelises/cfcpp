@@ -6893,6 +6893,54 @@ negative = ["diagnostics/c-algorithm-search-callback"]
 boundary = ["library/c-algorithm-empty", "library/c-algorithm-one", "library/c-algorithm-duplicates", "library/c-algorithm-search-throw"]
 difference = ["library/c-algorithm-search-const"]
 
+[friend-qualified-function-template]
+clause = "temp.friend"
+claim = "Bind qualified friend template declarations to a visible primary across namespace and class boundaries."
+support = "partial"
+positive = ["templates/friend-qualified-primary-dependent-result", "templates/friend-qualified-primary-multi-level", "templates/friend-qualified-primary-rename", "templates/friend-qualified-primary-other", "templates/friend-qualified-primary-absolute", "templates/friend-qualified-primary-alias", "templates/friend-qualified-primary-parent", "templates/friend-qualified-primary-sibling", "templates/friend-qualified-primary-root", "templates/friend-qualified-primary-inner", "templates/friend-qualified-primary-root-shadow", "templates/friend-qualified-primary-class-template", "templates/friend-qualified-primary-write"]
+negative = ["diagnostics/friend-qualified-primary-no-result", "diagnostics/friend-qualified-primary-missing", "diagnostics/friend-qualified-primary-unknown", "diagnostics/friend-qualified-primary-definition", "diagnostics/friend-qualified-primary-later", "diagnostics/friend-qualified-primary-deleted", "diagnostics/friend-qualified-primary-local", "diagnostics/friend-qualified-primary-directive", "diagnostics/friend-qualified-primary-import"]
+boundary = ["templates/friend-qualified-primary-unqualified", "templates/friend-qualified-primary-reopen", "templates/friend-qualified-primary-inline", "templates/friend-qualified-primary-alias-prefix", "templates/friend-qualified-primary-absolute-prefix"]
+
+[friend-qualified-overload-set]
+clause = "class.friend"
+claim = "Restrict access to the corresponding qualified overload and its specializations."
+support = "partial"
+positive = ["templates/friend-qualified-primary-overload", "templates/friend-qualified-primary-specialization", "templates/friend-qualified-primary-both", "templates/friend-qualified-primary-two-classes", "templates/friend-qualified-primary-visible"]
+negative = ["diagnostics/friend-qualified-primary-other-overload", "diagnostics/friend-qualified-primary-other-namespace", "diagnostics/friend-qualified-primary-wrong-grant", "diagnostics/friend-qualified-primary-ambiguous", "diagnostics/friend-qualified-primary-hidden", "diagnostics/friend-qualified-primary-ordinary"]
+boundary = ["templates/friend-qualified-primary-twice", "templates/friend-qualified-primary-mixed", "templates/friend-qualified-primary-inline-other"]
+
+[friend-qualified-template-signature]
+clause = "temp.over.link"
+claim = "Match qualified templates with equivalent types, parameter lists and constraints."
+support = "partial"
+positive = ["templates/friend-qualified-primary-constrained", "templates/friend-qualified-primary-pack", "templates/friend-qualified-primary-lexical-result", "templates/friend-qualified-primary-private-alias", "templates/friend-qualified-primary-forwarding", "templates/friend-qualified-primary-trailing", "templates/friend-qualified-primary-non-type"]
+negative = ["diagnostics/friend-qualified-primary-return-type", "diagnostics/friend-qualified-primary-pointer-parameter", "diagnostics/friend-qualified-primary-template-arity", "diagnostics/friend-qualified-primary-no-constraint", "diagnostics/friend-qualified-primary-wrong-alias", "diagnostics/friend-qualified-primary-non-type-kind"]
+boundary = ["templates/friend-qualified-primary-operator"]
+
+[friend-qualified-redeclaration]
+clause = "temp.friend"
+claim = "Validate defaults and specifiers on references to an existing primary and keep the grant across definitions."
+support = "partial"
+positive = ["templates/friend-qualified-primary-forward", "templates/friend-qualified-primary-qualified-definition", "templates/friend-qualified-primary-nonthrowing", "templates/friend-qualified-primary-constant", "templates/friend-qualified-primary-dependent-noexcept"]
+negative = ["diagnostics/friend-qualified-primary-throwing", "diagnostics/friend-qualified-primary-false-noexcept", "diagnostics/friend-qualified-primary-constexpr-missing", "diagnostics/friend-qualified-primary-default-template", "diagnostics/friend-qualified-primary-default-argument"]
+boundary = ["templates/friend-qualified-primary-keep-default"]
+
+[friend-qualified-template-member]
+clause = "temp.friend"
+claim = "Match members in the nominated class, including cv, ref and operator overloads."
+support = "partial"
+positive = ["templates/friend-qualified-primary-member", "templates/friend-qualified-primary-member-const", "templates/friend-qualified-primary-member-static", "templates/friend-qualified-primary-member-rvalue", "templates/friend-qualified-primary-member-cv", "templates/friend-qualified-primary-member-namespace", "templates/friend-qualified-primary-member-alias", "templates/friend-qualified-primary-member-nested", "templates/friend-qualified-primary-call", "templates/friend-qualified-primary-subscript", "templates/friend-qualified-primary-dependent-owner", "templates/friend-qualified-primary-member-forward"]
+negative = ["diagnostics/friend-qualified-primary-member-no-const", "diagnostics/friend-qualified-primary-member-ref-mismatch", "diagnostics/friend-qualified-primary-member-volatile-mismatch", "diagnostics/friend-qualified-primary-member-other-cv", "diagnostics/friend-qualified-primary-member-inherited", "diagnostics/friend-qualified-primary-member-wrong-owner", "diagnostics/friend-qualified-primary-member-enum"]
+boundary = ["templates/friend-qualified-primary-member-overload", "templates/friend-qualified-primary-member-injected", "templates/friend-qualified-primary-member-specialized", "templates/friend-qualified-primary-member-alias-path"]
+
+[friend-qualified-member-access]
+clause = "class.friend"
+claim = "Require access to the nominated member after selecting the matching declaration."
+support = "partial"
+positive = ["templates/friend-qualified-primary-access-reciprocal", "templates/friend-qualified-primary-access-ordinary-select", "templates/friend-qualified-primary-access-select", "templates/friend-qualified-primary-access-cv-select", "templates/friend-qualified-primary-access-friend-class", "templates/friend-qualified-primary-access-friend-template"]
+negative = ["diagnostics/friend-qualified-primary-access-private", "diagnostics/friend-qualified-primary-access-protected", "diagnostics/friend-qualified-primary-access-base", "diagnostics/friend-qualified-primary-access-private-alias", "diagnostics/friend-qualified-primary-access-private-type", "diagnostics/friend-qualified-primary-access-intermediate", "diagnostics/friend-qualified-primary-access-ordinary", "diagnostics/friend-qualified-primary-access-wrong-overload", "diagnostics/friend-qualified-primary-access-specialization", "diagnostics/friend-qualified-primary-access-static"]
+boundary = ["templates/friend-qualified-primary-access-public-alias", "templates/friend-qualified-primary-access-nested"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

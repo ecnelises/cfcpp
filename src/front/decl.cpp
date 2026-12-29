@@ -1853,6 +1853,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       (d.friend_args || (!current.owner && d.name.contains("::")))) {
     auto granted = friend_target(current, d);
     if (granted->function_template) {
+      require_access(*granted, d.loc, granted->owner);
       if (spec.inline_decl || spec.constant || spec.immediate ||
           std::ranges::any_of(d.params,
                               [](auto p) { return p->has_initializer(); }))
@@ -2247,8 +2248,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     check_default_order(f->params);
     publish(f->name, nullptr, nullptr, f);
   }
-  if (friend_class && spec.friend_decl)
+  if (friend_class && spec.friend_decl) {
+    require_access(*f, d.loc, f->owner);
     friend_class->friend_functions.insert(f);
+  }
   if (f->function_template && !f->explicit_specialization)
     ctx.instantiated[specialization] = f;
   if (!function_annotations.empty()) {

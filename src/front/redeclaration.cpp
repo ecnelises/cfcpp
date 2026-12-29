@@ -2019,6 +2019,8 @@ bool matching_friend_types(Context &ctx, const Template &a, const Signature &x,
   if (x.constraint_key != y.constraint_key ||
       x.conversion_key != y.conversion_key ||
       x.trailing_requires_key != y.trailing_requires_key ||
+      x.is_const != y.is_const || x.is_volatile != y.is_volatile ||
+      x.ref_qual != y.ref_qual ||
       x.param_tokens.size() != y.param_tokens.size())
     return false;
   if (a.friend_class != b.friend_class &&
@@ -2324,6 +2326,10 @@ bool Parser::merge_redeclaration(Template &def,
         is_deleted_or_defaulted = true;
     }
     def.forward = n && def.body.back().is(";") && !is_deleted_or_defaulted;
+    bool reference = written_qualified && def.friend_class;
+    if (reference && !def.forward)
+      diagnostic(loc, "a qualified friend template cannot be defined here",
+                 "E.friend.function");
     if (def.friend_class) {
       if (def.friend_class->enclosing_function)
         diagnostic(loc, "a local class cannot declare a friend template",
@@ -2362,15 +2368,24 @@ bool Parser::merge_redeclaration(Template &def,
         return {};
       return condition.constant_condition(expr);
     };
+    Template *selected = nullptr;
     for (auto previous : declarations) {
       if (previous->owner != def.owner || previous->record || previous->alias ||
           previous->variable || previous->guide ||
-          (previous->scope != def.scope && !same_global_template(*previous)))
+          (!reference && previous->scope != def.scope &&
+           !same_global_template(*previous)))
         continue;
       if (!merge_function_template(ctx, *previous, def,
-                                   def.owner && !external_member,
+                                   def.owner && !external_member && !reference,
                                    fixed_specification))
         continue;
+      if (reference) {
+        if (selected && selected != previous)
+          diagnostic(loc, "ambiguous friend template '" + def.name + "'",
+                     "E.friend.function");
+        selected = previous;
+        continue;
+      }
       // [temp.friend] A declaration with a template-head befriends the
       // primary, not just the specializations already instantiated. Keep
       // this address across a later definition and parameter renaming.
@@ -2457,6 +2472,14 @@ bool Parser::merge_redeclaration(Template &def,
           }
       }
       publish(previous->name, nullptr, nullptr, nullptr, previous);
+      return true;
+    }
+    if (selected) {
+      // [class.friend] Check the member actually selected, after overload
+      // matching and before granting access in the opposite direction.
+      require_access(selected->owner, selected->access, selected->name, loc,
+                     selected->owner);
+      def.friend_class->friend_templates.insert(selected);
       return true;
     }
     if (external_member)
