@@ -46,6 +46,7 @@ string usage() {
   -fsyntax-only a.cfodr b.cfodr  compare previously compiled definitions
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
+  --gc-ir [--keep-symbol=name]  keep definitions reachable from the program entry
   -fsyntax-only  --tokens  --scan-deps  -D key=value  -U key
   -I dir  -isystem dir  -idirafter dir  -nostdinc
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
@@ -198,6 +199,12 @@ Result<void> Options::parse(int argc, char **argv) {
         return failure("expected a .cfodr output file");
       odr_output = value();
       export_definitions = true;
+    } else if (a == "--gc-ir") {
+      gc_ir = true;
+    } else if (a.starts_with("--keep-symbol=")) {
+      if (value().empty())
+        return failure("expected a symbol name", "E.driver.gc");
+      keep_symbols.push_back(value());
     } else if (a == "--emit-ir" || a == "-emit-ir")
       action = Action::EmitIR;
     else if (a == "--emit-ast")
@@ -335,6 +342,15 @@ Result<void> Options::parse(int argc, char **argv) {
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");
+  if (!gc_ir && !keep_symbols.empty())
+    return failure("--keep-symbol requires --gc-ir", "E.driver.gc");
+  if (gc_ir && (shared || (tool != "cfcpp" && tool != "cfcpp-fe") ||
+                (action != Action::Link && action != Action::EmitIR &&
+                 action != Action::Vm && action != Action::Analyze &&
+                 action != Action::Object && action != Action::Assembly)))
+    return failure(
+        "--gc-ir requires a program input and IR, execution or native output",
+        "E.driver.gc");
   if (shared && action != Action::Link)
     return failure("-shared requires linking", "E.driver.shared");
   if (!shared && !implib.empty())

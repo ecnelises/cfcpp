@@ -1,4 +1,4 @@
-#include "ir/ir.hpp"
+#include "ir/link.hpp"
 #include <algorithm>
 #include <unordered_set>
 
@@ -135,6 +135,66 @@ Module merge(vector<Module> modules) {
   }
   out.verify();
   return out;
+}
+
+std::unordered_set<string> select_definitions(Module &m, DefinitionScope scope,
+                                              const vector<string> &roots) {
+  Names used;
+  vector<string> pending;
+  std::unordered_map<string, const Function *> functions;
+  std::unordered_map<string, const Data *> data;
+  auto mark = [&](const string &name) {
+    if (!name.empty() && used.insert(name).second)
+      pending.push_back(name);
+  };
+  for (auto &f : m.functions) {
+    functions[f.name] = &f;
+    // Callbacks referenced by platform startup sections or the VM need
+    // not have a call site or a relocation in the input program.
+    if (f.startup || f.name == "__cf_tls_fini" ||
+        f.name == "__cf_tls_callback" || f.name == "__cf_tls_sdk_callback" ||
+        (scope == DefinitionScope::Unit && !f.local && !f.weak))
+      mark(f.name);
+  }
+  for (auto &d : m.data) {
+    data[d.name] = &d;
+    if (scope == DefinitionScope::Unit && !d.local && !d.weak)
+      mark(d.name);
+  }
+  for (auto &name : m.dll_exports)
+    mark(name);
+  for (auto &name : roots) {
+    if (scope == DefinitionScope::Program && !functions.contains(name) &&
+        !data.contains(name))
+      fail({}, "missing IR root '" + name + "'", "E.link.root");
+    mark(name);
+  }
+  // A data relocation can retain both a callable and more data (virtual
+  // tables, exception metadata, initializer lists or pointer cycles).
+  while (!pending.empty()) {
+    auto name = std::move(pending.back());
+    pending.pop_back();
+    if (auto it = functions.find(name); it != functions.end())
+      for (auto &op : it->second->code)
+        mark(op.symbol);
+    if (auto it = data.find(name); it != data.end()) {
+      if (scope == DefinitionScope::Program && it->second->thread_storage &&
+          !it->second->local) {
+        auto hook = thread_init_symbol(name);
+        if (functions.contains(hook))
+          mark(hook);
+      }
+      for (auto &fix : it->second->fixups)
+        mark(fix.symbol);
+    }
+  }
+  auto unused = [&](const auto &def) { return !used.contains(def.name); };
+  std::erase_if(m.functions, unused);
+  std::erase_if(m.data, unused);
+  if (scope == DefinitionScope::Program)
+    std::erase_if(m.dll_imports,
+                  [&](const string &name) { return !used.contains(name); });
+  return used;
 }
 
 // Without an operating-system CRT or a dynamic loader, initialize around

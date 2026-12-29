@@ -1,6 +1,8 @@
 #include "engine/engine.hpp"
+#include "ir/link.hpp"
 #include "ir/vm.hpp"
 #include "tools/link.hpp"
+#include <algorithm>
 
 namespace cf {
 Result<int> compile(const Options &opt) {
@@ -134,6 +136,22 @@ Result<int> compile(const Options &opt) {
     auto merged = ir::merge(std::move(units));
     units.clear();
     units.push_back(std::move(merged));
+  }
+  // Check and merge every definition first. An unused duplicate strong
+  // definition is still an ODR error, even with whole-program selection.
+  if (opt.gc_ir) {
+    if (units.empty())
+      return failure("--gc-ir requires source or IR input", "E.driver.gc");
+    auto &module = units.front();
+    auto roots = opt.keep_symbols;
+    auto entry = entry_name.empty() ? "main" : entry_name;
+    if (std::ranges::none_of(module.functions,
+                             [&](const auto &f) { return f.name == entry; }))
+      return failure("missing IR entry function '" + entry + "'",
+                     "E.link.root");
+    roots.push_back(entry);
+    ir::select_definitions(module, ir::DefinitionScope::Program, roots);
+    module.verify();
   }
   if (opt.action == EmitIR || opt.action == Analyze) {
     if (units.empty())

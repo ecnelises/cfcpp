@@ -50,6 +50,8 @@ struct Options : CompileRequest {
   bool import_only = false, semantic_only = false;
   vector<string> link;
   string linker;
+  bool gc_ir = false;
+  vector<string> keep_symbols;
   fs::path windows_imports;
   string windows_manifest;
   uint64_t stack_reserve = 0;

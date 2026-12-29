@@ -7,6 +7,7 @@
 #include "front/pp.hpp"
 #include "front/reflection.hpp"
 #include "front/union.hpp"
+#include "ir/link.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
 #include <unordered_set>
@@ -851,58 +852,6 @@ string constant_message(Context &ctx, Expr data, uint64_t size) {
     constant_failure(e, data->loc, "invalid static assertion message: ");
   }
 }
-namespace {
-// Preserve every externally defined function or object and static lifetime
-// routine. Internal entities, implicit template instantiations and inline
-// definitions need code or data only if reachable (possibly via a relocation).
-std::unordered_set<string> select_definitions(ir::Module &m,
-                                              const Context &ctx) {
-  std::unordered_set<string> used;
-  vector<string> pending;
-  Map<const ir::Function *> functions;
-  Map<const ir::Data *> data;
-  auto mark = [&](const string &name) {
-    if (!name.empty() && used.insert(name).second)
-      pending.push_back(name);
-  };
-  mark(ctx.opt.entry);
-  for (auto &name : m.dll_exports)
-    mark(name);
-  // A different translation unit may be the only user of this weak body.
-  for (auto &f : ctx.functions)
-    if (f.instantiation == Instantiation::Definition && !f.immediate)
-      mark(f.symbol);
-  // These callbacks are reached from the process or thread exit path.
-  for (auto &f : m.functions)
-    if (f.name == "__cf_tls_fini" || f.name == "__cf_tls_callback" ||
-        f.name == "__cf_tls_sdk_callback")
-      mark(f.name);
-  for (auto &f : m.functions) {
-    functions[f.name] = &f;
-    if ((!f.local && !f.weak) || f.startup)
-      mark(f.name);
-  }
-  for (auto &d : m.data) {
-    data[d.name] = &d;
-    if (!d.local && !d.weak)
-      mark(d.name);
-  }
-  while (!pending.empty()) {
-    auto name = std::move(pending.back());
-    pending.pop_back();
-    if (auto it = functions.find(name); it != functions.end())
-      for (auto &insn : it->second->code)
-        mark(insn.symbol);
-    if (auto it = data.find(name); it != data.end())
-      for (auto &fix : it->second->fixups)
-        mark(fix.symbol);
-  }
-  auto unused = [&](const auto &def) { return !used.contains(def.name); };
-  std::erase_if(m.functions, unused);
-  std::erase_if(m.data, unused);
-  return used;
-}
-} // namespace
 bool needs_destruction(Ty t) {
   if (t->array())
     return needs_destruction(t->elem);
@@ -1089,7 +1038,7 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
         v.block_static)
       continue;
     if (!symbols.at(v.symbol))
-      v.thread_init = "__cf_tls_init_" + hex_bytes(v.symbol);
+      v.thread_init = ir::thread_init_symbol(v.symbol);
     else if (!begin.empty())
       v.thread_init = ".Lcf.thread.init";
   }
@@ -1097,7 +1046,7 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
     if (definition && (definition->is_static || begin.empty()))
       continue;
     auto &hook = m.functions.emplace_back();
-    hook.name = "__cf_tls_init_" + hex_bytes(name);
+    hook.name = ir::thread_init_symbol(name);
     hook.weak = !definition || definition->inline_storage;
     ir::Builder b{hook};
     if (definition)
@@ -1263,7 +1212,13 @@ ir::Module lower_unit(Context &ctx) {
 
 ir::Module lower(Context &ctx) {
   auto module = lower_unit(ctx);
-  auto used = select_definitions(module, ctx);
+  // An explicit instantiation definition can be the only body available
+  // to a different translation unit, even when emitted as a weak symbol.
+  vector<string> roots{ctx.opt.entry};
+  for (auto &f : ctx.functions)
+    if (f.instantiation == Instantiation::Definition && !f.immediate)
+      roots.push_back(f.symbol);
+  auto used = ir::select_definitions(module, ir::DefinitionScope::Unit, roots);
   bool storage = std::ranges::any_of(ctx.functions, [&](const Function &f) {
     return f.loc.file == "<implicit>" && used.contains(f.symbol);
   });
@@ -1294,7 +1249,7 @@ ir::Module lower(Context &ctx) {
     units.push_back(std::move(module));
     units.push_back(lower_unit(runtime));
     module = ir::merge(std::move(units));
-    select_definitions(module, ctx);
+    ir::select_definitions(module, ir::DefinitionScope::Unit, roots);
   }
   return module;
 }

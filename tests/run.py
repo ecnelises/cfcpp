@@ -263,6 +263,128 @@ int run() { Handler h=&get; return h(); }
 
 
 class IR(unittest.TestCase):
+    def test_program_reachability(self):
+        left = """
+extern "C" {
+int offset;
+int tick() { return 2; }
+int boot = tick();
+static int local(int n) { return n + boot; }
+int (*dispatch)(int) = local;
+int idle;
+extern int unavailable();
+int never() { return unavailable(); }
+int api() { return idle; }
+}
+"""
+        right = """
+extern "C" {
+extern int (*dispatch)(int);
+static int local(int n) { return n - 2; }
+int execute() { return dispatch(local(42)); }
+}
+int main() { return execute(); }
+"""
+        def names(module):
+            return {d["name"] for kind in ("data", "functions") for d in module[kind]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows",
+                           "x86_64-windows-msvc"):
+                flags = ("--target=" + target, "--emit-ir")
+                files = [Path(tmp) / name for name in ("left.cfir", "right.cfir")]
+                for text, path in zip((left, right), files):
+                    tool("", *flags, "-", "-o", path, input=text)
+                with self.subTest(target=target):
+                    normal = json.loads(tool("", *flags, *files))
+                    self.assertLessEqual({"idle", "api", "never", "offset"}, names(normal))
+                    for level in ("-O0", "-O2"):
+                        data = tool("", *flags, level, "--gc-ir", *files)
+                        pruned = json.loads(data)
+                        self.assertTrue({"never", "idle", "api", "offset"}.isdisjoint(names(pruned)))
+                        self.assertLessEqual({"main", "dispatch", "boot", "tick", "execute"},
+                                             names(pruned))
+                        self.assertNotIn("unavailable", data)
+                        self.assertTrue(json.loads(tool("opt", "--verify", input=data))["valid"])
+                        self.assertEqual(json.loads(tool("vm", level, input=data))["result"], 42)
+                    kept = json.loads(tool("", *flags, "--gc-ir", "--keep-symbol=api", *files))
+                    self.assertLessEqual({"api", "idle"}, names(kept))
+                    self.assertNotIn("offset", names(kept))
+                    custom = tool("", *flags, "--gc-ir", "--entry=execute", *files)
+                    self.assertNotIn("main", names(json.loads(custom)))
+                    self.assertEqual(json.loads(tool("vm", "--entry=execute", input=custom))["result"], 42)
+                    # A live undefined reference remains a real reference.
+                    live = tool("", *flags, "--gc-ir", "--keep-symbol=never", *files)
+                    self.assertIn("unavailable", live)
+                    error = tool("", *flags, "--gc-ir", *files, files[0], ok=False)
+                    self.assertIn("E.link.odr", error)
+
+    def test_program_reachability_roots(self):
+        flags = ("--target=vm", "--emit-ir")
+        for extra, code in (
+            (("--gc-ir", "--entry=unknown"), "E.link.root"),
+            (("--gc-ir", "--keep-symbol=unknown"), "E.link.root"),
+            (("--keep-symbol=main",), "E.driver.gc"),
+            (("--gc-ir", "--keep-symbol="), "E.driver.gc"),
+            (("--gc-ir", "-fsyntax-only"), "E.driver.gc"),
+        ):
+            error = tool("", *flags, *extra, "-", input="int main() {return 42;}", ok=False)
+            self.assertIn(code, error)
+        source = """
+extern "C" {
+__declspec(dllexport) int exported() { return 42; }
+__declspec(dllexport) int exported_data;
+__declspec(dllimport) int imported();
+int unused() {return imported();}
+}
+int main() {return 42;}
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            data = tool("", "--target=" + target, "--emit-ir", "--gc-ir", "-", input=source)
+            module = json.loads(data)
+            self.assertEqual(set(module["dll_exports"]), {"exported", "exported_data"})
+            self.assertNotIn("imported", data)
+            self.assertNotIn("unused", data)
+            self.assertTrue(json.loads(tool("opt", "--verify", input=data))["valid"])
+
+        error = tool("", *flags, "--gc-ir", "--entry=counter", "-",
+                     input='extern "C" {int counter;} int main(){return 42;}', ok=False)
+        self.assertIn("E.link.root", error)
+
+    def test_program_reachability_lifetime(self):
+        source = """
+int state;
+struct Tracker {
+  Tracker() { state += 1; }
+  ~Tracker() { state -= 1; }
+};
+Tracker first;
+thread_local Tracker second;
+struct Interface { virtual int run(int) = 0; };
+struct Concrete : Interface { int run(int n) override { return n + state; } };
+int execute(Interface *value) { return value->run(40); }
+int main() {
+  Concrete item;
+  auto *selected = &second;
+  return selected ? execute(&item) : 0;
+}
+"""
+        for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows",
+                       "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                flags = ("--target=" + target, "--emit-ir")
+                normal = json.loads(tool("", *flags, "-", input=source))
+                data = tool("", *flags, "--gc-ir", "-", input=source)
+                def callbacks(module):
+                    return {f["name"] for f in module["functions"]
+                            if f.get("startup") or f["name"].startswith("__cf_tls_")}
+                self.assertTrue(callbacks(normal))
+                self.assertEqual(callbacks(normal), callbacks(json.loads(data)))
+                self.assertTrue(json.loads(tool("opt", "--verify", input=data))["valid"])
+                if target == "vm":
+                    for level in ("-O0", "-O2"):
+                        self.assertEqual(json.loads(tool("vm", level, input=data))["result"], 42)
+
     def test_sysroot(self):
         pins = json.loads(tool("sysroot", "--list"))
         self.assertEqual({p["target"] for p in pins},
