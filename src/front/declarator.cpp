@@ -1,6 +1,7 @@
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include "front/reflection.hpp"
+#include "front/uuid.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -103,6 +104,27 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
           diagnostic(attr.loc, "align requires a positive power of two",
                      "E.windows.declspec");
         spec.align = std::max(spec.align, alignment);
+      }
+    } else if (attr.is("uuid") && ctx.opt.ms_extensions) {
+      need("(");
+      string text;
+      while (peek().kind == Kind::String) {
+        auto part = decode(pop(), ctx.opt.dialect);
+        if (!part.prefix.empty() || !part.suffix.empty())
+          diagnostic(attr.loc, "expected an ordinary UUID string",
+                     "E.windows.uuid");
+        text += part.bytes;
+      }
+      need(")");
+      auto uuid = windows_uuid(text);
+      if (!uuid)
+        diagnostic(attr.loc, "malformed UUID", "E.windows.uuid");
+      // A decl-specifier on a variable or typedef is checked but does
+      // not give the underlying type an identifier (e.g. OLE_HANDLE).
+      if (class_head) {
+        if (!spec.uuid.empty() && spec.uuid != *uuid)
+          diagnostic(attr.loc, "conflicting UUIDs", "E.windows.uuid");
+        spec.uuid = *uuid;
       }
     } else if (attr.is("dllimport") || attr.is("dllexport")) {
       auto dll = attr.is("dllimport") ? DllStorage::Import : DllStorage::Export;

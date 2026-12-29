@@ -45,7 +45,7 @@ Ty Parser::record(bool define) {
     if (!t->object() || t->record->is_union != key.is("union"))
       diagnostic(key.loc, "class key does not match template",
                  "E.type.elaborated");
-    if (aligned || spec.dll != DllStorage::None)
+    if (aligned || spec.dll != DllStorage::None || !spec.uuid.empty())
       diagnostic(key.loc, "expected a class declaration");
     attach_annotations(values, nullptr, nullptr, t);
     return t;
@@ -162,6 +162,14 @@ Ty Parser::record(bool define) {
     diagnostic(key.loc, "elaborated type cannot name an alias '" + name + "'",
                "E.type.elaborated");
   attach_annotations(values, nullptr, nullptr, t);
+  if (!spec.uuid.empty()) {
+    if (!class_head)
+      diagnostic(key.loc, "expected a class declaration", "E.windows.uuid");
+    auto &prior = ctx.type_uuids[t->plain];
+    if (!prior.empty() && prior != spec.uuid)
+      diagnostic(key.loc, "conflicting class UUIDs", "E.windows.uuid");
+    prior = spec.uuid;
+  }
   if (class_head) {
     bool defining = !is(";");
     auto r = t->record;
@@ -647,11 +655,11 @@ Ty Parser::enumeration(bool define) {
   auto loc = need("enum").loc;
   bool scoped = take("class") || take("struct");
   attributes();
+  Spec attributes_spec;
   while (is("__declspec") && ctx.opt.target.windows_x64()) {
-    Spec spec;
     auto where = peek().loc;
-    windows_declspec(spec, true);
-    if (spec.aligned || spec.dll != DllStorage::None)
+    windows_declspec(attributes_spec, true);
+    if (attributes_spec.aligned || attributes_spec.dll != DllStorage::None)
       diagnostic(where, "unsupported enumeration attribute",
                  "E.windows.declspec");
   }
@@ -707,6 +715,14 @@ Ty Parser::enumeration(bool define) {
   }
   if (t->k != K::Enum)
     diagnostic(loc, "name is not an enumeration");
+  if (!attributes_spec.uuid.empty()) {
+    if (!define || (!body && !is(";")))
+      diagnostic(loc, "expected an enum declaration", "E.windows.uuid");
+    auto &prior = ctx.type_uuids[t->plain];
+    if (!prior.empty() && prior != attributes_spec.uuid)
+      diagnostic(loc, "conflicting enum UUIDs", "E.windows.uuid");
+    prior = attributes_spec.uuid;
+  }
   if (ctx.opt.dialect.year >= 26)
     reflections(ctx).enum_locations.try_emplace(t, loc, fn);
   attach_annotations(values, nullptr, nullptr, t);

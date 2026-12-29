@@ -123,14 +123,14 @@ constexpr bool is_lteq(partial_ordering cmp) noexcept { return cmp <= 0; }
 constexpr bool is_gteq(partial_ordering cmp) noexcept { return cmp >= 0; }
 
 template <class... T> struct common_comparison_category {
-  static constexpr bool __valid =
+  static constexpr bool __valid_category =
       ((is_same_v<T, strong_ordering> || is_same_v<T, weak_ordering> ||
         is_same_v<T, partial_ordering>) &&
        ...);
   static constexpr bool __partial = (is_same_v<T, partial_ordering> || ...);
   static constexpr bool __weak = (is_same_v<T, weak_ordering> || ...);
   using type = conditional_t<
-      !__valid, void,
+      !__valid_category, void,
       conditional_t<__partial, partial_ordering,
                     conditional_t<__weak, weak_ordering, strong_ordering>>>;
 };

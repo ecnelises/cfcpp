@@ -254,6 +254,7 @@ struct ModuleDeclarations {
     vector<string> inherited_bases;
     string enclosing_record;
     Access access = Access::Public;
+    string uuid;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r, bool allow_primary = false);
   };
@@ -595,6 +596,7 @@ struct ModuleDeclarations {
     vector<Enumerator> enumerators;
     string enclosing_record;
     Access access = Access::Public;
+    string uuid;
   };
   struct Import {
     string name;

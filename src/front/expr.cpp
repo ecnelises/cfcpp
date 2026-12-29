@@ -360,6 +360,9 @@ Expr Parser::prefix() {
   }
   if (take("throw"))
     return throw_expression(t.loc);
+  if (ctx.opt.ms_extensions && ctx.opt.target.windows_x64() &&
+      (take("__uuidof") || take("_uuidof")))
+    return postfix(independent(uuid_expression(t.loc)));
   if (take("typeid"))
     return postfix(independent(type_id_expression(t.loc)));
   if (take("dynamic_cast") || take("static_cast") || take("reinterpret_cast") ||

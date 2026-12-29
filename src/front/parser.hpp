@@ -21,6 +21,7 @@ struct Spec {
   int align = 0;
   bool thread_storage = false;
   DllStorage dll = DllStorage::None;
+  string uuid;
   Tokens type_constraint;
   DeclarationAttributes attrs;
 };
@@ -450,6 +451,7 @@ class Parser {
   Expr base_cast(Expr e, Ty target, int offset);
   Expr dynamic_conversion(Expr e, Ty target, Loc loc);
   Expr type_id_expression(Loc loc);
+  Expr uuid_expression(Loc loc);
   void item(bool direct_linkage = false);
   std::optional<string> namespace_target(const string &name,
                                          const Loc &use = {}) const;

@@ -709,6 +709,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.is_final,
                    r.packing,
                    r.end_packing};
+  if (auto id = ctx.type_uuids.find(r.type); id != ctx.type_uuids.end())
+    result.uuid = id->second;
   result.enclosing_record = std::move(enclosing_record);
   result.access = record_access;
   for (auto &[id, entries] : r.imports) {
@@ -1272,6 +1274,11 @@ void ModuleDeclarations::declare_records(Context &ctx,
         !alignment(entry.alignment))
       invalid(entry.location, "invalid class alignment");
     auto &r = ctx.new_record(id, entry.location);
+    if (!entry.uuid.empty() &&
+        (!ctx.opt.target.windows_x64() || !ctx.opt.ms_extensions))
+      invalid(entry.location, "class UUID requires Windows extensions");
+    if (!entry.uuid.empty())
+      ctx.type_uuids.emplace(r.type, entry.uuid);
     r.is_class = entry.is_class;
     r.is_union = entry.is_union;
     r.is_final = entry.is_final;

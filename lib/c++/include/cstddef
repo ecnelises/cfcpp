@@ -1,6 +1,8 @@
 #pragma once
 #include <__cf/version_cstddef>
+#ifndef NULL
 #define NULL nullptr
+#endif
 #define offsetof(P, D) __builtin_cfcpp_offsetof(P, D)
 #if __SIZEOF_LONG__ == 8
 using size_t = unsigned long;

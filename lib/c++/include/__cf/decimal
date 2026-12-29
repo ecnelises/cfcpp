@@ -169,10 +169,10 @@ struct decimal {
     upper.assign(4 * b.significand + 2, b.exponent - 2);
     bool inclusive = (b.significand & 1) == 0;
     for (int keep = 1; keep < length && keep <= 17; ++keep) {
-      bool near = nearer_up(keep);
+      bool round_up = nearer_up(keep);
       for (int pass = 0; pass < (b.narrow_lower ? 2 : 1); ++pass) {
         decimal trial = *this;
-        trial.round(keep, pass ? !near : near);
+        trial.round(keep, pass ? !round_up : round_up);
         int lo = trial.compare(lower);
         int hi = trial.compare(upper);
         if ((lo > 0 || (lo == 0 && inclusive)) &&

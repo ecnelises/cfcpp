@@ -1,5 +1,6 @@
 #include "front/allocation.hpp"
 #include "front/modules.hpp"
+#include "front/uuid.hpp"
 #include <algorithm>
 #include <charconv>
 
@@ -2285,6 +2286,8 @@ Json ModuleDeclarations::json() const {
              {"alignment", r.alignment},
              {"final", r.is_final},
              {"fields", std::move(fields)}};
+    if (!r.uuid.empty())
+      rec["uuid"] = r.uuid;
     if (r.packing)
       rec["packing"] = int(r.packing);
     if (r.end_packing)
@@ -2910,6 +2913,8 @@ Json ModuleDeclarations::json() const {
               {"scoped", entry.scoped},
               {"fixed_base", entry.fixed_base},
               {"enumerators", std::move(items)}};
+    if (!entry.uuid.empty())
+      erow["uuid"] = entry.uuid;
     if (!entry.enclosing_record.empty()) {
       erow["enclosing"] = entry.enclosing_record;
       if (entry.access != Access::Public)
@@ -3043,6 +3048,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     identifier(unqualified(id), dialect);
     return id;
   };
+  auto read_uuid = [&](const Json &row) -> string {
+    if (row.get("uuid").null())
+      return {};
+    auto &text = row.at("uuid").str();
+    auto uuid = windows_uuid(text);
+    require(uuid && *uuid == text);
+    return text;
+  };
   if (!stored.get("enums").null())
     for (auto &row : stored.at("enums").array()) {
       string enclosing;
@@ -3063,6 +3076,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                  {},
                  std::move(enclosing),
                  read_access(row)};
+      entry.uuid = read_uuid(row);
       require(entry.defined || entry.fixed_base);
       FileSet seen;
       for (auto &e : row.at("enumerators").array()) {
@@ -3110,6 +3124,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                      key == "class",
                      key == "union",
                      row.at("final").boolean()};
+    record.uuid = read_uuid(row);
     record.packing = read_packing(row);
     record.end_packing = read_packing(row, "end_packing");
     require(record.complete || (!record.packing && !record.end_packing));

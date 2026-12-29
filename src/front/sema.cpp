@@ -10,9 +10,12 @@ namespace {
 bool compatible_ptr(Ty a, Ty b) {
   if (!a->ptr() || !b->ptr())
     return false;
-  return (b->elem->k == K::Void && a->elem->k != K::Fn &&
-          includes_cv(b->elem, a->elem)) ||
-         qualification_value(a, b);
+  // Microsoft __unaligned describes accesses through a typed pointer.
+  // Converting to void* imposes no alignment, but still preserves cv.
+  if (b->elem->k == K::Void)
+    return a->elem->k != K::Fn && (!a->elem->is_const || b->elem->is_const) &&
+           (!a->elem->is_volatile || b->elem->is_volatile);
+  return qualification_value(a, b);
 }
 // [temp.deduct.conv, over.ics.user] After substituting defaults and
 // non-deduced operands the result still has to match the destination.

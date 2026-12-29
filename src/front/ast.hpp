@@ -939,6 +939,8 @@ struct Context {
   std::deque<Template> templates;
   Map<Ty> names;
   Map<Variable *> globals;
+  std::unordered_map<Ty, string> type_uuids;
+  Map<Variable *> uuid_objects;
   // [dcl.link] A C name can be introduced in more than one namespace.
   // Keep the bindings and default arguments in their respective scopes.
   Map<Variable *> c_objects;

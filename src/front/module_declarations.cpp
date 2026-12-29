@@ -1297,6 +1297,8 @@ void ModuleDeclarations::capture_enums(const Context &ctx,
                {},
                std::move(enclosing_record),
                enum_access};
+    if (auto id = ctx.type_uuids.find(t); id != ctx.type_uuids.end())
+      entry.uuid = id->second;
     if (entry.defined) {
       for (auto *v : ctx.enumerators.at(t)) {
         if (!v->folded)
@@ -1335,6 +1337,12 @@ void ModuleDeclarations::restore_enums(Context &ctx, ModuleScope &scope) const {
     t->scoped = entry.scoped;
     t->fixed_base = entry.fixed_base;
     ctx.names.emplace(id, t);
+    if (!entry.uuid.empty()) {
+      if (!ctx.opt.target.windows_x64() || !ctx.opt.ms_extensions)
+        fail(entry.location, "enum UUID requires Windows extensions",
+             "E.module.image");
+      ctx.type_uuids.emplace(t, entry.uuid);
+    }
     ctx.declarations.bind(ctx.declarations.types, id, entry.location);
     Record *enclosing = nullptr;
     if (!entry.enclosing_record.empty()) {

@@ -13,6 +13,18 @@ from backend import large_coff
 from windows import run
 
 
+def check_sdk_headers(compiler, reference):
+    # Read the real SDK from the developer environment's INCLUDE directories.
+    source = Path(__file__).resolve().parent / "abi" / "windows_sdk.cpp"
+    with tempfile.TemporaryDirectory(prefix="cfcpp sdk ") as tmp, chdir(tmp):
+        exe = Path("headers.exe").resolve()
+        for flags in ((), ("/DSDK_FIRST",)):
+            for driver in (reference, compiler.with_name("cfcpp-cl.exe")):
+                run(driver, "/nologo", "/std:c++20", "/MD", "/EHsc", "/O2",
+                    *flags, source, "synchronization.lib", "/Fe" + str(exe))
+                run(exe, expected=42)
+
+
 def check_driver_mode(compiler, reference, librarian):
     # Run the same switches through both drivers. In each direction the
     # consumer is compiled and linked by the other compiler.
@@ -317,7 +329,7 @@ def check_module_imports(compiler, reference):
                         run(exe, expected=42)
 
 
-def check_objects(compiler, reference, name, year=20, *, dll=False):
+def check_objects(compiler, reference, name, year=20, *, dll=False, flags=()):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
         exe = Path("client.exe").resolve()
@@ -330,7 +342,7 @@ def check_objects(compiler, reference, name, year=20, *, dll=False):
                 mode = "/std:c++20" if year == 20 else "/std:c++latest"
                 cl = [reference, "/nologo", mode, "/permissive-", "/utf-8",
                       "/MD", "/GS-", level, "/Ob0", "/c", source, "/Fopeer.obj"]
-                cf = [compiler, target, f"-std=c++{year}", opt, "-c", source, "-o", "test.obj"]
+                cf = [compiler, target, f"-std=c++{year}", opt, *flags, "-c", source, "-o", "test.obj"]
                 if dll:
                     cl.append("/DBUILD_DLL")
                     cf.append("-DBUILD_DLL")
@@ -432,6 +444,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check_driver_mode(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed and 2 cfcpp x64 executions using CL options passed")
+    check_sdk_headers(args.compiler.resolve(), args.reference)
+    print("4 SDK and C++ header order executions passed")
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
     check_module_linkage(args.compiler.resolve(), args.reference)
@@ -442,6 +456,9 @@ if __name__ == "__main__":
     print("5 mixed x64 large COFF executions passed")
     check_library_fallback(args.compiler.resolve(), args.reference, args.lib)
     print("4 COFF library fallback executions and 2 unresolved-reference checks passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_uuid.cpp",
+                  flags=("-fms-extensions",))
+    print("8 mixed x64 class UUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_anonymous.cpp")
     print("8 mixed x64 anonymous struct executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_unaligned.cpp")

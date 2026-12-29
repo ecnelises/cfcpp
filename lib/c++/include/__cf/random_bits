@@ -30,11 +30,11 @@ template <class G> uint64_t independent_bits(G &gen, size_t width) {
   uint64_t remainder = range & low_mask(width / count);
   if (remainder > (range - remainder) / count)
     ++count;
-  size_t small = width / count;
+  size_t base_width = width / count;
   size_t split = count - width % count;
   uint64_t result = 0;
   for (size_t i = 0; i < count; ++i) {
-    size_t take = small + (i >= split);
+    size_t take = base_width + (i >= split);
     uint64_t mask = low_mask(take);
     uint64_t limit = range & ~mask;
     uint64_t value;

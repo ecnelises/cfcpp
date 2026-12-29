@@ -1911,6 +1911,88 @@ int main() {
             tool("", "--target=" + target, "-fsyntax-only", "-",
                  input="__declspec(deprecated) int f();", ok=False)
 
+    def test_windows_uuid(self):
+        guid = "76543210-ba98-fedc-1234-56789abcdef0"
+        declarations = """
+struct _GUID {
+  unsigned long Data1;
+  unsigned short Data2, Data3;
+  unsigned char Data4[8];
+};
+struct __declspec(uuid("76543210-ba98-fedc-1234-56789abcdef0")) I;
+struct __declspec(uuid("{76543210-BA98-FEDC-1234-56789ABCDEF0}")) I { int n; };
+struct __declspec(uuid("01234567-0123-4567-89ab-cdef01234567")) J {};
+typedef __declspec(uuid("01234567-0123-4567-89ab-cdef01234567")) int Number;
+typedef struct __declspec(uuid("76543210-ba98-fedc-1234-56789abcdef0")) {} Anon;
+enum class __declspec(uuid("31415926-0123-4567-89ab-cdef01234567")) E : unsigned;
+enum class E : unsigned { x };
+struct Other {};
+struct Derived : I {};
+template<class...> struct Box {};
+"""
+        program = declarations + """
+template<class T> const _GUID *query(T **p) { return &__uuidof(**p); }
+static_assert(__uuidof(Box<J, J>).Data1 == 0x01234567);
+static_assert(__uuidof(Box<Box<I>, Other>).Data2 == 0xba98);
+static_assert(__uuidof(Anon).Data1 == 0x76543210);
+static_assert(__uuidof(E::x).Data1 == 0x31415926);
+static_assert(__uuidof(Box<E, int>).Data1 == 0x31415926);
+static_assert(__uuidof(1 - 1).Data4[3] == 0);
+int main() {
+  I *p = nullptr;
+  if (query(&p) != &_uuidof(const I*) || __uuidof(I&).Data4[4] != 0x9a) return 1;
+  return __uuidof(I[4]).Data3 == 0xfedc ? 42 : 2;
+}
+"""
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            flags = ("--target=" + target, "-fms-extensions")
+            for year in (20, 23, 26):
+                ir = json.loads(tool("fe", *flags, f"-std=c++{year}", "-", input=program))
+                symbols = [d["name"] for d in ir["data"]]
+                self.assertEqual(symbols.count("_GUID_" + guid.replace("-", "_")), 1)
+                for opt in ("-O0", "-O2"):
+                    self.assertEqual(json.loads(tool("vm", opt, input=json.dumps(ir)))["result"], 42)
+            bad = ("__uuidof(int)", "__uuidof(1)", "__uuidof(Other)", "__uuidof(Derived)",
+                   "__uuidof(I **)", "__uuidof(Box<I, J>)", "__uuidof(Number)", "__uuidof(Box<E, I>)")
+            for expr in bad:
+                msg = tool("", *flags, "-fsyntax-only", "-",
+                           input=declarations + "auto &v = " + expr + ";", ok=False)
+                self.assertIn("E.windows.uuid", msg, expr)
+            for value in ("", guid[:-1], guid.replace("-", ""), guid + "0",
+                          guid.replace("b", "x"), "{" + guid, "0" + guid[1:]):
+                msg = tool("", *flags, "-fsyntax-only", "-", ok=False,
+                           input=declarations + f'struct __declspec(uuid("{value}")) I;')
+                self.assertIn("E.windows.uuid", msg, value)
+            for decl in ('typedef __declspec(uuid("bad")) int A;',
+                         f'enum class __declspec(uuid("{guid}")) E : unsigned;'):
+                msg = tool("", *flags, "-fsyntax-only", "-", ok=False, input=declarations + decl)
+                self.assertIn("E.windows.uuid", msg, decl)
+            msg = tool("", flags[0], "-fsyntax-only", "-", input=declarations, ok=False)
+            self.assertIn("E.windows.declspec", msg)
+
+    def test_windows_uuid_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            interface = root / "I.cppm"
+            interface.write_text('export module I;\n'
+                                 'export struct __declspec(uuid("12345678-1111-2222-3333-444455556666")) S {};\n'
+                                 'export enum class __declspec(uuid("98765432-1111-2222-3333-444455556666")) E { x };\n')
+            flags = ("--target=x86_64-windows-msvc", "-fms-extensions")
+            tool("", *flags, "--precompile", "--module-semantic-only", "I.cppm",
+                 "-o", "I.cfmi", cwd=root)
+            interface.unlink()
+            src = ("import I;\nstruct _GUID { unsigned long x[4]; };\n"
+                   "static_assert(__uuidof(S).x[0] == 0x12345678);\n"
+                   "static_assert(__uuidof(E).x[0] == 0x98765432);\n")
+            tool("", *flags, "--module-path=.", "-fsyntax-only", "-", input=src, cwd=root)
+            data = (root / "I.cfmi").read_text()
+            for prefix in ("12345678", "98765432"):
+                self.assertIn(prefix + "-1111-2222-3333-444455556666", data)
+                (root / "I.cfmi").write_text(data.replace(prefix + "-1111", "not-a-uuid"))
+                msg = tool("", *flags, "--module-path=.", "-fsyntax-only", "-",
+                           input=src, cwd=root, ok=False)
+                self.assertIn("E.module.", msg)
+
     def test_windows_extensions(self):
         source = """
 #include <type_traits>
@@ -2263,6 +2345,8 @@ struct Box { int value; };
 static_assert(std::is_same_v<decltype(&((__unaligned Box *)nullptr)->value), P>);
 int choose(P) {return 40;}
 int choose(int *) {return 2;}
+int pass_void(void *p) { return p ? 1 : 0; }
+const volatile void *erase_cv(const volatile U *p) { return p; }
 template<class T> T *pass(T *p) {return p;}
 int main() {
   int n=0;
@@ -2270,6 +2354,9 @@ int main() {
   *p=42;
   auto *q=pass(p);
   static_assert(std::is_same_v<decltype(q), P>);
+  if (pass_void(q) != 1 || erase_cv(q) != &n) return 4;
+  __unaligned void *v = p;
+  if (pass_void(v) != 1) return 5;
   Slot<int> slot;
   if (slot.select(q) != 40 || slot.select(&n) != 2) return 3;
   static_assert(std::is_same_v<decltype(true ? &n : p), P>);
@@ -2286,6 +2373,9 @@ int main() {
             flags = ("--target=" + target, "-fsyntax-only")
             for bad in (
                 "void f(__unaligned const int *p) { *p=42; }",
+                "void *f(__unaligned const int *p) { return p; }",
+                "const void *f(__unaligned volatile int *p) { return p; }",
+                "void *f(int (*p)()) { return p; }",
                 "void f(int **p) { __unaligned int **q=p; }",
                 "template<class T> int same(T,T); "
                 "int f(__unaligned int *p, int *q) { return same(p,q); }",
