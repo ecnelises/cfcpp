@@ -1,5 +1,27 @@
 #pragma once
+#include <__cf/wide_string>
 #include <cstddef>
+
+using std::wcslen;
+using std::wmemset;
+using std::wmemcpy;
+using std::wmemmove;
+using std::wcscpy;
+using std::wcsncpy;
+using std::wcscat;
+using std::wcsncat;
+using std::wmemcmp;
+using std::wcsncmp;
+using std::wcscmp;
+using std::wcscoll;
+using std::wcsxfrm;
+using std::wmemchr;
+using std::wcschr;
+using std::wcsrchr;
+using std::wcsspn;
+using std::wcscspn;
+using std::wcspbrk;
+using std::wcsstr;
 
 // Both <string.h> and <wchar.h> expose these UCRT functions on Windows.
 extern "C" {

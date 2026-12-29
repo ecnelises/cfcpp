@@ -498,6 +498,14 @@ int main() {
             run(exe, expected=42)
 
 
+def check_ucrt_threads(driver, exe, target):
+    source = Path(__file__).resolve().parent / "abi/windows_ucrt_threads.cpp"
+    for order in ((), ("-DLIBRARY_FIRST",)):
+        for level in ("-O0", "-O2"):
+            run(driver, target, *order, level, source, "-o", exe)
+            run(exe, expected=42)
+
+
 def check_service_headers(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi/windows_services.cpp"
     for order in ((), ("-DLIBRARY_FIRST",)):
@@ -669,6 +677,7 @@ int main(int argc, char **argv) {
                 check_executable_options(driver, exe, "--target=" + target)
                 check_ucrt_string_compare(driver, exe, "--target=" + target)
                 check_service_headers(driver, exe, "--target=" + target)
+                check_ucrt_threads(driver, exe, "--target=" + target)
                 check_bootstrap_services(driver, exe, "--target=" + target)
                 check_exception_objects(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)

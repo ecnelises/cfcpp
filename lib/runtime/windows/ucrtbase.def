@@ -3,7 +3,15 @@ EXPORTS
     __p___argc
     __p___argv
     __acrt_iob_func
+    _beginthread
     _beginthreadex
+    _endthread
+    _endthreadex
+    _exit
+    _cexit
+    _c_exit
+    _set_abort_behavior
+    _set_error_mode
     _wfopen
     _fseeki64
     _ftelli64
@@ -48,6 +56,10 @@ EXPORTS
     _getdrive
     _getdrives
     _getpid
+    _get_heap_handle
+    _heapchk
+    _heapmin
+    _heapwalk
     _isatty
     _locking
     _lseek
