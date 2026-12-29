@@ -77,6 +77,10 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
       opt.force_cpp = true;
       continue;
     }
+    if (name == "showIncludes") {
+      opt.show_includes = true;
+      continue;
+    }
     if (name == "X") {
       opt.ignore_env = true;
       continue;

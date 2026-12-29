@@ -38,6 +38,85 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_dependency_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for folder in ("sys", "inc dir"):
+                (base / folder).mkdir()
+            (base / "inc dir" / "user #$.hpp").write_text(
+                '#pragma once\n#include <vendor.hpp>\ninline int f() { return N; }\n')
+            (base / "sys" / "vendor.hpp").write_text('#include <detail.hpp>\n')
+            (base / "inc dir" / "detail.hpp").write_text("#define N 42\n")
+            (base / "query.hpp").write_text("")
+            (base / "data.bin").write_bytes(bytes([42, 0]))
+            src = base / "a file.cpp"
+            src.write_text(
+                '#include <user #$.hpp>\n#include <user #$.hpp>\n'
+                '#if !__has_include("query.hpp")\n#error missing\n#endif\n'
+                '#if 0\n#include <inactive.hpp>\n#endif\n'
+                'int values[] = {\n#embed "data.bin"\n};\nint g() { return f(); }\n')
+            flags = ("-std=c++26", "-I", "inc dir", "-isystem", "sys", src.name)
+            common = [r"a\ file.cpp", r"inc\ dir/user\ \#$$.hpp", "query.hpp", "data.bin"]
+            vendor = ["sys/vendor.hpp", r"inc\ dir/detail.hpp"]
+            for option in ("-M", "-MM"):
+                data = tool("", *flags, option, "-MT", "one two", "-MQbuilt #$ file",
+                            "-MP", cwd=base)
+                self.assertTrue(data.startswith(r"one two built\ \#$$\ file: "))
+                self.assertNotIn("inactive.hpp", data)
+                for name in common:
+                    self.assertEqual(data.count(name), 1 if name == common[0] else 2)
+                for name in vendor:
+                    self.assertEqual(name in data, option == "-M")
+                self.assertIn("\ndata.bin:\n", data)
+            self.assertFalse((base / "a file.obj").exists())
+            out = base / "file.d"
+            tool("", *flags, "-c", "-MD", "-MF", out.name, "-o", "a file.obj", cwd=base)
+            data = out.read_text()
+            self.assertTrue(data.startswith(r"a\ file.obj: "))
+            for name in common + vendor:
+                self.assertEqual(data.count(name), 1)
+            tool("", *flags, "-MMD", "-MFfile.d", "-MTobj", "-fsyntax-only", cwd=base)
+            self.assertEqual(out.read_text(), "obj: " + " \\\n  ".join(common) + "\n")
+            (base / "other.cpp").write_text("int x;\n")
+            tool("", *flags, "-MD", "-c", "other.cpp", cwd=base)
+            self.assertIn("data.bin", (base / "a file.d").read_text())
+            self.assertNotIn("data.bin", (base / "other.d").read_text())
+            for opts in (["-MF", "a.d"], ["-MMD", "-MF", "other.cpp"],
+                         ["-MD", "-MF", "other.obj", "--target=x86_64-windows"],
+                         ["-MD", "-MFsame.d", src.name], ["-MMD", "-MQ", ""]):
+                with self.subTest(opts=opts):
+                    self.assertIn("E.driver", tool("", "-c", "other.cpp", *opts,
+                                                   cwd=base, ok=False))
+            self.assertEqual((base / "other.cpp").read_text(), "int x;\n")
+            self.assertIn("E.driver.dependencies",
+                          tool("", *flags, "-M", "-MFdata.bin", ok=False, cwd=base))
+            self.assertEqual((base / "data.bin").read_bytes(), bytes([42, 0]))
+
+    def test_header_unit_and_bmi_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "h.hpp").write_text("inline int answer() { return 42; }\n")
+            (base / "a.cpp").write_text('import "h.hpp";\nint main(){ return answer(); }\n')
+            tool("", "-c", "-MD", "a.cpp", cwd=base)
+            self.assertIn("h.hpp", (base / "a.d").read_text())
+            (base / "m.cppm").write_text("export module M;\nexport int value() { return 42; }\n")
+            tool("", "--precompile", "m.cppm", "-o", "M.cfmi", cwd=base)
+            (base / "a.cpp").write_text("import M;\nint main(){ return value(); }\n")
+            tool("", "-MD", "-c", "a.cpp", "--module-path=.", cwd=base)
+            self.assertIn("M.cfmi", (base / "a.d").read_text())
+
+    def test_show_includes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "nested.hpp").write_text("#define VALUE 42\n")
+            (base / "h.hpp").write_text('#pragma once\n#include "nested.hpp"\n')
+            (base / "source.cpp").write_text(
+                '#include "h.hpp"\n#include "h.hpp"\nstatic_assert(VALUE == 42);\n')
+            notes = tool("cl", "/showIncludes", "/c", "source.cpp", cwd=base)
+            self.assertEqual(notes.splitlines(),
+                             ["Note: including file: " + str(base / "h.hpp"),
+                              "Note: including file:  " + str(base / "nested.hpp")])
+
     def test_cl_arguments(self):
         with tempfile.TemporaryDirectory(prefix="cfcpp switches ") as tmp:
             base = Path(tmp)

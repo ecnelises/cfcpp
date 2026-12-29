@@ -67,7 +67,7 @@ bool Preprocessor::import_header(const Tokens &tokens, size_t begin,
       (!line.front().is("<") && line.front().kind != Kind::String))
     return true;
   auto h = header(line, loc);
-  auto path = find(h);
+  auto path = find(h, true);
   // A dependency scan may precede generation of an imported header.
   if (path.empty()) {
     if (opt.scanning)
@@ -82,6 +82,7 @@ bool Preprocessor::import_header(const Tokens &tokens, size_t begin,
   auto it = headers.sources.find(key);
   if (it == headers.sources.end()) {
     Preprocessor child(opt, &headers);
+    child.system_dependency = h.system_path;
     auto unit = child.run(path);
     it = headers.sources
              .emplace(key,

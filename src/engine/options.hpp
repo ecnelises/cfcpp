@@ -42,6 +42,14 @@ struct CompileRequest {
   // Source-only VM execution controls both sides of a virtual call and
   // can link complete replay dependencies even for a native data layout.
   bool source_run = false;
+  // An optional, borrowed log of physical input files, independent of
+  // presumed #line names. Depth is nonzero only for opened headers.
+  struct Dependency {
+    fs::path path;
+    bool system = false;
+    size_t depth = 0;
+  };
+  vector<Dependency> *dependencies = nullptr;
   bool track_definitions() const {
     return inputs.size() > 1 || export_definitions || !definition_files.empty();
   }

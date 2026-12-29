@@ -114,6 +114,8 @@ Json DefinitionIndex::image(const CompileRequest &request) const {
 
 void DefinitionIndex::read(const CompileRequest &request, const string &path) {
   Loc loc{path, 1, 1};
+  if (request.dependencies)
+    request.dependencies->push_back({path});
   auto data = request.project.json(path);
   if (!data)
     fail(loc, data.error().what(), "E.odr.image");

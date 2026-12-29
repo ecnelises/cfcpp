@@ -1,6 +1,7 @@
 #include "engine/engine.hpp"
 #include "ir/link.hpp"
 #include "ir/vm.hpp"
+#include "tools/dependencies.hpp"
 #include "tools/link.hpp"
 #include <algorithm>
 
@@ -92,6 +93,8 @@ Result<int> compile(const Options &opt) {
   }
   vector<ir::Module> units;
   CompileRequest request = opt;
+  DependencyOutput deps(opt);
+  deps.observe(request);
   request.inputs.clear();
   string entry_name = opt.entry;
   vector<string> objects;
@@ -156,6 +159,8 @@ Result<int> compile(const Options &opt) {
       return std::unexpected(std::move(compiled).error());
     if (compiled->rejection)
       return std::unexpected(std::move(*compiled->rejection));
+    if (auto status = deps.emit(); !status)
+      return std::unexpected(std::move(status).error());
     if (opt.action == EmitBMI)
       return opt.send_json(compiled->interface_image);
     if (!opt.module_output.empty()) {

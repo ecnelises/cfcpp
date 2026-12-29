@@ -3,6 +3,7 @@
 #include "ir/ir.hpp"
 #include "ir/vm.hpp"
 #include "tools/arguments.hpp"
+#include "tools/dependencies.hpp"
 #include "tools/link.hpp"
 #include "tools/options.hpp"
 #include <algorithm>
@@ -26,8 +27,9 @@ string usage() {
   cfcpp [options] source.cpp... [-o file]
   cfcpp-cl or cfcpp --driver-mode=cl  Windows x64 /MD option subset
     /std:c++20|c++23preview|c++latest /Od /O1 /O2 /c /Fo /Fe /Zs /I /D /U
-    /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
+    /showIncludes /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
   @file  text response file (GNU quoting or CL quoting in CL mode)
+  -M|-MM|-MD|-MMD [-MF file] [-MT target] [-MQ target] [-MP]
   cfcpp --request [job.json|-]  read one cfcpp.request/1, write cfcpp.result/1
   cfcpp --replay [result.json|-]  rerun and compare a saved check or run
   cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp...
@@ -110,10 +112,11 @@ Result<void> Options::parse(int count, char **raw) {
     string a = argv[i];
     // Normalize options taking a separate argument before dispatch. This
     // keeps a missing argument on the ordinary diagnostic path.
-    if (a == "-o" || a == "-x" || a == "-I" || a == "-isystem" ||
-        a == "-idirafter" || a == "-D" || a == "-U" || a == "-L" || a == "-l" ||
-        a == "--entry" || a == "--proposal" || a == "--resolution" ||
-        a == "--target" || a == "--module-file" || a == "--module-path" ||
+    if (a == "-MF" || a == "-MT" || a == "-MQ" || a == "-o" || a == "-x" ||
+        a == "-I" || a == "-isystem" || a == "-idirafter" || a == "-D" ||
+        a == "-U" || a == "-L" || a == "-l" || a == "--entry" ||
+        a == "--proposal" || a == "--resolution" || a == "--target" ||
+        a == "--module-file" || a == "--module-path" ||
         a == "--module-output" || a == "--odr-output" || a == "--implib" ||
         a == "-target") {
       if (++i >= argc)
@@ -162,7 +165,21 @@ Result<void> Options::parse(int count, char **raw) {
       pretty = true;
     else if (a == "-v" || a == "--verbose")
       verbose = true;
-    else if (a == "-xc++" || a == "-xnone")
+    else if (a == "-M" || a == "-MM" || a == "-MD" || a == "-MMD") {
+      dep_generate = true;
+      dep_only = a == "-M" || a == "-MM";
+      dep_users = a == "-MM" || a == "-MMD";
+    } else if (a == "-MP")
+      dep_phony = true;
+    else if (a.starts_with("-MF") || a.starts_with("-MT") ||
+             a.starts_with("-MQ")) {
+      if (a.size() == 3)
+        return failure("missing argument to '" + a + "'");
+      if (a[2] == 'F')
+        dep_file = a.substr(3);
+      else
+        dep_targets.emplace_back(a.substr(3), a[2] == 'Q');
+    } else if (a == "-xc++" || a == "-xnone")
       force_cpp = a == "-xc++";
     else if (a.starts_with("-o"))
       output = a.substr(2);
@@ -340,6 +357,8 @@ Result<void> Options::parse(int count, char **raw) {
     else
       inputs.push_back(std::move(a));
   }
+  if (dep_only)
+    action = Action::Preprocess;
   for (auto &paper : requested)
     if (auto result = dialect.enable(std::move(paper)); !result)
       return result;
@@ -461,7 +480,9 @@ Result<void> Options::parse(int count, char **raw) {
         break;
       }
   }
-  return finish_arguments(*this);
+  if (auto result = finish_arguments(*this); !result)
+    return result;
+  return check_dependencies(*this);
 }
 Result<int> Options::send(string_view data) const {
   return write_file(output.empty() ? "-" : output, data).transform([] {
@@ -475,7 +496,14 @@ namespace {
 Result<int> preprocess_command(const Options &opt) {
   if (opt.inputs.size() != 1)
     return failure("expected one source file");
-  auto unit = front::Preprocessor(opt).run(opt.inputs.front());
+  CompileRequest request = opt;
+  DependencyOutput deps(opt);
+  deps.observe(request);
+  auto unit = front::Preprocessor(request).run(opt.inputs.front());
+  if (auto status = deps.emit(); !status)
+    return std::unexpected(std::move(status).error());
+  if (opt.dep_only)
+    return 0;
   if (opt.action == Action::Tokens) {
     Json::Array list;
     for (auto &t : unit.parser_tokens())

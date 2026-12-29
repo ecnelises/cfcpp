@@ -145,6 +145,8 @@ Json ModuleGraph::image(const ModuleUnit &root, bool import_only) const {
 ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
                                         string_view expected, bool primary) {
   Loc loc{path.string(), 1, 1};
+  if (opt.dependencies)
+    opt.dependencies->push_back({path});
   auto data = opt.project.json(path);
   if (!data)
     fail(loc, data.error().what(), "E.module.image");

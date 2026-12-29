@@ -302,18 +302,31 @@ Preprocessor::Header Preprocessor::header(const Tokens &line, const Loc &loc) {
   }
   bad(loc, "expected a header name");
 }
-fs::path Preprocessor::find(const Header &h) {
+fs::path Preprocessor::find(Header &h, bool opening) {
   if (h.name.contains('\0'))
     return {};
+  auto found = [&](const fs::path &path, bool system) -> fs::path {
+    fs::path result = path.lexically_normal().generic_string();
+    if (opt.dependencies) {
+      // <...> and "..." select lookup order, not -MMD classification.
+      // Retain transitive system provenance even for a user -I directory.
+      h.system_path = system || system_dependency;
+      bool opened = opening && !once.contains(opt.project.identity(result));
+      opt.dependencies->push_back(
+          {result, h.system_path,
+           opened ? files.size() + headers.active.size() : 0});
+    }
+    return result;
+  };
   if (!h.system && !files.empty()) {
     auto path = files.back().parent_path() / h.name;
     if (opt.project.contains(path))
-      return path.lexically_normal().generic_string();
+      return found(path, false);
   }
-  for (auto &dir : search) {
-    auto path = dir / h.name;
+  for (size_t i = 0; i < search.size(); ++i) {
+    auto path = search[i] / h.name;
     if (opt.project.contains(path))
-      return path.lexically_normal().generic_string();
+      return found(path, i >= opt.include.size());
   }
   return {};
 }
@@ -328,13 +341,17 @@ void Preprocessor::include(Tokens tokens, const Loc &loc, bool embed) {
   auto h = header(tokens, loc);
   if (h.count != tokens.size())
     bad(loc, "trailing tokens in #include");
-  auto path = find(h);
+  auto path = find(h, true);
   if (path.empty())
     bad(loc, "cannot find '" + h.name + "'");
   result.includes.push_back(
       {files.back().string(), path.string(), loc, h.system, false});
-  if (!once.contains(opt.project.identity(path)))
+  if (!once.contains(opt.project.identity(path))) {
+    bool saved = system_dependency;
+    system_dependency = h.system_path;
     file(path, require_input(opt.project.read(path)));
+    system_dependency = saved;
+  }
 }
 void Preprocessor::file(const fs::path &path, string_view source) {
   if (files.size() >= 200)

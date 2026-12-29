@@ -74,6 +74,7 @@ class Preprocessor {
   bool import_header(const Tokens &tokens, size_t begin, size_t end);
   vector<fs::path> files, search;
   bool system_header() const;
+  bool system_dependency = false;
   Preprocessed result;
   size_t expansions = 0;
   bool in_condition = false, in_embed_query = false;
@@ -96,9 +97,10 @@ class Preprocessor {
     string name;
     bool system;
     size_t count;
+    bool system_path = false;
   };
   Header header(const Tokens &line, const Loc &loc);
-  fs::path find(const Header &h);
+  fs::path find(Header &h, bool opening = false);
   int resource(Tokens tokens, const Loc &loc, bool query, int depth);
   void include(Tokens tokens, const Loc &loc, bool embed);
   void warning(const Loc &loc, string message);

@@ -38,6 +38,10 @@ struct Options : CompileRequest {
   bool cl_mode = false, force_cpp = false, ignore_env = false;
   string cl_object, cl_image;
   vector<string> response_files;
+  bool dep_generate = false, dep_only = false, dep_users = false;
+  bool dep_phony = false, show_includes = false;
+  string dep_file;
+  vector<std::pair<string, bool>> dep_targets;
   string output;
   bool json = false, pretty = false, verbose = false;
   bool target_set = false, std_set = false;

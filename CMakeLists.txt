@@ -353,6 +353,13 @@ if(CFCPP_BUILD_MODULES)
   add_test(NAME pipeline_module COMMAND pipeline_module)
 endif()
 if(Python3_Interpreter_FOUND)
+  if(CMAKE_GENERATOR STREQUAL "Ninja")
+    add_test(
+      NAME driver_cmake
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/driver_cmake.py"
+        --compiler "$<TARGET_FILE:cfcpp>" --cmake "${CMAKE_COMMAND}"
+    )
+  endif()
   if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     add_test(
       NAME windows

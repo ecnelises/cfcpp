@@ -329,6 +329,8 @@ ModuleUnit &ModuleGraph::resolve(ModuleDirective &d) {
            "E.module.standard");
     if (opt.nostdinc || opt.resources.empty())
       fail(d.loc, "no standard library module available", "E.module.missing");
+    if (opt.dependencies)
+      opt.dependencies->push_back({opt.resources / "drafts.json", true});
     auto index = require_input(opt.project.json(opt.resources / "drafts.json"));
     const auto &edition = index.at(opt.dialect.base());
     string text;
