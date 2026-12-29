@@ -76,6 +76,8 @@ library requirement with a reproducible example.
 * [x] Run the [LLVM JSON parser](../tests/llvm-json.cpp) with Windows
   paths, error reporting and signal handling in separate translation units.
   Check successful parsing, embedded zero bytes, nested arrays and errors.
+  All twelve configurations matched the cl reference. See the
+  [JSON parser results](windows.md#linking-a-closed-llvm-program).
 * [x] Support [Windows UUIDs](windows.md#windows-type-identifiers) for
   records and enumerations, including independent module import and
   mixed compiler references to the same GUID.
@@ -135,6 +137,13 @@ library requirement with a reproducible example.
 * [x] Preserve [function types in typedefs](status.md#function-declarations)
   through parameter adjustment, pointer and reference formation, member
   qualifiers, redeclarations and overload selection.
+* [x] Resolve parameter types, trailing return types and initializers in
+  the target namespace of a qualified declarator. Check prior declarations
+  in the namespace and its inline namespaces.
+* [x] Check fixed void aliases before template deduction and distinguish
+  member aliases whose types depend on the enclosing template.
+* [x] Require a selected function body for evaluated reference binding
+  and check access to static member functions.
 * [x] Reconcile C entities found in different scopes and check the
   provenance of default arguments after overload selection.
 * [ ] Resolve incomplete versus completed C array types across scopes

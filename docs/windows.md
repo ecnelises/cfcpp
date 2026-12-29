@@ -501,6 +501,12 @@ files and two C files still failed. The latter were translated as C++.
 This run includes a change of SDK configuration relative to the
 147-object result.
 
+With the same SDK profile, `7da9651e` produced 164 of 176 objects.
+The additional files were `Path.cpp`, `Signals.cpp` and `Optional.cpp`.
+All six Demangle files and 155 of 165 C++ Support files compiled.
+Three of the five C sources compiled in C++ mode. The cl reference
+compiled all 176 files, using C mode for the C sources.
+
 Four clients using UTF conversion, UTF repair, JSON and APInt compiled.
 All four links still required missing definitions from other units,
 including `raw_ostream` and LLVM error handling. The same clients linked
@@ -567,6 +573,13 @@ parser diagnostics. The C++20 GNU ABI trial with compiler SHA-256 prefix
 `ec48849aaccd` passed at O0 and O2. Both executables matched the 592
 lines and 24,466 bytes from cl. LINK reported LNK4210. This trial does
 not require every unreferenced definition in the library to link.
+
+A fresh build with compiler SHA-256 prefix `414a64af1f25` matched cl in
+all twelve configurations across C++20, C++23 and C++26, both Windows
+ABIs and O0 and O2. Each executable produced 592 lines and 24,466 bytes
+with SHA-256 `308b7a098a78b41318e1eeb45a78c2b9797ec8776776b779dcb1d038194ccead`.
+The test uses `--gc-ir` and checks a linked subset of Support. Linking
+the complete archive remains open.
 
 ## System headers and layout
 

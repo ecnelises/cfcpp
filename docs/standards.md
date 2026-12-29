@@ -45,18 +45,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `3d113bbb`
-has 979 entries, 140 implemented and 839 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) for the current
+test inventory has 986 entries, 140 implemented and 846 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 12,882 | 1,559 / 2,464 | 92 | 695 |
-| C++23 | 14,155 | 1,782 / 3,003 | 123 | 733 |
-| C++26 | 16,769 | 2,143 / 3,460 | 137 | 839 |
+| C++20 | 12,995 | 1,560 / 2,464 | 92 | 702 |
+| C++23 | 14,268 | 1,783 / 3,003 | 123 | 740 |
+| C++26 | 16,882 | 2,143 / 3,460 | 137 | 846 |
 
-There are 16,875 distinct files. A clause label can cover many rules,
+There are 16,988 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,27 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Qualified declarations and function templates on Windows
+
+At `7da9651e`, the 61 new qualified-declaration cases passed 327 checks
+on each of the VM, Windows GNU and Windows MSVC targets. The independent
+cl run matched all 183 expectations. An overlapping VM selection passed
+5,866 checks. The driver, IR, translation and module run passed 362 of
+363 tests, with one skip because file links were unavailable.
+
+At `9347776e`, 52 additional cases cover fixed void aliases, dependent
+parameters and direct binding of function references. Each of the three
+targets passed 270 checks across all editions, including O0 and O2 for
+execution. These results use compiler SHA-256 prefix `b7602ac2ad4a`.
+The cl reference matched 141 of 156 expectations. It accepted five
+negative cases in all three modes. In each, a dependent type became
+void through substitution. See the `template-empty-void-dependent-`
+cases for a member alias chain, decltype, a member template, a function
+type alias and a typedef. GCC 14 and Clang 19 rejected all five in
+C++20 mode. The tests retain the [nondependent parameter rule](https://timsong-cpp.github.io/cppwp/n4950/dcl.fct).
+
+These are targeted runs. The full matrices below use earlier snapshots.
 
 ## Windows checkpoints before and after the target rename
 

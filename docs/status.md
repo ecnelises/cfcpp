@@ -100,6 +100,20 @@ enters the usual overload set. A definition still needs its own function
 declarator. The same rule applies inside a class, a block and a list of
 declarators. A sole unnamed nondependent parameter of unqualified type
 `void` can be spelled through an alias.
+Template arity and redeclaration matching now recognize this spelling
+before deduction. An alias template that always denotes `void` can
+also spell an empty list. A dependent parameter that becomes `void`
+only at substitution still makes the specialization invalid.
+
+For a qualified namespace declaration, the leading type uses lexical
+lookup. Parameter and trailing return types, exception specifications
+and the initializer use the target scope. A definition must match a
+prior declaration there or in its inline namespace set.
+
+Binding a function reference directly can require instantiation just
+as taking the address can. Access checks also apply when a static
+member is selected by its target type. A reference cast in an unevaluated
+operand can select a specialization without instantiating its body.
 
 For C linkage, lookup can encounter the same entity in multiple
 namespaces or by argument-dependent lookup. Function selection and
