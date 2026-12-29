@@ -33,16 +33,16 @@ configurations and do not measure the fraction of a standard implemented.
 ## Class template constraints and aliases on Windows
 
 The [inventory](../tests/conformance/README.md#standards-inventory)
-at `171b09aa` contains 14,816 independent test files. Of 798 reviewed
-requirements, 140 are marked implemented and 658 partial. The following
+at `656f6419` contains 15,024 independent test files. Of 827 reviewed
+requirements, 140 are marked implemented and 687 partial. The following
 counts describe the examples and the draft labels they cite. Each file
 can apply to more than one edition.
 
 | Edition | Applicable sources | Distinct labels cited / indexed |
 | --- | ---: | ---: |
-| C++20 | 10,823 | 1,555 / 2,464 |
-| C++23 | 12,096 | 1,779 / 3,003 |
-| C++26 | 14,710 | 2,140 / 3,460 |
+| C++20 | 11,031 | 1,555 / 2,464 |
+| C++23 | 12,304 | 1,779 / 3,003 |
+| C++26 | 14,918 | 2,140 / 3,460 |
 
 At `406654dc`, 172 sources exercised ordering with parameters of the
 enclosing template. Each of the VM and the two Windows profiles passed
@@ -99,6 +99,30 @@ the [dependent array](../tests/conformance/cases/diagnostics/module-projected-de
 It accepted the other 23 negative cases, including a [captureless
 lambda](../tests/conformance/cases/diagnostics/constraint-closure-bare.cpp)
 defined in the class template.
+
+At `656f6419`, 208 files exercised lookup during a class template
+definition, earlier explicit and partial specializations, nested
+injected names and [default template arguments](../tests/conformance/cases/templates/definition-default-type.cpp).
+The VM, `x86_64-windows` and `x86_64-windows-msvc` each passed all
+973 observations. Each target ran 698 executables at O0 or O2
+and checked 275 diagnostics, including the marked source lines.
+The totals by edition were 313 in C++20 and 330 in each later mode.
+
+MSVC 19.52 matched 515 of 624 observations. Across the first 184 files
+it accepted 27 negative cases, rejected 36 positive cases and returned
+an unexpected value in nine runs. In the remaining 24 files it matched
+all 26 diagnostics and nine of 46 executions. The reference rejected
+the [default function argument](../tests/conformance/cases/templates/definition-default-parameter.cpp)
+in all three modes. It also rejected 17 defaults in both later modes
+that cfcpp treated as complete-class contexts under
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/class.mem.general#7)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/class.mem.general#10).
+GCC 14 and Clang 19 each matched all 208 expectations in C++20.
+On the 24 default argument cases, each matched seven expectations
+in each later mode and rejected the same 17 template defaults.
+This is an interpretation of the edition-specific wording. Further
+review of the [instantiation point](https://timsong-cpp.github.io/cppwp/n4950/temp.point#4)
+for non-dependent specializations is warranted.
 
 ## Constrained special members and immediate signatures
 

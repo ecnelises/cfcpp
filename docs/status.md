@@ -782,6 +782,35 @@ An unused default on an ordinary declaration still undergoes checking.
 A [dependent default](../tests/conformance/cases/templates/class-default-specialization.cpp)
 is instantiated when a call omits the argument.
 
+The [definition check](../src/front/template_lookup.cpp) distinguishes
+the injected name `X` from the template in [`N::X::P`](../tests/conformance/cases/diagnostics/definition-missing-qualifier.cpp).
+In a primary template definition, a [fixed specialization](../tests/conformance/cases/diagnostics/definition-qualified-alias.cpp)
+can still be incomplete. Pointers and references can name the type.
+Member lookup, object fields, array elements and size queries often need
+a definition. The check asks the specialization selector about an earlier
+[partial specialization](../tests/conformance/cases/templates/definition-matching-order.cpp),
+including its [constraints](../tests/conformance/cases/diagnostics/definition-unsatisfied.cpp).
+It tracks simple local aliases and complete-class contexts in nested scopes.
+Dependent arguments and more complex declarators can still defer errors.
+
+For a nested class inside `X<T>`, unqualified lookup can encounter
+[a nearer class named `X`](../tests/conformance/cases/templates/nested-injected-qualified.cpp)
+before the enclosing injected name. Lookup of the qualifier in `X::q`
+can pass a [field](../tests/conformance/cases/templates/nested-injected-field-qualifier.cpp)
+or [function](../tests/conformance/cases/templates/nested-injected-method-qualifier.cpp)
+with that spelling. Ordinary expression lookup can still find the field.
+
+The [C++20 draft](https://timsong-cpp.github.io/cppwp/n4861/class.mem#6)
+lists a default function argument as a complete-class context.
+[C++23](https://timsong-cpp.github.io/cppwp/n4950/class.mem.general#7)
+adds default template arguments and
+[C++26](https://timsong-cpp.github.io/cppwp/n5050/class.mem.general#10)
+also lists function contract specifiers. A [template default](../tests/conformance/cases/templates/definition-default-type.cpp)
+can now use the definition of another specialization in the later modes.
+This does not extend to the [next parameter type](../tests/conformance/cases/diagnostics/definition-default-parameter-type.cpp).
+Checking later declarations referenced by dependent defaults in C++20
+and detecting cycles in unused member initializers remain incomplete.
+
 Within a class template, the definition of `inline static` members can also be deferred. The frontend numbers member declarations and uses the declaration point to qualify the lookup scope for in-class static initializers. Out-of-class definitions may refer to previously declared nested types, static members, and member function templates. The [default initializer](../tests/conformance/cases/language/template-definition-default-initializer.cpp) of non-static data members is a complete-class context and can use later declarations. See also [in-class integer constants](../tests/conformance/cases/language/template-definition-integral-definition.cpp) and [conversion function templates](../tests/conformance/cases/language/template-definition-conversion-two-heads.cpp).
 
 Out-of-class definitions remain to be refined, encompassing all early diagnostics for uninstantiated templates, complex constraint equivalence, explicit instantiation, and definition reachability across translation units.

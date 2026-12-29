@@ -134,6 +134,13 @@ library requirement with a reproducible example.
    when ordering imported declarations. Use the [bound type](../tests/conformance/cases/modules/semantic-projected-composed.cpp)
    for a size query in a chained default. Enter the call operator's template
    head after binding its [capture initializers](../tests/conformance/cases/modules/semantic-projected-capture.cpp).
+   Check [fixed specializations](../src/front/template_lookup.cpp) at
+   definition time. A [matching definition](../tests/conformance/cases/templates/definition-matching-constraint.cpp)
+   can supply a member before the primary is complete. Track complete-class
+   contexts through nested declarations and [default template arguments](../tests/conformance/cases/templates/definition-default-composed.cpp).
+   Resolve [intervening member types](../tests/conformance/cases/templates/nested-injected-base-type.cpp)
+   before an enclosing injected name. Extend these checks to more dependent
+   defaults and to cycles between complete-class contexts.
    Extend lookup to qualified references to earlier members and to callbacks
    in semantic images.
    An [imported transfer declaration](../tests/conformance/cases/modules/semantic-transfer-constraint-move-inhibit-copy.cpp)

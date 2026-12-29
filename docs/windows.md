@@ -57,6 +57,14 @@ in C++20, C++23 and C++26. After removing the provider sources,
 each of the three targets passed 396 executions and 84 diagnostics.
 These counts overlap the [constraint tests](standards.md#class-template-constraints-and-aliases-on-windows).
 
+At `656f6419`, all 14 CTest entries passed. The host module suite ran
+255 tests, including the file link test that could not run in the
+restricted environment. In both ordinary and semantic-only compilation,
+six invalid exported class templates were diagnosed at the offending
+line in the provider. The [targeted conformance runs](standards.md#class-template-constraints-and-aliases-on-windows)
+used the same MSVC Release compiler. A filtered bootstrap compiled the
+five changed frontend sources to Microsoft x64 objects without linking.
+
 Two additional comparisons at `231fccb7` exercised independent
 compilation with both Windows targets and the VM. Providers emitted
 semantic images without source tokens and separate COFF objects or VM
