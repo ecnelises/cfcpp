@@ -58,6 +58,36 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Function declarations
+
+A typedef with a function declarator now retains the return type,
+parameter adjustments, variadic marker, member qualifiers and exception
+specification. A declaration such as `F f;` where `F` is a function type
+enters the usual overload set. A definition still needs its own function
+declarator. The same rule applies inside a class, a block and a list of
+declarators. A sole unnamed nondependent parameter of unqualified type
+`void` can be spelled through an alias.
+
+For C linkage, lookup can encounter the same entity in multiple
+namespaces or by argument-dependent lookup. Function selection and
+address resolution merge equivalent candidates while keeping the
+declarations that contributed defaults. See the [comparison with three
+other compilers](standards.md#function-declarations-and-language-linkage).
+
+## Program reachability
+
+`--gc-ir` selects functions and data after semantic checking and IR
+merging. A program starts at `main` or `--entry=name`. Pass
+`--keep-symbol=name` once per additional IR symbol required by native
+objects, dynamic lookup or external callbacks. The compiler retains
+startup, shutdown, TLS callbacks, initialization hooks of live TLS
+objects, DLL exports and transitive references through instructions
+and data relocations. Missing roots and multiple strong definitions
+remain errors. The option does not inspect external object files,
+analyze runtime symbol names or apply to shared library builds.
+Ordinary compilation keeps strong definitions for separate clients.
+See the [LLVM application](windows.md#linking-a-closed-llvm-program).
+
 ## Class lookup and friend declarations
 
 [Ordinary lookup](https://timsong-cpp.github.io/cppwp/n5050/basic.lookup.unqual)

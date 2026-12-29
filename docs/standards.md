@@ -41,18 +41,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `46e4457a`
-has 961 entries, 140 implemented and 821 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) at `c18b78f0`
+has 975 entries, 140 implemented and 835 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 12,646 | 1,559 / 2,464 | 92 | 677 |
-| C++23 | 13,919 | 1,782 / 3,003 | 123 | 715 |
-| C++26 | 16,533 | 2,143 / 3,460 | 137 | 821 |
+| C++20 | 12,819 | 1,559 / 2,464 | 92 | 691 |
+| C++23 | 14,092 | 1,782 / 3,003 | 123 | 729 |
+| C++26 | 16,706 | 2,143 / 3,460 | 137 | 835 |
 
-There are 16,639 distinct files. A clause label can cover many rules,
+There are 16,812 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -61,6 +61,31 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Function declarations and language linkage
+
+These runs used C++20, C++23 and C++26. Each executable example ran
+at O0 and O2 on cfcpp. Negative examples required the specified code
+and source location. The MSVC column has one observation per edition.
+
+| Change | Files | VM | Windows x64 | Microsoft ABI | MSVC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C linkage across scopes, `d02aadb0` | 87 | 441/441 | 441/441 | 441/441 | 168/261 |
+| Function typedefs and declarators, `c18b78f0` | 86 | 414/414 | 414/414 | 414/414 | 246/258 |
+
+The first row includes 360 executions and 81 diagnostics per target.
+MSVC differed at translation in 90 runs and execution in three. Lookup
+can find two declarations for one C function. Overload resolution counts
+that function once, then checks which declarations supplied any required
+default arguments. [N4950 over.match.best.general](https://timsong-cpp.github.io/cppwp/n4950/over.match.best.general)
+illustrates the conflicting scopes. GCC and Clang also accepted some
+ill-formed calls in which both defaults have the same spelling.
+
+The second row includes 312 executions and 102 diagnostics per target.
+GCC 14 and Clang 19 agreed on the 86 source examples. MSVC accepted
+four negative cases per edition, involving a repeated cv-qualifier,
+a qualified function as an unnamed parameter, a cv-qualified void
+parameter and a parameter that became void on instantiation.
 
 ## Member instantiation and assignment on Windows
 

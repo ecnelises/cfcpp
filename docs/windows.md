@@ -383,6 +383,36 @@ including `raw_ostream` and LLVM error handling. The same clients linked
 and ran against the MSVC object set. The independent four-unit Support
 archive above exercises a smaller set of dependencies.
 
+## Linking a closed LLVM program
+
+The [client](../tests/llvm-program.cpp) exercises multiword integers,
+byte searches, UTF validation and repair. The [driver](../tests/llvm_program.py)
+checks the source and object digests in the reference report, archives
+all 176 cl objects and links a reference executable. Each cfcpp run
+independently compiles the client, `APInt.cpp`, `StringRef.cpp`,
+`SmallVector.cpp`, `MemAlloc.cpp`, `JSON.cpp` and `ConvertUTF.cpp`
+to seven CFIR files. Only those files and the normal runtime enter
+the cfcpp link. Use a new directory for the reference objects.
+
+```powershell
+python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/build --target cl --objects build-win/llvm-cl --json build-win/llvm-cl.json
+python -B tests/llvm_program.py --source ../llvm/llvm-project --build ../llvm/build --bin build-win/bin --reference-objects build-win/llvm-cl --reference-report build-win/llvm-cl.json --standards 20 23 26 --json build-win/llvm-program.json
+```
+
+With LLVM `f26360f2150e`, compiler SHA-256 prefix `76d39aa876d4`
+and the driver at `40530478`, both Windows x64 targets passed all
+three editions at O0 and O2. Each of the 12 executables emitted the
+same 784,537 bytes as cl. The 70,658 lines per configuration include
+4,608 integer rows over widths 1 through 512, 257 string comparisons,
+65,536 byte pairs, one UTF validation count and 256 repairs. LINK
+reported LNK4210 on the six MinGW ABI links. All executables ran.
+
+This run uses [IR reachability](status.md#program-reachability) to omit
+unreferenced definitions before object generation. It leaves ordinary
+archive linking as an independent check. A separate JSON parser client
+with 13 IR units still required 16 definitions, including stream and
+error handling routines, after selection. It did not execute.
+
 ## System headers and layout
 
 Use `-I` for project headers and `-isystem` for additional system
@@ -417,6 +447,14 @@ MSVC compatibility mode does not imply support for the full SDK.
 * The [builtin inventory](builtins.md) includes `__builtin_offsetof`.
   The expression uses the target's field layout. It does not turn
   arbitrary null pointer member access into a constant expression.
+
+The Windows profiles also accept unnamed record types with their own
+declarators in anonymous unions. Their contents remain accessible only
+through those members. `__declspec(deprecated)` accepts the optional
+message on supported declarations without emitting a warning. The
+bundled headers expose the UCRT case-insensitive narrow and wide string
+comparisons. SDK declarations used by the clock, wait and path code
+were checked before and after the bundled library headers.
 
 ## Windows declarations
 

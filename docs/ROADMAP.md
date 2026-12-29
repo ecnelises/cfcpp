@@ -57,6 +57,9 @@ library requirement with a reproducible example.
 * [x] [Compile project sources and run four LLVM Support units](windows.md#building-llvm-support)
   with independent checks for UTF conversions and MSVC comparisons for
   invalid input, short buffers and unaligned data.
+* [x] Link a [closed LLVM Support program](windows.md#linking-a-closed-llvm-program)
+  from independent IR files. Compare APInt arithmetic, StringRef searches
+  and JSON UTF handling with an executable linked to the full cl archive.
 * [x] Check [out-of-line member classes and deferred definitions](status.md#class-template-completion-and-assignment)
   before the private fragment, at translation unit completion and in
   contexts that need a result immediately.
@@ -107,6 +110,14 @@ library requirement with a reproducible example.
   separately from register and stack restoration.
 
 ## P0 · Improve frontend analysis
+
+* [x] Preserve [function types in typedefs](status.md#function-declarations)
+  through parameter adjustment, pointer and reference formation, member
+  qualifiers, redeclarations and overload selection.
+* [x] Reconcile C entities found in different scopes and check the
+  provenance of default arguments after overload selection.
+* [ ] Resolve incomplete versus completed C array types across scopes
+  and test which declarations are visible during constant evaluation.
 
 1. [Namespace search and declaration order](SEMANTIC-ARCHITECTURE.md#start-with-a-name-use)
    now cover ordinary uses, overload sets, introductions and late
