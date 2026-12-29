@@ -57,6 +57,20 @@ library requirement with a reproducible example.
 * [x] [Compile project sources and run four LLVM Support units](windows.md#building-llvm-support)
   with independent checks for UTF conversions and MSVC comparisons for
   invalid input, short buffers and unaligned data.
+* [x] Check [out-of-line member classes and deferred definitions](status.md#class-template-completion-and-assignment)
+  before the private fragment, at translation unit completion and in
+  contexts that need a result immediately.
+* [x] Resolve inherited implicit assignment operators through named
+  calls, member pointers and declaration images. Verify both entries
+  in a Microsoft x64 client's import table.
+* [ ] Extend member lookup comparisons to conflicting injected names
+  in dependent bases and nested qualifiers involving conversions.
+* [x] Carry system and fallback includes through the command line,
+  request protocol and header unit build. Check the [Windows extensions](windows.md#system-headers-and-layout)
+  against MSVC objects and executable clients.
+* [ ] Compile the platform-dependent Support units with the installed
+  SDK, including stream and file operations. Verify language linkage
+  across bundled and platform headers in both include orders.
 * [ ] Extend the unmodified LLVM build through Support. Track C and C++
   inputs separately and distinguish object generation from linking
   and running an independent client.

@@ -104,6 +104,44 @@ can supply the tag. A [dependent base](../tests/conformance/cases/templates/elab
 does not participate in this search at definition time. Further work
 includes more complex dependent base lists and imported declarations.
 
+## Class template completion and assignment
+
+A nested class of a class template can be declared in the outer class
+and [defined separately](../src/front/member_definition.cpp). The
+definition keeps the enclosing template bindings, including packs and
+partially specialized classes. A type alias in the template cannot
+introduce a class with an elaborated type specifier. Definition-time
+checks still reject fixed incomplete by-value parameter and return
+types in a function definition.
+
+[Member definitions](../src/front/decl.cpp) that need a forward-declared
+type can wait until the end of the translation unit. In a module
+interface the first boundary precedes the private fragment. Deduced
+return types, exception specifications, constraints, default arguments
+and immediate calls keep their own points of use. Changes of meaning
+between instantiation points can still be ill-formed without a required
+diagnostic. See the [Windows checks](standards.md#member-instantiation-and-assignment-on-windows).
+
+A class using-declaration such as `using Base::operator=;` can introduce
+the base's implicit copy and move assignments. The derived class still
+declares its own operations. [Member lookup](../src/front/assignment.cpp)
+creates a callable function when an overload set, an explicit call or a
+pointer to member needs one. A const subobject or a move-only member
+can delete the selected assignment. Exception propagation through
+defaulted functions takes account of calls to subobject operations made
+during lowering. The [module checks](../tests/modules.py) remove the
+source before importing the declaration image and verify access,
+deletion and the identity of the resulting member pointers.
+
+A qualified call such as `Right::read()` in a member function retains
+the path through `Right` when two bases share the declaration but have
+distinct subobjects. Qualification suppresses virtual dispatch.
+[Qualified lookup](../src/front/parser.cpp) keeps the resolved type of
+a substituted base even if the class first appears after the template
+definition. Interactions between names visible at definition and
+injected names introduced by substitution still need review, as do
+conversion-type-ids in dependent member using-declarations.
+
 ## Predefined language macros
 
 The [feature table](../src/front/predefined.hpp) records a separate

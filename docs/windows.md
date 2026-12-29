@@ -45,6 +45,25 @@ translation unit at a time and compares both objects and executables.
 
 ### Rebuilding and running module tests
 
+At `4e9cae44` and `2a2fcba5`, MSVC Release builds passed all 14 CTest
+entries. These runs included the module suite and native mixed-object
+and DLL executions. The [class DLL test](../tests/abi/dll_class.cpp)
+at `b39cb351` also takes the addresses of both implicit assignments in
+the client. The provider calls its own copy assignment. All eight
+executions passed. At both optimization levels, `dumpbin /imports`
+confirmed that the Microsoft ABI client imported the two decorated
+operators from the MSVC DLL. A client with weak local definitions could
+otherwise give the same result.
+
+Both x64 profiles at `231fccb7` completed two consecutive builds. Each
+stage ran a VM and a native program returning 42. The second stage
+reproduced every object and the first-stage executable.
+
+| Target | Identical objects | Executable SHA-256 |
+| --- | ---: | --- |
+| `x86_64-windows` | 160/160 | `b59c99b261e191caab5d16dea88cffb3227b04f2c0f304aac324ce1badc7fa6b` |
+| `x86_64-windows-msvc` | 160/160 | `e8d253942e0434346179074fafb72941b1918455e5d10deacdb4af0b7ce99129` |
+
 The MSVC Release builds at `231fccb7`, `362dca8a` and `d15fd097` each
 passed all 14 CTest entries, including 253 module tests. At `d15fd097`
 the compiler also emitted Microsoft x64 objects for all six changed
@@ -312,9 +331,11 @@ python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/bu
 | cfcpp `84963844` | 4/6 | 24/165 | 0/5 |
 | cfcpp `b2890ee2` | 6/6 | 116/165 | 2/5 |
 | cfcpp `ffaa91bc` | 6/6 | 123/165 | 3/5 |
+| cfcpp `73f23b07` | 6/6 | 132/165 | 3/5 |
+| cfcpp `46e4457a` | 6/6 | 138/165 | 3/5 |
 | MSVC 19.52 | 6/6 | 165/165 | 5/5 |
 
-The last three runs used identical source, configuration and project file
+The runs from `b2890ee2` used identical source, configuration and project file
 hashes. Rereading the successful objects confirmed x64 COFF machine
 identifiers and matching file digests. The 52 remaining failures at
 `b2890ee2` included unavailable platform headers, premature uses of an
@@ -337,12 +358,65 @@ makes `IO` visible to later templates. The fifth regex source to try,
 `regfree.c`, also compiled as C++. Both remaining C sources use implicit
 conversions from `void *` that C++ does not provide.
 
-The 42 remaining C++ failures include 15 missing `windows.h` and one
+At `ffaa91bc` the 42 remaining C++ failures included 15 missing `windows.h` and one
 missing `objbase.h`. Three additional trials with the installed SDK
 and MSVC include paths encountered a reserved keyword in a macro
 directive in `vcruntime.h`. Eight other units needed a still incomplete
 `llvm::json::ObjectKey`, and five failed on a base class using-declaration.
 The object tests do not establish that the full library links.
+
+At `73f23b07`, nine more C++ files compiled, including `JSON.cpp`,
+`Mustache.cpp`, `TimeProfiler.cpp` and `IntervalMap.cpp`. At
+`46e4457a`, six more compiled without losing any earlier success.
+The compiler now accepts `PointerUnion`'s imported assignments,
+the out-of-line member templates used by `BalancedPartitioning.cpp`
+and `SourceMgr.cpp`, and repeated base paths in
+`VirtualOutputBackends.cpp`. Of 176 files, 147 produced verified
+AMD64 COFF objects. The 29 remaining failures include 15 files that
+need `windows.h` and one that needs `objbase.h` in this configuration.
+Supplying SDK search paths separately reached additional declarations
+in those headers.
+
+Four clients using UTF conversion, UTF repair, JSON and APInt compiled.
+All four links still required missing definitions from other units,
+including `raw_ostream` and LLVM error handling. The same clients linked
+and ran against the MSVC object set. The independent four-unit Support
+archive above exercises a smaller set of dependencies.
+
+## System headers and layout
+
+Use `-I` for project headers and `-isystem` for additional system
+directories before the bundled headers. `-idirafter` adds a fallback
+after the normal system search. Repeated options retain their order
+within each group. The corresponding request arrays are
+`project.system_include` and `project.after_include`.
+The order matters when trying the MSVC and Windows SDK headers. The
+MSVC compatibility mode does not imply support for the full SDK.
+
+* An empty `throw()` specification in a Windows system header has
+  non-throwing semantics. The frontend recognizes it after macro
+  expansion. Ordinary source still diagnoses this removed spelling.
+* Windows x64 preserves `__unaligned` in types, overloads, class
+  templates and imported aliases. Fourteen [decorated symbols](../tests/abi/msvc_unaligned.cpp)
+  matched MSVC. Eight mixed-object executions exercised a pointer
+  displaced by one byte. Conditional expressions joining aligned and
+  unaligned pointers and some multilevel conversions can still differ
+  from MSVC.
+* [Anonymous structs](../tests/abi/msvc_anonymous.cpp) in structs and
+  unions have physical storage. Injected fields use the enclosing
+  offsets, including in pointer-to-member expressions and designated
+  initialization. Six decorated symbols matched MSVC and eight
+  mixed-object executions passed. Support is limited to data members.
+  Anonymous struct definitions in declaration-only module images and
+  MSVC's more permissive initialization order remain open.
+* C compatibility headers can expose templates in a nested C++ linkage
+  block even when included inside `extern "C"`. The wrapper checks
+  passed 78 compilations across the three editions. The 312 checks on
+  the VM, Windows, Linux and Darwin configurations were syntax checks.
+  They do not demonstrate native execution on every host.
+* The [builtin inventory](builtins.md) includes `__builtin_offsetof`.
+  The expression uses the target's field layout. It does not turn
+  arbitrary null pointer member access into a constant expression.
 
 ## Windows declarations
 

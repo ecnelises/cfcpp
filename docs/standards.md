@@ -41,18 +41,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `ffaa91bc`
-has 925 entries, 140 implemented and 785 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) at `46e4457a`
+has 961 entries, 140 implemented and 821 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 12,138 | 1,558 / 2,464 | 92 | 641 |
-| C++23 | 13,411 | 1,781 / 3,003 | 123 | 679 |
-| C++26 | 16,025 | 2,142 / 3,460 | 137 | 785 |
+| C++20 | 12,646 | 1,559 / 2,464 | 92 | 677 |
+| C++23 | 13,919 | 1,782 / 3,003 | 123 | 715 |
+| C++26 | 16,533 | 2,143 / 3,460 | 137 | 821 |
 
-There are 16,131 distinct files. A clause label can cover many rules,
+There are 16,639 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -61,6 +61,70 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Member instantiation and assignment on Windows
+
+The following focused runs used a Release build with MSVC 19.52.
+Each cfcpp column combines C++20, C++23 and C++26. Executable cases
+run at O0 and O2 and diagnostics run once per edition. The reference
+uses one configuration per edition.
+
+| Change | Files | VM | Windows x64 | Microsoft ABI | MSVC reference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `49d4b132` member classes and declaration matching | 183 | 888/888 | 888/888 | 888/888 | 495/549 |
+| `73f23b07` instantiation of constructors and members | 125 | 627/627 | 627/627 | 627/627 | 375/375 |
+| Implicit assignment and qualified calls | 113 | 624/624 | 624/624 | 624/624 | 324/339 |
+| `46e4457a` nested member template definitions | 34 | 177/177 | 177/177 | 177/177 | 102/102 |
+| `46e4457a` qualified base paths | 53 | 291/291 | 291/291 | 291/291 | 156/159 |
+
+For the first group, MSVC accepted eight negative cases, diagnosed
+three at other locations and rejected seven positive cases per edition.
+GCC 14 and Clang 19 matched the C++20 expectations for both of the
+first two groups. At `49d4b132` a broader VM run passed 24,152
+observations from 4,957 files. These counts overlap.
+
+The assignment tests exercised calls, member addresses, deletion,
+overload hiding and propagation of subobject exceptions. The run used
+the frontend from `b39cb351` before the final module image changes.
+In each edition MSVC accepted a private using-declaration chain and
+rejected four cases taking the address of an inherited assignment via
+the derived class. Directly naming the base operator worked in the
+[DLL tests](windows.md#rebuilding-and-running-module-tests). The
+[module tests](../tests/modules.py) exercise private access and deleted
+operators with no provider source available. The independent native
+client and interface used separate compilation at C++20.
+
+In each language mode MSVC accepted the [ambiguous qualification](../tests/conformance/cases/diagnostics/qualified-subobject-ambiguous.cpp)
+that both GCC 14 and Clang 19 rejected in C++20. The qualifier names
+the repeated base itself. Qualifying through either intermediate class
+instead gives a [unique receiver](../tests/conformance/cases/language/qualified-subobject-two-bases.cpp).
+A separate unresolved comparison concerns the first qualifier after
+`this->` when an injected dependent base name also names a different
+type in the enclosing scope. The [lookup context](https://timsong-cpp.github.io/cppwp/n4950/basic.lookup.qual)
+and [current instantiation](https://timsong-cpp.github.io/cppwp/n4950/temp.dep.type)
+both matter. Comparisons on an unrelated dependent object also differ
+between GCC and Clang.
+
+## Further frozen runs
+
+| Revision and target | Files | C++20 | C++23 | C++26 | Passed / scheduled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Headers at `bf87f0ac`, Windows VM | 15,474 | 19,950 | 22,276 | 26,942 | 69,168 / 69,168 |
+| `952e37fc`, Windows VM | 15,641 | 20,233 | 22,559 | 27,225 | 70,017 / 70,017 |
+| `437540da`, x86-64 Linux under WSL | 15,205 | 19,635 | 21,869 | 26,319 | 67,823 / 67,823 |
+| `1afa9c7e`, stage 1 Microsoft ABI compiler, VM outside the library suite | 8,393 | 11,460 | 12,225 | 13,920 | 37,605 / 37,605 |
+
+The first two rows cover the complete VM suites of their respective
+snapshots. The first uses compiler SHA-256 prefix `3e5b318412a9` with the
+corrected headers. The next VM run includes 59,826 executions, 8,609
+translation checks and 1,582 verification checks. The Linux run used
+a GCC-built compiler and includes 57,530 executions, 8,711 translation
+checks and 1,582 verification checks. An earlier Linux run had 385
+failures across 74 files. With the same binary and only the corrected
+`counted_iterator`, `common_iterator` and `move_iterator` headers,
+all 385 failed configurations passed. The separate stage 1 result
+covers the compiler built by cfcpp and includes 30,422 VM executions.
+The rows use different snapshots and have overlapping test inputs.
 
 ## Elaborated type specifiers on Windows
 
