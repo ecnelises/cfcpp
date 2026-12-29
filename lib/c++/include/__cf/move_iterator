@@ -21,7 +21,9 @@ public:
 template <class S>
   requires semiregular<S>
 class move_sentinel {
-  template <class> friend class move_sentinel;
+  template <class T>
+    requires semiregular<T>
+  friend class move_sentinel;
   S last;
 
 public:

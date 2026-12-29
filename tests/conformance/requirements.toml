@@ -6559,6 +6559,21 @@ support = "partial"
 positive = ["templates/completion-chain-field", "templates/completion-chain-independent", "templates/completion-chain-suffix", "templates/completion-chain-mutual", "templates/completion-chain-alias-field"]
 boundary = ["templates/completion-chain-pointer", "templates/completion-chain-self"]
 
+[friend-matching-current-head]
+clause = "temp.friend"
+claim = "Grant access across specializations when the template friend repeats the primary constraints with renamed parameters."
+support = "partial"
+positive = ["templates/iterator-friend-renamed"]
+negative = ["diagnostics/iterator-friend-missing", "diagnostics/iterator-friend-reversed"]
+boundary = ["templates/iterator-friend-binary"]
+
+[friend-constrained-iterators]
+clause = "temp.friend"
+claim = "Allow converting construction and assignment between constrained iterator specializations that share a matching template friendship."
+support = "partial"
+positive = ["library/iterator-friend-counted", "library/iterator-friend-common", "library/iterator-friend-sentinel"]
+boundary = ["library/iterator-friend-nested"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

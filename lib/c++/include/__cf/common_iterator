@@ -37,7 +37,10 @@ template <class I, class S>
   requires(input_or_output_iterator<I> && sentinel_for<S, I> &&
            !same_as<I, S> && copyable<I>)
 class common_iterator {
-  template <class, class> friend class common_iterator;
+  template <class J, class T>
+    requires(input_or_output_iterator<J> && sentinel_for<T, J> &&
+             !same_as<J, T> && copyable<J>)
+  friend class common_iterator;
   friend struct __cf::CommonAccess;
   variant<I, S> storage;
   template <class T> static constexpr variant<I, S> convert(const T &src) {

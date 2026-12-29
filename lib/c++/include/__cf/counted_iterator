@@ -47,7 +47,9 @@ class counted_iterator
       public __cf::CountedCategory<I>
 #endif
 {
-  template <class> friend class counted_iterator;
+  template <class J>
+    requires input_or_output_iterator<J>
+  friend class counted_iterator;
   using Distance = iter_difference_t<I>;
   I current = I();
   Distance length = 0;
