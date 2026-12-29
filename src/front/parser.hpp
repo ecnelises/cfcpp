@@ -36,6 +36,8 @@ struct Declarator {
   // Non-null when a typedef-name supplies the entire function type.
   Ty named_signature = nullptr;
   bool after_comma = false;
+  std::optional<string> target_namespace;
+  bool matches_parameters(const Function &candidate) const;
   bool abbreviated() const {
     for (auto v : params)
       if (v->type->placeholder())
@@ -250,6 +252,21 @@ class Parser {
     string spelling;
     Ty type = nullptr;
   };
+  // Enter the target namespace only for the part after a declarator-id.
+  // A comma ends this region even in a multi-declarator declaration.
+  struct DeclaratorScope {
+    string &space;
+    std::optional<string> previous;
+    DeclaratorScope(string &active, const Declarator &d) : space(active) {
+      if (d.target_namespace && *d.target_namespace != space)
+        previous = std::exchange(space, *d.target_namespace);
+    }
+    ~DeclaratorScope() {
+      if (previous)
+        space = std::move(*previous);
+    }
+  };
+  void match_namespace_declarator(Declarator &d) const;
   bool inherit_constructors(const string &name, const Qualifier &qualifier,
                             const Loc &loc);
   void inherit_constructors(Record &derived, Ty base, const Loc &loc);

@@ -543,6 +543,50 @@ Vars Parser::parameters(bool &variadic) {
   annotations = std::move(outer);
   return params;
 }
+bool Declarator::matches_parameters(const Function &candidate) const {
+  return candidate.variadic == variadic &&
+         std::ranges::equal(candidate.params, params, [](auto a, auto b) {
+           return a->type->plain == b->type->plain;
+         });
+}
+
+// [dcl.meaning] A qualified declarator must correspond to a declaration
+// nominable in the designated namespace. Using-declarations do not make
+// their referents members. Inline namespaces can supply the actual owner.
+void Parser::match_namespace_declarator(Declarator &d) const {
+  auto id = unqualified(d.name);
+  std::optional<string> found;
+  for (auto &space : inline_namespace_set(*d.target_namespace)) {
+    auto path = space.empty() ? id : space + "::" + id;
+    if (hidden_header_name(path))
+      continue;
+    if (d.function) {
+      auto it = ctx.overloads.find(path);
+      if (it == ctx.overloads.end() ||
+          std::ranges::none_of(it->second, [&](auto prior) {
+            return prior->name == path && !prior->owner &&
+                   !prior->instantiated && !prior->block_only &&
+                   d.matches_parameters(*prior);
+          }))
+        continue;
+    } else {
+      auto it = ctx.globals.find(path);
+      if (it == ctx.globals.end() || it->second->name != path ||
+          it->second->owner)
+        continue;
+    }
+    if (found && *found != space)
+      diagnostic(d.loc, "multiple target namespaces for '" + d.name + "'",
+                 "E.namespace.definition");
+    found = space;
+  }
+  if (!found)
+    diagnostic(d.loc, "no matching namespace declaration for '" + d.name + "'",
+               "E.namespace.definition");
+  d.name = "::" + (found->empty() ? id : *found + "::" + id);
+  d.target_namespace = std::move(found);
+}
+
 Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
                               DeclaratorUse use) {
   const bool typedef_decl = use == DeclaratorUse::Typedef;
@@ -559,11 +603,18 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   if (!abstract && !parameter) {
     while (is("(", wrappers))
       ++wrappers;
-    if (!peek(wrappers).id())
-      wrappers = 0;
-    for (size_t i = 0; i < wrappers; ++i)
-      if (!is(")", wrappers + 1 + i))
+    if (wrappers) {
+      size_t next = wrappers;
+      if (is("::", next))
+        ++next;
+      while (peek(next).id() && is("::", next + 1))
+        next += 2;
+      if (!peek(next).id())
         wrappers = 0;
+      for (size_t i = 0; i < wrappers; ++i)
+        if (!is(")", next + 1 + i))
+          wrappers = 0;
+    }
   }
   bool paren =
       !wrappers && is("(") &&
@@ -577,12 +628,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
     --pos;
   }
   size_t open = pos;
-  if (wrappers) {
-    pos += wrappers;
-    d.loc = peek().loc;
-    d.name = identifier().text;
-    pos += wrappers;
-  } else if (paren)
+  pos += wrappers;
+  if (paren)
     group("(", ")");
   else if (!abstract && (peek().id() || is("::"))) {
     d.loc = peek().loc;
@@ -594,8 +641,33 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
                  "E.member.definition");
     if (friend_class && !parameter && is("<"))
       d.friend_args = template_args();
+    if (!parameter && !owner && !friend_class && !fn && !typedef_decl &&
+        specialization.empty() && !written_specialization &&
+        !qualifier.spelling.empty()) {
+      if (qualifier.type) {
+        if (!encloses_namespace(qualifier.type->plain->name))
+          diagnostic(d.loc, "definition outside an enclosing namespace",
+                     "E.member.definition");
+      } else {
+        auto space = namespace_target(scope_of(d.name), d.loc);
+        if (!space || !encloses_namespace(*space))
+          diagnostic(d.loc,
+                     "expected an enclosed namespace for '" + d.name + "'",
+                     "E.namespace.definition");
+        d.target_namespace = std::move(space);
+      }
+    }
   } else if (!abstract && !parameter)
     error("expected a declarator");
+  pos += wrappers;
+
+  DeclaratorScope suffix(ns, d);
+  auto previous = owner;
+  if (!owner && !d.target_namespace && d.name.contains("::"))
+    if (auto scope =
+            lookup_type(scope_of(d.name), false, nullptr, LookupKind::TypeOnly);
+        scope && scope->object())
+      owner = scope->record;
   attributes(d.name.empty() ? nullptr : &d.attrs);
   if (parameter)
     d.attrs.check(DeclTarget::Automatic);
@@ -621,12 +693,6 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
     d.type = ty.array(d.type, *it, d.loc);
   if (is("(")) {
-    auto previous = owner;
-    if (!owner && d.name.contains("::"))
-      if (auto scope = lookup_type(scope_of(d.name), false, nullptr,
-                                   LookupKind::TypeOnly);
-          scope && scope->object())
-        owner = scope->record;
     ++pos;
     auto parameter_clause = [&] {
       if (is("mutable") || is("thread_local") || is("alignas") ||
@@ -795,8 +861,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       }
     } else
       --pos;
-    owner = previous;
   }
+  owner = previous;
   if (paren) {
     size_t resume = pos;
     pos = open + 1;

@@ -7521,3 +7521,34 @@ claim = "Pass a provider concept or a consumer concept to a constrained class te
 support = "partial"
 positive = ["modules/semantic-concept-application"]
 boundary = ["modules/semantic-concept-head"]
+
+[qualified-declarator-suffix]
+clause = "basic.scope.namespace"
+claim = "After a qualified function name, resolve parameter types, bounds, defaults, exception specifications and trailing return types in the target namespace."
+support = "partial"
+positive = ["language/namespace-declarator-record", "language/namespace-declarator-nested", "language/namespace-declarator-hidden", "language/namespace-declarator-operator", "language/namespace-declarator-stream", "language/namespace-declarator-default", "language/namespace-declarator-call-default", "language/namespace-declarator-noexcept", "language/namespace-declarator-trailing", "language/namespace-declarator-decltype", "language/namespace-declarator-array-parameter"]
+negative = ["diagnostics/namespace-declarator-leading-lookup", "diagnostics/namespace-declarator-leak"]
+boundary = ["language/namespace-declarator-leading-return", "language/namespace-declarator-parentheses", "language/namespace-declarator-function-result", "language/namespace-declarator-exception"]
+
+[qualified-declarator-binding]
+clause = "dcl.meaning"
+claim = "A namespace-qualified ordinary function or variable declaration corresponds to a prior declaration in the designated namespace or its inline namespace set."
+support = "partial"
+positive = ["language/namespace-declarator-alias", "language/namespace-declarator-using-directive", "language/namespace-declarator-using-declaration", "language/namespace-declarator-inline", "language/namespace-declarator-inline-overload", "language/namespace-declarator-enclosing-overload", "language/namespace-declarator-inline-object"]
+negative = ["diagnostics/namespace-declarator-undeclared", "diagnostics/namespace-declarator-different", "diagnostics/namespace-declarator-new-object", "diagnostics/namespace-declarator-sibling", "diagnostics/namespace-declarator-nested-sibling", "diagnostics/namespace-declarator-foreign-import", "diagnostics/namespace-declarator-foreign-directive", "diagnostics/namespace-declarator-unknown-function", "diagnostics/namespace-declarator-unknown-variable", "diagnostics/namespace-declarator-wrong-class-scope"]
+boundary = ["language/namespace-declarator-nested-alias", "language/namespace-declarator-relative", "language/namespace-declarator-internal", "language/namespace-declarator-const-object"]
+
+[qualified-declarator-storage]
+clause = "basic.scope.namespace"
+claim = "The target scope covers a qualified object initializer and array bounds, and ends before the next declarator."
+support = "partial"
+positive = ["language/namespace-declarator-copy-init", "language/namespace-declarator-direct-init", "language/namespace-declarator-brace-init", "language/namespace-declarator-array", "language/namespace-declarator-nested-init", "language/namespace-declarator-two-scopes"]
+negative = ["diagnostics/namespace-declarator-second-lookup"]
+boundary = ["language/namespace-declarator-comma", "language/namespace-declarator-static-data", "language/namespace-declarator-member-bound", "language/namespace-declarator-outer-bound"]
+
+[qualified-declarator-member-template]
+clause = "basic.lookup.unqual"
+claim = "Out-of-line members and function templates retain the surrounding namespace for unqualified lookup after the declarator-id."
+support = "partial"
+positive = ["language/namespace-declarator-method", "language/namespace-declarator-class-first", "language/namespace-declarator-ctor", "language/namespace-declarator-member-default", "language/namespace-declarator-member-return", "language/namespace-declarator-template", "language/namespace-declarator-class-template", "language/namespace-declarator-template-return"]
+boundary = ["language/namespace-declarator-template-member", "language/namespace-declarator-requires", "language/namespace-declarator-friend", "language/namespace-declarator-friend-body"]

@@ -669,6 +669,9 @@ void Parser::item(bool direct_linkage) {
       auto scope = lookup_type(qualifier, false, nullptr, LookupKind::TypeOnly);
       if (!scope || !scope->object() || !scope->record->complete)
         diagnostic(loc, "expected a complete class", "E.member.definition");
+      if (specialization.empty() && !encloses_namespace(scope->plain->name))
+        diagnostic(loc, "definition outside an enclosing namespace",
+                   "E.member.definition");
       owner = scope->record;
       if (conversion)
         conversion_declaration(spec, start);
@@ -929,6 +932,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         d.params.push_back(ctx.variable("", type, d.loc, Storage::Parameter));
       d.type = d.type->elem;
     }
+    if (d.abbreviated())
+      d.target_namespace.reset();
+    if (d.target_namespace)
+      match_namespace_declarator(d);
+    DeclaratorScope suffix(ns, d);
     auto target = DeclTarget::Other;
     if (!typedef_decl) {
       if (d.function)
@@ -1028,7 +1036,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       }
       if (!abbreviated_declaration(d, spec, declaration_start)) {
         auto previous = owner;
-        if (!owner && d.name.contains("::"))
+        if (!owner && !d.target_namespace && d.name.contains("::"))
           if (auto scope = lookup_type(scope_of(d.name), false, nullptr,
                                        LookupKind::TypeOnly);
               scope && scope->object())
@@ -2012,12 +2020,6 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.local_closure_symbol = target->local_closure_symbol;
     current.weak &= !current.local;
   }
-  auto matching_parameters = [&](const Function &candidate) {
-    return candidate.variadic == current.variadic &&
-           std::ranges::equal(candidate.params, d.params, [](auto a, auto b) {
-             return a->type->plain == b->type->plain;
-           });
-  };
   if (module_scope && !block && !current.owner && !current.instantiated &&
       !current.explicit_specialization) {
     auto path = prior_header_name(current.name);
@@ -2028,7 +2030,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
           if (!prior->owner && !prior->instantiated &&
               !semantic_context().hidden_header_name(
                   path, prior->first_declaration) &&
-              matching_parameters(*prior))
+              d.matches_parameters(*prior))
             same_module_entity(current.name, prior->name, true, d.loc);
     }
   }
@@ -2105,7 +2107,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       }
       continue;
     }
-    if (!matching_parameters(*prev))
+    if (!d.matches_parameters(*prev))
       continue;
     // An out-of-class template definition may arrive after a member
     // has been explicitly specialized. It still defines other instances.
