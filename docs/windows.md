@@ -130,6 +130,27 @@ For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
 in place of the shorter limits above. Each invocation compiles one
 translation unit at a time and compares both objects and executables.
 
+### Three successive Windows builds
+
+At `1afa9c7e` the C++23 bootstrap built all 160 translation units
+at each stage, linked the result, and ran a VM and a native client.
+All six clients in each execution mode returned 42. The table compares
+the SHA-256 of every object at stages two and three with the corresponding
+object at stage one. Each row also has a single executable hash across
+all three stages.
+
+| Target | Second build | Third build | Executable SHA-256 |
+| --- | ---: | ---: | --- |
+| `x86_64-windows-gnu` | 160/160 | 160/160 | `ebc1a714a85cb7daf9e1766fe95071141abbdfb5aa735374b46b7a005e5917e9` |
+| `x86_64-windows-msvc` | 160/160 | 160/160 | `c3bee582671e822daa8fa2b56b89a66800ce11862803aa221f727168d5e02eab` |
+
+The snapshot predates the explicit GNU target name. Its reports use
+the old spelling. To repeat the procedure on a newer checkout use the
+commands above with `--bootstrap-stages 3 --timeout 3300 --memory-mib 3072`.
+Keep the same source tree, headers and SDK through all stages. The
+result measures reproducibility on this host. It still uses the host
+linker and the Windows bootstrap declarations.
+
 ### Rebuilding and running module tests
 
 At `4e9cae44` and `2a2fcba5`, MSVC Release builds passed all 14 CTest
@@ -529,6 +550,24 @@ unresolved references were `fs::status`, `fs::remove` and
 `windows::UTF8ToUTF16` from the Windows path implementation.
 That link did not produce an executable.
 
+Use `--profile json` with the same driver to build the
+[parser client](../tests/llvm-json.cpp) with 24 Support files. This
+includes `Path.cpp` and supplies the previous three definitions. Like
+the container profile it uses `NDEBUG` and the installed SDK. The
+driver links the SDK import libraries for console operations, known
+folders, COM memory management and Windows error reporting. The
+LLVM code in the tested program comes entirely from cfcpp IR.
+The cl reference links against the separately checked 176-object archive.
+
+At `0a2d2944` the profile checks 512 objects containing escaped Unicode,
+an embedded null, a Boolean and numbers, 64 array depths around the
+largest unsigned 64-bit integer, and 16 malformed inputs. It compares
+every output byte including the line, column and byte offsets in the
+parser diagnostics. The C++20 GNU ABI trial with compiler SHA-256 prefix
+`ec48849aaccd` passed at O0 and O2. Both executables matched the 592
+lines and 24,466 bytes from cl. LINK reported LNK4210. This trial does
+not require every unreferenced definition in the library to link.
+
 ## System headers and layout
 
 Use `-I` for project headers and `-isystem` for additional system
@@ -571,6 +610,36 @@ message on supported declarations without emitting a warning. The
 bundled headers expose the UCRT case-insensitive narrow and wide string
 comparisons. SDK declarations used by the clock, wait and path code
 were checked before and after the bundled library headers.
+
+### Windows type identifiers
+
+On both x64 Windows targets, `-fms-extensions` accepts
+[`__declspec(uuid(...))`](https://learn.microsoft.com/en-us/cpp/cpp/uuid-cpp?view=msvc-170)
+on classes, unions and enumerations.
+[`__uuidof`](https://learn.microsoft.com/en-us/cpp/cpp/uuidof-operator?view=msvc-170)
+and `_uuidof` accept a type or an unevaluated expression. They produce
+a const lvalue of type `_GUID`. Include a GUID definition for member
+access. A pointer or an array can designate its element type. A class
+template specialization without its own UUID can obtain one unique
+identifier from type arguments. Different identifiers are ambiguous.
+A typedef attribute alone does not assign an identifier to the original type.
+
+Without `_MSC_VER`, the SDK can leave `DECLSPEC_UUID` empty. The
+[LLVM object probe](../tests/llvm_objects.py) sets
+`'-DDECLSPEC_UUID(x)=__declspec(uuid(x))'` in SDK mode. This keeps
+interface identifiers available to
+[`IID_PPV_ARGS`](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-iid_ppv_args)
+without claiming an MSVC version. The [object test](../tests/abi/msvc_uuid.cpp)
+links MSVC and cfcpp providers and consumers in both directions. It
+checks the bytes, address identity and lack of operand evaluation.
+Semantic module images preserve canonical UUIDs and reject malformed values.
+
+The [SDK client](../tests/abi/windows_sdk.cpp) includes `windows.h`
+before and after the C++ headers. It calls the performance counter,
+clock, path and wait APIs and tests comparison categories, atomic
+waits, a random engine and floating-point formatting. Neither order
+requires undefining the SDK's `NULL`, `near`, `small` or SAL macros.
+The client uses `NOMINMAX` and `WIN32_LEAN_AND_MEAN`.
 
 ## Windows declarations
 

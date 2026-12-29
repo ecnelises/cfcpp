@@ -109,6 +109,25 @@ The driver also read artifacts generated at `eaa67087` using the previous
 target label. Both module formats, an ODR index and a linked IR program
 were checked in the matching and conflicting profiles.
 
+The GCC 14 build of `3d113bbb` under WSL passed the driver, IR,
+translation and backend suites (118 tests with 19 skipped subtests).
+A Linux Make client returned 42 on a clean build, 42 on a no-op build
+and 44 after changing a transitive header in each edition. Only the
+dependent object changed. Linux CMake and Ninja were unavailable.
+The Windows CMake result above used the installed Windows tools.
+
+### Windows SDK interoperability
+
+The changes at `d4f2cd66` cover COM identifiers and header conflicts.
+The [real SDK client](../tests/abi/windows_sdk.cpp) ran in both include
+orders at O0 and O2 on the two Windows x64 targets for all three
+editions, for 24 successful executions. All four cl reference runs used
+C++20. A separate UUID client passed 24 mixed-object runs. It used
+`/std:c++20` for the C++20 peer and `/std:c++latest` for the other two.
+These extension and application tests are outside the standard inventory.
+The [three-stage rebuilds](windows.md#three-successive-windows-builds)
+at `1afa9c7e` also have a separate denominator of 160 sources per stage.
+
 ### Lambda lookup and cast notation
 
 The lambda name binding checks at `5aea4914` exercise parameters with
@@ -199,17 +218,20 @@ between GCC and Clang.
 | Headers at `bf87f0ac`, Windows VM | 15,474 | 19,950 | 22,276 | 26,942 | 69,168 / 69,168 |
 | `952e37fc`, Windows VM | 15,641 | 20,233 | 22,559 | 27,225 | 70,017 / 70,017 |
 | `437540da`, x86-64 Linux under WSL | 15,205 | 19,635 | 21,869 | 26,319 | 67,823 / 67,823 |
+| `46e4457a`, x86-64 Linux under WSL | 16,062 | 21,087 | 23,321 | 27,770 | 72,178 / 72,178 |
 | `1afa9c7e`, stage 1 Microsoft ABI compiler, VM outside the library suite | 8,393 | 11,460 | 12,225 | 13,920 | 37,605 / 37,605 |
 
 The first two rows cover the complete VM suites of their respective
 snapshots. The first uses compiler SHA-256 prefix `3e5b318412a9` with the
 corrected headers. The next VM run includes 59,826 executions, 8,609
-translation checks and 1,582 verification checks. The Linux run used
+translation checks and 1,582 verification checks. The earlier Linux run used
 a GCC-built compiler and includes 57,530 executions, 8,711 translation
 checks and 1,582 verification checks. An earlier Linux run had 385
 failures across 74 files. With the same binary and only the corrected
 `counted_iterator`, `common_iterator` and `move_iterator` headers,
-all 385 failed configurations passed. The separate stage 1 result
+all 385 failed configurations passed. At `46e4457a`, the Linux report contains 61,098
+executions, 9,498 translation checks and 1,582 verification checks.
+The separate stage 1 result
 covers the compiler built by cfcpp and includes 30,422 VM executions.
 The rows use different snapshots and have overlapping test inputs.
 

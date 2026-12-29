@@ -29,6 +29,10 @@ library requirement with a reproducible example.
   [both Windows x64 profiles](windows.md#bootstrap-audit) with MSVC and
   the Windows SDK. Record translation, stage linking, execution and
   byte-for-byte reproducibility separately.
+* [x] Verify three successive compiler builds on each Windows x64 ABI,
+  [including binary comparisons](windows.md#three-successive-windows-builds).
+* [ ] Rebuild a complete external project with a self-built driver.
+  Track dependencies on the host linker, SDK and bootstrap headers.
 * [x] Require explicit Windows x64 ABI names and recover the original
   target when reading older IR, module interfaces and definition indexes.
   Check the [CL driver](windows.md#driver-options) with mixed objects and
@@ -69,8 +73,14 @@ library requirement with a reproducible example.
   and JSON UTF handling with an executable linked to the full cl archive.
 * [x] Run the [LLVM container client](../tests/llvm-containers.cpp)
   with both Windows ABIs, all three editions and two optimization levels.
-* [ ] Complete a JSON parse and error-reporting client with LLVM's Windows
-  path implementation and independently compiled signal handling.
+* [x] Run the [LLVM JSON parser](../tests/llvm-json.cpp) with Windows
+  paths, error reporting and signal handling in separate translation units.
+  Check successful parsing, embedded zero bytes, nested arrays and errors.
+* [x] Support [Windows UUIDs](windows.md#windows-type-identifiers) for
+  records and enumerations, including independent module import and
+  mixed compiler references to the same GUID.
+* [ ] Link and execute clients against the complete LLVMSupport archive.
+  Keep C inputs separate when comparing C and C++ compilation.
 * [x] Check [out-of-line member classes and deferred definitions](status.md#class-template-completion-and-assignment)
   before the private fragment, at translation unit completion and in
   contexts that need a result immediately.

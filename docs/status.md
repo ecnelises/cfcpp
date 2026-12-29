@@ -82,6 +82,15 @@ after `e4443556`. These checks exercise the guest representation of
 the type descriptors. Mixed native objects and DLLs have separate
 RTTI tests. Unwinding a C++ exception between runtimes remains open.
 
+The [Windows UUID extension](windows.md#windows-type-identifiers)
+uses the canonical type identity of records and enumerations, checks
+conflicting redeclarations and preserves values through semantic module
+images. The compiler emits a single linkable constant for each UUID.
+Mixed cl and cfcpp executions test both the GUID layout and addresses.
+Typed pointers with `__unaligned` convert to a suitably cv-qualified
+`void *` without a new alignment requirement. The header-order tests
+exercise the installed Windows SDK with the bundled C++ headers.
+
 ## Function declarations
 
 A typedef with a function declarator now retains the return type,
@@ -110,7 +119,11 @@ and data relocations. Missing roots and multiple strong definitions
 remain errors. The option does not inspect external object files,
 analyze runtime symbol names or apply to shared library builds.
 Ordinary compilation keeps strong definitions for separate clients.
-See the [LLVM application](windows.md#linking-a-closed-llvm-program).
+The [LLVM applications](windows.md#linking-a-closed-llvm-program)
+exercise separate IR builds of integer arithmetic, container growth
+and JSON parsing with error formatting. Their reference executables
+link against a complete MSVC archive. Building all of LLVMSupport
+with cfcpp remains open.
 
 ## Class lookup and friend declarations
 
