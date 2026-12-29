@@ -19,9 +19,18 @@ bool special(string_view s) {
                                    "__COUNTER__",
                                    "__has_include",
                                    "__has_cpp_attribute",
+                                   "__has_builtin",
                                    "__has_feature",
                                    "__has_extension"};
   return std::ranges::find(names, s) != std::end(names);
+}
+// Only advertise public spellings accepted as expressions in this
+// frontend. Keep identifiers literal as for __has_feature.
+bool builtin_expression(string_view name) {
+  constexpr string_view names[] = {
+      "__builtin_addressof", "__builtin_is_constant_evaluated",
+      "__builtin_launder", "__builtin_trap", "__builtin_unreachable"};
+  return std::ranges::find(names, name) != std::end(names);
 }
 // Compatibility with feature probes used by portable C++ headers.
 // These C++11/14 facilities are enabled in every supported dialect.
@@ -372,7 +381,8 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
       emit(t);
       continue;
     }
-    bool feature = t.is("__has_feature") || t.is("__has_extension");
+    bool feature = t.is("__has_feature") || t.is("__has_extension") ||
+                   t.is("__has_builtin");
     if (builtin && !feature && (!in_condition || in_embed_query))
       bad(t.loc, "'" + t.text + "' outside a conditional inclusion expression");
     vector<Replacement> args;
@@ -441,8 +451,10 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
       int value = 0;
       if (feature) {
         if (args[0].size() != 1 || !args[0].front().id())
-          bad(t.loc, "expected a feature identifier in " + t.text);
-        value = language_feature(args[0].front().text);
+          bad(t.loc, "expected an identifier in " + t.text);
+        auto &name = args[0].front().text;
+        value = t.is("__has_builtin") ? builtin_expression(name)
+                                      : language_feature(name);
       } else if (t.is("__has_embed"))
         value = resource(argument(false), t.loc, true, depth + 1);
       else if (t.is("__has_cpp_attribute")) {

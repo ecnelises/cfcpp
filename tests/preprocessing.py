@@ -319,6 +319,40 @@ static_assert(compute(21) == 42);
                 error = tool("", "-E", "--json", "-", input=expr, ok=False)
                 self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
 
+        def test_builtin_queries(self):
+            source = """#if !defined(__has_builtin)
+#error builtin probe unavailable
+#endif
+#define WHICH __builtin_unreachable
+#define PROBE(id) __has_builtin(id)
+#if !PROBE(WHICH) || __has_builtin(WHICH)
+#error direct operands should be literal
+#endif
+#if __has_builtin(no_such_operation) || __has_builtin(__has_include)
+#error unknown builtin or macro
+#endif
+static_assert(__has_builtin(__builtin_trap));
+static_assert(__has_builtin(__builtin_addressof));
+static_assert(__has_builtin(__builtin_launder));
+static_assert(__has_builtin(__builtin_is_constant_evaluated));
+static_assert(__builtin_is_constant_evaluated());
+int read(int &v) {
+  if (v == 0) __builtin_trap();
+  if (v < 0) __builtin_unreachable();
+  return *__builtin_launder(__builtin_addressof(v));
+}
+int main() {
+  int n = 42;
+  return read(n) - n;
+}
+"""
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    tool("", "--run", f"-std=c++{year}", "-", input=source)
+            for arg in ("", "1", "a,b", "a + b", "(foo)"):
+                error = tool("", "-E", "--json", "-", input=f"__has_builtin({arg})", ok=False)
+                self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
+
         def test_posix_header_profile(self):
             source = """#include <time.h>
 #include <stdlib.h>

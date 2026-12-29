@@ -39,6 +39,7 @@ void check_macro_name(const Token &origin, int year, bool object_like) {
                                      "defined",
                                      "__has_include",
                                      "__has_cpp_attribute",
+                                     "__has_builtin",
                                      "__has_feature",
                                      "__has_extension",
                                      "__cplusplus",
