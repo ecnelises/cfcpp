@@ -412,10 +412,6 @@ Vars Parser::parameters(bool &variadic) {
   Vars params;
   if (take(")"))
     return params;
-  if (is("void") && is(")", 1)) {
-    pos += 2;
-    return params;
-  }
   // [basic.scope.param] Names are visible in subsequent declarators
   // and unevaluated default-argument operands. This scope is local to
   // the parameter-clause, including nested function declarators.
@@ -455,8 +451,21 @@ Vars Parser::parameters(bool &variadic) {
                  "an explicit object parameter cannot have a default argument "
                  "or be a pack",
                  "E.object.parameter");
-    if (d.type->k == K::Void)
+    // [dcl.fct] A single unnamed non-dependent void parameter is an
+    // empty list, including when its type is spelled with a typedef.
+    if (d.type->k == K::Void) {
+      if (d.type == ty[K::Void] && !object && params.empty() &&
+          d.name.empty() && is(")") &&
+          std::none_of(tokens.begin() + first, tokens.begin() + pos,
+                       [](const Token &t) { return t.template_parameter; })) {
+        ++pos;
+        break;
+      }
       diagnostic(d.loc, "parameter cannot have type void");
+    }
+    if (d.type->qualified_function())
+      diagnostic(d.loc, "parameter cannot be a qualified function type",
+                 "E.type.function");
     if (d.type->array() || d.type->k == K::Fn)
       d.type = ty.decay(d.type);
     auto v = ctx.variable(d.name, d.type, d.loc, Storage::Parameter);
@@ -497,7 +506,8 @@ Vars Parser::parameters(bool &variadic) {
   annotations = std::move(outer);
   return params;
 }
-Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
+Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
+                              bool typedef_decl) {
   Depth guard(*this);
   Declarator d;
   d.loc = peek().loc;
@@ -538,7 +548,12 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
     group("(", ")");
   else if (!abstract && (peek().id() || is("::"))) {
     d.loc = peek().loc;
-    d.name = qualified_id(true);
+    Qualifier qualifier;
+    d.name = qualified_id(true, nullptr, nullptr, &qualifier);
+    if (qualifier.type && !qualifier.type->object())
+      diagnostic(d.loc,
+                 "a declarator qualifier must denote a class or namespace",
+                 "E.member.definition");
     if (friend_class && !parameter && is("<"))
       d.friend_args = template_args();
   } else if (!abstract && !parameter)
@@ -679,7 +694,9 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         is("...") || parameter_clause()) {
       d.function = true;
       d.params = parameters(d.variadic);
-      if (abstract || parameter || paren) {
+      // A typedef declares the function type, not the function. Form its
+      // signature as for a type-id, including noexcept and cv/ref qualifiers.
+      if (abstract || parameter || paren || typedef_decl) {
         if (!d.params.empty() && d.params.front()->object_parameter)
           diagnostic(d.loc,
                      "explicit object parameter requires a member function",
@@ -697,10 +714,12 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         }
         bool c = false, v = false;
         while (is("const") || is("volatile")) {
-          if (pop().is("const"))
-            c = true;
-          else
-            v = true;
+          auto qualifier = pop();
+          auto &cv = qualifier.is("const") ? c : v;
+          if (cv)
+            diagnostic(qualifier.loc, "duplicate function cv-qualifier",
+                       "E.class.cv");
+          cv = true;
         }
         auto ref = take("&") ? K::Ref : take("&&") ? K::RRef : K::Void;
         // Parameter names in a function type are visible through the
@@ -723,6 +742,11 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         }
         if (scoped)
           leave();
+        if (d.type->k == K::Fn || d.type->array())
+          diagnostic(d.loc, "invalid function return type", "E.type.function");
+        if (typedef_decl && d.type->placeholder())
+          diagnostic(d.loc, "a function type cannot have a deduced return type",
+                     "E.template.placeholder");
         d.type = ty.signature(ty.function(d.type, params, d.variadic), c, v,
                               ref, no_throw);
         d.function = false;
@@ -734,7 +758,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   if (paren) {
     size_t resume = pos;
     pos = open + 1;
-    d = declarator(d.type, parameter, abstract);
+    d = declarator(d.type, parameter, abstract, typedef_decl);
     need(")");
     pos = resume;
   }

@@ -32,6 +32,9 @@ struct Declarator {
   bool function = false, variadic = false;
   DeclarationAttributes attrs;
   std::optional<vector<Tokens>> friend_args;
+  // Non-null when a typedef-name supplies the entire function type.
+  Ty named_signature = nullptr;
+  bool after_comma = false;
   bool abbreviated() const {
     for (auto v : params)
       if (v->type->placeholder())
@@ -379,7 +382,8 @@ class Parser {
   Ty deduce_variable(Ty pattern, Expr &init, bool direct, Ty &replacement,
                      const Loc &loc);
   void check_placeholder(Ty &replacement, Ty pattern, Ty type, const Loc &loc);
-  Declarator declarator(Ty base, bool parameter = false, bool abstract = false);
+  Declarator declarator(Ty base, bool parameter = false, bool abstract = false,
+                        bool typedef_decl = false);
   Vars parameters(bool &variadic);
   Ty record(bool define);
   Spec member_specifiers();

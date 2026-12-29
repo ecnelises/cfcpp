@@ -7347,6 +7347,62 @@ positive = ["language/c-linkage-lookup-object", "language/c-linkage-lookup-objec
 negative = ["diagnostics/c-linkage-lookup-distinct-object", "diagnostics/c-linkage-lookup-using-conflict", "diagnostics/c-linkage-lookup-object-type"]
 boundary = ["language/c-linkage-lookup-initializer"]
 
+[typedef-function-type]
+clause = "dcl.typedef"
+claim = "A typedef with a function declarator or its equivalent alias names the whole function type and preserves type identity through further declarations."
+support = "partial"
+positive = ["language/function-typedef-identity", "language/function-typedef-alias", "language/function-typedef-parentheses", "language/function-typedef-chained", "language/function-typedef-multiple"]
+negative = ["diagnostics/function-typedef-different", "diagnostics/function-typedef-placeholder", "diagnostics/function-typedef-default-type"]
+boundary = ["language/function-typedef-repeated", "language/function-typedef-local", "language/function-typedef-trailing", "language/function-typedef-pack"]
+
+[typedef-function-declaration]
+clause = "dcl.fct"
+claim = "A function type name can declare free, static and nonstatic member functions with the underlying signature but cannot replace a function declarator in a definition."
+support = "partial"
+positive = ["language/function-typedef-forward", "language/function-typedef-member", "language/function-typedef-static", "language/function-typedef-template", "language/function-typedef-friend", "language/function-typedef-namespace"]
+negative = ["diagnostics/function-typedef-body", "diagnostics/function-typedef-delete", "diagnostics/function-typedef-initializer", "diagnostics/function-typedef-value", "diagnostics/function-typedef-trailing-noexcept"]
+boundary = ["language/function-typedef-prior-default", "language/function-typedef-later-default", "language/function-typedef-overload", "language/function-typedef-ignored-cv", "language/function-typedef-variadic", "language/function-typedef-linkage"]
+
+[typedef-function-adjustment]
+clause = "dcl.fct"
+claim = "Function types are preserved through pointer and reference declarators, adjusted as parameters and rejected as array element types and function return types."
+support = "partial"
+positive = ["language/function-typedef-parameter", "language/function-typedef-nested-parameter", "language/function-typedef-array-parameter", "language/function-typedef-factory", "language/function-typedef-explicit", "language/function-typedef-dependent", "language/function-typedef-return-reference"]
+negative = ["diagnostics/function-typedef-array", "diagnostics/function-typedef-return-function", "diagnostics/function-typedef-typedef-return", "diagnostics/function-typedef-return-array", "diagnostics/function-typedef-return-mismatch", "diagnostics/function-typedef-ellipsis"]
+boundary = ["language/function-typedef-rvalue", "language/function-typedef-parameter-cv", "language/function-typedef-pointee-cv", "language/function-typedef-overloaded-address", "language/function-typedef-callback"]
+
+[typedef-qualified-functions]
+clause = "dcl.fct"
+claim = "A typedef can preserve a member cv-qualifier or ref-qualifier when declaring a nonstatic member or forming a pointer to member, with invalid uses diagnosed."
+support = "partial"
+positive = ["language/function-typedef-const", "language/function-typedef-member-pointer", "language/function-typedef-ref-qualified"]
+negative = ["diagnostics/function-typedef-free-cv", "diagnostics/function-typedef-static-cv", "diagnostics/function-typedef-friend-cv", "diagnostics/function-typedef-pointer-cv", "diagnostics/function-typedef-reference-cv", "diagnostics/function-typedef-adjusted-cv", "diagnostics/function-typedef-unnamed-cv", "diagnostics/function-typedef-mismatch-cv", "diagnostics/function-typedef-duplicate-cv", "diagnostics/function-typedef-added-cv", "diagnostics/function-typedef-added-ref"]
+boundary = ["language/function-typedef-virtual", "language/function-typedef-member-list"]
+
+[typedef-function-noexcept]
+clause = "except.spec"
+claim = "Non-throwing function typedefs preserve their exception specification through declarations, instantiation and indirect calls."
+support = "partial"
+positive = ["language/function-typedef-noexcept", "language/function-typedef-nothrow-decl"]
+negative = ["diagnostics/function-typedef-throwing", "diagnostics/function-typedef-nothrow-mismatch"]
+boundary = ["language/function-typedef-dependent-noexcept"]
+
+[typedef-void-parameter]
+clause = "dcl.fct"
+claim = "A single unnamed nondependent parameter of unqualified type void denotes an empty parameter list even through a type alias."
+support = "partial"
+positive = ["language/function-typedef-void", "language/function-typedef-void-alias"]
+negative = ["diagnostics/function-typedef-void-cv", "diagnostics/function-typedef-void-named", "diagnostics/function-typedef-void-dependent", "diagnostics/function-typedef-void-member"]
+boundary = ["language/function-typedef-empty"]
+
+[function-declarator-list]
+clause = "dcl.decl"
+claim = "Declarators in a simple declaration can introduce functions as well as objects and cannot include a function definition."
+support = "partial"
+positive = ["language/function-typedef-list", "language/function-typedef-pointer-first", "language/function-typedef-pointer-last", "language/function-typedef-members", "language/function-typedef-trailing-object"]
+negative = ["diagnostics/function-typedef-mixed-definition", "diagnostics/function-typedef-second-body", "diagnostics/function-typedef-second-noexcept"]
+boundary = ["language/function-typedef-block", "language/function-typedef-aggregate", "language/function-typedef-pure"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

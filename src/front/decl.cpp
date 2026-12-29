@@ -890,6 +890,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     pos = save;
   }
   Args declarations;
+  auto finish = [&]() -> Expr {
+    if (declarations.empty())
+      return empty(loc);
+    if (declarations.size() == 1)
+      return declarations.front();
+    return ctx.make(N::Block, loc, nullptr, std::move(declarations),
+                    "declarations");
+  };
   Ty replacement = nullptr;
   auto first_declarator = pos;
   do {
@@ -901,7 +909,19 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                              to_string(ctx.unique++),
                          loc}
         : field && is(":") ? Declarator{base, {}, peek().loc}
-                           : declarator(base);
+                           : declarator(base, false, false, typedef_decl);
+    d.after_comma = declarator_start != first_declarator;
+    // F f; declares a function when F denotes a function type. Reuse the
+    // normal declaration path so overloads, block scope, members, default
+    // arguments and module publication all see the same signature.
+    if (!typedef_decl && !d.function && d.type->k == K::Fn) {
+      d.named_signature = d.type;
+      d.function = true;
+      d.variadic = d.type->variadic;
+      for (auto type : d.type->params)
+        d.params.push_back(ctx.variable("", type, d.loc, Storage::Parameter));
+      d.type = d.type->elem;
+    }
     auto target = DeclTarget::Other;
     if (!typedef_decl) {
       if (d.function)
@@ -961,13 +981,6 @@ Expr Parser::declaration(bool global, bool field, bool decision,
            Tokens(value.begin(), value.end())});
     };
     if (typedef_decl) {
-      if (d.function && d.abbreviated())
-        diagnostic(d.loc, "a typedef cannot declare a function template",
-                   "E.template.placeholder");
-      if (d.function &&
-          std::ranges::any_of(d.params, &Variable::has_initializer))
-        diagnostic(d.loc, "a typedef cannot specify default arguments",
-                   "E.param.default");
       declare_alias(d.name, d.type, d.loc, values);
       remember_member(nullptr, pos);
       continue;
@@ -1002,7 +1015,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
             params[i] = d.params[i];
           }
         check_default_order(params);
-        return empty(loc);
+        if (is(","))
+          continue;
+        return finish();
       }
       if (!abbreviated_declaration(d, spec, declaration_start)) {
         auto previous = owner;
@@ -1033,7 +1048,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         owner = previous;
       } else
         check_access(owner);
-      return empty(loc);
+      if (is(","))
+        continue;
+      return finish();
     }
     if (spec.friend_decl)
       diagnostic(d.loc, "only a type or function can be a friend",
@@ -1573,12 +1590,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
   } while (!decision && take(","));
   if (!decision)
     need(";");
-  if (declarations.empty())
-    return empty(loc);
-  if (declarations.size() == 1)
-    return declarations.front();
-  return ctx.make(N::Block, loc, nullptr, std::move(declarations),
-                  "declarations");
+  return finish();
 }
 Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                            bool dtor, bool block) {
@@ -1705,6 +1717,19 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.inline_decl = spec.inline_decl || current.constant;
   current.weak =
       !current.local && (current.inline_decl || current.instantiated);
+  if (auto type = d.named_signature) {
+    if (type->qualified_function() && !current.method())
+      diagnostic(d.loc, "qualified function type requires a non-static member",
+                 "E.type.function");
+    if (is("const") || is("volatile") || is("&") || is("&&") ||
+        is("noexcept") || is("->"))
+      diagnostic(peek().loc, "cannot add qualifiers to a named function type",
+                 "E.type.function");
+    current.is_const = type->function_const;
+    current.is_volatile = type->function_volatile;
+    current.ref_qualifier = type->function_ref;
+    current.no_throw = current.explicit_noexcept = type->no_throw;
+  }
   while (is("const") || is("volatile")) {
     auto specifier = pop();
     if (!current.method() || ctor || dtor)
@@ -1861,12 +1886,21 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   }
   if (current.result->array() || current.result->k == K::Fn)
     diagnostic(d.loc, "invalid function return type");
-  if (block && !is(";"))
+  bool another =
+      d.function && is(",") && !spec.friend_decl && !current.function_template;
+  if (block && !is(";") && !another)
     diagnostic(d.loc, "expected a block-scope function declaration",
                "E.decl.block");
   if (storage_operator)
     check_storage_operator(current);
   bool defined = is("{") || is(":") || is("=") || is("try");
+  bool pure_specifier = current.method() && is("=") && is("0", 1);
+  if (d.after_comma && defined && !pure_specifier)
+    diagnostic(d.loc, "a function definition must be a separate declaration",
+               "E.decl.definition");
+  if (d.named_signature && ((defined && !pure_specifier) || is("(")))
+    diagnostic(d.loc, "a function definition requires a function declarator",
+               "E.type.function");
   // [dcl.inline], [class.friend] An in-class definition is implicitly
   // inline in the global module. A function defaulted on its first
   // declaration remains inline even in a named module.
@@ -2337,7 +2371,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     else if (!f->instantiated)
       check_contracts(*f);
   }
-  if (take(";"))
+  if (another || take(";"))
     return f;
   f->defined = true;
   if (take("=")) {
@@ -2420,7 +2454,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         f->body = ctx.make(N::Block, d.loc);
     } else
       error("expected default or delete");
-    need(";");
+    if (!f->pure || !is(","))
+      need(";");
     return f;
   }
   if ((declaring_class && !declaring_class->complete) || f->instantiated ||
