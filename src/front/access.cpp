@@ -35,8 +35,7 @@ bool grants_access(const Record *grantor, const Record *context,
         grantor->friend_functions.contains(r->enclosing_function))
       return true;
     if (auto primary = r->primary_template;
-        primary && (grantor->friend_templates.contains(primary) ||
-                    grantor->introduced_friends.contains(primary->name)))
+        primary && grantor->friend_templates.contains(primary))
       return true;
   }
   return false;
@@ -307,7 +306,7 @@ void Parser::require_type_access(const string &name, const Loc &loc,
 // [class.friend] Process each type separately. An elaborated name can
 // introduce a new namespace class. A specialization only needs an
 // identity here and may even derive from the class being defined.
-bool Parser::friend_type(Record &record, const Template *pattern) {
+bool Parser::friend_type(Record &record, Template *pattern) {
   auto start = pos;
   need("friend");
   bool first = true;
@@ -319,6 +318,16 @@ bool Parser::friend_type(Record &record, const Template *pattern) {
     Ty type = nullptr;
     if (elaborated) {
       name = qualified_id();
+      if (pattern && is("<")) {
+        // [temp.friend] Do not instantiate an apparent partial
+        // specialization. It may instead be a dependent return type.
+        template_args();
+        if (is(";"))
+          diagnostic(loc, "a template friend cannot declare a specialization",
+                     "E.friend.type");
+        pos = start;
+        return false;
+      }
       type = is("<") ? template_type(name, loc, true) : lookup_type(name);
     } else {
       if (key.id() && pack(key.text) && (is(";", 1) || is(",", 1)))
@@ -352,11 +361,19 @@ bool Parser::friend_type(Record &record, const Template *pattern) {
     if (pattern) {
       // [temp.param] A friend class template cannot add a default.
       // Parameters of a template template parameter have their own list.
-      for (const auto &param : pattern->params)
+      if (pattern->params.empty())
+        diagnostic(loc, "a template friend requires template parameters",
+                   "E.friend.type");
+      for (const auto &param : pattern->params) {
+        if (param.pack && &param != &pattern->params.back())
+          diagnostic(loc,
+                     "template parameter pack must be last in a class template",
+                     "E.template.pack");
         if (param.has_default())
           diagnostic(loc,
                      "default template argument on a friend class template",
                      "E.friend.type");
+      }
       // [temp.friend] The grant names the primary, including when
       // lookup went through a namespace alias or inline namespace.
       const Template *target = nullptr;
@@ -377,6 +394,11 @@ bool Parser::friend_type(Record &record, const Template *pattern) {
         if (target)
           break;
       }
+      if (!target && !qualified) {
+        auto hidden = ctx.unbound_class_templates.find(full);
+        if (hidden != ctx.unbound_class_templates.end())
+          target = hidden->second;
+      }
       if (target) {
         if ((class_template_key(*target) == "union") != key.is("union") ||
             !equivalent_heads(*target, *pattern, this))
@@ -384,16 +406,37 @@ bool Parser::friend_type(Record &record, const Template *pattern) {
                      "conflicting declaration of friend class template '" +
                          name + "'",
                      "E.template.redecl");
-        record.friend_templates.insert(target);
-      } else if (qualified)
-        diagnostic(loc, "unknown friend class template '" + name + "'",
-                   "E.friend.type");
-      else
-        record.introduced_friends.insert(full);
+      } else {
+        if (qualified)
+          diagnostic(loc, "unknown friend class template '" + name + "'",
+                     "E.friend.type");
+        if (ctx.names.contains(full) || ctx.globals.contains(full) ||
+            ctx.namespaces.contains(full) ||
+            ctx.namespace_alias.contains(full) ||
+            (ctx.overloads.contains(full) && !ctx.overloads.at(full).empty()) ||
+            (ctx.generic.contains(full) && !ctx.generic.at(full).empty()))
+          diagnostic(loc,
+                     "conflicting declaration of friend class template '" +
+                         name + "'",
+                     "E.template.redecl");
+        // Preserve one identity across grants and the first namespace
+        // declaration. Its head is needed even if the name is never used.
+        pattern->name = full;
+        pattern->scope = ns;
+        pattern->owner = nullptr;
+        pattern->record = pattern->forward = true;
+        pattern->body.push_back(key);
+        ctx.unbound_class_templates.emplace(full, pattern);
+        target = pattern;
+      }
+      record.friend_templates.insert(target);
       need(";");
       return true;
     }
     if (!type && elaborated && !name.contains("::")) {
+      if (ctx.unbound_class_templates.contains(full))
+        diagnostic(loc, "friend class conflicts with a class template",
+                   "E.template.redecl");
       // A template can be instantiated after the friend has acquired
       // a definition. Its visibility at the definition point is separate
       // from the identity of the introduced namespace class.

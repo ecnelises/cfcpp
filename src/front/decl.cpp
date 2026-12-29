@@ -85,6 +85,7 @@ void Parser::namespace_decl(bool inlined) {
         (fn ? (scopes.back().names.contains(name) ||
                scopes.back().vars.contains(name))
             : (ctx.namespaces.contains(qualified) ||
+               ctx.unbound_class_templates.contains(qualified) ||
                ctx.names.contains(qualified) ||
                ctx.globals.contains(qualified) ||
                ctx.overloads.contains(qualified))))

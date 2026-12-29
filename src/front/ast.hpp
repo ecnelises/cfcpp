@@ -490,7 +490,6 @@ struct Record {
   // All partial and explicit specializations point at the primary.
   const Template *primary_template = nullptr;
   std::unordered_set<const Template *> friend_templates;
-  std::unordered_set<string> introduced_friends;
   struct Import {
     Record *declaring;
     Access access;
@@ -940,6 +939,9 @@ struct Context {
   std::unordered_map<const Function *, vector<unsigned>> observed_declarations;
   Map<Record *> inheriting;
   Map<vector<Template *>> generic;
+  // [class.friend] A namespace friend can declare a primary without
+  // making its name visible to ordinary or qualified lookup.
+  Map<Template *> unbound_class_templates;
   Map<Function *> instantiated;
   Map<bool> concept_values;
   vector<ActiveConstraint> active_constraints;

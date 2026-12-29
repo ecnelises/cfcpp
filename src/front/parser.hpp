@@ -229,7 +229,7 @@ class Parser {
   Record *hiding_member(const Scope &scope, const string &name, const Loc *use,
                         bool as_template = false,
                         LookupKind kind = LookupKind::Ordinary) const;
-  bool friend_type(Record &record, const Template *pattern = nullptr);
+  bool friend_type(Record &record, Template *pattern = nullptr);
   void require_access(Record *declaring, Access access, string_view name,
                       const Loc &where, Record *through = nullptr,
                       Record *lookup = nullptr) const;
@@ -650,6 +650,8 @@ class Parser {
                     OverloadProbe *probe = nullptr);
   void template_decl(bool external = false,
                      DeclarationAttributes prefix_attrs = {});
+  void finish_template_declaration(Template &def, size_t prefix,
+                                   unsigned heads);
   void register_explicit_specialization(Template &def, unsigned heads);
   void register_explicit_member_class(Template &def, const string &name,
                                       unsigned heads, size_t qualifier,

@@ -6385,6 +6385,38 @@ positive = ["templates/constant-spec-special-ctor", "templates/constant-spec-spe
 negative = ["diagnostics/constant-spec-special-ctor-wide", "diagnostics/constant-spec-special-dtor-wide", "diagnostics/constant-spec-special-assignment-wide", "diagnostics/constant-spec-special-equality-wide"]
 boundary = ["templates/constant-spec-special-equality", "templates/constant-spec-special-assignment"]
 
+[friend-class-hidden-identity]
+clause = "temp.friend"
+claim = "Represent an unbound friend class template as one primary shared with later matching namespace declarations and specializations."
+support = "partial"
+positive = ["templates/unbound-friend-first-definition", "templates/unbound-friend-forward-definition", "templates/unbound-friend-partial-use", "templates/unbound-friend-many-grantors"]
+negative = ["diagnostics/unbound-friend-lookup", "diagnostics/unbound-friend-lookup-specialization", "diagnostics/unbound-friend-wrong-namespace"]
+boundary = ["templates/unbound-friend-outer-hidden", "templates/unbound-friend-many-declarations"]
+
+[friend-class-hidden-correspondence]
+clause = "temp.friend"
+claim = "Compare the written template heads of multiple grants and a following namespace declaration before publishing the primary."
+support = "partial"
+positive = ["templates/unbound-friend-constraint"]
+negative = ["diagnostics/unbound-friend-changed-constraint", "diagnostics/unbound-friend-changed-kind", "diagnostics/unbound-friend-changed-key", "diagnostics/unbound-friend-expanded-head", "diagnostics/unbound-friend-short-head", "diagnostics/unbound-friend-long-head", "diagnostics/unbound-friend-conflicting-grant", "diagnostics/unbound-friend-different-specializations", "diagnostics/unbound-friend-invalid-pack"]
+boundary = ["templates/unbound-friend-constant", "templates/unbound-friend-same-head"]
+
+[friend-class-hidden-conflict]
+clause = "temp.friend"
+claim = "Check conflicts with other entities in the target namespace regardless of which declaration appears first."
+support = "partial"
+positive = ["templates/unbound-friend-visible-primary"]
+negative = ["diagnostics/unbound-friend-then-ordinary", "diagnostics/unbound-friend-after-ordinary", "diagnostics/unbound-friend-then-enum", "diagnostics/unbound-friend-then-alias", "diagnostics/unbound-friend-after-alias-template", "diagnostics/unbound-friend-then-alias-template", "diagnostics/unbound-friend-then-variable", "diagnostics/unbound-friend-after-variable-template", "diagnostics/unbound-friend-then-function", "diagnostics/unbound-friend-then-function-template", "diagnostics/unbound-friend-after-namespace", "diagnostics/unbound-friend-then-namespace", "diagnostics/unbound-friend-then-ordinary-grant"]
+boundary = ["templates/unbound-friend-instantiated-grant"]
+
+[friend-template-specialization-declaration]
+clause = "temp.friend"
+claim = "Distinguish a direct specialization grant from an invalid friend template specialization or an elaborated dependent function return type."
+support = "partial"
+positive = ["templates/unbound-friend-dependent-return"]
+negative = ["diagnostics/unbound-friend-partial-declaration", "diagnostics/unbound-friend-qualified-partial", "diagnostics/unbound-friend-fixed-id", "diagnostics/unbound-friend-outer-parameter", "diagnostics/unbound-friend-union-key"]
+boundary = ["templates/unbound-friend-ordinary-specialization", "templates/unbound-friend-union"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

@@ -1996,7 +1996,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       diagnostic(separator->loc, "a template can declare only one friend type",
                  "E.friend.type");
   if (owner && is("friend") && friend_type(*owner, &def)) {
-    ctx.templates.pop_back();
+    // An introduced primary retains this node. Resolving a qualified
+    // name can also have appended other declarations while parsing.
+    if (!def.record && &ctx.templates.back() == &def)
+      ctx.templates.pop_back();
     return;
   }
   size_t start = pos, omit = 0, omitted = 0;
@@ -2477,6 +2480,33 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (abbreviated && def.params.empty())
     diagnostic(loc, "invalid placeholder in a function parameter",
                "E.template.placeholder");
+  if (def.record && !def.partial && !def.owner &&
+      !ctx.unbound_class_templates.empty()) {
+    if (auto hidden = ctx.unbound_class_templates.extract(def.name)) {
+      // [class.friend] Keep the address granted friendship, but use
+      // the namespace declaration's lookup epoch. Do this before any
+      // type pattern can retain the address of this primary.
+      auto &primary = *hidden.mapped();
+      if ((class_template_key(primary) == "union") !=
+              (class_template_key(def) == "union") ||
+          !equivalent_heads(primary, def, this))
+        diagnostic(def.loc,
+                   "conflicting declaration of class template '" + def.name +
+                       "'",
+                   "E.template.redecl");
+      primary = std::move(def);
+      if (&ctx.templates.back() == &def)
+        ctx.templates.pop_back();
+      finish_template_declaration(primary, prefix, heads);
+      return;
+    }
+  }
+  finish_template_declaration(def, prefix, heads);
+}
+
+void Parser::finish_template_declaration(Template &def, size_t prefix,
+                                         unsigned heads) {
+  auto loc = def.loc;
   if (!def.owner && !def.partial && !def.friend_class) {
     resolve_parameter_defaults(ctx, def);
   }
@@ -2579,7 +2609,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (definitions && !owner && !fn)
     definitions->add(ctx, def, std::span(tokens).subspan(prefix, pos - prefix),
                      !module_prefix().empty());
-  if (full_class ||
+  if ((def.record && def.partial && !owner && def.params.empty()) ||
       (def.variable && def.partial && !owner && def.params.empty())) {
     register_explicit_specialization(def, heads);
     return;

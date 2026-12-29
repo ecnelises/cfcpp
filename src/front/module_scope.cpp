@@ -535,6 +535,17 @@ void Parser::publish(const string &name, Ty type, Variable *value,
                      Function *function, Template *definition) {
   if (owner || fn || friend_class)
     return;
+  if (!ctx.unbound_class_templates.empty() &&
+      ctx.unbound_class_templates.contains(name)) {
+    auto loc = definition ? definition->loc
+               : function ? function->loc
+               : value    ? value->loc
+               : pos      ? tokens[pos - 1].loc
+                          : peek().loc;
+    diagnostic(
+        loc, "declaration conflicts with friend class template '" + name + "'",
+        "E.template.redecl");
+  }
   // An out-of-class definition of a nested type retains its member
   // declaration order. It adds no namespace lookup barrier.
   if ((type || value) && !name.contains('<') &&

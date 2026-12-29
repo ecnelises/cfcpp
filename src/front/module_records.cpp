@@ -693,7 +693,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   }
   if (r.enclosing_function || r.lambda || r.anonymous_union ||
       (r.primary_template && !allow_primary) || !r.friend_templates.empty() ||
-      !r.introduced_friends.empty() || r.has_constructor_template)
+      r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
     if (!b->type->object() || b->type->unit_local ||
