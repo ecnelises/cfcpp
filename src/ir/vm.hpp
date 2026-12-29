@@ -434,6 +434,8 @@ class VM {
   Value via_list(const string &name, const vector<Value> &args);
   Value print(const string &name, const vector<Value> &args, FormatTypes types);
   Value scan(const string &name, const vector<Value> &args, FormatTypes types);
+  uint64_t microsoft_type_table();
+  Value microsoft_cast(const vector<Value> &args);
   Value builtin(const string &name, const vector<Value> &args,
                 const vector<string> &types = {});
 

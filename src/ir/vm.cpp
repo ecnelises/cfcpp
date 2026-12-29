@@ -1,4 +1,5 @@
 #include "ir/vm.hpp"
+#include "ir/msvc_rtti.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -473,6 +474,9 @@ uint64_t VM::address(const string &sym) {
   auto it = addresses.find(sym);
   if (it != addresses.end())
     return it->second;
+  if (!strict && mod.target.windows_x64() && mod.target.abi == Target::MSVC &&
+      sym == msvc::type_info_table)
+    return microsoft_type_table();
   if (auto f = runtime_function(sym))
     return bind_function(*f);
   error("unresolved symbol '" + sym + "'", "E.vm.unresolved");
@@ -775,6 +779,16 @@ string VM::export_object(Value out, Data &dest) {
 }
 VM::Value VM::builtin(const string &name, const vector<Value> &args,
                       const vector<string> &types) {
+  if (!strict && mod.target.windows_x64() && mod.target.abi == Target::MSVC) {
+    if (name == "__RTDynamicCast")
+      return microsoft_cast(args);
+    if (name == msvc::type_info_delete && args.size() == 2) {
+      // Type descriptors in this image live for the entire program.
+      if (args[1].bits & 1)
+        ub("invalid-free", "deleting a static type descriptor");
+      return args.front();
+    }
+  }
   if (strict && constant_call && name.starts_with("__cf_meta_")) {
     if (name == "__cf_meta_bind" && args.size() == 2) {
       auto &bindings = current->calls.back().bindings;

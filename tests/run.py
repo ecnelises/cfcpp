@@ -1305,6 +1305,55 @@ static_assert(sizeof(long double) == 16);
                     self.assertEqual(module["functions"][0]["name"],
                                      "?f@@YAHH@Z" if canonical.endswith("msvc") else "_Z1fi")
 
+    def test_microsoft_rtti_replay(self):
+        # Force native SDK lowering even on non-Windows test hosts.
+        # Replay must resolve the CRT descriptors inside the guest image.
+        source = """
+#include <typeinfo>
+struct V { virtual int val() { return 20; } };
+struct X : virtual V { int n = 22; };
+struct L : X {};
+struct R : X {};
+struct D : L, R {};
+struct A { virtual ~A() {} };
+struct B : A {};
+struct P : B {};
+struct Q : B {};
+struct Side { virtual ~Side() {} };
+struct Both : P, Q, private Side {};
+int main() {
+  auto &info = typeid(int);
+  if (typeid(info) != typeid(std::type_info)) return 1;
+  D d;
+  V *v = &d;
+  L *l = &d;
+  R *r = &d;
+  if (dynamic_cast<X *>(v) || dynamic_cast<L *>(v) != l ||
+      dynamic_cast<R *>(l) != r || dynamic_cast<D *>(v) != &d) return 2;
+  if (typeid(*r) != typeid(D) || dynamic_cast<void *>(v) != &d) return 3;
+  Both obj;
+  P *p = &obj;
+  Q *q = &obj;
+  A *a = p;
+  A *b = q;
+  if (dynamic_cast<B *>(a) != p || dynamic_cast<B *>(b) != q ||
+      dynamic_cast<Q *>(a) != q || dynamic_cast<P *>(b) != p) return 4;
+  if (dynamic_cast<Side *>(a)) return 5;
+  try { (void)dynamic_cast<Side &>(*a); }
+  catch (const std::bad_cast &) { return v->val() + dynamic_cast<R *>(v)->n; }
+  return 6;
+}
+"""
+        with tempfile.TemporaryDirectory() as sdk:
+            flags = ("--target=x86_64-windows-msvc", "--sysroot=" + sdk, "-")
+            module = tool("fe", *flags, input=source)
+            self.assertIn("??_7type_info@@6B@", module)
+            self.assertIn("__RTDynamicCast", module)
+            for level in ("-O0", "-O2"):
+                self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+            missing = tool("fe", *flags, input='extern "C" int other(); int main(){return other();}')
+            self.assertIn("E.vm.unresolved", tool("vm", "-", input=missing, ok=False))
+
     def test_microsoft_records(self):
         source = """
 struct Word { float n; };

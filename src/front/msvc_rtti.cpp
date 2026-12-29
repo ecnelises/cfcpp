@@ -2,6 +2,7 @@
 #include "front/dispatch.hpp"
 #include "front/lower.hpp"
 #include "front/msvc.hpp"
+#include "ir/msvc_rtti.hpp"
 #include <algorithm>
 #include <map>
 
@@ -147,7 +148,7 @@ void emit_microsoft_type(Context &ctx, ir::Module &module, Ty type,
     if (object.bytes.size() < 24)
       object.bytes.resize(24);
     if (ctx.opt.windows_sdk)
-      object.fixups.push_back({0, "??_7type_info@@6B@"});
+      object.fixups.push_back({0, ir::msvc::type_info_table});
     else if (info.fixups.front().offset == 0)
       object.fixups.push_back(info.fixups.front());
   }

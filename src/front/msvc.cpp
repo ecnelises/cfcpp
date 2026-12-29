@@ -53,6 +53,10 @@ struct Decoration {
 
   void scope(string name, const string *type_owner = nullptr) {
     while (valid && !name.empty()) {
+      // The Microsoft CRT declares type_info in the global namespace
+      // and makes the same type available as std::type_info.
+      if (name == "std::type_info")
+        name = "type_info";
       // Preserve the full lookup key until we resolve a class
       // specialization. The provider prefix is never an identifier.
       if (ctx.modules && name.starts_with("__cf_module_") &&
