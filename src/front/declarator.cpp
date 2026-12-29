@@ -187,7 +187,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only) {
     if (take("explicit")) {
       spec.explicit_ctor = true;
       if (take("(")) {
-        spec.explicit_ctor = constant(ctx, expression());
+        spec.explicit_ctor = constant_condition(expression());
         need(")");
       }
       continue;
@@ -684,7 +684,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
         }
         bool no_throw = take("noexcept");
         if (no_throw && take("(")) {
-          no_throw = constant(ctx, expression());
+          no_throw = constant_condition(expression());
           need(")");
         }
         if (take("->")) {

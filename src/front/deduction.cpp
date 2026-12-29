@@ -547,7 +547,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         if (g.take("explicit")) {
           explicit_guide = true;
           if (g.take("(")) {
-            explicit_guide = constant(ctx, g.boolean(g.expression()));
+            explicit_guide = g.constant_condition(g.expression());
             g.need(")");
           }
           if (copy && !list_init && explicit_guide)

@@ -67,7 +67,8 @@ struct Parser::ConversionEvent : SemanticEvent {
       if (source->type)
         row()["source_type"] = source->type->name;
       row()["target_type"] = target->name;
-      row()["contextual_bool"] = mode == Conversion::Condition;
+      row()["contextual_bool"] = mode == Conversion::Condition ||
+                                 mode == Conversion::ConstantCondition;
       if (mode == Conversion::Direct || mode == Conversion::DirectList ||
           mode == Conversion::CopyList)
         row()["initialization"] = mode == Conversion::Direct ? "direct"
@@ -154,9 +155,13 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                               ConversionEvent &trace) {
   bool named = mode == Conversion::StaticCast;
   bool explicit_cast = named || mode == Conversion::Explicit;
-  bool converted = mode == Conversion::ConvertedConstant;
-  bool direct = !converted && mode != Conversion::Implicit &&
-                mode != Conversion::CopyList;
+  bool converted = mode == Conversion::ConvertedConstant ||
+                   mode == Conversion::ConstantCondition;
+  // Both kinds of contextual bool conversion consider explicit
+  // conversion functions. The constant form also checks the conversion
+  // from the selected function's result.
+  bool direct = mode != Conversion::ConvertedConstant &&
+                mode != Conversion::Implicit && mode != Conversion::CopyList;
   bool list = mode == Conversion::DirectList || mode == Conversion::CopyList;
   if (e->kind == N::Init && !e->type) {
     trace.step("list-initialization", "dcl.init.list");

@@ -1784,7 +1784,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     condition.friend_class = friend_class;
     condition.self = self;
     condition.template_depth = template_depth;
-    current.no_throw = constant(ctx, condition.expression());
+    current.no_throw = condition.constant_condition(condition.expression());
     if (!condition.done())
       condition.error("trailing tokens in exception specification");
   }

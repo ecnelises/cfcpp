@@ -256,7 +256,7 @@ Spec Parser::member_specifiers() {
     else if (take("explicit")) {
       spec.explicit_ctor = true;
       if (take("(")) {
-        spec.explicit_ctor = constant(ctx, boolean(expression()));
+        spec.explicit_ctor = constant_condition(expression());
         need(")");
       }
     } else if (take("inline"))

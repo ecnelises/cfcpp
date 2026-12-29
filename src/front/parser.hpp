@@ -575,6 +575,7 @@ class Parser {
   enum class Conversion {
     Implicit,
     ConvertedConstant,
+    ConstantCondition,
     Explicit,
     StaticCast,
     Condition,
@@ -594,6 +595,12 @@ class Parser {
   Expr named_cast(const Token &op, Expr value, Ty target);
   Expr boolean(Expr value) {
     return convert(value, ty[K::Bool], Conversion::Condition);
+  }
+  // [expr.const] Unlike an ordinary condition, an explicit-specifier
+  // or noexcept-specifier needs a converted constant expression.
+  bool constant_condition(Expr value) {
+    return constant(ctx, convert(value, ty[K::Bool],
+                                 Conversion::ConstantCondition)) != 0;
   }
   // Nested tests of a converting constructor admit only standard
   // conversions for its argument ([over.best.ics]).

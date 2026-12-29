@@ -234,8 +234,6 @@ bool Parser::is_noexcept(Function *method) {
         return condition.expression();
       ValueSubstitution env{ctx, *saved.semantic_def, condition.scopes.back(),
                             entry.self, saved.owner};
-      if (!method->pattern || !method->pattern->func_pattern)
-        return env.expression(*saved.semantic_body);
       // Parameter scope includes the noexcept-specifier. Use the same
       // positional bindings and packs as a trailing constraint.
       FunctionBindings args(ctx, *method, env.definition, env.scope);
@@ -244,7 +242,7 @@ bool Parser::is_noexcept(Function *method) {
       return env.expression(*saved.semantic_body);
     };
     auto expr = evaluate();
-    method->no_throw = constant(ctx, condition.boolean(expr));
+    method->no_throw = condition.constant_condition(expr);
     if (!condition.done())
       condition.error("trailing tokens in exception specification");
   } catch (const Error &) {

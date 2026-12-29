@@ -6329,6 +6329,62 @@ positive = ["templates/qualified-friend-local-constraint"]
 negative = ["diagnostics/qualified-friend-different-constraint", "diagnostics/qualified-friend-local-constraint-change", "diagnostics/qualified-friend-added-constraint", "diagnostics/qualified-friend-missing-constraint"]
 boundary = ["templates/qualified-friend-renamed-constraint"]
 
+[noexcept-contextual-scalar]
+clause = "except.spec"
+claim = "Check the actual constant value and the permitted conversion sequence in a noexcept-specifier, including function types and lambdas."
+support = "partial"
+positive = ["language/constant-spec-noexcept-zero", "language/constant-spec-type-one", "language/constant-spec-lambda-enum"]
+negative = ["diagnostics/constant-spec-noexcept-negative", "diagnostics/constant-spec-type-integer", "diagnostics/constant-spec-lambda-integer", "diagnostics/constant-spec-type-floating", "diagnostics/constant-spec-noexcept-enum", "diagnostics/constant-spec-noexcept-scoped", "diagnostics/constant-spec-noexcept-chosen-wide", "diagnostics/constant-spec-noexcept-unsigned-wide", "diagnostics/constant-spec-noexcept-element"]
+boundary = ["language/constant-spec-noexcept-cast", "language/constant-spec-noexcept-chosen", "language/constant-spec-noexcept-logical"]
+
+[noexcept-contextual-pointer]
+clause = "except.spec"
+claim = "Distinguish pointer conditions inside the operand from implicit narrowing to bool in the exception specification itself."
+support = "partial"
+positive = ["language/constant-spec-noexcept-direct-bool"]
+negative = ["diagnostics/constant-spec-noexcept-address", "diagnostics/constant-spec-type-null-pointer", "diagnostics/constant-spec-lambda-member-pointer", "diagnostics/constant-spec-noexcept-function-pointer", "diagnostics/constant-spec-noexcept-string", "diagnostics/constant-spec-noexcept-array"]
+boundary = ["language/constant-spec-noexcept-index"]
+
+[noexcept-contextual-udc]
+clause = "except.spec"
+claim = "Select conversion functions in contextual bool conversion and validate the constant evaluation and the following standard conversion."
+support = "partial"
+positive = ["language/constant-spec-noexcept-explicit-bool", "language/constant-spec-type-explicit-false", "language/constant-spec-lambda-explicit-bool", "language/constant-spec-noexcept-int-result", "language/constant-spec-noexcept-rank-bool"]
+negative = ["diagnostics/constant-spec-noexcept-int-result-wide", "diagnostics/constant-spec-type-int-result-wide", "diagnostics/constant-spec-noexcept-int-ref-wide", "diagnostics/constant-spec-noexcept-float-result", "diagnostics/constant-spec-noexcept-pointer-result", "diagnostics/constant-spec-noexcept-explicit-int", "diagnostics/constant-spec-noexcept-ambiguous", "diagnostics/constant-spec-noexcept-deleted-best", "diagnostics/constant-spec-lambda-deleted", "diagnostics/constant-spec-noexcept-runtime", "diagnostics/constant-spec-noexcept-runtime-cleanup"]
+boundary = ["language/constant-spec-noexcept-rank-false", "language/constant-spec-noexcept-bool-ref", "language/constant-spec-noexcept-int-ref", "language/constant-spec-noexcept-cleanup"]
+
+[conditional-explicit-conversions]
+clause = "dcl.fct.spec"
+claim = "Apply the contextual constant bool conversion to both constructors and conversion functions, and retain the effect on implicit initialization."
+support = "partial"
+positive = ["templates/constant-spec-constructor-zero", "templates/constant-spec-conversion-one", "templates/constant-spec-constructor-bool", "templates/constant-spec-conversion-bool"]
+negative = ["diagnostics/constant-spec-constructor-wide", "diagnostics/constant-spec-conversion-negative", "diagnostics/constant-spec-constructor-floating", "diagnostics/constant-spec-conversion-address", "diagnostics/constant-spec-constructor-null-pointer", "diagnostics/constant-spec-conversion-member-pointer", "diagnostics/constant-spec-constructor-enum-wide", "diagnostics/constant-spec-constructor-scoped", "diagnostics/constant-spec-conversion-int-result-wide", "diagnostics/constant-spec-constructor-explicit-int", "diagnostics/constant-spec-conversion-deleted", "diagnostics/constant-spec-constructor-runtime"]
+boundary = ["templates/constant-spec-conversion-int-result", "templates/constant-spec-constructor-enum"]
+
+[conditional-explicit-templates]
+clause = "dcl.fct.spec"
+claim = "Check explicit conditions when forming class specializations and selecting a constructor template or deduction guide."
+support = "partial"
+positive = ["templates/constant-spec-constructor-dependent", "templates/constant-spec-conversion-dependent", "templates/constant-spec-constructor-template", "templates/constant-spec-guide-copy"]
+negative = ["diagnostics/constant-spec-constructor-dependent-wide", "diagnostics/constant-spec-conversion-dependent-wide", "diagnostics/constant-spec-constructor-class-use", "diagnostics/constant-spec-constructor-template-wide", "diagnostics/constant-spec-guide-copy-explicit", "diagnostics/constant-spec-guide-dependent-wide", "diagnostics/constant-spec-guide-integer", "diagnostics/constant-spec-guide-int-result"]
+boundary = ["templates/constant-spec-guide-bool", "templates/constant-spec-guide-dependent"]
+
+[noexcept-dependent-use]
+clause = "except.spec"
+claim = "Delay a dependent exception specification until needed, then convert the substituted operand in the specialization context."
+support = "partial"
+positive = ["templates/constant-spec-function-template", "templates/constant-spec-alias-template", "templates/constant-spec-method-add", "templates/constant-spec-method-qualified", "templates/constant-spec-method-field"]
+negative = ["diagnostics/constant-spec-function-template-wide", "diagnostics/constant-spec-alias-template-wide", "diagnostics/constant-spec-method-integer", "diagnostics/constant-spec-method-add-wide", "diagnostics/constant-spec-method-size", "diagnostics/constant-spec-method-injected", "diagnostics/constant-spec-method-qualified-wide", "diagnostics/constant-spec-method-field-wide"]
+boundary = ["templates/constant-spec-method-cast", "templates/constant-spec-unused-method", "templates/constant-spec-unused-sum", "templates/constant-spec-unused-qualified"]
+
+[noexcept-special-members-constant]
+clause = "except.spec"
+claim = "Validate substituted constant exception conditions on constructors, destructors and defaulted special members and comparisons."
+support = "partial"
+positive = ["templates/constant-spec-special-ctor", "templates/constant-spec-special-dtor"]
+negative = ["diagnostics/constant-spec-special-ctor-wide", "diagnostics/constant-spec-special-dtor-wide", "diagnostics/constant-spec-special-assignment-wide", "diagnostics/constant-spec-special-equality-wide"]
+boundary = ["templates/constant-spec-special-equality", "templates/constant-spec-special-assignment"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

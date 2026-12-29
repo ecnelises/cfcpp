@@ -262,8 +262,7 @@ void Parser::instantiate_methods(const Template &def,
   };
   auto explicit_specifier = [&](const auto &decl) {
     return decl.explicit_expr
-               ? constant(ctx,
-                          boolean(members.expression(*decl.explicit_expr))) != 0
+               ? constant_condition(members.expression(*decl.explicit_expr))
                : decl.is_explicit;
   };
   // Use the same specialization and constraint identity as an out-of-class
@@ -299,11 +298,15 @@ void Parser::instantiate_methods(const Template &def,
   // specifications during class completion.
   auto selected = [&](Function &f, const auto &decl) {
     f.explicit_noexcept = decl.is_noexcept || bool(decl.noexcept_expr);
-    f.no_throw =
-        decl.noexcept_expr
-            ? constant(ctx, boolean(members.expression(*decl.noexcept_expr))) !=
-                  0
-            : decl.is_noexcept;
+    f.no_throw = decl.is_noexcept;
+    if (decl.noexcept_expr) {
+      FunctionBindings args(ctx, f, def, scopes.back());
+      auto env = members;
+      env.self = f.self;
+      env.parameters = &args.parameters;
+      env.arguments = &args;
+      f.no_throw = constant_condition(env.expression(*decl.noexcept_expr));
+    }
     return introduce(f, decl.constraint_expr, true);
   };
   auto constrained_overload = [&](Function &f, const auto &decl) {

@@ -3402,7 +3402,7 @@ bool Parser::fixed_explicit(const Template &def) const {
   if (std::ranges::any_of(p.scopes,
                           [](const Scope &s) { return !s.packs.empty(); }))
     p.expand_packs();
-  return constant(ctx, p.boolean(p.expression()));
+  return p.constant_condition(p.expression());
 }
 
 // An out-of-class definition supplied after first use must follow the
