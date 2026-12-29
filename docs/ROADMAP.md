@@ -29,6 +29,13 @@ library requirement with a reproducible example.
   [both Windows x64 profiles](windows.md#bootstrap-audit) with MSVC and
   the Windows SDK. Record translation, stage linking, execution and
   byte-for-byte reproducibility separately.
+* [x] Require explicit Windows x64 ABI names and recover the original
+  target when reading older IR, module interfaces and definition indexes.
+  Check the [CL driver](windows.md#driver-options) with mixed objects and
+  the CMake client with transitive header changes.
+* [ ] Test whole projects with generated sources, response files and
+  named modules. Verify that changing an imported interface rebuilds
+  its consumers and leaves unrelated units alone.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
@@ -60,6 +67,10 @@ library requirement with a reproducible example.
 * [x] Link a [closed LLVM Support program](windows.md#linking-a-closed-llvm-program)
   from independent IR files. Compare APInt arithmetic, StringRef searches
   and JSON UTF handling with an executable linked to the full cl archive.
+* [x] Run the [LLVM container client](../tests/llvm-containers.cpp)
+  with both Windows ABIs, all three editions and two optimization levels.
+* [ ] Complete a JSON parse and error-reporting client with LLVM's Windows
+  path implementation and independently compiled signal handling.
 * [x] Check [out-of-line member classes and deferred definitions](status.md#class-template-completion-and-assignment)
   before the private fragment, at translation unit completion and in
   contexts that need a result immediately.

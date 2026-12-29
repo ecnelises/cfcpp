@@ -45,18 +45,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `c18b78f0`
-has 975 entries, 140 implemented and 835 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) at `3d113bbb`
+has 979 entries, 140 implemented and 839 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 12,819 | 1,559 / 2,464 | 92 | 691 |
-| C++23 | 14,092 | 1,782 / 3,003 | 123 | 729 |
-| C++26 | 16,706 | 2,143 / 3,460 | 137 | 835 |
+| C++20 | 12,882 | 1,559 / 2,464 | 92 | 695 |
+| C++23 | 14,155 | 1,782 / 3,003 | 123 | 733 |
+| C++26 | 16,769 | 2,143 / 3,460 | 137 | 839 |
 
-There are 16,812 distinct files. A clause label can cover many rules,
+There are 16,875 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,64 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Windows checkpoints before and after the target rename
+
+All figures in this section identify the snapshot that ran. Test sets
+overlap. Each executable case ran at O0 and O2 on cfcpp. A reference
+observation covers one edition and case.
+
+| Snapshot and result | C++20 | C++23 | C++26 | Total |
+| --- | ---: | ---: | ---: | ---: |
+| `84963844` GNU ABI pass | 19,387 | 21,621 | 26,071 | 67,079 |
+| `84963844` MSVC ABI pass | 19,380 | 21,614 | 26,064 | 67,058 |
+| `84963844` MSVC ABI execution error | 7 | 7 | 7 | 21 |
+| `4e9cae44` VM pass | 21,569 | 23,895 | 28,560 | 74,024 |
+| `4e9cae44` cl reference pass | 10,474 | 11,612 | 11,929 | 34,015 |
+| cl reference mismatch | 1,382 | 1,471 | 3,298 | 6,151 |
+| cl reference error | 21 | 21 | 126 | 168 |
+| cl reference skip | 146 | 146 | 403 | 695 |
+
+The native run covered 15,064 sources. Both targets passed 8,609
+translation and 1,582 verification checks. The GNU profile executed
+56,888 cases and the MSVC profile executed 56,867. The remaining 21
+encountered WinError 225 at launch in the same five cases as the
+[earlier native run](#complete-vm-windows-and-reference-runs-at-231fccb7).
+There were no mismatches or skips. The report marked 72 observations
+with restricted link creation. These checks give no evidence for the
+inaccessible operations.
+
+The VM run covered 16,439 sources, with 63,052 executions, 9,390
+translation checks and 1,582 verification checks. All passed. The
+separate MSVC 19.52 reference used 15,862 sources and recorded 41,029
+observations. Mismatches include 894 execution results. Errors include
+138 prerequisite unit failures. The runner recorded 14 timeouts with a
+120-second limit. Each discrepancy needs a check against the applicable
+wording and target library.
+
+At `3d113bbb` all 15 Windows CTest entries passed in an x64 Developer
+PowerShell. These include independent modules, the new CMake client,
+native CRT tests and mixed compiler links. Separate driver, IR, translation
+and backend tests reported 118 tests with 13 skipped subtests.
+The conformance runner's own tests reported 79 tests with one skip.
+The driver also read artifacts generated at `eaa67087` using the previous
+target label. Both module formats, an ODR index and a linked IR program
+were checked in the matching and conflicting profiles.
+
+### Lambda lookup and cast notation
+
+The lambda name binding checks at `5aea4914` exercise parameters with
+the same spelling as an outer type, unevaluated references to enclosing
+locals, capture access and declared types. The 29 cases passed 486
+observations across the VM and both Windows targets, plus 87 reference
+checks with cl. In particular the compiler can again translate the
+preprocessor's lambda that names a parameter `path`.
+
+At `aaf3cc9c`, 34 cast notation cases passed 522 cfcpp observations.
+MSVC matched 96 of 102 reference checks. The group includes direct
+storage identity, address adjustment through a private base, conversion
+to references and attempts to bind to a temporary. The correction also
+affects the C++26 temporary-return check in SDK headers.
 
 ## Function declarations and language linkage
 

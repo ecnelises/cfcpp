@@ -58,6 +58,30 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Windows driver and compiler interoperability
+
+The [command-line guide](windows.md#driver-options) covers two input
+syntaxes. `cfcpp` accepts a subset of GCC and Clang flags. `cfcpp-cl`
+selects the MSVC ABI and a subset of CL flags for x64. Specify
+`x86_64-windows-gnu` or `x86_64-windows-msvc` when passing an x64 Windows
+target. Old GNU object metadata remains readable. Converting the target
+name does not convert an object between ABIs.
+
+The driver records preprocessing inputs for Ninja and Make, including
+successful header and embed probes and imported interfaces. It handles
+ordinary and CL response files separately. The [MSVC tests](../tests/msvc.py)
+exchange objects and library archives in both directions with the same
+CL options. The [CMake test](../tests/driver_cmake.py) exercises transitive
+header invalidation. Project-specific compiler checks, debug runtime
+selection and arbitrary build flags remain open.
+
+The Microsoft x64 guest path can replay selected native dynamic casts
+with virtual bases, ambiguous paths and failed reference casts. Eighteen
+replays that previously stopped at an unresolved runtime entry completed
+after `e4443556`. These checks exercise the guest representation of
+the type descriptors. Mixed native objects and DLLs have separate
+RTTI tests. Unwinding a C++ exception between runtimes remains open.
+
 ## Function declarations
 
 A typedef with a function declarator now retains the return type,

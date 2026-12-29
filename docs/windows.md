@@ -420,6 +420,7 @@ python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/bu
 | cfcpp `ffaa91bc` | 6/6 | 123/165 | 3/5 |
 | cfcpp `73f23b07` | 6/6 | 132/165 | 3/5 |
 | cfcpp `46e4457a` | 6/6 | 138/165 | 3/5 |
+| cfcpp with SDK headers | 6/6 | 152/165 | 3/5 |
 | MSVC 19.52 | 6/6 | 165/165 | 5/5 |
 
 The runs from `b2890ee2` used identical source, configuration and project file
@@ -464,6 +465,21 @@ need `windows.h` and one that needs `objbase.h` in this configuration.
 Supplying SDK search paths separately reached additional declarations
 in those headers.
 
+The SDK-enabled profile is opt-in. In Developer PowerShell add
+`--windows-sdk` to the cfcpp object command. The harness adds the
+installed header paths after the target library, enables Windows
+extensions, defines `NOMINMAX` and selects LLVM's `unistd.h` path.
+It leaves compiler identity macros alone. See the
+[profile flags](../tests/llvm_objects.py) for the additional architecture
+and wide character macros on the GNU ABI.
+
+A run with compiler SHA-256 prefix `9027d6916bfa` produced 161 verified
+objects with this profile. Files newly covered include `Process.cpp`,
+`Threading.cpp`, `COM.cpp` and `LockFileManager.cpp`. Thirteen C++
+files and two C files still failed. The latter were translated as C++.
+This run includes a change of SDK configuration relative to the
+147-object result.
+
 Four clients using UTF conversion, UTF repair, JSON and APInt compiled.
 All four links still required missing definitions from other units,
 including `raw_ostream` and LLVM error handling. The same clients linked
@@ -499,6 +515,19 @@ unreferenced definitions before object generation. It leaves ordinary
 archive linking as an independent check. A separate JSON parser client
 with 13 IR units still required 16 definitions, including stream and
 error handling routines, after selection. It did not execute.
+
+Use `--profile containers` with the same program driver for the
+[SmallVector and StringMap client](../tests/llvm-containers.cpp).
+This profile uses `NDEBUG` for the client and the cfcpp Support units.
+The client linked against the reference archive supplies the expected
+bytes. With compiler SHA-256 prefix `9027d6916bfa`, each of the 12 builds
+matched all 2,561 output lines, or 36,934 bytes per executable.
+
+A larger JSON parse link at `663afa5a` used 23 Support units including
+`Signals.cpp`, `Process.cpp` and `Threading.cpp`. The remaining three
+unresolved references were `fs::status`, `fs::remove` and
+`windows::UTF8ToUTF16` from the Windows path implementation.
+That link did not produce an executable.
 
 ## System headers and layout
 
