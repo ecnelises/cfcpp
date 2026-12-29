@@ -39,6 +39,12 @@ library requirement with a reproducible example.
 * [ ] Review remaining language and library requirements by edition.
   Record diagnostics, object lifetime and exception guarantees as well
   as successful calls. Keep provisional draft features identifiable.
+* [x] Compile, archive and run [LLVMDemangle](windows.md#building-llvmdemangle)
+  on both Windows x64 targets across all three editions. Compare API
+  results against MSVC and upstream expected strings separately.
+* [ ] Extend the unmodified LLVM build through Support. Track C and C++
+  inputs separately and distinguish object generation from linking
+  and running an independent client.
 * [ ] Reduce remaining external discrepancies into reviewed requirements.
   Increase the share of consumers executed with unmodified headers.
   Run a stable self-hosted compiler through the complete clause suite.

@@ -291,6 +291,13 @@ used as a percentage of language or library conformance.
 
 ## Run external tests and consumers
 
+For a local LLVM checkout on Windows, follow the
+[LLVMDemangle test](windows.md#building-llvmdemangle). It records
+source digests and input and output hashes per API. Distinguish
+comparisons against a separately built MSVC client from comparisons
+against expected strings in the libc++abi source tree. This optional
+run uses local inputs outside the pinned selection below.
+
 ~~~sh
 make upstream UPSTREAM_FLAGS='--fetch --standards 23 --timeout 100 --memory-mib 1300 --progress 1'
 make upstream UPSTREAM_FLAGS='--timeout 100 --memory-mib 1300 --progress 5'

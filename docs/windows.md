@@ -224,6 +224,42 @@ code page defaults. The [driver test](../tests/windows.py) reads the
 PE32+ stack reserve, round-trips a Unicode argument and rejects a
 manifest that aliases the output.
 
+## Building LLVMDemangle
+
+A configured LLVM tree provides `include/llvm/Config/llvm-config.h`.
+Use Python 3.11 or later and an x64 Developer PowerShell with `cl`,
+`lib` and `link` on PATH. Pass the checkout root that contains both
+`llvm` and `libcxxabi`. The [test](../tests/llvm_demangle.py) builds
+the component and a separate [client](../tests/llvm-demangle.cpp)
+in temporary directories. No LLVM object or library is reused.
+
+```powershell
+python -B tests/llvm_demangle.py --bin build-win/bin --source ../llvm/llvm-project --build ../llvm/build --standards 20 23 26 --json build-win/llvm-demangle.json
+```
+
+With cfcpp `437540da` and LLVM `f26360f2150e`, all six unmodified
+translation units compiled in each of twelve configurations. Both x64
+targets built an archive, linked the client and ran it for C++20,
+C++23 and C++26 at both optimization levels (0 and 2). The reference
+build used MSVC 19.52 in C++20 mode with `/Od /MD /GR-`. Each build
+performed the following checks.
+
+| API | Inputs | Distinct inputs | Comparison |
+| --- | ---: | ---: | --- |
+| `demangle` | 1,450 | 1,428 | Text against the MSVC build |
+| `microsoftDemangle` | 1,296 | 1,274 | Text, consumed length and status against MSVC with `MSDF_NoCallingConvention` |
+| `itaniumDemangle` | 29,917 | 29,416 | Text against the active libc++abi table |
+| `ItaniumPartialDemangler` | 29,917 | 29,416 | Parsing, size including the terminator and the same expected text |
+
+All 750,960 cfcpp observations matched. The first two rows use names
+from `llvm/test/Demangle/*.test` including invalid names. The last two
+share the [initializer table](../tests/llvm-cases.cpp) compiled by
+MSVC. Counts overlap across APIs and builds. The six
+`x86_64-windows` links reported LNK4210 with the [custom
+startup](#linking). The six Microsoft ABI links did not. This test
+does not exercise all LLVM command-line options, run lit or build a
+complete toolchain.
+
 ## Windows declarations
 
 For Windows targets, an explicit SDK or user include directory takes
