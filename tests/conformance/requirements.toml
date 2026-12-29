@@ -7419,6 +7419,22 @@ positive = ["language/lambda-binding-reference", "language/lambda-binding-copy-r
 negative = ["diagnostics/lambda-binding-evaluated-missing", "diagnostics/lambda-binding-const-copy"]
 boundary = ["language/lambda-binding-local", "language/lambda-binding-empty", "language/lambda-binding-sizeof", "language/lambda-binding-no-default", "language/lambda-binding-requires"]
 
+[reference-cast-storage]
+clause = "expr.cast"
+claim = "An explicit conversion in cast notation to a reference that requires reinterpretation preserves the original storage and has the requested value category."
+support = "partial"
+positive = ["language/reference-cast-unsigned", "language/reference-cast-signed", "language/reference-cast-pointer", "language/reference-cast-array", "language/reference-cast-alias", "language/reference-cast-first-member", "language/reference-cast-template"]
+negative = ["diagnostics/reference-cast-prvalue", "diagnostics/reference-cast-converted", "diagnostics/reference-cast-object", "diagnostics/reference-cast-bit-field", "diagnostics/reference-cast-constant"]
+boundary = ["language/reference-cast-classes", "language/reference-cast-flags", "language/reference-cast-incomplete", "language/reference-cast-functions", "language/reference-cast-volatile"]
+
+[reference-cast-priority]
+clause = "expr.cast"
+claim = "Cast notation selects qualification, reference initialization and class adjustments before reinterpretation when those earlier interpretations are available."
+support = "partial"
+positive = ["language/reference-cast-cv-reinterpret", "language/reference-cast-const", "language/reference-cast-upcast", "language/reference-cast-downcast", "language/reference-cast-private", "language/reference-cast-explicit", "language/reference-cast-value"]
+negative = ["diagnostics/reference-cast-static", "diagnostics/reference-cast-qualification", "diagnostics/reference-cast-reinterpret", "diagnostics/reference-cast-virtual", "diagnostics/reference-cast-implicit"]
+boundary = ["language/reference-cast-temporary", "language/reference-cast-const-unsigned", "language/reference-cast-rvalue", "language/reference-cast-category", "language/reference-cast-class-temporary"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

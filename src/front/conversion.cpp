@@ -218,6 +218,43 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   if (to->ref()) {
     Ty t = to->elem;
     int cost = rank(e, to);
+    if (mode == Conversion::Explicit && cost >= 99 && !e->bit_field()) {
+      // [expr.cast] Try qualification and class adjustments before
+      // reinterpretation. An unambiguous base may be inaccessible here.
+      // Neither reinterpret_cast nor a final const_cast creates a copy.
+      auto from = e->type;
+      if (e->lvalue || e->xvalue) {
+        auto bind = [&](Expr object, const char *kind) {
+          auto result = ctx.make(N::Cast, loc, t, {object}, kind);
+          result->lvalue = to->k == K::Ref || t->k == K::Fn;
+          result->xvalue = !result->lvalue;
+          return result;
+        };
+        if (similar_types(from, t)) {
+          trace.step("qualification", "expr.const.cast");
+          return bind(e, "const");
+        }
+        if (from->object() && t->object()) {
+          complete_class(t, loc);
+          auto up = from->record->offset_to(t->record, false);
+          auto down = t->record->offset_to(from->record, false);
+          if (up == -2 || down == -2)
+            diagnostic(loc, "ambiguous base in cast", "E.class.conversion");
+          if (up >= 0 || down >= 0) {
+            if (down >= 0 && t->record->virtual_at(down, from->record))
+              diagnostic(loc, "static downcast through a virtual base",
+                         "E.cast.virtual-base");
+            trace.step("base-adjustment", "expr.cast");
+            return bind(base_cast(e, t, up >= 0 ? up : -down), "reference");
+          }
+        }
+        trace.step("reinterpretation", "expr.reinterpret.cast");
+        return bind(e, "reinterpret");
+      }
+      if (to->k == K::Ref && (!t->is_const || t->is_volatile))
+        diagnostic(loc, "cannot cast a prvalue to '" + to->name + "'",
+                   "E.type.reference");
+    }
     if (named && cost >= 99 && !static_reference(e, to))
       diagnostic(loc,
                  "invalid static_cast from '" + e->type->name + "' to '" +
