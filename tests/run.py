@@ -184,6 +184,54 @@ int main(){return last;}"""
                 failure = tool("", "--json", "-fsyntax-only", option, ok=False)
                 self.assertIn("missing argument", json.loads(failure)["message"])
 
+    def test_system_throw_specifications(self):
+        # The Windows SDK uses the pre-C++20 exception specification.
+        # Translate it only after macro expansion in the system header.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sdk").mkdir()
+            header = """#define SAFE throw()
+#line 20 "user.cpp"
+using Handler = int (*)() SAFE;
+inline int get() SAFE {return 42;}
+struct A { int read() const & throw(
+) {return get();} };
+template<class T> T echo(T t) SAFE {return t;}
+inline int maybe(bool b) { if (b) throw 1; return get(); }
+"""
+            (root / "sdk/old.h").write_text(header)
+            (root / "sdk/dynamic.h").write_text("int f() throw(int);")
+            (root / "user.h").write_text('#line 1 "sdk/old.h"\nint f() throw();')
+            check = """
+int get() noexcept;
+static_assert(noexcept(get()));
+static_assert(noexcept(A{}.read()));
+static_assert(noexcept(echo(42)));
+static_assert(!noexcept(maybe(false)));
+int run() { Handler h=&get; return h(); }
+"""
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for option in ("-isystem", "-idirafter"):
+                    flags = ("--target=" + target, option, "sdk")
+                    for year in (20, 23, 26):
+                        for line in ("#include <old.h>", "import <old.h>;"):
+                            with self.subTest(target=target, option=option, year=year, line=line):
+                                tool("", *flags, f"-std=c++{year}", "-fsyntax-only", "-",
+                                     cwd=root, input=line + "\n" + check)
+                    pp = tool("", *flags, "-E", "-", cwd=root, input="#include <old.h>\n")
+                    self.assertIn("throw()", "".join(pp.split()))
+                    self.assertNotIn("noexcept", pp)
+                    for source in ("int f() throw();", "#include <dynamic.h>",
+                                   "#include <../user.h>", "#include <old.h>\nint outside() SAFE;",
+                                   "#include <old.h>\nint get() noexcept(false);"):
+                        tool("", *flags, "-fsyntax-only", "-", cwd=root, input=source, ok=False)
+                    tool("", *flags, "-fsyntax-only", "sdk/old.h", cwd=root, ok=False)
+                tool("", "--target=" + target, "-I", "sdk", "-fsyntax-only", "-",
+                     cwd=root, input="#include <old.h>\n", ok=False)
+            for target in ("vm", "x86_64-linux", "aarch64-darwin"):
+                tool("", "--target=" + target, "-isystem", "sdk", "-fsyntax-only", "-",
+                     cwd=root, input="#include <old.h>\n", ok=False)
+
     def test_system_header_macros(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

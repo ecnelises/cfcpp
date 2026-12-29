@@ -20,6 +20,8 @@ struct Preprocessed {
   // changed. Dependency scans retain their results, including misses.
   vector<Json> queries;
   bool windows_x64 = false;
+  // Offsets after macro expansion. Keep original spellings for -E.
+  vector<size_t> system_throws;
   string text() const { return render(tokens, false, true); }
   Tokens parser_tokens() const;
 };

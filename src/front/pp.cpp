@@ -352,6 +352,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   };
   vector<Group> groups;
   Tokens pending;
+  const bool windows_system = result.windows_x64 && system_header();
   auto flush = [&] {
     if (pending.empty())
       return;
@@ -359,6 +360,10 @@ void Preprocessor::file(const fs::path &path, string_view source) {
     if (library_body)
       for (auto &token : out)
         token.library_body = true;
+    if (windows_system)
+      for (size_t i = 0; i < out.size(); ++i)
+        if (out[i].is("throw"))
+          result.system_throws.push_back(result.tokens.size() + i);
     result.tokens.insert(result.tokens.end(),
                          std::make_move_iterator(out.begin()),
                          std::make_move_iterator(out.end()));
@@ -505,8 +510,32 @@ Preprocessed Preprocessor::run(const fs::path &path) {
 }
 Tokens Preprocessed::parser_tokens() const {
   Tokens out;
-  for (auto t : tokens)
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto t = tokens[i];
     if (t.kind != Kind::Newline) {
+      // [diff.cpp17.except] The Microsoft SDK still emits an empty dynamic
+      // exception specification for some toolchains. Only the expanded
+      // tokens of a physical system header may use the old spelling.
+      if (t.is("throw") && !out.empty() &&
+          std::binary_search(system_throws.begin(), system_throws.end(), i)) {
+        auto next = [&](size_t pos) {
+          while (pos < tokens.size() && tokens[pos].kind == Kind::Newline)
+            ++pos;
+          return pos;
+        };
+        auto &prev = out.back();
+        auto open = next(i + 1);
+        if (open < tokens.size() && tokens[open].is("(") &&
+            (prev.is(")") || prev.is("const") || prev.is("volatile") ||
+             prev.is("&") || prev.is("&&") || prev.is("]") ||
+             prev.is("mutable"))) {
+          auto close = next(open + 1);
+          if (close < tokens.size() && tokens[close].is(")")) {
+            t.text = "noexcept";
+            i = close;
+          }
+        }
+      }
       // On Windows x64 these calling conventions denote the same
       // function type, including in a pointer or a template argument.
       // Normalize after macro expansion so -E, # and ## see the spelling.
@@ -534,6 +563,7 @@ Tokens Preprocessed::parser_tokens() const {
       }
       out.push_back(std::move(t));
     }
+  }
   return out;
 }
 } // namespace cf::front
