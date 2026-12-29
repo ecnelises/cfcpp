@@ -142,6 +142,77 @@ int main() {
                  "-o", output, "-", input=source)
             self.assertEqual(json.loads(tool("vm", output))["result"], 42)
 
+    def test_system_include_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, value in (("user headers", 1), ("sys a", 2), ("sys b", 4),
+                                ("res/c++/include", 8), ("after a", 16), ("after b", 32)):
+                folder = root / name
+                folder.mkdir(parents=True)
+                (folder / "order.h").write_text(f"#define VALUE {value}\n")
+            (root / "order.h").write_text("#define VALUE 64\n")
+            (root / "after b/last.h").write_text("constexpr int last = 42;\n")
+            source = "#include <order.h>\nint main(){return VALUE;}"
+            (root / "main.cpp").write_text(source)
+            system = ["-isystem", "sys a", "-isystemsys b"]
+            after = ["-idirafter", "after a", "-idirafterafter b"]
+            cases = [
+                (after + system + ["-I", "user headers"], 1),
+                (after + system, 2),
+                (after + system[2:], 4),
+                (after, 8),
+                (after + ["-nostdinc"], 16),
+                (after[2:] + ["-nostdinc"], 32),
+                (after + system + ["-nostdinc"], 2),
+            ]
+            for flags, expected in cases:
+                with self.subTest(flags=flags):
+                    result = tool("", "--run", "--json", "--resource-dir=res", *flags,
+                                  "main.cpp", cwd=root)
+                    self.assertEqual(json.loads(result)["result"], expected)
+            (root / "main.cpp").write_text(source.replace("<order.h>", '"order.h"'))
+            result = tool("", "--run", "--json", *system, *after, "main.cpp", cwd=root)
+            self.assertEqual(json.loads(result)["result"], 64)
+            source = """#if !__has_include(<last.h>)
+#error missing last.h
+#endif
+import <last.h>;
+int main(){return last;}"""
+            result = tool("", "--run", "--json", *after, "-nostdinc", "-", input=source, cwd=root)
+            self.assertEqual(json.loads(result)["result"], 42)
+            for option in ("-isystem", "-idirafter"):
+                failure = tool("", "--json", "-fsyntax-only", option, ok=False)
+                self.assertIn("missing argument", json.loads(failure)["message"])
+
+    def test_system_header_macros(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sdk").mkdir()
+            protected = ('#pragma push_macro("constexpr")\n#undef constexpr\n'
+                         '#pragma pop_macro("constexpr")\n')
+            (root / "sdk/shield.h").write_text(protected + "constexpr int n=42;\n")
+            (root / "sdk/plain.h").write_text("#undef constexpr\n")
+            (root / "sdk/define.h").write_text('#pragma push_macro("constexpr")\n#define constexpr 1\n')
+            (root / "sdk/features.h").write_text("#define __STDC_ISO_10646__ 202012L\n")
+            (root / "escape.h").write_text('#line 1 "sdk/shield.h"\n' + protected)
+            win = ["-fsyntax-only", "--target=x86_64-windows-msvc", "--json"]
+            for option in ("-isystem", "-idirafter"):
+                flags = [option, "sdk"]
+                for directive in ("#include <shield.h>", "import <shield.h>;"):
+                    tool("", *win, *flags, "-", cwd=root,
+                         input=directive + "\nstatic_assert(n==42);")
+                tool("", "--target=vm", "-fsyntax-only", *flags, "-", cwd=root,
+                     input="#include <features.h>\nstatic_assert(__STDC_ISO_10646__==202012L);")
+                for name in ("plain.h", "define.h", "../escape.h"):
+                    msg = tool("", *win, *flags, "-", input=f"#include <{name}>\n", cwd=root, ok=False)
+                    self.assertEqual(json.loads(msg)["code"], "E.cpp.macro")
+                msg = tool("", *win, *flags, "sdk/shield.h", cwd=root, ok=False)
+                self.assertEqual(json.loads(msg)["code"], "E.cpp.macro")
+            for target, flags in (("vm", ["-isystem", "sdk"]), ("x86_64-windows", ["-I", "sdk"])):
+                failure = tool("", "--target=" + target, "-fsyntax-only", "--json", *flags, "-",
+                               cwd=root, input="#include <shield.h>\n", ok=False)
+                self.assertEqual(json.loads(failure)["code"], "E.cpp.macro")
+
 
 class IR(unittest.TestCase):
     def test_sysroot(self):

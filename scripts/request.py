@@ -51,6 +51,10 @@ def snapshot(options):
         add(Path.cwd(), name)
     project = {"roots": roots, "include": [relative(s) for s in options.include],
                "module_paths": [relative(s) for s in options.module_path]}
+    for name in ("system_include", "after_include"):
+        paths = getattr(options, name)
+        if paths:
+            project[name] = [relative(s) for s in paths]
     if options.stdlib:
         project["resources"] = "lib"
         for name in stdlib_paths():
@@ -107,6 +111,10 @@ def main():
     parser.add_argument("roots", nargs="+", help="translation units in compilation order")
     parser.add_argument("--file", action="append", default=[], help="add a header, module image or binary")
     parser.add_argument("-I", dest="include", action="append", default=[], help="header search path")
+    parser.add_argument("-isystem", dest="system_include", action="append", default=[],
+                        help="system headers before target resources")
+    parser.add_argument("-idirafter", dest="after_include", action="append", default=[],
+                        help="system headers after target resources")
     parser.add_argument("--module-path", action="append", default=[], help="module image search path")
     parser.add_argument("--stdlib", action="store_true", help="include cfcpp target headers and drafts")
     parser.add_argument("--std", choices=["c++20", "c++23", "c++26", "future"], default="c++23")

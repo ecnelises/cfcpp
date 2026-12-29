@@ -24,7 +24,24 @@ python3 scripts/request.py --std c++20 --trace-lifetime examples/range-lifetime.
   build/bin/cfcpp --request
 ```
 
-Add each header, module image or embedded file with `--file path`. The `-I` and `--module-path` options set search order only. Paths are relative to the working directory. The builder rejects absolute names, parent components, duplicate files and symlinks outside the project. With `--stdlib` it additionally includes the target C++ and runtime headers and `drafts.json` from this checkout. No host SDK files are inferred. Use `--check` to skip execution.
+Add each header, module image or embedded file with `--file path`.
+The project uses these search lists in order for angle includes,
+header units and `__has_include`. Quoted includes first try the
+directory of the including file.
+
+| Request field | Builder option | Search position |
+| --- | --- | --- |
+| `include` | `-I dir` | User headers |
+| `system_include` | `-isystem dir` | System headers before target resources |
+| `resources` | `--stdlib` | Target C++ and runtime headers |
+| `after_include` | `-idirafter dir` | System headers after target resources |
+
+The search lists and `--module-path` specify where to look within the
+snapshot. Paths are relative to the working directory. The builder
+rejects absolute names, parent components, duplicate files and symlinks
+outside the project. With `--stdlib` it includes the target headers
+and `drafts.json` from this checkout. No host SDK files are inferred.
+Use `--check` to skip execution.
 
 ## Operations
 

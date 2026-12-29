@@ -46,7 +46,8 @@ string usage() {
   -fsyntax-only a.cfodr b.cfodr  compare previously compiled definitions
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
-  -fsyntax-only  --tokens  --scan-deps  -I dir  -D key=value  -U key
+  -fsyntax-only  --tokens  --scan-deps  -D key=value  -U key
+  -I dir  -isystem dir  -idirafter dir  -nostdinc
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
   -shared [--implib=path]  build a Windows x64 DLL and import library
   --windows-manifest=path  --stack-reserve=bytes  Windows executable options
@@ -97,11 +98,12 @@ Result<void> Options::parse(int argc, char **argv) {
     string a = argv[i];
     // Normalize options taking a separate argument before dispatch. This
     // keeps a missing argument on the ordinary diagnostic path.
-    if (a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-L" ||
-        a == "-l" || a == "--entry" || a == "--proposal" ||
-        a == "--resolution" || a == "--target" || a == "--module-file" ||
-        a == "--module-path" || a == "--module-output" || a == "--odr-output" ||
-        a == "--implib" || a == "-target") {
+    if (a == "-o" || a == "-I" || a == "-isystem" || a == "-idirafter" ||
+        a == "-D" || a == "-U" || a == "-L" || a == "-l" || a == "--entry" ||
+        a == "--proposal" || a == "--resolution" || a == "--target" ||
+        a == "--module-file" || a == "--module-path" ||
+        a == "--module-output" || a == "--odr-output" || a == "--implib" ||
+        a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
@@ -300,7 +302,14 @@ Result<void> Options::parse(int argc, char **argv) {
       arguments.push_back(n);
     } else if (a.starts_with("-I"))
       include.emplace_back(a.substr(2));
-    else if (a.starts_with("-D") || a.starts_with("-U"))
+    else if (a.starts_with("-isystem") || a.starts_with("-idirafter")) {
+      bool after = a.starts_with("-idirafter");
+      auto path =
+          a.substr(after ? sizeof("-idirafter") - 1 : sizeof("-isystem") - 1);
+      if (path.empty())
+        return failure("missing argument to '" + a + "'");
+      (after ? after_include : system_include).emplace_back(path);
+    } else if (a.starts_with("-D") || a.starts_with("-U"))
       defines.emplace_back(a[1], a.substr(2));
     else if (a.starts_with("-l") || a.starts_with("-L"))
       link.push_back(a);

@@ -98,20 +98,9 @@ void Preprocessor::define(const Tokens &line) {
   size_t p = 1;
   auto has = [&](string_view s) { return p < line.size() && line[p].is(s); };
   def.function = has("(") && !line[p].space;
-  // A target C implementation can provide its reserved feature macros
-  // in a sysroot header. Use the physical include stack, never #line.
-  auto system_feature = [&] {
-    if (!name.starts_with("__STDC_") || opt.sysroot.empty() || files.size() < 2)
-      return false;
-    auto path = files.back().lexically_normal();
-    for (auto dir : {opt.sysroot / "usr/include", opt.sysroot / "include"}) {
-      auto relative = path.lexically_relative(dir.lexically_normal());
-      if (!relative.empty() && *relative.begin() != "..")
-        return true;
-    }
-    return false;
-  };
-  if (!system_feature())
+  // A target C implementation can provide reserved feature macros in
+  // designated system headers. Never use a presumed #line location.
+  if (!name.starts_with("__STDC_") || !system_header())
     check_macro_name(origin, opt.dialect.year, !def.function);
   if (special(name))
     bad(origin.loc, "invalid macro name '" + name + "'");

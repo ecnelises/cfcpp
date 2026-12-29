@@ -28,6 +28,8 @@
       "properties": {
         "roots": {"type": "array", "minItems": 1, "items": {"type": "string"}},
         "include": {"type": "array", "items": {"type": "string"}},
+        "system_include": {"type": "array", "items": {"type": "string"}},
+        "after_include": {"type": "array", "items": {"type": "string"}},
         "module_paths": {"type": "array", "items": {"type": "string"}},
         "resources": {"type": "string"},
         "files": {

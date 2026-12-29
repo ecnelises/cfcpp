@@ -1609,6 +1609,44 @@ def definition_tests():
             replay(result)
 
 
+def project_includes():
+    request = job("#include <order.h>\nint main(){return ORDER;}")
+    project = request["project"]
+    project.update(include=["user"], system_include=["sdk"], resources="res", after_include=["late"])
+    for path, value in (("user", 1), ("sdk", 2), ("res/c++/include", 3), ("late", 4)):
+        project["files"].append({"path": path + "/order.h", "utf8": f"#define ORDER {value}\n"})
+    for name, value in (("include", 1), ("system_include", 2), ("resources", 3), ("after_include", 4)):
+        result = submit(request)
+        assert result["execution"]["return"]["decimal"] == str(value)
+        replay(result)
+        del project[name]
+    for name in ("system_include", "after_include"):
+        bad = deepcopy(request)
+        bad["project"][name] = ["../outside"]
+        assert submit(bad, "failed")["diagnostics"]
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        (root / "m.cpp").write_text("#include <first.h>\n#include <last.h>\nint main(){return A+B;}\n")
+        flags = ["-isystem", "a one", "-isystem", "b two", "-idirafter", "c three"]
+        for directory, name, macro in [
+                ("a one", "first.h", "A 40"),
+                ("b two", "first.h", "A 30"),
+                ("c three", "first.h", "A 20"),
+                ("c three", "last.h", "B 2")]:
+            path = Path(directory) / name
+            (root / directory).mkdir(exist_ok=True)
+            (root / path).write_text(f"#define {macro}\n")
+            flags.extend(["--file", str(path)])
+        packed = json.loads(subprocess.check_output(
+            [sys.executable, ROOT / "scripts/request.py", *flags, "m.cpp"], cwd=root))
+    assert packed["project"]["system_include"] == ["a one", "b two"]
+    assert packed["project"]["after_include"] == ["c three"]
+    result = submit(packed)
+    assert result["execution"]["return"]["decimal"] == "42"
+    replay(result)
+
+
 def tests():
     caps = submit(dict(BASE, operation="capabilities"))["capabilities"]
     assert len(caps["profiles"]) == 4 and caps["revision"]
@@ -1617,6 +1655,7 @@ def tests():
     assert caps["analysis"]["modes"] == ["record", "replay", "explore"]
     assert caps["analysis"]["models"] == ["scalar-call-order/1", "thread-schedules/1", "implicit-objects/1"]
     assert caps["analysis"]["max_elements"] == 5
+    project_includes()
     object_set_tests(job, submit, replay)
     schedule_tests(job, submit, replay)
     library_schedules(submit)

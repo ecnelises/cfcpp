@@ -71,6 +71,7 @@ class Preprocessor {
   void merge_macros(const MacroTable &table);
   bool import_header(const Tokens &tokens, size_t begin, size_t end);
   vector<fs::path> files, search;
+  bool system_header() const;
   Preprocessed result;
   size_t expansions = 0;
   bool in_condition = false, in_embed_query = false;

@@ -14,7 +14,7 @@ struct CompileRequest {
   vector<string> inputs;
   Target target{Target::VM, Target::Virtual};
   Dialect dialect;
-  vector<fs::path> include, module_paths;
+  vector<fs::path> include, system_include, after_include, module_paths;
   vector<string> module_files;
   vector<std::pair<char, string>> defines;
   fs::path resources, sysroot;

@@ -159,7 +159,8 @@ RunOptions run_options(const Json &args, const Json &limits) {
 }
 
 MemoryProject snapshot(const Json &project, const CancelCheck *cancel) {
-  keys(project, {"roots", "files", "include", "resources", "module_paths"});
+  keys(project, {"roots", "files", "include", "system_include", "after_include",
+                 "resources", "module_paths"});
   const auto &files = project.at("files").array();
   if (files.size() > 4096)
     invalid("too many project files");
@@ -192,6 +193,8 @@ CompileRequest configure(const MemoryProject &memory, const Json &project) {
       }
   };
   paths("include", request.include);
+  paths("system_include", request.system_include);
+  paths("after_include", request.after_include);
   paths("module_paths", request.module_paths);
   request.resources = text(project, "resources");
   if (memory.identity(request.resources / "probe").empty())

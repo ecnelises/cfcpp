@@ -79,6 +79,8 @@ void check_macro_name(const Token &origin, int year, bool object_like) {
 }
 vector<fs::path> header_search(const CompileRequest &opt) {
   auto search = opt.include;
+  search.insert(search.end(), opt.system_include.begin(),
+                opt.system_include.end());
   if (!opt.nostdinc && !opt.resources.empty()) {
     search.push_back(opt.resources / "c++/include");
     search.push_back(opt.resources / "runtime/include");
@@ -97,7 +99,30 @@ vector<fs::path> header_search(const CompileRequest &opt) {
   if (!opt.nostdinc && !opt.resources.empty() &&
       opt.target.os == Target::Windows)
     search.push_back(opt.resources / "runtime/windows/include");
+  search.insert(search.end(), opt.after_include.begin(),
+                opt.after_include.end());
   return search;
+}
+
+bool Preprocessor::system_header() const {
+  // A primary source stays a user input even if the command line places
+  // its parent on a system path. An imported header has its own file stack.
+  if (files.empty() || (files.size() == 1 && headers.active.empty()))
+    return false;
+  auto path = files.back().lexically_normal();
+  auto under = [&](const fs::path &dir) {
+    auto relative = path.lexically_relative(dir.lexically_normal());
+    return !relative.empty() && *relative.begin() != "..";
+  };
+  if (std::ranges::any_of(opt.system_include, under) ||
+      std::ranges::any_of(opt.after_include, under))
+    return true;
+  if (opt.sysroot.empty())
+    return false;
+  return under(opt.sysroot / "usr/include") || under(opt.sysroot / "include") ||
+         (opt.target.os == Target::Linux &&
+          under(opt.sysroot / "usr" / (opt.target.name() + "-gnu") /
+                "include"));
 }
 Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     : opt(opts), headers(cache ? *cache : local_cache),
@@ -426,7 +451,11 @@ void Preprocessor::file(const fs::path &path, string_view source) {
         define(line);
       } else if (op == "undef") {
         auto name = single();
-        check_macro_name(line.front(), opt.dialect.year, false);
+        // Windows SDK headers push possible macros around attribute
+        // names containing a keyword. Permit the protected no-op only.
+        if (!(opt.target.os == Target::Windows && keyword(name) &&
+              saved_macros.contains(name) && !defined(name) && system_header()))
+          check_macro_name(line.front(), opt.dialect.year, false);
         undefine(name);
       } else if (op == "include" || op == "embed")
         include(std::move(line), loc, op == "embed");

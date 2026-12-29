@@ -344,6 +344,8 @@ ModuleUnit &ModuleGraph::resolve(ModuleDirective &d) {
     }
     CompileRequest options = opt;
     options.include.clear();
+    options.system_include.clear();
+    options.after_include.clear();
     options.defines.clear();
     string label = "<module " + d.name + ">";
     return register_unit(
