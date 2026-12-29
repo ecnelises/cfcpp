@@ -322,6 +322,13 @@ incomplete JSON key type and access to YAML iterator state. Although
 stream, error reporting and debug definitions. The complete Support
 library and LLVM tools have yet to pass a build and execution test.
 
+At `ccbd5313`, a focused rebuild of `YAMLParser.cpp`, `YAMLTraits.cpp`
+and `Statistic.cpp` produced x64 objects. The qualified iterator friends
+in `llvm/Support/YAMLParser.h` now grant access to the corresponding
+function templates. Another consumer, `AMDGPUMetadata.cpp`, still failed
+to find `IO` in the YAML traits header. These probes are separate from
+the complete project counts above.
+
 ## Windows declarations
 
 For Windows targets, an explicit SDK or user include directory takes

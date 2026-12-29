@@ -41,18 +41,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `b2890ee2`
-has 911 entries, 140 implemented and 771 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) at `ccbd5313`
+has 917 entries, 140 implemented and 777 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 11,901 | 1,558 / 2,464 | 92 | 627 |
-| C++23 | 13,174 | 1,781 / 3,003 | 123 | 665 |
-| C++26 | 15,788 | 2,142 / 3,460 | 137 | 771 |
+| C++20 | 12,008 | 1,558 / 2,464 | 92 | 633 |
+| C++23 | 13,281 | 1,781 / 3,003 | 123 | 671 |
+| C++26 | 15,895 | 2,142 / 3,460 | 137 | 777 |
 
-There are 15,894 distinct files. A clause label can cover many rules,
+There are 16,001 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -79,6 +79,16 @@ or [after](../tests/conformance/cases/diagnostics/friend-primary-function-after-
 the definition. Both GCC 14 and Clang 19 accepted the C++20 reductions.
 The tests follow [temp.param in N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.param)
 and [N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.param).
+
+At `ccbd5313`, 107 qualified friend template cases passed 384 executions
+and 129 diagnostic checks per target. A separate selection of 494 older
+files passed 6,681 checks in all. MSVC matched 267/321 new observations.
+GCC 14 and Clang 19 accepted two C++20 examples calling for diagnostics.
+In [one](../tests/conformance/cases/diagnostics/friend-qualified-primary-hidden.cpp)
+the earlier declaration is a hidden friend. In the
+[other](../tests/conformance/cases/diagnostics/friend-qualified-primary-ambiguous.cpp)
+the corresponding declarations have two distinct target scopes. The
+tests follow the [lookup rule for qualified friends](https://eel.is/c++draft/dcl.meaning.general).
 
 At `b2890ee2`, 21 files covering `qsort` and `bsearch` passed 106
 executions and ten diagnostic checks per target. They include throwing

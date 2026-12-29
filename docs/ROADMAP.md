@@ -42,8 +42,10 @@ library requirement with a reproducible example.
 * [x] Exercise [friend function templates and C library callbacks](standards.md#friend-templates-and-c-callbacks-on-windows)
   on the VM and both x64 Windows profiles. Include throwing callbacks,
   active union members and the changed C++26 search result type.
-* [ ] Match qualified friend templates to declarations across namespaces,
-  classes and independently compiled modules.
+* [x] Resolve [qualified friend templates](status.md#class-lookup-and-friend-declarations)
+  by namespace or class, overload, signature and accessibility.
+* [ ] Check friend declarations that name members of dependent class
+  specializations and grant access across independently compiled modules.
 * [x] Compile, archive and run [LLVMDemangle](windows.md#building-llvmdemangle)
   on both Windows x64 targets across all three editions. Compare API
   results against MSVC and upstream expected strings separately.

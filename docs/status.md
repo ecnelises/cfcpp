@@ -76,8 +76,16 @@ must match an existing declaration in the nominated namespace or its
 inline namespace set. A template-id can grant access to just one
 [function specialization](../tests/conformance/cases/templates/friend-function-dependent-id.cpp).
 An ordinary overload with the same parameter types retains its own
-access rights. More complex dependent qualifiers and cross-module
-friendship still need review.
+access rights. For a [qualified friend template](../tests/conformance/cases/templates/friend-qualified-primary-dependent-result.cpp),
+lookup identifies the primary in the nominated scope while the result
+and parameter types can still use aliases private to the granting class.
+A qualified member must also be
+[accessible](https://timsong-cpp.github.io/cppwp/n5050/class.friend).
+
+Dependent qualifiers and independently compiled modules need further
+review. For example, cfcpp accepts a friend declaration with a single
+template head for a member template of `A<int>` when the enclosing
+specialization is implicit. GCC 14 and Clang 19 reject this form.
 
 ## Predefined language macros
 
