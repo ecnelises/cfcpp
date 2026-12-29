@@ -1142,8 +1142,8 @@ void Parser::check_definition_names(const Template &def,
     // inside the type-id and any array subscripts in the usual way.
     if (i == offset_member)
       continue;
-    if (tok.is("__builtin_cfcpp_offsetof") && i + 1 < body_end &&
-        def.body[i + 1].is("(")) {
+    if ((tok.is("__builtin_cfcpp_offsetof") || tok.is("__builtin_offsetof")) &&
+        i + 1 < body_end && def.body[i + 1].is("(")) {
       auto close = match_delim(i + 1, "(", ")");
       for (size_t k = i + 2; k < close; ++k) {
         if (def.body[k].is("("))

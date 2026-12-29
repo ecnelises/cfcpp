@@ -319,6 +319,41 @@ static_assert(compute(21) == 42);
                 error = tool("", "-E", "--json", "-", input=expr, ok=False)
                 self.assertEqual(json.loads(error)["code"], "E.cpp.macro")
 
+        def test_builtin_offsetof(self):
+            source = """
+#if !__has_builtin(__builtin_offsetof)
+#error missing layout query
+#endif
+#include <cstddef>
+struct Row { int item[3]; };
+template<class T> struct Table { char c; T rows[2]; };
+template<class T> constexpr auto offset() {
+  return __builtin_offsetof(Table<T>, rows[1].item[2]);
+}
+static_assert(offset<Row>() == 24);
+static_assert(offset<Row>() == offsetof(Table<Row>, rows[1].item[2]));
+static_assert(__builtin_offsetof(Table<Row>, c) == 0);
+static_assert(__builtin_offsetof(Table<Row>, rows[0].item[1]) == 8);
+int main(){return int(offset<Row>())-24;}
+"""
+            for target in ("vm", "x86_64-windows", "x86_64-windows-msvc",
+                           "x86_64-linux", "aarch64-darwin"):
+                for year in (20, 23, 26):
+                    tool("", "--target=" + target, f"-std=c++{year}",
+                         "-fsyntax-only", "-", input=source)
+            for bad, code in (
+                ("struct C{int x:3;}; static_assert(__builtin_offsetof(C,x)==0);",
+                 "E.bitfield.address"),
+                ("struct C{int x[1];}; static_assert(__builtin_offsetof(C,x[1])==4);",
+                 "E.offsetof.index"),
+                ("struct C{int x;}; static_assert(__builtin_offsetof(C,y)==0);",
+                 "E.offsetof.field"),
+                ("struct C{int x;}; static_assert((long long)&(((C *)0)->x)==0);",
+                 "E.constexpr"),
+            ):
+                failure = tool("", "-fsyntax-only", "--json", "-", input=bad, ok=False)
+                self.assertEqual(json.loads(failure)["code"], code)
+
         def test_builtin_queries(self):
             source = """#if !defined(__has_builtin)
 #error builtin probe unavailable

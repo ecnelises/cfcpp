@@ -12,15 +12,18 @@ header use in any edition.
 
 | Role | C++20 | C++23 | C++26 | Distinct across editions |
 |---|---:|---:|---:|---:|
-| Semantic | 45 | 49 | 57 | 57 |
+| Semantic | 45 | 49 | 58 | 58 |
 | Optimization | 4 | 4 | 4 | 4 |
 | Convenience | 18 | 19 | 19 | 19 |
-| Total | 67 | 72 | 80 | 80 |
+| Total | 67 | 72 | 81 | 81 |
 
-There are 32 builtin spellings. Two of them dispatch on a name. Counting
-each selector of `__builtin_cfcpp_type` (4) and `__builtin_cfcpp_trait`
-(46) separately gives 30 + 4 + 46 operations. Atomic, exception and
-variadic operations each count as one interface.
+There are 34 builtin spellings. The public `__builtin_offsetof` and the
+library spelling `__builtin_cfcpp_offsetof` share one layout operation.
+The audit checks both frontend entries and verifies array member offsets
+in all three editions. Two spellings dispatch on a name. Counting each
+selector of `__builtin_cfcpp_type` (4) and `__builtin_cfcpp_trait` (46)
+separately gives 31 + 4 + 46 operations. Atomic, exception and variadic
+operations each count as one interface.
 
 * **Semantic** operations currently need compiler or runtime information,
   including object layout, source locations, lifetime transitions,

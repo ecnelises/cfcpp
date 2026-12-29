@@ -575,7 +575,7 @@ Expr Parser::primary() {
     return member_relationship(t.loc, false);
   if (take("__builtin_cfcpp_corresponding"))
     return member_relationship(t.loc, true);
-  if (take("__builtin_cfcpp_offsetof"))
+  if (take("__builtin_cfcpp_offsetof") || take("__builtin_offsetof"))
     return parse_offsetof(t.loc);
   if (take("__builtin_addressof")) {
     need("(");

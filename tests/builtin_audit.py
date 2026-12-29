@@ -10,6 +10,9 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 FAMILIES = {"__builtin_cfcpp_type": "type", "__builtin_cfcpp_trait": "trait"}
+# Public and library spellings share one semantic operation. Verify both
+# frontend locations and exercise the aliases in each dialect below.
+ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof"}
 NAME = r"__builtin_\w+"
 USE = re.compile(rf"\b{NAME}\b")
 SELECTOR = re.compile(r"\s*\(\s*(\w+)")
@@ -71,7 +74,7 @@ def operations(expanded):
                 raise ValueError(f"missing selector for {name}")
             yield f"{FAMILIES[name]}.{selector[1]}"
         else:
-            yield name
+            yield ALIASES.get(name, name)
 
 
 def library(compiler, standard, headers, portable=False):
@@ -87,15 +90,32 @@ def library(compiler, standard, headers, portable=False):
     return Counter(operations(expanded))
 
 
+def check_aliases(compiler, standard):
+    source = "struct Item { char tag; int data[2]; };\n"
+    for alias, canonical in ALIASES.items():
+        source += (f"static_assert(__has_builtin({alias}));\n"
+                   f"static_assert({alias}(Item, data[1]) == 8);\n"
+                   f"static_assert({alias}(Item, data[0]) == {canonical}(Item, data[0]));\n")
+    subprocess.run([compiler, "--target=vm", f"-std={standard}", "-fsyntax-only", "-"],
+                   input=source, text=True, check=True, timeout=60)
+
+
 def check(compiler):
     kinds = catalog()
     locations = frontend()
-    names = locations.keys()
+    if ALIASES.keys() & kinds.keys() or not ALIASES.keys() <= locations.keys():
+        raise ValueError("missing or multiply classified builtin alias")
+    aliases = {key: {"operation": value, "frontend": locations[key]}
+               for key, value in ALIASES.items()}
+    names = locations.keys() - ALIASES.keys()
+    if not set(ALIASES.values()) <= names:
+        raise ValueError("missing canonical builtin spelling")
     if names != kinds.keys():
         raise ValueError(f"unclassified {sorted(names - kinds.keys())}, stale {sorted(kinds.keys() - names)}")
     counts = {}
     bits = {"__builtin_cfcpp_" + op for op in ("popcount", "clz", "ctz")}
     for standard, headers in json.loads((ROOT / "lib/drafts.json").read_text()).items():
+        check_aliases(compiler, standard)
         default = library(compiler, standard, headers)
         portable = library(compiler, standard, headers, portable=True)
         if not bits <= default.keys() or portable != {k: v for k, v in default.items() if k not in bits}:
@@ -109,7 +129,7 @@ def check(compiler):
             for key in sorted(names)}
     by_standard = {s: Counter(kinds[name] for name in uses) for s, uses in counts.items()}
     return {"format": "cfcpp.builtins/1", "target": "vm", "counts": Counter(kinds.values()),
-            "by_standard": by_standard, "operations": rows}
+            "by_standard": by_standard, "operations": rows, "aliases": aliases}
 
 
 if __name__ == "__main__":
