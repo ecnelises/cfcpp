@@ -332,6 +332,57 @@ int main() {
             run(exe, expected=42)
 
 
+def check_ucrt_descriptors(driver, exe, target):
+    source = Path(__file__).resolve().parent / "abi" / "windows_descriptors.cpp"
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, source, "-o", exe)
+        run(exe, expected=42)
+
+    # The prefixed CRT functions remain available with legacy names off.
+    strict = br"""
+#define _CRT_DECLARE_NONSTDC_NAMES 0
+#include <stdio.h>
+#include <io.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <share.h>
+#include <direct.h>
+#ifdef O_BINARY
+#error Unexpected O_BINARY
+#endif
+#ifdef S_IFREG
+#error Unexpected S_IFREG
+#endif
+int read, write, open, sopen, close, unlink, access;
+int stat, fstat, mkdir, getcwd, rmdir, fileno;
+int main() { return _fileno(stdout) == 1 ? 42 : 0; }
+"""
+    run(driver, target, "-o", exe, "-", data=strict)
+    run(exe, expected=42)
+
+    # Exercise the compatibility header alongside the C++ stream names.
+    compat = br"""
+#include <unistd.h>
+#include <fstream>
+int main() {
+  if (STDOUT_FILENO != fileno(stdout) || getpid() <= 0) return 1;
+  const char path[] = "compat";
+  std::ofstream f;
+  f.open(path, std::ios::binary);
+  f.write("42", 2);
+  f.close();
+  if (!f || access(path, R_OK)) return 2;
+  int fd = open(path, O_RDONLY | O_BINARY);
+  char data[2]{};
+  ssize_t count = read(fd, data, 2);
+  if (count != 2 || data[1] != '2' || close(fd) || unlink(path)) return 3;
+  return access(path, F_OK) == -1 ? 42 : 4;
+}
+"""
+    run(driver, target, "-o", exe, "-", data=compat)
+    run(exe, expected=42)
+
+
 def check_ucrt_error_buffer(driver, exe, target):
     source = br"""
 #include <sys/types.h>
@@ -587,6 +638,7 @@ int main(int argc, char **argv) {
                 check_exception_objects(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_dll_thread_lifetime(driver, exe, "--target=" + target)
+                check_ucrt_descriptors(driver, exe, "--target=" + target)
                 check_ucrt_error_buffer(driver, exe, "--target=" + target)
                 check_ucrt_numbers(driver, exe, "--target=" + target)
                 check_ucrt_time(driver, exe, "--target=" + target)
