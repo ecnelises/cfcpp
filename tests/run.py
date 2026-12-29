@@ -994,6 +994,52 @@ using ssize_t = void;
                         for flags in ([], ["-D_CRT_DECLARE_NONSTDC_NAMES=0"], ["-D_CRT_DECLARE_NONSTDC_NAMES=1"]):
                             tool("", *args, f"-std=c++{year}", *flags, "-", input=source)
 
+    def test_c_header_linkage(self):
+        # Some SDK headers include the C interfaces inside a C linkage block.
+        # Each wrapper has to protect the C++ implementation on its first use.
+        headers = ("complex ctype errno fenv float intrin inttypes limits locale math "
+                   "setjmp signal stdarg stdatomic stdbit stdckdint stddef stdint "
+                   "stdio stdlib string tgmath time uchar wchar wctype").split()
+        for header in headers:
+            with self.subTest(header=header):
+                source = ('extern "C" {\n#include <' + header + '.h>\nint probe(void);\n}\n'
+                          '#include <' + header + '.h>\nextern "C" int probe(void){return 42;}\n')
+                tool("", "--target=x86_64-windows-msvc", "-std=c++26",
+                     "-fsyntax-only", "-", input=source)
+        # Nested linkage declarations must restore the outer linkage.
+        bad = 'extern "C" {\n#include <string.h>\ntemplate<class T> int bad(T);\n}'
+        for target in ("vm", "x86_64-windows", "x86_64-windows-msvc"):
+            error = tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
+            self.assertIn("E.linkage.template", error)
+            self.assertIn("-:3:", error)
+        source = """
+extern "C" {
+#include <stddef.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+int probe(const char *);
+}
+#include <cstring>
+#include <type_traits>
+extern "C" int probe(const char *s) { return int(strlen(s)); }
+int value(int n) { return n; }
+int value(const char *s) { return probe(s); }
+int main() {
+  char buf[12]{};
+  const char *p = buf;
+  static_assert(std::is_same_v<decltype(memchr(buf, '2', 2)), void *>);
+  static_assert(std::is_same_v<decltype(std::memchr(p, '2', 2)), const void *>);
+  if (snprintf(buf, sizeof buf, "%d", value(42)) != 2) return 1;
+  if (value(p) != 2 || memchr(p, '2', 2) != p + 1) return 2;
+  return atoi(buf);
+}
+"""
+        for year in (20, 23, 26):
+            result = tool("", "--run", "--json", f"-std=c++{year}", "-", input=source)
+            self.assertEqual(json.loads(result)["result"], 42)
+
+
     def test_c_header_bindings(self):
         source = """
 #include <cstdio>

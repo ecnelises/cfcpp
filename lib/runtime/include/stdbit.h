@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #if __cplusplus >= 202603L
 #include <__cf/version_stdbit>
 #include <bit>
@@ -51,3 +52,4 @@ __CF_BITS(stdc_bit_ceil, __CF_BITS_VALUE, std::bit_ceil(x))
 #undef __CF_BITS_BOOL
 #undef __CF_BITS_COUNT
 #endif
+}

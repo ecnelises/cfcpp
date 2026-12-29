@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #if __cplusplus >= 202302L
 #include <__cf/version_stdatomic>
 #include <atomic>
@@ -90,3 +91,4 @@ using std::atomic_store_explicit;
 using std::atomic_thread_fence;
 
 #endif
+}

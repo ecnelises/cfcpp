@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <cwctype>
 using std::iswalnum;
 using std::iswalpha;
@@ -21,3 +22,4 @@ using std::wctrans_t;
 using std::wctype;
 using std::wctype_t;
 using std::wint_t;
+}

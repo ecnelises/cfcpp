@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #if __cplusplus >= 202603L
 #include <__cf/integer_arithmetic>
 #include <__cf/version_stdckdint>
@@ -25,3 +26,4 @@ template <class R, class A, class B> bool ckd_mul(R *result, A a, B b) {
   return value.store(result);
 }
 #endif
+}

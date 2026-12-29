@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <cwchar>
 using std::size_t;
 using std::mbstate_t;
@@ -64,3 +65,4 @@ using std::vwscanf;
 using std::fwscanf;
 using std::swscanf;
 using std::wscanf;
+}

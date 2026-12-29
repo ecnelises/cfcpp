@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <cstdio>
 #if (defined(__linux__) || defined(__APPLE__)) &&                              \
     (defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) ||                       \
@@ -21,3 +22,4 @@ inline int fileno(FILE *f) { return _fileno(f); }
 inline FILE *fdopen(int fd, const char *mode) { return _fdopen(fd, mode); }
 #endif
 #endif
+}

@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <cmath>
 using std::hermite;
 using std::hermitef;
@@ -63,3 +64,4 @@ using std::sph_bessell;
 using std::sph_neumann;
 using std::sph_neumannf;
 using std::sph_neumannl;
+}

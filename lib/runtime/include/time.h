@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <ctime>
 #if (defined(__linux__) || defined(__APPLE__)) &&                              \
     (defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) ||                       \
@@ -20,3 +21,4 @@ inline tm *gmtime_r(const time_t *t, tm *out) {
 }
 #endif
 #endif
+}

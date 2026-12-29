@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <cfenv>
 using std::feclearexcept;
 using std::fegetenv;
@@ -13,3 +14,4 @@ using std::fesetround;
 using std::fetestexcept;
 using std::feupdateenv;
 using std::fexcept_t;
+}

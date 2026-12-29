@@ -1,4 +1,5 @@
 #pragma once
+extern "C++" {
 #include <cfloat>
 
 #if defined(_WIN32) && defined(__x86_64__)
@@ -15,3 +16,4 @@
 extern "C" int _fpclass(double);
 extern "C" int _fpclassf(float);
 #endif
+}
