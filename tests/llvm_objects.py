@@ -81,6 +81,9 @@ def sdk_flags(target):
     # cfcpp provides a CRT-backed unistd.h. LLVM's MSVC project does
     # not probe for it and otherwise assumes only cl provides io.h.
     flags = ["-fms-extensions", "-DNOMINMAX", "-DHAVE_UNISTD_H=1"]
+    # Without _MSC_VER the SDK's default DECLSPEC_UUID expands to nothing.
+    # Keep COM interface identifiers for __uuidof in IID_PPV_ARGS.
+    flags.append("-DDECLSPEC_UUID(x)=__declspec(uuid(x))")
     if target == "x86_64-windows-gnu":
         # Let the same SDK choose the x64 declarations for the other ABI.
         flags.extend(["-D_M_AMD64=100", "-D_WCHAR_T_DEFINED=1", "-D_NATIVE_WCHAR_T_DEFINED=1"])
