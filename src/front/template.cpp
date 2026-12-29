@@ -515,7 +515,15 @@ void Parser::template_parameters(Template &def,
           (i + 2 < part.size() &&
            (part[i + 2].is("::") || part[i + 2].is("<"))))
         return;
-      Parser declaration(ctx, Tokens{part[i], part[i + 1]});
+      auto &id = part[i + 1];
+      auto is_type_parameter = [&](const TemplateParam &p) {
+        return p.type && id.is(p.name);
+      };
+      if (std::ranges::any_of(def.params, is_type_parameter) ||
+          std::ranges::any_of(outer, is_type_parameter))
+        diagnostic(id.loc, "elaborated type cannot name a template parameter",
+                   "E.type.elaborated");
+      Parser declaration(ctx, Tokens{part[i], id});
       declaration.ns = ns;
       declaration.owner = owner;
       declaration.scopes = scopes;
@@ -1792,6 +1800,56 @@ void Parser::invent_parameters(Template &def, size_t body) {
         diagnostic(tokens[i].loc, "unclosed function parameter list");
       auto forms = split_arguments(
           Tokens(tokens.begin() + i + 2, tokens.begin() + end - 1));
+      // [dcl.fct.def.general] A by-value parameter or result whose
+      // class is already fixed must be complete at the definition.
+      // An incomplete class is permitted in a declaration or under
+      // indirection. Leave dependent declarators for substitution.
+      if (body && !def.owner && !def.friend_class && !owner &&
+          !def.constructor && def.conversion_type.empty()) {
+        auto require_complete = [&](std::span<const Token> spec,
+                                    bool parameter) {
+          bool tag = false;
+          size_t n = 0;
+          while (n < spec.size() &&
+                 (spec[n].is("inline") || spec[n].is("static") ||
+                  spec[n].is("constexpr") || spec[n].is("consteval") ||
+                  spec[n].is("extern") || spec[n].is("const") ||
+                  spec[n].is("volatile")))
+            ++n;
+          if (n < spec.size() && (spec[n].is("class") || spec[n].is("struct") ||
+                                  spec[n].is("union"))) {
+            ++n;
+            tag = true;
+          }
+          if (n == spec.size() || !spec[n].id() || keyword(spec[n].text))
+            return;
+          auto &id = spec[n++];
+          if (std::ranges::find(def.params, id.text, &TemplateParam::name) !=
+              def.params.end())
+            return;
+          while (n < spec.size() &&
+                 (spec[n].is("const") || spec[n].is("volatile")))
+            ++n;
+          if (parameter && n < spec.size() && spec[n].id() &&
+              !keyword(spec[n].text))
+            ++n;
+          if (n != spec.size() && !(parameter && spec[n].is("=")))
+            return;
+          auto type =
+              lookup_type(id.text, false, &id.loc,
+                          tag ? LookupKind::TypeOnly : LookupKind::Ordinary);
+          if (type && type->object() && !type->record->complete &&
+              !ctx.pending_classes.contains(type->plain) &&
+              !ctx.pending_member_classes.contains(type->plain))
+            diagnostic(id.loc,
+                       "incomplete class type '" + id.text +
+                           "' in function definition",
+                       "E.type.incomplete");
+        };
+        require_complete(std::span(tokens).first(i), false);
+        for (auto &form : forms)
+          require_complete(form, true);
+      }
       vector<std::pair<size_t, bool>> placeholders;
       size_t first = i + 2;
       for (auto &form : forms) {
@@ -2113,15 +2171,29 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   def.record = !abbreviated && (is("struct") || is("class") || is("union"));
   // An elaborated type can also begin the result type of a function
   // template or the declared type of a variable template.
+  size_t dependent_member = 0;
   if (def.record && !is("alignas", 1) && !is("[", 1)) {
     auto saved = pos++;
     take("::");
     while (peek().id()) {
-      pop();
+      auto component = pos++;
       if (is("<"))
         template_args();
-      if (!take("::"))
+      if (!take("::")) {
+        // X<T>::Nested names a member of a pattern. Resolving the
+        // qualifier now would try to instantiate X with unbound T.
+        if (!owner && !def.params.empty() && component + 1 == pos &&
+            component > saved + 1 &&
+            std::ranges::any_of(
+                std::span(tokens).subspan(saved + 1, component - saved - 1),
+                [&](const Token &t) {
+                  return t.id() && std::ranges::find(def.params, t.text,
+                                                     &TemplateParam::name) !=
+                                       def.params.end();
+                }))
+          dependent_member = component;
         break;
+      }
       take("template");
     }
     def.record = is("{") || is(":") || is("final") || is(";") || is("[");
@@ -2144,7 +2216,16 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     }
     auto first = pos;
     string name;
-    {
+    if (def.record && dependent_member) {
+      pos = dependent_member;
+      name = identifier().text;
+      if (is(";"))
+        diagnostic(
+            loc,
+            "out-of-class declaration of a member class must be a definition",
+            "E.member.definition");
+      qualified_member = true;
+    } else {
       bool prev_decl = specialization_declarator;
       if (!owner && def.record && heads > 0)
         specialization_declarator = true;

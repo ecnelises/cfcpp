@@ -134,6 +134,18 @@ Names enclosing_parameters(const Template &def) {
   return names;
 }
 
+void bind_enclosing_parameters(const Template &def, NormalizedArguments &args) {
+  for (auto &scope : def.environment)
+    if (auto head = scope.parameter_head)
+      for (auto &param : head->params)
+        args.parameter_type(param);
+  for (auto &[name, slot] : enclosing_parameters(def)) {
+    Token id{Kind::Id, slot, def.loc};
+    id.template_parameter = true;
+    args.tokens[name] = {std::move(id)};
+  }
+}
+
 Names renamed(const Names &from, const Names &to) {
   Names result;
   for (auto &[name, index] : from)
@@ -787,14 +799,24 @@ const Template *injected_template(const NormalizedArguments &args,
 // [temp.dep.type] An injected name denotes the primary with the arguments
 // of its own head, or the pattern of the enclosing partial specialization.
 void inject_class(const Parser &parser, const Template &def,
-                  const Record &record, NormalizedArguments &args) {
+                  const Record &record, NormalizedArguments &args,
+                  const ClassMembers *members = nullptr) {
   Tokens type;
   string name;
   if (auto primary = record.primary_template) {
     auto scope = std::ranges::find_if(def.environment, [&](const Scope &s) {
       auto head = s.parameter_head;
-      return head && (head == primary ||
-                      (head->partial && head->name == primary->name));
+      if (!head)
+        return false;
+      if (head == primary || (head->partial && head->name == primary->name))
+        return true;
+      // A separately defined nested class carries the definition's
+      // outer head, which may use entirely new parameter names.
+      return members && head->record &&
+             std::ranges::any_of(members->definitions,
+                                 [&](const MemberDefinition &item) {
+                                   return item.head == head;
+                                 });
     });
     if (scope == def.environment.end())
       return;
@@ -1108,32 +1130,25 @@ Tokens Parser::value_operands(const Template &def, Tokens tokens,
 // [temp.constr.atomic] Use the same enclosing positions as declaration
 // matching. Substituting X<int>::T as int here would order overloads
 // differently for different specializations of X.
-void Parser::enclosing_mappings(const Template &def,
-                                NormalizedArguments &args) const {
+void Parser::enclosing_mappings(const Template &def, NormalizedArguments &args,
+                                std::span<const Token> signature) const {
   if (!def.owner)
     return;
-  for (auto &scope : def.environment)
-    if (auto head = scope.parameter_head)
-      for (auto &param : head->params)
-        args.parameter_type(param);
-  for (auto &[name, slot] : enclosing_parameters(def)) {
-    Token id{Kind::Id, slot, def.loc};
-    id.template_parameter = true;
-    args.tokens[name] = {std::move(id)};
-  }
+  bind_enclosing_parameters(def, args);
   if (args.tokens.empty())
     return;
 
-  // Follow references in constraints back to earlier declarations,
-  // then compose only the required mappings in declaration order.
+  // Follow references in constraints and signatures back to earlier
+  // declarations, then compose only the required mappings in declaration order.
   FileSet names;
-  auto collect = [&](const Tokens &tokens) {
+  auto collect = [&](std::span<const Token> tokens) {
     for (auto &t : tokens)
       if (t.id())
         names.insert(t.text);
   };
   collect(def.constraint);
   collect(def.trailing);
+  collect(signature);
   vector<const Record *> owners;
   for (auto *r = def.owner; r; r = r->enclosing) {
     owners.push_back(r);
@@ -1151,7 +1166,10 @@ void Parser::enclosing_mappings(const Template &def,
   size_t count = 0;
   std::ranges::reverse(owners);
   for (auto *r : owners) {
-    inject_class(*this, def, *r, args);
+    auto classes = ctx.class_members.find(r->primary_template);
+    inject_class(*this, def, *r, args,
+                 classes == ctx.class_members.end() ? nullptr
+                                                    : &classes->second);
     auto saved = ctx.declarations.member_patterns.find(r);
     if (saved == ctx.declarations.member_patterns.end())
       continue;
@@ -1534,7 +1552,11 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
       emit_pending(lexical.tokens.back().loc);
       break;
     }
-    if (lexical.is("typename")) {
+    // [dcl.type.elab] A class-key changes lookup, not the resulting
+    // type. Keep lookup type-only, then compare the resolved declarations.
+    bool elaborated = lexical.is("class") || lexical.is("struct") ||
+                      lexical.is("union") || lexical.is("enum");
+    if (lexical.is("typename") || elaborated) {
       lexical.pop();
       if (lexical.done())
         break;
@@ -1668,7 +1690,9 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
             primary = ref->fixed->deduction;
         }
         if (!primary)
-          for (auto &path : lexical.paths(id, true))
+          for (auto &path : lexical.paths(id, true,
+                                          elaborated ? LookupKind::TypeOnly
+                                                     : LookupKind::Ordinary))
             if (find_primary(path))
               break;
       }
@@ -1761,7 +1785,9 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
       continue;
     }
     if (!dependent) {
-      if (auto resolved = lexical.lookup_type(id, false)) {
+      if (auto resolved = lexical.lookup_type(
+              id, false, nullptr,
+              elaborated ? LookupKind::TypeOnly : LookupKind::Ordinary)) {
         emit_type(type_to_tokens(resolved, start_loc));
         continue;
       }
@@ -2011,11 +2037,12 @@ bool separate_friend(const Template &def) {
   return depends(def.constraint) || depends(def.trailing);
 }
 
-// [basic.scope.scope, temp.over.link] Compare the actual class
-// specialization even when both declarations spell its injected name
-// identically. Resolve fixed aliases in each declarative context.
-bool matching_friend_types(Context &ctx, const Template &a, const Signature &x,
-                           const Template &b, const Signature &y) {
+// [basic.scope.scope, temp.over.link] Compare fixed types in their own
+// lexical contexts. For friends, bind the actual enclosing specialization
+// even when both declarations spell its injected name identically.
+bool matching_declaration_types(Context &ctx, const Template &a,
+                                const Signature &x, const Template &b,
+                                const Signature &y) {
   if (x.constraint_key != y.constraint_key ||
       x.conversion_key != y.conversion_key ||
       x.trailing_requires_key != y.trailing_requires_key ||
@@ -2029,6 +2056,33 @@ bool matching_friend_types(Context &ctx, const Template &a, const Signature &x,
   Parser normalizer(ctx, {});
   auto left = friend_bindings(ctx, a);
   auto right = friend_bindings(ctx, b);
+  if (a.owner && a.owner == b.owner && !a.friend_class && !b.friend_class) {
+    // A member alias was declared in the class body's vocabulary. Compose
+    // it once there, then give each signature its own outer parameter names.
+    // X<T,U> and X<U,T> remain distinct even for X<int,int>.
+    Tokens types;
+    auto collect = [&](const Signature &sig) {
+      types.insert(types.end(), sig.result_tokens.begin(),
+                   sig.result_tokens.end());
+      for (auto &param : sig.param_tokens)
+        types.insert(types.end(), param.begin(), param.end());
+    };
+    collect(x);
+    collect(y);
+    auto &declaration = a.forward ? a : b;
+    auto &definition = a.forward ? b : a;
+    auto &original = a.forward ? left : right;
+    auto &rebound = a.forward ? right : left;
+    normalizer.enclosing_mappings(declaration, original, types);
+    rebound = original;
+    for (auto &scope : declaration.environment)
+      if (auto head = scope.parameter_head)
+        for (auto &param : head->params) {
+          rebound.tokens.erase(param.name);
+          rebound.object_types.erase(param.name);
+        }
+    bind_enclosing_parameters(definition, rebound);
+  }
   auto same_type = [&](const Tokens &lhs, const Tokens &rhs) {
     return key(normalizer.normalize_template_type(a, lhs, 0, &left), x.names) ==
            key(normalizer.normalize_template_type(b, rhs, 0, &right), y.names);
@@ -2055,10 +2109,9 @@ bool merge_function_template(Context &ctx, Template &previous, Template &def,
   auto right = signature(other, std::move(b), false, semantic);
   if (!left || !right || left->ends.size() != right->ends.size())
     return false;
-  if (kept.friend_class || other.friend_class) {
-    if (!matching_friend_types(ctx, kept, *left, other, *right))
-      return false;
-  } else if (left->value != right->value)
+  if ((kept.friend_class || other.friend_class ||
+       left->value != right->value) &&
+      !matching_declaration_types(ctx, kept, *left, other, *right))
     return false;
   if (friend_defaults(kept, *left) || friend_defaults(other, *right))
     fail(loc, "a friend template with defaults cannot be redeclared",

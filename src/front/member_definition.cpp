@@ -48,7 +48,11 @@ bool Parser::member_definition(const Template &head, size_t prefix,
       break;
     if (!body[i].is(id))
       continue;
-    if (!head.variable && head.conversion_type.empty() && !body[i + 1].is("("))
+    if (head.record && !(body[i + 1].is("{") || body[i + 1].is(":") ||
+                         body[i + 1].is("final")))
+      continue;
+    if (!head.record && !head.variable && head.conversion_type.empty() &&
+        !body[i + 1].is("("))
       continue;
     if (head.variable && !(body[i + 1].is("=") || body[i + 1].is(";") ||
                            body[i + 1].is("[") || body[i + 1].is("{")))
@@ -186,16 +190,40 @@ bool Parser::member_definition(const Template &head, size_t prefix,
         size_t consumed = 0;
         parse_template_head(ctx, head, body, inner, consumed);
       }
-      // A non-dependent member name must be declared in the class.
-      // Even before substituting arguments we can rule out an absent
-      // identifier. Full signature matching follows class instantiation.
+      auto &members = ctx.class_members[record];
+      // A nested class may itself have been defined out of line. Look
+      // for the member in the innermost available definition along the
+      // written class path, before binding the specialization.
+      auto suffix = std::span(body).subspan(last, member - last + 1);
+      std::span<const Token> declarations = record->body;
+      size_t matched = 0;
+      if (head.record || member > last + 1)
+        for (auto &prior : members.definitions) {
+          if (!prior.head || !prior.head->record)
+            continue;
+          auto begin = prior.member - 2 * prior.nested - 1;
+          auto path =
+              std::span(prior.tokens).subspan(begin, prior.member - begin + 1);
+          if (path.size() > suffix.size() || path.size() <= matched ||
+              !std::ranges::equal(path, suffix.first(path.size()), {},
+                                  &Token::text, &Token::text))
+            continue;
+          if (path.size() == suffix.size()) {
+            if (head.record)
+              diagnostic(body[member].loc,
+                         "redefinition of member class '" + id + "'",
+                         "E.template.redecl");
+            continue;
+          }
+          declarations = std::span(prior.tokens).subspan(prior.member + 1);
+          matched = path.size();
+        }
       if (!id.starts_with("operator") &&
-          std::ranges::none_of(record->body,
+          std::ranges::none_of(declarations,
                                [&](const Token &t) { return t.is(id); }))
         diagnostic(body[member].loc,
                    "no member named '" + id + "' in '" + record->name + "'",
                    "E.member.definition");
-      auto &members = ctx.class_members[record];
       // An abbreviated member has its own template parameters even
       // when the only written template-head belongs to the class.
       auto &def = members.definitions.emplace_back(MemberDefinition{
@@ -273,7 +301,8 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
   auto name = label.substr(0, label.find('<'));
   current.names[name] = current.names[label] = type;
   auto source = def.tokens;
-  if (def.templated) {
+  bool member_class = def.head && def.head->record;
+  if (def.templated || member_class) {
     source.erase(source.begin() + def.qualifier, source.begin() + def.member);
   } else {
     auto target = def.member + size_t(source[def.member].is("~"));
@@ -332,7 +361,29 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
   bool expand = !binding.packs.empty();
   p.scopes.push_back(std::move(binding));
   p.scopes.push_back(std::move(current));
-  if (def.templated) {
+  if (member_class) {
+    auto &id = def.tokens[def.member];
+    auto path = type->name + "::" + id.text;
+    auto found = ctx.names.find(path);
+    if (found == ctx.names.end() || !found->second->object() ||
+        found->second->record->enclosing != type->record ||
+        found->second->plain->name != path)
+      diagnostic(id.loc,
+                 "no member class named '" + id.text + "' in '" + type->name +
+                     "'",
+                 "E.member.definition");
+    if (found->second->record->explicit_specialization)
+      return;
+    p.owner = type->record;
+    p.ns = scope_of(outer->name);
+    p.specialization = outer->name;
+    if (auto it = ctx.type_access.find(path); it != ctx.type_access.end())
+      p.member_access = it->second.second;
+    if (expand)
+      p.expand_packs();
+    p.record(true);
+    p.need(";");
+  } else if (def.templated) {
     p.owner = type->record;
     p.template_decl();
   } else {

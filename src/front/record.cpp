@@ -193,7 +193,7 @@ Ty Parser::record(bool define) {
     auto enclosing = owner;
     while (enclosing && !enclosing->primary_template)
       enclosing = enclosing->enclosing;
-    if (enclosing && !fn && !unnamed && !owner->complete &&
+    if (enclosing && !fn && !unnamed && (!owner->complete || external_member) &&
         !owner->anonymous_union && !t->record->primary_template &&
         !specialization.empty() &&
         !ctx.instances.at(enclosing->type).explicit_specialization) {

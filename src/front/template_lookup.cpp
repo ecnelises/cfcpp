@@ -14,6 +14,7 @@ struct LocalName {
   string_view id;
   Binding kind;
   View spelling;
+  bool via_alias = false;
 };
 
 // [class.mem.general] A complete-class context of a nested class also
@@ -30,12 +31,20 @@ struct Region {
   bool template_declaration = false;
   vector<LocalName> names;
   vector<string_view> parameters;
+  std::optional<LocalName> pending_alias;
 
   bool complete_here() const { return complete || initializer || ctor_init; }
 
   void next_declaration() {
     Region next{kind, complete};
     next.end_declaration = end_declaration;
+    // [basic.scope.pdecl] A typedef-name is not yet in scope in its
+    // defining type-id. For example, in 'using S = struct S' the
+    // elaborated name can introduce the namespace tag S.
+    if (pending_alias) {
+      pending_alias->via_alias = true;
+      names.push_back(*pending_alias);
+    }
     next.names = std::move(names);
     *this = std::move(next);
   }
@@ -51,7 +60,8 @@ struct ClassContext {
       stack.back().names.push_back({p.name, Binding::Hidden});
   }
 
-  Binding lookup(string_view id, View *spelling = nullptr) const {
+  Binding lookup(string_view id, View *spelling = nullptr,
+                 bool *via_alias = nullptr) const {
     for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
       if (std::ranges::find(it->parameters, id) != it->parameters.end())
         return Binding::Hidden;
@@ -59,6 +69,8 @@ struct ClassContext {
         if (name->id == id) {
           if (spelling)
             *spelling = name->spelling;
+          if (via_alias)
+            *via_alias = name->via_alias;
           return name->kind;
         }
     }
@@ -125,9 +137,9 @@ struct ClassContext {
       auto rhs = body.subspan(i + 2);
       auto end = std::ranges::find(rhs, ";", &Token::text);
       if (!here.parameters.empty())
-        here.names.push_back({id.text, Binding::Hidden});
+        here.pending_alias = LocalName{id.text, Binding::Hidden};
       else
-        here.names.push_back(alias(id.text, View(rhs.begin(), end), name));
+        here.pending_alias = alias(id.text, View(rhs.begin(), end), name);
     } else if (prev.is("class") || prev.is("struct") || prev.is("union") ||
                prev.is("enum"))
       here.names.push_back({id.text, Binding::Hidden});
@@ -236,8 +248,8 @@ struct ClassContext {
         while (end < body.size() && !body[end].is(";"))
           ++end;
         if (end > at + 2 && end < body.size() && body[end - 1].id())
-          here.names.push_back(alias(body[end - 1].text,
-                                     body.subspan(at + 1, end - at - 2), name));
+          here.pending_alias = alias(body[end - 1].text,
+                                     body.subspan(at + 1, end - at - 2), name);
       }
       if (t.is("class") || t.is("struct") || t.is("union"))
         here.class_key = true;
@@ -416,8 +428,13 @@ void Parser::introduce_template_tags(Template &def, size_t body) {
       }
     }
     return std::ranges::any_of(bases, [&](Record *r) {
-      return member_owner(r, id.text, id.loc, false, true,
-                          LookupKind::TypeOnly) != nullptr;
+      auto base =
+          member_owner(r, id.text, id.loc, false, true, LookupKind::TypeOnly);
+      if (base &&
+          ctx.declarations.type_aliases.contains(base->name + "::" + id.text))
+        diagnostic(id.loc, "elaborated type cannot name an inherited alias",
+                   "E.type.elaborated");
+      return base != nullptr;
     });
   };
   size_t stamped = 0;
@@ -441,12 +458,22 @@ void Parser::introduce_template_tags(Template &def, size_t body) {
         here.class_key = false;
       if (!head && !next.is("::") && !next.is("<") &&
           !(def.record && id.is(name))) {
-        if (std::ranges::any_of(def.params, [&](const TemplateParam &p) {
-              return p.type && id.is(p.name);
+        if (std::ranges::any_of(def.params,
+                                [&](const TemplateParam &p) {
+                                  return p.type && id.is(p.name);
+                                }) ||
+            std::ranges::any_of(context.stack, [&](const Region &r) {
+              return std::ranges::find(r.parameters, id.text) !=
+                     r.parameters.end();
             }))
           diagnostic(id.loc, "elaborated type cannot name a template parameter",
                      "E.type.elaborated");
-        if (context.lookup(id.text) == Binding::Unknown && !inherited(id)) {
+        bool via_alias = false;
+        auto binding = context.lookup(id.text, nullptr, &via_alias);
+        if (via_alias)
+          diagnostic(id.loc, "elaborated type cannot name an alias",
+                     "E.type.elaborated");
+        if (binding == Binding::Unknown && !inherited(id)) {
           bool introduced =
               !lookup_type(id.text, false, &id.loc, LookupKind::TypeOnly);
           // Only the portion following the tag sees its new binding.
@@ -463,7 +490,24 @@ void Parser::introduce_template_tags(Template &def, size_t body) {
           declaration.scopes = scopes;
           declaration.module_scope = module_scope;
           declaration.linkage_spec = linkage_spec;
-          declaration.record(false);
+          auto type = declaration.record(false);
+          if (def.record && here.kind == Region::Members && !here.assigned &&
+              !type->record->complete && next.id() && i + 2 < text.size() &&
+              text[i + 2].is("(")) {
+            TemplateNesting nesting;
+            for (size_t end = i + 2; end < text.size(); ++end) {
+              if (nesting.top_level()) {
+                if (text[end].is(";") || text[end].is("="))
+                  break;
+                if (text[end].is("{"))
+                  diagnostic(id.loc,
+                             "incomplete class type '" + id.text +
+                                 "' in member definition",
+                             "E.type.incomplete");
+              }
+              nesting.advance(text[end], text.subspan(i + 2, end - i - 2));
+            }
+          }
         }
         continue;
       }

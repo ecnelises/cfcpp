@@ -745,7 +745,6 @@ class Parser {
   bool satisfies(const Template &def, string_view key);
   bool check_constraint(const Template *pattern, string_view key);
   bool constraint_expression(const Tokens &source);
-  void enclosing_mappings(const Template &def, NormalizedArguments &args) const;
   Tokens member_variables(const Template &def, Tokens tokens,
                           const NormalizedArguments &args,
                           unsigned depth) const;
@@ -823,6 +822,8 @@ public:
                                   Template &inner_def, size_t &consumed);
   Parser(Context &c, Tokens tokens);
   void translation_unit();
+  void enclosing_mappings(const Template &def, NormalizedArguments &args,
+                          std::span<const Token> signature = {}) const;
   Tokens
   normalize_template_type(const Template &def, Tokens tokens,
                           unsigned depth = 0,

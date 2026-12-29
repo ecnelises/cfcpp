@@ -7005,6 +7005,102 @@ positive = ["templates/elaborated-tag-inherited", "templates/elaborated-tag-temp
 negative = ["diagnostics/elaborated-tag-base-scope", "diagnostics/elaborated-tag-base-no-tag", "diagnostics/elaborated-tag-nested-forward", "diagnostics/elaborated-tag-prior-no-tag", "diagnostics/elaborated-tag-qualified-base", "diagnostics/elaborated-tag-indirect-base", "diagnostics/elaborated-tag-virtual-base", "diagnostics/elaborated-tag-base-id"]
 boundary = ["templates/elaborated-tag-parent-scope", "templates/elaborated-tag-dependent-no-use", "templates/elaborated-tag-base-then-global"]
 
+[member-pattern-nested-definition]
+clause = "temp.mem.class"
+claim = "Complete a previously declared member class of a class template in an enclosing namespace."
+support = "partial"
+positive = ["templates/member-pattern-definition", "templates/member-pattern-renamed", "templates/member-pattern-positions", "templates/member-pattern-qualified", "templates/member-pattern-namespace", "templates/member-pattern-nested", "templates/member-pattern-chain"]
+negative = ["diagnostics/member-pattern-duplicate", "diagnostics/member-pattern-duplicate-unused", "diagnostics/member-pattern-undeclared", "diagnostics/member-pattern-alias-target", "diagnostics/member-pattern-missing-body", "diagnostics/member-pattern-unrelated-scope", "diagnostics/member-pattern-union-mismatch", "diagnostics/member-pattern-inline-redefinition", "diagnostics/member-pattern-unknown-parent"]
+boundary = ["templates/member-pattern-specializations", "templates/member-pattern-class-key", "templates/member-pattern-union"]
+
+[member-pattern-point-of-instantiation]
+clause = "temp.inst"
+claim = "Defer the nested body until an operation requires a complete specialization."
+support = "partial"
+positive = ["templates/member-pattern-outer-first", "templates/member-pattern-pointer-first", "templates/member-pattern-alias-first", "templates/member-pattern-deferred-body"]
+negative = ["diagnostics/member-pattern-invalid-body", "diagnostics/member-pattern-early-object", "diagnostics/member-pattern-incomplete-size"]
+boundary = ["templates/member-pattern-outer-pointer", "templates/member-pattern-unused-body"]
+
+[member-pattern-nested-context]
+clause = "class.nest"
+claim = "Preserve the enclosing class context and access controls while defining nested members."
+support = "partial"
+positive = ["templates/member-pattern-enclosing-name", "templates/member-pattern-private-type", "templates/member-pattern-private-field", "templates/member-pattern-inline-method", "templates/member-pattern-method", "templates/member-pattern-result"]
+negative = ["diagnostics/member-pattern-private-use", "diagnostics/member-pattern-undeclared-method", "diagnostics/member-pattern-private-read"]
+boundary = ["templates/member-pattern-method-outer-first", "templates/member-pattern-method-nested-first", "templates/member-pattern-namespace-tag"]
+
+[member-pattern-enclosing-head]
+clause = "temp.mem.class"
+claim = "Bind the nested definition to the corresponding enclosing template or partial specialization."
+support = "partial"
+positive = ["templates/member-pattern-partial", "templates/member-pattern-pack", "templates/member-pattern-constant", "templates/member-pattern-constrained", "templates/member-pattern-base"]
+negative = ["diagnostics/member-pattern-kind-mismatch", "diagnostics/member-pattern-pattern-mismatch", "diagnostics/member-pattern-derive-final"]
+boundary = ["templates/member-pattern-final", "templates/member-pattern-explicit", "templates/member-pattern-explicit-first"]
+
+[member-pattern-completeness]
+clause = "dcl.fct.def.general"
+claim = "Check fixed by-value class types at function template definitions and permit indirect uses and declarations."
+support = "partial"
+positive = ["templates/member-pattern-complete-later", "templates/member-pattern-complete-first", "templates/member-pattern-result-pointer", "templates/member-pattern-result-reference", "templates/member-pattern-result-trailing", "templates/member-pattern-result-member"]
+negative = ["diagnostics/member-pattern-incomplete-result", "diagnostics/member-pattern-incomplete-cv", "diagnostics/member-pattern-incomplete-parameter", "diagnostics/member-pattern-incomplete-alias", "diagnostics/member-pattern-incomplete-member"]
+boundary = ["templates/member-pattern-result-deleted", "templates/member-pattern-complete-context"]
+
+[member-pattern-type-lookup]
+clause = "dcl.type.elab"
+claim = "Distinguish the tag introduced in an alias declaration from an earlier typedef-name or template parameter."
+support = "partial"
+positive = ["templates/member-pattern-nested-tag", "templates/member-pattern-using-tag", "templates/member-pattern-typedef-tag", "templates/member-pattern-same-typedef", "templates/member-pattern-same-using", "templates/member-pattern-callback"]
+negative = ["diagnostics/member-pattern-alias-name", "diagnostics/member-pattern-alias-instantiated", "diagnostics/member-pattern-global-alias", "diagnostics/member-pattern-typedef-name", "diagnostics/member-pattern-nested-alias", "diagnostics/member-pattern-member-alias", "diagnostics/member-pattern-subsequent-alias", "diagnostics/member-pattern-inherited-alias", "diagnostics/member-pattern-template-name", "diagnostics/member-pattern-conflicting-tag"]
+boundary = ["templates/member-pattern-later-tag", "templates/member-pattern-after-function", "templates/member-pattern-inner-hiding"]
+
+[member-pattern-head-tag]
+clause = "dcl.type.elab"
+claim = "Perform type-only lookup for unqualified elaborated names in template heads and nested declarations."
+support = "partial"
+positive = ["templates/member-pattern-default-tag", "templates/member-pattern-nested-default"]
+negative = ["diagnostics/member-pattern-nested-type-parameter", "diagnostics/member-pattern-type-parameter", "diagnostics/member-pattern-constant-parameter", "diagnostics/member-pattern-default-parameter"]
+boundary = ["templates/member-pattern-nested-callback"]
+
+[member-pattern-template-id]
+clause = "temp.over.link"
+claim = "Resolve equivalent elaborated and simple names to the same class or enumeration in template signatures."
+support = "partial"
+positive = ["templates/member-pattern-elaborated-result", "templates/member-pattern-class-struct", "templates/member-pattern-pointer-result", "templates/member-pattern-reference-result", "templates/member-pattern-parameter-reference", "templates/member-pattern-parameter-value", "templates/member-pattern-parameter-const", "templates/member-pattern-qualified-tag", "templates/member-pattern-union-result", "templates/member-pattern-enum-result", "templates/member-pattern-dependent-result"]
+negative = ["diagnostics/member-pattern-repeated-result", "diagnostics/member-pattern-repeated-parameter"]
+boundary = ["templates/member-pattern-default-result", "templates/member-pattern-hidden-class"]
+
+[member-pattern-signature-alias]
+clause = "temp.over.link"
+claim = "Normalize type aliases in function template declarations while preserving qualifiers, constraints and redeclaration rules."
+support = "partial"
+positive = ["templates/member-pattern-record-alias", "templates/member-pattern-scalar-alias", "templates/member-pattern-parameter-alias", "templates/member-pattern-defaults", "templates/member-pattern-alias-template", "templates/member-pattern-alias-pointer", "templates/member-pattern-alias-reference", "templates/member-pattern-alias-trailing", "templates/member-pattern-alias-constraint"]
+negative = ["diagnostics/member-pattern-repeat-alias", "diagnostics/member-pattern-repeat-dependent", "diagnostics/member-pattern-exception", "diagnostics/member-pattern-repeat-default", "diagnostics/member-pattern-constexpr"]
+boundary = ["templates/member-pattern-overload", "templates/member-pattern-reference-overload", "templates/member-pattern-pointer-overload", "templates/member-pattern-constraints", "templates/member-pattern-dependent-owners"]
+
+[member-pattern-dependent-result]
+clause = "temp.over.link"
+claim = "Compare dependent return types by enclosing parameter position even when actual class arguments coincide."
+support = "partial"
+positive = ["templates/member-pattern-slot-result", "templates/member-pattern-slot-alias", "templates/member-pattern-slot-second", "templates/member-pattern-slot-chain", "templates/member-pattern-slot-identity", "templates/member-pattern-slot-external-alias"]
+negative = ["diagnostics/member-pattern-slot-other-result", "diagnostics/member-pattern-slot-other-alias", "diagnostics/member-pattern-slot-other-second", "diagnostics/member-pattern-slot-other-chain", "diagnostics/member-pattern-slot-other-identity", "diagnostics/member-pattern-slot-wrong-template", "diagnostics/member-pattern-slot-fixed-mismatch", "diagnostics/member-pattern-slot-concrete-result", "diagnostics/member-pattern-slot-nested-mismatch", "diagnostics/member-pattern-slot-separate-mismatch"]
+boundary = ["templates/member-pattern-slot-fixed", "templates/member-pattern-slot-nested", "templates/member-pattern-slot-separate"]
+
+[member-pattern-dependent-parameter]
+clause = "temp.over.link"
+claim = "Track enclosing parameter positions inside composed member function template parameters."
+support = "partial"
+positive = ["templates/member-pattern-slot-parameter", "templates/member-pattern-slot-pointer", "templates/member-pattern-slot-reference", "templates/member-pattern-slot-const", "templates/member-pattern-slot-compound", "templates/member-pattern-slot-array", "templates/member-pattern-slot-param-alias", "templates/member-pattern-slot-callback"]
+negative = ["diagnostics/member-pattern-slot-other-parameter", "diagnostics/member-pattern-slot-other-pointer", "diagnostics/member-pattern-slot-other-reference", "diagnostics/member-pattern-slot-other-const", "diagnostics/member-pattern-slot-other-compound", "diagnostics/member-pattern-slot-other-array", "diagnostics/member-pattern-slot-other-param-alias", "diagnostics/member-pattern-slot-concrete-parameter", "diagnostics/member-pattern-slot-different-template", "diagnostics/member-pattern-slot-other-callback"]
+boundary = ["templates/member-pattern-slot-distinct"]
+
+[member-pattern-current-instance]
+clause = "temp.dep.type"
+claim = "Resolve qualified aliases only in the corresponding current instantiation and in the vocabulary of their declarations."
+support = "partial"
+positive = ["templates/member-pattern-slot-qualified", "templates/member-pattern-slot-qualified-alias", "templates/member-pattern-slot-same-head", "templates/member-pattern-slot-swapped", "templates/member-pattern-slot-swapped-second", "templates/member-pattern-slot-partial", "templates/member-pattern-slot-primary-default", "templates/member-pattern-slot-qualified-pointer", "templates/member-pattern-slot-qualified-chain", "templates/member-pattern-slot-qualified-nested", "templates/member-pattern-slot-qualified-outer", "templates/member-pattern-slot-qualified-separate"]
+negative = ["diagnostics/member-pattern-slot-other-instance", "diagnostics/member-pattern-slot-wrong-swap", "diagnostics/member-pattern-slot-wrong-swap-second", "diagnostics/member-pattern-slot-wrong-partial", "diagnostics/member-pattern-slot-wrong-separate", "diagnostics/member-pattern-slot-wrong-element"]
+boundary = ["templates/member-pattern-slot-qualified-cv", "templates/member-pattern-slot-partial-direct", "templates/member-pattern-slot-separate-direct"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
