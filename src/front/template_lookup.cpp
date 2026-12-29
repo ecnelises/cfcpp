@@ -354,6 +354,124 @@ bool needs_definition(const Region &here, View body, size_t start,
 }
 } // namespace
 
+// [dcl.type.elab] An elaborated class name can be the first declaration
+// of a namespace class. Collect it at definition time, even for a template
+// that is never instantiated. Keep declarations in member functions local
+// to their own blocks. The parse at instantiation checks the actual type.
+void Parser::introduce_template_tags(Template &def, size_t body) {
+  if (def.params.empty() || fn || (def.record && !body))
+    return;
+  size_t base = def.record ? body + 1 : 0;
+  View text = def.body;
+  if (def.record)
+    text = text.subspan(base);
+  else if (body)
+    text = text.first(body);
+  auto class_key = [](const Token &t) {
+    return t.is("class") || t.is("struct") || t.is("union");
+  };
+  if (std::ranges::none_of(text, class_key))
+    return;
+  auto name = unqualified(def.name);
+  ClassContext context(def, ctx.opt.dialect.year);
+  // A non-dependent base can supply a tag before namespace lookup.
+  // Resolve bases only for patterns with an elaborated type use.
+  bool bases_seen = false;
+  vector<Record *> bases;
+  auto inherited = [&](const Token &id) {
+    if (!bases_seen && def.record) {
+      bases_seen = true;
+      auto head = View(def.body).first(body);
+      size_t first = 0;
+      TemplateNesting nesting{};
+      for (size_t k = 0; k <= head.size(); ++k) {
+        if (k < head.size() &&
+            (!nesting.top_level() || (!head[k].is(":") && !head[k].is(",")))) {
+          nesting.advance(head[k], head.first(k));
+          continue;
+        }
+        if (first && first < k) {
+          auto part = head.subspan(first, k - first);
+          while (!part.empty() &&
+                 (part.front().is("private") || part.front().is("public") ||
+                  part.front().is("protected") || part.front().is("virtual")))
+            part = part.subspan(1);
+          if (!part.empty() && std::ranges::none_of(part, [&](const Token &t) {
+                return t.is("...") || t.is("decltype") || t.is(name) ||
+                       (t.id() && context.lookup(t.text) != Binding::Unknown);
+              })) {
+            Parser base(ctx, Tokens(part.begin(), part.end()));
+            base.ns = ns;
+            base.owner = owner;
+            base.scopes = scopes;
+            base.template_depth = template_depth;
+            auto type = base.type_id();
+            if (type && type->object() && base.done()) {
+              complete_class(type, id.loc);
+              bases.push_back(type->record);
+            }
+          }
+        }
+        first = k + 1;
+      }
+    }
+    return std::ranges::any_of(bases, [&](Record *r) {
+      return member_owner(r, id.text, id.loc, false, true,
+                          LookupKind::TypeOnly) != nullptr;
+    });
+  };
+  size_t stamped = 0;
+  for (size_t i = 0; i + 1 < text.size(); ++i) {
+    auto &id = text[i];
+    context.advance(text, i, name);
+    if (!id.id() || keyword(id.text))
+      continue;
+    auto &here = context.stack.back();
+    if (i && class_key(text[i - 1]) && !(i >= 2 && text[i - 2].is("enum")) &&
+        here.kind != Region::TemplateHead &&
+        std::ranges::none_of(context.stack, [](const Region &r) {
+          return r.kind == Region::Other;
+        })) {
+      auto &next = text[i + 1];
+      bool head = next.is("{") || next.is(":") || next.is("final") ||
+                  (next.is(";") && !here.assigned);
+      if (head && i >= 2 && text[i - 2].is("friend"))
+        continue;
+      if (!head)
+        here.class_key = false;
+      if (!head && !next.is("::") && !next.is("<") &&
+          !(def.record && id.is(name))) {
+        if (std::ranges::any_of(def.params, [&](const TemplateParam &p) {
+              return p.type && id.is(p.name);
+            }))
+          diagnostic(id.loc, "elaborated type cannot name a template parameter",
+                     "E.type.elaborated");
+        if (context.lookup(id.text) == Binding::Unknown && !inherited(id)) {
+          bool introduced =
+              !lookup_type(id.text, false, &id.loc, LookupKind::TypeOnly);
+          // Only the portion following the tag sees its new binding.
+          if (introduced) {
+            while (stamped < base + i - 1) {
+              auto &token = def.body[stamped++];
+              if (!token.lookup_epoch)
+                token.lookup_epoch = ctx.declarations.epoch;
+            }
+          }
+          Parser declaration(ctx, Tokens{text[i - 1], id});
+          declaration.ns = ns;
+          declaration.owner = owner;
+          declaration.scopes = scopes;
+          declaration.module_scope = module_scope;
+          declaration.linkage_spec = linkage_spec;
+          declaration.record(false);
+        }
+        continue;
+      }
+    }
+    context.introduce(text, i, name);
+  }
+}
+
 // [temp.local] Only the injected-class-name denotes the current
 // instantiation without arguments. A namespace-qualified name keeps
 // its namespace binding, including in an unused member or constraint.

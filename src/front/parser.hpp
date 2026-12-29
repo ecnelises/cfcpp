@@ -297,7 +297,8 @@ class Parser {
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
                  const Loc *use = nullptr,
-                 LookupKind kind = LookupKind::Ordinary) const;
+                 LookupKind kind = LookupKind::Ordinary,
+                 bool *via_alias = nullptr) const;
   Variable *implicit_field(const string &name, bool as_template = false) const;
   Variable *lookup(const string &name, const Loc *use = nullptr) const;
   Variable *lookup_field(Record *record, const string &name,
@@ -549,6 +550,7 @@ class Parser {
                                               const Loc &loc) const;
   void invent_parameters(Template &def, size_t body = 0);
   void expand_member_parameters(Template &def);
+  void introduce_template_tags(Template &def, size_t body);
   void check_class_template_names(const Template &def,
                                   std::span<const Token> members) const;
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
@@ -698,7 +700,19 @@ class Parser {
   // the definition context. ADL also searches at instantiation.
   unsigned semantic_epoch = 0;
   unsigned definition_epoch() const {
-    return tokens.empty() ? semantic_epoch : tokens.front().lookup_epoch;
+    if (tokens.empty())
+      return semantic_epoch;
+    // An elaborated type can introduce a namespace binding partway
+    // through a pattern. Substituted tokens can lack a lookup point.
+    auto first = tokens.front().lookup_epoch;
+    if (first && pos) {
+      auto current = peek().lookup_epoch;
+      if (!current && pos <= tokens.size())
+        current = tokens[pos - 1].lookup_epoch;
+      if (current > first)
+        return current;
+    }
+    return first;
   }
   SemanticContext semantic_context() const {
     return {ctx.declarations,       definition_epoch(),

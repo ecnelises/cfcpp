@@ -609,6 +609,9 @@ struct Scope {
   // A simple reflection-name can denote an alias declaration, while
   // ordinary lookup continues to use its canonical target.
   Map<uint64_t> alias_reflections;
+  // An elaborated type may name a class via a using-declaration but
+  // cannot name a typedef, even when its spelling matches the class.
+  vector<string> type_aliases;
   std::unordered_set<string> using_names;
   vector<string> using_ns;
   Map<string> namespace_alias;
@@ -860,7 +863,7 @@ struct DeclarationIndex {
   Map<Point> objects, types, spaces;
   Map<Map<Point>> directives;
   Map<std::unordered_map<unsigned, Point>> introductions;
-  FileSet using_names;
+  FileSet using_names, type_aliases;
   // Lookup sees a substituted declaration. Constraint ordering still needs
   // the type and initializer as written in the enclosing template.
   struct MemberPattern {

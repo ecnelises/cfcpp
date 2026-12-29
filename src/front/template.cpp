@@ -504,12 +504,32 @@ void Parser::template_parameters(Template &def,
                                     param.pack));
       }
     }
+    auto introduce_tag = [&](const Tokens &part) {
+      size_t i = 0;
+      while (i < part.size() && (part[i].is("const") || part[i].is("volatile")))
+        ++i;
+      if (i + 1 >= part.size() ||
+          (!part[i].is("class") && !part[i].is("struct") &&
+           !part[i].is("union")) ||
+          !part[i + 1].id() ||
+          (i + 2 < part.size() &&
+           (part[i + 2].is("::") || part[i + 2].is("<"))))
+        return;
+      Parser declaration(ctx, Tokens{part[i], part[i + 1]});
+      declaration.ns = ns;
+      declaration.owner = owner;
+      declaration.scopes = scopes;
+      declaration.module_scope = module_scope;
+      declaration.linkage_spec = linkage_spec;
+      declaration.record(false);
+    };
     if (!param.type) {
       param.declared = Tokens(part.begin(), part.begin() + end);
       if (name_index != end)
         param.declared.erase(param.declared.begin() + name_index);
       if (param.pack)
         param.declared.erase(param.declared.begin() + name_index - 1);
+      introduce_tag(param.declared);
       // [temp.param] A constrained placeholder non-type parameter
       // `C auto N` or `C decltype(auto) N` introduces C<decltype(N)>.
       size_t placeholder_pos = param.declared.size();
@@ -765,6 +785,8 @@ void Parser::template_parameters(Template &def,
         diagnostic(part[end].loc, "missing default template argument",
                    "E.template.parameter");
       param.fallback = Tokens(part.begin() + end + 1, part.end());
+      if (param.type)
+        introduce_tag(param.fallback);
     }
     def.params.push_back(std::move(param));
   }
@@ -2089,6 +2111,22 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   };
   skip_attributes(true);
   def.record = !abbreviated && (is("struct") || is("class") || is("union"));
+  // An elaborated type can also begin the result type of a function
+  // template or the declared type of a variable template.
+  if (def.record && !is("alignas", 1) && !is("[", 1)) {
+    auto saved = pos++;
+    take("::");
+    while (peek().id()) {
+      pop();
+      if (is("<"))
+        template_args();
+      if (!take("::"))
+        break;
+      take("template");
+    }
+    def.record = is("{") || is(":") || is("final") || is(";") || is("[");
+    pos = saved;
+  }
   def.alias = is("using");
   if (heads > 0 && !def.params.empty() && !def.record)
     diagnostic(loc, "unexpected template<> head before a non-class template",
@@ -2448,8 +2486,6 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   def.no_return = prefix_attrs.no_return;
   def.body = Tokens(tokens.begin() + start, tokens.begin() + pos);
   bool full_class = def.record && def.partial && !owner && def.params.empty();
-  if (!full_class)
-    def.capture_lookup(ctx.declarations.epoch);
   if (def.record && ctx.opt.dialect.year < 26)
     for (size_t i = 0; i < def.body.size(); ++i)
       if (def.body[i].is("friend"))
@@ -2460,6 +2496,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
+  if (!full_class) {
+    introduce_template_tags(def, body_start);
+    def.capture_lookup(ctx.declarations.epoch);
+  }
   if (heads > 1 && (def.alias || def.variable))
     diagnostic(loc, "unexpected extra template<> head",
                "E.template.specialization");

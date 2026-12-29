@@ -6941,6 +6941,70 @@ positive = ["templates/friend-qualified-primary-access-reciprocal", "templates/f
 negative = ["diagnostics/friend-qualified-primary-access-private", "diagnostics/friend-qualified-primary-access-protected", "diagnostics/friend-qualified-primary-access-base", "diagnostics/friend-qualified-primary-access-private-alias", "diagnostics/friend-qualified-primary-access-private-type", "diagnostics/friend-qualified-primary-access-intermediate", "diagnostics/friend-qualified-primary-access-ordinary", "diagnostics/friend-qualified-primary-access-wrong-overload", "diagnostics/friend-qualified-primary-access-specialization", "diagnostics/friend-qualified-primary-access-static"]
 boundary = ["templates/friend-qualified-primary-access-public-alias", "templates/friend-qualified-primary-access-nested"]
 
+[elaborated-namespace-tag]
+clause = "dcl.type.elab"
+claim = "A new unqualified class-key in a member declarator introduces a class in its enclosing namespace."
+support = "partial"
+positive = ["language/elaborated-tag-field", "language/elaborated-tag-class", "language/elaborated-tag-union", "language/elaborated-tag-nested", "language/elaborated-tag-namespace", "language/elaborated-tag-qualified", "language/elaborated-tag-alias-rhs", "language/elaborated-tag-typedef-rhs", "language/elaborated-tag-function-pointer", "language/elaborated-tag-parameter", "language/elaborated-tag-return"]
+negative = ["diagnostics/elaborated-tag-not-member", "diagnostics/elaborated-tag-definition", "diagnostics/elaborated-tag-outer", "diagnostics/elaborated-tag-unknown", "diagnostics/elaborated-tag-shadow", "diagnostics/elaborated-tag-unknown-definition"]
+boundary = ["language/elaborated-tag-hidden-value", "language/elaborated-tag-anonymous", "language/elaborated-tag-repeated", "language/elaborated-tag-later-member", "language/elaborated-tag-forward"]
+
+[elaborated-local-tag]
+clause = "dcl.type.elab"
+claim = "A tag first used inside a local class belongs to the nearest enclosing block."
+support = "partial"
+positive = ["language/elaborated-tag-local", "language/elaborated-tag-local-use", "language/elaborated-tag-local-nested", "language/elaborated-tag-local-method"]
+negative = ["diagnostics/elaborated-tag-leave-function", "diagnostics/elaborated-tag-leave-block", "diagnostics/elaborated-tag-inner-forward"]
+boundary = ["language/elaborated-tag-method-block", "language/elaborated-tag-outer-block", "language/elaborated-tag-prior-block", "language/elaborated-tag-block-then-field"]
+
+[elaborated-type-alias-lookup]
+clause = "dcl.type.elab"
+claim = "Distinguish imported class names from typedefs in elaborated type specifiers."
+support = "partial"
+positive = ["language/elaborated-tag-using-declaration", "language/elaborated-tag-local-using", "language/elaborated-tag-inherited-using", "language/elaborated-tag-rooted"]
+negative = ["diagnostics/elaborated-tag-alias", "diagnostics/elaborated-tag-alias-spelling", "diagnostics/elaborated-tag-qualified-alias", "diagnostics/elaborated-tag-local-alias", "diagnostics/elaborated-tag-member-alias", "diagnostics/elaborated-tag-base-alias", "diagnostics/elaborated-tag-imported-alias", "diagnostics/elaborated-tag-directive-alias", "diagnostics/elaborated-tag-scalar"]
+boundary = ["language/elaborated-tag-same", "language/elaborated-tag-c-typedef", "language/elaborated-tag-typedef-forward", "language/elaborated-tag-alias-after-using", "language/elaborated-tag-using-after-alias", "language/elaborated-tag-hidden-tag"]
+
+[elaborated-tag-redeclarations]
+clause = "dcl.type.elab"
+claim = "Match class and union keys across declarations, hidden friends and definitions."
+support = "partial"
+positive = ["templates/elaborated-tag-class-struct", "templates/elaborated-tag-qualified-definition", "templates/elaborated-tag-function", "templates/elaborated-tag-hidden-friend"]
+negative = ["diagnostics/elaborated-tag-union-definition", "diagnostics/elaborated-tag-struct-definition", "diagnostics/elaborated-tag-prior-union", "diagnostics/elaborated-tag-different-keys"]
+boundary = ["templates/elaborated-tag-friend-visible", "templates/elaborated-tag-friend-namespace", "templates/elaborated-tag-repeated-parameter"]
+
+[elaborated-tag-in-template]
+clause = "dcl.type.elab"
+claim = "Introduce non-dependent namespace tags while reading templates, before their first instantiation."
+support = "partial"
+positive = ["templates/elaborated-tag-template-field", "templates/elaborated-tag-template-name", "templates/elaborated-tag-template-method", "templates/elaborated-tag-template-parameter", "templates/elaborated-tag-alias-template", "templates/elaborated-tag-template-nested", "templates/elaborated-tag-signature", "templates/elaborated-tag-template-qualified", "templates/elaborated-tag-next-template", "templates/elaborated-tag-template-union", "templates/elaborated-tag-next-field", "templates/elaborated-tag-injected-namespace", "templates/elaborated-tag-template-head", "templates/elaborated-tag-successive", "templates/elaborated-tag-two-instances"]
+negative = ["diagnostics/elaborated-tag-leave-namespace", "diagnostics/elaborated-tag-collision", "diagnostics/elaborated-tag-before", "diagnostics/elaborated-tag-friend-only", "diagnostics/elaborated-tag-parameter-key", "diagnostics/elaborated-tag-template-mismatch", "diagnostics/elaborated-tag-template-prior"]
+boundary = ["templates/elaborated-tag-reopen", "templates/elaborated-tag-prior-template", "templates/elaborated-tag-two-signatures", "templates/elaborated-tag-after-friend"]
+
+[elaborated-tag-template-heads]
+clause = "dcl.type.elab"
+claim = "Parse elaborated types in template parameters and in the declarators following a template-head."
+support = "partial"
+positive = ["templates/elaborated-tag-template-return", "templates/elaborated-tag-template-return-body", "templates/elaborated-tag-variable-template", "templates/elaborated-tag-template-default", "templates/elaborated-tag-template-alias-target", "templates/elaborated-tag-default-use", "templates/elaborated-tag-default-function", "templates/elaborated-tag-constant-parameter", "templates/elaborated-tag-next-default"]
+negative = ["diagnostics/elaborated-tag-function-body", "diagnostics/elaborated-tag-method-body", "diagnostics/elaborated-tag-unknown-qualified"]
+boundary = ["templates/elaborated-tag-explicit-call", "templates/elaborated-tag-qualified-return", "templates/elaborated-tag-return-outer"]
+
+[elaborated-tag-template-id]
+clause = "dcl.type.elab"
+claim = "An elaborated simple-template-id designates a class template specialization."
+support = "partial"
+positive = ["templates/elaborated-tag-template-object", "templates/elaborated-tag-dependent-id", "templates/elaborated-tag-concrete-id", "templates/elaborated-tag-qualified-id", "templates/elaborated-tag-default-id", "templates/elaborated-tag-result-id"]
+negative = ["diagnostics/elaborated-tag-alias-id", "diagnostics/elaborated-tag-missing-arguments"]
+boundary = ["templates/elaborated-tag-incomplete-id", "templates/elaborated-tag-self", "templates/elaborated-tag-dependent-qualifier"]
+
+[elaborated-tag-base-lookup]
+clause = "class.member.lookup"
+claim = "Respect inherited and nested types when deciding whether an elaborated type introduces a declaration."
+support = "partial"
+positive = ["templates/elaborated-tag-inherited", "templates/elaborated-tag-template-base", "templates/elaborated-tag-prior-member", "templates/elaborated-tag-dependent-base"]
+negative = ["diagnostics/elaborated-tag-base-scope", "diagnostics/elaborated-tag-base-no-tag", "diagnostics/elaborated-tag-nested-forward", "diagnostics/elaborated-tag-prior-no-tag", "diagnostics/elaborated-tag-qualified-base", "diagnostics/elaborated-tag-indirect-base", "diagnostics/elaborated-tag-virtual-base", "diagnostics/elaborated-tag-base-id"]
+boundary = ["templates/elaborated-tag-parent-scope", "templates/elaborated-tag-dependent-no-use", "templates/elaborated-tag-base-then-global"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

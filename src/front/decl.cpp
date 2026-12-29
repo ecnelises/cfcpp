@@ -156,8 +156,16 @@ void Parser::namespace_decl(bool inlined) {
 }
 void Parser::declare_alias(const string &name, Ty t, Loc loc,
                            const Args &values) {
-  alias(name, t, loc);
   bool local = block_scope();
+  bool new_name = local ? !scopes.back().names.contains(name)
+                        : !ctx.names.contains(qualify(name));
+  alias(name, t, loc);
+  if (new_name && t->object()) {
+    if (local)
+      scopes.back().type_aliases.push_back(name);
+    else
+      ctx.declarations.type_aliases.insert(qualify(name));
+  }
   if (!local && !owner && module_scope)
     ctx.modules->type_aliases.insert(qualify(name));
   if (ctx.opt.dialect.year < 26 || (!local && values.empty()))
@@ -329,7 +337,10 @@ void Parser::using_decl() {
           ((!type_only && inherit_constructors(name, qualifier, loc)) ||
            import_member(qualifier.type, name, loc, type_only)))
         continue;
-      if (auto t = member ? nullptr : lookup_type(name)) {
+      bool via_alias = false;
+      if (auto t = member ? nullptr
+                          : lookup_type(name, false, nullptr,
+                                        LookupKind::Ordinary, &via_alias)) {
         require_type_access(name, loc);
         string resolved_target;
         if (record_using) {
@@ -349,7 +360,18 @@ void Parser::using_decl() {
           else
             require_external(t);
         }
-        alias(unqualified(name), t, loc);
+        auto id = unqualified(name);
+        alias(id, t, loc);
+        if (block_scope()) {
+          auto &aliases = scopes.back().type_aliases;
+          if (via_alias)
+            aliases.push_back(id);
+          else if (!aliases.empty())
+            std::erase(aliases, id);
+        } else if (via_alias)
+          ctx.declarations.type_aliases.insert(qualify(id));
+        else
+          ctx.declarations.type_aliases.erase(qualify(id));
         if (record_using) {
           if (resolved_target.starts_with(module_scope->prefix + "::"))
             module_scope->using_decls.push_back({qualify(unqualified(name)),

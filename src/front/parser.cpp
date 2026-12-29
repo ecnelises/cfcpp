@@ -737,11 +737,20 @@ bool Parser::hides_type(const string &path,
 }
 
 Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
-                       LookupKind kind) const {
+                       LookupKind kind, bool *via_alias) const {
+  if (via_alias)
+    *via_alias = false;
+  auto global_type = [&](const string &path, Ty type) {
+    if (via_alias)
+      *via_alias = ctx.declarations.type_aliases.contains(path);
+    return type;
+  };
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
     if (auto base = hiding_member(*it, name, use, as_template, kind)) {
       auto found = ctx.names.find(member_path(ctx, base, name, as_template));
-      return found == ctx.names.end() ? nullptr : found->second;
+      return found == ctx.names.end()
+                 ? nullptr
+                 : global_type(found->first, found->second);
     }
     if (auto t = it->names.find(name); t != it->names.end()) {
       if (!as_template && t->second->deduction &&
@@ -750,6 +759,9 @@ Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
           continue;
         return nullptr;
       }
+      if (via_alias)
+        *via_alias =
+            std::ranges::find(it->type_aliases, name) != it->type_aliases.end();
       return t->second;
     }
     if (kind == LookupKind::Ordinary &&
@@ -774,7 +786,7 @@ Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
     if (kind == LookupKind::Ordinary && !as_template && hides_type(p, context))
       return nullptr;
     if (ctx.names.contains(p) && context.visible(ctx.declarations.types, p))
-      return ctx.names.at(p);
+      return global_type(p, ctx.names.at(p));
   }
   return nullptr;
 }

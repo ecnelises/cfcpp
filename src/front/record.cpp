@@ -28,12 +28,27 @@ Ty Parser::record(bool define) {
   }
   bool aligned = spec.aligned;
   int alignment = spec.align;
-  bool unnamed = !peek().id();
+  bool unnamed = !peek().id() && !is("::");
   auto values = std::exchange(annotations, {});
   string name = !unnamed ? qualified_id()
                          : "__anonymous_record_" + to_string(ctx.unique++);
   auto full = qualify(name);
-  Ty t = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
+  bool via_alias = false;
+  Ty t = lookup_type(name, false, nullptr, LookupKind::TypeOnly, &via_alias);
+  if (is("<") && !unnamed) {
+    auto candidates = type_templates(name, key.loc, LookupKind::TypeOnly);
+    if (!candidates.empty() && candidates.front()->alias)
+      diagnostic(key.loc, "elaborated type cannot name an alias template",
+                 "E.type.elaborated");
+    t = template_type(name, key.loc, true, LookupKind::TypeOnly);
+    if (!t->object() || t->record->is_union != key.is("union"))
+      diagnostic(key.loc, "class key does not match template",
+                 "E.type.elaborated");
+    if (aligned || spec.dll != DllStorage::None)
+      diagnostic(key.loc, "expected a class declaration");
+    attach_annotations(values, nullptr, nullptr, t);
+    return t;
+  }
   // The definition of a global-module template can have a different
   // lexical prefix from its first declaration. Complete the type already
   // formed for this specialization, including in a replayed class body.
@@ -65,6 +80,31 @@ Ty Parser::record(bool define) {
                "E.module.redeclaration");
   bool class_head = define && (is("{") || is("final") || is(":") || is(";"));
   bool declares = class_head && !name.contains("::");
+  bool elaborated = !class_head && !unnamed;
+  // [dcl.type.elab] A new tag used in a declarator belongs to the
+  // nearest enclosing block or namespace, even inside a member list.
+  // A stand-alone forward declaration still declares a nested class.
+  Scope *block = nullptr;
+  if (elaborated && !t &&
+      !type_templates(name, key.loc, LookupKind::TypeOnly).empty())
+    diagnostic(key.loc, "class template requires template arguments",
+               "E.type.elaborated");
+  if (elaborated && !t && !name.contains("::")) {
+    if (fn) {
+      for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+        if (!it->class_scope && !it->parameter_head) {
+          block = &*it;
+          break;
+        }
+    } else {
+      full = ns.empty() ? name : ns + "::" + name;
+      auto binding = ctx.declarations.types.find(full);
+      if (binding != ctx.declarations.types.end() && !binding->second.epoch) {
+        t = ctx.names.at(full);
+        ctx.declarations.bind(ctx.declarations.types, full, key.loc);
+      }
+    }
+  }
   if (aligned && !class_head)
     diagnostic(key.loc, "alignment requires a class declaration",
                "E.align.target");
@@ -81,11 +121,12 @@ Ty Parser::record(bool define) {
   // An elaborated type in an object declaration still finds that class.
   if (!t ||
       (declares && (fn ? !scopes.back().names.contains(name) : !same_scope))) {
-    if (!define && name.contains("::"))
-      diagnostic(key.loc, "unknown class '" + name + "'");
+    if (!unnamed && (name.starts_with("::") || !scope_of(name).empty()) &&
+        (elaborated || specialization.empty()))
+      diagnostic(key.loc, "unknown class '" + name + "'", "E.lookup.type");
     // Template keys and member symbols use qualified type names. Keep the
     // injected name intact and distinguish even disjoint local declarations.
-    bool local = block_scope();
+    bool local = block || block_scope();
     if (local && !unnamed && !name.contains("::"))
       full = qualify(".__local." + to_string(ctx.unique++) + "::" + name);
     auto &r = ctx.new_record(full, key.loc);
@@ -94,22 +135,31 @@ Ty Parser::record(bool define) {
                     (owner && owner->type->unit_local);
     r.is_union = key.is("union");
     r.is_class = key.is("class");
-    r.enclosing = owner;
+    r.enclosing = elaborated ? nullptr : owner;
     r.enclosing_function = fn;
-    if (owner && !local) {
+    if (r.enclosing && !local) {
       ctx.type_access[full] = {owner, member_access};
       owner->declared_types.try_emplace(full, ++owner->declaration_count);
     }
     if (fn)
-      scopes.back().names[name] = t;
+      (block ? *block : scopes.back()).names[name] = t;
+    else if (elaborated)
+      ctx.declarations.bind(ctx.declarations.types, full, key.loc);
     // Canonical paths for local declarations carry a unique block
     // component. They support qualified lookup without leaking a spelling.
     ctx.names[full] = t;
-    if (module_scope && linkage_spec && !fn && !owner)
+    if (module_scope && linkage_spec && !fn && (!owner || elaborated))
       ctx.modules->global_names.insert(full);
   }
   if (!t->object())
     diagnostic(key.loc, "name is not a class type");
+  if (t->record->is_union != key.is("union"))
+    diagnostic(key.loc,
+               "class key does not match prior declaration of '" + name + "'",
+               "E.type.elaborated");
+  if (elaborated && via_alias)
+    diagnostic(key.loc, "elaborated type cannot name an alias '" + name + "'",
+               "E.type.elaborated");
   attach_annotations(values, nullptr, nullptr, t);
   if (class_head) {
     bool defining = !is(";");
