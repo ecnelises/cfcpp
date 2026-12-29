@@ -6,12 +6,14 @@
 using DWORD = unsigned long;
 using ULONG = unsigned long;
 using HANDLE = void *;
-struct FILETIME {
+struct _FILETIME {
   DWORD dwLowDateTime, dwHighDateTime;
 };
-struct LARGE_INTEGER {
+using FILETIME = _FILETIME;
+union _LARGE_INTEGER {
   long long QuadPart;
 };
+using LARGE_INTEGER = _LARGE_INTEGER;
 struct STARTUPINFOW {
   DWORD cb;
   wchar_t *lpReserved, *lpDesktop, *lpTitle;
@@ -47,13 +49,10 @@ wchar_t *GetEnvironmentStringsW();
 int FreeEnvironmentStringsW(wchar_t *);
 HANDLE GetCurrentProcess();
 int GetProcessTimes(HANDLE, FILETIME *, FILETIME *, FILETIME *, FILETIME *);
-int QueryPerformanceFrequency(long long *);
+int QueryPerformanceFrequency(LARGE_INTEGER *);
 int _wcsnicmp(const wchar_t *, const wchar_t *, std::size_t);
 }
 
-inline int QueryPerformanceFrequency(LARGE_INTEGER *value) {
-  return QueryPerformanceFrequency(&value->QuadPart);
-}
 using std::__cf::_get_dstbias;
 using std::__cf::_get_timezone;
 using std::__cf::_get_tzname;

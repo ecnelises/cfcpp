@@ -1401,6 +1401,103 @@ int main() {
         for level in ("-O0", "-O2"):
             self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
 
+    def test_windows_service_headers(self):
+        source = ROOT / "tests/abi/windows_services.cpp"
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            flags = ("--target=" + target, "-fsyntax-only")
+            for order in ((), ("-DLIBRARY_FIRST",)):
+                with self.subTest(target=target, order=order):
+                    tool("", *flags, *order, source)
+            for header, conflict in (
+                ("chrono", "int QueryPerformanceFrequency(long long *);"),
+                ("chrono", "void GetSystemTimePreciseAsFileTime(void *);"),
+                ("chrono", "unsigned long GetDynamicTimeZoneInformation(void *);"),
+                ("atomic", "int WaitOnAddress(void *, void *, decltype(sizeof(0)), unsigned long);"),
+                ("filesystem", "unsigned GetFullPathNameW(const wchar_t *, unsigned, wchar_t *, wchar_t **);"),
+            ):
+                with self.subTest(target=target, conflict=conflict):
+                    text = f'#include <{header}>\nextern "C" {conflict}'
+                    error = tool("", *flags, "-", input=text, ok=False)
+                    self.assertIn("E.linkage.conflict", error)
+
+    def test_windows_deprecated(self):
+        sources = ("""
+#define OLD __declspec(deprecated("old " "declaration"))
+__declspec(deprecated) int adjust(int);
+int adjust(int x) { return x + 1; }
+OLD typedef int value_type;
+OLD value_type base = 36;
+__declspec(deprecated(L"text")) int extra = 1;
+enum __declspec(deprecated) Flag { off, on };
+struct OLD Reader {
+  OLD int n;
+  OLD Reader(int v) : n(v) {}
+  OLD int get() const { return n; }
+};
+template<class T> struct OLD Box {
+  OLD typedef T Type;
+  Type value;
+};
+template<class T> __declspec(deprecated(u8"old")) T read(Box<T> b) {
+  return b.value;
+}
+__declspec(noinline deprecated) int plus(int i) { return i + on; }
+int main() {
+  Reader r(base + extra);
+  Box<int> b{r.get() + 3};
+  return plus(adjust(read(b)));
+}
+""", """
+struct Reader {
+  __declspec(deprecated) Reader();
+  __declspec(deprecated) ~Reader();
+  __declspec(deprecated) operator int() const;
+};
+__declspec(deprecated) Reader::Reader() {}
+__declspec(deprecated) Reader::~Reader() {}
+__declspec(deprecated) Reader::operator int() const { return 42; }
+int main() { return Reader{}; }
+""", """
+template<int N> struct __declspec(align(N) deprecated) Block {
+  int n;
+};
+static_assert(alignof(Block<32>) == 32);
+template<typename T> struct __declspec(deprecated("item")) Item;
+template<typename T> struct Item { T data; };
+template<typename T> struct __declspec(deprecated("pointers")) Item<T *> { T *data; };
+int main() {
+  Block<16> b{42};
+  Item<int *> i{&b.n};
+  return *i.data;
+}
+""")
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            arg = "--target=" + target
+            for year in (20, 23, 26):
+                for index, source in enumerate(sources):
+                    with self.subTest(target=target, year=year, index=index):
+                        module = tool("fe", arg, f"-std=c++{year}", "-", input=source)
+                        for level in ("-O0", "-O2"):
+                            result = json.loads(tool("vm", level, input=module))
+                            self.assertEqual(result["result"], 42)
+            for source in (
+                '__declspec(deprecated()) int n;',
+                '__declspec(deprecated(3)) int n;',
+                '__declspec(deprecated("a","b")) int n;',
+                '__declspec(deprecated("bad"_t)) int n;',
+                'template<class T> struct __declspec(deprecated()) X {};',
+                'template<class T> __declspec(deprecated(4)) T call(T i){return i;}',
+                '__declspec(deprecated("old" "x"_t)) int i;',
+                '__declspec(deprecated(L"wide" u8"narrow")) int k;',
+                'enum __declspec(unknown) X {a};',
+            ):
+                with self.subTest(target=target, source=source):
+                    error = tool("", arg, "-fsyntax-only", "-", input=source, ok=False)
+                    self.assertIn("E.windows.declspec", error)
+        for target in ("vm", "x86_64-linux", "aarch64-windows"):
+            tool("", "--target=" + target, "-fsyntax-only", "-",
+                 input="__declspec(deprecated) int f();", ok=False)
+
     def test_windows_extensions(self):
         source = """
 #include <type_traits>

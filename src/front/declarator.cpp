@@ -72,27 +72,53 @@ int Parser::alignment_specifier(const Loc &loc) {
   return int(alignment);
 }
 
-bool Parser::dll_specifier() const {
+bool Parser::special_member_declspec() const {
   return is("__declspec") && ctx.opt.target.windows_x64() &&
-         (is("dllimport", 2) || is("dllexport", 2));
+         (is("dllimport", 2) || is("dllexport", 2) || is("deprecated", 2));
 }
-void Parser::windows_declspec(Spec &spec, bool class_head) {
+void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
   need("__declspec");
   need("(");
   for (;;) {
     auto attr = identifier();
     if (attr.is("align")) {
-      int alignment = alignment_specifier(attr.loc);
-      if (!alignment)
-        diagnostic(attr.loc, "align requires a positive power of two",
-                   "E.windows.declspec");
       spec.aligned = true;
-      spec.align = std::max(spec.align, alignment);
+      if (dependent)
+        group("(", ")");
+      else {
+        int alignment = alignment_specifier(attr.loc);
+        if (!alignment)
+          diagnostic(attr.loc, "align requires a positive power of two",
+                     "E.windows.declspec");
+        spec.align = std::max(spec.align, alignment);
+      }
     } else if (attr.is("dllimport") || attr.is("dllexport")) {
       auto dll = attr.is("dllimport") ? DllStorage::Import : DllStorage::Export;
       if (spec.dll != DllStorage::None && spec.dll != dll)
         diagnostic(attr.loc, "conflicting DLL linkage", "E.windows.dll");
       spec.dll = dll;
+    } else if (attr.is("deprecated")) {
+      // Like [[deprecated]], this attribute does not change the type or
+      // calling convention. MSVC allows an optional string message.
+      if (take("(")) {
+        if (peek().kind != Kind::String)
+          diagnostic(peek().loc, "expected a deprecation message",
+                     "E.windows.declspec");
+        string prefix;
+        while (peek().kind == Kind::String) {
+          auto literal = pop();
+          auto part = decode(literal, ctx.opt.dialect);
+          if (prefix.empty())
+            prefix = part.prefix;
+          if (!part.suffix.empty() ||
+              (!part.prefix.empty() && prefix != part.prefix))
+            diagnostic(literal.loc, "invalid deprecation message",
+                       "E.windows.declspec");
+        }
+        if (!take(")"))
+          diagnostic(peek().loc, "expected a single deprecation message",
+                     "E.windows.declspec");
+      }
     } else if (class_head)
       diagnostic(attr.loc, "unsupported class attribute '" + attr.text + "'",
                  "E.windows.declspec");

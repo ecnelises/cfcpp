@@ -3,6 +3,7 @@
 #include <cstdlib>
 #if defined(_WIN32)
 #include <__cf/zone_keys>
+struct _TIME_DYNAMIC_ZONE_INFORMATION;
 #endif
 
 namespace std::__cf {
@@ -35,10 +36,13 @@ struct WindowsZone {
   unsigned char disabled;
 };
 static_assert(sizeof(WindowsZone) == 432);
-extern "C" unsigned long GetDynamicTimeZoneInformation(WindowsZone *);
+extern "C" unsigned long GetDynamicTimeZoneInformation(
+    ::_TIME_DYNAMIC_ZONE_INFORMATION *);
 inline string_view windows_zone() {
   WindowsZone data{};
-  if (GetDynamicTimeZoneInformation(&data) == 0xffffffffUL)
+  if (GetDynamicTimeZoneInformation(
+          reinterpret_cast<::_TIME_DYNAMIC_ZONE_INFORMATION *>(&data)) ==
+      0xffffffffUL)
     return {};
   auto p = zone_keys();
   while (*p) {

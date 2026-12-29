@@ -2,6 +2,10 @@
 #include <cstddef>
 #if defined(_WIN32)
 #include <__cf/ratio_arithmetic>
+// Match the SDK's C declarations even when <windows.h> is included later.
+// The API writes one 64-bit counter or two adjacent DWORDs into our storage.
+union _LARGE_INTEGER;
+struct _FILETIME;
 #endif
 
 namespace std {
@@ -22,16 +26,18 @@ struct timespec {
 
 namespace __cf {
 #if defined(_WIN32)
-extern "C" void GetSystemTimePreciseAsFileTime(unsigned long long *);
-extern "C" int QueryPerformanceFrequency(long long *);
-extern "C" int QueryPerformanceCounter(long long *);
+extern "C" void GetSystemTimePreciseAsFileTime(::_FILETIME *);
+extern "C" int QueryPerformanceFrequency(::_LARGE_INTEGER *);
+extern "C" int QueryPerformanceCounter(::_LARGE_INTEGER *);
 inline bool read_clock(timespec *out, bool steady, bool resolution) noexcept {
   if (steady) {
     long long frequency;
-    if (!QueryPerformanceFrequency(&frequency) || frequency <= 0)
+    if (!QueryPerformanceFrequency(reinterpret_cast<::_LARGE_INTEGER *>(&frequency)) ||
+        frequency <= 0)
       return false;
     long long ticks = 1;
-    if (!resolution && !QueryPerformanceCounter(&ticks))
+    if (!resolution &&
+        !QueryPerformanceCounter(reinterpret_cast<::_LARGE_INTEGER *>(&ticks)))
       return false;
     out->tv_sec = ticks / frequency;
     auto scaled = ratio_product(ticks % frequency, 1000000000);
@@ -41,7 +47,7 @@ inline bool read_clock(timespec *out, bool steady, bool resolution) noexcept {
   } else {
     // FILETIME counts 100 ns intervals since 1601-01-01.
     unsigned long long ticks;
-    GetSystemTimePreciseAsFileTime(&ticks);
+    GetSystemTimePreciseAsFileTime(reinterpret_cast<::_FILETIME *>(&ticks));
     out->tv_sec =
         resolution ? 0 : static_cast<time_t>(ticks / 10000000) - 11644473600LL;
     out->tv_nsec = resolution ? 100 : static_cast<long>(ticks % 10000000) * 100;

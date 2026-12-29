@@ -2,8 +2,8 @@
 #include <cstdlib>
 
 namespace std::__cf {
-extern "C" unsigned GetFullPathNameW(const wchar_t *, unsigned, wchar_t *,
-                                     wchar_t **);
+extern "C" unsigned long GetFullPathNameW(const wchar_t *, unsigned long,
+                                          wchar_t *, wchar_t **);
 
 // Directory creation reserves 12 characters below MAX_PATH. For a longer
 // name, let Windows resolve the drive, separators and dot components before

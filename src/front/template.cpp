@@ -2173,7 +2173,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   // An elaborated type can also begin the result type of a function
   // template or the declared type of a variable template.
   size_t dependent_member = 0;
-  if (def.record && !is("alignas", 1) && !is("[", 1)) {
+  if (def.record && !is("alignas", 1) && !is("[", 1) &&
+      !(ctx.opt.target.windows_x64() && is("__declspec", 1))) {
     auto saved = pos++;
     take("::");
     while (peek().id()) {
@@ -2211,8 +2212,13 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     skip_attributes();
     // Leave dependent alignment operands in the captured class-head.
     // They are checked with the bindings of the selected specialization.
-    while (def.record && take("alignas")) {
-      group("(", ")");
+    Spec head;
+    while (def.record && (is("alignas") ||
+                          (ctx.opt.target.windows_x64() && is("__declspec")))) {
+      if (take("alignas"))
+        group("(", ")");
+      else
+        windows_declspec(head, true, true);
       skip_attributes();
     }
     auto first = pos;
@@ -2271,6 +2277,11 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       if (owner && is("virtual"))
         diagnostic(peek().loc, "a member function template cannot be virtual",
                    "E.template.virtual");
+      if (ctx.opt.target.windows_x64() && is("__declspec")) {
+        Spec spec;
+        windows_declspec(spec, false, true);
+        continue;
+      }
       if (take("alignas")) {
         group("(", ")");
         continue;
@@ -3538,7 +3549,7 @@ void Parser::name_instance(const Template &def, const string &key) {
   auto saved = pos;
   pos = 0;
   while (!done()) {
-    if (take("alignas"))
+    if (take("alignas") || (ctx.opt.target.windows_x64() && take("__declspec")))
       group("(", ")");
     else if (is("[") && is("[", 1))
       group("[", "]");

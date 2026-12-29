@@ -634,8 +634,8 @@ void Parser::item(bool direct_linkage) {
     Spec spec;
     spec.attrs = prefix;
     while (is("constexpr") || is("consteval") || is("inline") ||
-           dll_specifier()) {
-      if (dll_specifier()) {
+           special_member_declspec()) {
+      if (special_member_declspec()) {
         windows_declspec(spec);
         continue;
       }
@@ -739,9 +739,15 @@ Expr Parser::declaration(bool global, bool field, bool decision,
   poll(ctx.opt.cancel, "parse");
   size_t declaration_start = pos;
   auto prefix_annotations = std::exchange(annotations, {});
-  bool typedef_decl = take("typedef");
   Spec spec;
   spec.attrs = std::move(prefix);
+  // The attribute may precede the typedef keyword. Start the captured
+  // member type after the keyword, just as for a plain typedef.
+  while (is("__declspec") && ctx.opt.target.windows_x64() &&
+         is("deprecated", 2))
+    windows_declspec(spec);
+  bool typedef_decl = take("typedef");
+  auto type_start = typedef_decl ? pos : declaration_start;
   attributes(&spec.attrs);
   // [class.access.general] Retain the binding from ordinary lookup, then
   // check it separately for each entity in the declaration.
@@ -942,8 +948,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
           });
       if (id == end)
         return;
-      auto specifiers = member_pattern(declaration_start + size_t(typedef_decl),
-                                       first_declarator);
+      auto specifiers = member_pattern(type_start, first_declarator);
       auto index = size_t(id - tokens.begin());
       auto prefix = member_pattern(declarator_start, index);
       auto suffix = member_pattern(index + 1, declarator_end);

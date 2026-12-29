@@ -296,8 +296,8 @@ void Parser::conversion_declaration(Spec spec, size_t start) {
 Spec Parser::member_specifiers() {
   Spec spec;
   while (is("constexpr") || is("explicit") || is("inline") || is("consteval") ||
-         is("virtual") || dll_specifier()) {
-    if (dll_specifier())
+         is("virtual") || special_member_declspec()) {
+    if (special_member_declspec())
       windows_declspec(spec);
     else if (take("constexpr"))
       spec.constant = true;
@@ -626,6 +626,14 @@ Ty Parser::enumeration(bool define) {
   auto loc = need("enum").loc;
   bool scoped = take("class") || take("struct");
   attributes();
+  while (is("__declspec") && ctx.opt.target.windows_x64()) {
+    Spec spec;
+    auto where = peek().loc;
+    windows_declspec(spec, true);
+    if (spec.aligned || spec.dll != DllStorage::None)
+      diagnostic(where, "unsupported enumeration attribute",
+                 "E.windows.declspec");
+  }
   auto values = std::exchange(annotations, {});
   bool named = peek().id();
   if (scoped && !named)

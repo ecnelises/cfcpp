@@ -26,7 +26,7 @@ inline void wake_word(unsigned *word) noexcept { __cf_wake_word(word); }
 inline void wait_word(unsigned *, unsigned, long long) noexcept {}
 inline void wake_word(unsigned *) noexcept {}
 #elif defined(_WIN32)
-extern "C" int WaitOnAddress(void *, void *, size_t, unsigned long);
+extern "C" int WaitOnAddress(volatile void *, void *, size_t, unsigned long);
 extern "C" void WakeByAddressAll(void *);
 inline void wait_word(unsigned *word, unsigned value, long long ns) noexcept {
   auto ms = ns / 1000000 + (ns % 1000000 != 0);
