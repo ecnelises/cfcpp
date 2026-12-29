@@ -61,34 +61,51 @@ bool evaluate_object(Expr object, const Variable *self) {
 }
 } // namespace
 Record *Parser::member_owner(Record *r, const string &name, Loc loc,
-                             bool as_template, bool fixed_bases) const {
+                             bool as_template, bool fixed_bases,
+                             LookupKind kind) const {
   // [temp.local] The injected name of a base specialization is
   // available through the derived class even without a nested alias.
   if (r->name == name || r->name.ends_with("::" + name) ||
       (r->name.ends_with('>') && unqualified(r->name).starts_with(name + "<")))
     return r;
+  // [basic.lookup.qual] A field or function with the same spelling
+  // cannot be the type in a nested-name-specifier. Continue into bases
+  // in a type-only lookup before considering an enclosing binding.
+  auto type_name = [&](const string &path) {
+    if (ctx.names.contains(path))
+      return true;
+    if (auto group = ctx.generic.find(path); group != ctx.generic.end())
+      return std::ranges::any_of(
+          group->second, [](auto def) { return def->record || def->alias; });
+    return false;
+  };
   auto q = r->name + "::" + name;
-  // A base subobject occupies a layout field. Its injected class name
-  // participates in lookup in the base's scope alongside other bases.
+  // A layout field for a base is not a data member.
   auto field = r->field(name);
-  if ((field && !field->is_base) || ctx.names.contains(q) ||
-      ctx.globals.contains(q) || ctx.overloads.contains(q) ||
-      ctx.generic.contains(q))
+  if (kind == LookupKind::TypeOnly
+          ? type_name(q)
+          : ((field && !field->is_base) || ctx.names.contains(q) ||
+             ctx.globals.contains(q) || ctx.overloads.contains(q) ||
+             ctx.generic.contains(q)))
     return r;
   // A using-declaration can select one of several inherited members.
   if (auto it = r->imports.find(name);
       it != r->imports.end() && it->second.size() == 1) {
     auto *decl = it->second.front().declaring;
     auto iq = decl->name + "::" + name;
-    if (decl->field(name) || ctx.globals.contains(iq) ||
-        ctx.names.contains(iq) || (as_template && ctx.generic.contains(iq)))
+    if (kind == LookupKind::TypeOnly
+            ? type_name(iq)
+            : (decl->field(name) || ctx.globals.contains(iq) ||
+               ctx.names.contains(iq) ||
+               (as_template && ctx.generic.contains(iq))))
       return decl;
   }
   Record *result = nullptr;
   for (auto base : r->bases) {
     if (fixed_bases && base->dependent_base)
       continue;
-    auto found = member_owner(base->type->record, name, loc, as_template);
+    auto found =
+        member_owner(base->type->record, name, loc, as_template, false, kind);
     if (!found)
       continue;
     if (result && result != found) {

@@ -6017,6 +6017,241 @@ positive = ["templates/constraint-closure-global-size"]
 negative = ["diagnostics/constraint-closure-size-expression", "diagnostics/constraint-closure-size-member", "diagnostics/constraint-closure-size-result", "diagnostics/constraint-closure-add", "diagnostics/constraint-closure-multiply"]
 boundary = ["templates/constraint-closure-class-array"]
 
+[nested-injected-qualifier]
+clause = "temp.local"
+claim = "A qualifier can bind to a nested class before the injected class name of an enclosing specialization."
+support = "partial"
+positive = ["templates/nested-injected-qualified", "templates/nested-injected-enumerator", "templates/nested-injected-method", "templates/nested-injected-explicit"]
+negative = ["diagnostics/nested-injected-missing"]
+boundary = ["templates/nested-injected-namespace", "templates/nested-injected-outer", "templates/nested-injected-global"]
+
+[nested-injected-type]
+clause = "class.member.lookup"
+claim = "A nearer nested class supplies the type of a field, temporary, local variable or result."
+support = "partial"
+positive = ["templates/nested-injected-layout", "templates/nested-injected-temporary", "templates/nested-injected-local", "templates/nested-injected-return", "templates/nested-injected-type"]
+negative = ["diagnostics/nested-injected-missing-type", "diagnostics/nested-injected-missing-object"]
+boundary = ["templates/nested-injected-size", "templates/nested-injected-alias"]
+
+[nested-injected-alias]
+clause = "basic.lookup.unqual"
+claim = "A member type alias can hide an injected name, subject to closer block and parameter bindings."
+support = "partial"
+positive = ["templates/nested-injected-using", "templates/nested-injected-using-local", "templates/nested-injected-typedef", "templates/nested-injected-dependent"]
+negative = ["diagnostics/nested-injected-missing-alias"]
+boundary = ["templates/nested-injected-block", "templates/nested-injected-parameter", "templates/nested-injected-parameter-alias", "templates/nested-injected-intervening"]
+
+[nested-injected-context]
+clause = "class.member.lookup"
+claim = "Resolve member initializers, defaults and function bodies in the appropriate class context."
+support = "partial"
+positive = ["templates/nested-injected-default", "templates/nested-injected-initializer", "templates/nested-injected-constant", "templates/nested-injected-assertion"]
+negative = ["diagnostics/nested-injected-missing"]
+boundary = ["templates/nested-injected-later", "templates/nested-injected-later-alias", "templates/nested-injected-later-type", "templates/nested-injected-later-default"]
+
+[nested-injected-type-only]
+clause = "basic.lookup.qual"
+claim = "A nested-name-specifier uses type-only lookup even when an ordinary expression would select a non-type member."
+support = "partial"
+positive = ["templates/nested-injected-field-qualifier", "templates/nested-injected-enum-qualifier", "templates/nested-injected-method-qualifier", "templates/nested-injected-both"]
+negative = ["diagnostics/nested-injected-missing"]
+boundary = ["templates/nested-injected-field", "templates/nested-injected-enum"]
+
+[nested-injected-intervening]
+clause = "basic.lookup.unqual"
+claim = "Search intervening class scopes and nondependent bases before enclosing injected names."
+support = "partial"
+positive = ["templates/nested-injected-deep", "templates/nested-injected-closest", "templates/nested-injected-ancestor", "templates/nested-injected-base", "templates/nested-injected-base-type"]
+negative = ["diagnostics/nested-injected-missing-type"]
+boundary = ["templates/nested-injected-base-using", "templates/nested-injected-template", "templates/nested-injected-bypass"]
+
+[nested-injected-closure]
+clause = "basic.lookup.unqual"
+claim = "Preserve the intervening alias when a lambda body or capture initializer qualifies a member."
+support = "partial"
+positive = ["templates/nested-injected-lambda", "templates/nested-injected-capture"]
+negative = ["diagnostics/nested-injected-missing-alias"]
+boundary = ["templates/nested-injected-intervening"]
+
+[definition-function]
+clause = "class.mem"
+claim = "A function body can use a fixed specialization after completion while its declarator may need an earlier definition."
+support = "partial"
+positive = ["templates/definition-function", "templates/definition-local-type", "templates/definition-member-template"]
+negative = ["diagnostics/definition-type-argument", "diagnostics/definition-trailing", "diagnostics/definition-conversion", "diagnostics/definition-friend-declaration"]
+boundary = ["templates/definition-friend", "templates/definition-after-lambda"]
+
+[definition-initializer]
+clause = "class.mem"
+claim = "A default member initializer permits a use that requires a complete class, unlike a static member initializer."
+support = "partial"
+positive = ["templates/definition-initializer", "templates/definition-braced", "templates/definition-qualified-initializer"]
+negative = ["diagnostics/definition-static-value", "diagnostics/definition-static-list", "diagnostics/definition-static-lambda", "diagnostics/definition-static-variable"]
+boundary = ["templates/definition-declarators", "templates/definition-lambda", "templates/definition-after-braces"]
+
+[definition-constructor]
+clause = "class.mem"
+claim = "Constructor initializers, delegating calls and constructor bodies have a complete class context."
+support = "partial"
+positive = ["templates/definition-constructor", "templates/definition-constructor-list", "templates/definition-constructor-body"]
+negative = ["diagnostics/definition-explicit"]
+boundary = ["templates/definition-delegating", "templates/definition-constructor-default"]
+
+[definition-default-extent]
+clause = "class.mem"
+claim = "The class is complete in a default function argument and the context ends at the next declaration boundary."
+support = "partial"
+positive = ["templates/definition-argument", "templates/definition-member-argument"]
+negative = ["diagnostics/definition-second-parameter", "diagnostics/definition-after-default", "diagnostics/definition-after-body", "diagnostics/definition-after-initializer"]
+boundary = ["templates/definition-declarators"]
+
+[definition-constraint]
+clause = "temp.res"
+claim = "A nondependent member qualifier must be valid in a constraint, even if the declaration is never used."
+support = "partial"
+positive = ["templates/definition-constrained", "templates/definition-static-constrained"]
+negative = ["diagnostics/definition-constraint", "diagnostics/definition-requirement", "diagnostics/definition-expression"]
+boundary = ["templates/definition-member-template"]
+
+[definition-exceptions]
+clause = "class.mem"
+claim = "An exception specification can require a complete class even when a noexcept expression in a constraint cannot."
+support = "partial"
+positive = ["templates/definition-exception", "templates/definition-static-exception", "templates/definition-exception-type"]
+negative = ["diagnostics/definition-operator"]
+boundary = ["templates/definition-nested-exception"]
+
+[definition-nested]
+clause = "class.mem"
+claim = "A complete-class context of a nested class also completes the enclosing class."
+support = "partial"
+positive = ["templates/definition-nested-function", "templates/definition-nested-field", "templates/definition-nested-default"]
+negative = ["diagnostics/definition-nested-alias", "diagnostics/definition-nested-base"]
+boundary = ["templates/definition-nested-template", "templates/definition-nested-exception"]
+
+[definition-specialization]
+clause = "temp.inst"
+claim = "A nondependent nested-name-specifier can require a definition of the specialization before the primary is complete."
+support = "partial"
+positive = ["templates/definition-qualified-body", "templates/definition-global-body"]
+negative = ["diagnostics/definition-alias", "diagnostics/definition-qualified-alias", "diagnostics/definition-template-disambiguator", "diagnostics/definition-global-alias", "diagnostics/definition-typedef"]
+boundary = ["templates/definition-local-alias"]
+
+[definition-prior-alias]
+clause = "temp.inst"
+claim = "A fixed argument retains its identity through class aliases and typedefs."
+support = "partial"
+positive = ["templates/definition-equivalent", "templates/definition-qualified-current"]
+negative = ["diagnostics/definition-fixed-type", "diagnostics/definition-fixed-typedef", "diagnostics/definition-fixed-chain", "diagnostics/definition-fixed-shadow", "diagnostics/definition-specialization-alias", "diagnostics/definition-specialization-chain"]
+boundary = ["templates/definition-pointer-alias"]
+
+[definition-fixed-argument]
+clause = "temp.inst"
+claim = "A fixed argument can be a compound type, a nested template-id or a constant value."
+support = "partial"
+positive = ["templates/definition-template-id", "templates/definition-equivalent"]
+negative = ["diagnostics/definition-fixed-decltype", "diagnostics/definition-fixed-pointer", "diagnostics/definition-nested-template-id", "diagnostics/definition-constant-argument"]
+boundary = ["templates/definition-injected"]
+
+[definition-object]
+clause = "temp.inst"
+claim = "A by-value data member requires a complete type while simple pointer and reference declarations permit an incomplete type."
+support = "partial"
+positive = ["templates/definition-pointer", "templates/definition-reference", "templates/definition-static-declaration"]
+negative = ["diagnostics/definition-object", "diagnostics/definition-object-const", "diagnostics/definition-object-array", "diagnostics/definition-object-list", "diagnostics/definition-object-after-pointer", "diagnostics/definition-object-via"]
+boundary = ["templates/definition-signature", "templates/definition-member-pointer", "templates/definition-member-pointer-alias"]
+
+[definition-size]
+clause = "temp.inst"
+claim = "Size and alignment queries require a complete object type, including through references and array layers."
+support = "partial"
+positive = ["templates/definition-pointer-size"]
+negative = ["diagnostics/definition-size", "diagnostics/definition-size-reference", "diagnostics/definition-size-const", "diagnostics/definition-size-array", "diagnostics/definition-alignment", "diagnostics/definition-size-alias"]
+boundary = ["templates/definition-pointer-alias"]
+
+[definition-static-lookup]
+clause = "temp.res"
+claim = "An array bound or a class assertion performs lookup on fixed specializations at definition time."
+support = "partial"
+positive = ["templates/definition-initializer", "templates/definition-argument"]
+negative = ["diagnostics/definition-assertion", "diagnostics/definition-enum-bound"]
+boundary = ["templates/definition-nested-function"]
+
+[definition-qualified]
+clause = "temp.local"
+claim = "A namespace-qualified class template name lacks the implicit arguments of an injected class name."
+support = "partial"
+positive = ["templates/definition-injected", "templates/definition-template-id", "templates/definition-qualified-current"]
+negative = ["diagnostics/definition-missing-qualifier", "diagnostics/definition-missing-global", "diagnostics/definition-missing-root", "diagnostics/definition-missing-alias", "diagnostics/definition-missing-neighbor"]
+boundary = ["templates/definition-global-template", "templates/definition-template-argument"]
+
+[definition-template-type]
+clause = "temp.local"
+claim = "Type-ids and non-deduced declarators require an argument list for a qualified class template."
+support = "partial"
+positive = ["templates/definition-qualified-current", "templates/definition-local-type"]
+negative = ["diagnostics/definition-missing-type", "diagnostics/definition-missing-pointer", "diagnostics/definition-missing-function", "diagnostics/definition-missing-parameter", "diagnostics/definition-missing-typename", "diagnostics/definition-missing-cast"]
+boundary = ["templates/definition-template-argument"]
+
+[definition-template-expression]
+clause = "temp.local"
+claim = "A qualified template name needs arguments even where the complete definition is visible."
+support = "partial"
+positive = ["templates/definition-qualified-body", "templates/definition-global-body"]
+negative = ["diagnostics/definition-missing-value", "diagnostics/definition-missing-body", "diagnostics/definition-missing-init", "diagnostics/definition-missing-default", "diagnostics/definition-missing-noexcept", "diagnostics/definition-missing-constraint", "diagnostics/definition-missing-size", "diagnostics/definition-missing-size-pointer"]
+boundary = ["templates/definition-global-template"]
+
+[definition-scope]
+clause = "temp.res"
+claim = "A local type or nested template parameter can hide a namespace only within its own scope."
+support = "partial"
+positive = ["templates/definition-namespace-shadow", "templates/definition-parameter-shadow"]
+negative = ["diagnostics/definition-missing-after-scope", "diagnostics/definition-missing-after-block", "diagnostics/definition-missing-shadow", "diagnostics/definition-nested-shadow"]
+boundary = ["templates/definition-qualified-current"]
+
+[definition-earlier-explicit]
+clause = "temp.inst"
+claim = "Only a matching defined specialization can satisfy the requirement for a complete type."
+support = "partial"
+positive = ["templates/definition-earlier-explicit", "templates/definition-complete-alias", "templates/definition-matching-explicit"]
+negative = ["diagnostics/definition-different-explicit", "diagnostics/definition-different-alias", "diagnostics/definition-forward-explicit"]
+boundary = ["templates/definition-earlier-partial"]
+
+[definition-earlier-partial]
+clause = "temp.inst"
+claim = "Select a matching partial specialization with its constraints when the primary is incomplete."
+support = "partial"
+positive = ["templates/definition-matching-argument", "templates/definition-matching-cv", "templates/definition-matching-order", "templates/definition-matching-constraint"]
+negative = ["diagnostics/definition-different-partial", "diagnostics/definition-different-argument", "diagnostics/definition-different-cv", "diagnostics/definition-forward-partial", "diagnostics/definition-unsatisfied"]
+boundary = ["templates/definition-matching-explicit"]
+
+[definition-default-type]
+clause = "class.mem"
+claim = "A type default that needs a fixed specialization of the enclosing class template has complete-class context starting in C++23."
+support = "partial"
+positive = ["templates/definition-default-current"]
+negative = ["diagnostics/definition-default-outside"]
+boundary = ["templates/definition-default-pointer"]
+difference = ["templates/definition-default-type", "templates/definition-default-class", "templates/definition-default-alias", "templates/definition-default-global", "templates/definition-default-indirect", "templates/definition-default-fixed"]
+
+[definition-default-value]
+clause = "temp.param"
+claim = "A constant parameter default can use a member or size of a fixed specialization of the enclosing class template starting in C++23."
+support = "partial"
+positive = ["templates/definition-default-current-value"]
+negative = ["diagnostics/definition-default-parameter-type"]
+boundary = ["templates/definition-default-parameter"]
+difference = ["templates/definition-default-value", "templates/definition-default-size", "templates/definition-default-qualified", "templates/definition-default-indirect-value", "templates/definition-default-parentheses"]
+
+[definition-default-nested]
+clause = "temp.inst"
+claim = "Apply the edition rule to nested type and template arguments within each default separately."
+support = "partial"
+positive = ["templates/definition-default-parameter"]
+negative = ["diagnostics/definition-default-after"]
+boundary = ["templates/definition-default-current-value"]
+difference = ["templates/definition-default-nested", "templates/definition-default-composed", "templates/definition-default-second", "templates/definition-default-comma", "templates/definition-default-both", "templates/definition-default-template"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

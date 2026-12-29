@@ -1,0 +1,484 @@
+#include "front/parser.hpp"
+#include "front/precedence.hpp"
+#include <algorithm>
+
+namespace cf::front {
+namespace {
+using View = std::span<const Token>;
+
+// Bind names for definition-time checks only. A fixed type alias can
+// occur in a template argument. An alias for the specialization itself
+// can require the class to be complete at a subsequent use.
+enum class Binding { Unknown, Hidden, Fixed, Specialization };
+struct LocalName {
+  string_view id;
+  Binding kind;
+  View spelling;
+};
+
+// [class.mem.general] A complete-class context of a nested class also
+// completes an enclosing class. Keep a default argument local to a
+// single parameter so a later parameter type is checked normally.
+struct Region {
+  enum Kind { Members, Group, TemplateHead, Arguments, Other };
+  Kind kind = Members;
+  bool complete = false;
+  bool initializer = false, is_static = false, type_decl = false;
+  bool class_key = false, function = false, requirement = false;
+  bool assigned = false, trailing = false, ctor_init = false;
+  bool end_declaration = false, constraint = false;
+  vector<LocalName> names;
+  vector<string_view> parameters;
+
+  bool complete_here() const { return complete || initializer || ctor_init; }
+
+  void next_declaration() {
+    Region next{kind, complete};
+    next.end_declaration = end_declaration;
+    next.names = std::move(names);
+    *this = std::move(next);
+  }
+};
+
+struct ClassContext {
+  vector<Region> stack;
+  int year;
+
+  ClassContext(const Template &def, int dialect) : year(dialect) {
+    stack.emplace_back();
+    for (auto &p : def.params)
+      stack.back().names.push_back({p.name, Binding::Hidden});
+  }
+
+  Binding lookup(string_view id, View *spelling = nullptr) const {
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+      if (std::ranges::find(it->parameters, id) != it->parameters.end())
+        return Binding::Hidden;
+      for (auto name = it->names.rbegin(); name != it->names.rend(); ++name)
+        if (name->id == id) {
+          if (spelling)
+            *spelling = name->spelling;
+          return name->kind;
+        }
+    }
+    return Binding::Unknown;
+  }
+
+  // Consider only arguments known to be non-dependent here. In
+  // particular, an unrecognized name may still denote a parameter of a
+  // nested template, an inherited member or a dependent alias.
+  bool fixed(const Token &t) const {
+    if (t.is("...") || t.is("this") || t.is("auto") || t.is("{") || t.is(";") ||
+        t.is("[:"))
+      return false;
+    if (!t.id() || keyword(t.text))
+      return true;
+    auto binding = lookup(t.text);
+    return binding == Binding::Fixed || binding == Binding::Specialization;
+  }
+
+  size_t fixed_arguments(View body, size_t open, string_view name) const {
+    TemplateNesting nesting{0, 1};
+    for (size_t i = open + 1; i < body.size(); ++i) {
+      auto &t = body[i];
+      if (!fixed(t) &&
+          !(t.is(name) && i + 1 < body.size() && body[i + 1].is("<")))
+        return 0;
+      if (t.is(">>") && !nesting.groups && nesting.angles == 1)
+        return 0;
+      nesting.advance(t, body.subspan(open + 1, i - open - 1));
+      if (nesting.top_level())
+        return i + 1;
+    }
+    return 0;
+  }
+
+  LocalName alias(string_view id, View rhs, string_view name) const {
+    if (rhs.empty())
+      return {id, Binding::Hidden};
+    View target;
+    if (rhs.size() == 1 &&
+        lookup(rhs[0].text, &target) == Binding::Specialization)
+      return {id, Binding::Specialization, target};
+    if (rhs.size() >= 3 && rhs[0].is(name) && rhs[1].is("<") &&
+        lookup(name) == Binding::Unknown &&
+        fixed_arguments(rhs, 1, name) == rhs.size())
+      return {id, Binding::Specialization, rhs};
+    for (auto &t : rhs)
+      if (!fixed(t))
+        return {id, Binding::Hidden};
+    return {id, Binding::Fixed, rhs};
+  }
+
+  void introduce(View body, size_t i, string_view name) {
+    auto &here = stack.back();
+    auto &id = body[i];
+    auto &next = body[i + 1];
+    if (!i || next.is("::") || next.is("<"))
+      return;
+    auto &prev = body[i - 1];
+    if (here.kind == Region::TemplateHead) {
+      if (prev.is("class") || prev.is("typename"))
+        here.parameters.push_back(id.text);
+    } else if (prev.is("using") && next.is("=")) {
+      auto rhs = body.subspan(i + 2);
+      auto end = std::ranges::find(rhs, ";", &Token::text);
+      if (!here.parameters.empty())
+        here.names.push_back({id.text, Binding::Hidden});
+      else
+        here.names.push_back(alias(id.text, View(rhs.begin(), end), name));
+    } else if (prev.is("class") || prev.is("struct") || prev.is("union") ||
+               prev.is("enum"))
+      here.names.push_back({id.text, Binding::Hidden});
+  }
+
+  static bool closes(View body, size_t open) {
+    TemplateNesting nesting{0, 1};
+    for (size_t i = open + 1; i < body.size(); ++i) {
+      if (!nesting.groups &&
+          (body[i].is(";") || body[i].is(")") || body[i].is("}")))
+        return false;
+      nesting.advance(body[i], body.subspan(open + 1, i - open - 1));
+      if (nesting.top_level())
+        return true;
+    }
+    return false;
+  }
+
+  void advance(View body, size_t at, string_view name) {
+    auto &here = stack.back();
+    auto &t = body[at];
+    auto prev = [&](string_view s) { return at && body[at - 1].is(s); };
+    auto enter = [&](Region::Kind kind, bool complete = false) {
+      stack.push_back({kind, here.complete_here() || complete});
+    };
+    if (t.is("(")) {
+      bool specifier =
+          here.function && ((!here.trailing && prev("noexcept")) ||
+                            (year >= 26 && (prev("pre") || prev("post"))));
+      if (here.kind == Region::Members && !here.assigned && at &&
+          ((body[at - 1].id() && !keyword(body[at - 1].text)) ||
+           prev("operator") || prev(")") || prev("]")))
+        here.function = true;
+      bool requirement = prev("requires") && here.requirement;
+      enter(Region::Group, specifier);
+      stack.back().requirement = requirement;
+    } else if (t.is("[") || t.is("[:")) {
+      enter(Region::Other);
+    } else if (t.is("<") && prev("template")) {
+      enter(Region::TemplateHead);
+    } else if (t.is("<") && template_opener(body.first(at)) &&
+               (here.initializer || here.kind == Region::TemplateHead ||
+                here.kind == Region::Arguments) &&
+               closes(body, at)) {
+      // Commas inside an argument list do not end a default argument.
+      enter(Region::Arguments);
+    } else if (t.is("{")) {
+      bool requirement = (prev("requires") || prev(")")) && here.requirement;
+      bool function_body = here.function && !here.assigned && !requirement &&
+                           (!here.ctor_init || prev(")") || prev("}"));
+      bool complete = here.kind == Region::Members && !requirement &&
+                      !here.type_decl && (!here.is_static || here.function);
+      if (here.class_key)
+        enter(Region::Members);
+      else
+        enter(Region::Other, complete);
+      stack.back().end_declaration = function_body;
+    } else if (t.is(")") || t.is("]") || t.is(":]") || t.is("}")) {
+      bool requirement = here.requirement, finish = here.end_declaration;
+      if (stack.size() > 1)
+        stack.pop_back();
+      auto &parent = stack.back();
+      if (t.is(")"))
+        parent.requirement = requirement;
+      if (t.is("}") && finish && parent.kind == Region::Members)
+        parent.next_declaration();
+    } else if (t.is(">") || t.is(">>")) {
+      auto n = t.is(">") ? 1 : 2;
+      while (n-- && (stack.back().kind == Region::TemplateHead ||
+                     stack.back().kind == Region::Arguments)) {
+        auto params = std::move(stack.back().parameters);
+        stack.pop_back();
+        if (!params.empty() && stack.back().kind != Region::TemplateHead)
+          stack.back().parameters = std::move(params);
+      }
+    } else if (t.is(";")) {
+      here.next_declaration();
+    } else if (t.is(",")) {
+      here.initializer = false;
+    } else if (t.is("=") && !prev("operator")) {
+      if (here.kind == Region::Members) {
+        here.assigned = true;
+        here.initializer = !here.type_decl && !here.is_static;
+      }
+      if (here.kind == Region::Group ||
+          (here.kind == Region::TemplateHead && year >= 23))
+        here.initializer = true;
+    } else if (t.is("requires")) {
+      // A parenthesized trailing requires-clause can be followed by
+      // the function body. Only a requires-expression opens a sequence
+      // of requirements, which is outside that complete-class context.
+      bool clause = here.function && !here.assigned && !here.constraint;
+      here.requirement = !clause;
+      if (clause)
+        here.constraint = here.trailing = true;
+    } else if (here.kind == Region::Members) {
+      if (t.is("static"))
+        here.is_static = true;
+      if (t.is("using") || t.is("typedef") || t.is("enum"))
+        here.type_decl = true;
+      if (t.is("typedef")) {
+        size_t end = at + 1;
+        while (end < body.size() && !body[end].is(";"))
+          ++end;
+        if (end > at + 2 && end < body.size() && body[end - 1].id())
+          here.names.push_back(alias(body[end - 1].text,
+                                     body.subspan(at + 1, end - at - 2), name));
+      }
+      if (t.is("class") || t.is("struct") || t.is("union"))
+        here.class_key = true;
+      if (t.is(":") && here.function && !here.class_key)
+        here.ctor_init = true;
+      if (here.function && t.is("->"))
+        here.trailing = true;
+    }
+  }
+};
+
+bool size_query(View body, size_t first, size_t last) {
+  auto cv = [](const Token &t) { return t.is("const") || t.is("volatile"); };
+  while (first && cv(body[first - 1]))
+    --first;
+  if (first < 2 || !body[first - 1].is("(") ||
+      (!body[first - 2].is("sizeof") && !body[first - 2].is("alignof")))
+    return false;
+  while (last < body.size() &&
+         (cv(body[last]) || body[last].is("&") || body[last].is("&&")))
+    ++last;
+  return last < body.size() && (body[last].is(")") || body[last].is("["));
+}
+
+bool needs_arguments(const Region &here, View body, size_t first, size_t last) {
+  if (body[last].is("::"))
+    return true;
+  if (first &&
+      (body[first - 1].is("typename") || body[first - 1].is("struct") ||
+       body[first - 1].is("class") || body[first - 1].is("union")))
+    return true;
+  bool pointer = false;
+  while (last < body.size() &&
+         (body[last].is("*") || body[last].is("&") || body[last].is("&&") ||
+          body[last].is("const") || body[last].is("volatile"))) {
+    if (body[last].is("*") || body[last].is("&") || body[last].is("&&"))
+      pointer = true;
+    ++last;
+  }
+  if (last == body.size())
+    return false;
+  if (size_query(body, first, last))
+    return true;
+  // A template template argument or a placeholder for deduction can
+  // name the template itself. Only diagnose definite type uses.
+  if (first && body[first - 1].is("<") && first > 1 &&
+      (body[first - 2].is("static_cast") ||
+       body[first - 2].is("dynamic_cast") ||
+       body[first - 2].is("reinterpret_cast") ||
+       body[first - 2].is("const_cast")))
+    return true;
+  if (here.kind == Region::Group && !here.complete_here() && first &&
+      (body[first - 1].is("(") || body[first - 1].is(",")) &&
+      (body[last].is(")") || body[last].is(",")))
+    return true;
+  if (here.kind != Region::Members || here.complete_here())
+    return false;
+  if (here.type_decl && here.assigned && body[last].is(";"))
+    return true;
+  return last + 1 < body.size() && body[last].id() &&
+         !keyword(body[last].text) &&
+         (body[last + 1].is(";") || body[last + 1].is("[") ||
+          body[last + 1].is("(") || pointer);
+}
+
+bool needs_definition(const Region &here, View body, size_t start,
+                      size_t last) {
+  if (last >= body.size())
+    return false;
+  if (body[last].is("::"))
+    return last + 1 < body.size() && !body[last + 1].is("*");
+  if (size_query(body, start, last))
+    return true;
+  if (here.class_key && start &&
+      (body[start - 1].is(":") || body[start - 1].is(",") ||
+       body[start - 1].is("public") || body[start - 1].is("private") ||
+       body[start - 1].is("protected") || body[start - 1].is("virtual")) &&
+      (body[last].is("{") || body[last].is(",")))
+    return true;
+  if (body[last].is("{") && here.kind == Region::Group)
+    return true;
+  if (here.kind != Region::Members || here.is_static || here.type_decl ||
+      here.function || here.assigned)
+    return false;
+  // A pointer, reference or function declaration alone does not
+  // instantiate the specialization. Check each simple declarator.
+  while (last < body.size()) {
+    bool indirect = false;
+    while (last < body.size() &&
+           (body[last].is("const") || body[last].is("volatile") ||
+            body[last].is("*") || body[last].is("&") || body[last].is("&&"))) {
+      indirect |= !body[last].is("const") && !body[last].is("volatile");
+      ++last;
+    }
+    if (last + 1 >= body.size() || !body[last].id() || keyword(body[last].text))
+      return false;
+    auto &after = body[++last];
+    if (!indirect && (after.is(";") || after.is(",") || after.is("[") ||
+                      after.is("{") || after.is("=")))
+      return true;
+    if (!after.is(","))
+      return false;
+    ++last;
+  }
+  return false;
+}
+} // namespace
+
+// [temp.local] Only the injected-class-name denotes the current
+// instantiation without arguments. A namespace-qualified name keeps
+// its namespace binding, including in an unused member or constraint.
+void Parser::check_class_template_names(const Template &def,
+                                        View members) const {
+  auto name = unqualified(def.name);
+  if (std::ranges::none_of(members,
+                           [&](auto &t) { return t.is("::") || t.is(name); }))
+    return;
+  bool pending = !def.partial && !def.owner;
+  bool alternatives = false;
+  if (auto primary = ctx.generic.find(def.name); primary != ctx.generic.end())
+    for (auto candidate : primary->second)
+      if (candidate->partial || candidate->explicit_specialization)
+        alternatives = true;
+
+  ClassContext context(def, ctx.opt.dialect.year);
+  // [temp.inst] An earlier specialization can supply the required
+  // definition even though the primary is still incomplete. Select it
+  // with the ordinary binder, including constraints and partial ordering.
+  // A forward declaration alone cannot make the class complete.
+  auto specialized = [&](View args, const Loc &loc) {
+    Parser probe(ctx, Tokens(args.begin(), args.end()));
+    probe.ns = def.scope;
+    probe.scopes = def.environment;
+    probe.template_depth = template_depth + 1;
+    for (auto &region : context.stack) {
+      probe.push();
+      for (auto &local : region.names) {
+        if (local.kind != Binding::Fixed)
+          continue;
+        auto rhs = local.spelling;
+        Parser alias(ctx, Tokens(rhs.begin(), rhs.end()));
+        alias.ns = probe.ns;
+        alias.scopes = probe.scopes;
+        alias.template_depth = probe.template_depth;
+        auto type = alias.type_id(true);
+        if (alias.done())
+          probe.scopes.back().names[string(local.id)] = type;
+      }
+    }
+    auto type = probe.template_type("::" + def.name, loc);
+    return type->object() && type->record->complete;
+  };
+  for (size_t i = 0; i + 1 < members.size(); ++i) {
+    auto &id = members[i];
+    auto &next = members[i + 1];
+    context.advance(members, i, name);
+    if (!id.id() || keyword(id.text))
+      continue;
+    context.introduce(members, i, name);
+    auto &here = context.stack.back();
+    size_t start = i;
+    if (start && members[start - 1].is("template"))
+      --start;
+    bool qualified = start && members[start - 1].is("::");
+    bool explicit_id = next.is("<");
+    if (qualified) {
+      if (explicit_id && (!pending || !id.is(name) || here.complete_here()))
+        continue;
+      size_t end = start - 1;
+      bool global = false;
+      while (start && members[start - 1].is("::")) {
+        --start;
+        if (!start || !members[start - 1].id() ||
+            keyword(members[start - 1].text)) {
+          global = true;
+          break;
+        }
+        --start;
+      }
+      if (start &&
+          ((global &&
+            (members[start - 1].is(">") || members[start - 1].is(">>") ||
+             members[start - 1].is(")") || members[start - 1].is("]"))) ||
+           members[start - 1].is(".") || members[start - 1].is("->")))
+        continue;
+      if (!global && context.lookup(members[start].text) != Binding::Unknown)
+        continue;
+      string scope;
+      if (start == end)
+        scope = module_prefix();
+      else {
+        string path;
+        for (size_t k = start; k < end; ++k)
+          path += members[k].text;
+        auto resolved = namespace_target(path);
+        if (!resolved)
+          continue;
+        scope = *resolved;
+      }
+      auto full = scope.empty() ? id.text : scope + "::" + id.text;
+      if (full != def.name) {
+        if (explicit_id)
+          continue;
+        auto other = ctx.generic.find(full);
+        if (other == ctx.generic.end() ||
+            !std::ranges::any_of(other->second,
+                                 [](auto p) { return p->record || p->alias; }))
+          continue;
+      }
+      if (!explicit_id) {
+        if (needs_arguments(here, members, start, i + 1))
+          diagnostic(id.loc,
+                     "class template '" + id.text +
+                         "' requires template arguments",
+                     "E.template.argument");
+        continue;
+      }
+    } else {
+      if (!pending || here.complete_here() ||
+          (start &&
+           (members[start - 1].is(".") || members[start - 1].is("->"))))
+        continue;
+      auto binding = context.lookup(id.text);
+      if (explicit_id ? (!id.is(name) || binding != Binding::Unknown)
+                      : binding != Binding::Specialization)
+        continue;
+    }
+
+    auto last =
+        explicit_id ? context.fixed_arguments(members, i + 1, name) : i + 1;
+    if (!last || !needs_definition(here, members, start, last))
+      continue;
+    if (alternatives) {
+      View spelling;
+      if (explicit_id)
+        spelling = members.subspan(i, last - i);
+      else
+        context.lookup(id.text, &spelling);
+      if (!spelling.empty() && specialized(spelling.subspan(1), id.loc))
+        continue;
+    }
+    diagnostic(id.loc,
+               "incomplete specialization of '" + def.name +
+                   "' in the definition of the class template",
+               "E.template.incomplete");
+  }
+}
+} // namespace cf::front

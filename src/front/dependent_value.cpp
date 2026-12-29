@@ -4126,8 +4126,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
           return failure("unbound constant template parameter", "E.template",
                          node.loc);
         const auto &name = def.params[index].name;
-        if (scope.parameter_owner &&
-            p.parameter_member(scope, name, &node.loc)) {
+        if (scope.parameter_owner && p.hiding_member(scope, name, &node.loc)) {
           p.scopes.back() = scope;
           return p.named(name, node.loc);
         }

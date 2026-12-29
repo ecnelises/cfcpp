@@ -478,7 +478,8 @@ bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
   if (receiver) {
     Record *found = nullptr;
     try {
-      found = member_owner(receiver, id.text, id.loc, arguments);
+      found = member_owner(receiver, id.text, id.loc, arguments, false,
+                           LookupKind::TypeOnly);
     } catch (const Error &e) {
       if (e.code != "E.class.ambiguous")
         throw;
@@ -623,7 +624,8 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     Record *found = nullptr;
     if (object && name.empty() &&
         (is("::") || (is("<") && followed_by_scope())))
-      found = member_owner(object, part.text, part.loc, is("<"));
+      found = member_owner(object, part.text, part.loc, is("<"), false,
+                           LookupKind::TypeOnly);
     if (found) {
       name = "::" + member_path(ctx, found, part.text, is("<"));
       require_type_access(name, part.loc);
@@ -658,22 +660,45 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
 // scope so that function parameters and block declarations still hide
 // inherited names. In a member definition the leading return type
 // can precede the class lookup context.
-Record *Parser::parameter_member(const Scope &scope, const string &name,
-                                 const Loc *use, bool as_template) const {
-  if (!scope.parameter_owner || !owner ||
+Record *Parser::hiding_member(const Scope &scope, const string &name,
+                              const Loc *use, bool as_template,
+                              LookupKind kind) const {
+  if (!owner || (!scope.parameter_owner && !scope.class_scope) ||
       (!scope.names.contains(name) && !scope.vars.contains(name)))
+    return nullptr;
+  // [basic.lookup.unqual] The injected name held in an enclosing
+  // class scope comes after declarations in the intervening classes.
+  // Keep block and function parameter bindings ahead of this lookup.
+  if (scope.class_scope && scope.class_scope != owner) {
+    auto outer = owner->enclosing;
+    while (outer && outer != scope.class_scope)
+      outer = outer->enclosing;
+    if (outer)
+      for (auto r = owner; r != outer; r = r->enclosing) {
+        if (static_initializer && static_initializer->owner == r) {
+          auto declaration = r->declared_types.find(r->name + "::" + name);
+          if (declaration != r->declared_types.end() &&
+              declaration->second > static_initializer->declared_at)
+            continue;
+        }
+        if (auto found = member_owner(r, name, use ? *use : peek().loc,
+                                      as_template, true, kind))
+          return found;
+      }
+  }
+  if (!scope.parameter_owner)
     return nullptr;
   for (auto enclosing = owner; enclosing; enclosing = enclosing->enclosing)
     if (enclosing == scope.parameter_owner)
       return member_owner(enclosing, name, use ? *use : peek().loc, as_template,
-                          true);
+                          true, kind);
   return nullptr;
 }
 
 Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
                        LookupKind kind) const {
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-    if (auto base = parameter_member(*it, name, use, as_template)) {
+    if (auto base = hiding_member(*it, name, use, as_template, kind)) {
       auto found = ctx.names.find(member_path(ctx, base, name, as_template));
       return found == ctx.names.end() ? nullptr : found->second;
     }
@@ -755,7 +780,7 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
     if (owner && owner->enclosing_function && it->class_scope == owner)
       if (auto field = member())
         return field;
-    if (auto base = parameter_member(*it, name, use)) {
+    if (auto base = hiding_member(*it, name, use)) {
       if (auto field = base->field(name); field && !field->is_base)
         return field;
       auto found = ctx.globals.find(base->name + "::" + name);
@@ -968,8 +993,12 @@ bool Parser::type_start() const {
     if (owner && owner->enclosing_function && it->class_scope == owner &&
         implicit_field(name, is("<", i)))
       return false;
-    if (auto base = parameter_member(*it, name, nullptr, is("<", i))) {
+    if (auto base = hiding_member(*it, name, nullptr, is("<", i))) {
       auto path = member_path(ctx, base, name, is("<", i));
+      auto field = base->field(name);
+      if ((field && !field->is_base) || ctx.globals.contains(path) ||
+          ctx.overloads.contains(path))
+        return false;
       if (auto found = ctx.generic.find(path); found != ctx.generic.end())
         return std::ranges::any_of(
             found->second, [&](auto def) { return introduces_type(*def); });

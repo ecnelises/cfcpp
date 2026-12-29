@@ -9103,6 +9103,30 @@ int main() {return 42;}""")
             self.write("use.cpp", "import api; template<class U> U f(U x){return x;}")
             self.diagnostic("E.module.redeclaration", *flags, "-fsyntax-only", "use.cpp")
 
+        def test_class_template_definition_lookup(self):
+            # Reject invalid non-dependent names in the provider, even if
+            # no consumer ever instantiates the exported class template.
+            for code, member in (
+                    ("E.template.incomplete", "using R = typename X<int>::P;"),
+                    ("E.template.incomplete", "static constexpr int v = X<int>::q;"),
+                    ("E.template.incomplete", "void f() requires requires { typename X<int>::P; };"),
+                    ("E.template.incomplete", "using A = X<int>; A data;"),
+                    ("E.template.argument", "using R = typename N::X::P;"),
+                    ("E.template.argument", "int f() { return ::N::X::q; }")):
+                self.write("api.cppm", """export module api;
+export namespace N {
+template<class T> struct X {
+  using P = T;
+  static constexpr int q = 42;
+  %s
+};
+}""" % member)
+                for options in ((), ("--module-semantic-only",)):
+                    with self.subTest(member=member, options=options):
+                        problem = self.diagnostic(code, "--precompile", "--target=vm",
+                                                  "-std=c++20", *options, "api.cppm")
+                        self.assertEqual(problem["location"]["line"], 6)
+
         def test_semantic_unsupported(self):
             for decl in ("static int x;", "int f(); inline int x = f();",
                          "int f(); const int &ref = f();",

@@ -793,6 +793,9 @@ void Parser::check_definition_names(const Template &def,
   if (close == body + 1 || !def.body[close - 1].is("}"))
     return;
   auto body_end = close - 1;
+  if (def.record)
+    check_class_template_names(
+        def, std::span(def.body).subspan(body + 1, body_end - body - 1));
 
   auto is_tparam = [&](string_view name) {
     return std::ranges::any_of(def.params,

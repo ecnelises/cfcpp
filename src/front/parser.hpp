@@ -222,11 +222,13 @@ class Parser {
   // A local class has an enclosing function even while its own
   // member-specification supplies the active declaration scope.
   bool block_scope() const { return fn && !scopes.back().class_scope; }
+  enum class LookupKind { Ordinary, TypeOnly };
   Record *member_owner(Record *record, const string &name, Loc loc,
-                       bool as_template = false,
-                       bool fixed_bases = false) const;
-  Record *parameter_member(const Scope &scope, const string &name,
-                           const Loc *use, bool as_template = false) const;
+                       bool as_template = false, bool fixed_bases = false,
+                       LookupKind kind = LookupKind::Ordinary) const;
+  Record *hiding_member(const Scope &scope, const string &name, const Loc *use,
+                        bool as_template = false,
+                        LookupKind kind = LookupKind::Ordinary) const;
   bool friend_type(Record &record, bool pattern);
   void require_access(Record *declaring, Access access, string_view name,
                       const Loc &where, Record *through = nullptr,
@@ -268,7 +270,6 @@ class Parser {
   vector<Template *> nominable_templates(const string &name) const;
   vector<Template *> declarator_templates(const string &name,
                                           const Loc &use) const;
-  enum class LookupKind { Ordinary, TypeOnly };
   vector<string>
   namespace_paths(const string &start, const string &id, bool qualified,
                   const std::function<bool(const string &)> &visible,
@@ -530,6 +531,8 @@ class Parser {
                                               const Loc &loc) const;
   void invent_parameters(Template &def, size_t body = 0);
   void expand_member_parameters(Template &def);
+  void check_class_template_names(const Template &def,
+                                  std::span<const Token> members) const;
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
                               size_t body, bool bindings_only = false) const;
   const Template *packed_class = nullptr;

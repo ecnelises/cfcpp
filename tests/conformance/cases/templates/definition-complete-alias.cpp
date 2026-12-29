@@ -1,0 +1,18 @@
+/* cf-test
+purpose = "An alias can refer to an earlier explicit specialization."
+clauses = ["temp.local", "temp.inst", "temp.res", "temp.spec"]
+mode = "run"
+result = 42
+*/
+namespace N {
+template<class T> struct X;
+template<> struct X<int> {
+  using P = int;
+};
+template<class T> struct X {
+  using P = T;
+  using A = X<int>;
+  using R = typename A::P;
+};
+} // namespace N
+int main() { return sizeof(N::X<char>::R) + 38; }
