@@ -1401,6 +1401,30 @@ int main() {
         for level in ("-O0", "-O2"):
             self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
 
+    def test_windows_ucrt_string_compare(self):
+        narrow = "int f(){return _stricmp(\"a\", \"A\") + _strnicmp(\"ab\", \"AC\", 1);}"
+        wide = "int g(){return _wcsicmp(L\"a\", L\"A\") + _wcsnicmp(L\"ab\", L\"AC\", 1);}"
+        for header in ("cstring", "string.h", "cwchar", "wchar.h"):
+            text = f"#include <{header}>\n" + wide
+            if header in ("cstring", "string.h"):
+                text += narrow
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                with self.subTest(header=header, target=target):
+                    flags = ("--target=" + target, "-fsyntax-only")
+                    tool("", *flags, "-", input=text)
+                    bad = 'extern "C" long _wcsicmp(const wchar_t *, const wchar_t *);'
+                    error = tool("", *flags, "-", input=text + "\n" + bad, ok=False)
+                    self.assertIn("E.sema", error)
+                    self.assertIn("conflicting declaration of '_wcsicmp'", error)
+                    other = text + "\nnamespace other { " + bad + " }"
+                    error = tool("", *flags, "-", input=other, ok=False)
+                    self.assertIn("E.linkage.conflict", error)
+            for target in ("vm", "x86_64-linux", "aarch64-darwin"):
+                with self.subTest(header=header, target=target):
+                    error = tool("", "--target=" + target, "-fsyntax-only", "-",
+                                 input=text, ok=False)
+                    self.assertIn("E.lookup.name", error)
+
     def test_windows_service_headers(self):
         source = ROOT / "tests/abi/windows_services.cpp"
         for target in ("x86_64-windows", "x86_64-windows-msvc"):

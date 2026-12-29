@@ -1,6 +1,13 @@
 #pragma once
 #include <__cf/version_cstring>
 #include <cstddef>
+#if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+#include <__cf/windows_string>
+extern "C" {
+int _stricmp(const char *, const char *);
+int _strnicmp(const char *, const char *, std::size_t);
+}
+#endif
 #if __cplusplus >= 202603L
 #include <cstdlib>
 #define __STDC_VERSION_STRING_H__ 202311L

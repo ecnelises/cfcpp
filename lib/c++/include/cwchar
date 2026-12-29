@@ -6,6 +6,9 @@
 #include <__cf/wide_stream>
 #include <__cf/wide_string>
 #include <cstdint>
+#if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+#include <__cf/windows_string>
+#endif
 #if __cplusplus >= 202603L
 #define __STDC_VERSION_WCHAR_H__ 202311L
 #endif

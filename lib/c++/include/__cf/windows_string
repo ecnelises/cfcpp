@@ -1,0 +1,8 @@
+#pragma once
+#include <cstddef>
+
+// Both <string.h> and <wchar.h> expose these UCRT functions on Windows.
+extern "C" {
+int _wcsicmp(const wchar_t *, const wchar_t *);
+int _wcsnicmp(const wchar_t *, const wchar_t *, std::size_t);
+}

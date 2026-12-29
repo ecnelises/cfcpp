@@ -473,6 +473,31 @@ int main(int argc, char **argv) {
     assert manifest.read_bytes() == original
 
 
+def check_ucrt_string_compare(driver, exe, target):
+    for source in (br"""
+#include <string.h>
+int main() {
+  if (_stricmp("Alpha", "ALPHA") != 0 || _stricmp("z", "B") <= 0 ||
+      _strnicmp("xA", "XB", 1) || _strnicmp("xA", "XB", 2) >= 0)
+    return 1;
+  if (_wcsicmp(L"Api", L"aPI") || _wcsicmp(L"aa", L"ABC") >= 0 ||
+      _wcsnicmp(L"nameA", L"NAMEB", 4) || _wcsnicmp(L"nameA", L"NAMEB", 5) >= 0)
+    return 2;
+  if (_wcsnicmp(L"123", L"", 0) || _strnicmp("a", "", 0))
+    return 3;
+  return 42;
+}
+""", br"""
+#include <wchar.h>
+int main() {
+  return _wcsicmp(L"Lnk", L"LNK") == 0 && _wcsnicmp(L"Lib", L"LIN", 2) == 0 ? 42 : 1;
+}
+"""):
+        for level in ("-O0", "-O2"):
+            run(driver, target, level, "-o", exe, "-", data=source)
+            run(exe, expected=42)
+
+
 def check_service_headers(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi/windows_services.cpp"
     for order in ((), ("-DLIBRARY_FIRST",)):
@@ -642,6 +667,7 @@ int main(int argc, char **argv) {
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
             for target in ("x86_64-windows", "x86_64-windows-msvc"):
                 check_executable_options(driver, exe, "--target=" + target)
+                check_ucrt_string_compare(driver, exe, "--target=" + target)
                 check_service_headers(driver, exe, "--target=" + target)
                 check_bootstrap_services(driver, exe, "--target=" + target)
                 check_exception_objects(driver, exe, "--target=" + target)
