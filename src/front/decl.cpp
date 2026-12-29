@@ -1436,7 +1436,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       diagnostic(d.loc, "object of abstract class type '" + type->name + "'",
                  "E.class.abstract");
     if (!v->external && type->incomplete() &&
-        !(member && !v->pending_default && flexible_member(*owner, type)))
+        !(member && !v->pending_default && flexible_member(type)))
       diagnostic(d.loc, "incomplete object type '" + type->name + "'");
     if (!member && !v->external)
       require_destructor(type, d.loc);

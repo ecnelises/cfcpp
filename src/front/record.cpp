@@ -402,7 +402,7 @@ void Parser::check_mutable(Ty type, const Loc &loc, bool function) const {
 // Microsoft C4200: a trailing array with unknown bound contributes
 // element alignment and no payload. Keep its type incomplete so sizeof
 // on the array itself remains ill-formed.
-bool Parser::flexible_member(const Record &, Ty type) const {
+bool Parser::flexible_member(Ty type) const {
   return ctx.opt.ms_extensions && ctx.opt.target.windows_x64() &&
          type->array() && !type->count && !type->elem->incomplete() &&
          !needs_destruction(type->elem);

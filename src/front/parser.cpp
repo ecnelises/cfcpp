@@ -68,6 +68,8 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
 void DeclarationAttributes::check(DeclTarget target) const {
   if (no_inline && target != DeclTarget::Function)
     fail(no_inline, "noinline requires a function", "E.windows.declspec");
+  if (allocator && target != DeclTarget::Function)
+    fail(allocator, "allocator requires a function", "E.windows.declspec");
   if (no_return && target != DeclTarget::Function)
     fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
   if (no_unique_address && target != DeclTarget::Field)

@@ -7,7 +7,7 @@ namespace cf::front {
 // their sites until the declaration kind and storage are known.
 enum class DeclTarget { Other, Function, Field, Automatic };
 struct DeclarationAttributes {
-  Loc indeterminate, no_return, no_unique_address, no_inline;
+  Loc indeterminate, no_return, no_unique_address, no_inline, allocator;
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };
@@ -409,7 +409,7 @@ class Parser {
   void complete_special_members(Record &record);
   void export_special_members(Record &record);
   void add_field(Record &record, Variable &field);
-  bool flexible_member(const Record &record, Ty type) const;
+  bool flexible_member(Ty type) const;
   void set_bit_field_width(Variable &field, Expr width);
   void check_mutable(Ty type, const Loc &loc, bool function = false) const;
   void instantiate_members(const Template &def, const DependentClass &pattern,

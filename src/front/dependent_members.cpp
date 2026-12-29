@@ -223,8 +223,7 @@ void Parser::instantiate_fields(const Template &def,
     if (type->object() && type->record->abstract)
       diagnostic(loc, "object of abstract class type '" + type->name + "'",
                  "E.class.abstract");
-    if (type->incomplete() &&
-        (field.default_value || !flexible_member(record, type)))
+    if (type->incomplete() && (field.default_value || !flexible_member(type)))
       diagnostic(loc, "incomplete object type '" + type->name + "'");
     auto v = ctx.variable(field.name, type, loc, Storage::Field);
     v->owner = &record;

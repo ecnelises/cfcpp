@@ -142,6 +142,9 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
       spec.attrs.no_return = attr.loc;
     else if (attr.is("noinline"))
       spec.attrs.no_inline = attr.loc;
+    else if (attr.is("allocator") && ctx.opt.ms_extensions)
+      // An ETW profiling annotation. It does not change the function type.
+      spec.attrs.allocator = attr.loc;
     else
       diagnostic(attr.loc, "unsupported __declspec '" + attr.text + "'",
                  "E.windows.declspec");

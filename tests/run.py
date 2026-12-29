@@ -1758,6 +1758,12 @@ int main() {
 typedef __declspec(dllimport) int __stdcall Binary(int, int);
 __declspec(dllexport) typedef int Number;
 int add(Number a, int b) { return a + b; }
+#include <vcruntime_new.h>
+#include <new>
+__declspec(allocator) void *reserve_bytes(size_t);
+using Reserve = void *(size_t);
+static_assert(sizeof(std::align_val_t) == sizeof(size_t));
+static_assert(sizeof(static_cast<Reserve *>(&reserve_bytes)) == sizeof(void *));
 struct Payload { int size; double data[]; };
 struct Bytes { int size; unsigned char data[0]; };
 struct Response { int level; union { int narrow[]; long long wide[]; }; };
@@ -1800,6 +1806,7 @@ int main() { Binary *f = add; return f(40, 2); }
                     "template<int N> struct T { int x; char tail[N]; int z; }; T<0> t;",
                     "template<int N> struct T { int x; char tail[N]; }; T<-1> t;",
                     "struct A; struct T { int x; A data[]; };",
+                    "__declspec(allocator) int not_a_function;",
                 ):
                     tool("", *flags, "-fsyntax-only", "-", input=bad, ok=False)
         error = tool("", "--target=vm", "-fms-extensions", "-fsyntax-only", "-",
