@@ -27,6 +27,7 @@ struct Region {
   bool class_key = false, function = false, requirement = false;
   bool assigned = false, trailing = false, ctor_init = false;
   bool end_declaration = false, constraint = false;
+  bool template_declaration = false;
   vector<LocalName> names;
   vector<string_view> parameters;
 
@@ -166,6 +167,9 @@ struct ClassContext {
     } else if (t.is("[") || t.is("[:")) {
       enter(Region::Other);
     } else if (t.is("<") && prev("template")) {
+      if (here.kind == Region::Members && at + 1 < body.size() &&
+          !body[at + 1].is(">"))
+        here.template_declaration = true;
       enter(Region::TemplateHead);
     } else if (t.is("<") && template_opener(body.first(at)) &&
                (here.initializer || here.kind == Region::TemplateHead ||
@@ -259,6 +263,14 @@ bool size_query(View body, size_t first, size_t last) {
 }
 
 bool needs_arguments(const Region &here, View body, size_t first, size_t last) {
+  // [temp.friend] A friend class template declaration names the
+  // primary itself, including when its head has no parameter names.
+  // An elaborated return type in a friend function still needs arguments.
+  if (here.template_declaration && first >= 2 && body[first - 2].is("friend") &&
+      (body[first - 1].is("class") || body[first - 1].is("struct") ||
+       body[first - 1].is("union")) &&
+      body[last].is(";"))
+    return false;
   if (body[last].is("::"))
     return true;
   if (first &&
@@ -437,10 +449,21 @@ void Parser::check_class_template_names(const Template &def,
       if (full != def.name) {
         if (explicit_id)
           continue;
-        auto other = ctx.generic.find(full);
-        if (other == ctx.generic.end() ||
-            !std::ranges::any_of(other->second,
-                                 [](auto p) { return p->record || p->alias; }))
+        // Use the full qualified lookup set. A namespace alias can
+        // designate a namespace whose template lives in an inline
+        // namespace or in a namespace nominated by a using-directive.
+        auto type_template = [&](const string &path) {
+          auto other = ctx.generic.find(path);
+          return other != ctx.generic.end() &&
+                 std::ranges::any_of(other->second, [](auto p) {
+                   return p->record || p->alias;
+                 });
+        };
+        if (!type_template(full) &&
+            ((ctx.inline_namespaces.empty() && ctx.namespace_uses.empty()) ||
+             namespace_paths(scope, id.text, true, type_template,
+                             definition_epoch(), LookupKind::TypeOnly)
+                 .empty()))
           continue;
       }
       if (!explicit_id) {

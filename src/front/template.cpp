@@ -1987,16 +1987,18 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       }
     }
   }
+  // A requires-clause belongs to the head even when the declaration
+  // that follows it grants template friendship.
+  if (is("requires"))
+    add_constraint(def, requires_clause());
   if (owner && is("friend"))
     if (auto separator = friend_list(tokens, pos))
       diagnostic(separator->loc, "a template can declare only one friend type",
                  "E.friend.type");
-  if (owner && is("friend") && friend_type(*owner, true)) {
+  if (owner && is("friend") && friend_type(*owner, &def)) {
     ctx.templates.pop_back();
     return;
   }
-  if (is("requires"))
-    add_constraint(def, requires_clause());
   size_t start = pos, omit = 0, omitted = 0;
   size_t body_start = 0;
   size_t qualifier = 0, qualifier_size = 0;

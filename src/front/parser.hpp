@@ -229,7 +229,7 @@ class Parser {
   Record *hiding_member(const Scope &scope, const string &name, const Loc *use,
                         bool as_template = false,
                         LookupKind kind = LookupKind::Ordinary) const;
-  bool friend_type(Record &record, bool pattern);
+  bool friend_type(Record &record, const Template *pattern = nullptr);
   void require_access(Record *declaring, Access access, string_view name,
                       const Loc &where, Record *through = nullptr,
                       Record *lookup = nullptr) const;

@@ -425,7 +425,7 @@ void Parser::record_body(Record *r) {
     auto spec = member_specifiers();
     spec.attrs = prefix;
     if (is("friend")) {
-      if (saved == pos && friend_type(*r, false)) {
+      if (saved == pos && friend_type(*r)) {
         prefix.check();
         continue;
       }

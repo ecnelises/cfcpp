@@ -1,3 +1,4 @@
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -306,7 +307,7 @@ void Parser::require_type_access(const string &name, const Loc &loc,
 // [class.friend] Process each type separately. An elaborated name can
 // introduce a new namespace class. A specialization only needs an
 // identity here and may even derive from the class being defined.
-bool Parser::friend_type(Record &record, bool pattern) {
+bool Parser::friend_type(Record &record, const Template *pattern) {
   auto start = pos;
   need("friend");
   bool first = true;
@@ -349,6 +350,13 @@ bool Parser::friend_type(Record &record, bool pattern) {
     }
     string full = (ns.empty() || name.contains("::")) ? name : ns + "::" + name;
     if (pattern) {
+      // [temp.param] A friend class template cannot add a default.
+      // Parameters of a template template parameter have their own list.
+      for (const auto &param : pattern->params)
+        if (param.has_default())
+          diagnostic(loc,
+                     "default template argument on a friend class template",
+                     "E.friend.type");
       // [temp.friend] The grant names the primary, including when
       // lookup went through a namespace alias or inline namespace.
       const Template *target = nullptr;
@@ -369,9 +377,15 @@ bool Parser::friend_type(Record &record, bool pattern) {
         if (target)
           break;
       }
-      if (target)
+      if (target) {
+        if ((class_template_key(*target) == "union") != key.is("union") ||
+            !equivalent_heads(*target, *pattern, this))
+          diagnostic(loc,
+                     "conflicting declaration of friend class template '" +
+                         name + "'",
+                     "E.template.redecl");
         record.friend_templates.insert(target);
-      else if (qualified)
+      } else if (qualified)
         diagnostic(loc, "unknown friend class template '" + name + "'",
                    "E.friend.type");
       else

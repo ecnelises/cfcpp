@@ -6282,6 +6282,53 @@ support = "partial"
 positive = ["language/comparison-except-proxy", "language/comparison-except-proxy-explicit", "language/comparison-except-proxy-catch"]
 boundary = ["language/comparison-except-proxy-safe", "language/comparison-except-proxy-implicit", "language/comparison-except-proxy-destructor"]
 
+[qualified-template-friends]
+clause = "temp.friend"
+claim = "Grant friendship to the qualified primary even when a template head has unnamed parameters or a leading requires-clause."
+support = "partial"
+positive = ["templates/qualified-friend-global", "templates/qualified-friend-unnamed", "templates/qualified-friend-typename", "templates/qualified-friend-inline", "templates/qualified-friend-alias", "templates/qualified-friend-requires"]
+negative = ["diagnostics/qualified-friend-alias-template", "diagnostics/qualified-friend-unused", "diagnostics/qualified-friend-bare", "diagnostics/qualified-friend-self-bare"]
+boundary = ["templates/qualified-friend-forward", "templates/qualified-friend-self"]
+
+[friend-template-head-forms]
+clause = "temp.friend"
+claim = "Retain friendship for non-type, parameter-pack and template template parameters while distinguishing an individual specialization."
+support = "partial"
+positive = ["templates/qualified-friend-pack", "templates/qualified-friend-constant", "templates/qualified-friend-mixed", "templates/qualified-friend-higher"]
+boundary = ["templates/qualified-friend-specialization", "templates/qualified-friend-nested", "templates/qualified-friend-argument", "templates/qualified-friend-introduced"]
+
+[qualified-friend-use-boundaries]
+clause = "temp.local"
+claim = "End the template friend context at its terminator and require arguments in qualified member declarations and friend function signatures."
+support = "partial"
+positive = ["templates/qualified-friend-inline-head"]
+negative = ["diagnostics/qualified-friend-inline-following", "diagnostics/qualified-friend-alias-following", "diagnostics/qualified-friend-self-following", "diagnostics/qualified-friend-function-result", "diagnostics/qualified-friend-function-parameter", "diagnostics/qualified-friend-inline-data", "diagnostics/qualified-friend-following-data"]
+boundary = ["templates/qualified-friend-alias-head"]
+
+[friend-template-parameters]
+clause = "temp.friend"
+claim = "Check the number, kinds and types of parameters of a class template friend against an existing namespace primary."
+support = "partial"
+positive = ["templates/qualified-friend-prior-default", "templates/qualified-friend-dependent-type", "templates/qualified-friend-renamed-value"]
+negative = ["diagnostics/qualified-friend-changed-kind", "diagnostics/qualified-friend-local-kind", "diagnostics/qualified-friend-extra", "diagnostics/qualified-friend-omit-defaulted", "diagnostics/qualified-friend-lost-pack", "diagnostics/qualified-friend-changed-type", "diagnostics/qualified-friend-local-type", "diagnostics/qualified-friend-self-kind", "diagnostics/qualified-friend-self-pack", "diagnostics/qualified-friend-ordinary"]
+boundary = ["templates/qualified-friend-renamed-pack"]
+
+[friend-template-defaults]
+clause = "temp.param"
+claim = "Reject default arguments on a friend class template itself while permitting defaults in a nested template parameter list."
+support = "partial"
+positive = ["templates/qualified-friend-nested-list"]
+negative = ["diagnostics/qualified-friend-short-inner", "diagnostics/qualified-friend-short-local-inner", "diagnostics/qualified-friend-type-default", "diagnostics/qualified-friend-value-default", "diagnostics/qualified-friend-introduced-default"]
+boundary = ["templates/qualified-friend-inner-default", "templates/qualified-friend-local-inner-default"]
+
+[friend-template-constraints]
+clause = "temp.constr.decl"
+claim = "Match leading requires-clauses on qualified and unqualified class template friends after renaming their parameters."
+support = "partial"
+positive = ["templates/qualified-friend-local-constraint"]
+negative = ["diagnostics/qualified-friend-different-constraint", "diagnostics/qualified-friend-local-constraint-change", "diagnostics/qualified-friend-added-constraint", "diagnostics/qualified-friend-missing-constraint"]
+boundary = ["templates/qualified-friend-renamed-constraint"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
