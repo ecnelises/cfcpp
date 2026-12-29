@@ -264,6 +264,64 @@ startup](#linking). The six Microsoft ABI links did not. This test
 does not exercise all LLVM command-line options, run lit or build a
 complete toolchain.
 
+## Building LLVM Support
+
+Use the same configured source and build directories. For a component
+build that runs without the rest of LLVM, use [llvm_support.py](../tests/llvm_support.py).
+It compiles `ABIBreak.cpp`, `CRC.cpp`, `ConvertUTF.cpp` and `xxhash.cpp`,
+archives the objects, then compiles and links a [client](../tests/llvm-support.cpp)
+in a fresh directory for each configuration. Both tests use a single
+compiler at a time and limit each invocation to 2,560 MiB and 180 seconds.
+
+```powershell
+python -B tests/llvm_support.py --bin build-win/bin --source ../llvm/llvm-project --build ../llvm/build --standards 20 23 26 --json build-win/llvm-support.json
+```
+
+At `b2890ee2` with LLVM `f26360f2150e`, all twelve cfcpp configurations
+built and ran the client. The MSVC reference used C++20 with `/Od`.
+
+| Input | Checks per build | What the client checks |
+| --- | ---: | --- |
+| All Unicode scalar values | 1,112,064 | Shortest UTF-8 bytes, UTF-16 code units and both round trips to UTF-32 |
+| Eight UTF-8 samples | 240 | Status, input consumed, output length and UTF-32 values for five input lengths and six output capacities |
+| Byte sequences of lengths 0 through 4,096 | 4,097 | Split updates to JamCRC and outputs of xxHash64 and both xxHash3 widths, including unaligned inputs |
+
+All 13,396,812 observations passed. The text check derives each encoding
+from the scalar value. The other two checks compare output lines against
+the reference. Each input runs in multiple builds. These numbers measure
+that client only. The six GNU ABI links reported LNK4210 here as well.
+
+### Checking all project sources
+
+For a CMake Visual Studio x64 build, [llvm_objects.py](../tests/llvm_objects.py)
+reads the source paths, common definitions and includes from the two
+Release project files. It compiles each source independently and exits
+with failure if any unit fails, retaining the individual results in
+JSON. The optional `--objects` directory must be new. This test does
+not run MSBuild or use its per-file optimization and code generation
+options. It uses C++20 and level 0 by default. The reference compiler
+treats `.c` sources as C. The cfcpp driver treats them as C++.
+
+```powershell
+python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/build --target cl --json build-win/llvm-cl.json
+python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/build --bin build-win/bin --target x86_64-windows-msvc --json build-win/llvm-objects.json
+```
+
+| Compiler | Demangle C++ | Support C++ | Support .c |
+| --- | ---: | ---: | ---: |
+| cfcpp `84963844` | 4/6 | 24/165 | 0/5 |
+| cfcpp `b2890ee2` | 6/6 | 116/165 | 2/5 |
+| MSVC 19.52 | 6/6 | 165/165 | 5/5 |
+
+The two later runs used identical source, configuration and project file
+hashes. Rereading the successful objects confirmed x64 COFF machine
+identifiers and matching file digests. The 52 remaining failures at
+`b2890ee2` included unavailable platform headers, premature uses of an
+incomplete JSON key type and access to YAML iterator state. Although
+`APInt.cpp` compiled, a separate link experiment still needed additional
+stream, error reporting and debug definitions. The complete Support
+library and LLVM tools have yet to pass a build and execution test.
+
 ## Windows declarations
 
 For Windows targets, an explicit SDK or user include directory takes

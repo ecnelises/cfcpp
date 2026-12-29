@@ -295,8 +295,11 @@ For a local LLVM checkout on Windows, follow the
 [LLVMDemangle test](windows.md#building-llvmdemangle). It records
 source digests and input and output hashes per API. Distinguish
 comparisons against a separately built MSVC client from comparisons
-against expected strings in the libc++abi source tree. This optional
-run uses local inputs outside the pinned selection below.
+against expected strings in the libc++abi source tree. For LLVM Support,
+record the [project object counts and the four-unit client](windows.md#building-llvm-support)
+separately. Compare project and source hashes, include failing translations
+in the counts and keep C inputs separate. These optional tests use local
+inputs outside the pinned selection below.
 
 ~~~sh
 make upstream UPSTREAM_FLAGS='--fetch --standards 23 --timeout 100 --memory-mib 1300 --progress 1'

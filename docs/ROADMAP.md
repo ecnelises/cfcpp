@@ -47,6 +47,9 @@ library requirement with a reproducible example.
 * [x] Compile, archive and run [LLVMDemangle](windows.md#building-llvmdemangle)
   on both Windows x64 targets across all three editions. Compare API
   results against MSVC and upstream expected strings separately.
+* [x] [Compile project sources and run four LLVM Support units](windows.md#building-llvm-support)
+  with independent checks for UTF conversions and MSVC comparisons for
+  invalid input, short buffers and unaligned data.
 * [ ] Extend the unmodified LLVM build through Support. Track C and C++
   inputs separately and distinguish object generation from linking
   and running an independent client.
