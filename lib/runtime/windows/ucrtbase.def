@@ -99,6 +99,7 @@ EXPORTS
     strpbrk
     strtok
     strerror
+    strerror_s
     strcoll
     strxfrm
     clock

@@ -2,6 +2,7 @@
 #include <__cf/allocator>
 #include <__cf/from_range>
 #include <__cf/hardened>
+#include <__cf/min_max>
 #include <__cf/polymorphic_allocator>
 #include <__cf/range_access>
 #include <__cf/ranges_begin>
@@ -88,7 +89,7 @@ private:
     if (n > limit)
       __cf::throw_length("string capacity");
     size_type next = __cap > limit / 2 ? limit : 2 * __cap;
-    return n > next ? n : next;
+    return std::max(n, next);
   }
   constexpr pointer __allocate(size_type cap) {
     pointer next = AT::allocate(__alloc, cap + 1);

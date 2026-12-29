@@ -91,6 +91,11 @@ vector<fs::path> header_search(const CompileRequest &opt) {
     search.push_back(opt.sysroot / "usr/include");
     search.push_back(opt.sysroot / "include");
   }
+  // Let an explicit SDK provide its own extensions first. Keep UCRT
+  // headers out of the search path for other targets and -nostdinc.
+  if (!opt.nostdinc && !opt.resources.empty() &&
+      opt.target.os == Target::Windows)
+    search.push_back(opt.resources / "runtime/windows/include");
   return search;
 }
 Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
@@ -143,8 +148,27 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   add("__SIZEOF_LONG__", to_string(t.long_size()));
   add("__SIZEOF_POINTER__", "8");
   add("__CHAR_BIT__", "8");
+  // All targets currently supported by the backend are little-endian.
+  add("__ORDER_LITTLE_ENDIAN__", "1234");
+  add("__ORDER_BIG_ENDIAN__", "4321");
+  add("__ORDER_PDP_ENDIAN__", "3412");
+  add("__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__");
   add("__SIZEOF_WCHAR_T__", to_string(t.wchar_size()));
+  add("__SIZEOF_FLOAT__", "4");
+  add("__SIZEOF_DOUBLE__", "8");
   add("__SIZEOF_LONG_DOUBLE__", to_string(t.long_double_size()));
+  // The target value formats agree with <cfloat>. Extra storage for
+  // long double on some ABIs does not imply wider arithmetic.
+  add("__FLT_RADIX__", "2");
+  add("__FLT_MANT_DIG__", "24");
+  add("__DBL_MANT_DIG__", "53");
+  add("__LDBL_MANT_DIG__", "53");
+  add("__FLT_MIN_EXP__", "(-125)");
+  add("__DBL_MIN_EXP__", "(-1021)");
+  add("__LDBL_MIN_EXP__", "(-1021)");
+  add("__FLT_MAX_EXP__", "128");
+  add("__DBL_MAX_EXP__", "1024");
+  add("__LDBL_MAX_EXP__", "1024");
   add("__WCHAR_TYPE__", t.wchar_size() == 2  ? "unsigned short"
                         : t.unsigned_wchar() ? "unsigned int"
                                              : "int");

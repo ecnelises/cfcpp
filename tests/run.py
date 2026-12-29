@@ -858,6 +858,95 @@ int A::input = 5;
                 if target.endswith("msvc"):
                     self.assertIn("?input@A@@2HA", data)
 
+    def test_target_formats(self):
+        source = """
+#if __FLT_RADIX__ != 2 || __FLT_MANT_DIG__ != 24 || __DBL_MANT_DIG__ != 53 || __LDBL_MANT_DIG__ != 53
+#error wrong floating point format
+#endif
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__ || __ORDER_LITTLE_ENDIAN__ == __ORDER_BIG_ENDIAN__
+#error wrong byte order
+#endif
+#include <bit>
+#include <cfloat>
+static_assert(std::endian::native == std::endian::little);
+static_assert(sizeof(float) == __SIZEOF_FLOAT__ && sizeof(double) == __SIZEOF_DOUBLE__);
+static_assert(sizeof(long double) == __SIZEOF_LONG_DOUBLE__);
+static_assert(FLT_MIN_EXP == __FLT_MIN_EXP__ && FLT_MAX_EXP == __FLT_MAX_EXP__);
+static_assert(DBL_MIN_EXP == __DBL_MIN_EXP__ && DBL_MAX_EXP == __DBL_MAX_EXP__);
+static_assert(LDBL_MIN_EXP == __LDBL_MIN_EXP__ && LDBL_MAX_EXP == __LDBL_MAX_EXP__);
+"""
+        for item in json.loads(tool("", "--list-targets", "--json")):
+            target = item["target"]
+            for year in (20, 23, 26):
+                with self.subTest(target=target, year=year):
+                    tool("", "--target=" + target, f"-std=c++{year}", "-fsyntax-only", "-", input=source)
+
+    def test_windows_types(self):
+        source = """
+#include <sys/types.h>
+#include <type_traits>
+#include <sys/types.h>
+static_assert(std::is_same_v<_off_t, long> && sizeof(_off_t) == 4);
+static_assert(std::is_same_v<_ino_t, unsigned short>);
+static_assert(std::is_same_v<_dev_t, unsigned int>);
+#if !defined(_CRT_DECLARE_NONSTDC_NAMES) || _CRT_DECLARE_NONSTDC_NAMES
+static_assert(std::is_same_v<ino_t, _ino_t> && std::is_same_v<dev_t, _dev_t>);
+static_assert(std::is_same_v<off_t, _off_t> && std::is_same_v<ssize_t, ptrdiff_t>);
+static_assert(sizeof(ssize_t) == sizeof(void*) && ssize_t(-1) < 0);
+#else
+using ino_t = void;
+using dev_t = void;
+using off_t = void;
+using ssize_t = void;
+#endif
+"""
+        hidden = """
+#if __has_include(<sys/types.h>)
+#error unexpected Windows extension
+#endif
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp) / "include/sys/types.h"
+            sdk.parent.mkdir(parents=True)
+            sdk.write_text("using sdk_type = int;\n")
+            for item in json.loads(tool("", "--list-targets", "--json")):
+                target = item["target"]
+                args = ("--target=" + target, "-fsyntax-only")
+                with self.subTest(target=target):
+                    if "windows" not in target:
+                        tool("", *args, "-", input=hidden)
+                        continue
+                    tool("", *args, "-nostdinc", "-", input=hidden)
+                    tool("", *args, "--sysroot=" + tmp, "-",
+                         input="#include <sys/types.h>\nsdk_type selected;\n")
+                    for year in (20, 23, 26):
+                        for flags in ([], ["-D_CRT_DECLARE_NONSTDC_NAMES=0"], ["-D_CRT_DECLARE_NONSTDC_NAMES=1"]):
+                            tool("", *args, f"-std=c++{year}", *flags, "-", input=source)
+
+    def test_c_header_bindings(self):
+        source = """
+#include <cstdio>
+#include <cctype>
+#include <string>
+int digit(int c) { return ::isdigit(c) && std::isdigit(c); }
+int print(char *p) { return ::snprintf(p, 4, "%d", std::max(41, 42)); }
+#include <stdio.h>
+#include <ctype.h>
+#include <algorithm>
+int main() {
+  char buf[4];
+  std::string s(32, 'x');
+  s.append(80, 'y');
+  if (s.size() != 112 || s[32] != 'y' || print(buf) != 2 || !digit(buf[0])) return 1;
+  if (digit('a') || std::snprintf(buf, 4, "%d", std::min(43, 42)) != 2) return 2;
+  return buf[0] == '4' && buf[1] == '2' && !buf[2] ? 0 : 3;
+}
+"""
+        for year in (20, 23, 26):
+            for prefix in ("", "#include <algorithm>\n#include <stdio.h>\n#include <ctype.h>\n"):
+                with self.subTest(year=year, prefix=prefix):
+                    tool("", "--run", f"-std=c++{year}", "-", input=prefix + source)
+
     def test_windows_abis(self):
         for triple, canonical in (("x86_64-windows-gnu", "x86_64-windows"),
                                   ("x86_64-w64-mingw32", "x86_64-windows"),

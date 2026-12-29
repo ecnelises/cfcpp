@@ -1,5 +1,6 @@
 #pragma once
 #include <__cf/algorithm_result>
+#include <__cf/min_max>
 #include <__cf/version_algorithm>
 #include <functional>
 #include <iterator>
@@ -45,20 +46,6 @@ constexpr I search_n(I first, I last, Size count, const T &value) {
   return std::search_n(first, last, count, value, equal_to<>{});
 }
 
-template <class T> constexpr const T &min(const T &a, const T &b) {
-  return b < a ? b : a;
-}
-template <class T> constexpr const T &max(const T &a, const T &b) {
-  return a < b ? b : a;
-}
-template <class T, class Compare>
-constexpr const T &min(const T &a, const T &b, Compare cmp) {
-  return cmp(b, a) ? b : a;
-}
-template <class T, class Compare>
-constexpr const T &max(const T &a, const T &b, Compare cmp) {
-  return cmp(a, b) ? b : a;
-}
 template <class T>
 constexpr const T &clamp(const T &v, const T &lo, const T &hi) {
   return v < lo ? lo : (hi < v ? hi : v);

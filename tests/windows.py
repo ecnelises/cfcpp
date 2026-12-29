@@ -222,6 +222,27 @@ int main() {
             run(exe, expected=42)
 
 
+def check_ucrt_error_buffer(driver, exe, target):
+    source = br"""
+#include <sys/types.h>
+#include <cstring>
+#include <string.h>
+#include <cerrno>
+int main() {
+  char buf[257] = {};
+  buf[256] = 'X';
+  errno_t status = ::strerror_s(buf, 256, EINVAL);
+  if (status != 0 || !buf[0] || buf[256] != 'X') return 1;
+  for (ssize_t i = 0; i != 256; ++i)
+    if (!buf[i]) return std::strcmp(buf, std::strerror(EINVAL)) == 0 ? 42 : 2;
+  return 3;
+}
+"""
+    for opt in ("-O0", "-O2"):
+        run(driver, target, opt, "-o", exe, "-", data=source)
+        run(exe, expected=42)
+
+
 def check_error_messages(driver, exe, target):
     # Compare native UTF-8 against the OS in its current UI language.
     source = b"""
@@ -456,6 +477,7 @@ int main(int argc, char **argv) {
                 check_exception_objects(driver, exe, "--target=" + target)
                 check_dll_lifetime(driver, exe, "--target=" + target)
                 check_dll_thread_lifetime(driver, exe, "--target=" + target)
+                check_ucrt_error_buffer(driver, exe, "--target=" + target)
                 check_error_messages(driver, exe, "--target=" + target)
                 check_junction(driver, exe, "--target=" + target)
         run(driver, "-ffreestanding", "-c", "-", "-o", "value.obj",
