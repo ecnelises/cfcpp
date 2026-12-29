@@ -13,6 +13,16 @@
 #else
 #define RAND_MAX 2147483647
 #endif
+#ifdef _WIN32
+#define _OUT_TO_DEFAULT 0
+#define _OUT_TO_STDERR 1
+#define _OUT_TO_MSGBOX 2
+#define _REPORT_ERRMODE 3
+#define _WRITE_ABORT_MSG 1
+#define _CALL_REPORTFAULT 2
+extern "C" int _set_error_mode(int);
+extern "C" unsigned _set_abort_behavior(unsigned, unsigned);
+#endif
 namespace std {
 struct div_t {
   int quot;

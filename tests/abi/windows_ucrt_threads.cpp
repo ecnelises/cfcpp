@@ -1,11 +1,17 @@
 #ifdef LIBRARY_FIRST
+#include <cstdlib>
+static_assert(_OUT_TO_STDERR == 1 && _REPORT_ERRMODE == 3);
+static_assert(_WRITE_ABORT_MSG == 1 && _CALL_REPORTFAULT == 2);
+static_assert(sizeof(&_set_error_mode) == sizeof(&_set_abort_behavior));
 #include <thread>
 #endif
 #include <atomic>
 #include <cstddef>
 #include <malloc.h>
 #include <process.h>
+#ifndef LIBRARY_FIRST
 #include <stdlib.h>
+#endif
 #include <string.h>
 #ifndef LIBRARY_FIRST
 #include <thread>
