@@ -390,7 +390,8 @@ Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
     record = field->owner;
     object = base_cast(object,
                        ty.qualify(record->type, object->type->is_const,
-                                  object->type->is_volatile),
+                                  object->type->is_volatile,
+                                  object->type->is_unaligned),
                        delta);
     object->access_through = through;
   }
@@ -400,7 +401,7 @@ Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
     type = type->elem;
   else
     type = ty.qualify(type, object->type->is_const && !field->mutable_field,
-                      object->type->is_volatile);
+                      object->type->is_volatile, object->type->is_unaligned);
   if (in_contract && record->lambda && owner == record) {
     if (field->name == "__cf_host" && type->ptr())
       type = ty.ptr(ty.qualify(type->elem, true, false));
@@ -438,7 +439,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   auto select_base = [&](Record *base, int delta) {
     object = base_cast(object,
                        ty.qualify(base->type, object->type->is_const,
-                                  object->type->is_volatile),
+                                  object->type->is_volatile,
+                                  object->type->is_unaligned),
                        delta);
     object->access_through = through;
   };
@@ -1175,7 +1177,8 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
                    "E.class.conversion");
       object = base_cast(object,
                          ty.qualify(f->owner->type, object->type->is_const,
-                                    object->type->is_volatile),
+                                    object->type->is_volatile,
+                                    object->type->is_unaligned),
                          delta);
     }
     args.insert(args.begin(), object);
@@ -1564,7 +1567,8 @@ Expr Parser::construct(Ty t, Args args, Loc loc, Conversion mode) {
         auto selected = resolve(candidates.all(), args, nullptr, loc, name);
         if (!candidates.implicit(selected))
           return invoke_constructor(*t->record, selected, std::move(args), loc);
-        auto base = ty.qualify(t->plain, source->is_const, source->is_volatile);
+        auto base = ty.qualify(t->plain, source->is_const, source->is_volatile,
+                               source->is_unaligned);
         return construct(t, {base_cast(args[0], base, offset)}, loc);
       }
     }

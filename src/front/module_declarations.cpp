@@ -207,6 +207,8 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
                                std::move(owner_rel)});
     } else
       result.layers.push_back({type->k, type->is_const, type->is_volatile});
+    if (!type->array())
+      result.layers.back().unaligned = type->is_unaligned;
     type = type->elem;
   }
   if (type->object()) {
@@ -270,6 +272,7 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
   }
   result.constant = type->is_const;
   result.vol = type->is_volatile;
+  result.unaligned = type->is_unaligned;
   std::ranges::reverse(result.layers);
   return result;
 }
@@ -1156,6 +1159,10 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
   if (depth >= 96)
     fail(loc, "deeply nested type in module interface", "E.module.image");
   auto &types = ctx.types;
+  if (!types.target.windows_x64() &&
+      (unaligned || std::ranges::any_of(layers, &Layer::unaligned)))
+    fail(loc, "unexpected __unaligned type in module interface",
+         "E.module.image");
   Ty target;
   if (specialization) {
     auto def = find_type_template(ctx, scope, base);
@@ -1168,7 +1175,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
       fail(loc, formed.error().what(), "E.module.image");
     target = *formed;
   } else if (is_function) {
-    if (!fn_result || constant || vol)
+    if (!fn_result || constant || vol || unaligned)
       fail(loc, "invalid function type in module interface", "E.module.image");
     auto res = fn_result->intern(ctx, scope, loc, depth + 1);
     if (res->array() || res->k == K::Fn)
@@ -1207,10 +1214,11 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
            "E.module.image");
     target = found->second;
   }
-  auto type = is_function ? target : types.qualify(target, constant, vol);
+  auto type =
+      is_function ? target : types.qualify(target, constant, vol, unaligned);
   for (auto &layer : layers) {
     if (type->ref() || (layer.kind != K::Ptr && layer.kind != K::Member &&
-                        (layer.constant || layer.vol)))
+                        (layer.constant || layer.vol || layer.unaligned)))
       fail(loc, "invalid reference layer in module interface",
            "E.module.image");
     if (layer.kind == K::Member) {
@@ -1222,7 +1230,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
         fail(loc, "unknown member pointer owner in module interface",
              "E.module.image");
       type = types.qualify(types.member(found->second->record, type),
-                           layer.constant, layer.vol);
+                           layer.constant, layer.vol, layer.unaligned);
       continue;
     }
     if (layer.kind == K::Array) {
@@ -1238,7 +1246,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
     auto next = types.indirect(type, layer.kind, loc);
     if (!next)
       fail(loc, "invalid indirect type in module interface", "E.module.image");
-    type = types.qualify(*next, layer.constant, layer.vol);
+    type = types.qualify(*next, layer.constant, layer.vol, layer.unaligned);
   }
   return type;
 }

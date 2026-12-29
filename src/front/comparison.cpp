@@ -245,15 +245,14 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
             continue;
           }
           if (lt->ptr() && rt->ptr()) {
+            bool c = lt->elem->is_const || rt->elem->is_const;
+            bool v = lt->elem->is_volatile || rt->elem->is_volatile;
+            bool u = lt->elem->is_unaligned || rt->elem->is_unaligned;
             if (lt->elem->plain == rt->elem->plain) {
-              bool c = lt->elem->is_const || rt->elem->is_const;
-              bool v = lt->elem->is_volatile || rt->elem->is_volatile;
-              auto p = ty.ptr(ty.qualify(lt->elem->plain, c, v));
+              auto p = ty.ptr(ty.qualify(lt->elem->plain, c, v, u));
               add_builtin(p, p);
             } else if (lt->elem->k == K::Void || rt->elem->k == K::Void) {
-              bool c = lt->elem->is_const || rt->elem->is_const;
-              bool v = lt->elem->is_volatile || rt->elem->is_volatile;
-              auto p = ty.ptr(ty.qualify(ty[K::Void], c, v));
+              auto p = ty.ptr(ty.qualify(ty[K::Void], c, v, u));
               add_builtin(p, p);
             }
           } else if (equality && lt->ptr() && rt->k == K::Null) {

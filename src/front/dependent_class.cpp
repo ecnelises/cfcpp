@@ -511,8 +511,8 @@ DependentClass::parse(Context &ctx, const Template &def,
                               [&](auto &w) { return w.is(body[1].text); }))
         return {};
       auto btype = DependentType::parse(ctx, def, base_tokens);
-      if (!btype || !btype->layers.empty() || btype->cv.constant ||
-          btype->cv.vol ||
+      if (!btype || !btype->layers.empty() ||
+          btype->cv != DependentType::Cv{} ||
           (btype->fixed &&
            (!btype->fixed->object() || btype->fixed->record->is_union)))
         return {};
@@ -1003,8 +1003,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         return {};
       auto base_tokens = span.first(last_sep);
       auto btype = DependentType::parse(ctx, def, base_tokens);
-      if (!btype || !btype->layers.empty() || btype->cv.constant ||
-          btype->cv.vol ||
+      if (!btype || !btype->layers.empty() ||
+          btype->cv != DependentType::Cv{} ||
           (btype->fixed && !btype->fixed->object() &&
            btype->fixed->k != K::Enum))
         return {};
@@ -1704,7 +1704,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                 auto parsed_base =
                     DependentType::parse(ctx, def, name_toks, 0, body[1].text);
                 if (!parsed_base || !parsed_base->layers.empty() ||
-                    parsed_base->cv.constant || parsed_base->cv.vol ||
+                    parsed_base->cv != DependentType::Cv{} ||
                     !parsed_base->member_path.empty())
                   return {};
                 if (parsed_base->self_type) {
@@ -3246,6 +3246,8 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
     emit_canonical_id(out, "const", dt.loc);
   if (dt.cv.vol)
     emit_canonical_id(out, "volatile", dt.loc);
+  if (dt.cv.unaligned)
+    emit_canonical_id(out, "__unaligned", dt.loc);
   if (!dt.member_path.empty())
     emit_canonical_id(out, "typename", dt.loc);
   if (dt.self_type) {
@@ -3326,6 +3328,8 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
           emit_canonical_id(prefix, "const", l.loc);
         if (l.cv.vol)
           emit_canonical_id(prefix, "volatile", l.loc);
+        if (l.cv.unaligned)
+          emit_canonical_id(prefix, "__unaligned", l.loc);
       } else if (l.kind == K::Ref)
         prefix.push_back({Kind::Punct, "&", l.loc});
       else if (l.kind == K::RRef)

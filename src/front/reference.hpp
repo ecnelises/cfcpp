@@ -4,7 +4,8 @@
 namespace cf::front {
 inline bool includes_cv(Ty target, Ty source) {
   return (!source->is_const || target->is_const) &&
-         (!source->is_volatile || target->is_volatile);
+         (!source->is_volatile || target->is_volatile) &&
+         (!source->is_unaligned || target->is_unaligned);
 }
 inline bool qualification_conversion(Ty from, Ty to) {
   if (!includes_cv(to, from))

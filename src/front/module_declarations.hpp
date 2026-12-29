@@ -30,6 +30,7 @@ struct ModuleDeclarations {
       bool constant, vol;
       int count = 0;
       string member_owner;
+      bool unaligned = false;
     };
     struct Argument {
       std::shared_ptr<const Type> type;
@@ -70,6 +71,7 @@ struct ModuleDeclarations {
     std::shared_ptr<const Type> fn_result;
     vector<Type> fn_params;
     vector<Argument> arguments;
+    bool unaligned = false;
     static vector<Argument>
     capture_arguments(const Context &ctx, const ModuleScope &scope,
                       const Template &primary,

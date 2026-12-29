@@ -236,7 +236,7 @@ void resolve_parameter_type(Context &ctx, const Template &def,
       }))
     return;
   auto root = std::ranges::find_if(param.declared, [](const Token &t) {
-    return !t.is("const") && !t.is("volatile") && !t.is("typename");
+    return !t.object_qualifier() && !t.is("typename");
   });
   if (root == param.declared.end() || !root->id() || keyword(root->text))
     return;
@@ -506,7 +506,7 @@ void Parser::template_parameters(Template &def,
     }
     auto introduce_tag = [&](const Tokens &part) {
       size_t i = 0;
-      while (i < part.size() && (part[i].is("const") || part[i].is("volatile")))
+      while (i < part.size() && part[i].object_qualifier())
         ++i;
       if (i + 1 >= part.size() ||
           (!part[i].is("class") && !part[i].is("struct") &&
@@ -558,8 +558,7 @@ void Parser::template_parameters(Template &def,
       if (placeholder_pos != param.declared.size() && placeholder_pos > 0) {
         size_t concept_end = placeholder_pos;
         while (concept_end > 0 &&
-               (param.declared[concept_end - 1].is("const") ||
-                param.declared[concept_end - 1].is("volatile")))
+               param.declared[concept_end - 1].object_qualifier())
           --concept_end;
         size_t last = concept_end;
         if (last > 0 && (param.declared[last - 1].is(">") ||
@@ -613,8 +612,7 @@ void Parser::template_parameters(Template &def,
             return nullptr;
         Tokens tokens_copy = param.declared;
         // Strip trailing top-level cv-qualifiers on the parameter itself.
-        while (!tokens_copy.empty() && (tokens_copy.back().is("const") ||
-                                        tokens_copy.back().is("volatile")))
+        while (!tokens_copy.empty() && tokens_copy.back().object_qualifier())
           tokens_copy.pop_back();
         if (tokens_copy.empty())
           return nullptr;
@@ -663,7 +661,7 @@ void Parser::template_parameters(Template &def,
           if (tokens_copy.empty())
             return nullptr;
         }
-        bool pointee_c = false, pointee_v = false;
+        bool pointee_c = false, pointee_v = false, pointee_u = false;
         Tokens spec;
         for (auto &tok : tokens_copy) {
           if (tok.is("const")) {
@@ -672,6 +670,10 @@ void Parser::template_parameters(Template &def,
           }
           if (tok.is("volatile")) {
             pointee_v = true;
+            continue;
+          }
+          if (ctx.opt.target.windows_x64() && tok.is("__unaligned")) {
+            pointee_u = true;
             continue;
           }
           if (tok.is("*") || tok.is("&") || tok.is("&&") || tok.is("[") ||
@@ -691,7 +693,8 @@ void Parser::template_parameters(Template &def,
           if (base->plain->unit_local ||
               base->plain->name.contains(".__local."))
             return nullptr;
-          auto qualified = ty.qualify(base->plain, pointee_c, pointee_v);
+          auto qualified =
+              ty.qualify(base->plain, pointee_c, pointee_v, pointee_u);
           return indirection == K::Ptr ? ty.ptr(qualified)
                                        : ty.ref(qualified, false);
         };
@@ -902,7 +905,7 @@ void Parser::check_definition_names(const Template &def,
               if (decl[j].is("[") || decl[j].is("("))
                 break;
               if (decl[j].is("*") || decl[j].is("&") || decl[j].is("&&") ||
-                  decl[j].is("const") || decl[j].is("volatile"))
+                  decl[j].object_qualifier())
                 continue;
               if (decl[j].id() && !keyword(decl[j].text)) {
                 all_params.insert(decl[j].text);
@@ -1813,8 +1816,7 @@ void Parser::invent_parameters(Template &def, size_t body) {
           while (n < spec.size() &&
                  (spec[n].is("inline") || spec[n].is("static") ||
                   spec[n].is("constexpr") || spec[n].is("consteval") ||
-                  spec[n].is("extern") || spec[n].is("const") ||
-                  spec[n].is("volatile")))
+                  spec[n].is("extern") || spec[n].object_qualifier()))
             ++n;
           if (n < spec.size() && (spec[n].is("class") || spec[n].is("struct") ||
                                   spec[n].is("union"))) {
@@ -1827,8 +1829,7 @@ void Parser::invent_parameters(Template &def, size_t body) {
           if (std::ranges::find(def.params, id.text, &TemplateParam::name) !=
               def.params.end())
             return;
-          while (n < spec.size() &&
-                 (spec[n].is("const") || spec[n].is("volatile")))
+          while (n < spec.size() && spec[n].object_qualifier())
             ++n;
           if (parameter && n < spec.size() && spec[n].id() &&
               !keyword(spec[n].text))

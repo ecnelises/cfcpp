@@ -460,7 +460,8 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
     diagnostic(loc, "template instantiation depth exceeded");
   auto &def = *placeholder->deduction;
   auto qualify_result = [&](Ty t) {
-    return ty.qualify(t, placeholder->is_const, placeholder->is_volatile);
+    return ty.qualify(t, placeholder->is_const, placeholder->is_volatile,
+                      placeholder->is_unaligned);
   };
   Args args;
   bool list_init =

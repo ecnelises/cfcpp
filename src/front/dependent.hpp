@@ -33,7 +33,7 @@ enum class DeducedType { None, Auto, DecltypeAuto };
 // template-id. Each declarator operator retains its own source site.
 struct DependentType {
   struct Cv {
-    bool constant = false, vol = false;
+    bool constant = false, vol = false, unaligned = false;
     bool operator==(const Cv &) const = default;
   };
   struct Layer {

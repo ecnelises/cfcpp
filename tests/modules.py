@@ -9512,6 +9512,56 @@ int answer() noexcept {return 42;}
                                      "--module-path=.", "member.cpp")
             self.assertEqual(direct["location"], replay["location"])
 
+        def test_unaligned_alias_image(self):
+            unit = """export module kind;
+export using Bytes = int const __unaligned *;
+export using Nest = int * __unaligned *;
+export using Array = int __unaligned (&)[3];
+export using Reference = int __unaligned &;
+export template<class T> using Wire = __unaligned T *;
+export template<class T> using Table = T * __unaligned *;
+export template<class T> struct Slot { __unaligned T *p; };
+export int select(int *);
+export int select(__unaligned int *);"""
+            client = """import kind;
+#include <type_traits>
+static_assert(std::is_same_v<Bytes, const __unaligned int *>);
+static_assert(std::is_same_v<Nest, int * __unaligned *>);
+static_assert(std::is_same_v<Array, __unaligned int (&)[3]>);
+static_assert(std::is_same_v<Reference, int __unaligned &>);
+static_assert(std::is_same_v<Wire<const int>, Bytes>);
+static_assert(std::is_same_v<Table<int>, Nest>);
+static_assert(std::is_same_v<decltype(Slot<int>::p), Wire<int>>);
+int (*f)(int *) = &select;
+int (*g)(__unaligned int *) = &select;
+"""
+            self.write("use.cpp", client)
+            for target in ("x86_64-windows", "x86_64-windows-msvc"):
+                for year in (20, 23, 26):
+                    with self.subTest(target=target, year=year):
+                        self.write("kind.cppm", unit)
+                        flags = ("--target=" + target, f"-std=c++{year}")
+                        self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                    "kind.cppm", "-o", "kind.cfmi")
+                        (self.path / "kind.cppm").unlink()
+                        self.invoke("", *flags, "-fsyntax-only", "--module-file=kind.cfmi", "use.cpp")
+                        image = json.loads((self.path / "kind.cfmi").read_text())
+                        row = image["units"][0]
+                        self.assertNotIn("tokens", row)
+                        types = {a["name"]: a["target"] for a in row["declarations"]["aliases"]}
+                        self.assertTrue(types["Bytes"]["unaligned"])
+                        self.assertTrue(types["Nest"]["layers"][0]["unaligned"])
+                        self.assertTrue(types["Array"]["unaligned"])
+                        entries = {e["name"]: e for e in image["exports"]}
+                        self.assertTrue(entries["Wire"]["patterns"][0]["target"]["unaligned"])
+                        table = entries["Table"]["patterns"][0]["target"]
+                        self.assertTrue(table["layers"][0]["unaligned"])
+                        # A reference layer cannot carry a qualifier.
+                        types["Reference"]["layers"][0]["unaligned"] = True
+                        self.write("bad.cfmi", json.dumps(image))
+                        self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                        "--module-file=bad.cfmi", "use.cpp")
+
         def test_typed_alias_image(self):
             for source in ("generated.cppm", "typed_bridge.cppm", "reflect-substitute-binding.cpp"):
                 self.fixture(source)

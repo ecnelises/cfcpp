@@ -105,6 +105,8 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
   Json result{{"location", location(type.loc)},
               {"const", type.cv.constant},
               {"volatile", type.cv.vol}};
+  if (type.cv.unaligned)
+    result["unaligned"] = true;
   if (type.deduced()) {
     result["kind"] =
         type.placeholder == DeducedType::Auto ? "auto" : "decltype(auto)";
@@ -187,6 +189,8 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
                              {"location", location(layer.loc)},
                              {"const", layer.cv.constant},
                              {"volatile", layer.cv.vol}});
+    if (layer.cv.unaligned)
+      layers.back()["unaligned"] = true;
     if (layer.bound)
       layers.back()["bound"] = layer.bound->json();
   }

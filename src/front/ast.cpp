@@ -389,8 +389,9 @@ bool Context::global_attachment(const Variable &v) const {
   return modules && modules->global_names.contains(v.name);
 }
 string type_code(Ty t, const Context *ctx) {
-  if (t->is_const || t->is_volatile)
-    return string(t->is_volatile ? "V" : "") + (t->is_const ? "K" : "") +
+  if (t->is_const || t->is_volatile || t->is_unaligned)
+    return string(t->is_unaligned ? "U11__unaligned" : "") +
+           (t->is_volatile ? "V" : "") + (t->is_const ? "K" : "") +
            type_code(t->plain, ctx);
   static constexpr string_view builtin[] = {
       "v", "b", "c", "a", "h", "Du", "Ds", "Di", "w",     "s",     "t",  "i",

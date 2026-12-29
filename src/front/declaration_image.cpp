@@ -122,6 +122,8 @@ Json describe(const Description &type) {
     auto kind = kind_name(layer.kind);
     layers.emplace_back(Json{
         {"kind", kind}, {"const", layer.constant}, {"volatile", layer.vol}});
+    if (layer.unaligned)
+      layers.back()["unaligned"] = true;
     if (layer.kind == K::Array)
       layers.back()["count"] = layer.count;
     if (layer.kind == K::Member)
@@ -132,6 +134,8 @@ Json describe(const Description &type) {
               {"const", type.constant},
               {"volatile", type.vol},
               {"layers", std::move(layers)}};
+  if (type.unaligned)
+    result["unaligned"] = true;
   if (type.is_enum)
     result["enum"] = true;
   if (type.is_function) {
@@ -405,6 +409,8 @@ Description type(const Json &row, unsigned depth) {
   Description result{row.at("base").str(), row.at("const").boolean(),
                      row.at("volatile").boolean()};
   result.record = row.at("record").boolean();
+  if (!row.get("unaligned").null())
+    result.unaligned = row.at("unaligned").boolean();
   if (!row.get("enum").null()) {
     result.is_enum = row.at("enum").boolean();
     require(!(result.record && result.is_enum));
@@ -418,7 +424,7 @@ Description type(const Json &row, unsigned depth) {
   }
   if (!row.get("function").null() && row.at("function").boolean()) {
     require(!result.record && !result.is_enum && !result.specialization &&
-            !result.constant && !result.vol);
+            !result.constant && !result.vol && !result.unaligned);
     result.is_function = true;
     result.fn_result =
         std::make_shared<Description>(type(row.at("result"), depth + 1));
@@ -443,11 +449,14 @@ Description type(const Json &row, unsigned depth) {
   require(layers.size() <= ModuleDeclarations::max_layers);
   for (auto &layer : layers) {
     auto &lkind = layer.at("kind").str();
+    bool unaligned =
+        !layer.get("unaligned").null() && layer.at("unaligned").boolean();
     if (lkind == "member-pointer") {
       auto &owner = layer.at("owner").str();
       require(!owner.empty() && layer.get("count").null());
       result.layers.push_back({K::Member, layer.at("const").boolean(),
-                               layer.at("volatile").boolean(), 0, owner});
+                               layer.at("volatile").boolean(), 0, owner,
+                               unaligned});
       continue;
     }
     auto array = lkind == "array";
@@ -455,7 +464,10 @@ Description type(const Json &row, unsigned depth) {
     require(count >= 0 && (array || layer.get("count").null()));
     result.layers.push_back({array ? K::Array : layer_kind(layer),
                              layer.at("const").boolean(),
-                             layer.at("volatile").boolean(), count});
+                             layer.at("volatile").boolean(),
+                             count,
+                             {},
+                             unaligned});
   }
   if (result.is_function && !result.layers.empty())
     require(result.layers.front().kind != K::Array);
@@ -488,6 +500,8 @@ Json describe(const Pattern &p) {
                              {"location", site(layer.loc)},
                              {"const", layer.cv.constant},
                              {"volatile", layer.cv.vol}});
+    if (layer.cv.unaligned)
+      layers.back()["unaligned"] = true;
     if (layer.bound)
       layers.back()["bound"] = layer.bound->json();
   }
@@ -495,6 +509,8 @@ Json describe(const Pattern &p) {
            {"const", p.cv.constant},
            {"volatile", p.cv.vol},
            {"layers", std::move(layers)}};
+  if (p.cv.unaligned)
+    row["unaligned"] = true;
   if (p.deduced()) {
     row["kind"] =
         p.placeholder == DeducedType::Auto ? "auto" : "decltype(auto)";
@@ -1873,6 +1889,8 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
   require(depth < 96);
   Pattern result{site(row),
                  {row.at("const").boolean(), row.at("volatile").boolean()}};
+  if (!row.get("unaligned").null())
+    result.cv.unaligned = row.at("unaligned").boolean();
   auto &kind = row.at("kind").str();
   if (kind == "auto" || kind == "decltype(auto)") {
     require(allow_placeholder && row.get("members").null());
@@ -1913,6 +1931,7 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
         }
         require(!expand && arg.at("kind").str() == "parameter" &&
                 !arg.at("const").boolean() && !arg.at("volatile").boolean() &&
+                arg.get("unaligned").null() &&
                 arg.at("layers").array().empty() && arg.get("members").null());
         auto source = arg.at("index").integer();
         require(source >= 0 && size_t(source) < visible.size() &&
@@ -1987,9 +2006,11 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
   for (auto &layer : layers) {
     DependentType::Cv cv{layer.at("const").boolean(),
                          layer.at("volatile").boolean()};
+    if (!layer.get("unaligned").null())
+      cv.unaligned = layer.at("unaligned").boolean();
     auto &bound = layer.get("bound");
     if (layer.at("kind").str() == "array") {
-      require(!cv.constant && !cv.vol);
+      require(cv == DependentType::Cv{});
       require(!bound.null() || &layer == &layers.back());
       result.layers.push_back(
           {K::Array, site(layer), cv,
@@ -1998,7 +2019,7 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
       require(bound.null());
       auto op = layer_kind(layer);
       require(op == K::Ptr ||
-              (&layer == &layers.back() && !cv.constant && !cv.vol));
+              (&layer == &layers.back() && cv == DependentType::Cv{}));
       result.layers.push_back({op, site(layer), cv});
     }
   }
@@ -3612,8 +3633,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           require(!body.is_union);
           for (auto &b : record.at("bases").array()) {
             auto btype = reader.pattern(b.at("type"), entry.parameters);
-            require(btype.layers.empty() && !btype.cv.constant &&
-                    !btype.cv.vol);
+            require(btype.layers.empty() && btype.cv == DependentType::Cv{});
             bool is_virtual =
                 !b.get("virtual").null() && b.at("virtual").boolean();
             body.bases.push_back(
@@ -3716,8 +3736,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           require(!body.is_union);
           for (auto &mrow : record.at("member_usings").array()) {
             auto btype = reader.pattern(mrow.at("base"), entry.parameters);
-            require(btype.layers.empty() && !btype.cv.constant &&
-                    !btype.cv.vol);
+            require(btype.layers.empty() && btype.cv == DependentType::Cv{});
             auto &name = mrow.at("name").str();
             identifier(name, dialect);
             auto kind = MemberUsingKind::Name;

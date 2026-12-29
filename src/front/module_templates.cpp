@@ -591,6 +591,11 @@ ModuleDeclarations::Pattern::intern(Context &ctx,
                                     const ModuleScope &scope) const {
   if (template_argument)
     return template_argument->intern(ctx, scope);
+  if (!ctx.opt.target.windows_x64() &&
+      (cv.unaligned || std::ranges::any_of(layers, [](const auto &l) {
+         return l.cv.unaligned;
+       })))
+    invalid(location, "unaligned type pattern");
   DependentType result;
   result.loc = location;
   result.cv = cv;
@@ -870,7 +875,7 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
           if (body.is_union)
             invalid(b.location, "base class on union template");
           auto bt = b.type.intern(ctx, scope);
-          if (!bt.layers.empty() || bt.cv.constant || bt.cv.vol ||
+          if (!bt.layers.empty() || bt.cv != DependentType::Cv{} ||
               (bt.fixed && (!bt.fixed->object() || bt.fixed->record->is_union)))
             invalid(b.location, "base class type");
           pattern->bases.push_back(
@@ -928,7 +933,7 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
           if (body.is_union)
             invalid(mu.location, "using-declaration on union template");
           auto bt = mu.base.intern(ctx, scope);
-          if (!bt.layers.empty() || bt.cv.constant || bt.cv.vol ||
+          if (!bt.layers.empty() || bt.cv != DependentType::Cv{} ||
               (bt.fixed && !bt.fixed->object() &&
                (bt.fixed->k != K::Enum || mu.kind != MemberUsingKind::Name)))
             invalid(mu.location, "using-declaration base type");

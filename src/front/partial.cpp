@@ -5,10 +5,13 @@
 
 namespace cf::front {
 std::partial_ordering order_qualifiers(bool first_const, bool first_volatile,
-                                       bool second_const,
-                                       bool second_volatile) {
-  auto p = int(first_const) + 2 * int(first_volatile);
-  auto q = int(second_const) + 2 * int(second_volatile);
+                                       bool second_const, bool second_volatile,
+                                       bool first_unaligned,
+                                       bool second_unaligned) {
+  auto p =
+      int(first_const) + 2 * int(first_volatile) + 4 * int(first_unaligned);
+  auto q =
+      int(second_const) + 2 * int(second_volatile) + 4 * int(second_unaligned);
   if (p != q && (p & q) == q)
     return std::partial_ordering::less;
   if (p != q && (p & q) == p)
@@ -25,7 +28,9 @@ std::partial_ordering order_references(Ty first, Ty second,
   if ((x == y || !compare_category) &&
       first->elem->plain == second->elem->plain) {
     return order_qualifiers(first->elem->is_const, first->elem->is_volatile,
-                            second->elem->is_const, second->elem->is_volatile);
+                            second->elem->is_const, second->elem->is_volatile,
+                            first->elem->is_unaligned,
+                            second->elem->is_unaligned);
   }
   // An rvalue reference to an object is preferred when both bindings
   // are viable. Binding a function lvalue reverses that preference.
@@ -209,7 +214,8 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
   Pattern type;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &token = form[i];
-    if (type.name.empty() && !token.is("const") && !token.is("volatile")) {
+    if (type.name.empty() && !token.is("const") && !token.is("volatile") &&
+        !token.is("__unaligned")) {
       auto end = dependent_type(match, form, i, index, type);
       if (end != i) {
         i = end - 1;
@@ -220,6 +226,8 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       type.cv.back() |= 1;
     else if (token.is("volatile"))
       type.cv.back() |= 2;
+    else if (token.is("__unaligned"))
+      type.cv.back() |= 4;
     else if (token.is("*"))
       type.cv.push_back(0);
     else if (token.is("&") || token.is("&&"))

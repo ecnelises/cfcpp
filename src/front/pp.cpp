@@ -212,6 +212,9 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     add("_WIN64");
     if (t.abi == Target::MSVC) {
       add("__CFCPP_MSVC_ABI__");
+      // wchar_t is always a native keyword, including with -nostdinc.
+      add("_WCHAR_T_DEFINED");
+      add("_NATIVE_WCHAR_T_DEFINED");
       add("_M_X64", "100");
       add("_M_AMD64", "100");
       add("_MSVC_LANG", to_string(opt.dialect.macro()) + "L");
@@ -517,6 +520,8 @@ Tokens Preprocessed::parser_tokens() const {
                "E.windows.vectorcall");
         if (t.is("__forceinline") || t.is("__inline") || t.is("_inline"))
           t.text = "inline";
+        if (t.is("_unaligned"))
+          t.text = "__unaligned";
         if (t.is("_declspec"))
           t.text = "__declspec";
       }

@@ -185,6 +185,8 @@ std::optional<Tokens> project_type(const DependentType &type,
       result.push_back({Kind::Id, "const", loc});
     if (cv.vol)
       result.push_back({Kind::Id, "volatile", loc});
+    if (cv.unaligned)
+      result.push_back({Kind::Id, "__unaligned", loc});
   };
   qualify(pattern->cv, pattern->loc);
   Tokens dimensions;

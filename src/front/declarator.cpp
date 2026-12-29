@@ -116,7 +116,7 @@ void Parser::windows_declspec(Spec &spec, bool class_head) {
 Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
                       LookupKind kind) {
   Depth guard(*this);
-  bool c = false, v = false, sg = false, us = false;
+  bool c = false, v = false, u = false, sg = false, us = false;
   bool sized = false;
   int longs = 0, shorts = 0;
   Ty t = nullptr;
@@ -136,6 +136,10 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
     }
     if (take("volatile")) {
       v = true;
+      continue;
+    }
+    if (ctx.opt.target.windows_x64() && take("__unaligned")) {
+      u = true;
       continue;
     }
     if (take("constexpr")) {
@@ -334,7 +338,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
     diagnostic(loc, "static and extern cannot be combined");
   if (!name_only)
     complete_class(t, loc);
-  return ty.qualify(t, c, v);
+  return ty.qualify(t, c, v, u);
 }
 Ty Parser::pointer_ops(Ty t) {
   while (is("*") || is("&") || is("&&") || starts_member_pointer()) {
@@ -355,11 +359,12 @@ Ty Parser::pointer_ops(Ty t) {
     if (kind == K::Ptr) {
       attributes();
       while (is("const") || is("volatile") ||
-             (ctx.opt.target.windows_x64() && is("__restrict"))) {
-        if (take("__restrict"))
-          continue;
-        bool c = pop().is("const");
-        t = ty.qualify(t, c, !c);
+             (ctx.opt.target.windows_x64() &&
+              (is("__restrict") || is("__unaligned")))) {
+        auto q = pop();
+        if (!q.is("__restrict"))
+          t = ty.qualify(t, q.is("const"), q.is("volatile"),
+                         q.is("__unaligned"));
       }
     }
   }
@@ -773,7 +778,8 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     inst.template_depth = template_depth;
     inst.scopes.back().names["__cf_list_element"] = element;
     auto list = inst.template_type("::std::initializer_list", loc);
-    list = ty.qualify(list, base->is_const, base->is_volatile);
+    list =
+        ty.qualify(list, base->is_const, base->is_volatile, base->is_unaligned);
     return pattern->ref() ? ty.ref(list, pattern->k == K::RRef) : list;
   }
   if (!init || !init->type || init->type->k == K::Void)
@@ -784,11 +790,12 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
   // qualifiers and rejecting incompatible intermediate pointer levels.
   auto match = [&](auto &&self, Ty p, Ty a) -> Ty {
     if (p->k == K::Auto)
-      return ty.qualify(a, p->is_const, p->is_volatile);
+      return ty.qualify(a, p->is_const, p->is_volatile, p->is_unaligned);
     if (p->k != a->k || (p->member() && p->record != a->record) ||
         (p->array() && p->count != a->count) ||
         (!p->array() && ((a->is_const && !p->is_const) ||
-                         (a->is_volatile && !p->is_volatile))))
+                         (a->is_volatile && !p->is_volatile) ||
+                         (a->is_unaligned && !p->is_unaligned))))
       diagnostic(loc, "incompatible initializer for '" + pattern->name + "'",
                  "E.deduction.pattern");
     auto element = self(self, p->elem, a->elem);
@@ -809,7 +816,7 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     if (p->ref())
       return ty.ref(element, p->k == K::RRef);
     Ty t = p->member() ? ty.member(p->record, element) : ty.ptr(element);
-    return ty.qualify(t, p->is_const, p->is_volatile);
+    return ty.qualify(t, p->is_const, p->is_volatile, p->is_unaligned);
   };
   if (pattern->ref()) {
     bool forwarding = pattern->elem == ty[K::Auto] && init->lvalue;

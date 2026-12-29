@@ -36,15 +36,16 @@ bool conversion_template_result(TypeSystem &ty, Ty from, Ty to) {
 Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
   bool c = a->is_const || b->is_const;
   bool v = a->is_volatile || b->is_volatile;
+  bool u = a->is_unaligned || b->is_unaligned;
   if (a->plain == b->plain)
-    return ty.qualify(a, c, v);
+    return ty.qualify(a, c, v, u);
   if (a->ptr() && b->ptr()) {
     if (auto inner = combined_type(ty, a->elem, b->elem, false))
-      return ty.qualify(ty.ptr(inner), true, v);
+      return ty.qualify(ty.ptr(inner), true, v, u);
   }
   if (a->array() && b->array() && (!a->count || !b->count) &&
       a->elem->plain == b->elem->plain)
-    return ty.qualify(a->count ? b : a, c, v);
+    return ty.qualify(a->count ? b : a, c, v, u);
   if (!outer)
     return nullptr;
   if (a->k == K::Fn || b->k == K::Fn) {
@@ -53,12 +54,12 @@ Ty combined_type(TypeSystem &ty, Ty a, Ty b, bool outer) {
     return function_compatible(ty, b, a) ? a : nullptr;
   }
   if (a->k == K::Void || b->k == K::Void)
-    return ty.qualify(ty[K::Void], c, v);
+    return ty.qualify(ty[K::Void], c, v, u);
   if (a->object() && b->object()) {
     if (a->record->offset_to(b->record, false) >= 0)
-      return ty.qualify(b, c, v);
+      return ty.qualify(b, c, v, u);
     if (b->record->offset_to(a->record, false) >= 0)
-      return ty.qualify(a, c, v);
+      return ty.qualify(a, c, v, u);
   }
   return nullptr;
 }
@@ -861,7 +862,8 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
         return includes_cv(y, x) ? y : nullptr;
       if (x->object() && y->object() &&
           x->record->offset_to(y->record, false) != -1)
-        return ty.qualify(y->plain, x->is_const, x->is_volatile);
+        return ty.qualify(y->plain, x->is_const, x->is_volatile,
+                          x->is_unaligned);
       auto value = ty.decay(y);
       return rank(from, value) < 99 ? value : nullptr;
     };
@@ -895,7 +897,9 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
     t = yes->type;
     auto u = no->type;
     if (t->plain == u->plain)
-      t = t->object() ? ty.qualify(t, u->is_const, u->is_volatile) : t->plain;
+      t = t->object()
+              ? ty.qualify(t, u->is_const, u->is_volatile, u->is_unaligned)
+              : t->plain;
     else if (t->number() && u->number()) {
       if (ctx.opt.dialect.year >= 26 && invalid_enum_conversion(t, u))
         diagnostic(loc, "invalid enumeration operands to conditional in C++26",

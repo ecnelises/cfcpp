@@ -1017,7 +1017,8 @@ void Parser::alias(string name, Ty t, Loc loc) {
   }
 }
 bool Parser::type_start() const {
-  if (is("__builtin_cfcpp_type"))
+  if (is("__builtin_cfcpp_type") ||
+      (is("__unaligned") && ctx.opt.target.windows_x64()))
     return true;
   if (is("const") || is("volatile") || is("signed") || is("unsigned") ||
       is("decltype") || is("typename") || is("class") || is("struct") ||

@@ -29,6 +29,11 @@ struct Token {
   unsigned class_position = 0;
   bool is(string_view word) const { return text == word; }
   bool id() const { return kind == Kind::Id; }
+  // Object qualifiers do not supply a type or a declarator name.
+  // Windows x64 normalizes _unaligned after preprocessing.
+  bool object_qualifier() const {
+    return is("const") || is("volatile") || is("__unaligned");
+  }
   // Substitution can leave the same spelling as an ordinary type-id.
   // Keep unresolved declarators conservative until they have a binding.
   bool dependent_component() const {

@@ -1363,6 +1363,99 @@ int main() {
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
+    def test_windows_unaligned(self):
+        source = """
+#include <type_traits>
+#define QUALIFY(x) __##x
+using U = int __unaligned;
+using P = _unaligned int *;
+static_assert(!std::is_same_v<P, int *>);
+static_assert(std::is_same_v<P, U *>);
+static_assert(std::is_same_v<P, QUALIFY(unaligned) int *>);
+static_assert(std::is_same_v<const U, const __unaligned int>);
+static_assert(!std::is_same_v<int * __unaligned *, P *>);
+static_assert(alignof(U) == alignof(int) && sizeof(U) == sizeof(int));
+template<class T> struct Kind { static constexpr int n=0; };
+template<class T> struct Kind<__unaligned T *> { static constexpr int n=1; };
+static_assert(Kind<P>::n==1 && Kind<int *>::n==0);
+template<class T> using Alias = __unaligned T *;
+template<class T> struct Slot {
+  int select(Alias<T>);
+  int select(T *);
+};
+template<class U> int Slot<U>::select(U __unaligned *) { return 40; }
+template<class U> int Slot<U>::select(U *) { return 2; }
+template<__unaligned int *p> struct Key {
+  static_assert(std::is_same_v<decltype(p), P>);
+};
+__unaligned int global;
+Key<&global> key;
+template<class T, decltype(sizeof(0)) N>
+char (*measure(__unaligned T (&a)[N]))[N];
+int array[5];
+static_assert(sizeof(*measure(array)) == 5);
+template<class T> constexpr bool probe(T *) { return false; }
+template<class T> constexpr bool probe(__unaligned T *) { return true; }
+static_assert(probe((P)nullptr) && !probe((int *)nullptr));
+struct Box { int value; };
+static_assert(std::is_same_v<decltype(&((__unaligned Box *)nullptr)->value), P>);
+int choose(P) {return 40;}
+int choose(int *) {return 2;}
+template<class T> T *pass(T *p) {return p;}
+int main() {
+  int n=0;
+  __unaligned int *p=&n;
+  *p=42;
+  auto *q=pass(p);
+  static_assert(std::is_same_v<decltype(q), P>);
+  Slot<int> slot;
+  if (slot.select(q) != 40 || slot.select(&n) != 2) return 3;
+  static_assert(std::is_same_v<decltype(true ? &n : p), P>);
+  return n == 42 ? choose(q)+choose(&n) : 1;
+}
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for year in (20, 23, 26):
+                with self.subTest(target=target, year=year):
+                    flags = ("--target=" + target, f"-std=c++{year}")
+                    module = tool("fe", *flags, "-", input=source)
+                    for level in ("-O0", "-O2"):
+                        self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+            flags = ("--target=" + target, "-fsyntax-only")
+            for bad in (
+                "void f(__unaligned const int *p) { *p=42; }",
+                "void f(int **p) { __unaligned int **q=p; }",
+                "template<class T> int same(T,T); "
+                "int f(__unaligned int *p, int *q) { return same(p,q); }",
+                "int f(int *); int f(__unaligned int *); int g(){ return f(nullptr); }",
+            ):
+                tool("", *flags, "-", input=bad, ok=False)
+            text = tool("", "--target=" + target, "-E", "-", input="_unaligned int *p;")
+            self.assertIn("_unaligned", text)
+        for target in ("vm", "x86_64-linux", "aarch64-windows"):
+            tool("", "--target=" + target, "-fsyntax-only", "-", input="__unaligned int *p;", ok=False)
+
+    def test_native_wchar_macros(self):
+        source = """
+#if defined(__CFCPP_MSVC_ABI__)
+#if _NATIVE_WCHAR_T_DEFINED != 1 || _WCHAR_T_DEFINED != 1
+#error missing wchar_t guards
+#endif
+#ifndef _WCHAR_T_DEFINED
+typedef unsigned short wchar_t;
+#endif
+static_assert(sizeof(wchar_t)==2);
+#else
+#if defined(_NATIVE_WCHAR_T_DEFINED) || defined(_WCHAR_T_DEFINED)
+#error unexpected wchar_t guard
+#endif
+#endif
+"""
+        for target in ("x86_64-windows-msvc", "x86_64-windows", "x86_64-linux", "vm"):
+            for year in (20, 23, 26):
+                tool("", "--target=" + target, f"-std=c++{year}", "-nostdinc",
+                     "-fsyntax-only", "-", input=source)
+
     def test_windows_dll(self):
         for target in ("x86_64-windows", "x86_64-windows-msvc"):
             for bad in (

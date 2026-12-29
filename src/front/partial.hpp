@@ -43,7 +43,9 @@ inline bool better_real_conversion(Ty common, Ty first, Ty second) {
             (first->extended_real() && !second->extended_real()))));
 }
 std::partial_ordering order_qualifiers(bool first_const, bool first_volatile,
-                                       bool second_const, bool second_volatile);
+                                       bool second_const, bool second_volatile,
+                                       bool first_unaligned = false,
+                                       bool second_unaligned = false);
 std::partial_ordering order_references(Ty first, Ty second,
                                        bool compare_category = true);
 

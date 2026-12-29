@@ -97,6 +97,9 @@ struct Type {
   // The Microsoft nonvirtual member pointer model is selected when
   // the type is first formed. Later declarations reuse that layout.
   bool ms_member = false;
+  // A Windows x64 pointee qualifier. It participates in type identity
+  // and decorated names without changing the layout of a stored object.
+  bool is_unaligned = false;
 
   bool integral() const { return k >= K::Bool && k <= K::ULLong; }
   bool real() const { return k >= K::Float && k <= K::Float64; }
@@ -153,7 +156,7 @@ struct TypeSystem {
   explicit TypeSystem(Target target);
   Ty add(Type type);
   Ty operator[](K k) const { return basic[int(k)]; }
-  Ty qualify(Ty type, bool c, bool v = false);
+  Ty qualify(Ty type, bool c, bool v = false, bool unaligned = false);
   Ty ptr(Ty type);
   Result<Ty> indirect(Ty type, K kind, const Loc &loc);
   Result<Ty> decltype_of(Expr e, const Loc &loc);

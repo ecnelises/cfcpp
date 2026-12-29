@@ -143,10 +143,15 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
 }
 
 namespace {
-bool qualifiers(std::span<const Token> &tokens, DependentType::Cv &cv) {
-  while (!tokens.empty() &&
-         (tokens.front().is("const") || tokens.front().is("volatile"))) {
-    auto &flag = tokens.front().is("const") ? cv.constant : cv.vol;
+bool qualifiers(const Context &ctx, std::span<const Token> &tokens,
+                DependentType::Cv &cv) {
+  while (!tokens.empty() && tokens.front().object_qualifier()) {
+    auto &token = tokens.front();
+    if (token.is("__unaligned") && !ctx.opt.target.windows_x64())
+      return false;
+    auto &flag = token.is("const")      ? cv.constant
+                 : token.is("volatile") ? cv.vol
+                                        : cv.unaligned;
     if (flag)
       return false;
     flag = true;
@@ -293,13 +298,13 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   DependentType result;
   bool has_typename = false;
-  if (!qualifiers(tokens, result.cv) || tokens.empty())
+  if (!qualifiers(ctx, tokens, result.cv) || tokens.empty())
     return {};
   if (allow_placeholder && tokens.front().is("auto")) {
     result.loc = tokens.front().loc;
     result.placeholder = DeducedType::Auto;
     tokens = tokens.subspan(1);
-    if (!qualifiers(tokens, result.cv))
+    if (!qualifiers(ctx, tokens, result.cv))
       return {};
     if (specifiers)
       *specifiers = result;
@@ -317,7 +322,7 @@ DependentType::parse(Context &ctx, const Template &def,
   if (tokens.front().is("typename")) {
     has_typename = true;
     tokens = tokens.subspan(1);
-    if (!qualifiers(tokens, result.cv) || tokens.empty())
+    if (!qualifiers(ctx, tokens, result.cv) || tokens.empty())
       return {};
   }
   if (!(tokens.front().id() || tokens.front().is("::")))
@@ -486,11 +491,10 @@ DependentType::parse(Context &ctx, const Template &def,
     Ty base = nullptr;
     while (!tokens.empty()) {
       auto &w = tokens.front();
-      if (w.is("const") || w.is("volatile")) {
-        auto &flag = w.is("const") ? result.cv.constant : result.cv.vol;
-        if (flag)
+      if (w.object_qualifier()) {
+        if (!qualifiers(ctx, tokens, result.cv))
           return {};
-        flag = true;
+        continue;
       } else if (w.is("signed")) {
         if (sg)
           return {};
@@ -564,7 +568,7 @@ DependentType::parse(Context &ctx, const Template &def,
     return {};
   if (!result.member_path.empty() && !tokens.empty() && tokens.front().is("<"))
     return {};
-  if (!qualifiers(tokens, result.cv))
+  if (!qualifiers(ctx, tokens, result.cv))
     return {};
   if (alias) {
     // Apply use-site qualifiers to the aliased type, before adding
@@ -599,7 +603,7 @@ DependentType::declarator(Context &ctx, const Template &def,
     tokens = tokens.subspan(1);
     if (op.is("*")) {
       auto &layer = layers.emplace_back(Layer{K::Ptr, op.loc});
-      return qualifiers(tokens, layer.cv);
+      return qualifiers(ctx, tokens, layer.cv);
     }
     if (!op.is("&") && !op.is("&&"))
       return false;
@@ -789,6 +793,7 @@ void append(DependentType &base, const DependentType &outer) {
   if (!last || base.layers[last - 1].kind == K::Ptr) {
     cv.constant |= outer.cv.constant;
     cv.vol |= outer.cv.vol;
+    cv.unaligned |= outer.cv.unaligned;
   }
   auto ref = [](K kind) { return kind == K::Ref || kind == K::RRef; };
   for (const auto &layer : outer.layers) {
@@ -834,8 +839,7 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
     auto dt = std::get_if<DependentType>(&(*bindings)[i]);
     if (!dt)
       return {};
-    if (dt->parameter && dt->layers.empty() && !dt->cv.constant &&
-        !dt->cv.vol) {
+    if (dt->parameter && dt->layers.empty() && dt->cv == DependentType::Cv{}) {
       auto result = std::make_shared<DependentValue>(*value);
       result->type_query_param = *dt->parameter;
       return result;
@@ -973,8 +977,8 @@ std::optional<DependentType> canonical(const DependentType &type,
     result.self_type = type.self_type;
   }
   if (!type.member_path.empty()) {
-    if (result.fixed || !result.layers.empty() || result.cv.constant ||
-        result.cv.vol)
+    if (result.fixed || !result.layers.empty() ||
+        result.cv != DependentType::Cv{})
       return {};
     result.member_path.insert(result.member_path.end(),
                               type.member_path.begin(), type.member_path.end());
@@ -1224,7 +1228,7 @@ struct Substitution {
         return next;
       t = *next;
     }
-    t = ctx.types.qualify(t, node.cv.constant, node.cv.vol);
+    t = ctx.types.qualify(t, node.cv.constant, node.cv.vol, node.cv.unaligned);
     for (auto &layer : node.layers) {
       if (layer.kind == K::Array) {
         Expr bound = nullptr;
@@ -1243,7 +1247,8 @@ struct Substitution {
       auto formed = ctx.types.indirect(t, layer.kind, layer.loc);
       if (!formed)
         return formed;
-      t = ctx.types.qualify(*formed, layer.cv.constant, layer.cv.vol);
+      t = ctx.types.qualify(*formed, layer.cv.constant, layer.cv.vol,
+                            layer.cv.unaligned);
     }
     return t;
   }

@@ -120,6 +120,13 @@ struct Decoration {
   }
 
   static int cv(Ty t) { return int(t->is_const) + 2 * int(t->is_volatile); }
+  // MSVC encodes __unaligned as an extended qualifier before the
+  // ordinary A-D (or Q-T) field. Array qualifiers reside on the element.
+  void qualifiers(Ty t, char base = 'A') {
+    if (t->is_unaligned)
+      out += 'F';
+    out += char(base + cv(t));
+  }
 
   void this_type(bool is_const, bool is_volatile, K ref) {
     out += 'E';
@@ -164,7 +171,7 @@ struct Decoration {
       out += char('P' + cv(t));
       if (!t->member_function()) {
         out += 'E';
-        out += char('Q' + cv(t->elem));
+        qualifiers(t->elem, 'Q');
         scope(t->record->name);
         type(t->elem);
         return;
@@ -191,7 +198,10 @@ struct Decoration {
         arguments(fn->params, fn->variadic, fn->no_throw);
       } else {
         out += 'E';
-        out += char('A' + (t->elem->array() ? 0 : cv(t->elem)));
+        if (t->elem->array())
+          out += 'A';
+        else
+          qualifiers(t->elem);
         type(t->elem);
       }
       return;
@@ -207,9 +217,9 @@ struct Decoration {
       // A zero count denotes an unknown bound and encodes as A@.
       for (; t->array(); t = t->elem)
         number(t->count);
-      if (cv(elem)) {
+      if (cv(elem) || elem->is_unaligned) {
         out += "$$C";
-        out += char('A' + cv(elem));
+        qualifiers(elem);
       }
       type(elem);
       return;
@@ -288,9 +298,9 @@ struct Decoration {
     }
     if (t->array())
       out += "$$B";
-    else if (cv(t) && !t->ptr() && !t->member()) {
+    else if ((cv(t) || t->is_unaligned) && !t->ptr() && !t->member()) {
       out += "$$C";
-      out += char('A' + cv(t));
+      qualifiers(t);
     }
     type(t);
   }
@@ -750,8 +760,9 @@ struct Decoration {
     auto t = v.type;
     if (t->array()) {
       t = t->elem;
-      out += char('P' + cv(t));
-      out += char('A' + cv(t));
+      auto item = t->array() ? t->plain : t;
+      out += char('P' + cv(item));
+      qualifiers(item);
       type(t);
     } else {
       type(t);
@@ -762,10 +773,10 @@ struct Decoration {
     }
     if (v.type->ms_member) {
       out += 'E';
-      out += char('Q' + cv(v.type->elem));
+      qualifiers(v.type->elem, 'Q');
       scope(v.type->record->name);
     } else
-      out += char('A' + cv(t));
+      qualifiers(t->array() ? t->plain : t);
   }
 };
 } // namespace

@@ -385,9 +385,10 @@ Expr Parser::bind_member(Expr object, Expr pointer, bool arrow, Loc loc) {
         "member pointer names an unrelated, ambiguous or inaccessible base",
         "E.member.base");
   if (source->record != parent)
-    object = base_cast(
-        object, ty.qualify(parent->type, source->is_const, source->is_volatile),
-        delta);
+    object = base_cast(object,
+                       ty.qualify(parent->type, source->is_const,
+                                  source->is_volatile, source->is_unaligned),
+                       delta);
   auto member = pointer->type->elem;
   if (member->k == K::Fn) {
     if ((source->is_const && !member->function_const) ||
@@ -402,10 +403,10 @@ Expr Parser::bind_member(Expr object, Expr pointer, bool arrow, Loc loc) {
     return ctx.make(N::MemberAccess, loc, member, {object, pointer},
                     arrow ? "->*" : ".*");
   }
-  auto result =
-      ctx.make(N::MemberAccess, loc,
-               ty.qualify(member, source->is_const, source->is_volatile),
-               {object, pointer}, arrow ? "->*" : ".*");
+  auto result = ctx.make(N::MemberAccess, loc,
+                         ty.qualify(member, source->is_const,
+                                    source->is_volatile, source->is_unaligned),
+                         {object, pointer}, arrow ? "->*" : ".*");
   result->lvalue = object->lvalue;
   result->xvalue = !result->lvalue;
   return result;

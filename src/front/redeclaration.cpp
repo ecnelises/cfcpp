@@ -76,14 +76,15 @@ size_t parameter_id(std::span<const Token> form) {
     auto &t = form[i];
     if (!depth && t.is("="))
       break;
-    if (!depth && t.id() && !keyword(t.text) && (!i || !form[i - 1].is("::")) &&
+    if (!depth && t.id() && !t.object_qualifier() && !keyword(t.text) &&
+        (!i || !form[i - 1].is("::")) &&
         (i + 1 == form.size() || form[i + 1].is("[") || form[i + 1].is("(") ||
          form[i + 1].is("=")) &&
         type)
       return i;
-    if (!depth && t.id() && !t.is("const") && !t.is("volatile") &&
-        !t.is("this") && !t.is("typename") && !t.is("class") &&
-        !t.is("struct") && !t.is("enum") && !t.is("union"))
+    if (!depth && t.id() && !t.object_qualifier() && !t.is("this") &&
+        !t.is("typename") && !t.is("class") && !t.is("struct") &&
+        !t.is("enum") && !t.is("union"))
       type = true;
     if (t.is("(") || t.is("<") || t.is("["))
       ++depth;
@@ -94,11 +95,11 @@ size_t parameter_id(std::span<const Token> form) {
     // A pointer or reference to a function or array has a parenthesized
     // declarator. Do not interpret the operand of decltype(*p) as one.
     if (depth == 1 && i >= 2 && i + 1 < form.size() && form[i + 1].is(")") &&
-        t.id() && !keyword(t.text)) {
+        t.id() && !t.object_qualifier() && !keyword(t.text)) {
       auto p = i;
       if (form[p - 1].is("..."))
         --p;
-      while (p && (form[p - 1].is("const") || form[p - 1].is("volatile")))
+      while (p && form[p - 1].object_qualifier())
         --p;
       if (p >= 2 &&
           (form[p - 1].is("*") || form[p - 1].is("&") ||
@@ -678,6 +679,8 @@ Tokens type_to_tokens(Ty type, const Loc &loc) {
         part.push_back({Kind::Id, "const", loc});
       if (type->is_volatile)
         part.push_back({Kind::Id, "volatile", loc});
+      if (type->is_unaligned)
+        part.push_back({Kind::Id, "__unaligned", loc});
     }
     compose_declarator(out, std::move(part), declarator_site(out), loc);
     return out;
@@ -686,6 +689,8 @@ Tokens type_to_tokens(Ty type, const Loc &loc) {
     out.push_back({Kind::Id, "const", loc});
   if (type->is_volatile)
     out.push_back({Kind::Id, "volatile", loc});
+  if (type->is_unaligned)
+    out.push_back({Kind::Id, "__unaligned", loc});
   auto name = string_view(type->plain->name);
   size_t pos = 0;
   while (pos < name.size()) {
@@ -706,8 +711,9 @@ Tokens type_to_tokens(Ty type, const Loc &loc) {
   return out;
 }
 
-Tokens apply_cv(Tokens tokens, bool add_c, bool add_v, const Loc &loc) {
-  if ((!add_c && !add_v) || tokens.empty())
+Tokens apply_cv(Tokens tokens, bool add_c, bool add_v, bool add_u,
+                const Loc &loc) {
+  if ((!add_c && !add_v && !add_u) || tokens.empty())
     return tokens;
   auto site = declarator_site(tokens);
   if (site.reference || site.function)
@@ -715,27 +721,32 @@ Tokens apply_cv(Tokens tokens, bool add_c, bool add_v, const Loc &loc) {
   size_t i = site.qualifiers;
   // The pointee, result type and parameter types retain their own cv.
   // Qualifying an array qualifies its elements.
-  if (i < tokens.size() && tokens[i].is("const"))
-    ++i;
-  else if (add_c) {
-    tokens.insert(tokens.begin() + i, Token{Kind::Id, "const", loc});
-    ++i;
-  }
-  if (add_v && (i == tokens.size() || !tokens[i].is("volatile")))
-    tokens.insert(tokens.begin() + i, Token{Kind::Id, "volatile", loc});
+  auto insert = [&](string_view qualifier, bool requested) {
+    if (i < tokens.size() && tokens[i].is(qualifier))
+      ++i;
+    else if (requested) {
+      tokens.insert(tokens.begin() + i,
+                    Token{Kind::Id, string(qualifier), loc});
+      ++i;
+    }
+  };
+  insert("const", add_c);
+  insert("volatile", add_v);
+  insert("__unaligned", add_u);
   return tokens;
 }
 
 Tokens collapse_refs_and_cv(Tokens tokens) {
   Tokens result;
-  bool base = true, c = false, v = false;
+  bool base = true, c = false, v = false, u = false;
   TemplateNesting nesting;
   for (size_t i = 0; i < tokens.size(); ++i) {
     auto &t = tokens[i];
     if (base && nesting.top_level()) {
-      if (t.is("const") || t.is("volatile")) {
+      if (t.object_qualifier()) {
         c |= t.is("const");
         v |= t.is("volatile");
+        u |= t.is("__unaligned");
         continue;
       }
       if (t.is("*") || t.is("&") || t.is("&&") || t.is("[") ||
@@ -758,6 +769,8 @@ Tokens collapse_refs_and_cv(Tokens tokens) {
   if (result.empty())
     return result;
   auto loc = result.front().loc;
+  if (u)
+    result.insert(result.begin(), Token{Kind::Id, "__unaligned", loc});
   if (v)
     result.insert(result.begin(), Token{Kind::Id, "volatile", loc});
   if (c)
@@ -1534,19 +1547,25 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
     return result;
   };
   while (!lexical.done()) {
-    bool pending_c = false, pending_v = false;
-    while (lexical.is("const") || lexical.is("volatile")) {
-      if (lexical.take("const"))
-        pending_c = true;
-      else if (lexical.take("volatile"))
-        pending_v = true;
-    }
+    bool pending_c = false, pending_v = false, pending_u = false;
+    auto read_qualifiers = [&] {
+      while (!lexical.done() && lexical.peek().object_qualifier()) {
+        auto &q = lexical.peek();
+        pending_c |= q.is("const");
+        pending_v |= q.is("volatile");
+        pending_u |= q.is("__unaligned");
+        ++lexical.pos;
+      }
+    };
+    read_qualifiers();
     auto emit_pending = [&](const Loc &loc) {
       if (pending_c)
         out.push_back({Kind::Id, "const", loc});
       if (pending_v)
         out.push_back({Kind::Id, "volatile", loc});
-      pending_c = pending_v = false;
+      if (pending_u)
+        out.push_back({Kind::Id, "__unaligned", loc});
+      pending_c = pending_v = pending_u = false;
     };
     if (lexical.done()) {
       emit_pending(lexical.tokens.back().loc);
@@ -1574,8 +1593,8 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
       auto loc = lexical.peek().loc;
       Spec spec;
       auto type = lexical.specifiers(spec, false, true);
-      auto canonical =
-          apply_cv(type_to_tokens(type, loc), pending_c, pending_v, loc);
+      auto canonical = apply_cv(type_to_tokens(type, loc), pending_c, pending_v,
+                                pending_u, loc);
       out.insert(out.end(), canonical.begin(), canonical.end());
       continue;
     }
@@ -1601,13 +1620,9 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
         type = member->second;
         lexical.pos += 2;
       }
-      while (lexical.is("const") || lexical.is("volatile")) {
-        if (lexical.take("const"))
-          pending_c = true;
-        else if (lexical.take("volatile"))
-          pending_v = true;
-      }
-      type = apply_cv(std::move(type), pending_c, pending_v, start_loc);
+      read_qualifiers();
+      type =
+          apply_cv(std::move(type), pending_c, pending_v, pending_u, start_loc);
       // Compose before flattening. The rest of this parameter stops at
       // its own boundary, even inside a larger function declarator.
       if (!lexical.done() && type.size() > 1) {

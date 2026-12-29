@@ -200,13 +200,15 @@ std::optional<vector<Tokens>> parameter_forms(const Template &def,
 }
 
 namespace {
-unsigned cv_qualifiers(const Tokens &form, size_t &pos) {
+unsigned cv_qualifiers(const Tokens &form, size_t &pos, bool pointer = false) {
   unsigned cv = 0;
   while (pos < form.size()) {
     if (form[pos].is("const"))
       cv |= 1;
     else if (form[pos].is("volatile"))
       cv |= 2;
+    else if (pointer && form[pos].is("__unaligned"))
+      cv |= 4;
     else
       break;
     ++pos;
@@ -280,7 +282,7 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
       fn.indirection = K::Member;
       j += 2;
     }
-    fn.pointer_cv = cv_qualifiers(args, j);
+    fn.pointer_cv = cv_qualifiers(args, j, true);
     if ((fn.indirection == K::Ptr || fn.indirection == K::Member) &&
         j < args.size() && (args[j].is("&") || args[j].is("&&")))
       fn.pointer_reference = args[j++].is("&") ? K::Ref : K::RRef;
@@ -355,8 +357,9 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
       actual = parser.ty.decay(actual);
     if (actual->k != fn->indirection)
       return false;
-    unsigned cv =
-        unsigned(actual->is_const) | (unsigned(actual->is_volatile) << 1);
+    unsigned cv = unsigned(actual->is_const) |
+                  (unsigned(actual->is_volatile) << 1) |
+                  (unsigned(actual->is_unaligned) << 2);
     if (!call && cv != fn->pointer_cv)
       return false;
     if (actual->member() &&

@@ -394,6 +394,8 @@ if __name__ == "__main__":
     print("5 mixed x64 large COFF executions passed")
     check_library_fallback(args.compiler.resolve(), args.reference, args.lib)
     print("4 COFF library fallback executions and 2 unresolved-reference checks passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_unaligned.cpp")
+    print("8 mixed x64 unaligned access executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_templates.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_template_values.cpp")
     check_objects(args.compiler.resolve(), args.reference, "msvc_member_values.cpp")

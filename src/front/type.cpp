@@ -179,7 +179,7 @@ Ty TypeSystem::intern(Type t) {
   string key = to_string(int(t.k)) + ":" + to_string(uintptr_t(t.elem)) + ":" +
                to_string(t.count) + ":" + to_string(t.variadic) + ":" +
                to_string(uintptr_t(t.plain)) + ":" + to_string(t.is_const) +
-               to_string(t.is_volatile);
+               to_string(t.is_volatile) + to_string(t.is_unaligned);
   if (t.member())
     key += ":" + to_string(uintptr_t(t.record));
   if (t.k == K::Fn)
@@ -192,19 +192,23 @@ Ty TypeSystem::intern(Type t) {
     slot = add(std::move(t));
   return slot;
 }
-Ty TypeSystem::qualify(Ty type, bool c, bool v) {
+Ty TypeSystem::qualify(Ty type, bool c, bool v, bool unaligned) {
   if (type->ref() || type->k == K::Fn)
     return type;
   c |= type->is_const;
   v |= type->is_volatile;
-  if (c == type->is_const && v == type->is_volatile)
+  unaligned |= type->is_unaligned;
+  if (c == type->is_const && v == type->is_volatile &&
+      unaligned == type->is_unaligned)
     return type;
   Type t = *type->plain;
   t.is_const = c;
   t.is_volatile = v;
+  t.is_unaligned = unaligned;
   if (t.array())
-    t.elem = qualify(t.elem, c, v);
-  t.name += (c ? " const" : string()) + (v ? " volatile" : string());
+    t.elem = qualify(t.elem, c, v, unaligned);
+  t.name += (c ? " const" : string()) + (v ? " volatile" : string()) +
+            (unaligned ? " __unaligned" : string());
   return intern(std::move(t));
 }
 // [dcl.fct] Qualified function types are valid for a pointer to member,
@@ -300,8 +304,9 @@ Ty TypeSystem::ref(Ty t, bool rv) {
 Ty TypeSystem::array(Ty t, int n, Loc loc) {
   // Qualifying the element or qualifying the whole array gives the
   // same array type. Preserve that identity through aliases and deduction.
-  if (t->is_const || t->is_volatile)
-    return qualify(array(t->plain, n, loc), t->is_const, t->is_volatile);
+  if (t->is_const || t->is_volatile || t->is_unaligned)
+    return qualify(array(t->plain, n, loc), t->is_const, t->is_volatile,
+                   t->is_unaligned);
   // An array bound can be part of a pointer or reference declarator
   // containing auto. Its size becomes known when the element is deduced.
   if (t->ref() || (t->incomplete() && t->k != K::Auto &&

@@ -16,6 +16,8 @@ Tokens value_type_tokens(Ty type, const Loc &loc) {
       out.push_back({Kind::Id, "const", loc});
     if (type->is_volatile)
       out.push_back({Kind::Id, "volatile", loc});
+    if (type->is_unaligned)
+      out.push_back({Kind::Id, "__unaligned", loc});
     return out;
   }
   if (type->ref()) {
@@ -27,6 +29,8 @@ Tokens value_type_tokens(Ty type, const Loc &loc) {
     out.push_back({Kind::Id, "const", loc});
   if (type->is_volatile)
     out.push_back({Kind::Id, "volatile", loc});
+  if (type->is_unaligned)
+    out.push_back({Kind::Id, "__unaligned", loc});
   auto name = string_view(type->plain->name);
   size_t pos = 0;
   while (pos < name.size()) {
@@ -156,13 +160,14 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
   if (!has_top_ref && last_top_star < toks.size()) {
     // Remove only qualifiers of the outer pointer. A cv-qualifier in
     // a template argument or a function parameter belongs to that type.
-    while (toks.back().is("const") || toks.back().is("volatile"))
+    while (toks.back().is("const") || toks.back().is("volatile") ||
+           toks.back().is("__unaligned"))
       toks.pop_back();
   }
   // The leaf is the outer type only if there is no top-level indirection.
   // Extract its qualifiers while visiting it, before dropping any tokens.
   size_t leaf_end = first_top_indirection;
-  bool leaf_c = false, leaf_v = false;
+  bool leaf_c = false, leaf_v = false, leaf_u = false;
   Tokens leaf_core;
   angle = paren = 0;
   for (size_t i = 0; i < leaf_end; ++i) {
@@ -181,17 +186,21 @@ std::optional<string> canonical_value_type(const TemplateParam &p,
       leaf_c = true;
     else if (!angle && !paren && t.is("volatile"))
       leaf_v = true;
+    else if (!angle && !paren && t.is("__unaligned"))
+      leaf_u = true;
     else
       leaf_core.push_back(t);
   }
   if (leaf_end == toks.size())
-    leaf_c = leaf_v = false;
+    leaf_c = leaf_v = leaf_u = false;
   string builtin = canonical_builtin_int(leaf_core);
   Tokens normalized;
   if (leaf_c)
     normalized.push_back({Kind::Id, "const", {}});
   if (leaf_v)
     normalized.push_back({Kind::Id, "volatile", {}});
+  if (leaf_u)
+    normalized.push_back({Kind::Id, "__unaligned", {}});
   if (!builtin.empty()) {
     size_t pos = 0;
     while (pos < builtin.size()) {
@@ -1070,34 +1079,38 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   int stars = 0;
   // cv-qualifiers bind to the immediately preceding pointer layer or
   // to the base type. Work from the outermost layer toward the base.
-  auto remove_cv = [&](bool c, bool v) {
-    if (!c && !v)
+  auto remove_cv = [&](bool c, bool v, bool u) {
+    if (!c && !v && !u)
       return true;
-    if (!call && ((c && !actual->is_const) || (v && !actual->is_volatile)))
+    if (!call && ((c && !actual->is_const) || (v && !actual->is_volatile) ||
+                  (u && !actual->is_unaligned)))
       return false;
-    order += int(actual->is_const && c) + int(actual->is_volatile && v);
+    order += int(actual->is_const && c) + int(actual->is_volatile && v) +
+             int(actual->is_unaligned && u);
     actual = ty.qualify(actual->plain, actual->is_const && !c,
-                        actual->is_volatile && !v);
+                        actual->is_volatile && !v, actual->is_unaligned && !u);
     cv = true;
     return true;
   };
-  bool c = false, v = false;
+  bool c = false, v = false, u = false;
   for (auto it = outer.rbegin(); it != outer.rend(); ++it) {
     if (it->is("const"))
       c = true;
     if (it->is("volatile"))
       v = true;
+    if (it->is("__unaligned"))
+      u = true;
     if (it->is("*")) {
-      if (!remove_cv(c, v) || !actual->ptr() ||
+      if (!remove_cv(c, v, u) || !actual->ptr() ||
           (!call && actual != actual->plain))
         return false;
       actual = actual->elem;
-      c = v = false;
+      c = v = u = false;
       ++stars;
       ++order;
     }
   }
-  if (!remove_cv(c, v))
+  if (!remove_cv(c, v, u))
     return false;
   if (!name.empty()) {
     if (!call && actual != actual->plain)

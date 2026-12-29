@@ -262,14 +262,13 @@ struct ClassContext {
 };
 
 bool size_query(View body, size_t first, size_t last) {
-  auto cv = [](const Token &t) { return t.is("const") || t.is("volatile"); };
-  while (first && cv(body[first - 1]))
+  while (first && body[first - 1].object_qualifier())
     --first;
   if (first < 2 || !body[first - 1].is("(") ||
       (!body[first - 2].is("sizeof") && !body[first - 2].is("alignof")))
     return false;
-  while (last < body.size() &&
-         (cv(body[last]) || body[last].is("&") || body[last].is("&&")))
+  while (last < body.size() && (body[last].object_qualifier() ||
+                                body[last].is("&") || body[last].is("&&")))
     ++last;
   return last < body.size() && (body[last].is(")") || body[last].is("["));
 }
@@ -292,7 +291,7 @@ bool needs_arguments(const Region &here, View body, size_t first, size_t last) {
   bool pointer = false;
   while (last < body.size() &&
          (body[last].is("*") || body[last].is("&") || body[last].is("&&") ||
-          body[last].is("const") || body[last].is("volatile"))) {
+          body[last].object_qualifier())) {
     if (body[last].is("*") || body[last].is("&") || body[last].is("&&"))
       pointer = true;
     ++last;
@@ -347,9 +346,9 @@ bool needs_definition(const Region &here, View body, size_t start,
   while (last < body.size()) {
     bool indirect = false;
     while (last < body.size() &&
-           (body[last].is("const") || body[last].is("volatile") ||
-            body[last].is("*") || body[last].is("&") || body[last].is("&&"))) {
-      indirect |= !body[last].is("const") && !body[last].is("volatile");
+           (body[last].object_qualifier() || body[last].is("*") ||
+            body[last].is("&") || body[last].is("&&"))) {
+      indirect |= !body[last].object_qualifier();
       ++last;
     }
     if (last + 1 >= body.size() || !body[last].id() || keyword(body[last].text))
