@@ -173,8 +173,104 @@ const DependentType *ValueScope::type_alias(const Template &def,
       std::ranges::find(def.params, name, &TemplateParam::name) !=
           def.params.end())
     return nullptr;
+  return member_alias(name);
+}
+
+const DependentType *ValueScope::member_alias(string_view name) const {
   auto it = std::ranges::find(aliases, name, &DependentClass::Alias::name);
   return it == aliases.end() ? nullptr : &it->type;
+}
+
+size_t ValueScope::class_name_length(const Template &def,
+                                     std::span<const Token> tokens) const {
+  if (injected_name.empty() || tokens.empty())
+    return 0;
+  size_t at = 0;
+  bool qualified = !tokens.front().is(injected_name);
+  if (qualified) {
+    if (!class_head || !(tokens.front().id() || tokens.front().is("::")))
+      return 0;
+    bool global = tokens.front().is("::");
+    if (global)
+      ++at;
+    else if (tokens.size() < 3 || !tokens[1].is("::") ||
+             member_alias(tokens.front().text) ||
+             std::ranges::find(def.params, tokens.front().text,
+                               &TemplateParam::name) != def.params.end())
+      return 0;
+    auto path = ModuleVisibility::relative(def.name);
+    for (;;) {
+      auto i = path.find("::");
+      if (i == string_view::npos)
+        break;
+      if (at + 1 >= tokens.size() || !tokens[at].is(path.substr(0, i)) ||
+          !tokens[at + 1].is("::"))
+        return 0;
+      at += 2;
+      path.remove_prefix(i + 2);
+    }
+    if (path != injected_name || at >= tokens.size() ||
+        !tokens[at].is(injected_name))
+      return 0;
+  }
+  ++at;
+  if (qualified && (at == tokens.size() || !tokens[at].is("<")))
+    return 0;
+  return at;
+}
+
+// [temp.dep.type] Do this before substitution. Two slots with equal
+// arguments in a particular specialization can still denote different
+// types in a constraint. Only project an alias that preserves the slot.
+size_t ValueScope::injected_id(const Template &def,
+                               std::span<const Token> tokens) const {
+  auto at = class_name_length(def, tokens);
+  if (!at || at == tokens.size() || !tokens[at].is("<"))
+    return at;
+  if (!class_head || class_head->params.size() > def.params.size() ||
+      def.partial)
+    return 0;
+  ++at;
+  for (size_t i = 0; i < class_head->params.size(); ++i) {
+    auto &param = def.params[i];
+    if (i && (at == tokens.size() || !tokens[at++].is(",")))
+      return 0;
+    if (at == tokens.size())
+      return 0;
+    auto &arg = tokens[at++];
+    if (!arg.is(param.name)) {
+      auto alias = type_alias(def, arg.text);
+      if (!param.type || param.pack || param.template_params || !alias ||
+          alias->parameter != i || alias->pack_index ||
+          !alias->layers.empty() || alias->cv != DependentType::Cv{} ||
+          !alias->member_path.empty())
+        return 0;
+    }
+    if (param.pack && (at == tokens.size() || !tokens[at++].is("...")))
+      return 0;
+  }
+  return at < tokens.size() && tokens[at].is(">") ? at + 1 : 0;
+}
+
+// A nested-name-specifier can reach the class through one or more
+// earlier aliases. Stop before the first actual member of that class.
+size_t ValueScope::current_qualifier(const Template &def,
+                                     std::span<const Token> tokens) const {
+  if (tokens.size() < 3 || injected_name.empty())
+    return 0;
+  auto self_alias = [](const DependentType *type) {
+    return type && type->self_type && type->layers.empty() &&
+           type->member_path.empty();
+  };
+  auto at = injected_id(def, tokens);
+  if (!at && self_alias(type_alias(def, tokens.front().text)))
+    at = 1;
+  if (!at || at + 1 >= tokens.size() || !tokens[at].is("::"))
+    return 0;
+  while (at + 3 < tokens.size() && tokens[at + 2].is("::") &&
+         self_alias(member_alias(tokens[at + 1].text)))
+    at += 2;
+  return at + 1;
 }
 
 // Use the ordinary template argument parser so that nested closing
@@ -235,7 +331,16 @@ DependentType::parse(Context &ctx, const Template &def,
   };
   const DependentType *alias = nullptr;
   auto param = std::ranges::find(def.params, leaf.text, &TemplateParam::name);
-  if (param != def.params.end()) {
+  auto current = names ? *names : ValueScope{};
+  if (current.injected_name.empty() && !self_name.empty()) {
+    current.injected_name = self_name;
+    current.class_head = &def;
+  }
+  auto qualifier = current.current_qualifier(def, tokens);
+  if (qualifier && (alias = current.member_alias(tokens[qualifier].text))) {
+    tokens = tokens.subspan(qualifier + 1);
+    has_typename = false;
+  } else if (param != def.params.end()) {
     if (param->template_params) {
       if (param->template_kind != TemplateKind::Type || param->pack ||
           param->template_params->empty() || tokens.size() < 3 ||
@@ -329,49 +434,12 @@ DependentType::parse(Context &ctx, const Template &def,
     }
   } else if (names && (alias = names->type_alias(def, leaf.text))) {
     tokens = tokens.subspan(1);
-  } else if (!self_name.empty() && leaf.is(self_name)) {
-    if (tokens.size() >= 2 && tokens[1].is("<")) {
-      if (def.partial)
-        return {};
-      int ang = 0;
-      size_t close_a = 1;
-      while (close_a < tokens.size()) {
-        if (tokens[close_a].is("<"))
-          ++ang;
-        else if (tokens[close_a].is(">")) {
-          if (--ang == 0)
-            break;
-        } else if (tokens[close_a].is(">>")) {
-          if (ang <= 2)
-            return {};
-          ang -= 2;
-        }
-        ++close_a;
-      }
-      if (close_a >= tokens.size() || ang != 0)
-        return {};
-      auto inner = tokens.subspan(2, close_a - 2);
-      size_t idx = 0, pos = 0;
-      while (pos < inner.size()) {
-        if (idx >= def.params.size() || def.params[idx].pack ||
-            !inner[pos].is(def.params[idx].name))
-          return {};
-        ++idx;
-        ++pos;
-        if (pos < inner.size()) {
-          if (!inner[pos].is(",") || pos + 1 == inner.size())
-            return {};
-          ++pos;
-        }
-      }
-      if (idx != def.params.size())
-        return {};
-      result.self_type = true;
-      tokens = tokens.subspan(close_a + 1);
-    } else {
-      result.self_type = true;
-      tokens = tokens.subspan(1);
-    }
+  } else if (auto n = current.injected_id(def, tokens)) {
+    result.self_type = true;
+    tokens = tokens.subspan(n);
+  } else if (!self_name.empty() && leaf.is(self_name) &&
+             (!names || !names->class_head)) {
+    return {};
   } else if (leaf.is("decltype") && tokens.size() >= 3 && tokens[1].is("(")) {
     int pd = 1, bd = 0, brd = 0;
     size_t close = 2;
@@ -1005,6 +1073,10 @@ struct Substitution {
 
   ValueSubstitution operand(const vector<TemplateArgument> *bindings) const {
     auto result = lexical ? *lexical : ValueSubstitution{ctx, def, scope};
+    // A bound or decltype operand in a member type can name a static
+    // member even when substitution was entered through a type-id.
+    if (!result.owner && self && self->object())
+      result.owner = self->record;
     result.bindings = bindings;
     return result;
   }
@@ -1396,8 +1468,14 @@ DependentType::substitute(Context &ctx, const Template &def, const Scope &scope,
 
 Result<Ty> DependentType::substitute(const ValueSubstitution &env,
                                      const Parser &access) const {
-  return Substitution{env.ctx, env.definition, env.scope, nullptr,
-                      nullptr, &access,        &env}
+  auto owner = env.owner ? env.owner : env.scope.parameter_owner;
+  return Substitution{env.ctx,
+                      env.definition,
+                      env.scope,
+                      nullptr,
+                      owner ? owner->type : nullptr,
+                      &access,
+                      &env}
       .type(*this, env.bindings, 0);
 }
 

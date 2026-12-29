@@ -11,6 +11,7 @@ namespace cf::front {
 void Parser::instantiate_members(const Template &def,
                                  const DependentClass &pattern,
                                  Record &record) {
+  ClassBodies pending{{}, ctx.pending_bodies};
   record.packing = pattern.packing;
   record.end_packing = pattern.end_packing;
   record.is_class = pattern.is_class;
@@ -75,6 +76,7 @@ void Parser::instantiate_members(const Template &def,
   observe_layout(ctx, record, "definition");
   complete_special_members(record);
   select_virtual_deallocation(record);
+  pending.finish(*this);
 }
 
 void Parser::instantiate_nested_types(const Template &def,
@@ -142,7 +144,7 @@ void Parser::instantiate_nested_types(const Template &def,
   }
   for (auto &a : pattern.aliases) {
     auto type = require_input(
-        a.type.substitute(ctx, def, scopes.back(), nullptr, this));
+        a.type.substitute(ctx, def, scopes.back(), record.type, this));
     member_access = a.access;
     alias(a.name, type, a.loc);
     if (!def.params.empty())
@@ -200,7 +202,7 @@ void Parser::instantiate_fields(const Template &def,
   }
   for (auto &field : pattern.fields) {
     auto type = require_input(
-        field.type.substitute(ctx, def, scopes.back(), nullptr, this));
+        field.type.substitute(ctx, def, scopes.back(), record.type, this));
     auto &loc = field.loc;
     if (field.mutable_field)
       check_mutable(type, loc);

@@ -85,6 +85,8 @@ struct ModuleScope {
   // Only imported purviews need a disambiguator for internal symbols.
   string local_suffix;
   FileSet unnamed;
+  // Visible only while binding the contents of a class template.
+  const Template *defining_class = nullptr;
   void finish_import(Context &ctx, size_t vars, size_t functions,
                      size_t templates) const;
 

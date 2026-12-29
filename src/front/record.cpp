@@ -177,18 +177,19 @@ Ty Parser::record(bool define) {
   return t;
 }
 
+void Parser::ClassBodies::finish(Parser &parser) {
+  active = parent;
+  for (auto f : bodies) {
+    if (parent)
+      parent->push_back(f);
+    else
+      parser.require_body(f, f->loc);
+  }
+}
+
 void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
                            int alignment) {
-  // Instantiating a base or a member can build a vtable in a separate
-  // parser. Its overrides may depend on members of this class that have
-  // not been declared yet. Share the queue across those parsers and
-  // restore it if substitution abandons this definition.
-  struct Pending {
-    Overloads bodies;
-    Overloads *&active;
-    Overloads *parent = std::exchange(active, &bodies);
-    ~Pending() { active = parent; }
-  } pending{{}, ctx.pending_bodies};
+  ClassBodies pending{{}, ctx.pending_bodies};
   if (take(":"))
     base_clause(t->record);
   if (is("{") && define) {
@@ -211,13 +212,7 @@ void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
     if (alignment && t->record->align > alignment)
       diagnostic(loc, "alignas weakens natural alignment");
   }
-  ctx.pending_bodies = pending.parent;
-  for (auto f : pending.bodies) {
-    if (pending.parent)
-      pending.parent->push_back(f);
-    else
-      require_body(f, f->loc);
-  }
+  pending.finish(*this);
 }
 
 void Parser::conversion_declaration(Spec spec, size_t start) {

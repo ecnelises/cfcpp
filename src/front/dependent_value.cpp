@@ -992,9 +992,16 @@ namespace {
 std::optional<DependentValue::LocalType>
 compact_alias(const Template &def, const ValueScope &names,
               std::span<const Token> tokens) {
-  if (tokens.size() != 1 || !tokens.front().id())
+  if (tokens.empty())
     return {};
-  auto t = names.type_alias(def, tokens.front().text);
+  bool typename_specifier = tokens.front().is("typename");
+  if (typename_specifier)
+    tokens = tokens.subspan(1);
+  auto n = names.current_qualifier(def, tokens);
+  if (tokens.size() != n + 1 || !tokens[n].id() || (typename_specifier && !n))
+    return {};
+  auto t = n ? names.member_alias(tokens[n].text)
+             : names.type_alias(def, tokens[n].text);
   if (!t || !t->layers.empty() || t->cv != DependentType::Cv{} ||
       !t->member_path.empty() || t->pack_index)
     return {};
@@ -1043,16 +1050,17 @@ struct ValueReader : ValueScope {
       if (!is_template && !type->nested && !type->ttp_param) {
         // A raw parameter and a scalar have compact forms. A qualified,
         // indirect or array type needs the full declarator.
-        if (!query ||
-            (!type->parameter && !type->fixed && !type->decltype_expr) ||
+        if (!query || (type->self_type && !type->member_path.empty()) ||
+            (!type->self_type && !type->parameter && !type->fixed &&
+             !type->decltype_expr) ||
             (type->pack_index && ctx.opt.dialect.year < 26) ||
-            (!type->pack_index && !type->decltype_expr &&
+            (!type->self_type && !type->pack_index && !type->decltype_expr &&
              type->layers.empty() && type->member_path.empty() &&
              type->cv == DependentType::Cv{}))
           return {};
       }
       return DependentValue::bind_type(ctx, prefix, std::move(*type),
-                                       is_template);
+                                       is_template, class_head);
     } catch (const Error &) {
       // A use that cannot be represented still has source replay.
       return {};
@@ -1319,9 +1327,14 @@ struct ValueReader : ValueScope {
     if (!rest[1].id() || keyword(rest[1].text))
       return false;
     auto qualifier = source.first(source.size() - rest.size());
-    node.type_query = type_use(qualifier, value_module(def), nullptr, true);
-    if (!node.type_query)
-      return false;
+    if (auto alias = compact_alias(def, *this, qualifier);
+        alias && alias->type_param)
+      node.type_query_param = alias->type_param;
+    else {
+      node.type_query = type_use(qualifier, value_module(def), nullptr, true);
+      if (!node.type_query)
+        return false;
+    }
     node.op = "::";
     node.field_name = rest[1].text;
     input = rest.subspan(2);
@@ -1946,7 +1959,22 @@ struct ValueReader : ValueScope {
         auto mp = (input.empty() || !input.front().is("::"))
                       ? std::ranges::find(method_params, token.text)
                       : method_params.end();
-        if (mp != method_params.end()) {
+        auto qualifier = current_qualifier(def, source);
+        if (qualifier && source[qualifier].id() &&
+            std::ranges::find(static_members, source[qualifier].text) !=
+                static_members.end() &&
+            std::ranges::find(fields, source[qualifier].text) != fields.end()) {
+          // Preserve a class binding even if a local or a parameter has
+          // the same name. A qualified non-static field can instead form
+          // a member pointer, so do not rewrite it as an object access.
+          node->field_name = source[qualifier].text;
+          input = source.subspan(qualifier + 1);
+        } else if (qualifier && source.size() > qualifier + 2 &&
+                   source[qualifier + 1].is("::") &&
+                   member_alias(source[qualifier].text)) {
+          if (!qualified_member(*node, source, source.subspan(qualifier + 1)))
+            return {};
+        } else if (mp != method_params.end()) {
           size_t mp_idx = size_t(mp - method_params.begin());
           if (std::ranges::find(method_packs, mp_idx) != method_packs.end()) {
             if (input.size() >= 3 && input[0].is("...") && input[1].is("[")) {
@@ -1977,14 +2005,7 @@ struct ValueReader : ValueScope {
           } else if (type_alias(def, token.text) && input.size() >= 2 &&
                      input[0].is("::") && input[1].id() &&
                      !keyword(input[1].text)) {
-            auto alias = compact_alias(def, *this, source.first(1));
-            if (alias && alias->type_param &&
-                (input.size() == 2 || !input[2].is("::"))) {
-              node->op = "::";
-              node->type_query_param = alias->type_param;
-              node->field_name = input[1].text;
-              input = input.subspan(2);
-            } else if (!qualified_member(*node, source, input))
+            if (!qualified_member(*node, source, input))
               return {};
           } else if (p != def.params.end() && p->type && input.size() >= 2 &&
                      input[0].is("::") && input[1].id() &&

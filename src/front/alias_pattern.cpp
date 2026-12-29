@@ -453,7 +453,12 @@ std::shared_ptr<const DependentApplication> TemplateMatch::nested_application(
   p.ns = def.scope;
   p.owner = def.owner;
   p.scopes = def.environment;
-  auto alias = primary(p, tokens.first(end));
+  // A different specialization of the enclosing primary keeps its
+  // written argument mapping, even when it later forms the same type.
+  auto alias =
+      names && names->class_head && names->class_name_length(def, tokens) == end
+          ? names->class_head
+          : primary(p, tokens.first(end));
   if (!alias || (!alias->record && !alias->alias_type))
     return {};
   auto args = p.template_args();

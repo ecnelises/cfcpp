@@ -32,6 +32,9 @@ Template *find_template(const Context &ctx, const ModuleScope &scope,
 const Template *ModuleDeclarations::find_type_template(const Context &ctx,
                                                        const ModuleScope &scope,
                                                        const string &name) {
+  if (auto current = scope.defining_class;
+      current && current->name == scope.prefix + "::" + name)
+    return current;
   return find_template(ctx, scope, name, TemplateKind::Type);
 }
 namespace {
@@ -114,12 +117,12 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
 }
 } // namespace
 
-DependentValue::TypePattern DependentValue::bind_type(Context &ctx,
-                                                      string_view prefix,
-                                                      DependentType type,
-                                                      bool template_name) {
+DependentValue::TypePattern
+DependentValue::bind_type(Context &ctx, string_view prefix, DependentType type,
+                          bool template_name, const Template *class_head) {
   ModuleScope scope;
   scope.prefix = prefix;
+  scope.defining_class = class_head;
   auto use = std::make_shared<TypeUse>();
   if (template_name)
     use->image.template_argument =
@@ -1107,6 +1110,15 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
                field.packing});
         return pattern;
       };
+      // Nested applications already see the primary during restoration.
+      // Keep it local to this definition until every pattern is valid.
+      struct Binding {
+        const Template *&slot;
+        const Template *saved;
+        ~Binding() { slot = saved; }
+      } binding{scope.defining_class, scope.defining_class};
+      if (!def.partial)
+        scope.defining_class = &def;
       def.class_pattern =
           restore_class(restore_class, *entry.record, entry.declaration, 0);
     } else if (entry.variable) {

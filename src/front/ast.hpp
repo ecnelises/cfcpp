@@ -963,6 +963,7 @@ struct Context {
   std::unordered_map<Expr, vector<TransferCall>> transfer_calls;
   std::unordered_map<Variable *, StaticDefinition> static_definitions;
   Map<Ty> type_instances;
+  int class_instantiation_depth = 0;
   std::unordered_map<Ty, ClassBinding> pending_classes;
   std::unordered_map<Ty, PendingMemberClass> pending_member_classes;
   std::unordered_map<const Template *, ClassMembers> class_members;

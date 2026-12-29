@@ -145,6 +145,24 @@ Ty Parser::name_class(const Template &def, const string &key, Loc loc) {
   return type;
 }
 
+namespace {
+// A nested type query can enter complete_class through a fresh parser.
+// Keep the active depth across semantic substitution, source replay and
+// delayed member definitions, including failed substitution probes.
+struct ClassCompletion {
+  int &depth;
+  int saved;
+  ClassCompletion(Context &ctx, int parent, const Loc &loc)
+      : depth(ctx.class_instantiation_depth), saved(depth) {
+    auto current = std::max(parent, saved);
+    if (current > 96)
+      fail(loc, "template instantiation depth exceeded", "E.template");
+    depth = current + 1;
+  }
+  ~ClassCompletion() { depth = saved; }
+};
+} // namespace
+
 void Parser::complete_class(Ty type, const Loc &loc) const {
   if (!type || !type->object() || type->record->complete)
     return;
@@ -155,7 +173,11 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   if (ctx.reflections && ctx.reflections->evaluating &&
       ctx.reflections->evaluating->staged(type))
     return;
-  if (auto pending = ctx.pending_member_classes.extract(type)) {
+  if (auto it = ctx.pending_member_classes.find(type);
+      it != ctx.pending_member_classes.end()) {
+    ClassCompletion frame(
+        ctx, std::max(template_depth, it->second.definition.depth), loc);
+    auto pending = ctx.pending_member_classes.extract(it);
     SemanticEvent event(ctx, "template.member.complete", "temp.inst", loc);
     event.entity(type);
     if (event) {
@@ -168,7 +190,7 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     p.scopes = std::move(body.scopes);
     p.owner = body.owner;
     p.ns = std::move(body.ns);
-    p.template_depth = std::max(template_depth, body.depth);
+    p.template_depth = frame.depth;
     p.specialization = std::move(member.specialization);
     p.member_access = member.access;
     try {
@@ -200,8 +222,7 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     event.finish("deferred");
     return;
   }
-  if (template_depth > 96)
-    fail(loc, "template instantiation depth exceeded", "E.template");
+  ClassCompletion frame(ctx, template_depth, loc);
   // Remove the binding while resolving this specialization so recursive
   // references see its existing, still-incomplete type.
   auto entry = ctx.pending_classes.extract(it);
@@ -209,7 +230,7 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
   Parser p(ctx, {});
   p.scopes = def->environment;
   p.scopes.push_back(std::move(binding));
-  p.template_depth = template_depth + 1;
+  p.template_depth = frame.depth;
   p.ns = def->scope;
   p.owner = def->owner;
   // Failure during selection has not started the class definition. A

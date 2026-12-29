@@ -379,6 +379,16 @@ class Parser {
                                size_t start);
   void skip_ctor_initializers();
   Ty enumeration(bool define);
+  // Completing a field or base can schedule virtual bodies in another
+  // parser. They require the completed enclosing class in both the
+  // semantic and the source paths.
+  struct ClassBodies {
+    Overloads bodies;
+    Overloads *&active;
+    Overloads *parent = std::exchange(active, &bodies);
+    ~ClassBodies() { active = parent; }
+    void finish(Parser &parser);
+  };
   void finish_record(Ty type, const Loc &loc, bool unnamed, bool define,
                      int alignment);
   void record_body(Record *r);

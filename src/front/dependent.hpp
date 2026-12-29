@@ -84,6 +84,18 @@ struct DependentType {
   Tokens canonical_tokens(const Template &def) const;
 };
 
+// A member object (including a constexpr static data member) cannot
+// contain the incomplete class itself. A pointer or reference to that
+// class, or a type selected through it, is a different case.
+template <class Pattern> bool incomplete_self_member(const Pattern &type) {
+  if (!type.self_type || !type.member_path.empty())
+    return false;
+  for (const auto &layer : type.layers)
+    if (layer.kind != K::Array)
+      return false;
+  return true;
+}
+
 // Distinguish the permitted parameter forms in both the source parser
 // and the declaration image reader.
 enum class ParameterForm {
@@ -353,6 +365,17 @@ struct ValueScope {
   // Only aliases declared before this use can contribute to a signature.
   std::span<const DependentClass::Alias> aliases;
   const DependentType *type_alias(const Template &def, string_view name) const;
+  // Lookup in a class template sees the class head even inside the
+  // combined (class and member) parameter list of a member template.
+  string_view injected_name;
+  const Template *class_head = nullptr;
+  std::span<const string> static_members;
+  const DependentType *member_alias(string_view name) const;
+  size_t class_name_length(const Template &def,
+                           std::span<const Token> tokens) const;
+  size_t injected_id(const Template &def, std::span<const Token> tokens) const;
+  size_t current_qualifier(const Template &def,
+                           std::span<const Token> tokens) const;
 };
 enum class ValueForm { Expression, Assignment, CopyInit, DirectInit };
 struct BodyContext {
@@ -372,7 +395,8 @@ struct DependentValue {
   struct TypeUse;
   using TypePattern = std::shared_ptr<const TypeUse>;
   static TypePattern bind_type(Context &ctx, string_view prefix,
-                               DependentType type, bool template_name);
+                               DependentType type, bool template_name,
+                               const Template *class_head);
   static const DependentType &pattern_type(const TypePattern &use);
   static Json type_image(const TypePattern &use);
   Loc loc;

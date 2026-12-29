@@ -3090,10 +3090,10 @@ string Parser::bind(const Template &def, TemplateArguments args,
         argument.type = require_input(param.default_type->substitute(
             ctx, context, scopes.back(), def.owner ? def.owner->type : nullptr,
             &lexical));
-      }
-      else if (value_default)
-        argument.value = require_input(
-            param.default_value->substitute(ctx, context, scopes.back()));
+      } else if (value_default)
+        argument.value =
+            require_input(param.default_value->substitute(ValueSubstitution{
+                ctx, context, scopes.back(), nullptr, def.owner}));
       else
         argument = args.resolved[i];
       if (i)

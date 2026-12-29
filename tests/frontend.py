@@ -181,6 +181,34 @@ int main() { W w; return w.f(); }
                 self.assertEqual([n["message"] for n in diag["notes"]],
                                  [f"while checking constraints of '{n}'" for n in names])
 
+        def test_class_instantiation_depth(self):
+            # A fresh parser used to look up a member type must share the
+            # limit of the instantiation that requested the lookup.
+            examples = {
+                "friend": ("class Grant { template<class U> friend struct F; };\n"
+                           "template<class T> struct F { using X = T;\n"
+                           "  typename F<T*>::X f(typename F<T*>::X a) { return a; }\n"
+                           "};\nint n = sizeof(F<int>);", 3),
+                "alias": ("template<int N> struct F {\n"
+                          "  using X = typename F<N + 1>::X;\n"
+                          "};\nint n = sizeof(F<0>);", 2),
+                "nested": ("template<int N> struct F { struct Inner {\n"
+                           "  using X = typename F<N + 1>::Inner::X;\n"
+                           "}; };\nint n = sizeof(F<0>::Inner);", 2),
+                "field": ("template<int N> struct F {\n"
+                          "  F<N + 1> member;\n"
+                          "};\nint n = sizeof(F<0>);", 2),
+            }
+            for year in (20, 23, 26):
+                for case, (source, line) in examples.items():
+                    with self.subTest(year=year, case=case):
+                        error = json.loads(tool("check", f"-std=c++{year}", "--json", "-",
+                                                input=source, ok=False))
+                        self.assertEqual(error["code"], "E.template")
+                        self.assertIn("instantiation depth exceeded", error["message"])
+                        self.assertEqual(error["location"]["line"], line)
+                        self.assertTrue(error["notes"])
+
         def test_primary_template_query(self):
             source = """template<class T> struct A {
   using member = typename T::member;

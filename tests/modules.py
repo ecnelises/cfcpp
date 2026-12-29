@@ -5178,6 +5178,116 @@ int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_completion_depth(self):
+            self.write("api.cppm", """export module api;
+export template<class T> struct F {
+  using X = T;
+  typename F<T*>::X f(typename F<T*>::X a) { return a; }
+};
+export template<int N> struct Chain {
+  using X = typename Chain<N + 1>::X;
+};""")
+            flags = ("--target=vm", "-std=c++20")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            self.write("use.cpp", """import api;
+int main() { F<int>* p = nullptr; Chain<0>* q = nullptr; return p || q ? 1 : 42; }""")
+            self.check_result(*flags, "--module-file=api.cfmi", "use.cpp")
+            for typ, line in (("F<int>", 4), ("Chain<0>", 7)):
+                with self.subTest(typ=typ):
+                    self.write("use.cpp", f"import api;\nint n = sizeof({typ});")
+                    error = self.diagnostic("E.template", *flags, "-fsyntax-only",
+                                            "--module-file=api.cfmi", "use.cpp")
+                    self.assertIn("instantiation depth exceeded", error["message"])
+                    self.assertEqual(Path(error["location"]["file"]).name, "api.cppm")
+                    self.assertEqual(error["location"]["line"], line)
+
+        def test_semantic_class_scope(self):
+            for suffix in ("alias-equivalent", "self-nested-ref", "pack-empty",
+                           "static-capture", "field-chain", "nested-pointer",
+                           "other-reversed", "other-partial", "other-forward-method",
+                           "default-combined", "default-array", "explicit-alias",
+                           "later-equality", "later-template", "later-this",
+                           "parameter-friend", "parameter-pack", "parameter-qualified"):
+                case = "semantic-class-scope-" + suffix
+                with self.subTest(case=case):
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+
+        def test_semantic_class_scope_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            root = self.sources.parent / "diagnostics"
+            for suffix, code in (("alias-reordered", "E.overload.ambiguous"),
+                                 ("default-origin", "E.overload.ambiguous"),
+                                 ("static-different", "E.overload.ambiguous"),
+                                 ("explicit-ctor-reject", "E.type.conversion"),
+                                 ("default-qualified-false", "E.overload.none")):
+                with self.subTest(case=suffix):
+                    unit = "semantic_class_scope_" + suffix.replace("-", "_") + ".cppm"
+                    body = (root / ("module-class-scope-" + suffix + ".cpp")).read_text()
+                    line, = (i for i, s in enumerate(body.splitlines(), 1) if "// cf-fail" in s)
+                    self.write("api.cppm", (root / "units" / unit).read_text())
+                    self.write("use.cpp", body)
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "api.cppm", "-o", "api.cfmi")
+                    (self.path / "api.cppm").unlink()
+                    result = self.diagnostic(code, *flags, "-fsyntax-only",
+                                             "--module-file=api.cfmi", "use.cpp")
+                    self.assertEqual(result["location"]["line"], line)
+
+        def test_semantic_class_scope_image(self):
+            # Validate even unexported patterns before instantiating the importer.
+            self.write("api.cppm", """export module api;
+template<class T> struct Hidden {
+  using Self = Hidden;
+  using P = T;
+  Hidden *next;
+  Self *prior;
+  static constexpr Self *p = nullptr;
+  int rank(T n) const noexcept(sizeof(n) == sizeof(P)) { return 42; }
+  int size() const noexcept(sizeof(*this) > 0) { return sizeof(Self); }
+};
+template<class U> using Other = U;
+export int ok() { return 42; }""")
+            self.write("use.cpp", "import api;")
+            flags = ("--target=vm", "-std=c++20")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            image = json.loads((self.path / "api.cfmi").read_text())
+            self.assertNotIn("tokens", image["units"][0])
+            (self.path / "api.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
+
+            def misplaced_self(record, templates):
+                templates["Other"]["target"] = record["aliases"][0]["type"]
+
+            def bad_parameter(record, templates):
+                operand = record["methods"][0]["noexcept_expr"]["left"]["operand"]
+                self.assertEqual(operand["kind"], "method-parameter")
+                operand["index"] = 1
+
+            def static_this(record, templates):
+                record["methods"][1].update(static=True, const=False)
+
+            for change in (
+                lambda r, _: r["fields"][0]["type"].update(layers=[]),
+                lambda r, _: r["fields"][1]["type"].update(layers=[]),
+                lambda r, _: r["fields"][0]["type"].update(index=0),
+                lambda r, _: r["aliases"][0]["type"].update(index=0),
+                lambda r, _: r["aliases"][0]["type"].update(name="Other"),
+                lambda r, _: r["statics"][0]["type"].update(layers=[]),
+                lambda r, _: r["methods"][1]["return_expr"]["type"]["pattern"].update(arguments=[]),
+                misplaced_self, bad_parameter, static_this,
+            ):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    changed = copy.deepcopy(image)
+                    entries = changed["units"][0]["declarations"]["templates"]
+                    templates = {entry["name"]: entry for entry in entries}
+                    change(templates["Hidden"]["record"], templates)
+                    self.write("bad.cfmi", json.dumps(changed))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_template_self(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_template_self.cppm",

@@ -660,6 +660,7 @@ struct PatternReader {
   unsigned lambda_depth = 0;
   PackExpansion *expansion = nullptr;
   unsigned argument_depth = 0;
+  bool class_context = false;
 
   // Type patterns inside an expression retain the visible function
   // parameters, even through nested template-ids and array declarators.
@@ -800,11 +801,12 @@ Parameters PatternReader::template_head(const Json &rows, FileSet &seen,
     const auto &context = item.outer_default ? combined : visible;
     if (!p.get("default_type").null()) {
       require(item.is_type());
-      item.fallback = pattern(p.at("default_type"), context);
+      item.fallback =
+          pattern(p.at("default_type"), context, 0, class_context && !depth);
     }
     if (!p.get("default_value").null()) {
       require(!item.is_type() && !item.template_kind);
-      item.default_value = value(p.at("default_value"), context);
+      item.default_value = operand(p.at("default_value"), context);
     }
     if (!p.get("default_template").null()) {
       require(item.template_kind.has_value());
@@ -845,7 +847,7 @@ vector<size_t> PatternReader::parameters(const Json &row,
     require(!is_pack || allows_parameter_pack(form));
     PackExpansion expanded;
     PatternReader reader{dialect, lambda_depth, is_pack ? &expanded : nullptr,
-                         argument_depth};
+                         argument_depth, class_context};
     auto type = reader.pattern(p.at("type"), visible, 0,
                                form != ParameterForm::FreeTemplate);
     if (is_pack) {
@@ -973,6 +975,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
         bool fixed = category == "type" && node->callee_index;
         require(fixed || category == "class" || category == "alias" ||
                 category == "template-param" ||
+                (query && class_context && category == "self") ||
                 (query && category == "decltype") ||
                 (query && category == "pack-index" && dialect.year >= 26) ||
                 (declarator && query));
@@ -989,7 +992,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
                           allow_self,
                           method_packs};
         require(++inner.argument_depth <= 16);
-        use->image = inner.pattern(row, visible);
+        use->image = inner.pattern(row, visible, 0, class_context);
         if (declarator && !fixed)
           require(!use->image.layers.empty() ||
                   !use->image.member_path.empty() ||
@@ -1248,7 +1251,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
                                    !spec->captures_this && captures.empty()));
       spec->is_consteval = part.at("consteval").boolean();
       spec->is_noexcept = part.at("noexcept").boolean();
-      PatternReader nested{dialect, lambda_depth + 1, nullptr, argument_depth};
+      PatternReader nested{dialect, lambda_depth + 1, nullptr, argument_depth,
+                           class_context};
       if (!part.get("condition").null()) {
         require(spec->is_noexcept);
         node->right = nested.value(part.at("condition"), inner, {}, false,
@@ -1873,7 +1877,9 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     result.placeholder =
         kind == "auto" ? DeducedType::Auto : DeducedType::DecltypeAuto;
   } else if (kind == "self") {
-    require(allow_self);
+    require(allow_self && row.get("index").null() && row.get("name").null() &&
+            row.get("arguments").null() && row.get("type").null() &&
+            row.get("expression").null() && row.get("pack_index").null());
     result.self_type = true;
   } else if (kind == "template-param") {
     auto index = row.at("index").integer();
@@ -1920,7 +1926,8 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
         result.arguments.emplace_back().value =
             reader.operand(arg.at("expression"), visible);
       else
-        result.arguments.push_back(reader.pattern(arg, visible, depth + 1));
+        result.arguments.push_back(
+            reader.pattern(arg, visible, depth + 1, class_context));
       require(!expand || !packs.empty());
     }
   } else if (kind == "decltype") {
@@ -1958,7 +1965,8 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
         result.arguments.emplace_back().value =
             reader.operand(arg.at("expression"), visible);
       else
-        result.arguments.push_back(reader.pattern(arg, visible, depth + 1));
+        result.arguments.push_back(
+            reader.pattern(arg, visible, depth + 1, class_context));
       require(!expand || !packs.empty());
     }
   }
@@ -2004,7 +2012,7 @@ Pattern PatternReader::constant_type(const Json &row, const Parameters &visible,
     type.placeholder = DeducedType::Auto;
     return type;
   }
-  auto type = pattern(row.at("type"), visible, 0, false, true);
+  auto type = pattern(row.at("type"), visible, 0, class_context, true);
   if (type.placeholder == DeducedType::DecltypeAuto)
     require(type.cv == DependentType::Cv{} && type.layers.empty());
   for (auto &layer : type.layers)
@@ -3641,7 +3649,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             identifier(id, dialect);
             require(!seen.contains(id) && fields.insert(id).second);
             body.aliases.push_back(
-                {id, site(a), reader.pattern(a.at("type"), entry.parameters),
+                {id, site(a),
+                 reader.pattern(a.at("type"), entry.parameters, 0, true),
                  read_access(a)});
           }
         }
@@ -3652,6 +3661,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             identifier(id, dialect);
             require(!seen.contains(id) && fields.insert(id).second);
             auto st = reader.constant_type(s, entry.parameters, site(s));
+            require(!incomplete_self_member(st));
             bool shared_auto =
                 !s.get("shared_auto").null() && s.at("shared_auto").boolean();
             auto access = read_access(s);
@@ -3707,38 +3717,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 {std::move(btype), name, site(mrow), read_access(mrow), kind});
           }
         }
-        if (!record.get("defaulted_eqs").null()) {
-          require(!body.is_union);
-          for (auto &eq : record.at("defaulted_eqs").array()) {
-            bool is_friend = eq.at("friend").boolean();
-            bool by_value = eq.at("by_value").boolean();
-            bool is_noexcept = eq.at("noexcept").boolean();
-            ValuePattern noexcept_expr;
-            if (!eq.get("noexcept_expr").null()) {
-              require(!is_noexcept);
-              noexcept_expr =
-                  reader.value(eq.at("noexcept_expr"), entry.parameters);
-            }
-            ValuePattern constraint_expr;
-            if (!eq.get("constraint_expr").null())
-              constraint_expr = reader.value(eq.at("constraint_expr"),
-                                             entry.parameters, static_data);
-            bool is_spaceship =
-                !eq.get("spaceship").null() && eq.at("spaceship").boolean();
-            string ordering;
-            if (!eq.get("ordering").null())
-              ordering = eq.at("ordering").str();
-            require(!by_value || is_friend);
-            require(ordering.empty() ||
-                    (is_spaceship && (ordering == "strong_ordering" ||
-                                      ordering == "weak_ordering" ||
-                                      ordering == "partial_ordering")));
-            body.defaulted_eqs.push_back(
-                {site(eq), read_access(eq), is_friend, by_value, is_noexcept,
-                 is_spaceship, std::move(ordering), std::move(noexcept_expr),
-                 std::move(constraint_expr)});
-          }
-        }
         auto visible_data = static_data;
         size_t initialized = 0;
         for (auto &field : record.at("fields").array()) {
@@ -3748,7 +3726,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                          fields.insert(id).second));
           ClassTemplate::Member item{
               id, site(field), field.at("mutable").boolean(),
-              reader.pattern(field.at("type"), entry.parameters)};
+              reader.pattern(field.at("type"), entry.parameters, 0, true)};
+          require(!incomplete_self_member(item.type));
           item.access = read_access(field);
           item.packing = read_packing(field);
           if (!field.get("no_unique_address").null())
@@ -3791,6 +3770,49 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
           visible_data.push_back(id);
           body.fields.push_back(std::move(item));
         }
+        // [class.mem.general] Check the expression only once the complete
+        // list of fields and the function's parameter slots are known.
+        auto exception_spec =
+            [&](const Json &row, bool unconditional, const Parameters &params,
+                bool object, size_t count,
+                std::span<const size_t> packs = {}) -> ValuePattern {
+          if (row.get("noexcept_expr").null())
+            return {};
+          require(!unconditional);
+          return reader.value(row.at("noexcept_expr"), params,
+                              object ? visible_data : static_data, true, count,
+                              false, false, object && !body.bases.empty(),
+                              object, false, packs);
+        };
+        if (!record.get("defaulted_eqs").null()) {
+          require(!body.is_union);
+          for (auto &eq : record.at("defaulted_eqs").array()) {
+            bool is_friend = eq.at("friend").boolean();
+            bool by_value = eq.at("by_value").boolean();
+            bool is_noexcept = eq.at("noexcept").boolean();
+            auto noexcept_expr =
+                exception_spec(eq, is_noexcept, entry.parameters, !is_friend,
+                               is_friend ? 2 : 1);
+            ValuePattern constraint_expr;
+            if (!eq.get("constraint_expr").null())
+              constraint_expr = reader.value(eq.at("constraint_expr"),
+                                             entry.parameters, static_data);
+            bool is_spaceship =
+                !eq.get("spaceship").null() && eq.at("spaceship").boolean();
+            string ordering;
+            if (!eq.get("ordering").null())
+              ordering = eq.at("ordering").str();
+            require(!by_value || is_friend);
+            require(ordering.empty() ||
+                    (is_spaceship && (ordering == "strong_ordering" ||
+                                      ordering == "weak_ordering" ||
+                                      ordering == "partial_ordering")));
+            body.defaulted_eqs.push_back(
+                {site(eq), read_access(eq), is_friend, by_value, is_noexcept,
+                 is_spaceship, std::move(ordering), std::move(noexcept_expr),
+                 std::move(constraint_expr)});
+          }
+        }
         if (!record.get("constructors").null()) {
           for (auto &crow : record.at("constructors").array()) {
             bool is_explicit = crow.at("explicit").boolean();
@@ -3820,19 +3842,17 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             tc.is_move = is_move;
             if (!crow.get("explicit_expr").null()) {
               require(!is_explicit);
-              tc.explicit_expr =
-                  reader.value(crow.at("explicit_expr"), entry.parameters);
-            }
-            if (!crow.get("noexcept_expr").null()) {
-              require(!is_noexcept);
-              tc.noexcept_expr =
-                  reader.value(crow.at("noexcept_expr"), entry.parameters);
+              tc.explicit_expr = reader.value(crow.at("explicit_expr"),
+                                              entry.parameters, static_data);
             }
             if (!crow.get("constraint_expr").null())
               tc.constraint_expr = reader.value(crow.at("constraint_expr"),
                                                 entry.parameters, static_data);
             reader.parameters(crow, entry.parameters, tc.params,
                               ParameterForm::Ordinary);
+            tc.noexcept_expr =
+                exception_spec(crow, is_noexcept, entry.parameters, true,
+                               is_move || is_copy ? 1 : tc.params.size());
             FileSet seen_fields;
             vector<bool> seen_bases(body.bases.size(), false);
             auto &init_rows = crow.at("initializers").array();
@@ -3891,12 +3911,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             bool is_defaulted = arow.at("defaulted").boolean();
             bool is_deleted = arow.at("deleted").boolean();
             bool is_noexcept = arow.at("noexcept").boolean();
-            ValuePattern noexcept_expr;
-            if (!arow.get("noexcept_expr").null()) {
-              require(!is_noexcept);
-              noexcept_expr =
-                  reader.value(arow.at("noexcept_expr"), entry.parameters);
-            }
+            auto noexcept_expr =
+                exception_spec(arow, is_noexcept, entry.parameters, true, 1);
             ValuePattern constraint_expr;
             if (!arow.get("constraint_expr").null())
               constraint_expr = reader.value(arow.at("constraint_expr"),
@@ -3919,12 +3935,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             bool is_defaulted = drow.at("defaulted").boolean();
             bool is_deleted = drow.at("deleted").boolean();
             bool is_noexcept = drow.at("noexcept").boolean();
-            ValuePattern noexcept_expr;
-            if (!drow.get("noexcept_expr").null()) {
-              require(!is_noexcept);
-              noexcept_expr =
-                  reader.value(drow.at("noexcept_expr"), entry.parameters);
-            }
+            auto noexcept_expr =
+                exception_spec(drow, is_noexcept, entry.parameters, true, 0);
             ValuePattern constraint_expr;
             if (!drow.get("constraint_expr").null())
               constraint_expr = reader.value(drow.at("constraint_expr"),
@@ -3967,20 +3979,14 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             ValuePattern explicit_expr;
             if (!mrow.get("explicit_expr").null()) {
               require(!is_explicit);
-              explicit_expr =
-                  reader.value(mrow.at("explicit_expr"), entry.parameters);
+              explicit_expr = reader.value(mrow.at("explicit_expr"),
+                                           entry.parameters, static_data);
             }
             bool is_static = mrow.at("static").boolean();
             bool is_const = mrow.at("const").boolean();
             bool is_constexpr = mrow.at("constexpr").boolean();
             bool is_consteval = mrow.at("consteval").boolean();
             bool is_noexcept = mrow.at("noexcept").boolean();
-            ValuePattern noexcept_expr;
-            if (!mrow.get("noexcept_expr").null()) {
-              require(!is_noexcept);
-              noexcept_expr =
-                  reader.value(mrow.at("noexcept_expr"), entry.parameters);
-            }
             ValuePattern constraint_expr;
             if (!mrow.get("constraint_expr").null())
               constraint_expr = reader.value(mrow.at("constraint_expr"),
@@ -4033,7 +4039,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                              ref_qualifier,
                                              deduced_result,
                                              std::move(explicit_expr),
-                                             std::move(noexcept_expr),
+                                             {},
                                              std::move(constraint_expr)};
             bool allow_object = !is_static && !is_const &&
                                 ref_qualifier == K::Void && !is_conversion;
@@ -4045,6 +4051,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             bool has_object_param =
                 !tm.params.empty() && tm.params[0].is_object_param;
             bool implicit_obj = !is_static && !has_object_param;
+            tm.noexcept_expr =
+                exception_spec(mrow, is_noexcept, entry.parameters,
+                               implicit_obj, tm.params.size());
             if (is_deleted) {
               require(mrow.get("return_expr").null());
             } else {
@@ -4085,9 +4094,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             mt.is_noexcept = is_noexcept;
             mt.ref_qualifier = ref_qualifier;
             FileSet inner_names;
+            auto head_reader = reader;
+            head_reader.operands.fields = static_data;
             auto combined_params =
-                reader.template_head(mtrow.at("template_parameters"),
-                                     inner_names, true, entry.parameters);
+                head_reader.template_head(mtrow.at("template_parameters"),
+                                          inner_names, true, entry.parameters);
             mt.template_params.assign(combined_params.begin() +
                                           entry.parameters.size(),
                                       combined_params.end());
@@ -4099,13 +4110,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                       ? DeducedType::DecltypeAuto
                                       : DeducedType::Auto;
             } else {
-              mt.result =
-                  reader.pattern(mtrow.at("result"), combined_params, 0, true);
-            }
-            if (!mtrow.get("noexcept_expr").null()) {
-              require(!is_noexcept);
-              mt.noexcept_expr =
-                  reader.value(mtrow.at("noexcept_expr"), combined_params);
+              mt.result = head_reader.pattern(mtrow.at("result"),
+                                              combined_params, 0, true);
             }
             if (!mtrow.get("constraint_expr").null())
               mt.constraint_expr = reader.value(mtrow.at("constraint_expr"),
@@ -4113,6 +4119,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             auto cur_method_pack =
                 reader.parameters(mtrow, combined_params, mt.params,
                                   ParameterForm::MemberTemplate);
+            mt.noexcept_expr =
+                exception_spec(mtrow, is_noexcept, combined_params, !is_static,
+                               mt.params.size(), cur_method_pack);
             mt.return_expr = reader.value(
                 mtrow.at("return_expr"), combined_params,
                 !is_static ? visible_data : static_data, true, mt.params.size(),
@@ -4137,7 +4146,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         }
         return body;
       };
+      reader.class_context = true;
       entry.record = read_class(read_class, row.at("record"), 0);
+      reader.class_context = false;
     } else if (!row.get("variable").null()) {
       require(row.get("target").null() && row.get("concept").null());
       auto &vrow = row.at("variable");

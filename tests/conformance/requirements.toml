@@ -6417,6 +6417,148 @@ positive = ["templates/unbound-friend-dependent-return"]
 negative = ["diagnostics/unbound-friend-partial-declaration", "diagnostics/unbound-friend-qualified-partial", "diagnostics/unbound-friend-fixed-id", "diagnostics/unbound-friend-outer-parameter", "diagnostics/unbound-friend-union-key"]
 boundary = ["templates/unbound-friend-ordinary-specialization", "templates/unbound-friend-union"]
 
+[module-class-scope-alias]
+clause = "temp.constr.atomic"
+claim = "Resolve concept arguments through the injected class name and qualified aliases without merging distinct occurrences of template parameters."
+support = "partial"
+positive = ["modules/semantic-class-scope-alias-injected", "modules/semantic-class-scope-alias-template-id", "modules/semantic-class-scope-alias-spellings", "modules/semantic-class-scope-alias-global", "modules/semantic-class-scope-alias-equivalent", "modules/semantic-class-scope-alias-inner"]
+negative = ["diagnostics/module-class-scope-alias-fixed", "diagnostics/module-class-scope-alias-position", "diagnostics/module-class-scope-alias-pair", "diagnostics/module-class-scope-alias-reordered", "diagnostics/module-class-scope-alias-slots", "diagnostics/module-class-scope-alias-chain-slots"]
+boundary = ["modules/semantic-class-scope-alias-second", "modules/semantic-class-scope-alias-const-pointer"]
+
+[module-class-scope-identity]
+clause = "temp.constr.atomic"
+claim = "Reconstruct the current instantiation as an argument in a nested concept mapping, including cv, pointer and reference layers."
+support = "partial"
+positive = ["modules/semantic-class-scope-self-id", "modules/semantic-class-scope-self-reference", "modules/semantic-class-scope-self-alias", "modules/semantic-class-scope-self-pointer", "modules/semantic-class-scope-self-qualifier", "modules/semantic-class-scope-self-nested"]
+negative = ["diagnostics/module-class-scope-self-fixed", "diagnostics/module-class-scope-self-drop-const", "diagnostics/module-class-scope-self-add-pointer", "diagnostics/module-class-scope-self-wrap-pointer", "diagnostics/module-class-scope-self-ref-pointer", "diagnostics/module-class-scope-self-member-pointee"]
+boundary = ["modules/semantic-class-scope-self-nested-ref", "modules/semantic-class-scope-self-member-pointer"]
+
+[module-class-scope-parameters]
+clause = "temp.constr.atomic"
+claim = "Distinguish qualified type operands through variadic, defaulted and mixed class template heads when ordering imported members."
+support = "partial"
+positive = ["modules/semantic-class-scope-pack-head", "modules/semantic-class-scope-namespace-head", "modules/semantic-class-scope-mixed-head", "modules/semantic-class-scope-dependent-member", "modules/semantic-class-scope-fixed-alias"]
+negative = ["diagnostics/module-class-scope-pack-fixed", "diagnostics/module-class-scope-namespace-position", "diagnostics/module-class-scope-mixed-position", "diagnostics/module-class-scope-dependent-position", "diagnostics/module-class-scope-fixed-parameter", "diagnostics/module-class-scope-default-origin"]
+boundary = ["modules/semantic-class-scope-default-slot", "modules/semantic-class-scope-pack-empty"]
+
+[module-class-scope-static-mapping]
+clause = "temp.constr.atomic"
+claim = "Bind static data by declaration when an imported constraint reaches it through an alias or the current template-id."
+support = "partial"
+positive = ["modules/semantic-class-scope-static-spellings", "modules/semantic-class-scope-static-chain", "modules/semantic-class-scope-static-capture"]
+negative = ["diagnostics/module-class-scope-static-different", "diagnostics/module-class-scope-static-fixed", "diagnostics/module-class-scope-static-parameter", "diagnostics/module-class-scope-static-injected", "diagnostics/module-class-scope-static-global"]
+boundary = ["modules/semantic-class-scope-static-generic"]
+
+[module-class-scope-storage]
+clause = "temp.local"
+claim = "Preserve the injected class type through aliases, declarators, nested class scopes and member parameters after import."
+support = "partial"
+positive = ["modules/semantic-class-scope-pointer-field", "modules/semantic-class-scope-pointer-typedef", "modules/semantic-class-scope-reference-argument", "modules/semantic-class-scope-alias-size", "modules/semantic-class-scope-pointer-static", "modules/semantic-class-scope-nested-pointer", "modules/semantic-class-scope-nested-qualifier"]
+boundary = ["modules/semantic-class-scope-pointer-array", "modules/semantic-class-scope-reference-field", "modules/semantic-class-scope-pointer-alias"]
+
+[module-class-scope-declarations]
+clause = "temp.dep.type"
+claim = "Retain class bindings across qualified member declarations, initializers, member template bodies and dependent member access."
+support = "partial"
+positive = ["modules/semantic-class-scope-alias-using", "modules/semantic-class-scope-alias-typedef", "modules/semantic-class-scope-field-global", "modules/semantic-class-scope-field-chain", "modules/semantic-class-scope-body-member-template", "modules/semantic-class-scope-body-alias-chain", "modules/semantic-class-scope-body-equivalent", "modules/semantic-class-scope-static-initializer", "modules/semantic-class-scope-ctor-initializer"]
+boundary = ["modules/semantic-class-scope-hidden-static", "modules/semantic-class-scope-hidden-type", "modules/semantic-class-scope-dependent-static", "modules/semantic-class-scope-namespace-global", "modules/semantic-class-scope-namespace-static"]
+
+[module-class-scope-head]
+clause = "temp.local"
+claim = "Recognize the complete current argument list including type packs, template template arguments and constants."
+support = "partial"
+positive = ["modules/semantic-class-scope-pack-type", "modules/semantic-class-scope-pack-value", "modules/semantic-class-scope-pack-prefix", "modules/semantic-class-scope-value-head"]
+boundary = ["modules/semantic-class-scope-template-head", "modules/semantic-class-scope-pack-no-tail"]
+
+[module-class-scope-other]
+clause = "temp.dep.type"
+claim = "Keep other specializations of a class under definition distinct from the current instantiation when restoring dependent names."
+support = "partial"
+positive = ["modules/semantic-class-scope-other-fixed", "modules/semantic-class-scope-other-static", "modules/semantic-class-scope-other-reversed", "modules/semantic-class-scope-other-value-order", "modules/semantic-class-scope-other-via-alias", "modules/semantic-class-scope-other-method", "modules/semantic-class-scope-other-partial"]
+boundary = ["modules/semantic-class-scope-other-late-alias", "modules/semantic-class-scope-other-forward", "modules/semantic-class-scope-other-forward-method", "modules/semantic-class-scope-other-and-self"]
+
+[module-class-scope-default-type]
+clause = "temp.param"
+claim = "Substitute class-scope member template type defaults using the specialization that owns the declaration."
+support = "partial"
+positive = ["modules/semantic-class-scope-default-member", "modules/semantic-class-scope-default-self", "modules/semantic-class-scope-default-pointer", "modules/semantic-class-scope-default-const"]
+boundary = ["modules/semantic-class-scope-default-rvalue", "modules/semantic-class-scope-default-fixed", "modules/semantic-class-scope-default-combined"]
+
+[module-class-scope-default-value]
+clause = "temp.param"
+claim = "Evaluate dependent member template defaults through class scope and substitute them before checking constraints."
+support = "partial"
+positive = ["modules/semantic-class-scope-default-integer", "modules/semantic-class-scope-default-prior-type", "modules/semantic-class-scope-default-override", "modules/semantic-class-scope-default-array", "modules/semantic-class-scope-default-constraint"]
+negative = ["diagnostics/module-class-scope-default-false", "diagnostics/module-class-scope-default-qualified-false"]
+boundary = ["modules/semantic-class-scope-default-shadow", "modules/semantic-class-scope-default-alias-constraint"]
+
+[module-class-scope-explicit]
+clause = "dcl.fct.spec"
+claim = "Use the owning specialization to evaluate conditional explicit constructors and conversion operators after import."
+support = "partial"
+positive = ["modules/semantic-class-scope-explicit-ctor", "modules/semantic-class-scope-explicit-conversion"]
+negative = ["diagnostics/module-class-scope-explicit-ctor-reject", "diagnostics/module-class-scope-explicit-alias-reject", "diagnostics/module-class-scope-explicit-global-reject"]
+boundary = ["modules/semantic-class-scope-explicit-alias", "modules/semantic-class-scope-explicit-global"]
+
+[module-class-scope-exceptions]
+clause = "except.spec"
+claim = "Evaluate exception specifications in complete class scope even when the relevant declaration follows the function or special member."
+support = "partial"
+positive = ["modules/semantic-class-scope-later-method", "modules/semantic-class-scope-later-static", "modules/semantic-class-scope-later-ctor", "modules/semantic-class-scope-later-template", "modules/semantic-class-scope-later-destructor", "modules/semantic-class-scope-later-copy", "modules/semantic-class-scope-later-equality", "modules/semantic-class-scope-later-assignment", "modules/semantic-class-scope-later-conversion"]
+boundary = ["modules/semantic-class-scope-later-field", "modules/semantic-class-scope-later-this", "modules/semantic-class-scope-later-type", "modules/semantic-class-scope-later-layout", "modules/semantic-class-scope-later-function", "modules/semantic-class-scope-later-assignment-field"]
+
+[module-class-scope-parameter-lookup]
+clause = "except.spec"
+claim = "Keep function parameters and packs distinct from equally named class members in imported exception specifications."
+support = "partial"
+positive = ["modules/semantic-class-scope-parameter-member", "modules/semantic-class-scope-parameter-static", "modules/semantic-class-scope-parameter-template", "modules/semantic-class-scope-parameter-ctor", "modules/semantic-class-scope-parameter-copy", "modules/semantic-class-scope-parameter-assignment", "modules/semantic-class-scope-parameter-equality"]
+boundary = ["modules/semantic-class-scope-parameter-friend", "modules/semantic-class-scope-parameter-pack", "modules/semantic-class-scope-parameter-qualified", "modules/semantic-class-scope-parameter-overlap"]
+
+[virtual-body-complete-class]
+clause = "temp.inst"
+claim = "Delay dependent virtual member bodies scheduled by a field until the enclosing specialization has declared its members and completed layout."
+support = "partial"
+positive = ["language/virtual-owner-field-value", "language/virtual-owner-static-method", "language/virtual-owner-static-template", "language/virtual-owner-explicit-argument", "language/virtual-owner-default-argument", "language/virtual-owner-constrained", "language/virtual-owner-overloaded"]
+negative = ["diagnostics/virtual-owner-missing", "diagnostics/virtual-owner-conversion", "diagnostics/virtual-owner-unsatisfied"]
+boundary = ["language/virtual-owner-alias", "language/virtual-owner-field-size", "language/virtual-owner-size"]
+
+[virtual-body-owner-chain]
+clause = "temp.inst"
+claim = "Propagate work on virtual bodies across nested source and semantic class definitions until the outermost class is ready."
+support = "partial"
+positive = ["language/virtual-owner-owner-alias", "language/virtual-owner-owner-global", "language/virtual-owner-owner-chain", "language/virtual-owner-owner-array", "language/virtual-owner-owner-intermediate", "language/virtual-owner-owner-layers"]
+boundary = ["language/virtual-owner-owner-distinct", "language/virtual-owner-owner-base", "language/virtual-owner-owner-earlier"]
+
+[friend-primary-specialization-signature]
+clause = "temp.friend"
+claim = "Preserve the introduced primary when its definition refers to another specialization in a member declaration."
+support = "partial"
+positive = ["templates/friend-primary-binding-field", "templates/friend-primary-binding-field-alias", "templates/friend-primary-binding-indirect", "templates/friend-primary-binding-const", "templates/friend-primary-binding-reference", "templates/friend-primary-binding-static", "templates/friend-primary-binding-ctor-parameter", "templates/friend-primary-binding-alias"]
+negative = ["diagnostics/friend-primary-binding-different"]
+boundary = ["templates/friend-primary-binding-access", "templates/friend-primary-binding-same", "templates/friend-primary-binding-global"]
+
+[friend-primary-recursive-arguments]
+clause = "temp.dep.type"
+claim = "Bind current and other specializations through the published head with the namespace declaration's defaults, template arguments and packs."
+support = "partial"
+positive = ["templates/friend-primary-binding-member-template", "templates/friend-primary-binding-default", "templates/friend-primary-binding-constant", "templates/friend-primary-binding-expression", "templates/friend-primary-binding-pack", "templates/friend-primary-binding-pack-pointers", "templates/friend-primary-binding-template"]
+negative = ["diagnostics/friend-primary-binding-signature", "diagnostics/friend-primary-binding-bound", "diagnostics/friend-primary-binding-initializer"]
+boundary = ["templates/friend-primary-binding-size", "templates/friend-primary-binding-body", "templates/friend-primary-binding-current", "templates/friend-primary-binding-noexcept", "templates/friend-primary-binding-inner", "templates/friend-primary-binding-nested", "templates/friend-primary-binding-default-argument"]
+
+[class-recursive-member-type]
+clause = "temp.inst"
+claim = "Complete finite dependent member chains through type aliases and method signatures, while retaining the declarations of unused specializations."
+support = "partial"
+positive = ["templates/completion-chain-alias", "templates/completion-chain-result", "templates/completion-chain-parameter", "templates/completion-chain-nested", "templates/completion-chain-outer-alias", "templates/completion-chain-wrapper", "templates/completion-chain-requirement"]
+boundary = ["templates/completion-chain-forward", "templates/completion-chain-unused"]
+
+[class-recursive-completion]
+clause = "temp.inst"
+claim = "Preserve independent instantiation chains and reuse a completed suffix across recursive class definitions."
+support = "partial"
+positive = ["templates/completion-chain-field", "templates/completion-chain-independent", "templates/completion-chain-suffix", "templates/completion-chain-mutual", "templates/completion-chain-alias-field"]
+boundary = ["templates/completion-chain-pointer", "templates/completion-chain-self"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]
