@@ -6252,6 +6252,36 @@ negative = ["diagnostics/definition-default-after"]
 boundary = ["templates/definition-default-current-value"]
 difference = ["templates/definition-default-nested", "templates/definition-default-composed", "templates/definition-default-second", "templates/definition-default-comma", "templates/definition-default-both", "templates/definition-default-template"]
 
+[comparison-explicit-exception]
+clause = "except.spec"
+claim = "A written exception specification survives defaulting, reversed inequality and a class template specialization."
+support = "partial"
+positive = ["language/comparison-except-written-false", "language/comparison-except-rewritten-false", "language/comparison-except-hidden-friend", "templates/comparison-except-template-false", "templates/comparison-except-template-rewrite", "templates/comparison-except-template-friend"]
+negative = ["diagnostics/comparison-except-pointer"]
+boundary = ["language/comparison-except-force-safe", "language/comparison-except-force-throw"]
+
+[comparison-synthesized-equality]
+clause = "class.compare.default"
+claim = "Implicit equality inherits a written three-way exception specification and otherwise classifies its own subobject expressions."
+support = "partial"
+positive = ["language/comparison-except-three-way", "language/comparison-except-implicit", "language/comparison-except-friend-rewrite", "language/comparison-except-infer-equality", "language/comparison-except-infer-spaceship", "templates/comparison-except-template-condition"]
+boundary = ["language/comparison-except-implicit-safe", "language/comparison-except-implicit-condition", "templates/comparison-except-delayed", "language/comparison-except-executed"]
+
+[comparison-late-exception]
+clause = "except.spec"
+claim = "A comparison explicitly defaulted outside its class retains the first declaration's exception specification and does not declare equality retroactively."
+support = "partial"
+positive = ["language/comparison-except-late-false", "language/comparison-except-late-friend", "language/comparison-except-late-spaceship"]
+negative = ["diagnostics/comparison-except-late-pointer"]
+boundary = ["language/comparison-except-late-implicit", "language/comparison-except-late-implicit-safe", "language/comparison-except-late-member-inferred", "language/comparison-except-late-friend-inferred", "language/comparison-except-late-compare-inferred"]
+
+[comparison-contextual-exception]
+clause = "class.eq"
+claim = "Classify contextual conversion and temporary destruction when inferring the exception specification of defaulted equality."
+support = "partial"
+positive = ["language/comparison-except-proxy", "language/comparison-except-proxy-explicit", "language/comparison-except-proxy-catch"]
+boundary = ["language/comparison-except-proxy-safe", "language/comparison-except-proxy-implicit", "language/comparison-except-proxy-destructor"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

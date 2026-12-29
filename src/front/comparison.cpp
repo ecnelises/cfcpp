@@ -342,7 +342,7 @@ void Parser::define_comparisons(Record &record) {
   size_t original = pending.size();
   for (size_t i = 0; i < original; ++i) {
     auto f = pending[i];
-    if (!f->name.ends_with("operator<=>"))
+    if (!f->name.ends_with("operator<=>") || !f->defaulted_first())
       continue;
     auto name = f->name.substr(0, f->name.size() - 3) + "==";
     auto &set = ctx.overloads[name];
@@ -360,6 +360,11 @@ void Parser::define_comparisons(Record &record) {
     eq.result = ty[K::Bool];
     eq.return_pattern = nullptr;
     eq.symbol = ctx.mangle(eq);
+    // A written noexcept-specifier also belongs to the implicit equality
+    // operator, including a condition delayed until the first use.
+    if (auto it = ctx.exception_conditions.find(f);
+        it != ctx.exception_conditions.end())
+      ctx.exception_conditions.emplace(&eq, it->second);
     set.push_back(&eq);
     if (eq.owner)
       record.methods.push_back(&eq);
@@ -420,7 +425,7 @@ void Parser::define_comparison(Record &record, Function &f) {
   };
   auto synthesize = [&](Expr x, Expr y) -> Expr {
     if (equality)
-      return binary("==", x, y, loc);
+      return boolean(binary("==", x, y, loc));
     Expr cmp = nullptr;
     try {
       cmp = binary("<=>", x, y, loc);
@@ -443,6 +448,9 @@ void Parser::define_comparison(Record &record, Function &f) {
   };
   Ty common = nullptr;
   Args results;
+  // [except.spec] Only a comparison defaulted on its first declaration
+  // without a noexcept-specifier infers its exception specification.
+  bool infer = f.defaulted_first() && !f.explicit_noexcept;
   bool no_throw = true;
   // Keep array expansion as nested loops in HIR: even a large array has
   // constant code size and each comparison is sequenced before the next.
@@ -459,10 +467,10 @@ void Parser::define_comparison(Record &record, Function &f) {
       return ctx.make(N::For, loc, nullptr, {index, test, step, body});
     }
     auto comparison = synthesize(x, y);
-    no_throw &= !can_throw(comparison);
+    if (infer)
+      no_throw &= !can_throw(comparison);
     if (equality)
-      return when(unary("!", boolean(comparison), loc),
-                  ret(literal(loc, 0, K::Bool)));
+      return when(unary("!", comparison, loc), ret(literal(loc, 0, K::Bool)));
     auto type = comparison->type->plain;
     if (type->name != "std::strong_ordering" &&
         type->name != "std::weak_ordering" &&
@@ -510,7 +518,8 @@ void Parser::define_comparison(Record &record, Function &f) {
       result->children[0] = convert(result->arg(), f.result);
     body.push_back(ret(category_value("equivalent")));
   }
-  f.no_throw |= no_throw;
+  if (infer)
+    f.no_throw = no_throw;
   f.body = ctx.make(N::Block, loc, nullptr, std::move(body));
 }
 } // namespace cf::front
