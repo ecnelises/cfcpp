@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import os
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 import time
@@ -67,6 +68,26 @@ def translate(command, work, source, obj):
     return result
 
 
+def sdk_flags(target):
+    """Use the SDK from the active Developer Shell after cfcpp's own headers."""
+    try:
+        kits = Path(os.environ["WindowsSdkDir"]) / "Include" / os.environ["WindowsSDKVersion"]
+        vc = Path(os.environ["VCToolsInstallDir"]) / "include"
+    except KeyError as error:
+        raise ValueError("use an x64 Developer Shell for --windows-sdk") from error
+    roots = [kits / "um", kits / "shared", kits / "ucrt", vc]
+    if not all(p.is_dir() for p in roots):
+        raise ValueError(f"missing SDK or Visual C++ headers in {roots}")
+    # cfcpp provides a CRT-backed unistd.h. LLVM's MSVC project does
+    # not probe for it and otherwise assumes only cl provides io.h.
+    flags = ["-fms-extensions", "-DNOMINMAX", "-DHAVE_UNISTD_H=1"]
+    if target == "x86_64-windows":
+        # Let the same SDK choose the x64 declarations for the other ABI.
+        flags.extend(["-D_M_AMD64=100", "-D_WCHAR_T_DEFINED=1", "-D_NATIVE_WCHAR_T_DEFINED=1"])
+    flags.extend("-idirafter" + str(p.resolve()) for p in roots)
+    return flags
+
+
 def run(args, work):
     source = args.source.resolve(strict=True)
     build = args.build.resolve(strict=True)
@@ -74,6 +95,8 @@ def run(args, work):
     report = {"target": args.target, "year": args.standard, "opt": args.opt,
               "config": checksum(config), "projects": {}, "results": []}
     reference = args.target == "cl"
+    sdk = sdk_flags(args.target) if args.windows_sdk else []
+    report["sdk_flags"] = sdk
     if not reference:
         driver = (args.bin / "cfcpp.exe").resolve(strict=True)
         report["compiler"] = checksum(driver)
@@ -91,6 +114,7 @@ def run(args, work):
                      f"-O{args.opt}"]
             flags.extend("-I" + str(i) for i in includes)
             flags.extend("-D" + m for m in macros)
+            flags.extend(sdk)
         for index, path in enumerate(files, 1):
             obj = work / f"{component}-{index}-{path.name}.obj"
             is_c = path.suffix == ".c"
@@ -121,7 +145,11 @@ def main():
     parser.add_argument("--opt", type=int, choices=(0, 2), default=0)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--objects", type=Path, help="keep objects in this new directory")
+    parser.add_argument("--windows-sdk", action="store_true",
+                        help="use the active Windows SDK and cfcpp CRT descriptor headers")
     args = parser.parse_args()
+    if args.target == "cl" and args.windows_sdk:
+        parser.error("cl already uses the SDK from the Developer Shell")
     if args.target == "cl" and args.standard != 20:
         parser.error("the MSVC reference configuration uses /std:c++20")
     if args.objects:
