@@ -567,7 +567,8 @@ class Parser {
   Expr user_literal(const Token &token, const string &suffix, Args args);
   Expr numeric_literal(const Token &token, size_t suffix, bool floating);
   Expr member(Expr object, string name, Loc loc, bool arrow,
-              bool read_arguments = true, Ty conversion = nullptr);
+              bool read_arguments = true, Ty conversion = nullptr,
+              Ty qualifier = nullptr);
   Expr project(Expr object, Variable *field, Loc loc, Record *through,
                Record *lookup = nullptr);
   Expr overload_operator(const string &op, Expr a, Expr b, Loc loc);

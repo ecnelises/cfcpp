@@ -998,8 +998,24 @@ DependentClass::parse(Context &ctx, const Template &def,
         else if (!par && !brk && tok.is(">>") && ang > 0)
           ang = ang >= 2 ? ang - 2 : 0;
       }
-      if (last_sep == 0 || last_sep + 2 != span.size() ||
-          !span[last_sep + 1].id() || keyword(span[last_sep + 1].text))
+      if (last_sep == 0 || last_sep == span.size())
+        return {};
+      // Preserve the operator-function-id for lookup after substitution.
+      // A conversion-type-id needs a separate dependent type pattern.
+      auto tail = span.subspan(last_sep + 1);
+      string id;
+      if (tail.size() == 1 && tail.front().id() && !keyword(tail.front().text))
+        id = tail.front().text;
+      else if (!type_only && !tail.empty() && tail.front().is("operator")) {
+        if (tail.size() == 2 && tail[1].kind == Kind::Punct &&
+            !tail[1].is("::") && !tail[1].is("[:"))
+          id = "operator" + tail[1].text;
+        else if (tail.size() == 3 && ((tail[1].is("(") && tail[2].is(")")) ||
+                                      (tail[1].is("[") && tail[2].is("]"))))
+          id = "operator" + tail[1].text + tail[2].text;
+        else
+          return {};
+      } else
         return {};
       auto base_tokens = span.first(last_sep);
       auto btype = DependentType::parse(ctx, def, base_tokens);
@@ -1010,7 +1026,6 @@ DependentClass::parse(Context &ctx, const Template &def,
         return {};
       // Capture the identifier before alias substitution changes the
       // type name, as in using Parent<T>::Parent or using T::T.
-      const auto &id = span[last_sep + 1].text;
       auto kind = type_only         ? MemberUsingKind::Type
                   : qualifier == id ? MemberUsingKind::Constructor
                                     : MemberUsingKind::Name;

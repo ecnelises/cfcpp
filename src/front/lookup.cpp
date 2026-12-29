@@ -644,6 +644,9 @@ Function *Parser::select_address(Expr e, Ty target) {
                     definition_epoch(), nullptr, TemplateLookup::Reference);
       set.insert(set.end(), more.begin(), more.end());
     }
+  if (e->kind == N::MemberAddress && !list && e->access_through &&
+      e->text.ends_with("::operator="))
+    ctx.include_assignments(e->access_through, set);
   Overloads selected;
   for (auto f : set) {
     if (f->ctor || f->dtor ||

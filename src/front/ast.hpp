@@ -952,6 +952,10 @@ struct Context {
   Map<std::pair<Record *, Access>> type_access;
   std::unordered_map<Ty, Vars> enumerators;
   Map<Overloads> overloads;
+  // Materialize implicit assignment functions only when a using-declaration,
+  // an explicit call or a pointer-to-member needs a callable identity.
+  std::unordered_map<Record *, Overloads> assignment_members;
+  void include_assignments(Record *record, Overloads &set);
   // Keep forward-declaration links local to this translation unit.
   std::unordered_map<const Function *, vector<unsigned>> observed_declarations;
   Map<Record *> inheriting;

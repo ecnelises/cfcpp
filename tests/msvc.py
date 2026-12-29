@@ -129,6 +129,14 @@ def check_dll_classes(compiler, reference, name="dll_class.cpp"):
             run(*cl, "/DPROVIDER", "/LD", "/Fepeer.dll", "/link", "/INCREMENTAL:NO")
             run(*cf, "peer.lib", "-o", exe)
             run(exe, expected=42)
+            if name == "dll_class.cpp":
+                # A local weak definition can also return 42. Require the
+                # copy and move names in the PE import table of this client.
+                imports = run("dumpbin", "/nologo", "/imports:peer.dll", exe)
+                for symbol in (b"??4Scale@service@@QEAAAEAV01@AEBV01@@Z",
+                               b"??4Scale@service@@QEAAAEAV01@$$QEAV01@@Z"):
+                    if symbol not in imports:
+                        raise AssertionError((opt, symbol, imports))
             run(*cf, "-DPROVIDER", "-shared", "-o", "mine.dll")
             run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", "mine.lib")
             run(exe, expected=42)

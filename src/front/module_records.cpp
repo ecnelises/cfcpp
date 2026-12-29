@@ -1872,29 +1872,10 @@ void ModuleDeclarations::define_records(
         invalid(r.loc, "invalid member using-declaration");
       auto *declaring = it->second->record;
       r.imports[mu.name].push_back({declaring, mu.access});
-      auto source = declaring->name + "::" + mu.name;
-      auto dest = r.name + "::" + mu.name;
-      if (auto found = ctx.overloads.find(source);
-          found != ctx.overloads.end()) {
-        auto &set = ctx.overloads[dest];
-        for (auto *method : found->second) {
-          auto hides = [&](Function *decl) {
-            if (method == decl)
-              return true;
-            return decl->owner == &r && method->is_const == decl->is_const &&
-                   method->is_volatile == decl->is_volatile &&
-                   method->variadic == decl->variadic &&
-                   method->ref_qualifier == decl->ref_qualifier &&
-                   std::ranges::equal(method->params, decl->params,
-                                      [](auto a, auto b) {
-                                        return a->type->plain == b->type->plain;
-                                      });
-          };
-          if (std::ranges::none_of(set, hides))
-            set.push_back(method);
-        }
-      }
     }
+    // Rebuild lookup from the declarations just as in a source class.
+    // Implicit assignments have no serialized method row of their own.
+    parser.merge_members(r);
     for (size_t mi = 0; mi < entry.methods.size(); ++mi) {
       auto &m = entry.methods[mi];
       auto *entry_fn = r.methods[mi];

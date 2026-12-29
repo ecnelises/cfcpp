@@ -36,6 +36,78 @@ def module_suite(tool):
             self.assertEqual((result["result"], result["stdout"], result["stderr"]),
                              (expected, "", ""))
 
+        def test_semantic_assignment_using(self):
+            source = """export module api;
+export struct Base { int n; };
+export struct Direct : Base { using Base::operator=; int extra; };
+export struct Hidden : Base { private: using Base::operator=; };
+export template<class T> struct View : T {
+  using T::operator=;
+  int extra;
+};
+export template<class T> struct Operators : T {
+  using T::operator();
+  using T::operator[];
+  using T::operator+=;
+};
+"""
+            self.write("use.cpp", """import api;
+struct Counter {
+  int n;
+  int operator()(int x) const { return n + x; }
+  int operator[](int x) const { return n - x; }
+  void operator+=(int x) { n += x; }
+};
+int main() {
+  Base src{18};
+  Direct d{{0}, 2};
+  View<Base> v{{0}, 3};
+  Base &(Base::*op)(const Base &) = &View<Base>::operator=;
+  Base &(Base::*other)(const Base &) = &Direct::operator=;
+  if (op != other || &(d = src) != &d) return 1;
+  (v.*op)(src);
+  Operators<Counter> c{{2}};
+  c += 1;
+  if (c(1) != 4 || c[2] != 1) return 2;
+  return d.n + d.extra + v.n + v.extra + c[2];
+}""")
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = ("--target=vm", f"-std=c++{year}")
+                    self.write("api.cppm", source)
+                    self.check_result(*flags, "api.cppm", "use.cpp")
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "api.cppm", "-o", "api.cfmi")
+                    unit = json.loads((self.path / "api.cfmi").read_text())["units"][0]
+                    self.assertIn("declarations", unit)
+                    self.assertNotIn("tokens", unit)
+                    (self.path / "api.cppm").unlink()
+                    use = (*flags, "--module-file=api.cfmi")
+                    self.check_result(*use, "use.cpp")
+                    for statement, code in (
+                            ("void f(Hidden& h, Base b){ h=b; }", "E.member.access"),
+                            ("struct A{const int n;}; void f(View<A>& v,A x){v=x;}",
+                             "E.overload.deleted"),
+                            ("struct Missing{}; Operators<Missing> op;", "E.sema")):
+                        self.write("bad.cpp", "import api;\n" + statement)
+                        self.diagnostic(code, *use, "-fsyntax-only", "bad.cpp")
+            # A fresh importer sees only the object and the declarations.
+            targets = (("x86_64-windows", "x86_64-windows-msvc")
+                       if os.name == "nt" else (None,))
+            for target in targets:
+                flags = ("--target=" + target,) if target else ()
+                with self.subTest(target=target):
+                    self.write("api.cppm", source)
+                    self.invoke("", *flags, "-std=c++20", "-c", "api.cppm",
+                                "--module-semantic-only", "--module-output=api.cfmi",
+                                "-o", "api.o")
+                    (self.path / "api.cppm").unlink()
+                    self.invoke("", *flags, "-std=c++20", "-O2", "--module-file=api.cfmi",
+                                "-c", "use.cpp", "-o", "use.o")
+                    self.invoke("", *flags, "api.o", "use.o", "-o", "use.exe")
+                    self.assertEqual(subprocess.run([self.path / "use.exe"],
+                                                    timeout=15).returncode, 42)
+
         def test_member_instantiation_boundaries(self):
             prefix = """export module handles;
 struct Key;

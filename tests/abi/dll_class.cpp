@@ -40,6 +40,7 @@ API inline int step(int n) {
 }
 API constexpr int triple(int n) { return n * 3; }
 API int next();
+API int assigned(int);
 API const int *factor_address();
 API int *bias_address();
 } // namespace service
@@ -53,6 +54,14 @@ int Scale::apply(int x) const { return n * x; }
 Guard::Guard() { Counter::active += 10; }
 Guard::~Guard() { Counter::active -= 10; }
 int next() { return step(1); }
+int assigned(int n) {
+  // The class export and an explicit call in this unit must share
+  // the definition of the implicit operator.
+  Scale s(0);
+  Scale source(n);
+  Scale &(Scale::*copy)(const Scale &) = &Scale::operator=;
+  return (s.*copy)(source).apply(2);
+}
 const int *factor_address() { return &Counter::factor; }
 int *bias_address() { return &Counter::bias; }
 } // namespace service
@@ -80,8 +89,9 @@ int main() {
     service::Scale scale(2);
     if (scale.apply(21) != 42)
       return 5;
-#ifdef _MSC_VER
-    // Force actual imports of the implicitly declared operators.
+    if (service::assigned(21) != 42)
+      return 10;
+    // Exercise both imported assignments on the Microsoft ABI.
     using S = service::Scale;
     using Copy = S &(S::*)(const S &);
     using Move = S &(S::*)(S &&);
@@ -92,7 +102,6 @@ int main() {
       return 8;
     if (&(scale.*move)(S(6)) != &scale || scale.apply(7) != 42)
       return 9;
-#endif
   }
   if (Counter::active != 0)
     return 6;

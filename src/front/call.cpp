@@ -63,6 +63,10 @@ bool evaluate_object(Expr object, const Variable *self) {
 Record *Parser::member_owner(Record *r, const string &name, Loc loc,
                              bool as_template, bool fixed_bases,
                              LookupKind kind) const {
+  // [class.copy.assign] Every class declares an assignment operator,
+  // including classes without an explicit operator in the lookup table.
+  if (name == "operator=" && !as_template && kind != LookupKind::TypeOnly)
+    return r;
   // [temp.local] The injected name of a base specialization is
   // available through the derived class even without a nested alias.
   if (r->name == name || r->name.ends_with("::" + name) ||
@@ -415,7 +419,7 @@ Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
   return result;
 }
 Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
-                    bool read_arguments, Ty conversion) {
+                    bool read_arguments, Ty conversion, Ty qualifier) {
   if (arrow)
     object = deref(arrow_pointer(object, loc), loc);
   if (!object->type || !object->type->object())
@@ -427,7 +431,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   bool qualified_call = !scope_of(name).empty();
   // [class.copy.assign] The implicitly declared assignment hides base
   // assignments even when no member has been entered in the method table.
-  bool assignment = unqualified(name) == "operator=" && is("(");
+  bool assignment = unqualified(name) == "operator=";
   Record *owner_type = nullptr;
   auto adjust = [&](Record *base) {
     auto delta = member_offset(record, base, name, naming);
@@ -445,8 +449,11 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     object->access_through = through;
   };
   if (qualified_call) {
-    auto selected =
-        lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
+    // qualified_id may already have resolved a dependent qualifier. Do
+    // not look up its substituted spelling again at the definition point.
+    auto selected = qualifier ? qualifier
+                              : lookup_type(scope_of(name), false, nullptr,
+                                            LookupKind::TypeOnly);
     if (!selected || !selected->object())
       diagnostic(loc, "invalid member qualifier");
     naming = owner_type = selected->record;
@@ -1277,6 +1284,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
     auto set = spliced ? Overloads{callee->fn}
                : block ? block->functions
                        : candidates(name);
+    if (object && object->type->object() && !explicit_list.specified &&
+        !spliced && !block && name.ends_with("::operator="))
+      ctx.include_assignments(object->type->record, set);
     if (auto extra = additional_sets.find(callee);
         extra != additional_sets.end()) {
       for (auto &path : extra->second)

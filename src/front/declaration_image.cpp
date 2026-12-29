@@ -3738,7 +3738,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             auto btype = reader.pattern(mrow.at("base"), entry.parameters);
             require(btype.layers.empty() && btype.cv == DependentType::Cv{});
             auto &name = mrow.at("name").str();
-            identifier(name, dialect);
             auto kind = MemberUsingKind::Name;
             if (!mrow.get("constructor").null() &&
                 mrow.at("constructor").boolean())
@@ -3747,6 +3746,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               require(kind == MemberUsingKind::Name);
               kind = MemberUsingKind::Type;
             }
+            identifier(name, dialect, kind == MemberUsingKind::Name);
             body.member_usings.push_back(
                 {std::move(btype), name, site(mrow), read_access(mrow), kind});
           }

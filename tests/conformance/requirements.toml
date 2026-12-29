@@ -7165,6 +7165,84 @@ positive = ["templates/delayed-member-value-result"]
 negative = ["diagnostics/delayed-member-deduction", "diagnostics/delayed-member-immediate", "diagnostics/delayed-member-exception-spec", "diagnostics/delayed-member-evaluated-default", "diagnostics/delayed-member-early-layout"]
 boundary = ["templates/delayed-member-other-operation"]
 
+[using-implicit-assignment-base]
+clause = "namespace.udecl"
+claim = "A class using-declaration brings implicit base copy and move assignments into the overload set and preserves their result type."
+support = "partial"
+positive = ["language/using-assignment-lvalue", "language/using-assignment-named", "language/using-assignment-temporary", "language/using-assignment-xvalue", "language/using-assignment-result", "language/using-assignment-alias"]
+negative = ["diagnostics/using-assignment-hidden", "diagnostics/using-assignment-named-hidden", "diagnostics/using-assignment-unrelated", "diagnostics/using-assignment-missing"]
+boundary = ["language/using-assignment-empty", "language/using-assignment-qualified", "language/using-assignment-single"]
+
+[using-implicit-assignment-derived]
+clause = "class.copy.assign"
+claim = "Declaring a base assignment with using does not suppress derived transfer operators and matching inherited signatures are hidden."
+support = "partial"
+positive = ["language/using-assignment-copy", "language/using-assignment-named-copy", "language/using-assignment-move", "language/using-assignment-named-move", "language/using-assignment-copy-hides", "language/using-assignment-move-hides"]
+negative = ["diagnostics/using-assignment-deleted-base"]
+boundary = ["language/using-assignment-repeated", "language/using-assignment-defaulted", "language/using-assignment-deleted-derived"]
+
+[using-implicit-assignment-path]
+clause = "namespace.udecl"
+claim = "Resolve assignment using-declarations along accessible base paths with the correct receiver adjustment."
+support = "partial"
+positive = ["language/using-assignment-multiple", "language/using-assignment-chain", "language/using-assignment-offset", "language/using-assignment-private-base"]
+negative = ["diagnostics/using-assignment-intermediate", "diagnostics/using-assignment-private-using", "diagnostics/using-assignment-private-declaration", "diagnostics/using-assignment-private-chain"]
+boundary = ["language/using-assignment-virtual"]
+
+[using-implicit-assignment-overload]
+clause = "over.match.oper"
+claim = "Resolve introduced implicit assignments alongside ordinary operators, user conversions, templates and deleted overloads."
+support = "partial"
+positive = ["language/using-assignment-derived-extra", "language/using-assignment-base-extra", "language/using-assignment-replacement", "language/using-assignment-template-fallback", "language/using-assignment-conversion", "language/using-assignment-sibling"]
+negative = ["diagnostics/using-assignment-deleted-replacement"]
+boundary = ["language/using-assignment-deleted-rvalue", "language/using-assignment-deleted-lvalue"]
+
+[using-implicit-assignment-source]
+clause = "class.copy.assign"
+claim = "Derive implicit assignment parameters, deletion and exception specifications from subobjects before introducing the base operators."
+support = "partial"
+positive = ["language/using-assignment-noexcept", "language/using-assignment-const-source", "language/using-assignment-mutable-source", "language/using-assignment-move-only"]
+negative = ["diagnostics/using-assignment-const-rejected", "diagnostics/using-assignment-move-only-copy", "diagnostics/using-assignment-receiver"]
+boundary = ["language/using-assignment-destructor"]
+
+[using-implicit-assignment-address]
+clause = "over.over"
+claim = "Select a callable implicit assignment by target member-pointer type and retain its declaring class and identity."
+support = "partial"
+positive = ["language/using-assignment-base-address", "language/using-assignment-using-address", "language/using-assignment-derived-address", "language/using-assignment-base-move-address", "language/using-assignment-derived-move-address", "language/using-assignment-identity"]
+negative = ["diagnostics/using-assignment-hidden-address"]
+boundary = ["language/using-assignment-converted-address"]
+
+[using-implicit-assignment-dependent]
+clause = "temp.inst"
+claim = "Instantiate dependent base assignments and resolve the selected overload during constant evaluation, in requirements and in generic lambdas."
+support = "partial"
+positive = ["templates/using-assignment-dependent", "templates/using-assignment-recursion", "templates/using-assignment-specialization", "templates/using-assignment-generic-lambda"]
+boundary = ["templates/using-assignment-constant", "templates/using-assignment-concept"]
+
+[using-implicit-assignment-throw]
+clause = "except.handle"
+claim = "A throwing subobject assignment in a defaulted copy or move reaches the active handler through named, inherited and indirect calls."
+support = "partial"
+positive = ["language/using-assignment-propagate", "language/using-assignment-defaulted-throw", "language/using-assignment-direct-defaulted", "language/using-assignment-named-throw", "language/using-assignment-indirect-throw", "language/using-assignment-move-throw", "language/using-assignment-delegated-throw", "language/using-assignment-nested-throw", "language/using-assignment-update-throw", "language/using-assignment-literal-throw", "language/using-assignment-first-call"]
+boundary = ["language/using-assignment-direct-implicit", "language/using-assignment-cast-throw", "language/using-assignment-qualified-throw", "language/using-assignment-fallthrough", "language/using-assignment-effects", "language/using-assignment-once"]
+
+[using-assignment-qualified-call]
+clause = "class.copy.assign"
+claim = "For a qualified call of an assignment operator select only the named base subobject, including calls with parentheses and a derived argument."
+support = "partial"
+positive = ["language/using-assignment-qualified-derived", "language/using-assignment-qualified-derived-move", "language/using-assignment-pointer", "language/using-assignment-chaining", "language/using-assignment-parenthesized", "language/using-assignment-explicit-path", "language/using-assignment-derived-qualifier", "language/using-assignment-in-class", "language/using-assignment-self-qualified", "language/using-assignment-user-qualified"]
+negative = ["diagnostics/using-assignment-base-result", "diagnostics/using-assignment-volatile", "diagnostics/using-assignment-temporary-hidden"]
+boundary = ["language/using-assignment-explicit-this", "language/using-assignment-normal-call", "language/using-assignment-deduced-address", "language/using-assignment-reference-type", "language/using-assignment-parenthesized-no-using", "language/using-assignment-derived-parentheses"]
+
+[using-assignment-qualifier-substitution]
+clause = "temp.dep"
+claim = "Retain the selected base type in an explicit qualification after substituting a later-declared template argument."
+support = "partial"
+positive = ["templates/using-assignment-dependent-qualifier", "templates/using-assignment-substituted-call", "templates/using-assignment-substituted-alias", "templates/using-assignment-substituted-self", "templates/using-assignment-substituted-pointer", "templates/using-assignment-substituted-parentheses", "templates/using-assignment-substituted-field", "templates/using-assignment-substituted-method", "templates/using-assignment-substituted-object", "templates/using-assignment-substituted-template"]
+negative = ["diagnostics/using-assignment-non-member-qualifier"]
+boundary = ["templates/using-assignment-substituted-local", "templates/using-assignment-substituted-ref", "templates/using-assignment-substituted-cast"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

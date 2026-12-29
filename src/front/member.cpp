@@ -252,6 +252,8 @@ Expr Parser::member_address(Ty type, const string &id, Loc loc) {
     return e;
   }
   auto set = candidates(key);
+  if (id == "operator=")
+    ctx.include_assignments(parent, set);
   if (!set.empty()) {
     std::erase_if(set, [&](Function *m) { return !eligible(m); });
     if (set.empty())

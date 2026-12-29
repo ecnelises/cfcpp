@@ -201,9 +201,13 @@ void emit_exceptions(Context &ctx, ir::Module &module, bool eval) {
     return;
   module.data.push_back(
       {terminate_name, string(8, 0), 8, false, false, {}, true});
+  // The body of a defaulted copy or move is a placeholder. Lower::transfer
+  // emits its subobject calls during lowering, so walking children cannot
+  // discover their effects. Use the computed exception specification here.
   for (auto &fn : ctx.functions)
     fn.can_propagate =
-        !fn.no_throw && ((!fn.body && !fn.c_link) || fn.contracts);
+        !fn.no_throw && ((!fn.body && !fn.c_link) || fn.contracts ||
+                         (fn.defaulted && transfer_member(fn)));
   bool changed;
   do {
     changed = false;

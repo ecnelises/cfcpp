@@ -110,11 +110,10 @@ void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
 void Parser::export_special_members(Record &r) {
   auto make = [&](bool ctor, bool dtor, bool no_throw, Ty param = nullptr) {
     auto &f = ctx.functions.emplace_back();
-    f.name = r.name + "::" + (dtor ? "~" : "") +
-             (ctor || dtor ? unqualified(r.name) : "operator=");
+    f.name = r.name + "::" + (dtor ? "~" : "") + unqualified(r.name);
     f.loc = r.loc;
     f.owner = &r;
-    f.result = ctor || dtor ? ty[K::Void] : ty.ref(r.type);
+    f.result = ty[K::Void];
     f.ctor = ctor;
     f.dtor = dtor;
     f.defined = f.weak = f.inline_decl = f.defaulted = true;
@@ -152,17 +151,25 @@ void Parser::export_special_members(Record &r) {
       emit(f);
     }
   }
+  // Share the callable identities used for explicit assignment calls and
+  // pointers to members. A second synthesized definition would duplicate
+  // the export when the same unit also names the operator.
+  Overloads implicit;
+  ctx.include_assignments(&r, implicit);
+  for (auto f : implicit)
+    if (!f->is_deleted)
+      emit(f);
   for (bool assign : {false, true}) {
     for (bool move : {false, true}) {
       auto plan = transfer_for(r.type, assign, move, false);
       if (plan.deleted || plan.move != move || (!assign && plan.trivial))
         continue;
       auto f = plan.selected;
-      if (f && !f->defaulted_first())
+      if ((!f && assign) || (f && !f->defaulted_first()))
         continue;
       if (!f) {
         auto src = ty.ref(ty.qualify(r.type, plan.const_source), move);
-        f = make(!assign, false, plan.no_throw, src);
+        f = make(true, false, plan.no_throw, src);
       }
       emit(f);
     }

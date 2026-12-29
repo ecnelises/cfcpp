@@ -1,4 +1,5 @@
 #include "front/assignment.hpp"
+#include <algorithm>
 
 namespace cf::front {
 namespace {
@@ -36,6 +37,17 @@ bool accepts_const(const Record &record, bool assignment) {
   }
   return true;
 }
+// [namespace.udecl] The assignment implicitly declared in the derived
+// class hides a matching base declaration. Compare the source parameter,
+// without discarding other overloads introduced by the same using.
+void hide_matching_assignment(Overloads &set, Record *record, Ty source) {
+  std::erase_if(set, [&](Function *fn) {
+    return fn->owner != record && fn->implicit_object() &&
+           !fn->function_template && !fn->is_const && !fn->is_volatile &&
+           !fn->variadic && fn->params.size() == 1 &&
+           fn->params.front()->type == source;
+  });
+}
 } // namespace
 
 void complete_copy_parameters(Record &r) {
@@ -66,6 +78,8 @@ SpecialMemberCandidates::SpecialMemberCandidates(TypeSystem &types, Ty type,
   copy.owner = record;
   copy.ctor = !assignment;
   copy.params.push_back(&copy_source);
+  if (assignment)
+    hide_matching_assignment(candidates, record, copy_source.type);
   candidates.push_back(&copy);
   if (!suppress_move) {
     auto plan = transfer_for(type, assignment, true, false);
@@ -74,8 +88,47 @@ SpecialMemberCandidates::SpecialMemberCandidates(TypeSystem &types, Ty type,
       move.owner = record;
       move.ctor = !assignment;
       move.params.push_back(&move_source);
+      if (assignment)
+        hide_matching_assignment(candidates, record, move_source.type);
       candidates.push_back(&move);
     }
+  }
+}
+
+void Context::include_assignments(Record *record, Overloads &set) {
+  if (!record->complete)
+    return;
+  auto [it, fresh] = assignment_members.try_emplace(record);
+  if (fresh) {
+    auto t = record->type;
+    SpecialMemberCandidates implicit(types, t, SpecialOperation::Assign, {});
+    for (auto candidate : implicit.all()) {
+      auto source = candidate->params.front()->type;
+      auto plan = declared_transfer(t, true, source->k == K::RRef,
+                                    source->elem->is_const);
+      auto &fn = functions.emplace_back();
+      fn.name = record->name + "::operator=";
+      fn.loc = record->loc;
+      fn.owner = record;
+      fn.result = types.ref(t);
+      fn.self = variable("this", types.ptr(t), fn.loc, Storage::Parameter);
+      fn.params.push_back(variable("", source, fn.loc, Storage::Parameter));
+      fn.is_deleted = plan.deleted;
+      fn.defined = fn.constant = !plan.deleted;
+      fn.no_throw = plan.no_throw;
+      fn.weak = fn.inline_decl = fn.defaulted = true;
+      fn.symbol = mangle(fn);
+      // A Microsoft class import includes the compiler-generated entries.
+      // Keep the definition available for constant evaluation only.
+      if (!fn.is_deleted && record->dll == DllStorage::Import &&
+          opt.target.abi == Target::MSVC)
+        dll_linkage(fn.symbol, record->dll, fn.loc, false, false);
+      it->second.push_back(&fn);
+    }
+  }
+  for (auto fn : it->second) {
+    hide_matching_assignment(set, record, fn->params.front()->type);
+    set.push_back(fn);
   }
 }
 } // namespace cf::front

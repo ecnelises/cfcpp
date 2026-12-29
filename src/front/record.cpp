@@ -325,8 +325,12 @@ void Parser::merge_members(Record &r) {
     for (auto &entry : imports) {
       auto source = entry.declaring->name + "::" + id;
       if (auto found = ctx.overloads.find(source);
-          found != ctx.overloads.end()) {
-        auto &members = found->second;
+          found != ctx.overloads.end() || id == "operator=") {
+        Overloads members;
+        if (found != ctx.overloads.end())
+          members = found->second;
+        if (id == "operator=")
+          ctx.include_assignments(entry.declaring, members);
         auto &set = ctx.overloads[dest];
         for (auto method : members) {
           auto hides = [&](Function *decl) {

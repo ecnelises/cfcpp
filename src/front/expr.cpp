@@ -685,7 +685,15 @@ Expr Parser::primary() {
     need(")");
     return ctx.make(N::Trap, t.loc, ty[K::Void]);
   }
+  Qualifier qualifier;
   auto named_expression = [&](const string &name, const MemberId &component) {
+    // An implicit assignment has no ordinary declaration to find. Keep
+    // the substituted qualifier even when the base was declared later.
+    if (self && qualifier.type && qualifier.type->object() &&
+        unqualified(name) == "operator=" && !component.template_keyword &&
+        !is("<"))
+      return member(id_expression(self, t.loc), name, t.loc, true, true,
+                    nullptr, qualifier.type);
     auto first = pos;
     auto use = named(name, t.loc);
     if (component.template_keyword && pos == first)
@@ -697,8 +705,9 @@ Expr Parser::primary() {
        (is("decltype") && followed_by_scope()))) {
     auto start = pos;
     MemberId named_component;
-    auto name = qualified_id(true, nullptr, &named_component);
-    if (lookup(name) || !candidates(name).empty())
+    auto name = qualified_id(true, nullptr, &named_component, &qualifier);
+    if (lookup(name) || !candidates(name).empty() ||
+        (self && unqualified(name) == "operator="))
       return named_expression(name, named_component);
     // A dependent qualifier can name a base specialization. Route its
     // non-static data members through the ordinary implicit object and
@@ -800,7 +809,7 @@ Expr Parser::primary() {
   if (!t.id() && !is("::"))
     error("expected an expression");
   MemberId component;
-  auto name = qualified_id(true, nullptr, &component);
+  auto name = qualified_id(true, nullptr, &component, &qualifier);
   return named_expression(name, component);
 }
 Expr Parser::postfix(Expr e) {
@@ -844,12 +853,14 @@ Expr Parser::postfix(Expr e) {
       auto object = e->type && e->type->object() ? e->type->record : nullptr;
       if (object)
         complete_class(e->type, t.loc);
-      auto id = qualified_id(true, object, &selected);
+      Qualifier qualifier;
+      auto id = qualified_id(true, object, &selected, &qualifier);
       if (selected.destructor)
         e = explicit_destructor(e, false, t.loc, &selected);
       else {
         auto start = pos;
-        e = member(e, id, t.loc, false, true, selected.conversion);
+        e = member(e, id, t.loc, false, true, selected.conversion,
+                   qualifier.type);
         // [temp.names] After 'template', '<' cannot start a comparison.
         // A non-template member is a substitution failure in a requirement.
         if (selected.template_keyword && start == pos)
