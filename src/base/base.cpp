@@ -113,9 +113,9 @@ Result<Target> Target::parse(string name) {
 Result<Dialect> Dialect::parse(string_view s) {
   if (s == "future" || s == "c++future")
     return Dialect{26, true};
-  if (s == "20" || s == "c++20")
+  if (s == "20" || s == "c++20" || s == "c++2a")
     return Dialect{20};
-  if (s == "23" || s == "c++23")
+  if (s == "23" || s == "c++23" || s == "c++2b")
     return Dialect{23};
   if (s == "26" || s == "c++26" || s == "c++2c")
     return Dialect{26};

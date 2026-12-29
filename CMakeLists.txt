@@ -159,7 +159,7 @@ if(WIN32)
   endif()
 endif()
 
-set(CFCPP_TOOL_SYMLINKS cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check)
+set(CFCPP_TOOL_SYMLINKS cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check cfcpp-cl)
 foreach(_tool ${CFCPP_TOOL_SYMLINKS})
   if(WIN32)
     add_custom_command(TARGET cfcpp POST_BUILD

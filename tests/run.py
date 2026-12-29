@@ -38,6 +38,84 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_cl_arguments(self):
+        with tempfile.TemporaryDirectory(prefix="cfcpp switches ") as tmp:
+            base = Path(tmp)
+            (base / "inc dir").mkdir()
+            (base / "inc dir" / "config.hpp").write_text(
+                "#if !defined(_WIN64) || !defined(_MT) || !defined(_DLL) || defined(OLD)\n"
+                "#error wrong environment\n#endif\nstatic_assert(VALUE == 42);\n")
+            src = base / "a.b file.cpp"
+            src.write_text('#include "config.hpp"\nint answer() { return VALUE; }\n')
+            other = base / "client.cpp"
+            other.write_text("int answer(); int main() { return answer(); }\n")
+            opts = ["/nologo", "/MD", "/EHsc", "/GR", "/utf-8", "/permissive-",
+                    "/Zc:__cplusplus", "/I", "inc dir", "/DVALUE=42", "/D", "OLD", "/UOLD"]
+            for flag, value in [("20", 202002), ("23preview", 202302), ("latest", 202400)]:
+                out = tool("", "--driver-mode=cl", *opts, "/std:c++" + flag, "/Zs", "-",
+                           input=f"static_assert(__cplusplus >= {value}L);", cwd=base)
+                self.assertEqual(out, "")
+            output = base / "obj dir"
+            output.mkdir()
+            args = [*opts, "/O2", "/std:c++20", "/c", src.name, other.name,
+                    "/Fo" + output.name + os.sep]
+            (base / "options file.rsp").write_text(subprocess.list2cmdline(args),
+                                                   encoding="utf-8-sig")
+            tool("cl", "@options file.rsp", cwd=base)
+            for path in (output / "a.b file.obj", output / "client.obj"):
+                self.assertEqual(path.read_bytes()[:2], b"\x64\x86")
+            tool("", "--driver-mode=cl", *opts, "/Od", "/c", src.name,
+                 "/Fo:single unit", cwd=base)
+            self.assertEqual((base / "single unit.obj").read_bytes()[:2], b"\x64\x86")
+            (base / "old.c").write_text("template<class T> struct A {};\n")
+            self.assertIn("E.driver.cl", tool("cl", "/Zs", "old.c", ok=False, cwd=base))
+            tool("cl", "/Zs", "/TP", "old.c", cwd=base)
+
+    def test_driver_rejects_unsupported_modes(self):
+        self.assertIn("unsupported driver mode", tool("", "--driver-mode=c", ok=False))
+        for flags in (["/TC"], ["/MT"], ["/MDd"], ["/GR-"], ["/Zi"], ["/W4"],
+                      ["/WX"], ["/std:c++17"], ["/Fo", "/c"], ["/link", "/DEBUG"],
+                      ["/c", "/Fofile", "-o", "other"], ["/c", "/Feprogram"],
+                      ["/c", "a.cpp", "b.cpp", "/Foone.obj"], ["--target=vm"]):
+            with self.subTest(flags=flags):
+                error = tool("", "--driver-mode=cl", *flags, ok=False)
+                self.assertIn("E.driver.", error)
+
+    def test_response_and_multiple_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            src = base / "name one.cpp"
+            code = "static_assert(VALUE == 42); int f() {return VALUE;}\n"
+            src.write_text(code)
+            (base / "two.cpp").write_text("int f(); int main(){return f();}\n")
+            (base / "options").write_text("-std=c++2a -x c++ -D VALUE=42\n")
+            rsp = base / "sources.rsp"
+            rsp.write_text("@options 'name one.cpp' two.cpp")
+            tool("", "--driver-mode=g++", "--target=x86_64-windows", "-c", "@sources.rsp",
+                 cwd=base)
+            for path in (base / "name one.obj", base / "two.obj"):
+                self.assertEqual(path.read_bytes()[:2], b"\x64\x86")
+            tool("", "-std=c++2b", "-S", "-DVALUE=42", src.name, "two.cpp", cwd=base)
+            self.assertTrue(all((base / path).stat().st_size for path in ("name one.s", "two.s")))
+            tool("", "-fsyntax-only", "-DVALUE=42", src, cwd=base)
+            tool("", "-fsyntax-only", "--", "two.cpp", cwd=base)
+            self.assertIn("E.driver.response", tool("cl", "@sources.rsp", cwd=base, ok=False))
+            for invalid in ("@sources.rsp", '"bad', "a\0b", "@missing"):
+                rsp.write_text(invalid)
+                self.assertIn("E.driver.response", tool("", "@sources.rsp", cwd=base, ok=False))
+            rsp.write_text("-c -DVALUE=42 name\\ one.cpp")
+            for path in (src.name, "./sources.rsp"):
+                self.assertIn("E.driver.output", tool("", "@sources.rsp", "-o", path,
+                                                       cwd=base, ok=False))
+            self.assertEqual(src.read_text(), code)
+            self.assertEqual(rsp.read_text(), "-c -DVALUE=42 name\\ one.cpp")
+            (base / "sub").mkdir()
+            (base / "sub" / "same.cpp").write_text("int x;\n")
+            (base / "same.cpp").write_text("int y;\n")
+            self.assertIn("E.driver.output",
+                          tool("cl", "/c", "same.cpp", "sub/same.cpp", cwd=base, ok=False))
+            self.assertFalse((base / "same.obj").exists())
+
     def test_records_example(self):
         source = ROOT / "examples/records.cpp"
         expected = "1 lime\n3 apple\n3 olive\n"

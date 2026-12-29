@@ -18,9 +18,56 @@ Result<int> compile(const Options &opt) {
         same_path(opt.project, opt.windows_manifest, opt.module_output))
       return failure("use distinct manifest and output paths", "E.driver.pe");
   }
+  if ((opt.action == Object || opt.action == Assembly) &&
+      opt.inputs.size() > 1 && opt.output.empty() &&
+      opt.module_output.empty() && !opt.export_definitions && !opt.gc_ir &&
+      opt.tool == "cfcpp") {
+    // -c and /c compile each translation unit independently. Check the
+    // complete output set before writing even the first object.
+    vector<string> outputs;
+    for (auto &src : opt.inputs) {
+      if (src == "-")
+        return failure("use a single source with standard input");
+      auto unit = opt;
+      unit.inputs = {src};
+      auto path = native_output(unit, unit.target);
+      if (!unit.cl_object.empty())
+        path = (fs::path(unit.cl_object) / path).string();
+      auto same = [&](const string &other) {
+        return same_path(opt.project, path, other);
+      };
+      if (std::ranges::any_of(outputs, same) ||
+          std::ranges::any_of(opt.response_files, same) ||
+          std::ranges::any_of(opt.inputs, same))
+        return failure("conflicting output '" + path + "'", "E.driver.output");
+      outputs.push_back(std::move(path));
+    }
+    for (size_t i = 0; i < opt.inputs.size(); ++i) {
+      auto unit = opt;
+      unit.inputs = {opt.inputs[i]};
+      unit.output = outputs[i];
+      auto status = compile(unit);
+      if (!status || *status)
+        return status;
+    }
+    return 0;
+  }
   if (opt.inputs.size() != 1 && opt.action != Link && opt.action != Check &&
       opt.action != Vm && opt.action != EmitIR && opt.action != Analyze)
     return failure("expected one source for this output mode");
+  if (opt.action == Object || opt.action == Assembly ||
+      (opt.action == Link && !opt.shared)) {
+    auto output = native_output(opt, opt.target);
+    if (output != "-") {
+      auto same = [&](const string &src) {
+        return same_path(opt.project, output, src);
+      };
+      if (std::ranges::any_of(opt.inputs, same) ||
+          std::ranges::any_of(opt.response_files, same))
+        return failure("conflicting output '" + output + "'",
+                       "E.driver.output");
+    }
+  }
   if (!opt.module_output.empty() || opt.export_definitions) {
     auto output =
         opt.action == Object ? native_output(opt, opt.target) : opt.output;

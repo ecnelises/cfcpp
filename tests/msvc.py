@@ -13,6 +13,44 @@ from backend import large_coff
 from windows import run
 
 
+def check_driver_mode(compiler, reference, librarian):
+    # Run the same switches through both drivers. In each direction the
+    # consumer is compiled and linked by the other compiler.
+    with tempfile.TemporaryDirectory(prefix="cfcpp cl options ") as tmp, chdir(tmp):
+        alias = compiler.with_name("cfcpp-cl.exe")
+        includes = Path("demo include")
+        includes.mkdir()
+        (includes / "value.hpp").write_text(
+            "#if defined(OLD) || __cplusplus < 202002L || !defined(_DLL)\n"
+            "#error unexpected configuration\n#endif\n"
+            "template<class T> concept Addable = requires(T x) { x + x; };\n"
+            "template<Addable T> T twice(T x) { return x + x; }\n"
+            "int calculate(int);\n")
+        Path("source file.cpp").write_text(
+            '#include "value.hpp"\nint calculate(int x) { return twice(x) + FACTOR; }\n')
+        Path("client.cpp").write_text(
+            '#include "value.hpp"\nint main() { return calculate(20); }\n')
+        exe = Path("answer.exe").resolve()
+        archive = Path("library dir") / "provider.lib"
+        archive.parent.mkdir()
+        for level in ("/Od", "/O2"):
+            flags = ["/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD", "/EHsc",
+                     "/Zc:__cplusplus", level, "/I", includes, "/DFACTOR=2", "/DOLD", "/UOLD"]
+            for provider, client in ((alias, reference), (reference, alias)):
+                args = [*flags, "/c", "source file.cpp", "/Foprovider.obj"]
+                Path("options file.rsp").write_text(subprocess.list2cmdline(args))
+                run(provider, "@options file.rsp")
+                run(client, *flags, "client.cpp", "provider.obj", "/Fe" + exe.name)
+                run(exe, expected=42)
+                run(librarian, "/nologo", "/out:" + str(archive), "provider.obj")
+                run(client, *flags, "client.cpp", archive.name, "/link",
+                    "/LIBPATH:" + str(archive.parent), "/OUT:" + exe.name, "/MACHINE:X64")
+                run(exe, expected=42)
+            run(compiler, "--driver-mode=cl", *flags, "client.cpp", "source file.cpp",
+                "/Fe" + exe.name)
+            run(exe, expected=42)
+
+
 def check_bigobj(compiler, reference):
     client = Path(__file__).resolve().parent / "abi" / "bigobj.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp bigobj ") as tmp, chdir(tmp):
@@ -392,6 +430,8 @@ if __name__ == "__main__":
     parser.add_argument("--reference", default="cl.exe")
     parser.add_argument("--lib", default="lib.exe")
     args = parser.parse_args()
+    check_driver_mode(args.compiler.resolve(), args.reference, args.lib)
+    print("8 mixed and 2 cfcpp x64 executions using CL options passed")
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
     check_module_linkage(args.compiler.resolve(), args.reference)

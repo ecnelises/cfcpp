@@ -16,7 +16,7 @@ NATIVE_SOURCES := $(filter src/backend/% src/tools/%,$(SOURCES))
 CORE_OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(CORE_SOURCES))
 NATIVE_OBJECTS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(NATIVE_SOURCES))
 CORE := $(BUILD)/lib/libcfcpp.a
-TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check
+TOOLS := cfcpp-fe cfcpp-opt cfcpp-codegen cfcpp-vm cfcpp-scan-deps cfcpp-check cfcpp-cl
 BIN := $(BUILD)/bin
 
 .PHONY: all clean test check install regression conformance conformance-all conformance-strict numeric future

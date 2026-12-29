@@ -2,6 +2,7 @@
 #include "front/pp.hpp"
 #include "ir/ir.hpp"
 #include "ir/vm.hpp"
+#include "tools/arguments.hpp"
 #include "tools/link.hpp"
 #include "tools/options.hpp"
 #include <algorithm>
@@ -23,6 +24,10 @@ namespace {
 string usage() {
   return R"(cfcpp 0.1 (experimental)
   cfcpp [options] source.cpp... [-o file]
+  cfcpp-cl or cfcpp --driver-mode=cl  Windows x64 /MD option subset
+    /std:c++20|c++23preview|c++latest /Od /O1 /O2 /c /Fo /Fe /Zs /I /D /U
+    /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
+  @file  text response file (GNU quoting or CL quoting in CL mode)
   cfcpp --request [job.json|-]  read one cfcpp.request/1, write cfcpp.result/1
   cfcpp --replay [result.json|-]  rerun and compare a saved check or run
   cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp...
@@ -59,9 +64,9 @@ string usage() {
 )";
 }
 } // namespace
-Result<void> Options::parse(int argc, char **argv) {
+Result<void> Options::parse(int count, char **raw) {
   vector<string> requested, resolutions;
-  tool = fs::path(argv[0]).filename().string();
+  tool = fs::path(raw[0]).filename().string();
 #ifdef _WIN32
   for (char &c : tool)
     if (c >= 'A' && c <= 'Z')
@@ -69,14 +74,19 @@ Result<void> Options::parse(int argc, char **argv) {
   if (tool.ends_with(".exe"))
     tool.resize(tool.size() - 4);
 #endif
-  string_view first = argc >= 2 ? argv[1] : "";
+  string_view first = count >= 2 ? raw[1] : "";
   if (tool == "cfcpp" && (first == "--request" || first == "--replay")) {
-    if (argc > 3)
+    if (count > 3)
       return failure("expected one JSON file or standard input");
     action = first == "--replay" ? Action::Replay : Action::Request;
-    inputs.push_back(argc == 3 ? argv[2] : "-");
+    inputs.push_back(count == 3 ? raw[2] : "-");
     return {};
   }
+  auto normalized = driver_arguments(*this, count, raw);
+  if (!normalized)
+    return std::unexpected(std::move(normalized).error());
+  auto &argv = *normalized;
+  auto argc = argv.size();
   if (tool == "cfcpp-opt") {
     action = Action::Optimize;
     level = 2;
@@ -92,18 +102,18 @@ Result<void> Options::parse(int argc, char **argv) {
     action = Action::Check;
     json = true;
   }
-  for (int i = 1; i < argc && string_view(argv[i]) != "--"; ++i)
+  for (size_t i = 1; i < argc && string_view(argv[i]) != "--"; ++i)
     if (string_view(argv[i]) == "--json" || string_view(argv[i]) == "--batch" ||
         string_view(argv[i]) == "-fdiagnostics-format=json")
       json = true;
-  for (int i = 1; i < argc; ++i) {
+  for (size_t i = 1; i < argc; ++i) {
     string a = argv[i];
     // Normalize options taking a separate argument before dispatch. This
     // keeps a missing argument on the ordinary diagnostic path.
-    if (a == "-o" || a == "-I" || a == "-isystem" || a == "-idirafter" ||
-        a == "-D" || a == "-U" || a == "-L" || a == "-l" || a == "--entry" ||
-        a == "--proposal" || a == "--resolution" || a == "--target" ||
-        a == "--module-file" || a == "--module-path" ||
+    if (a == "-o" || a == "-x" || a == "-I" || a == "-isystem" ||
+        a == "-idirafter" || a == "-D" || a == "-U" || a == "-L" || a == "-l" ||
+        a == "--entry" || a == "--proposal" || a == "--resolution" ||
+        a == "--target" || a == "--module-file" || a == "--module-path" ||
         a == "--module-output" || a == "--odr-output" || a == "--implib" ||
         a == "-target") {
       if (++i >= argc)
@@ -152,6 +162,8 @@ Result<void> Options::parse(int argc, char **argv) {
       pretty = true;
     else if (a == "-v" || a == "--verbose")
       verbose = true;
+    else if (a == "-xc++" || a == "-xnone")
+      force_cpp = a == "-xc++";
     else if (a.starts_with("-o"))
       output = a.substr(2);
     else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3")
@@ -449,7 +461,7 @@ Result<void> Options::parse(int argc, char **argv) {
         break;
       }
   }
-  return {};
+  return finish_arguments(*this);
 }
 Result<int> Options::send(string_view data) const {
   return write_file(output.empty() ? "-" : output, data).transform([] {

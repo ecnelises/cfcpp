@@ -35,6 +35,9 @@ struct Options : CompileRequest {
   }
   string tool;
   Action action = Action::Link;
+  bool cl_mode = false, force_cpp = false, ignore_env = false;
+  string cl_object, cl_image;
+  vector<string> response_files;
   string output;
   bool json = false, pretty = false, verbose = false;
   bool target_set = false, std_set = false;

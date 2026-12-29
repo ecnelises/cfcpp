@@ -203,6 +203,7 @@ Result<string> import_library(const Options &opt, Target target) {
       return same_path(opt.project, outputs[i], other);
     };
     if (outputs[i] == "-" || std::ranges::any_of(opt.inputs, aliases) ||
+        std::ranges::any_of(opt.response_files, aliases) ||
         std::any_of(outputs.begin(), outputs.begin() + i, aliases) ||
         aliases(opt.module_output) || aliases(opt.odr_output))
       return failure("use distinct DLL, import library, export and input paths",
