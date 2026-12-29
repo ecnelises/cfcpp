@@ -20,6 +20,7 @@ struct CompileRequest {
   fs::path resources, sysroot;
   bool freestanding = false, nostdinc = false, nostdlib = false;
   bool eager_library = false, stacktrace = false, scanning = false;
+  bool ms_extensions = false;
   bool cross_linux = false;
   // The driver or embedding application selects the link runtime.
   // Core compilation never queries the host process or installed SDK.

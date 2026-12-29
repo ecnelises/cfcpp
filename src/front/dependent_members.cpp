@@ -212,8 +212,8 @@ void Parser::instantiate_fields(const Template &def,
     record.using_enums.push_back({ue.type, ue.loc, ue.access});
   }
   for (auto &field : pattern.fields) {
-    auto type = require_input(
-        field.type.substitute(ctx, def, scopes.back(), record.type, this));
+    auto type = require_input(field.type.substitute_field(
+        ctx, def, scopes.back(), record.type, *this));
     auto &loc = field.loc;
     if (field.mutable_field)
       check_mutable(type, loc);
@@ -223,7 +223,8 @@ void Parser::instantiate_fields(const Template &def,
     if (type->object() && type->record->abstract)
       diagnostic(loc, "object of abstract class type '" + type->name + "'",
                  "E.class.abstract");
-    if (type->incomplete())
+    if (type->incomplete() &&
+        (field.default_value || !flexible_member(record, type)))
       diagnostic(loc, "incomplete object type '" + type->name + "'");
     auto v = ctx.variable(field.name, type, loc, Storage::Field);
     v->owner = &record;

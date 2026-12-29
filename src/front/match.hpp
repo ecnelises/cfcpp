@@ -128,7 +128,7 @@ struct TemplateMatch {
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
   static Result<Ty> form_array(Context &ctx, Ty element, Expr bound,
-                               const Loc &loc);
+                               const Loc &loc, bool field = false);
   static Ty bound_type(Context &ctx, const Scope &scope, const string &name,
                        const Loc &loc, bool as_template = false);
   static Result<Ty> member_type(Context &ctx, Ty owner, const string &name,

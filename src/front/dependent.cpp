@@ -761,12 +761,13 @@ Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
 // Completion errors in a class definition remain hard errors. An invalid
 // bound or element type can fail in the immediate substitution context.
 Result<Ty> TemplateMatch::form_array(Context &ctx, Ty element, Expr bound,
-                                     const Loc &loc) {
+                                     const Loc &loc, bool field) {
   int count = 0;
   if (bound) {
     auto value = try_constant(ctx, bound);
-    if (!value || !value->bits || value->bits > INT_MAX ||
-        (ir::sign(bound->type->ir_type()) && int64_t(value->bits) <= 0))
+    if (!value || value->bits > INT_MAX ||
+        (!value->bits && !(field && ctx.opt.ms_extensions)) ||
+        (ir::sign(bound->type->ir_type()) && int64_t(value->bits) < 0))
       return failure("array bound must be positive and representable",
                      "E.type.array", loc);
     count = int(value->bits);
@@ -1108,7 +1109,8 @@ struct Substitution {
   }
 
   Result<Ty> type(const DependentType &node,
-                  const vector<TemplateArgument> *arguments, unsigned depth) {
+                  const vector<TemplateArgument> *arguments, unsigned depth,
+                  bool field = false) {
     Ty input = nullptr;
     if (node.deduced()) {
       input = node.placeholder == DeducedType::DecltypeAuto
@@ -1238,7 +1240,8 @@ struct Substitution {
             return std::unexpected(formed.error());
           bound = *formed;
         }
-        auto array = TemplateMatch::form_array(ctx, t, bound, layer.loc);
+        auto array = TemplateMatch::form_array(
+            ctx, t, bound, layer.loc, field && &layer == &node.layers.back());
         if (!array)
           return array;
         t = *array;
@@ -1473,6 +1476,13 @@ DependentType::substitute(Context &ctx, const Template &def, const Scope &scope,
   lexical.set_access_context(def);
   return Substitution{ctx, def, scope, nullptr, self, &lexical}.type(
       *this, bindings, 0);
+}
+
+Result<Ty> DependentType::substitute_field(Context &ctx, const Template &def,
+                                           const Scope &scope, Ty self,
+                                           const Parser &access) const {
+  return Substitution{ctx, def, scope, nullptr, self, &access}.type(
+      *this, nullptr, 0, true);
 }
 
 Result<Ty> DependentType::substitute(const ValueSubstitution &env,

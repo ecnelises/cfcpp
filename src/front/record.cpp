@@ -1,5 +1,6 @@
 #include "front/allocation.hpp"
 #include "front/layout.hpp"
+#include "front/lower.hpp"
 #include "front/odr.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
@@ -398,10 +399,26 @@ void Parser::check_mutable(Ty type, const Loc &loc, bool function) const {
                "E.decl.mutable");
 }
 
+// Microsoft C4200: a trailing array with unknown bound contributes
+// element alignment and no payload. Keep its type incomplete so sizeof
+// on the array itself remains ill-formed.
+bool Parser::flexible_member(const Record &, Ty type) const {
+  return ctx.opt.ms_extensions && ctx.opt.target.windows_x64() &&
+         type->array() && !type->count && !type->elem->incomplete() &&
+         !needs_destruction(type->elem);
+}
+
 // A source declarator and a substituted field use the same checks,
 // placement and declaration order.
 void Parser::add_field(Record &record, Variable &v) {
   auto &name = v.name;
+  // Union alternatives share the same offset and can each be unbounded.
+  if (!record.is_union && !record.fields.empty()) {
+    auto prior = record.fields.back()->type;
+    if (prior->array() && !prior->count)
+      diagnostic(v.loc, "a flexible array member must be last",
+                 "E.windows.flexible");
+  }
   if (record.field(name) &&
       !(name == "_" && ctx.opt.dialect.year >= 26 && !record.anonymous_union &&
         !record.anonymous_holder(name)))

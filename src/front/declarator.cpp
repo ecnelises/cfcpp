@@ -519,7 +519,8 @@ Vars Parser::parameters(bool &variadic) {
   return params;
 }
 Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
-                              bool typedef_decl) {
+                              DeclaratorUse use) {
+  const bool typedef_decl = use == DeclaratorUse::Typedef;
   Depth guard(*this);
   Declarator d;
   d.loc = peek().loc;
@@ -579,7 +580,11 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       bounds.push_back(0);
     else {
       auto n = constant(ctx, expression());
-      if (n == 0 || n > INT_MAX)
+      // Microsoft headers also spell the outermost trailing bound [0].
+      // Keep ordinary zero-sized objects and inner bounds ill-formed.
+      bool tail = ctx.opt.ms_extensions && use == DeclaratorUse::Field &&
+                  bounds.empty() && !paren;
+      if ((!n && !tail) || n > INT_MAX)
         diagnostic(d.loc, "array bound must be positive and representable");
       bounds.push_back(int(n));
       need("]");
@@ -770,7 +775,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   if (paren) {
     size_t resume = pos;
     pos = open + 1;
-    d = declarator(d.type, parameter, abstract, typedef_decl);
+    d = declarator(d.type, parameter, abstract, use);
     need(")");
     pos = resume;
   }

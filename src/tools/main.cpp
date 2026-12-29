@@ -38,6 +38,7 @@ string usage() {
   cfcpp-check --headers [-std=c++23]
   --eager-library  check unused inline definitions in target C++ headers
   -fstacktrace     record call sites even in units without <stacktrace>
+  -fms-extensions  enable Windows x64 SDK declarations and _MSC_EXTENSIONS
   -fcontracts=ignore|observe|enforce|quick-enforce  (default enforce)
   --precompile [-o name.cfmi]  --module-file=[name=]file.cfmi
   --module-path=dir  --module-output=name.cfmi
@@ -217,6 +218,8 @@ Result<void> Options::parse(int argc, char **argv) {
       action = Action::Matrix;
     else if (a == "--eager-library")
       eager_library = true;
+    else if (a == "-fms-extensions" || a == "-fno-ms-extensions")
+      ms_extensions = a == "-fms-extensions";
     else if (a == "-fstacktrace")
       stacktrace = true;
     else if (a.starts_with("-fcontracts=")) {
@@ -342,6 +345,8 @@ Result<void> Options::parse(int argc, char **argv) {
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");
+  if (ms_extensions && !target.windows_x64())
+    return failure("-fms-extensions requires Windows x64", "E.driver.windows");
   if (!gc_ir && !keep_symbols.empty())
     return failure("--keep-symbol requires --gc-ir", "E.driver.gc");
   if (gc_ir && (shared || (tool != "cfcpp" && tool != "cfcpp-fe") ||

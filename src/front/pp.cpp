@@ -210,6 +210,8 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   if (t.os == Target::Windows) {
     add("_WIN32");
     add("_WIN64");
+    if (opt.ms_extensions)
+      add("_MSC_EXTENSIONS");
     if (t.abi == Target::MSVC) {
       add("__CFCPP_MSVC_ABI__");
       // wchar_t is always a native keyword, including with -nostdinc.
@@ -551,6 +553,8 @@ Tokens Preprocessed::parser_tokens() const {
           t.text = "inline";
         if (t.is("_unaligned"))
           t.text = "__unaligned";
+        if (t.is("__alignof") || t.is("_alignof"))
+          t.text = "alignof";
         if (t.is("_declspec"))
           t.text = "__declspec";
       }

@@ -382,8 +382,9 @@ class Parser {
   Ty deduce_variable(Ty pattern, Expr &init, bool direct, Ty &replacement,
                      const Loc &loc);
   void check_placeholder(Ty &replacement, Ty pattern, Ty type, const Loc &loc);
+  enum class DeclaratorUse { Ordinary, Typedef, Field };
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false,
-                        bool typedef_decl = false);
+                        DeclaratorUse use = DeclaratorUse::Ordinary);
   Vars parameters(bool &variadic);
   Ty record(bool define);
   Spec member_specifiers();
@@ -408,6 +409,7 @@ class Parser {
   void complete_special_members(Record &record);
   void export_special_members(Record &record);
   void add_field(Record &record, Variable &field);
+  bool flexible_member(const Record &record, Ty type) const;
   void set_bit_field_width(Variable &field, Expr width);
   void check_mutable(Ty type, const Loc &loc, bool function = false) const;
   void instantiate_members(const Template &def, const DependentClass &pattern,

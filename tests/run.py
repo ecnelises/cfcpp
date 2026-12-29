@@ -1749,6 +1749,63 @@ int main() {
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
+    def test_windows_sdk_member_extensions(self):
+        source = """
+#include <cstddef>
+#if !defined(_MSC_EXTENSIONS) || _MSC_EXTENSIONS != 1 || defined(_MSC_VER)
+#error expected the extension switch without a different compiler identity
+#endif
+typedef __declspec(dllimport) int __stdcall Binary(int, int);
+__declspec(dllexport) typedef int Number;
+int add(Number a, int b) { return a + b; }
+struct Payload { int size; double data[]; };
+struct Bytes { int size; unsigned char data[0]; };
+struct Response { int level; union { int narrow[]; long long wide[]; }; };
+struct Only { int values[]; };
+template<class T, int N> struct Tail { char type; T items[N]; };
+template<class T> struct Packet { short id; T items[]; };
+using Empty = Tail<double, 0>;
+static_assert(__alignof(Payload) == 8 && sizeof(Payload) == 8);
+static_assert(offsetof(Payload, data) == 8 && _alignof(Payload) == 8);
+static_assert(sizeof(Bytes) == 4 && offsetof(Bytes, data) == 4);
+static_assert(sizeof(Only) == 4 && sizeof(Response) == 16);
+static_assert(offsetof(Response, narrow) == 8 && offsetof(Response, wide) == 8);
+static_assert(sizeof(Empty) == 8 && offsetof(Empty, items) == 8);
+static_assert(sizeof(Tail<int, 2>) == 12 && sizeof(Packet<int>) == 4);
+int main() { Binary *f = add; return f(40, 2); }
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            flags = ("--target=" + target, "-fms-extensions")
+            with self.subTest(target=target):
+                module = tool("fe", *flags, "-", input=source)
+                for level in ("-O0", "-O2"):
+                    self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+                for options in [[], ["-fms-extensions", "-fno-ms-extensions"]]:
+                    for text in ("struct T { int x; char data[]; };",
+                                 "struct T { int x; char data[0]; };",
+                                 "typedef __declspec(dllimport) int Fn();"):
+                        tool("", flags[0], *options, "-fsyntax-only", "-", input=text, ok=False)
+                    tool("", flags[0], *options, "-fsyntax-only", "-",
+                         input="#ifdef _MSC_EXTENSIONS\n#error not requested\n#endif\n")
+                for suffix in ("[]", "[0]"):
+                    bad = "struct T { int x; int data" + suffix + "; int after; };"
+                    error = tool("", *flags, "-fsyntax-only", "-", input=bad, ok=False)
+                    self.assertIn("E.windows.flexible", error)
+                for bad in (
+                    "int data[0];",
+                    "struct T { int x; int data[2][0]; };",
+                    "struct T { int x; int data[] = {1,2}; };",
+                    "struct T { int x; int data[]; }; auto n = sizeof(T::data);",
+                    "struct T { int x; int data[-1]; };",
+                    "template<int N> struct T { int x; char tail[N]; int z; }; T<0> t;",
+                    "template<int N> struct T { int x; char tail[N]; }; T<-1> t;",
+                    "struct A; struct T { int x; A data[]; };",
+                ):
+                    tool("", *flags, "-fsyntax-only", "-", input=bad, ok=False)
+        error = tool("", "--target=vm", "-fms-extensions", "-fsyntax-only", "-",
+                     input="int x;", ok=False)
+        self.assertIn("E.driver.windows", error)
+
     def test_windows_anonymous_union_records(self):
         source = """
 #include <cstddef>

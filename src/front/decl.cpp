@@ -743,8 +743,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
   spec.attrs = std::move(prefix);
   // The attribute may precede the typedef keyword. Start the captured
   // member type after the keyword, just as for a plain typedef.
-  while (is("__declspec") && ctx.opt.target.windows_x64() &&
-         is("deprecated", 2))
+  while (special_member_declspec() &&
+         (ctx.opt.ms_extensions || is("deprecated", 2)))
     windows_declspec(spec);
   bool typedef_decl = take("typedef");
   auto type_start = typedef_decl ? pos : declaration_start;
@@ -772,6 +772,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  "E.linkage.storage");
     spec.external = true;
   }
+  // A typedef creates no import slot or exported definition. The SDK
+  // uses import macros on both functions and callback type declarations.
+  if (typedef_decl && ctx.opt.ms_extensions)
+    spec.dll = DllStorage::None;
   if (spec.dll != DllStorage::None &&
       (typedef_decl || decision || is(";") || spec.friend_decl ||
        spec.thread_storage || spec.immediate))
@@ -902,6 +906,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
   auto first_declarator = pos;
   do {
     auto declarator_start = pos;
+    auto use = typedef_decl               ? DeclaratorUse::Typedef
+               : field && !spec.is_static ? DeclaratorUse::Field
+                                          : DeclaratorUse::Ordinary;
     auto d =
         anonymous
             ? Declarator{base,
@@ -909,7 +916,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                              to_string(ctx.unique++),
                          loc}
         : field && is(":") ? Declarator{base, {}, peek().loc}
-                           : declarator(base, false, false, typedef_decl);
+                           : declarator(base, false, false, use);
     d.after_comma = declarator_start != first_declarator;
     // F f; declares a function when F denotes a function type. Reuse the
     // normal declaration path so overloads, block scope, members, default
@@ -1428,7 +1435,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     if (!v->external && type->object() && type->record->abstract)
       diagnostic(d.loc, "object of abstract class type '" + type->name + "'",
                  "E.class.abstract");
-    if (!v->external && type->incomplete())
+    if (!v->external && type->incomplete() &&
+        !(member && !v->pending_default && flexible_member(*owner, type)))
       diagnostic(d.loc, "incomplete object type '" + type->name + "'");
     if (!member && !v->external)
       require_destructor(type, d.loc);

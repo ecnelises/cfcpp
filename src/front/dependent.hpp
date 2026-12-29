@@ -74,6 +74,9 @@ struct DependentType {
   substitute(Context &ctx, const Template &def, const Scope &scope,
              Ty self = nullptr, const Parser *access = nullptr,
              const vector<TemplateArgument> *bindings = nullptr) const;
+  Result<Ty> substitute_field(Context &ctx, const Template &def,
+                              const Scope &scope, Ty self,
+                              const Parser &access) const;
   Result<Ty> substitute(const ValueSubstitution &env,
                         const Parser &access) const;
   std::optional<DependentType> projection(Context &ctx, const Template &def,
