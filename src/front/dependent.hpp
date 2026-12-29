@@ -8,7 +8,6 @@ bool supported_template_parameters(std::span<const TemplateParam> params,
                                    bool function = false);
 
 struct DependentApplication;
-struct FunctionBindings;
 struct ValueScope;
 struct ValueSubstitution;
 class Parser;
@@ -140,6 +139,8 @@ struct DependentClass {
     Loc loc;
     DependentType type;
     Access access = Access::Public;
+    // A bound or nested template-id may use an earlier class constant.
+    size_t statics_before = 0;
   };
   struct NestedEnum {
     struct Enumerator {
@@ -523,6 +524,7 @@ struct DependentValue {
   ValuePattern left, right, third;
   bool qualified_destroy = false;
   bool is_destruction() const { return op == ".~" || op == "->~"; }
+  const DependentValue *evaluated_parameter() const;
 
   Json json(bool field_initializer = false) const;
   Json member_initializer() const;

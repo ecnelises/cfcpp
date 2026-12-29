@@ -10,7 +10,7 @@ void Parser::instantiate_parameters(
     std::span<const DependentParameter> params) {
   const auto &scope = scopes.back();
   auto self_type = f.owner ? f.owner->type : nullptr;
-  ValueSubstitution signature{ctx, def, scope, nullptr, f.owner};
+  vector<std::pair<Variable *, ValuePattern>> defaults;
   for (auto &tp : params) {
     auto add = [&](const Scope &binding, string name) {
       auto pt =
@@ -29,7 +29,7 @@ void Parser::instantiate_parameters(
       param->nondependent_parameter =
           !f.owner && tp.expansion.empty() && !tp.type.dependent(def);
       if (tp.default_value)
-        save_default(param, signature.defer(tp.default_value, template_depth));
+        defaults.emplace_back(param, tp.default_value);
       f.params.push_back(param);
     };
     if (tp.expansion.empty()) {
@@ -42,6 +42,15 @@ void Parser::instantiate_parameters(
       tp.expansion.select(def, element, index, tp.loc);
       add(element,
           tp.name.empty() ? string{} : tp.name + "_" + to_string(index));
+    }
+  }
+  if (!defaults.empty()) {
+    ValueSubstitution signature{ctx, def, scope, nullptr, f.owner};
+    auto bindings = std::make_shared<FunctionBindings>(ctx, f, def, scope);
+    for (auto &[param, value] : defaults) {
+      auto saved = signature.defer(value, template_depth);
+      saved.default_bindings = bindings;
+      save_default(param, std::move(saved));
     }
   }
   if (f.implicit_object())

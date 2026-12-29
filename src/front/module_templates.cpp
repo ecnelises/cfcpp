@@ -454,8 +454,9 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
         for (auto &a : pattern.aliases) {
           if (!seen.insert(a.name).second)
             unsupported(a.loc, "duplicate template nested alias");
-          body.aliases.push_back(
-              {a.name, a.loc, Pattern::capture(ctx, scope, a.type), a.access});
+          body.aliases.push_back({a.name, a.loc,
+                                  Pattern::capture(ctx, scope, a.type),
+                                  a.access, a.statics_before});
         }
         for (auto &s : pattern.statics) {
           if (!seen.insert(s.name).second)
@@ -899,8 +900,9 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
                self_rc(self_rc, *nc.body, nc.record_loc, depth + 1)});
         }
         for (auto &a : body.aliases)
-          pattern->aliases.push_back(
-              {a.name, a.location, a.type.intern(ctx, scope), a.access});
+          pattern->aliases.push_back({a.name, a.location,
+                                      a.type.intern(ctx, scope), a.access,
+                                      a.statics_before});
         for (auto &s : body.statics) {
           pattern->statics.push_back({s.name, s.location,
                                       s.type.intern(ctx, scope),

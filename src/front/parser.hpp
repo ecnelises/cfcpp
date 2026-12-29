@@ -395,6 +395,7 @@ class Parser {
   void complete_special_members(Record &record);
   void export_special_members(Record &record);
   void add_field(Record &record, Variable &field);
+  void set_bit_field_width(Variable &field, Expr width);
   void check_mutable(Ty type, const Loc &loc, bool function = false) const;
   void instantiate_members(const Template &def, const DependentClass &pattern,
                            Record &record);

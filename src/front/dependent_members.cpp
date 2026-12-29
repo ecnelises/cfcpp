@@ -142,22 +142,32 @@ void Parser::instantiate_nested_types(const Template &def,
             {},
             nc.pattern.get()});
   }
-  for (auto &a : pattern.aliases) {
-    auto type = require_input(
-        a.type.substitute(ctx, def, scopes.back(), record.type, this));
-    member_access = a.access;
-    alias(a.name, type, a.loc);
-    if (!def.params.empty())
-      ctx.declarations.member_patterns[&record].push_back(
-          {a.name, a.type.canonical_tokens(def)});
-  }
 }
 
 void Parser::instantiate_fields(const Template &def,
                                 const DependentClass &pattern, Record &record) {
   ValueSubstitution members{ctx, def, scopes.back(), nullptr, &record};
+  // Type aliases and class constants share a declaration sequence.
+  // In particular a later alias may contain a bound that needs an
+  // earlier constant, itself declared using a preceding alias.
+  size_t next_alias = 0;
+  auto declare_aliases = [&](size_t count) {
+    while (next_alias < pattern.aliases.size() &&
+           pattern.aliases[next_alias].statics_before <= count) {
+      auto &a = pattern.aliases[next_alias++];
+      auto type = require_input(
+          a.type.substitute(ctx, def, scopes.back(), record.type, this));
+      member_access = a.access;
+      alias(a.name, type, a.loc);
+      if (!def.params.empty())
+        ctx.declarations.member_patterns[&record].push_back(
+            {a.name, a.type.canonical_tokens(def)});
+    }
+  };
   Ty replacement = nullptr;
+  size_t count = 0;
   for (auto &s : pattern.statics) {
+    declare_aliases(count++);
     if (!s.shared_auto)
       replacement = nullptr;
     auto expr = s.type.deduced() ? members.initializer(*s.value) : nullptr;
@@ -187,6 +197,7 @@ void Parser::instantiate_fields(const Template &def,
           v, StaticDefinition{members.defer(s.value, template_depth), true});
     }
   }
+  declare_aliases(count);
   for (auto &sa : pattern.static_asserts) {
     auto expr = members.expression(*sa.condition);
     if (!constant(ctx, boolean(expr)))
@@ -222,8 +233,7 @@ void Parser::instantiate_fields(const Template &def,
     v->no_unique_address = field.no_unique_address;
     v->packing = field.packing;
     if (field.alignment_expr) {
-      auto expr = require_input(
-          field.alignment_expr->substitute(ctx, def, scopes.back()));
+      auto expr = require_input(field.alignment_expr->substitute(members));
       auto a = constant(ctx, expr);
       if (a && (a > 4096 || !std::has_single_bit(a) ||
                 int(a) < field_alignment(type, v->packing)))
@@ -231,13 +241,8 @@ void Parser::instantiate_fields(const Template &def,
       v->declared_alignment.requested = v->alignment = int(a);
     }
     if (field.bit_width) {
-      auto expr =
-          require_input(field.bit_width->substitute(ctx, def, scopes.back()));
-      auto w = constant(ctx, expr);
-      if (!type->integral() || w == 0 || int(w) > type->size() * 8 ||
-          field.no_unique_address || field.alignment_expr)
-        diagnostic(loc, "invalid bit-field width", "E.layout.bitfield");
-      v->bit_width = int(w);
+      auto expr = require_input(field.bit_width->substitute(members));
+      set_bit_field_width(*v, expr);
     }
     if (field.default_value)
       save_default(v, members.defer(field.default_value, template_depth));

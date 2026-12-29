@@ -1394,7 +1394,7 @@ struct ValueReader : ValueScope {
     return node;
   }
 
-  ValuePattern primary(unsigned depth) {
+  ValuePattern primary(unsigned depth, bool address = false) {
     // Bound both the expression stack and the serialized operator tree.
     if (input.empty() || depth >= 64 || ++count > 64 || ++nodes > 512)
       return {};
@@ -1496,7 +1496,7 @@ struct ValueReader : ValueScope {
       node = std::make_shared<DependentValue>();
       node->loc = token.loc;
       node->op = token.text;
-      node->left = primary(depth + 1);
+      node->left = primary(depth + 1, token.is("&"));
       return node->left ? node : nullptr;
     } else {
       node = std::make_shared<DependentValue>();
@@ -1865,8 +1865,8 @@ struct ValueReader : ValueScope {
       node->op = "sizeof-expr";
       node->left = std::move(sub);
       return node;
-    } else if (token.is("this") && input.size() >= 2 && input[0].is("->") &&
-               input[1].id()) {
+    } else if (token.is("this") && allow_this && input.size() >= 2 &&
+               input[0].is("->") && input[1].id()) {
       next();
       auto &member = next();
       if (!input.empty() && input.front().is("(")) {
@@ -1969,6 +1969,23 @@ struct ValueReader : ValueScope {
           // a member pointer, so do not rewrite it as an object access.
           node->field_name = source[qualifier].text;
           input = source.subspan(qualifier + 1);
+        } else if (qualifier && source.size() > qualifier + 1 &&
+                   source[qualifier + 1].is("(") && !allow_this_fields &&
+                   std::ranges::find(methods, source[qualifier].text) !=
+                       methods.end()) {
+          // With no inherited virtual candidates, this is the same
+          // member call even if a parameter hides its unqualified name.
+          node->is_member_call = true;
+          node->callee_name = source[qualifier].text;
+          input = source.subspan(qualifier + 2);
+          if (!call_arguments(node->call_args, depth))
+            return {};
+        } else if (qualifier && source[qualifier].id() &&
+                   (address ||
+                    std::ranges::find(fields, source[qualifier].text) !=
+                        fields.end())) {
+          if (!qualified_member(*node, source, source.subspan(qualifier - 1)))
+            return {};
         } else if (qualifier && source.size() > qualifier + 2 &&
                    source[qualifier + 1].is("::") &&
                    member_alias(source[qualifier].text)) {
@@ -2389,6 +2406,27 @@ Expr ValueSubstitution::initializer(const DependentValue &node) const {
   }
   return ctx.make(N::Init, node.loc, nullptr, std::move(clauses),
                   node.designated() ? "designated" : "");
+}
+
+// [dcl.fct.default] Do not wait for a call to reject a use of a
+// function parameter as a value. A type query or requirement may refer
+// to the same slot without evaluating it.
+const DependentValue *DependentValue::evaluated_parameter() const {
+  if (op == "sizeof-expr" || op == "requires")
+    return nullptr;
+  if (method_param || pack_index_is_method)
+    return this;
+  for (auto &clause : elements)
+    if (auto use = clause.value->evaluated_parameter())
+      return use;
+  for (auto &arg : call_args)
+    if (auto use = arg->evaluated_parameter())
+      return use;
+  for (auto child : {left.get(), right.get(), third.get()})
+    if (child)
+      if (auto use = child->evaluated_parameter())
+        return use;
+  return nullptr;
 }
 
 ValuePattern DependentValue::parse(Context &ctx, const Template &def,

@@ -6574,6 +6574,105 @@ support = "partial"
 positive = ["library/iterator-friend-counted", "library/iterator-friend-common", "library/iterator-friend-sentinel"]
 boundary = ["library/iterator-friend-nested"]
 
+[module-order-alias-static]
+clause = "dcl.typedef"
+claim = "Form class aliases and static constants in declaration order when a later declaration uses an earlier array bound or complete alias."
+support = "partial"
+positive = ["modules/semantic-class-binding-typedef", "modules/semantic-class-binding-shared-typedef", "modules/semantic-class-binding-array-alias", "modules/semantic-class-binding-interleaved", "modules/semantic-class-binding-self-alias", "modules/semantic-class-binding-two-bounds"]
+boundary = ["modules/semantic-class-binding-prior-typedef", "modules/semantic-class-binding-nested-typedef", "modules/semantic-class-binding-reference-alias", "modules/semantic-class-binding-member-type"]
+
+[module-static-bound]
+clause = "dcl.array"
+claim = "Resolve previously declared static constants as array bounds in imported fields, static arrays and member signatures."
+support = "partial"
+positive = ["modules/semantic-class-binding-member-bound", "modules/semantic-class-binding-static-declarators", "modules/semantic-class-binding-shared-fields", "modules/semantic-class-binding-static-array", "modules/semantic-class-binding-member-parameter"]
+boundary = ["modules/semantic-class-binding-hidden-constant", "modules/semantic-class-binding-outer-constant", "modules/semantic-class-binding-intermediate"]
+
+[module-static-arguments]
+clause = "class.static.data"
+claim = "Keep static members available to other imported type operands, template arguments, static assertions and alignment expressions."
+support = "partial"
+positive = ["modules/semantic-class-binding-argument", "modules/semantic-class-binding-alias-argument", "modules/semantic-class-binding-argument-query", "modules/semantic-class-binding-assertion", "modules/semantic-class-binding-alignment"]
+boundary = ["modules/semantic-class-binding-decltype", "modules/semantic-class-binding-bound-alignment"]
+
+[module-current-static-spelling]
+clause = "temp.local"
+claim = "Resolve constants through the injected name, the current template-id and an alias of the current class in declaration operands."
+support = "partial"
+positive = ["modules/semantic-class-binding-bit-width", "modules/semantic-class-binding-bit-name", "modules/semantic-class-binding-bit-injected", "modules/semantic-class-binding-bit-global"]
+boundary = ["modules/semantic-class-binding-bit-alias", "modules/semantic-class-binding-alignment-alias", "modules/semantic-class-binding-assertion-alias", "modules/semantic-class-binding-bound-alias"]
+
+[module-default-parameter-scope]
+clause = "dcl.fct.default"
+claim = "Provide the parameter scope of an imported method up to and including the parameter whose default argument is being formed."
+support = "partial"
+positive = ["modules/semantic-class-binding-prior", "modules/semantic-class-binding-own", "modules/semantic-class-binding-prior-pair", "modules/semantic-class-binding-hide-member"]
+boundary = ["modules/semantic-class-binding-later-name", "modules/semantic-class-binding-qualified-name", "modules/semantic-class-binding-successive"]
+
+[module-default-complete-class]
+clause = "dcl.fct.default"
+claim = "Evaluate an imported default function argument in the complete enclosing class, including names introduced by subsequent declarations."
+support = "partial"
+positive = ["modules/semantic-class-binding-later-type", "modules/semantic-class-binding-later-typename", "modules/semantic-class-binding-static-default", "modules/semantic-class-binding-later-self"]
+boundary = ["modules/semantic-class-binding-hide-namespace", "modules/semantic-class-binding-later-cast", "modules/semantic-class-binding-private-default", "modules/semantic-class-binding-global-current", "modules/semantic-class-binding-prior-self"]
+
+[module-default-member-call]
+clause = "class.static.mfct"
+claim = "Call static member functions from imported default arguments and method bodies through the owning class and its aliases."
+support = "partial"
+positive = ["modules/semantic-class-binding-call", "modules/semantic-class-binding-qualified-call", "modules/semantic-class-binding-global-call", "modules/semantic-class-binding-call-argument"]
+boundary = ["modules/semantic-class-binding-condition-call", "modules/semantic-class-binding-body-call", "modules/semantic-class-binding-body-alias"]
+
+[module-default-constructor]
+clause = "dcl.fct.default"
+claim = "Make the instantiated parameter bindings and complete class visible to a constructor default without evaluating earlier arguments."
+support = "partial"
+positive = ["modules/semantic-class-binding-constructor", "modules/semantic-class-binding-constructor-prior"]
+boundary = ["modules/semantic-class-binding-constructor-pair", "modules/semantic-class-binding-constructor-call"]
+
+[module-default-member-template]
+clause = "dcl.fct.default"
+claim = "Bind method template default arguments after combining the class and member parameters, including expanded function parameter packs."
+support = "partial"
+positive = ["modules/semantic-class-binding-method-template", "modules/semantic-class-binding-method-static", "modules/semantic-class-binding-method-combined", "modules/semantic-class-binding-method-alias"]
+boundary = ["modules/semantic-class-binding-method-sequence", "modules/semantic-class-binding-method-pack", "modules/semantic-class-binding-method-empty"]
+
+[module-default-free-template]
+clause = "dcl.fct.default"
+claim = "Retain earlier function parameter names in unevaluated operands of a free function template default across module import."
+support = "partial"
+positive = ["modules/semantic-class-binding-free", "modules/semantic-class-binding-free-sequence", "modules/semantic-class-binding-free-promotion", "modules/semantic-class-binding-free-array"]
+boundary = ["modules/semantic-class-binding-free-pack", "modules/semantic-class-binding-free-empty"]
+
+[default-unevaluated-parameter]
+clause = "dcl.fct.default"
+claim = "Allow unevaluated uses of parameters in function template defaults while rejecting potentially evaluated uses, even when short-circuited."
+support = "partial"
+positive = ["templates/class-binding-reference", "templates/class-binding-dereference", "templates/class-binding-array", "templates/class-binding-noexcept", "templates/class-binding-requirement", "templates/class-binding-count"]
+negative = ["diagnostics/class-binding-free-evaluated", "diagnostics/class-binding-conditional", "diagnostics/class-binding-short-circuit", "diagnostics/class-binding-fold-evaluated"]
+boundary = ["templates/class-binding-compound", "templates/class-binding-fold"]
+
+[default-member-parameter-lookup]
+clause = "dcl.fct.default"
+claim = "Apply parameter scope and restrictions on object use to defaults of class template members, even when a call supplies every argument."
+support = "partial"
+positive = ["templates/class-binding-address"]
+negative = ["diagnostics/class-binding-shadow", "diagnostics/class-binding-itself", "diagnostics/class-binding-prior", "diagnostics/class-binding-nested", "diagnostics/class-binding-parentheses", "diagnostics/class-binding-supplied", "diagnostics/class-binding-uncalled", "diagnostics/class-binding-this", "diagnostics/class-binding-field"]
+
+[bit-field-dependent-width]
+clause = "class.bit"
+claim = "Allow padding for widths exceeding the value bits and validate the field type and width after substitution."
+support = "partial"
+positive = ["templates/class-binding-wide", "templates/class-binding-wide-enum"]
+negative = ["diagnostics/class-binding-negative-width", "diagnostics/class-binding-floating-type", "diagnostics/class-binding-floating-width", "diagnostics/class-binding-zero-width"]
+
+[class-dependent-constant-uses]
+clause = "temp.inst"
+claim = "Check dependent member bounds, assertions, alignment and field widths when class instantiation requires the layout."
+support = "partial"
+positive = ["templates/class-binding-incomplete"]
+negative = ["diagnostics/class-binding-assertion", "diagnostics/class-binding-nonstatic", "diagnostics/class-binding-bound", "diagnostics/class-binding-alias", "diagnostics/class-binding-alignment", "diagnostics/class-binding-zero-layout"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

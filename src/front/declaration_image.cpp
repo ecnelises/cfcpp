@@ -846,8 +846,8 @@ vector<size_t> PatternReader::parameters(const Json &row,
     bool is_pack = !p.get("pack").null() && p.at("pack").boolean();
     require(!is_pack || allows_parameter_pack(form));
     PackExpansion expanded;
-    PatternReader reader{dialect, lambda_depth, is_pack ? &expanded : nullptr,
-                         argument_depth, class_context};
+    auto reader = *this;
+    reader.expansion = is_pack ? &expanded : nullptr;
     auto type = reader.pattern(p.at("type"), visible, 0,
                                form != ParameterForm::FreeTemplate);
     if (is_pack) {
@@ -857,7 +857,9 @@ vector<size_t> PatternReader::parameters(const Json &row,
     ValuePattern init;
     if (!p.get("default").null()) {
       require(!object && !is_pack);
-      init = value(p.at("default"), visible);
+      init = value(p.at("default"), visible, operands.fields, class_context,
+                   params.size() + 1, false, false, false, false, false, packs);
+      require(!init->evaluated_parameter());
       defaults = true;
     } else {
       require(is_pack || !defaults);
@@ -2563,6 +2565,8 @@ Json ModuleDeclarations::json() const {
                       {"type", describe(a.type)}};
             if (a.access != Access::Public)
               arow["access"] = access_name(a.access);
+            if (a.statics_before)
+              arow["after_statics"] = int64_t(a.statics_before);
             aliases.push_back(std::move(arow));
           }
           rec["aliases"] = std::move(aliases);
@@ -3643,24 +3647,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             body.nested_enums.push_back(std::move(ne));
           }
         }
-        if (!record.get("aliases").null()) {
-          for (auto &a : record.at("aliases").array()) {
-            auto &id = a.at("name").str();
-            identifier(id, dialect);
-            require(!seen.contains(id) && fields.insert(id).second);
-            body.aliases.push_back(
-                {id, site(a),
-                 reader.pattern(a.at("type"), entry.parameters, 0, true),
-                 read_access(a)});
-          }
-        }
+        auto declaration = reader;
         vector<string> static_data;
         if (!record.get("statics").null()) {
           for (auto &s : record.at("statics").array()) {
             auto &id = s.at("name").str();
             identifier(id, dialect);
             require(!seen.contains(id) && fields.insert(id).second);
-            auto st = reader.constant_type(s, entry.parameters, site(s));
+            declaration.operands.fields = static_data;
+            auto st = declaration.constant_type(s, entry.parameters, site(s));
             require(!incomplete_self_member(st));
             bool shared_auto =
                 !s.get("shared_auto").null() && s.at("shared_auto").boolean();
@@ -3678,6 +3673,26 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             static_data.push_back(id);
           }
         }
+        if (!record.get("aliases").null()) {
+          size_t before = 0;
+          for (auto &a : record.at("aliases").array()) {
+            auto &id = a.at("name").str();
+            identifier(id, dialect);
+            require(!seen.contains(id) && fields.insert(id).second);
+            auto n = a.get("after_statics").null()
+                         ? 0
+                         : a.at("after_statics").integer();
+            require(n >= 0 && size_t(n) >= before &&
+                    size_t(n) <= static_data.size());
+            before = size_t(n);
+            declaration.operands.fields = std::span(static_data).first(before);
+            body.aliases.push_back(
+                {id, site(a),
+                 declaration.pattern(a.at("type"), entry.parameters, 0, true),
+                 read_access(a), before});
+          }
+        }
+        declaration.operands.fields = static_data;
         if (!record.get("static_asserts").null()) {
           for (auto &sarow : record.at("static_asserts").array()) {
             string msg;
@@ -3726,18 +3741,18 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                          fields.insert(id).second));
           ClassTemplate::Member item{
               id, site(field), field.at("mutable").boolean(),
-              reader.pattern(field.at("type"), entry.parameters, 0, true)};
+              declaration.pattern(field.at("type"), entry.parameters, 0, true)};
           require(!incomplete_self_member(item.type));
           item.access = read_access(field);
           item.packing = read_packing(field);
           if (!field.get("no_unique_address").null())
             item.no_unique_address = field.at("no_unique_address").boolean();
           if (!field.get("bit_width").null())
-            item.bit_width =
-                reader.value(field.at("bit_width"), entry.parameters);
+            item.bit_width = reader.value(field.at("bit_width"),
+                                          entry.parameters, static_data);
           if (!field.get("alignment").null())
-            item.alignment_expr =
-                reader.value(field.at("alignment"), entry.parameters);
+            item.alignment_expr = reader.value(field.at("alignment"),
+                                               entry.parameters, static_data);
           require(!item.bit_width ||
                   (!item.no_unique_address && !item.alignment_expr));
           if (!field.get("initializer").null()) {
@@ -3848,8 +3863,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             if (!crow.get("constraint_expr").null())
               tc.constraint_expr = reader.value(crow.at("constraint_expr"),
                                                 entry.parameters, static_data);
-            reader.parameters(crow, entry.parameters, tc.params,
-                              ParameterForm::Ordinary);
+            declaration.parameters(crow, entry.parameters, tc.params,
+                                   ParameterForm::Ordinary);
             tc.noexcept_expr =
                 exception_spec(crow, is_noexcept, entry.parameters, true,
                                is_move || is_copy ? 1 : tc.params.size());
@@ -4018,8 +4033,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                    ? DeducedType::DecltypeAuto
                                    : DeducedType::Auto;
             } else {
-              mresult = reader.pattern(mrow.at("result"), entry.parameters, 0,
-                                       !is_conversion);
+              mresult = declaration.pattern(mrow.at("result"), entry.parameters,
+                                            0, !is_conversion);
             }
             ClassTemplate::TemplateMethod tm{mname,
                                              site(mrow),
@@ -4043,9 +4058,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                              std::move(constraint_expr)};
             bool allow_object = !is_static && !is_const &&
                                 ref_qualifier == K::Void && !is_conversion;
-            reader.parameters(mrow, entry.parameters, tm.params,
-                              allow_object ? ParameterForm::ExplicitObject
-                                           : ParameterForm::Ordinary);
+            declaration.parameters(mrow, entry.parameters, tm.params,
+                                   allow_object ? ParameterForm::ExplicitObject
+                                                : ParameterForm::Ordinary);
             if (is_conversion)
               require(tm.params.empty());
             bool has_object_param =
@@ -4094,10 +4109,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             mt.is_noexcept = is_noexcept;
             mt.ref_qualifier = ref_qualifier;
             FileSet inner_names;
-            auto head_reader = reader;
-            head_reader.operands.fields = static_data;
             auto combined_params =
-                head_reader.template_head(mtrow.at("template_parameters"),
+                declaration.template_head(mtrow.at("template_parameters"),
                                           inner_names, true, entry.parameters);
             mt.template_params.assign(combined_params.begin() +
                                           entry.parameters.size(),
@@ -4110,15 +4123,15 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                       ? DeducedType::DecltypeAuto
                                       : DeducedType::Auto;
             } else {
-              mt.result = head_reader.pattern(mtrow.at("result"),
+              mt.result = declaration.pattern(mtrow.at("result"),
                                               combined_params, 0, true);
             }
             if (!mtrow.get("constraint_expr").null())
               mt.constraint_expr = reader.value(mtrow.at("constraint_expr"),
                                                 combined_params, static_data);
             auto cur_method_pack =
-                reader.parameters(mtrow, combined_params, mt.params,
-                                  ParameterForm::MemberTemplate);
+                declaration.parameters(mtrow, combined_params, mt.params,
+                                       ParameterForm::MemberTemplate);
             mt.noexcept_expr =
                 exception_spec(mtrow, is_noexcept, combined_params, !is_static,
                                mt.params.size(), cur_method_pack);

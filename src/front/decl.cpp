@@ -508,6 +508,22 @@ void Parser::parse_static_assert() {
                    (reason.empty() ? "" : ": " + diagnostic_text(reason)),
                "E.static_assert");
 }
+// [class.bit] Width in excess of the underlying type contributes
+// padding. The layout code places it separately from the value bits.
+void Parser::set_bit_field_width(Variable &field, Expr width) {
+  if (!field.type->integral() && field.type->k != K::Enum)
+    diagnostic(field.loc, "bit-field requires an integral or enumeration type",
+               "E.bitfield.type");
+  if (!width->type || (!width->type->integral() &&
+                       !(width->type->k == K::Enum && !width->type->scoped)))
+    diagnostic(width->loc, "bit-field width must be integral",
+               "E.bitfield.width");
+  auto n = constant(ctx, width);
+  if (n > INT_MAX || (!n && !field.name.empty()))
+    diagnostic(width->loc, "invalid bit-field width", "E.bitfield.width");
+  field.bit_width = int(n);
+}
+
 void Parser::item(bool direct_linkage) {
   Depth guard(*this);
   DeclarationAttributes prefix;
@@ -1152,19 +1168,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
             d.loc,
             "bit-field cannot be static, constexpr or explicitly aligned",
             "E.bitfield.specifier");
-      if (!d.type->integral() && d.type->k != K::Enum)
-        diagnostic(d.loc, "bit-field requires an integral or enumeration type",
-                   "E.bitfield.type");
-      auto width = expression(3);
-      if (!width->type ||
-          (!width->type->integral() &&
-           !(width->type->k == K::Enum && !width->type->scoped)))
-        diagnostic(width->loc, "bit-field width must be integral",
-                   "E.bitfield.width");
-      auto n = constant(ctx, width);
-      if (n > INT_MAX || (!n && !name.empty()))
-        diagnostic(width->loc, "invalid bit-field width", "E.bitfield.width");
-      v->bit_width = int(n);
+      set_bit_field_width(*v, expression(3));
       if (name.empty() &&
           (d.type->is_const || d.type->is_volatile || is("=") || is("{")))
         diagnostic(

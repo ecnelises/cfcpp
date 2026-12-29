@@ -386,6 +386,10 @@ Expr Parser::default_initializer(Variable *v, const DelayedBody *saved) {
   if (saved && saved->semantic_body) {
     ValueSubstitution subst{ctx, *saved->semantic_def, scopes.back(), self,
                             owner};
+    if (saved->default_bindings) {
+      subst.arguments = saved->default_bindings.get();
+      subst.parameters = &subst.arguments->parameters;
+    }
     init = subst.initializer(*saved->semantic_body);
     direct = saved->semantic_body->direct_init;
   } else {

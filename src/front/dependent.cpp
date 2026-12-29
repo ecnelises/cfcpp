@@ -432,6 +432,10 @@ DependentType::parse(Context &ctx, const Template &def,
       result.parameter = param - def.params.begin();
       tokens = tokens.subspan(1);
     }
+  } else if (names && std::ranges::find(names->static_members, leaf.text) !=
+                          names->static_members.end()) {
+    // Ordinary type lookup cannot pass a class member of the same name.
+    return {};
   } else if (names && (alias = names->type_alias(def, leaf.text))) {
     tokens = tokens.subspan(1);
   } else if (auto n = current.injected_id(def, tokens)) {

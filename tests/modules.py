@@ -5178,6 +5178,113 @@ int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_class_bindings(self):
+            for suffix in ("interleaved", "nested-typedef", "static-declarators",
+                           "hidden-constant", "bound-alignment", "bit-alias",
+                           "prior", "own", "hide-member", "later-name", "qualified-name",
+                           "later-cast", "qualified-call", "constructor-pair",
+                           "method-combined", "method-pack", "free-array", "free-empty"):
+                case = "semantic-class-binding-" + suffix
+                with self.subTest(case=case):
+                    self.check_semantic_program(case.replace("-", "_"), case, years=(20,))
+
+        def test_semantic_parameter_default_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            for signature in ("int f(T x, int y = x)", "int f(T x, int y = (x))",
+                              "int f(T x, int y = y)", "int f(T x, int y = x + 1)"):
+                with self.subTest(signature=signature):
+                    self.write("api.cppm", f"""export module api;
+export template<class T> struct X {{
+  static constexpr int x = 42;
+  {signature} {{ return y; }}
+}};""")
+                    for extra in ((), ("--module-semantic-only",)):
+                        error = self.diagnostic("E.param.default", *flags, *extra,
+                                                "--precompile", "api.cppm", "-o", "api.cfmi")
+                        self.assertEqual(error["location"]["line"], 4)
+
+        def test_semantic_class_bound_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            for init, member, code in (
+                ("-1", "using A = T[n];", "E.type.array"),
+                ("-1", "T a[X::n];", "E.type.array"),
+                ("3", "alignas(n) char a;", "E.attr.alignas"),
+                ("sizeof(T) - 1", "unsigned a : n;", "E.bitfield.width"),
+            ):
+                with self.subTest(member=member):
+                    self.write("api.cppm", f"""export module api;
+export template<class T> struct X {{
+  static constexpr int n = {init};
+  {member}
+}};""")
+                    self.write("use.cpp", "import api; int n = sizeof(X<char>);")
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "api.cppm", "-o", "api.cfmi")
+                    (self.path / "api.cppm").unlink()
+                    error = self.diagnostic(code, *flags, "-fsyntax-only",
+                                            "--module-file=api.cfmi", "use.cpp")
+                    self.assertEqual(Path(error["location"]["file"]).name, "api.cppm")
+                    self.assertEqual(error["location"]["line"], 4)
+
+        def test_semantic_class_binding_image(self):
+            self.write("api.cppm", """export module api;
+template<class T> struct Hidden {
+  using U = T;
+  static constexpr int n = sizeof(U);
+  using A = U[n];
+  static constexpr int k = sizeof(A);
+  using B = U[k];
+  A a;
+  int f(T x, int y = sizeof(x), int z = sizeof(y)) const { return y + z; }
+  template<class... V> int g(V... v, int n = sizeof...(v)) { return n; }
+};
+export int ok() { return 42; }""")
+            self.write("use.cpp", "import api;")
+            flags = ("--target=vm", "-std=c++20")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            image = json.loads((self.path / "api.cfmi").read_text())
+            self.assertNotIn("tokens", image["units"][0])
+            (self.path / "api.cppm").unlink()
+            self.invoke("", *flags, "-fsyntax-only", "--module-file=api.cfmi", "use.cpp")
+
+            def record(data):
+                templates = data["units"][0]["declarations"]["templates"]
+                return next(x["record"] for x in templates if x["name"] == "Hidden")
+
+            def bound(pattern):
+                return pattern["layers"][0]["bound"]
+
+            def default(r):
+                return r["methods"][0]["parameters"][1]["default"]
+
+            def evaluated(r):
+                r["methods"][0]["parameters"][1]["default"] = default(r)["operand"]
+
+            self.assertEqual([a.get("after_statics", 0) for a in record(image)["aliases"]],
+                             [0, 1, 2])
+            self.assertEqual(default(record(image))["operand"]["kind"], "method-parameter")
+            # Check declaration order and scope even if the importer never uses Hidden.
+            for change in (
+                lambda r: r["aliases"][0].update(after_statics=-1),
+                lambda r: r["aliases"][0].update(after_statics=2),
+                lambda r: r["aliases"][2].update(after_statics=3),
+                lambda r: r["aliases"][1].pop("after_statics"),
+                lambda r: bound(r["aliases"][1]["type"]).update(name="k"),
+                lambda r: bound(r["aliases"][2]["type"]).update(name="a"),
+                lambda r: bound(r["statics"][1]["value"]["type"]["pattern"]).update(name="k"),
+                lambda r: bound(r["fields"][0]["type"]).update(name="a"),
+                lambda r: default(r)["operand"].update(index=2),
+                lambda r: r["member_templates"][0]["parameters"][1]["default"].update(index=1),
+                evaluated,
+            ):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    changed = copy.deepcopy(image)
+                    change(record(changed))
+                    self.write("bad.cfmi", json.dumps(changed))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_completion_depth(self):
             self.write("api.cppm", """export module api;
 export template<class T> struct F {

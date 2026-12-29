@@ -1,0 +1,13 @@
+/* cf-test
+purpose = "An injected class name qualifies a bit-field width."
+clauses = ["module.import", "temp.local", "class.bit"]
+units = ["units/semantic_class_binding_bit_injected.cppm"]
+mode = "run"
+result = 42
+*/
+import semantic_class_binding_bit_injected;
+int main() {
+  X<int> x{};
+  x.a = 42;
+  return x.a;
+}

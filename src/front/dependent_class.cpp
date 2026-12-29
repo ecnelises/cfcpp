@@ -94,13 +94,15 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
   } else {
     type.insert(type.end(), decl.begin() + end, decl.begin() + init);
   }
-  // An earlier alias has a bound type. Other class-scope names still
-  // need ordinary lookup and may hide a namespace binding.
+  // Earlier aliases can name types and earlier static members can
+  // occur in value operands. Leave other class lookup to replay.
   if (locals)
     for (size_t i = 0; i < type.size(); ++i)
       if (type[i].id() && locals->contains(type[i].text) &&
           !type[i].is(self_name) && (!i || !type[i - 1].is("::")) &&
-          !names.type_alias(def, type[i].text))
+          !names.type_alias(def, type[i].text) &&
+          std::ranges::find(names.static_members, type[i].text) ==
+              names.static_members.end())
         return {};
   auto pattern =
       shared
@@ -292,6 +294,36 @@ std::span<const Token> split_param_declarator(const Template &def,
 struct ParameterNames {
   vector<string> names;
   vector<size_t> packs;
+  struct Default {
+    size_t index;
+    std::span<const Token> tokens;
+  };
+  vector<Default> initializers;
+
+  // [dcl.fct.default] The class is complete at the point of a default
+  // argument. Its parameter scope ends at the current declarator.
+  bool bind_defaults(Context &ctx, const Template &def,
+                     vector<DependentParameter> &params,
+                     ValueScope scope) const {
+    for (auto &[slot, tokens] : initializers) {
+      scope.method_params = std::span(names).first(slot + 1);
+      scope.method_packs =
+          std::span(packs.begin(), std::ranges::lower_bound(packs, slot));
+      auto value =
+          DependentValue::parse(ctx, def, tokens, ValueForm::CopyInit, scope);
+      if (!value)
+        return false;
+      if (auto use = value->evaluated_parameter()) {
+        auto index = use->method_param ? *use->method_param
+                                       : *use->pack_index_param;
+        fail(use->loc, "parameter '" + names[index] +
+                           "' used in a default argument",
+             "E.param.default");
+      }
+      params[slot].default_value = std::move(value);
+    }
+    return true;
+  }
 
   // Special members and defaulted comparisons use a compact signature.
   // Retain their parameter slots while binding their exception conditions.
@@ -349,14 +381,10 @@ struct ParameterNames {
       }
       if (!end || !nesting.top_level())
         return false;
-      ValuePattern value;
       if (end < part.size()) {
         if (object || dots || end + 1 == part.size())
           return false;
-        value = DependentValue::parse(ctx, def, part.subspan(end + 1),
-                                      ValueForm::CopyInit, scope);
-        if (!value)
-          return false;
+        initializers.push_back({params.size(), part.subspan(end + 1)});
         defaults = true;
       } else if (!dots && defaults) {
         return false;
@@ -388,8 +416,8 @@ struct ParameterNames {
         return false;
       if (dots)
         packs.push_back(params.size());
-      params.push_back({name, loc, std::move(*type), std::move(value), object,
-                        std::move(expanded)});
+      params.push_back(
+          {name, loc, std::move(*type), {}, object, std::move(expanded)});
       names.push_back(std::move(name));
     }
     return true;
@@ -604,12 +632,11 @@ DependentClass::parse(Context &ctx, const Template &def,
         }
   }
   while (!members.empty()) {
-    ValueScope visible{.aliases = result->aliases,
+    ValueScope visible{.fields = static_data,
+                       .aliases = result->aliases,
                        .injected_name = body[1].text,
                        .class_head = class_head,
                        .static_members = static_data};
-    auto constraints = visible;
-    constraints.fields = static_data;
     if (members.front().is(";")) {
       members = members.subspan(1);
       continue;
@@ -768,7 +795,10 @@ DependentClass::parse(Context &ctx, const Template &def,
           if (!part[1].is("=") || part.size() == 2)
             return {};
           eval = DependentValue::parse(ctx, def, part.subspan(2),
-                                       ValueForm::Expression, visible);
+                                       ValueForm::Expression,
+                                       {.aliases = result->aliases,
+                                        .injected_name = body[1].text,
+                                        .class_head = class_head});
           if (!eval)
             return {};
         }
@@ -798,7 +828,8 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (!data)
           return {};
         result->aliases.push_back({data->name.text, data->name.loc,
-                                   std::move(data->type), current_access});
+                                   std::move(data->type), current_access,
+                                   static_data.size()});
         local.insert(data->name.text);
       }
       members = members.subspan(size_t(end - members.begin()) + 1);
@@ -822,15 +853,16 @@ DependentClass::parse(Context &ctx, const Template &def,
           return {};
         if (rhs[i].id() && local.contains(rhs[i].text) &&
             !rhs[i].is(body[1].text) && !(i > 0 && rhs[i - 1].is("::")) &&
-            !visible.type_alias(def, rhs[i].text))
+            !visible.type_alias(def, rhs[i].text) &&
+            std::ranges::find(static_data, rhs[i].text) == static_data.end())
           return {};
       }
       auto pattern = DependentType::parse(ctx, def, rhs, 0, body[1].text,
                                           nullptr, false, &visible);
       if (!pattern)
         return {};
-      result->aliases.push_back(
-          {aname, members[0].loc, std::move(*pattern), current_access});
+      result->aliases.push_back({aname, members[0].loc, std::move(*pattern),
+                                 current_access, static_data.size()});
       local.insert(aname);
       members = members.subspan(size_t(end - members.begin()) + 1);
       continue;
@@ -884,9 +916,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       auto cond_toks = inner.first(comma);
       if (cond_toks.empty())
         return {};
-      auto cond = DependentValue::parse(
-          ctx, def, cond_toks, ValueForm::Expression,
-          {.fields = static_data, .aliases = result->aliases});
+      auto cond = DependentValue::parse(ctx, def, cond_toks,
+                                        ValueForm::Expression, visible);
       if (!cond)
         return {};
       string msg;
@@ -1024,6 +1055,8 @@ DependentClass::parse(Context &ctx, const Template &def,
           if (data) {
             for (size_t i = 0; i < parts.size(); ++i) {
               if (i) {
+                // Appending a prior declarator may have moved the vector.
+                visible.fields = visible.static_members = static_data;
                 data = parse_data(ctx, def, parts[i], DataKind::Constant,
                                   body[1].text, &local, &specifiers,
                                   static_data, visible);
@@ -1150,7 +1183,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           ValuePattern constraint_expr;
           if (tail < limit && members[tail].is("requires")) {
             if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                     false, constraints))
+                                     false, visible))
               return {};
           }
           if (tail + 2 != limit || !members[tail].is("=") ||
@@ -1197,13 +1230,13 @@ DependentClass::parse(Context &ctx, const Template &def,
         if (param.type) {
           auto dt =
               DependentType::parse(ctx, combined_def, param.fallback, 0,
-                                   body[1].text, nullptr, false, &constraints);
+                                   body[1].text, nullptr, false, &visible);
           if (!dt)
             return {};
           param.default_type = std::make_shared<DependentType>(std::move(*dt));
         } else {
           auto dv = DependentValue::parse(ctx, combined_def, param.fallback,
-                                          ValueForm::Expression, constraints);
+                                          ValueForm::Expression, visible);
           if (!dv)
             return {};
           param.default_value = std::move(dv);
@@ -1295,14 +1328,14 @@ DependentClass::parse(Context &ctx, const Template &def,
       if (!inner_def.constraint.empty()) {
         constraint_expr =
             DependentValue::parse(ctx, combined_def, inner_def.constraint,
-                                  ValueForm::Expression, constraints);
+                                  ValueForm::Expression, visible);
         if (!constraint_expr)
           return {};
       }
       if (tail < members.size() && members[tail].is("requires")) {
         ValuePattern extra;
         if (!parse_requires_expr(ctx, combined_def, members, tail, extra, false,
-                                 constraints))
+                                 visible))
           return {};
         if (constraint_expr) {
           auto both = std::make_shared<DependentValue>();
@@ -1345,7 +1378,7 @@ DependentClass::parse(Context &ctx, const Template &def,
       } else {
         auto res_type =
             DependentType::parse(ctx, combined_def, ret_type_toks, 0,
-                                 body[1].text, nullptr, false, &constraints);
+                                 body[1].text, nullptr, false, &visible);
         if (!res_type)
           return {};
         parsed_res = std::move(*res_type);
@@ -1399,7 +1432,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           if (s + 1 < members.size() && members[s + 1].is("(")) {
             ++s;
             if (!parse_paren_value(ctx, def, members, s, explicit_expr,
-                                   constraints))
+                                   visible))
               return {};
             continue;
           }
@@ -1429,7 +1462,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   false, constraints))
+                                   false, visible))
             return {};
         }
         if (tail < members.size() && members[tail].is("{")) {
@@ -1525,7 +1558,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   false, constraints))
+                                   false, visible))
             return {};
         }
         string del_reason;
@@ -1578,7 +1611,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         ValuePattern constraint_expr;
         if (tail < members.size() && members[tail].is("requires")) {
           if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                   true, constraints))
+                                   true, visible))
             return {};
         }
         string del_reason;
@@ -1822,7 +1855,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           if (s + 1 < members.size() && members[s + 1].is("(")) {
             ++s;
             if (!parse_paren_value(ctx, def, members, s, explicit_expr,
-                                   constraints))
+                                   visible))
               return {};
             continue;
           }
@@ -1876,7 +1909,7 @@ DependentClass::parse(Context &ctx, const Template &def,
           ValuePattern constraint_expr;
           if (tail < members.size() && members[tail].is("requires")) {
             if (!parse_requires_expr(ctx, def, members, tail, constraint_expr,
-                                     false, constraints))
+                                     false, visible))
               return {};
           }
           if (tail + 3 < members.size() && members[tail].is("{")) {
@@ -2060,7 +2093,7 @@ DependentClass::parse(Context &ctx, const Template &def,
               ValuePattern constraint_expr;
               if (tail < members.size() && members[tail].is("requires")) {
                 if (!parse_requires_expr(ctx, def, members, tail,
-                                         constraint_expr, false, constraints))
+                                         constraint_expr, false, visible))
                   return {};
               }
               string del_reason;
@@ -2330,7 +2363,9 @@ DependentClass::parse(Context &ctx, const Template &def,
   }
   for (auto &pc : pending_ctors) {
     auto names = member_scope(pc.params, true);
-    if (!pc.condition.bind(ctx, def, names, pc.ctor.noexcept_expr))
+    if (!pc.params.bind_defaults(ctx, def, pc.ctor.params,
+                                 member_scope(pc.params, false)) ||
+        !pc.condition.bind(ctx, def, names, pc.ctor.noexcept_expr))
       return {};
     if (result->is_union && pc.inits.size() > 1)
       return {};
@@ -2395,7 +2430,9 @@ DependentClass::parse(Context &ctx, const Template &def,
     bool object = !method.is_static &&
                   (method.params.empty() || !method.params[0].is_object_param);
     auto names = member_scope(params, object);
-    if (!condition.bind(ctx, head, names, method.noexcept_expr))
+    if (!params.bind_defaults(ctx, head, method.params,
+                              member_scope(params, false)) ||
+        !condition.bind(ctx, head, names, method.noexcept_expr))
       return false;
     if (deleted)
       return true;
@@ -2519,7 +2556,8 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   auto fn = std::make_shared<DependentFunction>();
   auto plist = body.subspan(scan + 1, close_p - (scan + 1));
   ParameterNames params;
-  if (!params.parse(ctx, def, plist, fn->params, ParameterForm::FreeTemplate))
+  if (!params.parse(ctx, def, plist, fn->params, ParameterForm::FreeTemplate) ||
+      !params.bind_defaults(ctx, def, fn->params, {}))
     return {};
   ValueScope names{.method_params = params.names, .method_packs = params.packs};
   size_t tail = close_p + 1;

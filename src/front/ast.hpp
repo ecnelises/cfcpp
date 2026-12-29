@@ -19,6 +19,7 @@ struct Variable;
 struct Node;
 struct Template;
 struct TemplateParam;
+struct FunctionBindings;
 struct DependentType;
 struct DependentClass;
 struct DependentVariable;
@@ -638,6 +639,9 @@ struct DelayedBody {
   const Template *semantic_def = nullptr;
   ValuePattern semantic_body;
   std::span<const DependentCtorInit> semantic_initializers;
+  // A semantic default argument may refer to prior function parameters
+  // in unevaluated operands. It outlives the temporary signature.
+  std::shared_ptr<const FunctionBindings> default_bindings;
 };
 enum class ContractKind { Pre = 1, Post, Assert };
 struct Contract {

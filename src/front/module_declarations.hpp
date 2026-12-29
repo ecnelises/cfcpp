@@ -352,6 +352,7 @@ struct ModuleDeclarations {
       Loc location;
       Pattern type;
       Access access = Access::Public;
+      size_t statics_before = 0;
     };
     struct TemplateNestedEnum {
       struct Enumerator {
