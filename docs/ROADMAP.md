@@ -39,6 +39,11 @@ library requirement with a reproducible example.
 * [ ] Review remaining language and library requirements by edition.
   Record diagnostics, object lifetime and exception guarantees as well
   as successful calls. Keep provisional draft features identifiable.
+* [x] Exercise [friend function templates and C library callbacks](standards.md#friend-templates-and-c-callbacks-on-windows)
+  on the VM and both x64 Windows profiles. Include throwing callbacks,
+  active union members and the changed C++26 search result type.
+* [ ] Match qualified friend templates to declarations across namespaces,
+  classes and independently compiled modules.
 * [x] Compile, archive and run [LLVMDemangle](windows.md#building-llvmdemangle)
   on both Windows x64 targets across all three editions. Compare API
   results against MSVC and upstream expected strings separately.

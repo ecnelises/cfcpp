@@ -41,18 +41,18 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) at `437540da`
-has 902 entries, 140 implemented and 762 partial. This is a selected
+The [review list](../tests/conformance/requirements.toml) at `b2890ee2`
+has 911 entries, 140 implemented and 771 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 11,789 | 1,556 / 2,464 | 92 | 618 |
-| C++23 | 13,062 | 1,779 / 3,003 | 123 | 656 |
-| C++26 | 15,676 | 2,140 / 3,460 | 137 | 762 |
+| C++20 | 11,901 | 1,558 / 2,464 | 92 | 627 |
+| C++23 | 13,174 | 1,781 / 3,003 | 123 | 665 |
+| C++26 | 15,788 | 2,142 / 3,460 | 137 | 771 |
 
-There are 15,782 distinct files. A clause label can cover many rules,
+There are 15,894 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -61,6 +61,32 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Friend templates and C callbacks on Windows
+
+At `e7a5d736`, the 91 new friend function template tests passed 384
+executions and 81 diagnostic checks on each of the VM and both Windows
+targets. They exercise the identity of the primary template across
+parameter renaming, argument-dependent lookup, overload sets, enclosing
+class template arguments, defaults and exception specifications. Another
+361 existing files passed 4,596 observations across these targets.
+
+MSVC matched 225 of the 273 new reference observations. Two of the
+diagnostics deserve particular attention. The tests reject a friend
+definition providing a default template argument when another declaration
+is reachable [before](../tests/conformance/cases/diagnostics/friend-primary-function-prior-default.cpp)
+or [after](../tests/conformance/cases/diagnostics/friend-primary-function-after-default.cpp)
+the definition. Both GCC 14 and Clang 19 accepted the C++20 reductions.
+The tests follow [temp.param in N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.param)
+and [N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.param).
+
+At `b2890ee2`, 21 files covering `qsort` and `bsearch` passed 106
+executions and ten diagnostic checks per target. They include throwing
+and nested callbacks, padded records, active union members, and a search
+key whose type differs from the elements. MSVC matched 62/63. Its
+provisional C++26 mode accepted a [conversion to a mutable pointer](../tests/conformance/cases/library/c-algorithm-search-const.cpp)
+when the base was const. Compare [N4950](https://timsong-cpp.github.io/cppwp/n4950/alg.c.library)
+with the const-preserving overload in [N5050](https://timsong-cpp.github.io/cppwp/n5050/cstdlib.syn).
 
 ## Class scope and qualified calls on Windows
 
@@ -86,7 +112,7 @@ GCC 14 and Clang 19 agreed with the expected outcomes for these three
 examples in C++20. A separate run of 288 existing friend-related files
 passed 3,555 observations across all three cfcpp targets.
 
-## Complete VM and reference runs at `231fccb7`
+## Complete VM, Windows and reference runs at `231fccb7`
 
 The VM passed 64,067 observations from 14,437 sources with no skips.
 These include 55,150 executions, 7,335 translation checks and 1,582
@@ -109,6 +135,22 @@ in five thread-exit tests. A second C++20 experiment ran those five
 programs with each combination of `/MD`, `/MT`, `/Od` and `/O2`.
 Only two of 20 attempts returned 42 within 12 seconds. The behavior
 varied with timing. The original results and test expectations stand.
+
+The two Windows targets each scheduled 61,129 observations on the
+same 13,860 applicable files at levels 0 and 2. Both passed 7,335
+translation checks and 1,582 verifications. There were no skips.
+The following totals include these checks.
+
+| Target and outcome | C++20 | C++23 | C++26 | Total |
+| --- | ---: | ---: | ---: | ---: |
+| `x86_64-windows` pass | 17,415 | 19,632 | 24,082 | 61,129 |
+| `x86_64-windows-msvc` pass | 17,408 | 19,625 | 24,075 | 61,108 |
+| `x86_64-windows-msvc` execution error | 7 | 7 | 7 | 21 |
+
+All 21 errors were Windows refusing to launch an executable (WinError
+225). The five files and optimization levels repeated across editions.
+In 72 native filesystem observations the host denied symbolic link
+creation. Keep these limitations separate from the MSVC reference data.
 
 ## Class template constraints and aliases on Windows
 

@@ -63,6 +63,10 @@ to Microsoft x64 objects. This smaller check did not link a stage.
 The [independent module tests](modules.md#declaration-only-interfaces)
 also exercised declaration order and unevaluated parameter uses.
 
+At `e7a5d736` the Release build passed all 14 CTest entries. The
+[friend function template tests](standards.md#friend-templates-and-c-callbacks-on-windows)
+used the same compiler in both Windows modes and on the VM.
+
 Both x64 profiles completed two stages at `c1209920`, with a 3,072 MiB
 limit per process and a 3,000 second timeout. Both generations returned
 42 on the VM and native smoke programs. A separate comparison read back
@@ -273,6 +277,21 @@ Hosted Windows builds expose the UCRT function `strerror_s` through
 `<cstring>` and `<string.h>`. [Native tests](../tests/windows.py) check the
 terminator and bounds and compare the message against `strerror` in the
 current locale. These headers cover only part of the SDK.
+
+Both Windows x64 profiles provide the UCRT time conversion functions
+through `<ctime>` and `<time.h>`. The normal Microsoft signatures take
+the destination first. Defining `_CRT_USE_CONFORMING_ANNEX_K_TIME=1`
+before inclusion selects the reversed order and pointer return. The
+tests compare results to `_gmtime64_s` and `_localtime64_s`, including
+negative timestamps. The installed UCRT accepted one second before
+the Unix epoch. The tests use a much earlier timestamp for a definite
+range error.
+
+The x64 [native checks](../tests/windows.py) also exercise `_fpclass`,
+`_fpclassf`, `_umul128` and `__umulh`. The classification functions
+come from the UCRT. The multiplication functions share the library's
+unsigned high-half product. Support for these declarations does not
+imply that the bundled headers can replace the entire SDK.
 
 Both x64 targets accept the Microsoft
 [sized integer types](https://learn.microsoft.com/en-us/cpp/cpp/int8-int16-int32-int64),

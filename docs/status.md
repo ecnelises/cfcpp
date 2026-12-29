@@ -32,6 +32,14 @@ The [builtin audit](builtins.md) separates semantic dependencies, optimized oper
 
 The native [exception implementation](threads.md#exceptions) keeps propagation state per thread and shares retained records across threads. A freestanding pool has up to 16 slots per throwing unit. Hosted builds can allocate additional records from the heap. Cross-compiler C++ name mangling, type layout, calling conventions, and exception handling are not yet fully compatible. When interacting with external code, it is advisable to first verify the specific `extern "C"` signatures and target library dependencies.
 
+The [C sorting and search functions](../lib/c++/include/__cf/c_search)
+invoke their callbacks through the C++ implementation, so an exception
+can propagate back to a cfcpp caller. Sorting uses an in-place heap.
+The VM transfers pointer provenance, initialization state and union
+membership with each complete record. C++26 `bsearch` distinguishes
+mutable and const arrays. The two language linkages for comparator
+types still share one representation. See the [edition tests](standards.md#friend-templates-and-c-callbacks-on-windows).
+
 On `x86_64-windows-msvc`, [mixed object and DLL tests](windows.md)
 cover non-virtual multiple inheritance, scalar and array deletion,
 secondary dispatch tables, and selected RTTI cross-casts. The
