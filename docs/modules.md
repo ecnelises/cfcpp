@@ -590,6 +590,18 @@ and anonymous), nested structs/classes inside semantic class templates,
 and default function arguments (constants and expressions referencing
 module entities) on free functions and class methods are also supported.
 
+An injected class name in a semantic template denotes the owning
+specialization. The reader distinguishes that binding from an application
+with [reordered arguments](../tests/conformance/cases/modules/semantic-class-scope-other-reversed.cpp).
+It reconstructs the enclosing class when resolving a qualified alias or
+a member template default. The exception specification can refer to
+[later class members](../tests/conformance/cases/modules/semantic-class-scope-later-equality.cpp)
+and to [function parameters](../tests/conformance/cases/modules/semantic-class-scope-parameter-qualified.cpp)
+by position. Type patterns with conflicting identities and parameter
+indices outside the signature are rejected on import, even for hidden
+declarations. Some nested declarators and member bodies still require
+source replay.
+
 For a [named class or alias template](../tests/conformance/cases/modules/semantic-expand-forward.cpp),
 the image stores an `expand` bit on each expanded argument. The reader
 reconstructs the [unexpanded packs](https://timsong-cpp.github.io/cppwp/n5050/temp.variadic)

@@ -139,10 +139,15 @@ library requirement with a reproducible example.
    can supply a member before the primary is complete. Track complete-class
    contexts through nested declarations and [default template arguments](../tests/conformance/cases/templates/definition-default-composed.cpp).
    Resolve [intervening member types](../tests/conformance/cases/templates/nested-injected-base-type.cpp)
-   before an enclosing injected name. Extend these checks to more dependent
-   defaults and to cycles between complete-class contexts.
-   Extend lookup to qualified references to earlier members and to callbacks
-   in semantic images.
+   before an enclosing injected name. Track a [class template friend](../tests/conformance/cases/templates/unbound-friend-many-grantors.cpp)
+   by its primary declaration before ordinary lookup can find it.
+   Check [corresponding constraints](../tests/conformance/cases/diagnostics/iterator-friend-reversed.cpp)
+   when the friend repeats the surrounding template head.
+   Carry the [current instantiation](../tests/conformance/cases/modules/semantic-class-scope-alias-injected.cpp)
+   through semantic module images. Evaluate a member's exception condition
+   in the complete class, including [function parameter packs](../tests/conformance/cases/modules/semantic-class-scope-parameter-pack.cpp).
+   Extend this to callbacks, dependent defaults and cycles between
+   complete-class contexts.
    An [imported transfer declaration](../tests/conformance/cases/modules/semantic-transfer-constraint-move-inhibit-copy.cpp)
    can still suppress an implicit copy when its requirement is false.
    Extend the same separation of declaration, eligibility and selection

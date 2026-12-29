@@ -800,6 +800,31 @@ can pass a [field](../tests/conformance/cases/templates/nested-injected-field-qu
 or [function](../tests/conformance/cases/templates/nested-injected-method-qualifier.cpp)
 with that spelling. Ordinary expression lookup can still find the field.
 
+[Class template friends](../tests/conformance/cases/templates/qualified-friend-renamed-constraint.cpp)
+can name a namespace primary through a qualifier. The frontend compares
+the parameters, class key and leading constraint. An unqualified grant can
+introduce a [hidden primary](../tests/conformance/cases/diagnostics/unbound-friend-lookup.cpp).
+A matching namespace declaration makes it visible and preserves existing
+access grants. Matching still needs work for more complex constraints
+and cross-module redeclarations.
+
+The [class completion limit](../src/front/deduction.cpp) follows nested
+member type queries across parsers. A pointer to an [unused specialization](../tests/conformance/cases/templates/completion-chain-unused.cpp)
+does not force completion. Independent chains can reuse a
+[completed suffix](../tests/conformance/cases/templates/completion-chain-suffix.cpp).
+When a data member triggers a virtual definition that needs the
+[enclosing class](../tests/conformance/cases/language/virtual-owner-field-value.cpp),
+its body waits until the enclosing members and layout are available.
+
+A [written exception specification](../tests/conformance/cases/language/comparison-except-written-false.cpp)
+survives defaulting. Inferred equality considers the contextual conversion
+of a subcomparison to `bool` and [destruction of a temporary](../tests/conformance/cases/language/comparison-except-proxy-destructor.cpp).
+For `noexcept(expr)` and `explicit(expr)` specifiers the frontend checks
+the conversion sequence and the actual constant, including a
+[user-defined conversion](../tests/conformance/cases/templates/constant-spec-conversion-bool.cpp).
+These checks have been exercised on a selection of overloads and special
+members. They do not establish complete support for constant evaluation.
+
 The [C++20 draft](https://timsong-cpp.github.io/cppwp/n4861/class.mem#6)
 lists a default function argument as a complete-class context.
 [C++23](https://timsong-cpp.github.io/cppwp/n4950/class.mem.general#7)

@@ -65,6 +65,31 @@ line in the provider. The [targeted conformance runs](standards.md#class-templat
 used the same MSVC Release compiler. A filtered bootstrap compiled the
 five changed frontend sources to Microsoft x64 objects without linking.
 
+A wider VM run before `bf87f0ac` passed 19,995 of 20,001 checks.
+All six failures came from [nested slice views](../tests/conformance/cases/library/view-slice-nested.cpp).
+The constrained primary and its friend declaration had different
+template heads. The [iterator headers](../lib/c++/include/__cf/counted_iterator)
+now repeat the constraints on the friend, including the order of the
+requirements on [common_iterator](../lib/c++/include/__cf/common_iterator).
+All 1,284 focused checks across 86 files passed after the fix on the VM
+and both Windows targets. This rerun includes the six failing configurations.
+
+An independent compilation check at `f2aec5f0` used 140 class template
+interfaces. The provider source was removed before compiling the
+consumer. Each target passed 672 executions and 84 diagnostic checks
+using semantic images and separate VM IR or Windows COFF files.
+
+The [snapshot runner](../tests/conformance/runner/snapshot.py) now
+uses up to four Windows file workers before compiler jobs begin.
+On one loaded x64 machine with the same Release tools and 15,466 cases,
+snapshot creation took 85.6 seconds, down from 473.3 seconds.
+This excludes parsing the test plan, running jobs and deleting the
+temporary tree. All recorded input digests were identical. Independent
+verification after setup took 13.4 seconds with the new runner and
+20.7 seconds with the previous version. These are single samples.
+The runner tests include [copy and read errors, changed sources and changed
+sibling files](../tests/conformance/test_runner.py).
+
 Two additional comparisons at `231fccb7` exercised independent
 compilation with both Windows targets and the VM. Providers emitted
 semantic images without source tokens and separate COFF objects or VM

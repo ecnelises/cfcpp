@@ -33,16 +33,16 @@ configurations and do not measure the fraction of a standard implemented.
 ## Class template constraints and aliases on Windows
 
 The [inventory](../tests/conformance/README.md#standards-inventory)
-at `656f6419` contains 15,024 independent test files. Of 827 reviewed
-requirements, 140 are marked implemented and 687 partial. The following
+at `bf87f0ac` contains 15,474 independent test files. Of 869 reviewed
+requirements, 140 are marked implemented and 729 partial. The following
 counts describe the examples and the draft labels they cite. Each file
 can apply to more than one edition.
 
 | Edition | Applicable sources | Distinct labels cited / indexed |
 | --- | ---: | ---: |
-| C++20 | 11,031 | 1,555 / 2,464 |
-| C++23 | 12,304 | 1,779 / 3,003 |
-| C++26 | 14,918 | 2,140 / 3,460 |
+| C++20 | 11,481 | 1,556 / 2,464 |
+| C++23 | 12,754 | 1,779 / 3,003 |
+| C++26 | 15,368 | 2,140 / 3,460 |
 
 At `406654dc`, 172 sources exercised ordering with parameters of the
 enclosing template. Each of the VM and the two Windows profiles passed
@@ -123,6 +123,28 @@ in each later mode and rejected the same 17 template defaults.
 This is an interpretation of the edition-specific wording. Further
 review of the [instantiation point](https://timsong-cpp.github.io/cppwp/n4950/temp.point#4)
 for non-dependent specializations is warranted.
+
+Across five focused runs from `8a51638c` through `bf87f0ac`, 450 new
+sources exercised exception specifications, comparison results,
+corresponding friend declarations, class completion and the scope of an
+imported class template. Each target passed 743 checks per edition with
+the compiler and headers from the corresponding run. MSVC used the same
+450 sources, once per language mode.
+
+| Tool and target | Executions passed | Diagnostic checks passed | All observations passed |
+| --- | ---: | ---: | ---: |
+| cfcpp VM | 1,758 | 471 | 2,229 / 2,229 |
+| cfcpp `x86_64-windows` | 1,758 | 471 | 2,229 / 2,229 |
+| cfcpp `x86_64-windows-msvc` | 1,758 | 471 | 2,229 / 2,229 |
+| MSVC 19.52 reference | 807 | 249 | 1,056 / 1,350 |
+
+The reference differed during translation in 252 cases and at execution
+in 39. Three further attempts to build the interface for
+[an imported friend with a parameter in its exception specification](../tests/conformance/cases/modules/semantic-class-scope-parameter-friend.cpp)
+stopped with C3878. The reference totals include these errors.
+For example, MSVC diagnosed the [reordered constraint](../tests/conformance/cases/diagnostics/iterator-friend-reversed.cpp)
+on a different line. A reference mismatch alone does not settle which
+implementation follows the standard.
 
 ## Constrained special members and immediate signatures
 
