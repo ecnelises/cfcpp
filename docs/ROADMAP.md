@@ -32,6 +32,13 @@ library requirement with a reproducible example.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
+* [x] Distinguish [per-edition reviews](standards.md#deciding-when-to-claim-support)
+  from counts of passing programs. Exercise interleaved aliases and
+  constants in independent module consumers and retain unevaluated
+  parameter references in defaults.
+* [ ] Review remaining language and library requirements by edition.
+  Record diagnostics, object lifetime and exception guarantees as well
+  as successful calls. Keep provisional draft features identifiable.
 * [ ] Reduce remaining external discrepancies into reviewed requirements.
   Increase the share of consumers executed with unmodified headers.
   Run a stable self-hosted compiler through the complete clause suite.
@@ -84,8 +91,11 @@ library requirement with a reproducible example.
    [Grouped comparisons](../tests/conformance/cases/templates/pack-group-nested.cpp)
    and [shifts](../tests/conformance/cases/templates/pack-group-init.cpp)
    inside a pack expansion preserve the surrounding argument boundaries.
-   Check additional dependent operators and qualified lookup in nested
-   instantiations.
+   [Qualified operator calls](../tests/conformance/cases/templates/qualified-operator-copy.cpp)
+   retain their full operator-id after a class template-id. Separate
+   [qualified friend specializations](status.md#class-lookup-and-friend-declarations)
+   from friendship granted to a primary template. Extend these checks
+   to dependent qualifiers imported from other modules.
    Conversion ranking covers [nearer bases and member pointers](../tests/conformance/cases/initialization/overload-nearer-base.cpp),
    [competing constructors and conversion functions](status.md#class-and-reference-initialization)
    and [heterogeneous lists with several worst conversions](SEMANTIC-ARCHITECTURE.md#compare-lists-with-several-worst-conversions).

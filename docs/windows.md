@@ -57,6 +57,22 @@ in C++20, C++23 and C++26. After removing the provider sources,
 each of the three targets passed 396 executions and 84 diagnostics.
 These counts overlap the [constraint tests](standards.md#class-template-constraints-and-aliases-on-windows).
 
+At `84963844`, the Release build passed 14/14 CTest entries, including
+263 module tests. A filtered bootstrap compiled 19 translation units
+to Microsoft x64 objects. This smaller check did not link a stage.
+The [independent module tests](modules.md#declaration-only-interfaces)
+also exercised declaration order and unevaluated parameter uses.
+
+Both x64 profiles completed two stages at `c1209920`, with a 3,072 MiB
+limit per process and a 3,000 second timeout. Both generations returned
+42 on the VM and native smoke programs. A separate comparison read back
+the object files and executables.
+
+| Target | Identical object pairs | SHA-256 of both generations of cfcpp.exe |
+| --- | ---: | --- |
+| `x86_64-windows` | 160/160 | `5ebd3eb8e299855154d9e09ac22e217adcbd6f088c7deb7db9452dedf814925e` |
+| `x86_64-windows-msvc` | 160/160 | `e3393238df4e27a183f9a85682bc8ecde9ed5b466df31c4e83ef2a08242edb7d` |
+
 At `656f6419`, all 14 CTest entries passed. The host module suite ran
 255 tests, including the file link test that could not run in the
 restricted environment. In both ordinary and semantic-only compilation,
@@ -209,6 +225,18 @@ PE32+ stack reserve, round-trips a Unicode argument and rejects a
 manifest that aliases the output.
 
 ## Windows declarations
+
+For Windows targets, an explicit SDK or user include directory takes
+precedence over the bundled [sys/types.h](../lib/runtime/windows/include/sys/types.h).
+The header supplies the UCRT spellings `_ino_t`, `_dev_t` and `_off_t`.
+The file offset type is 32 bits. The nonstandard aliases also include
+a pointer-sized signed `ssize_t` as a cfcpp extension. Defining
+`_CRT_DECLARE_NONSTDC_NAMES=0` omits those aliases. The bundled extension
+directory is absent on other targets and with `-nostdinc`.
+Hosted Windows builds expose the UCRT function `strerror_s` through
+`<cstring>` and `<string.h>`. [Native tests](../tests/windows.py) check the
+terminator and bounds and compare the message against `strerror` in the
+current locale. These headers cover only part of the SDK.
 
 Both x64 targets accept the Microsoft
 [sized integer types](https://learn.microsoft.com/en-us/cpp/cpp/int8-int16-int32-int64),

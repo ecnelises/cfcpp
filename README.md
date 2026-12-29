@@ -2,7 +2,7 @@
 
 cfcpp is an experimental C++ compiler that translates source code to machine code. It includes its own frontend, middle end, native code generator, checked virtual machine, and target standard library. The tools communicate through command-line interfaces, JSON, and object files. The default language mode is C++23.
 
-**Full C++20, C++23, and C++26 conformance is still pending.** The [standards review](docs/standards.md) separates tested behavior, draft references and header availability. [Implementation and verification status](docs/status.md) lists known limitations by feature.
+**Full C++20, C++23, and C++26 conformance is still pending.** The [standards review](docs/standards.md#deciding-when-to-claim-support) separates tested behavior, draft references and header availability. [Implementation and verification status](docs/status.md) lists known limitations by feature.
 
 The [C++ semantics roadmap](docs/ROADMAP.md) links the requirement inventory, frontend design and analysis VM plan. To compare template choices, try the [specialization trace](docs/future.md#comparing-specialization-decisions). To compare thread schedules, [explore and replay two atomic writers](docs/protocol.md#thread-schedule-analysis).
 

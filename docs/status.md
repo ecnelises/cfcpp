@@ -50,6 +50,27 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Class lookup and friend declarations
+
+[Ordinary lookup](https://timsong-cpp.github.io/cppwp/n5050/basic.lookup.unqual)
+accounts for variables, fields and functions that hide types. A
+[qualifier](../tests/conformance/cases/templates/hidden-type-qualifier-inherited.cpp)
+can still find the hidden class in a base. An enclosing field can supply
+a type or an [unevaluated operand](../tests/conformance/cases/templates/enclosing-field-dependent-method.cpp)
+in a nested class. Evaluating it requires an object, even when a
+[same-named global](../tests/conformance/cases/diagnostics/enclosing-field-value.cpp)
+would otherwise be available. A qualified operator call after a
+class template-id is parsed as an expression, including in a
+[copy constructor](../tests/conformance/cases/templates/qualified-operator-copy.cpp).
+
+A [qualified friend](https://timsong-cpp.github.io/cppwp/n5050/dcl.meaning)
+must match an existing declaration in the nominated namespace or its
+inline namespace set. A template-id can grant access to just one
+[function specialization](../tests/conformance/cases/templates/friend-function-dependent-id.cpp).
+An ordinary overload with the same parameter types retains its own
+access rights. More complex dependent qualifiers and cross-module
+friendship still need review.
+
 ## Predefined language macros
 
 The [feature table](../src/front/predefined.hpp) records a separate
@@ -63,6 +84,12 @@ checks compare the values and literal types with
 [N5050](https://timsong-cpp.github.io/cppwp/n5050/cpp.predefined).
 These dates select language revisions. Individual features still have
 the implementation limits described on this page.
+
+The [target predefines](../src/front/pp.cpp) include byte order, floating
+point sizes, significand lengths and exponent bounds. All nine targets
+use little-endian byte order. The current arithmetic model uses binary64
+for `long double`, even on targets with 16-byte object storage. Use
+`__LDBL_MANT_DIG__` to distinguish precision from object size.
 
 Hosted targets define `__STDCPP_THREADS__`. The default allocation
 alignment is 16 with the target's `std::size_t` type, including on

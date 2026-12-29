@@ -30,6 +30,86 @@ image with both optimization levels in all three editions.
 Focused suites overlap the full matrix. Counts describe observed
 configurations and do not measure the fraction of a standard implemented.
 
+## Deciding when to claim support
+
+Review each edition separately. A claim about one Windows target can
+name the compiler revision, target library, SDK, tested configurations
+and known restrictions. A claim of full conformance needs a wider audit.
+For each applicable language and library requirement, identify the
+normative wording, account for the published text and defect reports,
+document implementation choices, and resolve known counterexamples.
+Record unreviewed areas even if nearby examples pass. A C++26 result
+against N5050 remains specific to that draft.
+
+The [review list](../tests/conformance/requirements.toml) at `437540da`
+has 902 entries, 140 implemented and 762 partial. This is a selected
+subset. The totals below apply edition overrides and count a shared
+requirement once in every applicable edition.
+
+| Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
+| --- | ---: | ---: | ---: | ---: |
+| C++20 | 11,789 | 1,556 / 2,464 | 92 | 618 |
+| C++23 | 13,062 | 1,779 / 3,003 | 123 | 656 |
+| C++26 | 15,676 | 2,140 / 3,460 | 137 | 762 |
+
+There are 15,782 distinct files. A clause label can cover many rules,
+including rules about diagnostics, complexity and behavior on failure.
+Neither a cited label nor a successful include establishes those rules.
+To assess a release candidate, freeze its sources, compiler, headers,
+runtime and cases together. Run the full VM and target matrices, check
+independent module consumers, repeat the bootstrap and exercise external
+projects. Investigate reference differences with reduced examples.
+Keep missing capabilities, unexecuted programs and environment errors
+visible in the report.
+
+## Class scope and qualified calls on Windows
+
+Six focused runs between `cd186108` and `437540da` covered 308 new files.
+Each target passed 1,338 executions and 255 diagnostic checks across
+the three editions. The MSVC column counts one check per file and mode.
+The cfcpp columns include both optimization levels for executables.
+
+| Selection | Files | VM | Windows | Windows MSVC ABI | MSVC 19.52 reference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Imported class and parameter bindings | 73 | 438/438 | 438/438 | 438/438 | 162/219 |
+| Defaults, layout and bit-fields | 35 | 141/141 | 141/141 | 141/141 | 66/105 |
+| Type hiding and qualified lookup | 59 | 270/270 | 270/270 | 270/270 | 171/177 |
+| Qualified friends and specializations | 62 | 294/294 | 294/294 | 294/294 | 177/186 |
+| Enclosing fields | 49 | 276/276 | 276/276 | 276/276 | 144/147 |
+| Qualified operator calls | 30 | 174/174 | 174/174 | 174/174 | 90/90 |
+
+MSVC matched 810 of 924 observations. Among the differences, it
+accepted a friend declared through a [using-directive](../tests/conformance/cases/diagnostics/friend-function-nomination.cpp)
+and a [bit-field operand of sizeof](../tests/conformance/cases/diagnostics/enclosing-field-bit-size.cpp).
+It rejected [friend deduction against an lvalue reference](../tests/conformance/cases/templates/friend-function-forwarding.cpp).
+GCC 14 and Clang 19 agreed with the expected outcomes for these three
+examples in C++20. A separate run of 288 existing friend-related files
+passed 3,555 observations across all three cfcpp targets.
+
+## Complete VM and reference runs at `231fccb7`
+
+The VM passed 64,067 observations from 14,437 sources with no skips.
+These include 55,150 executions, 7,335 translation checks and 1,582
+verification checks. This snapshot predates the class lookup changes
+above. The MSVC comparison used 13,860 applicable files and a
+90-second timeout. The reference runner schedules one attempt per
+source and edition, including its provisional C++26 mode.
+
+| Outcome | C++20 | C++23 | C++26 | Total |
+| --- | ---: | ---: | ---: | ---: |
+| cfcpp VM pass | 18,261 | 20,570 | 25,236 | 64,067 |
+| MSVC pass | 8,861 | 10,017 | 10,336 | 29,214 |
+| MSVC mismatch | 994 | 1,065 | 2,890 | 4,949 |
+| MSVC error | 20 | 20 | 125 | 165 |
+| MSVC skip | 146 | 146 | 403 | 695 |
+
+The reference differences included 834 execution mismatches.
+Of the errors, 135 came from prerequisite units and 15 were timeouts
+in five thread-exit tests. A second C++20 experiment ran those five
+programs with each combination of `/MD`, `/MT`, `/Od` and `/O2`.
+Only two of 20 attempts returned 42 within 12 seconds. The behavior
+varied with timing. The original results and test expectations stand.
+
 ## Class template constraints and aliases on Windows
 
 The [inventory](../tests/conformance/README.md#standards-inventory)

@@ -602,6 +602,25 @@ indices outside the signature are rejected on import, even for hidden
 declarations. Some nested declarators and member bodies still require
 source replay.
 
+The [semantic class binding tests](../tests/conformance/cases/modules/semantic-class-binding-interleaved.cpp)
+interleave aliases with static constants. The `after_statics` field records
+how many preceding static declarations an alias can use. The reader
+checks that the counts are nondecreasing and within the record, and
+rejects forward references even in a hidden class. A function default
+can inspect [an earlier parameter](../tests/conformance/cases/modules/semantic-class-binding-prior.cpp)
+or the parameter being declared in an unevaluated operand. Defaults can
+also use members declared later in the complete class. The parameter
+index and evaluation context are checked before the importer can use
+the default. The [image tests](../tests/modules.py) include eleven
+mutations of these bindings and ordering fields.
+
+For 73 interfaces at `cd186108`, the consumer was compiled after removal
+of the provider source using `--module-semantic-only`. Separate provider
+objects or CFIR linked and ran in C++20, C++23 and C++26 at O0 and O2,
+with 438 successes per target on the VM and both Windows profiles.
+Unqualified access to non-static fields in more complex bodies can still
+require declaration replay.
+
 For a [named class or alias template](../tests/conformance/cases/modules/semantic-expand-forward.cpp),
 the image stores an `expand` bit on each expanded argument. The reader
 reconstructs the [unexpanded packs](https://timsong-cpp.github.io/cppwp/n5050/temp.variadic)
