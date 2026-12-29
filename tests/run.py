@@ -1578,6 +1578,74 @@ int main() {
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
+    def test_windows_anonymous_union_records(self):
+        source = """
+#include <cstddef>
+struct Topology {
+  unsigned long long mask;
+  int relation;
+  union {
+    struct { unsigned char flags; } core;
+    struct { unsigned long node; } numa;
+    unsigned long long reserved[2];
+  };
+};
+static_assert(sizeof(Topology) == 32);
+static_assert(alignof(Topology) == 8);
+static_assert(offsetof(Topology, core) == 16 && offsetof(Topology, numa) == 16);
+struct Outer {
+  int value;
+  union {
+    union { int value; } slot;
+    long tag;
+  };
+};
+#pragma pack(push, 1)
+struct Packed {
+  int tag;
+  union {
+    struct { char c; int i; } detail;
+    char buffer[5];
+  };
+};
+#pragma pack(pop)
+static_assert(sizeof(Packed) == 9);
+static_assert(offsetof(Packed, detail) == 4);
+int main() {
+  Outer outer{};
+  outer.value = 31;
+  outer.slot.value = 11;
+  if (outer.value + outer.slot.value != 42) return 1;
+  Topology init{.mask = 3, .relation = 5, .numa = {42}};
+  if (init.numa.node != 42) return 2;
+  Topology a{};
+  a.mask = 1;
+  a.core.flags = 40;
+  auto field = &Topology::core;
+  Topology b = a;
+  b.numa.node = 2;
+  return (a.*field).flags + b.numa.node;
+}
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            flags = ("--target=" + target,)
+            for year in (20, 23, 26):
+                with self.subTest(target=target, year=year):
+                    module = tool("fe", *flags, f"-std=c++{year}", "-", input=source)
+                    for level in ("-O0", "-O2"):
+                        self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+            for bad, code in (
+                ("union { struct { int n; } data; }; }; int f(A a) {return a.n;}", "E.lookup.member"),
+                ("union { struct Named {int n;} data; }; };", "E.union.anonymous"),
+                ("union { union {int n;}; }; };", "E.union.anonymous"),
+            ):
+                error = tool("", *flags, "-fsyntax-only", "-", input="struct A { " + bad, ok=False)
+                self.assertIn(code, error)
+        for target in ("vm", "x86_64-linux", "aarch64-windows"):
+            error = tool("", "--target=" + target, "-fsyntax-only", "-", ok=False,
+                         input="struct A { union { struct { int n; } data; int x; }; };")
+            self.assertIn("E.union.anonymous", error)
+
     def test_windows_anonymous_structs(self):
         source = """
 #include <cstddef>

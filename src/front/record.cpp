@@ -263,7 +263,11 @@ void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
         }
       }
     }
-    if (owner && owner->anonymous_union && !r.anonymous_struct)
+    // Windows also permits an unnamed struct or union type with its own
+    // declarator here. Its fields belong to the declared subobject.
+    bool windows_member = unnamed && ctx.opt.target.windows_x64() &&
+                          (structure || (r.is_union && !r.anonymous_union));
+    if (owner && owner->anonymous_union && !windows_member)
       diagnostic(loc, "nested type in an anonymous union", "E.union.anonymous");
     record_body(t->record);
     if (alignment && t->record->align > alignment)
