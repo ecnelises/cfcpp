@@ -6766,6 +6766,60 @@ positive = ["templates/friend-function-prefer-ordinary", "templates/friend-funct
 negative = ["diagnostics/friend-function-skip-template", "diagnostics/friend-function-skip-ordinary", "diagnostics/friend-function-skip-exact", "diagnostics/friend-function-special-throwing", "diagnostics/friend-function-special-default"]
 boundary = ["templates/friend-function-lvalue", "templates/friend-function-forwarding", "templates/friend-function-ordering", "templates/friend-function-special-noexcept"]
 
+[member-nested-scope]
+clause = "basic.lookup.unqual"
+claim = "Look up a non-static field at the right enclosing class level before considering a name in namespace scope."
+support = "partial"
+positive = ["templates/enclosing-field-declaration", "templates/enclosing-field-global", "templates/enclosing-field-deep", "templates/enclosing-field-middle", "templates/enclosing-field-namespace"]
+negative = ["diagnostics/enclosing-field-value", "diagnostics/enclosing-field-initializer-value", "diagnostics/enclosing-field-closure-value"]
+boundary = ["templates/enclosing-field-sibling", "templates/enclosing-field-explicit-global", "templates/enclosing-field-inner"]
+
+[member-nested-object]
+clause = "expr.prim.id"
+claim = "Keep the declaration of an enclosing field available without turning the inner this pointer into an object of the outer class."
+support = "partial"
+positive = ["templates/enclosing-field-sizeof", "templates/enclosing-field-parenthesized", "templates/enclosing-field-static-method", "templates/enclosing-field-default", "templates/enclosing-field-initializer", "templates/enclosing-field-requirement", "templates/enclosing-field-noexcept", "templates/enclosing-field-closure"]
+negative = ["diagnostics/enclosing-field-no-object"]
+boundary = ["templates/enclosing-field-object", "templates/enclosing-field-qualified", "templates/enclosing-field-local", "templates/enclosing-field-static", "templates/enclosing-field-method"]
+
+[member-nested-decltype]
+clause = "dcl.type.decltype"
+claim = "Preserve the declared type and value category of an enclosing data member, including arrays, references and bit-fields."
+support = "partial"
+positive = ["templates/enclosing-field-reference", "templates/enclosing-field-reference-member", "templates/enclosing-field-array"]
+negative = ["diagnostics/enclosing-field-bit-size"]
+boundary = ["templates/enclosing-field-subscript", "templates/enclosing-field-bit-field"]
+
+[member-nested-access]
+clause = "class.access.nest"
+claim = "Apply access checks to the declaring record even when an unevaluated operand needs no object."
+support = "partial"
+positive = ["templates/enclosing-field-private", "templates/enclosing-field-private-template", "templates/enclosing-field-protected"]
+negative = ["diagnostics/enclosing-field-private-base"]
+boundary = ["templates/enclosing-field-base", "templates/enclosing-field-near-base"]
+
+[member-nested-definition]
+clause = "class.nest"
+claim = "Apply enclosing lookup to deferred class bodies and definitions outside the enclosing class while retaining lexical hiding."
+support = "partial"
+positive = ["templates/enclosing-field-forward", "templates/enclosing-field-out-of-class", "templates/enclosing-field-local-class", "templates/enclosing-field-local-outer", "templates/enclosing-field-dependent", "templates/enclosing-field-dependent-method", "templates/enclosing-field-dependent-shadow", "templates/enclosing-field-dependent-nested"]
+boundary = ["templates/enclosing-field-static-initializer", "templates/enclosing-field-later", "templates/enclosing-field-anonymous-union", "templates/enclosing-field-derived"]
+
+[stmt-qualified-operator]
+clause = "stmt.ambig"
+claim = "Distinguish an operator-function-id from a type after a class template qualifier and parse its punctuation as part of the name."
+support = "partial"
+positive = ["templates/qualified-operator-assign", "templates/qualified-operator-compound", "templates/qualified-operator-subscript", "templates/qualified-operator-less", "templates/qualified-operator-conversion", "templates/qualified-operator-prefix", "templates/qualified-operator-postfix", "templates/qualified-operator-explicit-id", "templates/qualified-operator-deduced"]
+negative = ["diagnostics/qualified-operator-arity", "diagnostics/qualified-operator-implicit-object"]
+boundary = ["templates/qualified-operator-call", "templates/qualified-operator-global", "templates/qualified-operator-chain"]
+
+[stmt-operator-substatement]
+clause = "stmt.ambig"
+claim = "Recognize qualified operator calls in substatements and init-statements and preserve qualified static and type declarations."
+support = "partial"
+positive = ["templates/qualified-operator-if", "templates/qualified-operator-compound-statement", "templates/qualified-operator-for", "templates/qualified-operator-if-init", "templates/qualified-operator-copy", "templates/qualified-operator-copy-assign", "templates/qualified-operator-operand", "templates/qualified-operator-fixed", "templates/qualified-operator-nested"]
+boundary = ["templates/qualified-operator-copy-empty", "templates/qualified-operator-namespace", "templates/qualified-operator-alias", "templates/qualified-operator-parenthesized", "templates/qualified-operator-static", "templates/qualified-operator-type", "templates/qualified-operator-declaration"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

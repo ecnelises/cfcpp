@@ -841,6 +841,18 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
   auto context = semantic_context();
   for (auto &p :
        use || context.definition ? ordinary_paths(name, use) : paths(name)) {
+    // [basic.lookup.unqual] Members of enclosing classes participate
+    // at their lexical level, even without an implicit object. Respect
+    // variables and functions from nearer scopes on this same path.
+    if (owner && owner->enclosing && !name.contains("::") && p.contains("::")) {
+      auto scope = ctx.names.find(scope_of(p));
+      if (scope != ctx.names.end() && scope->second->object()) {
+        auto r = scope->second->record;
+        auto field = use ? lookup_field(r, name, *use) : r->field(name);
+        if (field && !field->is_base && !later_member(field))
+          return field;
+      }
+    }
     if (auto v = ctx.globals.find(p);
         v != ctx.globals.end() && !later_member(v->second) &&
         context.visible(ctx.declarations.objects, p)) {
@@ -1161,6 +1173,11 @@ bool Parser::decl_start() const {
   }
   if (!saw_splice || template_scope)
     while (peek(i).id()) {
+      // [stmt.ambig] An operator-function-id or conversion-function-id
+      // cannot name the type introducing a declaration. Let expression
+      // parsing consume its entire spelling, including operator= and <.
+      if (is("operator", i))
+        return false;
       ++i;
       if (is("...", i) && is("[", i + 1)) {
         int depth = 1;

@@ -143,6 +143,16 @@ Expr Parser::named(string name, Loc loc) {
   }
   if (auto v = lookup(name, &loc)) {
     if (v->storage == Storage::Field) {
+      // [expr.prim.id.general] Finding a data member of an enclosing
+      // class does not make this an object of that class. An unevaluated
+      // operand can name the declaration without accessing its value.
+      if (owner && owner->enclosing && v != implicit_field(name)) {
+        require_access(*v, loc);
+        if (!unevaluated)
+          diagnostic(loc, "non-static field '" + name + "' requires an object",
+                     "E.sema");
+        return id_expression(v, loc);
+      }
       if (owner && owner->lambda && !owner->field(name) &&
           owner->field("__cf_host")) {
         auto host = named("__cf_host", loc);
