@@ -271,6 +271,97 @@ void Parser::register_explicit_member_class(Template &def, const string &name,
 // [temp.deduct.decl] Deduce against the entire declared function type.
 // The winning specialization has the primary's cache entry and linkage
 // name. It must not become a separate non-template overload.
+namespace {
+// Model the target function type when deducing a specialization from
+// a declaration. Reference parameters supply their own value category.
+Args signature_operands(Context &ctx, Ty signature, const Loc &loc) {
+  Args args;
+  for (auto t : signature->params) {
+    auto value = ctx.make(N::Empty, loc, t->ref() ? t->elem : t);
+    value->lvalue = t->k == K::Ref;
+    value->xvalue = t->k == K::RRef;
+    args.push_back(value);
+  }
+  return args;
+}
+
+bool same_parameters(const Function &a, const Function &b) {
+  return a.variadic == b.variadic &&
+         std::ranges::equal(a.params, b.params, [](auto x, auto y) {
+           return x->type->plain == y->type->plain;
+         });
+}
+bool same_signature(const Function &a, const Function &b) {
+  return a.result == b.result && a.is_const == b.is_const &&
+         a.is_volatile == b.is_volatile && a.ref_qualifier == b.ref_qualifier &&
+         a.explicit_object() == b.explicit_object() && same_parameters(a, b);
+}
+} // namespace
+
+// [dcl.meaning] A qualified friend grants access to a declaration
+// found by lookup. It cannot add an overload to the named namespace.
+Function *Parser::friend_target(const Function &current, const Declarator &d) {
+  vector<string> paths;
+  if (!d.name.contains("::"))
+    paths = function_paths(d.name, true);
+  else if (current.owner)
+    paths.push_back(current.name);
+  else {
+    auto scope = scope_of(d.name);
+    if (!scope.empty()) {
+      auto target = namespace_target(scope, d.loc);
+      if (!target)
+        diagnostic(d.loc,
+                   "unknown namespace '" + scope + "' in friend declaration",
+                   "E.friend.function");
+      scope = *target;
+    }
+    const auto id = unqualified(d.name);
+    for (auto &ns : inline_namespace_set(scope))
+      paths.push_back(ns.empty() ? id : ns + "::" + id);
+  }
+  Function *found = nullptr;
+  if (!d.friend_args) {
+    for (auto &path : paths)
+      for (auto f : visible_functions(path, definition_epoch()))
+        if (f->name == path && !f->function_template &&
+            f->owner == current.owner && same_parameters(*f, current)) {
+          if (found && found != f)
+            diagnostic(d.loc,
+                       "ambiguous friend declaration of '" + d.name + "'",
+                       "E.friend.function");
+          found = f;
+        }
+    if (found)
+      return found;
+  }
+
+  // With a template-id, or when no ordinary function corresponds,
+  // select just one specialization by deduction, without defining it.
+  Overloads matches;
+  auto signature = current.type(ty);
+  auto args = signature_operands(ctx, signature, d.loc);
+  for (auto &path : paths) {
+    if (!ctx.generic.contains(path))
+      continue;
+    auto candidates =
+        specialize(path, d.friend_args ? &*d.friend_args : nullptr, args, d.loc,
+                   nullptr, nullptr, signature, false, definition_epoch(),
+                   nullptr, TemplateLookup::Reference);
+    for (auto f : candidates)
+      if (f->owner == current.owner && same_signature(*f, current) &&
+          std::ranges::find(matches, f) == matches.end())
+        matches.push_back(f);
+  }
+  if (auto f = select_signature(matches))
+    return f;
+  diagnostic(d.loc,
+             (matches.empty() ? "no matching declaration for friend '"
+                              : "ambiguous specialization for friend '") +
+                 d.name + "'",
+             "E.friend.function");
+}
+
 Function *Parser::specialization_target(const Function &current,
                                         const Template &declaration) {
   auto &loc = current.loc;
@@ -280,25 +371,11 @@ Function *Parser::specialization_target(const Function &current,
       diagnostic(param->loc,
                  "an explicit specialization cannot supply a default argument",
                  "E.template.specialization");
-  Args args;
   auto signature = current.type(ty);
-  for (auto t : signature->params) {
-    auto value = ctx.make(N::Empty, loc, t->ref() ? t->elem : t);
-    value->lvalue = t->k == K::Ref;
-    value->xvalue = t->k == K::RRef;
-    args.push_back(value);
-  }
+  auto args = signature_operands(ctx, signature, loc);
   Overloads matches;
   auto compatible = [&](Function *candidate) {
-    return candidate->variadic == current.variadic &&
-           candidate->result == current.result &&
-           candidate->is_const == current.is_const &&
-           candidate->is_volatile == current.is_volatile &&
-           candidate->ref_qualifier == current.ref_qualifier &&
-           candidate->explicit_object() == current.explicit_object() &&
-           std::ranges::equal(
-               candidate->params, current.params,
-               [](auto a, auto b) { return a->type->plain == b->type->plain; });
+    return same_signature(*candidate, current);
   };
   // [temp.expl.spec] A member of an explicitly specialized class is
   // declared like the member of an ordinary class. Each enclosing

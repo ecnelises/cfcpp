@@ -6726,6 +6726,46 @@ support = "partial"
 positive = ["templates/hidden-type-template-global"]
 negative = ["diagnostics/hidden-type-template-class", "diagnostics/hidden-type-template-alias", "diagnostics/hidden-type-template-qualifier", "diagnostics/hidden-type-template-alias-qualifier"]
 
+[friend-namespace-target]
+clause = "dcl.meaning"
+claim = "Resolve a qualified friend in its nominated namespace or inline namespace set without injecting an overload into either scope."
+support = "partial"
+positive = ["templates/friend-function-parent", "templates/friend-function-same", "templates/friend-function-unrelated", "templates/friend-function-sibling", "templates/friend-function-compound", "templates/friend-function-inline"]
+negative = ["diagnostics/friend-function-missing", "diagnostics/friend-function-missing-outer", "diagnostics/friend-function-missing-global", "diagnostics/friend-function-import", "diagnostics/friend-function-nomination", "diagnostics/friend-function-wrong-namespace"]
+boundary = ["templates/friend-function-alias", "templates/friend-function-directive"]
+
+[friend-namespace-identity]
+clause = "class.friend"
+claim = "Restrict private access to the selected overload and respect nearer qualifiers and leading global qualification."
+support = "partial"
+positive = ["templates/friend-function-private-call", "templates/friend-function-result", "templates/friend-function-overload", "templates/friend-function-shadow"]
+negative = ["diagnostics/friend-function-other-overload", "diagnostics/friend-function-shadow-outer", "diagnostics/friend-function-missing-member"]
+boundary = ["templates/friend-function-explicit-global", "templates/friend-function-root", "templates/friend-function-later-definition", "templates/friend-function-member"]
+
+[friend-namespace-signature]
+clause = "dcl.meaning"
+claim = "Match parameters and ellipsis before applying the ordinary friend redeclaration rules for result, defaults and exception specification."
+support = "partial"
+positive = ["templates/friend-function-default", "templates/friend-function-noexcept", "templates/friend-function-variadic"]
+negative = ["diagnostics/friend-function-parameters", "diagnostics/friend-function-reference", "diagnostics/friend-function-ellipsis", "diagnostics/friend-function-wrong-result", "diagnostics/friend-function-throwing"]
+boundary = ["templates/friend-function-internal"]
+
+[friend-specific-template]
+clause = "temp.friend"
+claim = "Grant friendship to a single function template specialization selected by a template-id or qualified deduction."
+support = "partial"
+positive = ["templates/friend-function-class-template", "templates/friend-function-dependent-parameter", "templates/friend-function-explicit", "templates/friend-function-empty", "templates/friend-function-deduced", "templates/friend-function-unqualified", "templates/friend-function-dependent-id"]
+negative = ["diagnostics/friend-function-other-explicit", "diagnostics/friend-function-other-empty", "diagnostics/friend-function-other-deduced", "diagnostics/friend-function-other-dependent", "diagnostics/friend-function-other-member", "diagnostics/friend-function-needs-template", "diagnostics/friend-function-unknown-id"]
+boundary = ["templates/friend-function-member-id", "templates/friend-function-global-id"]
+
+[friend-template-selection]
+clause = "temp.friend"
+claim = "Select a friend function by declaration correspondence before specialization ordering, and check specialization declaration restrictions."
+support = "partial"
+positive = ["templates/friend-function-prefer-ordinary", "templates/friend-function-prefer-empty", "templates/friend-function-prefer-explicit"]
+negative = ["diagnostics/friend-function-skip-template", "diagnostics/friend-function-skip-ordinary", "diagnostics/friend-function-skip-exact", "diagnostics/friend-function-special-throwing", "diagnostics/friend-function-special-default"]
+boundary = ["templates/friend-function-lvalue", "templates/friend-function-forwarding", "templates/friend-function-ordering", "templates/friend-function-special-noexcept"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

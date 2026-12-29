@@ -31,6 +31,7 @@ struct Declarator {
   Vars params;
   bool function = false, variadic = false;
   DeclarationAttributes attrs;
+  std::optional<vector<Tokens>> friend_args;
   bool abbreviated() const {
     for (auto v : params)
       if (v->type->placeholder())
@@ -685,6 +686,7 @@ class Parser {
   }
   const Template *written_specialization = nullptr;
   unsigned specialization_heads = 0;
+  Function *friend_target(const Function &current, const Declarator &d);
   Function *specialization_target(const Function &current,
                                   const Template &declaration);
   bool external_member = false;

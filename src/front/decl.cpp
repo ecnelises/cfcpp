@@ -1849,6 +1849,28 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                      "E.contract.result");
   }
   check_immediate_signature(ctx, current, is("=") && is("default", 1));
+  if (friend_class && spec.friend_decl &&
+      (d.friend_args || (!current.owner && d.name.contains("::")))) {
+    auto granted = friend_target(current, d);
+    if (granted->function_template) {
+      if (spec.inline_decl || spec.constant || spec.immediate ||
+          std::ranges::any_of(d.params,
+                              [](auto p) { return p->has_initializer(); }))
+        diagnostic(d.loc, "invalid declaration of a friend specialization",
+                   "E.friend.function");
+      if (granted->no_throw != current.no_throw)
+        diagnostic(d.loc,
+                   "incompatible exception specification for friend '" +
+                       d.name + "'",
+                   "E.friend.function");
+      friend_class->friend_functions.insert(granted);
+      need(";");
+      return granted;
+    }
+    // Use the actual declaring namespace, including inline namespaces.
+    // The usual redeclaration checks still apply to this function.
+    current.name = granted->name;
+  }
   bool specialized =
       current.instantiated && (!friend_class || current.function_template);
   current.symbol = ctx.mangle(

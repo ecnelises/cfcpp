@@ -508,6 +508,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract) {
   else if (!abstract && (peek().id() || is("::"))) {
     d.loc = peek().loc;
     d.name = qualified_id(true);
+    if (friend_class && !parameter && is("<"))
+      d.friend_args = template_args();
   } else if (!abstract && !parameter)
     error("expected a declarator");
   attributes(d.name.empty() ? nullptr : &d.attrs);
