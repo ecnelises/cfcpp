@@ -4,6 +4,53 @@
 #include <algorithm>
 
 namespace cf::front {
+vector<MemberProjection> member_projections(Record &record) {
+  vector<MemberProjection> result;
+  Vars path;
+  unsigned serial = 0;
+  auto add = [&](auto &&walk, Record &r, int delta, bool variant) -> void {
+    variant = variant || r.is_union;
+    for (auto field : r.fields) {
+      if (field->is_base || field->is_bit_field() || field->type->ref())
+        continue;
+      path.push_back(field);
+      int at = delta + field->offset;
+      if (field->injects_members())
+        walk(walk, *field->type->record, at, variant);
+      else
+        result.push_back({path, at, variant ? ++serial : 0});
+      path.pop_back();
+    }
+  };
+  add(add, record, 0, false);
+  return result;
+}
+
+uint64_t data_member_bits(Ty type, Variable *field) {
+  auto parent = type->record;
+  if (parent->has_anonymous_struct)
+    for (auto &projection : member_projections(*parent))
+      if (projection.path.back() == field)
+        return type->member_bits(projection.offset) |
+               (uint64_t(projection.selector) << anonymous_shift);
+
+  // Ordinary unions have zero displacement. Preserve the ordinal so
+  // applying a pointer to member can still check its lifetime.
+  auto holder = parent->anonymous_holder(field->name);
+  auto direct = holder ? holder : field;
+  auto displacement =
+      parent->is_union
+          ? std::ranges::find(parent->fields, direct) - parent->fields.begin()
+          : direct->offset;
+  auto bits = type->member_bits(displacement);
+  if (holder) {
+    auto &fields = holder->type->record->fields;
+    auto index = std::ranges::find(fields, field) - fields.begin();
+    bits |= uint64_t(index + 1) << anonymous_shift;
+  }
+  return bits;
+}
+
 bool loses_array_bound(Ty source, Ty target) {
   while (source->k == target->k && source->plain != target->plain) {
     if (source->array()) {

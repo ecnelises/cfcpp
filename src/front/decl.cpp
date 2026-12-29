@@ -812,12 +812,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                    spec.inline_decl || typedef_decl))
     diagnostic(loc, "invalid specifier on a condition variable",
                "E.condition.specifier");
-  bool anonymous = is(";") && base->object() && base->record->anonymous_union;
+  bool anonymous = is(";") && base->object() &&
+                   (base->record->anonymous_union ||
+                    (field && base->record->anonymous_struct));
   if (anonymous &&
       (typedef_decl || spec.external || spec.mutable_field ||
        (field && spec.is_static) ||
        (global && !field && !ns.contains("__anonymous") && !spec.is_static)))
-    diagnostic(loc, "invalid storage class for an anonymous union",
+    diagnostic(loc, "invalid storage class for an anonymous aggregate",
                "E.union.storage");
   if (!anonymous && take(";")) {
     if (spec.aligned)
@@ -885,10 +887,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
   auto first_declarator = pos;
   do {
     auto declarator_start = pos;
-    auto d = anonymous
-                 ? Declarator{base, ".union." + to_string(ctx.unique++), loc}
-             : field && is(":") ? Declarator{base, {}, peek().loc}
-                                : declarator(base);
+    auto d =
+        anonymous
+            ? Declarator{base,
+                         (base->record->is_union ? ".union." : ".struct.") +
+                             to_string(ctx.unique++),
+                         loc}
+        : field && is(":") ? Declarator{base, {}, peek().loc}
+                           : declarator(base);
     auto target = DeclTarget::Other;
     if (!typedef_decl) {
       if (d.function)
@@ -907,6 +913,12 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     auto values = prefix_annotations;
     values.insert(values.end(), annotations.begin(), annotations.end());
     annotations.clear();
+    if (field && owner->anonymous_struct &&
+        (spec.is_static || d.function || member_access != Access::Public ||
+         typedef_decl || d.type->ref()))
+      diagnostic(d.loc,
+                 "expected a public non-static field in an anonymous struct",
+                 "E.windows.anonymous");
     if (field && owner->anonymous_union &&
         (spec.is_static || d.function || member_access != Access::Public ||
          typedef_decl))
@@ -1131,7 +1143,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     v->constant = spec.constant;
     if (spec.constant && !v->type->placeholder() && !v->type->ref())
       v->type = ty.qualify(v->type, true);
-    v->anonymous_union = anonymous;
+    v->anonymous_union = anonymous && base->record->is_union;
+    v->anonymous_struct = anonymous && !base->record->is_union;
     v->thread_storage = spec.thread_storage;
     v->alignment = spec.align;
     if (spec.aligned)
@@ -1308,16 +1321,21 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       continue;
     }
     if (anonymous) {
-      for (auto part : d.type->record->fields) {
+      auto inject = [&](auto &&self, Variable *part) -> void {
+        if (part->injects_members()) {
+          for (auto child : part->type->record->fields)
+            self(self, child);
+          return;
+        }
         if (member) {
           if (owner->field(part->name) ||
               ctx.globals.contains(owner->name + "::" + part->name) ||
               ctx.overloads.contains(owner->name + "::" + part->name))
             diagnostic(part->loc,
-                       "conflicting anonymous union member '" + part->name +
+                       "conflicting anonymous aggregate member '" + part->name +
                            "'",
                        "E.union.conflict");
-          continue;
+          return;
         }
         // The binding is a projection of one object. It must not
         // allocate another slot or generate its own global symbol.
@@ -1329,7 +1347,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         declare(alias, true);
         if (global)
           publish(alias->name, nullptr, alias);
-      }
+      };
+      for (auto part : d.type->record->fields)
+        inject(inject, part);
     }
     if (global && !field && !anonymous && !v->owner)
       publish(name, nullptr, v);
@@ -2715,14 +2735,17 @@ void Parser::function_body(Function *f) {
         if (!field || init.contains(field->name))
           diagnostic(id.loc,
                      "unknown or duplicate member initializer '" + name + "'");
-        if (f->owner->is_union && !init.empty())
+        if (f->owner->is_union && !f->owner->has_anonymous_struct &&
+            !init.empty())
           diagnostic(id.loc, "only one union member can be initialized",
                      "E.union.initializer");
         auto saved_base = initializing_base;
         if (field->is_base)
           initializing_base = field->type->record;
         auto value = initializer(field->type, true);
-        if (auto holder = f->owner->anonymous_holder(field->name)) {
+        if (f->owner->has_anonymous_struct)
+          init[field->name] = value;
+        else if (auto holder = f->owner->anonymous_holder(field->name)) {
           if (init.contains(holder->name))
             diagnostic(id.loc,
                        "only one anonymous union member can be initialized",
@@ -2734,6 +2757,44 @@ void Parser::function_body(Function *f) {
           init[field->name] = value;
         initializing_base = saved_base;
       } while (take(","));
+      // A nameless struct has one physical slot. A mem-initializer can
+      // name each of its injected fields independently, in any order.
+      if (f->owner->has_anonymous_struct) {
+        auto group = [&](auto &&visit, Record *r, Variable *holder) -> void {
+          Variable *active = nullptr;
+          for (auto field : r->fields) {
+            if (field->injects_members())
+              visit(visit, field->type->record, field);
+            if (!init.contains(field->name))
+              continue;
+            if (active && r->is_union)
+              diagnostic(init.at(field->name)->loc,
+                         "only one union member can be initialized",
+                         "E.union.initializer");
+            active = field;
+          }
+          if (!active || !holder)
+            return;
+          Args args;
+          auto loc = init.at(active->name)->loc;
+          for (auto field : r->fields) {
+            if (r->is_union && field != active)
+              continue;
+            auto value = init.contains(field->name)
+                             ? init.at(field->name)
+                             : member_default(field, loc);
+            if (!value)
+              value = default_initialize(field->type, loc);
+            args.push_back(value);
+          }
+          auto inner =
+              ctx.make(N::Init, loc, r->type, std::move(args), "default");
+          if (r->is_union)
+            inner->var = active;
+          init[holder->name] = inner;
+        };
+        group(group, f->owner, nullptr);
+      }
     }
   }
   auto prelude = member_prelude(f, init, delegate, delegate_loc);

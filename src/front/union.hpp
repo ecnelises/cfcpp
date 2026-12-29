@@ -9,6 +9,16 @@ inline constexpr int anonymous_shift = 33;
 inline constexpr int64_t displacement_mask =
     (int64_t{1} << anonymous_shift) - 1;
 
+// Injected names in a Windows nameless struct can be separated from
+// their enclosing class by more than one union or struct subobject.
+struct MemberProjection {
+  Vars path;
+  int offset;
+  unsigned selector;
+};
+vector<MemberProjection> member_projections(Record &record);
+uint64_t data_member_bits(Ty type, Variable *field);
+
 // Similarity ignores cv-qualifiers throughout a pointer chain.
 // Record possible same-address subobjects for checked lifetime queries.
 string similar_type_id(Ty type);

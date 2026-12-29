@@ -683,7 +683,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   Access record_access = Access::Public;
   if (r.enclosing) {
     if (r.enclosing_function || r.lambda || r.anonymous_union ||
-        r.primary_template || r.type->unit_local ||
+        r.anonymous_struct || r.primary_template || r.type->unit_local ||
         !r.enclosing->name.starts_with(prefix) ||
         r.name != r.enclosing->name + "::" + unqualified(r.name) ||
         !ctx.type_access.contains(r.name))
@@ -692,8 +692,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     record_access = ctx.type_access.at(r.name).second;
   }
   if (r.enclosing_function || r.lambda || r.anonymous_union ||
-      (r.primary_template && !allow_primary) || !r.friend_templates.empty() ||
-      r.has_constructor_template)
+      r.anonymous_struct || (r.primary_template && !allow_primary) ||
+      !r.friend_templates.empty() || r.has_constructor_template)
     unsupported(r.loc, "a non-aggregate class or member declaration");
   for (auto *b : r.bases) {
     if (!b->type->object() || b->type->unit_local ||
@@ -739,6 +739,8 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
   auto add = [&](Variable *v) {
     if (v->is_base)
       return;
+    if (v->anonymous_struct)
+      unsupported(v->loc, "an anonymous struct");
     if (v->anonymous_union) {
       if (r.is_union || v->indeterminate || v->storage != Storage::Field ||
           v->has_initializer() || !v->type || !v->type->object() ||
@@ -755,7 +757,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
       field.union_name = u.name.substr(prefix.size());
       size_t u_inits = 0;
       for (auto *mv : u.fields) {
-        if (mv->anonymous_union || mv->indeterminate ||
+        if (mv->injects_members() || mv->indeterminate ||
             mv->storage != Storage::Field || mv->name.empty())
           unsupported(mv->loc, "an unsupported field");
         Field mf{mv->name,

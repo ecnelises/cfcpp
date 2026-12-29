@@ -147,7 +147,7 @@ int Lower::member_place(Expr e) {
   }
   auto record = type->record;
   int raw = base;
-  if (record->is_union) {
+  if (record->is_union && !record->has_anonymous_struct) {
     if (!checked)
       return base;
     describe_union(module, *record);
@@ -165,6 +165,42 @@ int Lower::member_place(Expr e) {
     raw = packed(raw, alignment);
   int address = raw, slot = 0, selector = 0;
   auto projections = [&](auto &&visit, Record *owner, int base_delta) -> void {
+    if (owner->has_anonymous_struct) {
+      // Match the byte displacement and, where union lifetimes matter,
+      // the path tag. Replay the same projections as direct member access.
+      for (auto field : owner->fields)
+        if (field->is_base && !field->is_virtual_base)
+          visit(visit, field->type->record, base_delta + field->offset);
+      for (auto &part : member_projections(*owner)) {
+        int at = base_delta + part.offset;
+        if (part.path.back()->type->plain != e->type->plain ||
+            (!part.selector && at % alignment == 0))
+          continue;
+        if (!slot) {
+          slot = b.alloc(8, 8);
+          b.emit(ir::Store, ir::Void, {slot, raw});
+        }
+        int match = b.emit(ir::Eq, ir::Bool, {delta, b.literal(at, ir::I64)});
+        if (part.selector) {
+          if (!selector)
+            selector = b.emit(ir::Shr, ir::I64,
+                              {encoded, b.literal(anonymous_shift, ir::I64)});
+          auto tag = b.emit(ir::Eq, ir::Bool,
+                            {selector, b.literal(part.selector, ir::I64)});
+          match = b.emit(ir::BitAnd, ir::Bool, {match, tag});
+        }
+        auto selected = b.label(), next = b.label();
+        b.branch(match, selected, next);
+        b.mark(selected);
+        auto p = offset(base, base_delta);
+        for (auto step : part.path)
+          p = union_field(field_address(p, step), step);
+        b.emit(ir::Store, ir::Void, {slot, p});
+        b.jump(next);
+        b.mark(next);
+      }
+      return;
+    }
     int index = 0;
     for (auto field : owner->fields) {
       auto at = base_delta + field->offset;

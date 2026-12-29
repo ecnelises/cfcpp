@@ -1409,6 +1409,132 @@ int main() {
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
+    def test_windows_anonymous_structs(self):
+        source = """
+#include <cstddef>
+struct Pair {
+  char a;
+  struct { short x; int y; };
+  char b;
+};
+struct Outer {
+  unsigned char tag;
+  union {
+    unsigned raw;
+    struct {
+      short left;
+      short right;
+    };
+  };
+  unsigned char tail;
+};
+struct Deep {
+  struct { int a; struct { int x; int y; }; };
+  constexpr Deep() : y(22), x(20), a(1) {}
+};
+struct Both {
+  union {
+    int unused;
+    struct { int x; int y; };
+  };
+  constexpr Both() : y(22), x(20) {}
+};
+struct Bits {
+  unsigned size;
+  union {
+    unsigned flags;
+    struct { unsigned first:1; unsigned reserved:31; };
+  };
+};
+static_assert(sizeof(Outer)==12 && offsetof(Outer,right)==6);
+static_assert(sizeof(Pair)==16 && offsetof(Pair,y)==8);
+static_assert(sizeof(Deep)==12 && offsetof(Deep,y)==8);
+template<class T> struct Table {
+  union { int word; struct { T a; T b; }; };
+};
+using Row = Table<short>;
+static_assert(offsetof(Row,b) == 2);
+constexpr int combine(Row v) { return v.a+v.b; }
+struct One { int a; };
+int combine(One);
+static_assert(combine({.a=40,.b=2}) == 42);
+union WithCtor {
+  int raw;
+  struct { int x; int y; };
+  constexpr WithCtor() : y(22), x(20) {}
+#ifdef EXPLICIT_DTOR
+  constexpr ~WithCtor() {}
+#endif
+};
+static_assert(WithCtor{}.x+WithCtor{}.y==42);
+struct Initialized {
+  struct { int x=20; int y=1; };
+  constexpr Initialized() : y(22) {}
+};
+static_assert(Initialized{}.x+Initialized{}.y==42);
+constexpr Pair flat{1,20,22,3};
+constexpr Pair nested{1,{19,23},4};
+constexpr Pair named{.a=1,.x=18,.y=24,.b=3};
+constexpr Outer parts{.tag=1,.left=20,.right=22,.tail=7};
+static_assert(flat.x + flat.y == 42 && nested.x + nested.y == 42);
+static_assert(named.x + named.y == 42 && named.b == 3);
+static_assert(parts.left+parts.right==42 && parts.tail==7);
+static_assert(Deep{}.x+Deep{}.y==42 && Both{}.x+Both{}.y==42);
+constexpr int Pair::*member = &Pair::y;
+constexpr short Outer::*half = &Outer::right;
+static_assert(flat.*member == 22 && parts.*half == 22);
+int fetch(Outer &x, short Outer::*p) { return x.*p; }
+int main() {
+  Outer x{.tag=7, .left=19, .right=23, .tail=9};
+  Bits bits{};
+  bits.first=1;
+  bits.reserved=41;
+  if (bits.first+bits.reserved!=42 || sizeof(Bits)!=8) return 1;
+  if (fetch(x, &Outer::right) != 23 || x.tag!=7 || x.tail!=9) return 2;
+  x.*half=22;
+  return x.right + Deep{}.x;
+}
+"""
+        for target in ("x86_64-windows", "x86_64-windows-msvc"):
+            for year in (20, 23, 26):
+                with self.subTest(target=target, year=year):
+                    flags = ("--target=" + target, f"-std=c++{year}")
+                    if year == 26:
+                        # N5050 [class.dtor]/7.2.1 deletes the defaulted
+                        # destructor of this union. Test the revised wording
+                        # separately from the explicit-destructor case.
+                        error = tool("", *flags, "-fsyntax-only", "-", input=source, ok=False)
+                        self.assertIn("E.dtor.deleted", error)
+                        self.assertIn("WithCtor", error)
+                        tool("", "--target=" + target, "-std=future", "--resolution=CWG3189-20260519",
+                             "-fsyntax-only", "-", input=source)
+                        flags += ("-DEXPLICIT_DTOR",)
+                    module = tool("fe", *flags, "-", input=source)
+                    for level in ("-O0", "-O2"):
+                        self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+            for bad in (
+                "struct C{ struct {int x;}; int x; };",
+                "struct C{ int x; struct {int x;}; };",
+                "struct C{ struct {struct{int x;};}; union{int x;float f;}; };",
+                "struct C { struct { void run() {} }; };",
+                "struct C { struct { private: int x; }; };",
+                "class C { struct { int x; }; }; int f(C c) {return c.x;}",
+                "struct C { struct { int x; int y; }; }; auto [a,b] = C{};",
+                "struct C { struct { int x:7; }; }; auto member = &C::x;",
+                "struct C{struct { int x; int y; };}; C c{.y=2,.x=1};",
+                "struct C{union{int i; struct{ int x; int y; };};}; C c{.x=1,.i=2};",
+                "struct C{union{int i; struct{ int x; int y; };};}; C c{.i=2,.y=1};",
+                "struct C{union{int i; struct{ int x; int y; };};C(): i(2), x(3) {}};",
+                "struct C{struct{int x;int y;};C():x(1),x(2){}};",
+                "struct C{struct {int x;} slot;}; int f(C c){return c.x;}",
+                "struct C{union{int i; struct{ int x; int y; };};}; constexpr C c{.i=4}; static_assert(c.*(&C::x)==4);",
+            ):
+                with self.subTest(target=target, invalid=bad):
+                    tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
+        for target in ("vm", "x86_64-linux", "aarch64-darwin", "aarch64-windows"):
+            tool("", "--target=" + target, "-fsyntax-only", "-",
+                 input="struct S { struct {int x; int y;}; }; int f(S s){return s.x;}", ok=False)
+
     def test_windows_unaligned(self):
         source = """
 #include <type_traits>

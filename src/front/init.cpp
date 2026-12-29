@@ -234,23 +234,29 @@ bool Parser::aggregate_viable(Record &r, Expr list) {
   bool designated = list->text == "designated";
   if (r.is_union && args.empty())
     return true;
-  if (r.is_union && designated && args.size() != 1)
+  if (r.is_union && designated && args.size() != 1 && !r.has_anonymous_struct)
     return false;
   size_t used = 0;
   for (auto field : r.fields) {
     Expr arg = nullptr;
     if (designated) {
-      for (auto item : args) {
-        if (!field->is_base && field->name == item->text)
-          arg = item->arg();
-        else if (field->anonymous_union &&
-                 field->type->record->field(item->text))
-          arg = ctx.make(N::Init, item->loc, nullptr, {item}, "designated");
-        else
-          continue;
-        ++used;
-        break;
-      }
+      if (field->injects_members()) {
+        Args group;
+        for (auto item : args)
+          if (field->type->record->field(item->text))
+            group.push_back(item);
+        if (!group.empty()) {
+          used += group.size();
+          arg = ctx.make(N::Init, list->loc, nullptr, std::move(group),
+                         "designated");
+        }
+      } else if (!field->is_base)
+        for (auto item : args)
+          if (field->name == item->text) {
+            arg = item->arg();
+            ++used;
+            break;
+          }
     } else
       arg = aggregate_clause(field->type, args, used);
     if (!arg &&
@@ -383,7 +389,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       for (auto field : r.fields)
         if (!field->anonymous_union)
           require_destructor(field->type, loc);
-      if (r.is_union && args.size() != 1)
+      if (r.is_union && args.size() != 1 && !r.has_anonymous_struct)
         diagnostic(loc, "only one member of a union can be initialized",
                    "E.init.designator");
       Args members;
@@ -394,9 +400,15 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         if (next < args.size() && args[next]->text == field->name) {
           direct = args[next]->bits;
           init = args[next++]->arg();
-        } else if (next < args.size() && field->anonymous_union &&
-                   field->type->record->field(args[next]->text))
-          init = ctx.make(N::Init, loc, nullptr, {args[next++]}, "designated");
+        } else if (field->injects_members()) {
+          Args group;
+          while (next < args.size() &&
+                 field->type->record->field(args[next]->text))
+            group.push_back(args[next++]);
+          if (!group.empty())
+            init =
+                ctx.make(N::Init, loc, nullptr, std::move(group), "designated");
+        }
         auto initialize_member = [&] {
           if (direct)
             return direct_list(field->type, init);
@@ -407,6 +419,10 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         if (r.is_union) {
           if (!init)
             continue;
+          if (next != args.size())
+            diagnostic(args[next]->loc,
+                       "only one member of a union can be initialized",
+                       "E.init.designator");
           auto n = ctx.make(N::Init, loc, type, {initialize_member()});
           n->var = field;
           return n;

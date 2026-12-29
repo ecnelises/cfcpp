@@ -434,6 +434,7 @@ void observe_layout(Context &ctx, const Record &r, string_view origin) {
                 : v.is_base                          ? "base"
                 : r.lambda                           ? "capture"
                 : v.anonymous_union                  ? "anonymous-union"
+                : v.anonymous_struct                 ? "anonymous-struct"
                 : v.is_bit_field() && v.name.empty() ? "unnamed-bit-field"
                                                      : "member";
     Json slot{{"name", v.name},           {"type", t->name},

@@ -3,6 +3,7 @@
 #include "front/parser.hpp"
 #include "front/reference.hpp"
 #include "front/reflection.hpp"
+#include "front/union.hpp"
 #include "ir/vm.hpp"
 #include <algorithm>
 #include <climits>
@@ -238,11 +239,7 @@ uint64_t ReflectionStore::operation(ir::VM &vm, string_view name, Operands args,
         r.type->ref() || !qualification_conversion(t, dest->elem))
       return error("incompatible pointer to data member");
     auto d = storage(dest);
-    auto delta = r.owner->is_union
-                     ? int64_t(std::ranges::find(r.owner->fields, r.var) -
-                               r.owner->fields.begin())
-                     : int64_t(r.var->offset);
-    encode(d, 0, dest->member_bits(delta), dest->size());
+    encode(d, 0, data_member_bits(dest, r.var), dest->size());
     return promote(vm, d, dest);
   }
   if (r.kind == Entity::Function) {

@@ -239,7 +239,8 @@ namespace {
 bool needs_member_selector(const Record *owner) {
   for (auto field : owner->fields)
     if (field->anonymous_union ||
-        (field->is_base && needs_member_selector(field->type->record)))
+        ((field->is_base || field->anonymous_struct) &&
+         needs_member_selector(field->type->record)))
       return true;
   return owner->is_union;
 }

@@ -1,5 +1,6 @@
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
+#include "front/union.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -176,11 +177,7 @@ Expr Parser::reflected_expression(const Reflection &r, const Loc &loc,
         auto e = ctx.make(N::MemberAddress, loc, ty.member(r.owner, v->type),
                           {}, r.name);
         e->var = v;
-        auto offset = r.owner->is_union
-                          ? std::ranges::find(r.owner->fields, v) -
-                                r.owner->fields.begin()
-                          : v->offset;
-        e->bits = e->type->member_bits(offset);
+        e->bits = data_member_bits(e->type, v);
         return e;
       }
       if (!unevaluated)

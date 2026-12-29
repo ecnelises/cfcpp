@@ -169,9 +169,10 @@ Expr Parser::parse_offsetof(Loc loc) {
     if (base < 0)
       diagnostic(id.loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
-    if (auto holder = parent->anonymous_holder(id.text)) {
+    while (auto holder = parent->anonymous_holder(id.text)) {
       require_access(*holder, id.loc, record);
       offset += holder->offset;
+      parent = holder->type->record;
     }
     offset += base + field->offset;
     type = field->type;
@@ -227,22 +228,11 @@ Expr Parser::member_address(Ty type, const string &id, Loc loc) {
     auto e = ctx.make(N::MemberAddress, loc, ty.member(parent, field->type), {},
                       key);
     e->var = field;
-    // All union fields have offset zero. Preserve the ordinal so
-    // applying a pointer to member can still check its lifetime.
-    auto holder = parent->anonymous_holder(id);
-    if (holder)
+    while (auto holder = parent->anonymous_holder(id)) {
       require_access(*holder, loc, type->record);
-    auto direct = holder ? holder : field;
-    auto displacement =
-        parent->is_union
-            ? std::ranges::find(parent->fields, direct) - parent->fields.begin()
-            : direct->offset;
-    e->bits = e->type->member_bits(displacement);
-    if (holder) {
-      auto &fields = holder->type->record->fields;
-      auto index = std::ranges::find(fields, field) - fields.begin();
-      e->bits |= uint64_t(index + 1) << anonymous_shift;
+      parent = holder->type->record;
     }
+    e->bits = data_member_bits(e->type, field);
     return e;
   }
   // Cached specializations in the overload table never stand in for

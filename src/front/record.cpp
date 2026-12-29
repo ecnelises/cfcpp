@@ -243,21 +243,28 @@ void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
   if (take(":"))
     base_clause(t->record);
   if (is("{") && define) {
-    if (owner && owner->anonymous_union)
-      diagnostic(loc, "nested type in an anonymous union", "E.union.anonymous");
-    // [class.union.anon] An unnamed type followed by a declarator
-    // declares ordinary objects, not an anonymous union object.
-    if (unnamed && t->record->is_union) {
+    // [class.union.anon] A following declarator makes an ordinary object
+    // of an unnamed type. Windows also allows a data-only nameless struct
+    // as a member. Keep the subobject's own layout and packing.
+    auto &r = *t->record;
+    bool structure =
+        owner && !r.is_class && !r.is_union && ctx.opt.target.windows_x64();
+    if (unnamed && (r.is_union || structure)) {
       size_t depth = 0;
       for (size_t i = pos; i + 1 < tokens.size(); ++i) {
         if (tokens[i].is("{"))
           ++depth;
         else if (tokens[i].is("}") && --depth == 0) {
-          t->record->anonymous_union = tokens[i + 1].is(";");
+          if (tokens[i + 1].is(";")) {
+            r.anonymous_union = r.is_union;
+            r.anonymous_struct = structure;
+          }
           break;
         }
       }
     }
+    if (owner && owner->anonymous_union && !r.anonymous_struct)
+      diagnostic(loc, "nested type in an anonymous union", "E.union.anonymous");
     record_body(t->record);
     if (alignment && t->record->align > alignment)
       diagnostic(loc, "alignas weakens natural alignment");
@@ -400,6 +407,9 @@ void Parser::add_field(Record &record, Variable &v) {
     diagnostic(v.loc, "only one union member may have a default initializer",
                "E.union.initializer");
   check_exposure(v.loc, v.type, false, &record);
+  if (v.anonymous_struct ||
+      (v.anonymous_union && v.type->record->has_anonymous_struct))
+    record.has_anonymous_struct = true;
   v.alignment = std::max(field_alignment(v.type, v.packing), v.alignment);
   place_field(record, v, ctx.opt.target);
   if (name.empty())
@@ -450,6 +460,12 @@ void Parser::record_body(Record *r) {
       parse_static_assert();
       continue;
     }
+    if (r->anonymous_struct &&
+        (is("friend") || is("using") || is("template") || is("typedef") ||
+         is("operator") || is("static")))
+      diagnostic(peek().loc,
+                 "expected a non-static field in an anonymous struct",
+                 "E.windows.anonymous");
     if (r->anonymous_union && (is("friend") || is("using") || is("template") ||
                                is("typedef") || is("operator") || is("static")))
       diagnostic(

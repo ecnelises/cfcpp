@@ -441,7 +441,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
           auto it = ctx.names.find(full);
           if (it == ctx.names.end() || !it->second ||
               it->second->name != full || !it->second->object() ||
-              it->second->record->anonymous_union)
+              it->second->record->anonymous_union ||
+              it->second->record->anonymous_struct)
             continue;
           if (!full.starts_with(prefix))
             continue;

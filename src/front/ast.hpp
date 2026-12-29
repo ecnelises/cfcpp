@@ -306,9 +306,10 @@ struct Variable {
   std::optional<ir::Data> image;
   bool constant = false, is_static = false, external = false,
        mutable_field = false;
-  // A nameless union object has a single layout slot even though its
-  // members are found by name in the enclosing scope.
-  bool anonymous_union = false;
+  // An anonymous aggregate has a single layout slot even when several
+  // names are injected into the enclosing scope.
+  bool anonymous_union = false, anonymous_struct = false;
+  bool injects_members() const { return anonymous_union || anonymous_struct; }
   bool block_static = false, inline_storage = false, thread_storage = false;
   bool c_link = false;
   string thread_init;
@@ -464,7 +465,8 @@ struct Record {
   DeclaredAlignment declared_alignment;
   DllStorage dll = DllStorage::None;
   bool complete = false, is_union = false, is_class = false;
-  bool anonymous_union = false;
+  bool anonymous_union = false, anonymous_struct = false;
+  bool has_anonymous_struct = false;
   bool lambda = false, captureless = false, contract_scope = false;
   // The presence of a constructor template affects aggregate status even
   // before any specialization has entered the method table.

@@ -197,7 +197,7 @@ Variable *Record::field(string_view s) const {
   for (auto *v : fields) {
     if (v->name == s)
       return v;
-    if (v->anonymous_union)
+    if (v->injects_members())
       if (auto injected = v->type->record->field(s))
         return injected;
   }
@@ -205,7 +205,7 @@ Variable *Record::field(string_view s) const {
 }
 Variable *Record::anonymous_holder(string_view s) const {
   for (auto *v : fields)
-    if (v->anonymous_union && v->type->record->field(s))
+    if (v->injects_members() && v->type->record->field(s))
       return v;
   return nullptr;
 }
