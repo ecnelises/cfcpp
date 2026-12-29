@@ -263,6 +263,7 @@ bool matching_heads(const Template &a, const Template &b, Names &left,
 
 struct Signature {
   string value, constant, exception;
+  Tokens exception_tokens;
   string constraint_key, conversion_key, tail_key;
   string trailing_requires_key;
   Tokens result_tokens;
@@ -489,8 +490,10 @@ std::optional<Signature> signature(const Template &def, Names mapping,
         depth += int(body[suffix].is("(")) - int(body[suffix].is(")"));
       if (depth)
         return {};
+      result.exception_tokens.assign(body.begin() + first,
+                                     body.begin() + suffix - 1);
       result.exception = predicate(
-          body.subspan(first, suffix - first - 1),
+          result.exception_tokens,
           def.func_pattern ? def.func_pattern->noexcept_expr : nullptr);
       if (result.exception == "false ")
         result.exception.clear();
@@ -810,12 +813,26 @@ void inject_class(const Parser &parser, const Template &def,
       }
     } else {
       for (auto &param : head.params) {
+        if (param.pack)
+          if (auto pack = args.packs.find(param.name);
+              pack != args.packs.end()) {
+            actual.insert(actual.end(), pack->second.begin(),
+                          pack->second.end());
+            continue;
+          }
         auto pos = args.tokens.find(param.name);
         if (pos == args.tokens.end())
           return;
-        actual.push_back(pos->second);
-        if (param.pack)
-          actual.back().push_back({Kind::Punct, "...", def.loc});
+        if (!param.type && args.constants.contains(param.name)) {
+          NormalizedArguments slots;
+          TemplateMatch::Normalizer normalize{parser, head, primary, slots};
+          actual.push_back(normalize.project({{Kind::Id, param.name, def.loc}},
+                                             args, &param));
+        } else {
+          actual.push_back(pos->second);
+          if (param.pack)
+            actual.back().push_back({Kind::Punct, "...", def.loc});
+        }
       }
     }
     type = template_id({{Kind::Id, primary->name, def.loc}}, actual, def.loc);
@@ -1264,6 +1281,10 @@ std::optional<string> template_identity(const Template &def) {
   if (!pattern)
     return {};
   out += pattern->value;
+  if (def.friend_class && std::ranges::any_of(def.environment, [](auto &s) {
+        return s.parameter_head != nullptr;
+      }))
+    out += "@" + def.friend_class->name;
   return out;
 }
 
@@ -1469,7 +1490,7 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
   Parser lexical(ctx, std::move(tokens));
   lexical.scopes = def.environment;
   lexical.ns = def.scope;
-  lexical.owner = def.owner;
+  lexical.owner = def.friend_class ? def.friend_class : def.owner;
   Tokens out;
   auto spell_id = [&](const string &id, const Loc &loc) {
     Tokens result;
@@ -1903,8 +1924,123 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
 }
 
 namespace {
+// [temp.param, dcl.fct.default] Defaults written on a friend
+// declaration are permitted only on a definition with no other
+// reachable declaration. A default inherited from an earlier namespace
+// declaration is not a default specified by the friend.
+bool friend_defaults(const Template &def, const Signature &sig) {
+  return def.hidden_friend() &&
+         (std::ranges::any_of(def.params, &TemplateParam::has_default) ||
+          std::ranges::any_of(sig.defaults,
+                              [](auto &d) { return !d.empty(); }));
+}
+
+// [temp.friend] A friend is a namespace function template. Once the
+// enclosing class is instantiated its arguments are fixed in the
+// friend's types. Only the function's own head remains positional.
+NormalizedArguments friend_bindings(Context &ctx, const Template &def) {
+  Parser parser(ctx, {});
+  NormalizedArguments args;
+  if (!def.friend_class)
+    return args;
+  for (auto &scope : def.environment) {
+    if (auto head = scope.parameter_head)
+      for (auto &param : head->params) {
+        auto &name = param.name;
+        if (param.pack) {
+          auto it = scope.packs.find(name);
+          if (it == scope.packs.end())
+            continue;
+          auto &items = args.packs[name];
+          for (auto &id : it->second.names)
+            if (auto i = scope.names.find(id); i != scope.names.end()) {
+              items.push_back(type_to_tokens(i->second, def.loc));
+              args.type_packs[name].push_back(i->second);
+            } else if (auto v = scope.vars.find(id); v != scope.vars.end()) {
+              args.constant_packs[name].push_back(v->second);
+              NormalizedArguments slots;
+              TemplateMatch::Normalizer normalize{parser, def, head, slots};
+              items.push_back(
+                  normalize.project({{Kind::Id, id, def.loc}}, args, &param));
+            }
+          continue;
+        }
+        if (auto i = scope.names.find(name); i != scope.names.end()) {
+          args.tokens[name] = type_to_tokens(i->second, def.loc);
+          args.types[name] = i->second;
+        } else if (auto i = scope.vars.find(name); i != scope.vars.end()) {
+          auto v = i->second;
+          args.constants[name] = v;
+          if (v->folded && v->type->integral())
+            args.tokens[name] = {
+                {Kind::Number, to_string(constant(ctx, v->folded)), def.loc}};
+          else
+            args.tokens[name] = {{Kind::Id, name, def.loc}};
+        }
+      }
+    if (scope.class_scope)
+      inject_class(parser, def, *scope.class_scope, args);
+  }
+  return args;
+}
+
+bool separate_friend(const Template &def) {
+  if (!def.friend_class || (def.constraint.empty() && def.trailing.empty()))
+    return false;
+  auto names = enclosing_parameters(def);
+  if (names.empty())
+    return false;
+  auto depends = [&](const Tokens &tokens) {
+    bool qualified = false;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      auto &t = tokens[i];
+      if (!qualified && names.contains(t.text))
+        return true;
+      // X in X<T> names a template. Used as a type without an
+      // argument list, it stands for the enclosing specialization.
+      if (!qualified && t.id() &&
+          (i + 1 == tokens.size() || !tokens[i + 1].is("<")))
+        for (auto r = def.friend_class; r; r = r->enclosing)
+          if (r->primary_template &&
+              t.is(unqualified(r->primary_template->name)))
+            return true;
+      qualified = selector(t) || (qualified && t.is("template"));
+    }
+    return false;
+  };
+  return depends(def.constraint) || depends(def.trailing);
+}
+
+// [basic.scope.scope, temp.over.link] Compare the actual class
+// specialization even when both declarations spell its injected name
+// identically. Resolve fixed aliases in each declarative context.
+bool matching_friend_types(Context &ctx, const Template &a, const Signature &x,
+                           const Template &b, const Signature &y) {
+  if (x.constraint_key != y.constraint_key ||
+      x.conversion_key != y.conversion_key ||
+      x.trailing_requires_key != y.trailing_requires_key ||
+      x.param_tokens.size() != y.param_tokens.size())
+    return false;
+  if (a.friend_class != b.friend_class &&
+      (separate_friend(a) || separate_friend(b)))
+    return false;
+  Parser normalizer(ctx, {});
+  auto left = friend_bindings(ctx, a);
+  auto right = friend_bindings(ctx, b);
+  auto same_type = [&](const Tokens &lhs, const Tokens &rhs) {
+    return key(normalizer.normalize_template_type(a, lhs, 0, &left), x.names) ==
+           key(normalizer.normalize_template_type(b, rhs, 0, &right), y.names);
+  };
+  for (size_t i = 0; i < x.param_tokens.size(); ++i)
+    if (!same_type(x.param_tokens[i], y.param_tokens[i]))
+      return false;
+  return same_type(x.result_tokens, y.result_tokens);
+}
+
+template <class FixedSpec>
 bool merge_function_template(Context &ctx, Template &previous, Template &def,
-                             bool in_class) {
+                             bool in_class,
+                             const FixedSpec &fixed_specification) {
   auto &kept = def.forward ? previous : def;
   auto &other = def.forward ? def : previous;
   const auto &loc = def.loc;
@@ -1915,9 +2051,16 @@ bool merge_function_template(Context &ctx, Template &previous, Template &def,
       kept.semantic_constraint || other.semantic_constraint ? &ctx : nullptr;
   auto left = signature(kept, std::move(a), false, semantic);
   auto right = signature(other, std::move(b), false, semantic);
-  if (!left || !right || left->value != right->value ||
-      left->ends.size() != right->ends.size())
+  if (!left || !right || left->ends.size() != right->ends.size())
     return false;
+  if (kept.friend_class || other.friend_class) {
+    if (!matching_friend_types(ctx, kept, *left, other, *right))
+      return false;
+  } else if (left->value != right->value)
+    return false;
+  if (friend_defaults(kept, *left) || friend_defaults(other, *right))
+    fail(loc, "a friend template with defaults cannot be redeclared",
+         "E.template.redecl");
   if (in_class)
     fail(loc, "duplicate declaration of member template '" + def.name + "'",
          "E.template.redecl");
@@ -1929,9 +2072,16 @@ bool merge_function_template(Context &ctx, Template &previous, Template &def,
   if (left->constant != right->constant)
     fail(loc, "inconsistent constexpr or consteval declaration",
          "E.template.redecl");
-  if (left->exception != right->exception)
-    fail(loc, "incompatible exception specification for '" + def.name + "'",
-         "E.except.spec");
+  if (left->exception != right->exception) {
+    std::optional<bool> a, b;
+    if (kept.friend_class || other.friend_class) {
+      a = fixed_specification(kept, *left);
+      b = fixed_specification(other, *right);
+    }
+    if (!a || a != b)
+      fail(loc, "incompatible exception specification for '" + def.name + "'",
+           "E.except.spec");
+  }
   if (def.body.size() >= 3 && def.body[def.body.size() - 2].is("delete"))
     fail(loc, "deleted definition must be the first declaration",
          "E.delete.redeclaration");
@@ -2162,8 +2312,7 @@ bool Parser::merge_redeclaration(Template &def,
     }
     return false;
   }
-  if (!def.record && !def.alias && !def.variable && !def.guide &&
-      !def.friend_class) {
+  if (!def.record && !def.alias && !def.variable && !def.guide) {
     auto n = def.body.size();
     bool is_deleted_or_defaulted = n >= 3 && def.body[n - 3].is("=");
     if (!is_deleted_or_defaulted && n >= 6 && def.body[n - 2].is(")")) {
@@ -2175,14 +2324,73 @@ bool Parser::merge_redeclaration(Template &def,
         is_deleted_or_defaulted = true;
     }
     def.forward = n && def.body.back().is(";") && !is_deleted_or_defaulted;
+    if (def.friend_class) {
+      if (def.friend_class->enclosing_function)
+        diagnostic(loc, "a local class cannot declare a friend template",
+                   "E.friend.function");
+      if (def.forward && separate_friend(def))
+        diagnostic(
+            loc,
+            "friend template with an enclosing constraint must be a definition",
+            "E.template.redecl");
+      if (def.forward)
+        if (auto sig = signature(def, {}); sig && friend_defaults(def, *sig))
+          diagnostic(loc,
+                     "a friend template with defaults must be a definition",
+                     "E.template.redecl");
+    }
+    // An exception specification can be fixed by the enclosing
+    // specialization while the function template itself stays dependent.
+    // Compare the converted condition only for differing spellings. Do
+    // not evaluate an operand that still needs function arguments.
+    auto fixed_specification =
+        [&](const Template &pattern,
+            const Signature &sig) -> std::optional<bool> {
+      if (sig.exception.empty())
+        return false;
+      if (sig.exception_tokens.empty())
+        return true;
+      if (sig.exception.contains("$T") || sig.exception.contains("$A"))
+        return {};
+      Parser condition(ctx, sig.exception_tokens);
+      condition.scopes = pattern.environment;
+      condition.ns = pattern.scope;
+      condition.set_access_context(pattern);
+      condition.template_depth = template_depth;
+      auto expr = condition.expression();
+      if (!condition.done())
+        return {};
+      return condition.constant_condition(expr);
+    };
     for (auto previous : declarations) {
       if (previous->owner != def.owner || previous->record || previous->alias ||
-          previous->variable || previous->guide || previous->friend_class ||
+          previous->variable || previous->guide ||
           (previous->scope != def.scope && !same_global_template(*previous)))
         continue;
       if (!merge_function_template(ctx, *previous, def,
-                                   def.owner && !external_member))
+                                   def.owner && !external_member,
+                                   fixed_specification))
         continue;
+      // [temp.friend] A declaration with a template-head befriends the
+      // primary, not just the specializations already instantiated. Keep
+      // this address across a later definition and parameter renaming.
+      if (def.friend_class)
+        def.friend_class->friend_templates.insert(previous);
+      bool visible = !previous->hidden_friend() || !def.hidden_friend();
+      if (previous->hidden_friend() && !def.hidden_friend()) {
+        // Ordinary lookup starts at this namespace declaration. ADL may
+        // have instantiated the same entity while it was still hidden.
+        ctx.declarations.introduce(def.name, previous->first_declaration, loc,
+                                   def.first_declaration);
+        if (auto it = ctx.overloads.find(def.name); it != ctx.overloads.end())
+          for (auto f : it->second)
+            if (f->pattern == previous)
+              f->hidden_in.clear();
+      }
+      if (def.forward)
+        previous->namespace_declared = visible;
+      else
+        def.namespace_declared = visible;
       if (exporting && !previous->exported)
         diagnostic(loc,
                    "export follows non-exported function template declaration",
@@ -2204,6 +2412,7 @@ bool Parser::merge_redeclaration(Template &def,
         def.first_declaration = previous->first_declaration;
         def.exported = previous->exported;
         def.interface_template |= previous->interface_template;
+        def.linkage_pattern = previous->linkage_pattern;
         *previous = def;
         // A forward use may have been explicitly specialized meanwhile.
         // Detach this batch before instantiating any requested bodies.
@@ -2225,6 +2434,7 @@ bool Parser::merge_redeclaration(Template &def,
             p.scopes.push_back(std::move(saved.scopes.back()));
             p.ns = def.scope;
             p.owner = def.owner;
+            p.friend_class = def.friend_class;
             p.member_access = def.access;
             p.template_depth = saved.depth;
             p.template_order = f->template_order;
@@ -2233,11 +2443,16 @@ bool Parser::merge_redeclaration(Template &def,
             if (std::ranges::any_of(def.params, &TemplateParam::pack))
               p.expand_signature(def);
             bool requested = f->body_requested();
-            p.instantiate_function(def);
+            p.instantiate_function(*previous);
             f->pattern = previous;
             f->first_declaration = previous->first_declaration;
-            if (requested)
-              require_body(f, f->loc);
+            if (requested) {
+              if (ctx.pending_bodies && def.friend_class &&
+                  !def.friend_class->complete)
+                ctx.pending_bodies->push_back(f);
+              else
+                require_body(f, f->loc);
+            }
             update.finish(requested ? "requested" : "pending");
           }
       }

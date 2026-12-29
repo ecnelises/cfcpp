@@ -121,12 +121,11 @@ uint64_t ReflectionStore::pattern(const Template *t) {
     // The body changes when a forward declaration is completed and can
     // be identical for overloads with different template-head constraints.
     // Use the same normalized signature as the specialization key.
-    auto signature = template_identity(*t);
+    auto signature =
+        t->linkage_pattern ? t->linkage_pattern : template_identity(*t);
     r.key = t->name + ":" +
             (signature ? *signature
                        : render(t->constraint) + ":" + render(t->body));
-    if (t->friend_class)
-      r.key += "@" + t->friend_class->name;
   }
   return intern(std::move(r));
 }

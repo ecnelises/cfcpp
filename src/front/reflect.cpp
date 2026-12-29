@@ -96,7 +96,7 @@ Expr Parser::reflect_expression(Loc loc) {
         continue;
       const Template *pattern = nullptr;
       for (auto t : it->second) {
-        if (t->partial || t->guide || t->friend_class || later_member(t))
+        if (t->partial || t->guide || t->hidden_friend() || later_member(t))
           continue;
         if (pattern && !is("<"))
           diagnostic(loc, "ambiguous template reflection",

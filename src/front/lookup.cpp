@@ -129,7 +129,7 @@ bool Parser::visible_template(const string &path, unsigned limit,
   auto context = semantic_context();
   bool found = false;
   for (auto def : it->second) {
-    if (!def->friend_class && !later_member(def) &&
+    if (!def->hidden_friend() && !later_member(def) &&
         (def->kind() != TemplateKind::Function ||
          !context.excluded(path, def, limit, buffer))) {
       if (!buffer)
@@ -267,7 +267,7 @@ vector<Template *> Parser::declarator_templates(const string &name,
                   context.visible(ctx.declarations.types, path));
     if (auto it = ctx.generic.find(path); it != ctx.generic.end())
       for (auto candidate : it->second) {
-        if (candidate->friend_class || later_member(candidate) ||
+        if (candidate->hidden_friend() || later_member(candidate) ||
             context.hidden_header_name(path, candidate->first_declaration))
           continue;
         if (candidate->kind() != TemplateKind::Function) {

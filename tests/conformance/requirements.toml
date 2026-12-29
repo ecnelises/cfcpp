@@ -6820,6 +6820,62 @@ support = "partial"
 positive = ["templates/qualified-operator-if", "templates/qualified-operator-compound-statement", "templates/qualified-operator-for", "templates/qualified-operator-if-init", "templates/qualified-operator-copy", "templates/qualified-operator-copy-assign", "templates/qualified-operator-operand", "templates/qualified-operator-fixed", "templates/qualified-operator-nested"]
 boundary = ["templates/qualified-operator-copy-empty", "templates/qualified-operator-namespace", "templates/qualified-operator-alias", "templates/qualified-operator-parenthesized", "templates/qualified-operator-static", "templates/qualified-operator-type", "templates/qualified-operator-declaration"]
 
+[friend-function-template-primary]
+clause = "temp.friend"
+claim = "Give corresponding friend declarations and a namespace definition one primary independent of parameter names and definition order."
+support = "partial"
+positive = ["templates/friend-primary-function-shared-pack", "templates/friend-primary-function-renamed", "templates/friend-primary-function-unnamed", "templates/friend-primary-function-interposed", "templates/friend-primary-function-forward", "templates/friend-primary-function-private", "templates/friend-primary-function-class-result", "templates/friend-primary-function-lambda-pack"]
+negative = ["diagnostics/friend-primary-function-other-class"]
+boundary = ["templates/friend-primary-function-std-forward", "templates/friend-primary-function-empty", "templates/friend-primary-function-multiple", "templates/friend-primary-function-explicit"]
+
+[friend-function-template-adl]
+clause = "basic.lookup.argdep"
+claim = "Limit a hidden primary to associated classes until ordinary lookup can find a corresponding namespace declaration."
+support = "partial"
+positive = ["templates/friend-primary-function-before", "templates/friend-primary-function-both", "templates/friend-primary-function-reuse", "templates/friend-primary-function-second", "templates/friend-primary-function-different", "templates/friend-primary-function-dependent"]
+negative = ["diagnostics/friend-primary-function-unassociated", "diagnostics/friend-primary-function-qualified", "diagnostics/friend-primary-function-two-hidden", "diagnostics/friend-primary-function-epoch", "diagnostics/friend-primary-function-prior-ordinary"]
+boundary = ["templates/friend-primary-function-late-overload", "templates/friend-primary-function-base", "templates/friend-primary-function-prior-adl"]
+
+[friend-function-template-access]
+clause = "class.friend"
+claim = "Extend access to specializations and their nested scopes while keeping unrelated overloads outside the grant."
+support = "partial"
+positive = ["templates/friend-primary-function-grantors", "templates/friend-primary-function-special", "templates/friend-primary-function-pointer", "templates/friend-primary-function-inner", "templates/friend-primary-function-lambda", "templates/friend-primary-function-alias", "templates/friend-primary-function-constraint"]
+negative = ["diagnostics/friend-primary-function-non-template", "diagnostics/friend-primary-function-other-template", "diagnostics/friend-primary-function-unconstrained"]
+boundary = ["templates/friend-primary-function-prior"]
+
+[friend-function-template-definition]
+clause = "temp.friend"
+claim = "Complete previously used specializations in the lexical class of the definition and check conflicting declarations."
+support = "partial"
+positive = ["templates/friend-primary-function-definition", "templates/friend-primary-function-later", "templates/friend-primary-function-early"]
+negative = ["diagnostics/friend-primary-function-duplicate", "diagnostics/friend-primary-function-defined", "diagnostics/friend-primary-function-exception", "diagnostics/friend-primary-function-constexpr", "diagnostics/friend-primary-function-local"]
+boundary = ["templates/friend-primary-function-layout", "templates/friend-primary-function-complete", "templates/friend-primary-function-fixed-exception"]
+
+[friend-function-template-outer]
+clause = "temp.friend"
+claim = "Match friend types with fixed enclosing arguments, retaining the independent function template parameters."
+support = "partial"
+positive = ["templates/friend-primary-function-injected", "templates/friend-primary-function-independent", "templates/friend-primary-function-explicit-id", "templates/friend-primary-function-argument", "templates/friend-primary-function-constant", "templates/friend-primary-function-constant-id", "templates/friend-primary-function-pack", "templates/friend-primary-function-written", "templates/friend-primary-function-ref", "templates/friend-primary-function-substitute-pointer", "templates/friend-primary-function-inner-argument", "templates/friend-primary-function-value-pack", "templates/friend-primary-function-pack-values"]
+negative = ["diagnostics/friend-primary-function-other-argument", "diagnostics/friend-primary-function-outer-shadow", "diagnostics/friend-primary-function-other-alias", "diagnostics/friend-primary-function-independent-redefinition"]
+boundary = ["templates/friend-primary-function-early-id", "templates/friend-primary-function-nested", "templates/friend-primary-function-namespace", "templates/friend-primary-function-private-alias", "templates/friend-primary-function-class-empty", "templates/friend-primary-function-partial", "templates/friend-primary-function-address"]
+
+[friend-function-template-dependence]
+clause = "temp.friend"
+claim = "Keep constrained friends from separate class scopes distinct when their constraints depend on enclosing parameters."
+support = "partial"
+positive = ["templates/friend-primary-function-dependent-head", "templates/friend-primary-function-dependent-tail"]
+negative = ["diagnostics/friend-primary-function-requires-forward", "diagnostics/friend-primary-function-requires-tail", "diagnostics/friend-primary-function-independent-constraint", "diagnostics/friend-primary-function-requires-injected"]
+boundary = ["templates/friend-primary-function-inner-constraint", "templates/friend-primary-function-heterogeneous", "templates/friend-primary-function-requires-value"]
+
+[friend-function-template-defaults]
+clause = "temp.param"
+claim = "Require a defining friend with no other reachable declaration when the friend supplies a default."
+support = "partial"
+positive = ["templates/friend-primary-function-defaults", "templates/friend-primary-function-preserve-template-default"]
+negative = ["diagnostics/friend-primary-function-decl-default", "diagnostics/friend-primary-function-decl-argument", "diagnostics/friend-primary-function-after-default", "diagnostics/friend-primary-function-prior-default", "diagnostics/friend-primary-function-after-argument"]
+boundary = ["templates/friend-primary-function-inherited", "templates/friend-primary-function-preserve-default"]
+
 [module-concept-packs]
 clause = "temp.variadic"
 years = [26]

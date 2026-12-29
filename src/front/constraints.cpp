@@ -80,7 +80,7 @@ bool Parser::concept_name(const string &spelling) const {
       return false;
     if (auto found = ctx.generic.find(path); found != ctx.generic.end())
       for (auto candidate : found->second)
-        if (!candidate->friend_class && !later_member(candidate))
+        if (!candidate->hidden_friend() && !later_member(candidate))
           return type_concept(candidate);
   }
   return false;

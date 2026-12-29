@@ -714,7 +714,7 @@ bool Parser::hides_type(const string &path,
   if (auto it = ctx.generic.find(path); it != ctx.generic.end())
     for (auto def : it->second)
       if (!def->record && !def->alias && !def->is_concept &&
-          !def->friend_class && !def->guide && !def->constructor &&
+          !def->hidden_friend() && !def->guide && !def->constructor &&
           !later_member(def) &&
           !context.excluded(path, def, context.definition))
         return true;
@@ -1082,7 +1082,7 @@ bool Parser::type_start() const {
     if (entries == ctx.generic.end())
       continue;
     for (auto def : entries->second) {
-      if (def->friend_class || def->guide || def->constructor ||
+      if (def->hidden_friend() || def->guide || def->constructor ||
           context.excluded(path, def, context.definition))
         continue;
       return introduces_type(*def);

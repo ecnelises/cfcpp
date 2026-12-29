@@ -256,7 +256,7 @@ Expr Parser::named(string name, Loc loc) {
         auto key = source->name + "::" + id;
         auto function_template = [&](auto def) {
           return !def->record && !def->alias && !def->variable &&
-                 !def->is_concept && !def->friend_class;
+                 !def->is_concept && !def->hidden_friend();
         };
         if (source->field(id) || ctx.overloads.contains(key) ||
             (ctx.generic.contains(key) &&

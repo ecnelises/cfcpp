@@ -28,11 +28,16 @@ bool Record::aggregate() const {
 namespace {
 bool grants_access(const Record *grantor, const Record *context,
                    const Function *function) {
-  if (grantor->friend_functions.contains(function))
+  auto friend_function = [&](const Function *f) {
+    return f &&
+           (grantor->friend_functions.contains(f) ||
+            (f->pattern && grantor->friend_templates.contains(f->pattern)));
+  };
+  if (friend_function(function))
     return true;
   for (auto r = context; r; r = r->enclosing) {
     if (r == grantor || grantor->friend_classes.contains(r) ||
-        grantor->friend_functions.contains(r->enclosing_function))
+        friend_function(r->enclosing_function))
       return true;
     if (auto primary = r->primary_template;
         primary && grantor->friend_templates.contains(primary))

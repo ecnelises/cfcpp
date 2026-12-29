@@ -339,7 +339,7 @@ Handles ReflectionStore::list(const EvaluationContext &evaluation,
         continue;
       for (auto pattern : entries)
         if (pattern->owner == record && !pattern->partial && !pattern->guide &&
-            !pattern->friend_class && logical(pattern->name) == logical(key))
+            !pattern->hidden_friend() && logical(pattern->name) == logical(key))
           append(pattern->declared_at, this->pattern(pattern));
     }
     for (auto &[key, member] : ctx.names) {

@@ -723,7 +723,7 @@ Expr Parser::primary() {
       if (std::ranges::any_of(it->second, [](auto decl) {
             return !decl->record && !decl->alias && !decl->guide &&
                    !decl->constructor && !decl->is_concept &&
-                   !decl->friend_class;
+                   !decl->hidden_friend();
           }))
         return named_expression(name, named_component);
       break;

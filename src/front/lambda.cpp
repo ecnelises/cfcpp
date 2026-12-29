@@ -352,7 +352,8 @@ Expr Parser::lambda() {
       return it != ctx.generic.end() &&
              std::ranges::any_of(it->second, [](auto def) {
                return def->owner && !def->record && !def->alias &&
-                      !def->variable && !def->is_concept && !def->friend_class;
+                      !def->variable && !def->is_concept &&
+                      !def->hidden_friend();
              });
     };
     std::optional<LexicalUses> scan;

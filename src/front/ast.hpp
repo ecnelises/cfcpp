@@ -488,6 +488,7 @@ struct Record {
   Function *enclosing_function = nullptr;
   std::unordered_set<const Record *> friend_classes;
   std::unordered_set<const Function *> friend_functions;
+  // Class and function template friendship follows the primary.
   // All partial and explicit specializations point at the primary.
   const Template *primary_template = nullptr;
   std::unordered_set<const Template *> friend_templates;
@@ -756,7 +757,11 @@ struct Template {
                            : TemplateKind::Function;
   }
   Record *owner = nullptr;
+  // The lexical context of a friend definition survives a matching
+  // namespace declaration. Keep it independent of ordinary visibility.
   Record *friend_class = nullptr;
+  bool namespace_declared = false;
+  bool hidden_friend() const { return friend_class && !namespace_declared; }
   Access access = Access::Public;
   vector<Scope> environment;
   size_t declared_at = 0;

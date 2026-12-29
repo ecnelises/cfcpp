@@ -2617,6 +2617,8 @@ void Parser::finish_template_declaration(Template &def, size_t prefix,
   auto &declarations = ctx.generic[def.name];
   if (merge_redeclaration(def, declarations))
     return;
+  if (def.friend_class)
+    def.friend_class->friend_templates.insert(&def);
   declarations.push_back(&def);
   publish(def.name, nullptr, nullptr, nullptr, &def);
 }
@@ -3616,8 +3618,10 @@ Overloads Parser::specialize(const string &name,
     }
     if (foreign && !def->exported && !def->friend_class)
       continue;
-    if (def->friend_class &&
-        (!associated || !associated->contains(def->friend_class)))
+    if (def->hidden_friend() &&
+        (!associated || std::ranges::none_of(*associated, [&](Record *r) {
+          return r->friend_templates.contains(def);
+        })))
       continue;
     if (!def->record && !def->alias && !def->variable && !def->guide) {
       if (implicit && fixed_explicit(*def))
@@ -3675,8 +3679,6 @@ Overloads Parser::specialize(const string &name,
           key += "@" + *def->linkage_pattern;
         else
           key += "@" + to_string(def->first_declaration) + "." + to_string(i);
-        if (def->friend_class)
-          key += "@" + def->friend_class->name;
         bool cached = ctx.instantiated.contains(key);
         // An ordinary inline body may call this specialization. Keep its
         // deduced arguments before consuming the scope for instantiation.
@@ -3704,6 +3706,8 @@ Overloads Parser::specialize(const string &name,
         if (ctx.instantiated.contains(key)) {
           auto f = ctx.instantiated.at(key);
           f->pattern = def;
+          if (def->friend_class && !def->hidden_friend())
+            f->hidden_in.clear();
           if (capture)
             ctx.modules->function_instances.try_emplace(f, *instance);
           if (!f->explicit_specialization)
