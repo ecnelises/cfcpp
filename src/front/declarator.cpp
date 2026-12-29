@@ -1,3 +1,4 @@
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include "front/reflection.hpp"
@@ -461,11 +462,11 @@ Vars Parser::parameters(bool &variadic) {
       need(")");
       break;
     }
-    auto first = pos;
     auto start = peek().loc;
     Spec spec;
     attributes(&spec.attrs);
     spec.attrs.check(DeclTarget::Automatic);
+    auto first = pos;
     bool object = take("this");
     if (object) {
       since(23, start, "explicit object parameter");
@@ -493,8 +494,8 @@ Vars Parser::parameters(bool &variadic) {
     if (d.type->k == K::Void) {
       if (d.type == ty[K::Void] && !object && params.empty() &&
           d.name.empty() && is(")") &&
-          std::none_of(tokens.begin() + first, tokens.begin() + pos,
-                       [](const Token &t) { return t.template_parameter; })) {
+          !TemplateMatch::substituted_void(
+              *this, std::span(tokens).subspan(first, pos - first))) {
         ++pos;
         break;
       }

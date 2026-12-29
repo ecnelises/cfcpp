@@ -106,20 +106,25 @@ bool comparison(string_view s) {
          s == ">=";
 }
 } // namespace
+// A reference can bind the selected function directly, without either
+// taking its address explicitly or performing function-to-pointer decay.
+void Parser::use_function(Expr e, const Loc &loc, bool address_of) {
+  if (e->kind != N::Function || !e->fn)
+    return;
+  if (!address_of && e->fn->explicit_object())
+    diagnostic(loc,
+               "use '&' and a qualified-id to form an explicit object "
+               "function pointer",
+               "E.object.address");
+  if (e->bits != 2)
+    require_access(*e->fn, loc, e->access_through);
+  if (!unevaluated)
+    require_body(e->fn, loc);
+}
 Expr Parser::decay(Expr e) {
   if (e->kind == N::MemberAccess && e->type->k == K::Fn)
     diagnostic(e->loc, "bound member function must be called", "E.member.call");
-  if (e->kind == N::Function && e->fn) {
-    if (e->fn->explicit_object())
-      diagnostic(e->loc,
-                 "use '&' and a qualified-id to form an explicit object "
-                 "function pointer",
-                 "E.object.address");
-    if (e->bits != 2)
-      require_access(*e->fn, e->loc);
-    if (!unevaluated)
-      require_body(e->fn, e->loc);
-  }
+  use_function(e, e->loc);
   if (!e->type)
     diagnostic(e->loc, "expression has no deduced type");
   if (e->type->array() || e->type->k == K::Fn)
@@ -130,12 +135,7 @@ Expr Parser::address(Expr e, Loc loc) {
   if (e->bit_field())
     diagnostic(loc, "cannot take the address of a bit-field",
                "E.bitfield.address");
-  if (e->kind == N::Function && e->fn) {
-    if (e->bits != 2)
-      require_access(*e->fn, loc, e->access_through);
-    if (!unevaluated)
-      require_body(e->fn, loc);
-  }
+  use_function(e, loc, true);
   if (!e->lvalue && e->kind != N::Function && !e->xvalue)
     diagnostic(loc, "address-of requires an lvalue");
   return ctx.make(N::Address, loc, ty.ptr(e->type), {e}, "&");

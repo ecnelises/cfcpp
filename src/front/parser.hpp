@@ -616,6 +616,7 @@ class Parser {
   Expr binary(string op, Expr a, Expr b, Loc loc);
   Expr conditional(Expr cond, Expr yes, Expr no, Loc loc);
   Expr assign(string op, Expr dest, Expr src, Loc loc);
+  void use_function(Expr value, const Loc &loc, bool address_of = false);
   Expr address(Expr value, Loc loc);
   Expr deref(Expr value, Loc loc);
   Expr decay(Expr value);

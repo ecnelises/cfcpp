@@ -2660,6 +2660,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   invent_parameters(def, body_start);
   if (packed_class)
     expand_member_parameters(def);
+  TemplateMatch::normalize_void_parameter(ctx, def);
   if (abbreviated && def.params.empty())
     diagnostic(loc, "invalid placeholder in a function parameter",
                "E.template.placeholder");

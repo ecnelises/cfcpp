@@ -1,5 +1,6 @@
 #include "front/layout.hpp"
 #include "front/lexical.hpp"
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -460,6 +461,7 @@ Expr Parser::lambda() {
   invent_parameters(def);
   if (!def.params.empty()) {
     def.capture_lookup(ctx.declarations.epoch);
+    TemplateMatch::normalize_void_parameter(ctx, def);
     auto &saved = ctx.templates.emplace_back(std::move(def));
     ctx.generic[saved.name].push_back(&saved);
   } else {

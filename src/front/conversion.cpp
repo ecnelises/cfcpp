@@ -217,6 +217,8 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     check_narrowing(to, e);
   if (to->ref()) {
     Ty t = to->elem;
+    if (t->k == K::Fn)
+      use_function(e, loc);
     int cost = rank(e, to);
     if (mode == Conversion::Explicit && cost >= 99 && !e->bit_field()) {
       // [expr.cast] Try qualification and class adjustments before

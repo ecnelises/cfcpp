@@ -140,6 +140,14 @@ struct TemplateMatch {
   static Expr convert_value(Context &ctx, Ty type, Expr value);
   static Ty fixed_class(Context &ctx, const Template &def,
                         std::span<const Token> &tokens);
+  // Form an empty parameter list at the declaration, before deduction,
+  // redeclaration matching or substitution can change its arity.
+  static void normalize_void_parameter(Context &ctx, Template &def);
+  static bool void_parameter(Context &ctx, const Template &def,
+                             std::span<const Token> form);
+  static bool fixed_void(Context &ctx, const DependentType &type);
+  static bool substituted_void(const Parser &parser,
+                               std::span<const Token> form);
   static bool resolved_arguments(const Template &def, size_t arity);
   static Result<string>
   bind_resolved(Parser &binding, const Template &def,

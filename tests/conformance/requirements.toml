@@ -7552,3 +7552,27 @@ claim = "Out-of-line members and function templates retain the surrounding names
 support = "partial"
 positive = ["language/namespace-declarator-method", "language/namespace-declarator-class-first", "language/namespace-declarator-ctor", "language/namespace-declarator-member-default", "language/namespace-declarator-member-return", "language/namespace-declarator-template", "language/namespace-declarator-class-template", "language/namespace-declarator-template-return"]
 boundary = ["language/namespace-declarator-template-member", "language/namespace-declarator-requires", "language/namespace-declarator-friend", "language/namespace-declarator-friend-body"]
+
+[function-reference-instantiation]
+clause = "over.over"
+claim = "Binding a function reference selects a specialization, checks access and requires its definition in an evaluated context."
+support = "partial"
+positive = ["language/function-bound-ref-return-type", "language/function-bound-ref-explicit", "language/function-bound-ref-overloaded", "language/function-bound-ref-argument", "language/function-bound-ref-result", "language/function-bound-ref-noexcept", "language/function-bound-ref-rvalue", "language/function-bound-ref-alias", "language/function-bound-ref-cast", "language/function-bound-ref-static", "language/function-bound-ref-global", "language/function-bound-ref-aggregate"]
+negative = ["diagnostics/function-bound-ref-private", "diagnostics/function-bound-ref-access", "diagnostics/function-bound-ref-throwing", "diagnostics/function-bound-ref-inconsistent"]
+boundary = ["language/function-bound-ref-unevaluated", "language/function-bound-ref-sizeof", "language/function-bound-ref-ordinary", "language/function-bound-ref-specialization"]
+
+[template-empty-void-parameter]
+clause = "dcl.fct"
+claim = "Recognize a fixed unnamed void parameter before template arity checks, redeclaration matching and function type deduction."
+support = "partial"
+positive = ["language/template-empty-void-default", "language/template-empty-void-decltype", "language/template-empty-void-namespace", "language/template-empty-void-lambda", "language/template-empty-void-member", "language/template-empty-void-definition", "language/template-empty-void-declaration", "language/template-empty-void-address", "language/template-empty-void-nested"]
+negative = ["diagnostics/template-empty-void-duplicate", "diagnostics/template-empty-void-extra", "diagnostics/template-empty-void-multiple", "diagnostics/template-empty-void-qualified"]
+boundary = ["language/template-empty-void-attributes", "language/template-empty-void-shadow", "language/template-empty-void-ctor", "language/template-empty-void-deduction"]
+
+[template-void-alias-dependence]
+clause = "temp.alias"
+claim = "An alias template that always denotes void can spell an empty parameter list, while a parameter whose dependent type becomes void by substitution is invalid."
+support = "partial"
+positive = ["templates/template-empty-void-ignored", "templates/template-empty-void-nested-alias", "templates/template-empty-void-library", "templates/template-empty-void-constant", "templates/template-empty-void-scoped", "templates/template-empty-void-chain"]
+negative = ["diagnostics/template-empty-void-dependent", "diagnostics/template-empty-void-dependent-member", "diagnostics/template-empty-void-dependent-chain", "diagnostics/template-empty-void-dependent-type", "diagnostics/template-empty-void-dependent-typedef", "diagnostics/template-empty-void-dependent-decltype"]
+boundary = ["templates/template-empty-void-fixed", "templates/template-empty-void-global", "templates/template-empty-void-typedef"]

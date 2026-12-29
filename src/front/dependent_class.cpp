@@ -414,6 +414,9 @@ struct ParameterNames {
                                dots ? &expanded : nullptr, false, &scope);
       if (!type || (dots && expanded.empty()))
         return false;
+      if (parts.size() == 1 && !object && !dots && name.empty() &&
+          end == part.size() && TemplateMatch::fixed_void(ctx, *type))
+        return true;
       if (dots)
         packs.push_back(params.size());
       params.push_back(

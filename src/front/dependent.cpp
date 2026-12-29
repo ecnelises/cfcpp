@@ -1553,6 +1553,24 @@ bool DependentType::equivalent(Context &ctx, const DependentType &other) const {
   return same(*a, *b, seen);
 }
 
+// [dcl.fct, temp.alias] An alias can ignore its arguments. Test its
+// canonical type while template parameters still have positional identities.
+// An inconclusive comparison must never make a parameter disappear.
+bool TemplateMatch::fixed_void(Context &ctx, const DependentType &type) {
+  if (!type.layers.empty() || !type.member_path.empty() ||
+      type.cv != DependentType::Cv{})
+    return false;
+  if (type.fixed)
+    return type.fixed == ctx.types[K::Void];
+  if (!type.nested || !type.nested->pattern->alias)
+    return false;
+  Comparison state{ctx};
+  auto resolved = canonical(type, nullptr, state);
+  return resolved && resolved->fixed == ctx.types[K::Void] &&
+         resolved->cv == DependentType::Cv{} && resolved->layers.empty() &&
+         resolved->member_path.empty();
+}
+
 size_t DependentApplication::arity() const {
   auto count = pattern->params.size();
   if (count && pattern->params.back().pack)

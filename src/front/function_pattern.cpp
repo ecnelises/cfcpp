@@ -116,6 +116,123 @@ std::optional<ParameterRange> parameter_range(const Template &def) {
 }
 } // namespace
 
+// For an instantiated class member, the lookup result is already the
+// substituted type. Consult the alias declarators to distinguish V = void
+// from V = T when the enclosing specialization supplies T = void.
+bool TemplateMatch::substituted_void(const Parser &parser,
+                                     std::span<const Token> form) {
+  auto depends = [&](std::span<const Token> type) {
+    if (!std::ranges::any_of(type, &Token::template_parameter))
+      return false;
+    // Substitution already checked the arguments. A template-id may
+    // still denote void independently of every argument (e.g. void_t).
+    if (type.back().is(">") || type.back().is(">>")) {
+      string name;
+      for (auto &t : type) {
+        if (t.is("<"))
+          break;
+        if (t.template_parameter || !(t.id() || t.is("::")))
+          return true;
+        name += t.text;
+      }
+      auto found = parser.type_templates(name, type.front().loc,
+                                         Parser::LookupKind::Ordinary);
+      if (found.size() == 1 && found.front()->alias_type &&
+          fixed_void(parser.ctx, *found.front()->alias_type))
+        return false;
+    }
+    return true;
+  };
+  if (depends(form))
+    return true;
+  if (!parser.owner || form.empty() || !form.back().id())
+    return false;
+  if (form.size() > 1 && (form.size() < 3 || !form[form.size() - 2].is("::") ||
+                          !parser.owner->primary_template ||
+                          !form[form.size() - 3].is(unqualified(
+                              parser.owner->primary_template->name))))
+    return false;
+  auto it = parser.ctx.declarations.member_patterns.find(parser.owner);
+  if (it == parser.ctx.declarations.member_patterns.end())
+    return false;
+  auto name = form.back().text;
+  for (auto pattern = it->second.rbegin(); pattern != it->second.rend();
+       ++pattern) {
+    if (pattern->variable || pattern->name != name)
+      continue;
+    if (depends(pattern->type))
+      return true;
+    if (pattern->type.size() != 1)
+      break;
+    name = pattern->type.front().text;
+  }
+  return false;
+}
+
+bool TemplateMatch::void_parameter(Context &ctx, const Template &def,
+                                   std::span<const Token> form) {
+  if (form.empty())
+    return false;
+  if (form.size() == 1 && form.front().is("void"))
+    return true;
+  // Only a full, unnamed type-id can qualify. Avoid parsing an unrelated
+  // declarator or instantiating a class while examining a candidate.
+  if (form.back().is(">") || form.back().is(">>")) {
+    auto type = DependentType::parse(ctx, def, form);
+    return type && fixed_void(ctx, *type);
+  }
+  if (form.front().is("decltype")) {
+    if (!form.back().is(")") || split_argument_views(form).size() != 1)
+      return false;
+  } else {
+    size_t i = form.front().is("::") ? 1 : 0;
+    for (; i < form.size(); i += 2)
+      if (!form[i].id() || keyword(form[i].text) ||
+          (i + 1 < form.size() && !form[i + 1].is("::")))
+        return false;
+  }
+  if (std::ranges::any_of(form, [&](const Token &token) {
+        return token.template_parameter ||
+               (token.id() &&
+                std::ranges::find(def.params, token.text,
+                                  &TemplateParam::name) != def.params.end());
+      }))
+    return false;
+  Parser input(ctx, Tokens(form.begin(), form.end()));
+  input.ns = def.scope;
+  input.owner = def.friend_class ? def.friend_class : def.owner;
+  input.scopes = def.environment;
+  try {
+    return input.type_start() && input.type_id(true) == ctx.types[K::Void] &&
+           input.done() && !substituted_void(input, form);
+  } catch (const Error &) {
+    return false;
+  }
+}
+
+void TemplateMatch::normalize_void_parameter(Context &ctx, Template &def) {
+  if (def.kind() != TemplateKind::Function)
+    return;
+  auto range = parameter_range(def);
+  if (!range || range->begin == range->end)
+    return;
+  auto first = def.body.begin() + range->begin;
+  auto last = def.body.begin() + range->end;
+  auto form = std::span<const Token>(first, last);
+  if (form.front().is("[")) {
+    Parser input(ctx, Tokens(first, last));
+    input.ns = def.scope;
+    input.owner = def.friend_class ? def.friend_class : def.owner;
+    input.scopes = def.environment;
+    DeclarationAttributes attrs;
+    input.attributes(&attrs);
+    attrs.check(DeclTarget::Automatic);
+    form = form.subspan(input.pos);
+  }
+  if (void_parameter(ctx, def, form))
+    def.body.erase(first, last);
+}
+
 // A class pack can supply fixed parameters before a deduced member pack.
 // Prepare just the parameter list, in the member's own saved environment.
 // Return types, constraints and bodies may still depend on both packs.
@@ -338,6 +455,9 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
   auto fn = FunctionPattern::parse(form);
   if (!fn)
     return {};
+  if (!fn->qualifiers.variadic && fn->parameters.size() == 1 &&
+      void_parameter(parser.ctx, def, fn->parameters.front()))
+    fn->parameters.clear();
   bool call = use == Use::Call || use == Use::Conversion ||
               use == Use::ReferenceConversion;
   if (!call && fn->pointer_reference != K::Void) {
