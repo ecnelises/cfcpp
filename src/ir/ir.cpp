@@ -239,6 +239,7 @@ Json Module::json() const {
       if (in.loc)
         n["loc"] = in.loc.json();
       put(n, "volatile", in.vol);
+      put(n, "vectorcall", in.vector_call);
       put(n, "byte_transfer", in.byte_transfer);
       code.push_back(std::move(n));
     }
@@ -250,6 +251,7 @@ Json Module::json() const {
     put(fn, "weak", f.weak);
     put(fn, "library_fallback", f.library_fallback);
     put(fn, "variadic", f.variadic);
+    put(fn, "vectorcall", f.vector_call);
     put(fn, "constexpr", f.constant);
     put(fn, "library", f.library);
     if (!f.indeterminate_params.empty()) {
@@ -432,6 +434,7 @@ Module Module::parse(const Json &j) {
     f.weak = flag(v, "weak");
     f.library_fallback = flag(v, "library_fallback");
     f.variadic = flag(v, "variadic");
+    f.vector_call = flag(v, "vectorcall");
     f.constant = flag(v, "constexpr");
     f.library = flag(v, "library");
     if (!v.get("startup").null())
@@ -461,6 +464,7 @@ Module Module::parse(const Json &j) {
         for (auto &type : entry.at("variadic_types").array())
           n.variadic_types.push_back(type.str());
       n.vol = flag(entry, "volatile");
+      n.vector_call = flag(entry, "vectorcall");
       n.byte_transfer = flag(entry, "byte_transfer");
       if (auto &l = entry.get("loc"); !l.null())
         n.loc = {l.at("file").str(), l.at("line").integer(),

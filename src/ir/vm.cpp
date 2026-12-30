@@ -2236,6 +2236,7 @@ void VM::execute_frame() {
         auto &fn = *indirect.at(a.bits);
         if (checked) {
           if (fn.result != x.type || params.size() < fn.params.size() ||
+              x.vector_call != fn.vector_call ||
               (!fn.variadic && params.size() != fn.params.size()) ||
               x.extra != (fn.variadic ? int(fn.params.size()) + 1 : 0))
             ub("call-type", "incompatible function call");

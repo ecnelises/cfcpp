@@ -142,7 +142,8 @@ struct Param {
 struct Signature {
   vector<Param> args;
   int stack = 0, gp = 0, fp = 0;
-  Signature(Target t, const vector<Type> &args, int variadic = 0);
+  Signature(Target t, const vector<Type> &args, int variadic = 0,
+            bool vector_call = false);
 };
 struct Frame {
   const Function &fn;

@@ -288,6 +288,8 @@ void Module::verify() const {
     if (tls.contains(f.name))
       reject("function used as thread storage '" + f.name + "'");
     decls[f.name] = &f;
+    if (f.vector_call && (!target.windows_x64() || f.variadic || f.startup))
+      reject("vectorcall requires a fixed-arity Windows x64 function");
     bool thread_init = f.startup == Function::thread_startup &&
                        target.windows_x64() && target.abi == Target::MSVC;
     if (f.startup && ((f.startup != 1 && f.startup != -1 && !thread_init) ||
@@ -362,6 +364,9 @@ void Module::verify() const {
         bad("unexpected symbol");
       if (!x.variadic_types.empty() && x.op != Call && x.op != Indirect)
         bad("variadic types require a call");
+      if (x.vector_call && (!target.windows_x64() ||
+                            (x.op != Call && x.op != Indirect) || x.extra))
+        bad("vectorcall requires a fixed-arity Windows x64 call");
       if (x.op == Alloc) {
         if (x.imm <= 0 || x.imm > INT_MAX || x.extra < 1 || x.extra > 4096 ||
             !std::has_single_bit(unsigned(x.extra)))
@@ -623,7 +628,8 @@ void Module::verify() const {
         if (auto it = decls.find(x.symbol); it != decls.end()) {
           const auto &callee = *it->second;
           check(callee.result == f.result && callee.params == f.params &&
-                    callee.variadic == f.variadic,
+                    callee.variadic == f.variadic &&
+                    callee.vector_call == f.vector_call,
                 "receiver thunk signature mismatch");
         } else
           check(!defs.contains(x.symbol), "cannot forward to a data object");
@@ -649,6 +655,7 @@ void Module::verify() const {
           check(fn.result == t && size_t(argc) >= fn.params.size() &&
                     (fn.variadic || size_t(argc) == fn.params.size()),
                 "call signature mismatch");
+          check(x.vector_call == fn.vector_call, "calling convention mismatch");
           check(x.extra == (fn.variadic ? int(fn.params.size()) + 1 : 0),
                 "call variadic boundary mismatch");
           for (size_t k = 0; k < fn.params.size(); ++k)

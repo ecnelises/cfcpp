@@ -148,6 +148,40 @@ def make_suite(tool, loop):
                         self.assertIn("invalid label", error)
                 inst["imm"] = original
 
+        def test_vectorcall_ir(self):
+            callee = {"name": "sink", "vectorcall": True, "params": [],
+                      "return": "void", "code": [dict(op="ret")]}
+            code = [dict(op="arg", id=1, type="ptr", imm=0),
+                    dict(op="call", symbol="sink", vectorcall=True),
+                    dict(op="indirect", args=[1], vectorcall=True),
+                    dict(op="ret")]
+            caller = {"name": "call", "params": ["ptr"], "return": "void", "code": code}
+            module = dict(format="cfcpp.ir/1", functions=[callee, caller])
+            for abi in ("gnu", "msvc"):
+                target = "x86_64-windows-" + abi
+                data = json.dumps(module | dict(target=target))
+                output = json.loads(tool("opt", "-O0", "-", input=data))
+                self.assertTrue(output["functions"][0]["vectorcall"])
+                calls = output["functions"][1]["code"]
+                self.assertEqual([i["op"] for i in calls if i.get("vectorcall")],
+                                 ["call", "indirect"])
+                with tempfile.TemporaryDirectory() as tmp:
+                    obj = Path(tmp) / "both.obj"
+                    tool("codegen", "-o", obj, input=data)
+                    self.assertEqual(obj.read_bytes()[:2], b"\x64\x86")
+            for target in ("vm", "x86_64-linux", "aarch64-windows"):
+                error = tool("opt", "--verify", "-", input=json.dumps(module | dict(target=target)),
+                             ok=False)
+                self.assertIn("vectorcall", error)
+            for index, field in ((-1, dict(vectorcall=False)), (-1, dict(variadic=True)),
+                                 (0, dict(vectorcall=True)), (1, dict(vectorcall=False)),
+                                 (2, dict(extra=1))):
+                bad = json.loads(data)
+                fn, client = bad["functions"]
+                (fn if index < 0 else client["code"][index]).update(field)
+                error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
+                self.assertRegex(error, "vectorcall|calling convention mismatch")
+
         def test_coff_library_fallback(self):
             normal = {"name": "ordinary", "weak": True, "params": [], "return": "void",
                       "code": [dict(op="ret")]}

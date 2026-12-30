@@ -59,7 +59,8 @@ string Image::object() const {
   return coff(*this);
 }
 
-Signature::Signature(Target t, const vector<Type> &params, int variadic) {
+Signature::Signature(Target t, const vector<Type> &params, int variadic,
+                     bool vector_call) {
   bool win = t.os == Target::Windows;
   bool apple = t.os == Target::Darwin;
   bool x86 = t.arch == Target::X64;
@@ -75,9 +76,14 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic) {
     bool use_fp =
         floating(type) && !(risc && unnamed) && !(win && !x86 && variadic);
     if (x86 && win) {
-      if (i < 4) {
+      if (i < 4 || (vector_call && use_fp && i < 6)) {
         p.fp = use_fp;
         p.reg = use_fp ? i : win_gp[i];
+        // XMM4 and XMM5 extend the positional register window. A later
+        // stack argument still uses its original slot, including any
+        // gaps left by arguments that were delivered in registers.
+        if (i >= 4)
+          stack += 8;
       }
     } else if (!(apple && unnamed)) {
       if (use_fp && fp < 8) {
@@ -101,11 +107,12 @@ Signature Frame::call(const Inst &x) const {
   vector<Type> params;
   for (size_t i = x.op == Indirect; i < x.args.size(); ++i)
     params.push_back(types[x.args[i]]);
-  return Signature(target, params, x.extra);
+  return Signature(target, params, x.extra, x.vector_call);
 }
 Frame::Frame(const Function &f, Target t)
     : fn(f), target(t),
-      incoming(t, f.params, f.variadic ? int(f.params.size()) + 1 : 0),
+      incoming(t, f.params, f.variadic ? int(f.params.size()) + 1 : 0,
+               f.vector_call),
       types(f.types()), value(types.size(), -1), object(types.size(), -1) {
   // Module::verify bounds allocations, alignment padding and value slots
   // together to half the signed displacement range.
