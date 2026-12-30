@@ -3,6 +3,7 @@
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/msvc_rtti.hpp"
+#include "front/string_builtin.hpp"
 #include "front/union.hpp"
 #include "ir/choices.hpp"
 #include <algorithm>
@@ -811,6 +812,76 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     temps.push_back({destination, ret, e});
   return ret->indirect_value() || constructor ? destination : id;
 }
+// Use the target character width and ordinary loads even in constant
+// evaluation. This preserves pointer provenance, object bounds and the
+// distinction between a counted range and a null-terminated string.
+int Lower::string_operation(Expr e) {
+  using B = StringBuiltin;
+  auto op = string_builtin(e->text);
+  bool length = op->operation == B::Length;
+  bool find = op->operation == B::Find;
+  int first = value(e->arg());
+  int second = length ? 0 : value(e->arg(1));
+  int limit = op->bounded ? value(e->arg(2)) : 0;
+  b.loc = e->loc;
+  // Narrow comparisons use unsigned bytes, including on signed-char
+  // targets. Wide comparisons use the target's wchar_t ordering.
+  auto unit = op->unit == B::Wide ? ctx.types[K::WChar]->ir_type() : ir::U8;
+  if (find)
+    second = cast(second, e->arg(1)->type->ir_type(), unit);
+  auto result = e->type->ir_type();
+  int index = b.alloc(8, 8);
+  int answer = length ? index : b.alloc(ir::size(result), ir::size(result));
+  b.emit(ir::Store, ir::Void, {index, b.literal(0, ir::U64)});
+  if (!length)
+    b.emit(ir::Store, ir::Void, {answer, b.literal(0, result)});
+
+  int loop = b.label(), done = b.label();
+  b.mark(loop);
+  int count = b.emit(ir::Load, ir::U64, {index});
+  if (op->bounded) {
+    int read = b.label();
+    b.branch(b.emit(ir::Eq, ir::Bool, {count, limit}), done, read);
+    b.mark(read);
+  }
+  int bytes = cast(count, ir::U64, ir::I64);
+  if (ir::size(unit) != 1)
+    bytes =
+        b.emit(ir::Mul, ir::I64, {bytes, b.literal(ir::size(unit), ir::I64)});
+  int address = b.emit(ir::Add, ir::Ptr, {first, bytes});
+  int x = b.emit(ir::Load, unit, {address});
+  if (!length) {
+    int hit = b.label(), skip = b.label();
+    int y = find ? second
+                 : b.emit(ir::Load, unit,
+                          {b.emit(ir::Add, ir::Ptr, {second, bytes})});
+    b.branch(b.emit(find ? ir::Eq : ir::Ne, ir::Bool, {x, y}), hit, skip);
+    b.mark(hit);
+    if (find) {
+      b.emit(ir::Store, ir::Void, {answer, address});
+    } else {
+      // Only the sign is specified. Avoid subtracting wide code units
+      // whose difference might not fit the return type.
+      int less = cast(b.emit(ir::Lt, ir::Bool, {x, y}), ir::Bool, ir::I32);
+      int twice = b.emit(ir::Add, ir::I32, {less, less});
+      int sign = b.emit(ir::Sub, ir::I32, {b.literal(1), twice});
+      b.emit(ir::Store, ir::Void, {answer, sign});
+    }
+    b.jump(done);
+    b.mark(skip);
+  }
+  // strchr can match the terminator itself, so test it after the match.
+  if (op->terminated) {
+    int next = b.label();
+    b.branch(b.emit(ir::Eq, ir::Bool, {x, b.literal(0, unit)}), done, next);
+    b.mark(next);
+  }
+  int advanced = b.emit(ir::Add, ir::U64, {count, b.literal(1, ir::U64)});
+  b.emit(ir::Store, ir::Void, {index, advanced});
+  b.jump(loop);
+  b.mark(done);
+  return b.emit(ir::Load, result, {answer});
+}
 int Lower::value(Expr e) {
   poll(ctx.opt.cancel, eval ? "constexpr" : "lower");
   b.loc = e->loc;
@@ -955,6 +1026,8 @@ int Lower::value(Expr e) {
     return b.emit(ir::BitCast, t, {value(e->arg())});
   case N::ExceptionOp:
     return exception_operation(e);
+  case N::StringOperation:
+    return string_operation(e);
   case N::StringData: {
     int data = value(e->arg());
     int count = value(e->arg(1));

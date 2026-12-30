@@ -244,6 +244,7 @@ enum class N {
   VarArgs,
   BitCast,
   StringData,
+  StringOperation,
   Launder,
   StartLifetime,
   Contract,

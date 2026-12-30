@@ -745,6 +745,24 @@ int main() {
         for expr in ("__builtin_inf(1)", "__builtin_nansf()", '__builtin_nanl("", 1)'):
             tool("", "-fsyntax-only", "-", input=f"auto v = {expr};", ok=False)
 
+    def test_string_builtins(self):
+        source = ROOT / "tests/programs/string-builtins.cpp"
+        for year in (20, 23, 26):
+            for opt in ("-O0", "-O2"):
+                report = tool("", "--run", "--json", "--target=vm", f"-std=c++{year}",
+                              opt, source)
+                self.assertEqual(json.loads(report)["result"], 42)
+        for expr in ('__builtin_strlen(L"x")', '__builtin_strcmp("a", 7)',
+                     '__builtin_wmemchr(L"a", 0)', '__builtin_strlen("a", 2)',
+                     '__builtin_memcmp("a", "b", "1")'):
+            tool("", "-fsyntax-only", "-", input=f"auto v = {expr};", ok=False)
+        for expr in ('__builtin_strlen(a)', '__builtin_strncmp(a, "abc", 3)',
+                     '__builtin_memchr(a, 0, 3)', '__builtin_memcmp(a, "abc", 3)',
+                     '__builtin_strlen(non_const)'):
+            text = ("constexpr char a[] = {'a','b'}; char non_const[] = \"a\";"
+                    f"constexpr auto v = {expr};")
+            self.assertIn("E.constexpr", tool("", "-fsyntax-only", "-", input=text, ok=False))
+
     def test_windows_novtable(self):
         source = """
 struct Interface {

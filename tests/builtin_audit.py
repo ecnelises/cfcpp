@@ -19,6 +19,20 @@ ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof",
 # Check these entry points separately, requiring a real source use and a
 # successful translation in every mode. Keep their counts out of the VM.
 SUPPLEMENTAL = {
+    "trait.is_literal_type": ("vm", "public extension",
+                              "static_assert(__builtin_cfcpp_trait(is_literal_type, int));\n"
+                              "static_assert(__is_literal_type(int));\n"),
+    **{"__builtin_" + name: ("vm", "public extension",
+                             f'auto value() {{ return __builtin_{name}({args}); }}\n')
+       for name, args in {
+           "strlen": '"a"', "wcslen": 'L"a"', "u8strlen": 'u8"a"',
+           "strchr": '"a", 97', "wcschr": 'L"a", 97',
+           "memchr": '"a", 97, 1', "char_memchr": '"a", 97, 1',
+           "wmemchr": 'L"a", 97, 1', "u8memchr": 'u8"a", 97, 1',
+           "memcmp": '"a", "b", 1', "bcmp": '"a", "b", 1', "wmemcmp": 'L"a", L"b", 1',
+           "strcmp": '"a", "b"', "strncmp": '"a", "b", 1',
+           "wcscmp": 'L"a", L"b"', "wcsncmp": 'L"a", L"b", 1',
+       }.items()},
     **{name: ("vm", "public extension",
               f'auto value() {{ return {name}(' + ('"1"' if "nan" in name else "") + '); }\n')
        for name in ("__builtin_" + operation + suffix

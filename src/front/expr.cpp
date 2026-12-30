@@ -3,6 +3,7 @@
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include "front/predefined.hpp"
+#include "front/string_builtin.hpp"
 #include "front/type_intrinsic.hpp"
 #include <algorithm>
 #include <bit>
@@ -456,6 +457,36 @@ Expr Parser::primary() {
   }
   if (t.kind == Kind::String)
     return string_value();
+  if (auto op = string_builtin(t.text)) {
+    pop();
+    need("(");
+    using B = StringBuiltin;
+    auto element = ty[op->unit == B::Byte   ? K::Void
+                      : op->unit == B::Wide ? K::WChar
+                      : op->unit == B::UTF8 ? K::Char8
+                                            : K::Char];
+    auto pointer = ty.ptr(ty.qualify(element, true));
+    Args args{convert(expression(2), pointer)};
+    auto result = ty.size_type();
+    if (op->operation != B::Length) {
+      need(",");
+      if (op->operation == B::Find) {
+        auto needle =
+            op->unit == B::Wide || op->unit == B::UTF8 ? element : ty[K::Int];
+        args.push_back(convert(expression(2), needle));
+        result = ty.ptr(element);
+      } else {
+        args.push_back(convert(expression(2), pointer));
+        result = ty[K::Int];
+      }
+    }
+    if (op->bounded) {
+      need(",");
+      args.push_back(convert(expression(2), ty.size_type()));
+    }
+    need(")");
+    return ctx.make(N::StringOperation, t.loc, result, std::move(args), t.text);
+  }
   if (auto op = floating_builtin(t.text)) {
     pop();
     need("(");
