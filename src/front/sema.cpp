@@ -253,7 +253,7 @@ Overloads Parser::conversion_candidates(Expr object, Ty target,
                                         bool explicit_cast,
                                         IntegralContext integral) {
   auto from = object->type;
-  if (!from->object())
+  if (!from || !from->object())
     return {};
   auto dest = target && target->ref() ? target->elem : target;
   if (dest && from->plain == dest->plain)
@@ -385,6 +385,16 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   if (!e->type) {
     if (e->kind == N::Function || e->kind == N::Address ||
         e->kind == N::MemberAddress) {
+      // [over.over, over.match.copy] Each converting constructor supplies
+      // its own target signature for the overload set. A constructor's
+      // argument cannot itself use another user-defined conversion.
+      auto dest = to->ref() ? to->elem : to;
+      if (dest->object()) {
+        if (!user_conversion ||
+            (to->k == K::Ref && (!dest->is_const || dest->is_volatile)))
+          return 99;
+        return viable(select_initialization(e, dest)) ? 4 : 99;
+      }
       auto selected = select_address(e, to);
       if (!selected)
         return 99;

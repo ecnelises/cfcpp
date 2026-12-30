@@ -7819,3 +7819,64 @@ claim = "Treat a dependent static member access failure in a simple requirement 
 support = "partial"
 positive = ["language/static-introduction-requires-reveal-call", "language/static-introduction-requires-reveal-data", "language/static-introduction-requires-reveal-explicit", "language/static-introduction-requires-reveal-variable"]
 boundary = ["language/static-introduction-requires-restrict-call", "language/static-introduction-requires-inherit-call", "language/static-introduction-requires-restrict-data", "language/static-introduction-requires-inherit-data", "language/static-introduction-requires-restrict-explicit", "language/static-introduction-requires-inherit-explicit", "language/static-introduction-requires-restrict-variable", "language/static-introduction-requires-inherit-variable"]
+
+[constructor-overload-argument]
+clause = "over.match.copy"
+claim = "Use converting constructor parameters to select an overloaded function in copy-initialization, arguments and returns."
+support = "partial"
+positive = ["language/overload-callback-copy", "language/overload-callback-argument", "language/overload-callback-return", "language/overload-callback-return-address", "language/overload-callback-default-member", "language/overload-callback-default-argument", "language/overload-callback-defaulted-tail", "language/overload-callback-deleted-transfer"]
+negative = ["diagnostics/overload-callback-copy-missing", "diagnostics/overload-callback-signature", "diagnostics/overload-callback-boolean", "diagnostics/overload-callback-private"]
+boundary = ["language/overload-callback-constant", "language/overload-callback-direct"]
+
+[constructor-static-callback]
+clause = "class.static.mfct"
+claim = "Bind static callbacks in constructor initializers through a class conversion, including deferred class template instantiation."
+support = "partial"
+positive = ["language/overload-callback-base-callback", "language/overload-callback-base-address", "language/overload-callback-base-overload", "language/overload-callback-base-ordinary"]
+negative = ["diagnostics/overload-callback-deleted-static", "diagnostics/overload-callback-static-signature"]
+boundary = ["language/overload-callback-base-qualified", "language/overload-callback-base-standard", "language/overload-callback-base-free"]
+
+[constructor-overload-reference]
+clause = "dcl.init.ref"
+claim = "Bind a temporary initialized from an overload set to suitable class references and retain reference parameter behavior inside the constructor."
+support = "partial"
+positive = ["language/overload-callback-const-reference", "language/overload-callback-const-variable", "language/overload-callback-rvalue-address", "language/overload-callback-rvalue-variable", "language/overload-callback-const-rvalue", "language/overload-callback-function-reference", "language/overload-callback-function-rvalue", "language/overload-callback-pointer-reference", "language/overload-callback-pointer-rvalue"]
+negative = ["diagnostics/overload-callback-mutable-parameter", "diagnostics/overload-callback-mutable-variable", "diagnostics/overload-callback-volatile-parameter", "diagnostics/overload-callback-volatile-variable", "diagnostics/overload-callback-mutable-pointer"]
+boundary = ["language/overload-callback-volatile-rvalue"]
+
+[constructor-overload-ranking]
+clause = "over.ics.rank"
+claim = "Rank a constructor conversion from an overload set against competing standard and user-defined conversions and diagnose only the selected path."
+support = "partial"
+positive = ["language/overload-callback-prefer-pointer", "language/overload-callback-prefer-reference", "language/overload-callback-bypass-deleted", "language/overload-callback-bypass-ambiguous", "language/overload-callback-prefer-class", "language/overload-callback-prefer-rvalue"]
+negative = ["diagnostics/overload-callback-value-reference", "diagnostics/overload-callback-unrelated", "diagnostics/overload-callback-competing", "diagnostics/overload-callback-ambiguous-argument", "diagnostics/overload-callback-ambiguous-copy", "diagnostics/overload-callback-deleted-argument", "diagnostics/overload-callback-deleted-copy", "diagnostics/overload-callback-deleted-callback"]
+
+[constructor-overload-context]
+clause = "class.conv.ctor"
+claim = "Distinguish direct, list and implicit class initialization from an unresolved function overload set and forbid chained implicit conversions."
+support = "partial"
+positive = ["language/overload-callback-nested-direct", "language/overload-callback-nested-list", "language/overload-callback-argument-list", "language/overload-callback-copy-list", "language/overload-callback-direct-list", "language/overload-callback-explicit-direct", "language/overload-callback-explicit-cast", "language/overload-callback-explicit-list"]
+negative = ["diagnostics/overload-callback-explicit-copy", "diagnostics/overload-callback-explicit-argument", "diagnostics/overload-callback-explicit-reference", "diagnostics/overload-callback-explicit-copy-list", "diagnostics/overload-callback-nested-argument", "diagnostics/overload-callback-nested-copy"]
+
+[constructor-member-callback]
+clause = "over.over"
+claim = "Resolve overloaded member addresses against the member pointer required by a converting constructor."
+support = "partial"
+positive = ["language/overload-callback-member", "language/overload-callback-member-const", "language/overload-callback-member-lvalue", "language/overload-callback-member-rvalue", "language/overload-callback-member-const-ref", "language/overload-callback-member-cv", "language/overload-callback-member-copy", "language/overload-callback-member-mixed", "language/overload-callback-member-static", "language/overload-callback-member-template", "language/overload-callback-member-template-id"]
+negative = ["diagnostics/overload-callback-member-implicit", "diagnostics/overload-callback-member-mismatch", "diagnostics/overload-callback-member-private", "diagnostics/overload-callback-member-ambiguous"]
+boundary = ["language/overload-callback-member-derived"]
+
+[constructor-callback-noexcept]
+clause = "conv.fctptr"
+claim = "Account for exception specifications when selecting a callback through a converting constructor."
+support = "partial"
+positive = ["language/overload-callback-noexcept", "language/overload-callback-noexcept-loss", "language/overload-callback-noexcept-rank", "language/overload-callback-member-noexcept", "language/overload-callback-member-noexcept-loss", "language/overload-callback-member-noexcept-rank"]
+negative = ["diagnostics/overload-callback-noexcept-gain", "diagnostics/overload-callback-member-noexcept-gain"]
+
+[constructor-template-callback]
+clause = "temp.deduct.funcaddr"
+claim = "Deduce a callback function template from a converting constructor parameter, including constrained overloads and explicit template arguments."
+support = "partial"
+positive = ["language/overload-callback-template", "language/overload-callback-template-address", "language/overload-callback-template-explicit", "language/overload-callback-template-set", "language/overload-callback-template-set-address", "language/overload-callback-template-constrained"]
+negative = ["diagnostics/overload-callback-template-nondeduced"]
+boundary = ["language/overload-callback-template-context", "language/overload-callback-requirement", "language/overload-callback-requirement-ambiguous"]

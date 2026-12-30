@@ -172,8 +172,54 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                  "E.init.explicit");
     return init;
   }
+  auto convert_object = [&](Ty target, bool direct_init) -> Expr {
+    auto loc = e->loc;
+    if (direct_init) {
+      auto result = construct(target, {e}, loc);
+      trace.step("converting-constructor", "class.conv.ctor", result->fn);
+      return result;
+    }
+    bool has_constructors = false;
+    auto selected = select_initialization(e, target, false, &has_constructors);
+    if (!selected) {
+      if (auto f = selected.error().deleted)
+        diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
+      if (selected.error().kind == OverloadFailure::Ambiguous)
+        diagnostic(loc, "ambiguous conversion to '" + target->name + "'",
+                   "E.overload.ambiguous");
+      if (!has_constructors)
+        diagnostic(loc, "no converting constructor for '" + target->name + "'",
+                   "E.type.conversion");
+      diagnostic(loc,
+                 "no viable conversion from '" +
+                     (e->type ? e->type->name : string("overload set")) +
+                     "' to '" + target->name + "'",
+                 "E.overload.none");
+    }
+    auto f = *selected;
+    if (!f->ctor) {
+      trace.step("conversion-function", "class.conv.fct", f);
+      // [dcl.init.general] The result directly initializes the destination.
+      // A glvalue can thus select an explicit copy or move constructor.
+      auto result = invoke(f, {}, e, loc);
+      if (!result->lvalue && !result->xvalue &&
+          result->type->plain == target->plain)
+        return result;
+      return construct(target, {result}, loc);
+    }
+    trace.step("converting-constructor", "class.conv.ctor", f);
+    return invoke_constructor(*target->record, f, {e}, loc);
+  };
   if (!e->type && (e->kind == N::Function || e->kind == N::Address ||
                    e->kind == N::MemberAddress)) {
+    auto dest = to->ref() ? to->elem : to;
+    if (dest->object()) {
+      // Let the selected constructor resolve its argument against the
+      // parameter type. Indirect reference binding copy-initializes a
+      // temporary even when the reference is initialized directly.
+      auto value = convert_object(dest, explicit_cast && !to->ref());
+      return to->ref() ? convert(value, to) : value;
+    }
     auto f = select_address(e, to);
     if (!f) {
       if (e->kind == N::MemberAddress && !(to->ref() ? to->elem : to)->ptr())
@@ -376,42 +422,8 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     trace.step("lambda-to-pointer", "expr.prim.lambda.closure");
     return lambda_pointer(e, to);
   }
-  if (to->object()) {
-    if (explicit_cast) {
-      auto result = construct(to, {e}, loc);
-      trace.step("converting-constructor", "class.conv.ctor", result->fn);
-      return result;
-    }
-    bool has_constructors = false;
-    auto selected = select_initialization(e, to, false, &has_constructors);
-    if (!selected) {
-      if (auto f = selected.error().deleted)
-        diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
-      if (selected.error().kind == OverloadFailure::Ambiguous)
-        diagnostic(loc, "ambiguous conversion to '" + to->name + "'",
-                   "E.overload.ambiguous");
-      if (!has_constructors)
-        diagnostic(loc, "no converting constructor for '" + to->name + "'",
-                   "E.type.conversion");
-      diagnostic(loc,
-                 "no viable conversion from '" + from->name + "' to '" +
-                     to->name + "'",
-                 "E.overload.none");
-    }
-    auto f = *selected;
-    if (!f->ctor) {
-      trace.step("conversion-function", "class.conv.fct", f);
-      // [dcl.init.general] The result directly initializes the destination.
-      // A glvalue can thus select an explicit copy or move constructor.
-      auto result = invoke(f, {}, e, loc);
-      if (!result->lvalue && !result->xvalue &&
-          result->type->plain == to->plain)
-        return result;
-      return construct(to, {result}, loc);
-    }
-    trace.step("converting-constructor", "class.conv.ctor", f);
-    return invoke_constructor(*to->record, f, {e}, loc);
-  }
+  if (to->object())
+    return convert_object(to, explicit_cast);
   if (from->member() || to->member()) {
     auto result = convert_member(e, to, explicit_cast);
     trace.scalar(e, to, 2);
