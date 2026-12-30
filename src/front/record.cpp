@@ -685,6 +685,7 @@ Ty Parser::enumeration(bool define) {
   if (owner && owner->anonymous_union && define && (body || is(";")))
     diagnostic(loc, "nested enum declaration in an anonymous union",
                "E.union.anonymous");
+  bool local = block_scope();
   Ty t = lookup_type(id, false, nullptr, LookupKind::TypeOnly);
   if (module_scope && define && (body || is(";")))
     check_header_tag(full, loc);
@@ -693,13 +694,13 @@ Ty Parser::enumeration(bool define) {
     same_scope =
         same_module_entity(full, t->name, ctx.global_attachment(t), loc);
   if (body && t &&
-      ((fn && !scopes.back().names.contains(id)) || (!fn && !same_scope)))
+      ((local && !scopes.back().names.contains(id)) || (!local && !same_scope)))
     t = nullptr;
   if (!t) {
     if (!body && !fixed)
       diagnostic(loc, "opaque enumeration needs a fixed underlying type",
                  "E.enum.base");
-    if (fn)
+    if (local)
       full += ".__local." + to_string(ctx.unique++);
     if (full == "std::align_val_t")
       t = allocation_alignment(ty);
@@ -792,6 +793,13 @@ Ty Parser::enumeration(bool define) {
     v->folded = ctx.literal(item.loc, pending, bits);
     if (!ctx.globals.emplace(t->name + "::" + item.text, v).second)
       diagnostic(item.loc, "duplicate enumerator", "E.decl.redefinition");
+    // [basic.scope.pdecl, dcl.enum] Each unscoped enumerator also
+    // inhabits the enclosing scope as soon as its definition ends.
+    // Both qualified names must designate the same variable, including
+    // its provisional type until the closing brace.
+    if (!scoped && !local && !ctx.globals.emplace(qualify(item.text), v).second)
+      diagnostic(item.loc, "redefinition of '" + item.text + "'",
+                 "E.decl.redefinition");
     declare(v);
     members.push_back(v);
     if (take("}"))
@@ -821,11 +829,8 @@ Ty Parser::enumeration(bool define) {
         it != enumerator_annotations.end())
       attach_annotations(it->second, v);
     if (!scoped) {
-      if (fn)
+      if (local)
         declare(v);
-      else if (!ctx.globals.emplace(qualify(v->name), v).second)
-        diagnostic(v->loc, "redefinition of '" + v->name + "'",
-                   "E.decl.redefinition");
       publish(qualify(v->name), nullptr, v);
     }
   }

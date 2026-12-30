@@ -7984,3 +7984,35 @@ support = "partial"
 positive = ["language/static-function-expression-constant", "language/static-function-expression-constant-pointer", "language/static-function-expression-constant-reference", "language/static-function-expression-constant-address"]
 negative = ["diagnostics/static-function-expression-runtime-reference", "diagnostics/static-function-expression-runtime-address", "diagnostics/static-function-expression-runtime-fixed"]
 boundary = ["language/static-function-expression-constant-fixed"]
+
+[unscoped-enumerator-locus]
+clause = "basic.scope.pdecl"
+claim = "Make an unscoped enumerator visible to qualified lookup in its enclosing scope as soon as its definition ends."
+support = "partial"
+positive = ["language/enumerator-scope-namespace", "language/enumerator-scope-rooted", "language/enumerator-scope-global", "language/enumerator-scope-namespace-alias", "language/enumerator-scope-inline-namespace", "language/enumerator-scope-nested-namespace", "language/enumerator-scope-unnamed-namespace-enum", "language/enumerator-scope-unnamed-global-enum", "language/enumerator-scope-reopened"]
+negative = ["diagnostics/enumerator-scope-later-name", "diagnostics/enumerator-scope-self-qualified", "diagnostics/enumerator-scope-duplicate", "diagnostics/enumerator-scope-duplicate-namespace", "diagnostics/enumerator-scope-namespace-object"]
+boundary = ["language/enumerator-scope-outer-initializer", "language/enumerator-scope-inner-shadow", "language/enumerator-scope-nested-shadow"]
+
+[class-enumerator-qualification]
+clause = "basic.lookup.qual"
+claim = "Resolve preceding unscoped enumerators through the enclosing class, including instantiated and local classes."
+support = "partial"
+positive = ["language/enumerator-scope-class", "language/enumerator-scope-class-enum", "language/enumerator-scope-class-template", "language/enumerator-scope-specialization", "language/enumerator-scope-inherited", "language/enumerator-scope-inherited-shadow", "language/enumerator-scope-local-class"]
+negative = ["diagnostics/enumerator-scope-later-class", "diagnostics/enumerator-scope-duplicate-class", "diagnostics/enumerator-scope-scoped-class"]
+boundary = ["language/enumerator-scope-inherited-initializer", "language/enumerator-scope-friend"]
+
+[enumerator-qualified-type]
+clause = "dcl.enum"
+claim = "Preserve the type of an enumerator before and after the closing brace through every qualified name."
+support = "partial"
+positive = ["language/enumerator-scope-fixed-type", "language/enumerator-scope-inferred-type", "language/enumerator-scope-fixed-class-type", "language/enumerator-scope-overload", "language/enumerator-scope-successor", "language/enumerator-scope-template-argument", "language/enumerator-scope-wide-mask", "language/enumerator-scope-mixed-qualification"]
+negative = ["diagnostics/enumerator-scope-not-yet-defined"]
+boundary = ["language/enumerator-scope-completed", "language/enumerator-scope-same-entity", "language/enumerator-scope-prior-declaration"]
+
+[enumerator-injection-boundaries]
+clause = "dcl.enum"
+claim = "Keep block enumerators local and scoped enumerators within the enum during and after definition."
+support = "partial"
+positive = ["language/enumerator-scope-block-shadow", "language/enumerator-scope-block-qualification", "language/enumerator-scope-scoped-shadow", "language/enumerator-scope-scoped-type", "language/enumerator-scope-scoped-nested"]
+negative = ["diagnostics/enumerator-scope-scoped-namespace", "diagnostics/enumerator-scope-scoped-global", "diagnostics/enumerator-scope-scoped-after", "diagnostics/enumerator-scope-block-namespace", "diagnostics/enumerator-scope-block-after"]
+boundary = ["language/enumerator-scope-block-exit", "language/enumerator-scope-using-enum"]
