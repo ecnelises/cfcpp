@@ -22,7 +22,11 @@ from llvm_windows import TARGETS, checksum
 
 
 def project(root, build, component):
-    if component.startswith("utils/"):
+    if component.endswith(".vcxproj"):
+        project_file = (build / component).resolve(strict=True)
+        if not project_file.is_relative_to(build):
+            raise ValueError(f"project outside the build tree: {project_file}")
+    elif component.startswith("utils/"):
         project_file = build / component / (Path(component).name + ".vcxproj")
     elif component.startswith("llvm-"):
         project_file = build / "tools" / component / (component + ".vcxproj")

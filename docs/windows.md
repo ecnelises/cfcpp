@@ -610,9 +610,50 @@ matched byte for byte. These included the 1,249,079-byte
 `IR/RuntimeLibcalls.inc`, where sorting records with equivalent keys
 had previously produced a different order.
 
-This result covers the configured minimal generators. Full target
-generators, the libraries that consume their output and an end-to-end
-build of LLVM require independent verification.
+[llvm_tablegen.py](../tests/llvm_tablegen.py) reuses those two object
+directories and reports. Run it with the same compiler, headers and SDK.
+It builds independent generators and uses each toolchain's own generated
+headers in the next step. The configured Release x64 commands supply
+input paths and generator flags. Outputs stay in a new working directory.
+
+```powershell
+python -B tests/llvm_tablegen.py @tree --bin build-win/bin --objects build-win/cf-obj --report build-win/cf-obj.json --reference-objects build-win/host-obj --reference-report build-win/host-obj.json --all-tools --output build-win/tblgen --json build-win/tblgen.json
+```
+
+`--minimal` stops after header generation. The default full run adds
+the option table for `llvm-cxxfilt` and builds that client. `--all-tools`
+includes the other configured tool and driver option tables.
+`--backend X86` adds the target's generators and can be repeated for
+other targets. `--timeout` is in seconds per process. Large target
+descriptions can exceed the default 1,200 seconds. A timeout or a
+byte difference fails the comparison.
+
+On LLVM `f26360f2`, each toolchain compiled another 115 translation
+units for this run. The cfcpp side supplied `-include cpuid.h` for
+TargetParser because the source conditionally includes that header using
+compiler identity macros. The cl build used `/Zc:preprocessor` for
+the C++ option macro expansion in `llvm-cxxfilt`.
+
+| Program | Generated outputs matched | Command results matched |
+| --- | ---: | ---: |
+| llvm-min-tblgen | 32/32 | 4/4 |
+| llvm-tblgen with all tool options | 32/32 | 4/4 |
+| llvm-cxxfilt | — | 15/15 |
+
+The 64 matching files total 9,850,048 bytes. Command checks compare
+exit status, stdout and stderr, including deliberate failures.
+
+**Separate target comparison.** The original X86 GlobalISel outputs
+still differ. Tracing a copy of `GlobalISelEmitter.cpp` reproduced
+each original output, with the same 4,185 input rules and scores and
+the same 4,270 sampled priority comparisons on each side. Among
+equal-score rules, 4611 compared equivalent to both 22516 and 1701,
+but 22516 preceded 1701. That equivalence is not transitive as required
+by stable sorting. A separate cl diagnostic using a balanced merge of
+indices and the unchanged comparator reproduced all 4,185 cfcpp rule
+positions and the 7,126,520 output bytes. The normal test keeps the
+upstream source and strict byte comparison. These runs cover selected
+tools and generators. A complete LLVM build remains open.
 
 ## Linking a closed LLVM program
 

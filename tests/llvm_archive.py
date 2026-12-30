@@ -41,10 +41,11 @@ class Build:
                      "archives": {}, "executables": {}}
         self.libraries = []
 
-    def command(self, includes, macros, path, obj):
-        return object_command(self.driver, self.target, self.year, self.opt, includes,
-                              macros, self.sdk, path, obj, c_compiler=self.c_compiler,
-                              gnu_atomics=self.gnu)
+    def command(self, includes, macros, path, obj, extra=()):
+        argv, language = object_command(
+            self.driver, self.target, self.year, self.opt, includes, macros, self.sdk,
+            path, obj, c_compiler=self.c_compiler, gnu_atomics=self.gnu)
+        return [argv[0], *extra, *argv[1:]], language
 
     def validate(self):
         report = self.report
@@ -94,9 +95,9 @@ class Build:
         for component, objects in archives.items():
             self.libraries.append(self.library(component, objects))
 
-    def compile_unit(self, name, includes, macros, source):
+    def compile_unit(self, name, includes, macros, source, extra=()):
         obj = self.work / (name + ".obj")
-        command, _ = self.command(includes, macros, source, obj)
+        command, _ = self.command(includes, macros, source, obj, extra)
         invoke(self.work, command)
         if not amd64_object(obj):
             raise ValueError(f"invalid AMD64 object for {source}")
@@ -104,10 +105,11 @@ class Build:
             "source": checksum(source), "object": checksum(obj), "arguments": command}
         return obj
 
-    def compile_component(self, component):
+    def compile_component(self, component, *, prepend=(), extra=()):
         proj, includes, macros, sources = project(self.source, self.build, component)
         self.info.setdefault("projects", {})[component] = checksum(proj)
-        return [self.compile_unit(proj.stem + "-" + str(i), includes, macros, path)
+        paths = [*prepend, *includes]
+        return [self.compile_unit(proj.stem + "-" + str(i), paths, macros, path, extra)
                 for i, path in enumerate(sources, 1)]
 
     def program(self, name, source=None, *, component=None, libraries=()):
@@ -119,15 +121,20 @@ class Build:
                 raise ValueError(f"unexpected sources for {name}")
             source = inputs[0]
         obj = self.compile_unit(name, includes, macros, source)
+        exe = self.link(name, [obj], libraries=libraries)
+        self.info["executables"][name].update(source=checksum(source), object=checksum(obj))
+        return exe
+
+    def link(self, name, objects, *, libraries=()):
         exe = self.work / (name + ".exe")
         libs = [*libraries, *reversed(self.libraries), *SYSTEM_LIBS]
         if self.driver:
-            link = [self.driver, "--target=" + self.target, obj, *libs, "-o", exe]
+            link = [self.driver, "--target=" + self.target, *objects, *libs, "-o", exe]
         else:
-            link = ["cl", "/nologo", "/MD", obj, *libs, "/Fe" + str(exe)]
+            link = ["cl", "/nologo", "/MD", *objects, *libs, "/Fe" + str(exe)]
         invoke(self.work, link)
-        self.info["executables"][name] = {"source": checksum(source), "object": checksum(obj),
-                                           "executable": checksum(exe)}
+        self.info["executables"][name] = {"objects": [p.name for p in objects],
+                                          "executable": checksum(exe)}
         return exe
 
 
@@ -255,8 +262,7 @@ def check(args, work):
         args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run(parser, check):
     for name in ("source", "build", "objects", "report", "reference-objects", "reference-report"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--bin", type=Path, default=Path("build-win/bin"))
@@ -274,4 +280,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(argparse.ArgumentParser(description=__doc__), check)
