@@ -84,6 +84,9 @@ library requirement with a reproducible example.
 * [x] [Link and execute four clients](windows.md#complete-support-and-demangle-archives)
   and the original `llvm-undname` against complete LLVMSupport and
   LLVMDemangle archives. Compile the C inputs separately as C.
+* [x] Build the upstream FileCheck utility and library with cfcpp and
+  run the Microsoft name tests using both tools from the same build.
+  Verify failures with stderr redirected in its original order.
 * [x] Check [out-of-line member classes and deferred definitions](status.md#class-template-completion-and-assignment)
   before the private fragment, at translation unit completion and in
   contexts that need a result immediately.

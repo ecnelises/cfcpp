@@ -10,6 +10,7 @@ from contextlib import chdir
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from llvm_objects import amd64_object, cl_identity, object_command, project, sdk_flags
@@ -81,27 +82,45 @@ class Build:
             raise ValueError(f"unexpected {self.target} object")
         return archives
 
+    def library(self, component, objects):
+        library = self.work / f"LLVM{component}.lib"
+        invoke(self.work, ["lib", "/nologo", "/out:" + str(library), *objects])
+        self.info["archives"][component] = {"objects": len(objects), "sha256": checksum(library)}
+        print(self.target, component, len(objects), "objects", flush=True)
+        return library
+
     def archive(self, archives):
         self.work.mkdir()
         for component, objects in archives.items():
-            library = self.work / f"LLVM{component}.lib"
-            invoke(self.work, ["lib", "/nologo", "/out:" + str(library), *objects])
-            self.libraries.append(library)
-            self.info["archives"][component] = {"objects": len(objects), "sha256": checksum(library)}
-            print(self.target, component, len(objects), "objects", flush=True)
+            self.libraries.append(self.library(component, objects))
 
-    def program(self, name, source=None):
-        component = "Support" if source else name
-        _, includes, macros, inputs = project(self.source, self.build, component)
+    def compile_unit(self, name, includes, macros, source):
+        obj = self.work / (name + ".obj")
+        command, _ = self.command(includes, macros, source, obj)
+        invoke(self.work, command)
+        if not amd64_object(obj):
+            raise ValueError(f"invalid AMD64 object for {source}")
+        self.info.setdefault("compiled", {})[name] = {
+            "source": checksum(source), "object": checksum(obj), "arguments": command}
+        return obj
+
+    def compile_component(self, component):
+        proj, includes, macros, sources = project(self.source, self.build, component)
+        self.info.setdefault("projects", {})[component] = checksum(proj)
+        return [self.compile_unit(proj.stem + "-" + str(i), includes, macros, path)
+                for i, path in enumerate(sources, 1)]
+
+    def program(self, name, source=None, *, component=None, libraries=()):
+        component = component or ("Support" if source else name)
+        proj, includes, macros, inputs = project(self.source, self.build, component)
+        self.info.setdefault("projects", {})[component] = checksum(proj)
         if source is None:
             if len(inputs) != 1 or inputs[0].name != name + ".cpp":
                 raise ValueError(f"unexpected sources for {name}")
             source = inputs[0]
-        obj = self.work / (name + ".obj")
+        obj = self.compile_unit(name, includes, macros, source)
         exe = self.work / (name + ".exe")
-        command, _ = self.command(includes, macros, source, obj)
-        invoke(self.work, command)
-        libs = [*reversed(self.libraries), *SYSTEM_LIBS]
+        libs = [*libraries, *reversed(self.libraries), *SYSTEM_LIBS]
         if self.driver:
             link = [self.driver, "--target=" + self.target, obj, *libs, "-o", exe]
         else:
@@ -112,11 +131,11 @@ class Build:
         return exe
 
 
-def run_tool(exe, arguments, data):
+def run_tool(exe, arguments, data, merge_stderr=False):
     # Give both tools the same argv[0], including in their diagnostics.
     with chdir(exe.parent):
         p = capture([".\\" + exe.name, *arguments], cwd=exe.parent, data=data, timeout=90,
-                    memory_mib=2048, file_mib=64, output_bytes=LIMIT)
+                    memory_mib=2048, file_mib=64, output_bytes=LIMIT, merge_stderr=merge_stderr)
     if p.returncode not in (0, 1) or max(len(p.stdout), len(p.stderr)) >= LIMIT:
         raise RuntimeError(f"{exe} {arguments} failed or exceeded the output limit")
     return p.returncode, p.stdout, p.stderr
@@ -160,6 +179,61 @@ def exercise_tool(args, builds):
             "matches": observations}
 
 
+def check_directives(source):
+    """Parse the small input/option/redirect language used by Demangle.
+
+    RUN lines are data. Never pass them to a shell or execute a program
+    specified by a test file. Unknown pipelines must fail this profile.
+    """
+    for path in sorted((source / "llvm/test/Demangle").glob("*.test")):
+        for number, line in enumerate(path.read_bytes().splitlines(), 1):
+            if b"RUN:" not in line or b"llvm-undname" not in line:
+                continue
+            text = line.split(b"RUN:", 1)[1].strip().decode("ascii")
+            m = re.fullmatch(r"(not )?llvm-undname((?: --?[a-z-]+)*)( 2>&1)? < %s"
+                             r"( 2>&1)? \| FileCheck %s( --check-prefix=[-A-Z0-9_]+)?", text)
+            if not m:
+                raise ValueError(f"unrecognized command in {path}:{number}: {text}")
+            yield (path, number, int(bool(m[1])), m[2].split(), bool(m[3] or m[4]),
+                   (m[5] or "").split())
+
+
+def exercise_filecheck(args, builds):
+    checks = []
+    for build in builds:
+        lib = build.library("FileCheck", build.compile_component("FileCheck"))
+        checks.append(build.program("FileCheck", component="utils/FileCheck", libraries=[lib]))
+    records = []
+    files = set()
+    for path, number, status, flags, merge, prefix in check_directives(args.source):
+        files.add(path)
+        data = path.read_bytes()
+        pairs = []
+        for checker in checks:
+            invocation = run_tool(checker.with_name("llvm-undname.exe"), flags, data, merge)
+            if invocation[0] != status or not invocation[1]:
+                raise ValueError(f"{checker.parent} unexpected llvm-undname result at {path}:{number}")
+            result = run_tool(checker, [str(path), *prefix], invocation[1])
+            if result[0] != 0:
+                raise ValueError(f"{checker} failed {path}:{number}: {result[2][:1000]!r}")
+            pairs.append((invocation, result))
+        if pairs[0] != pairs[1]:
+            raise ValueError(f"pipeline output differs at {path}:{number}")
+        records.append({"file": path.name, "line": number, "sha256": sha256(data).hexdigest(),
+                        "exit": status, "stream": sha256(pairs[0][0][1]).hexdigest()})
+    if not records:
+        raise ValueError("no upstream FileCheck directives")
+    # Verify rejection as well, without modifying any LLVM input.
+    check = args.source / "llvm/test/Demangle/ms-basic.test"
+    for checker in checks:
+        code, _, err = run_tool(checker, [str(check)], b"mismatched line\n")
+        if code != 1 or b"CHECK" not in err:
+            raise ValueError(f"{checker} did not diagnose the mismatched input")
+    print("FileCheck", len(records), "directives in", len(files), "files matched,",
+          "negative check passed", flush=True)
+    return {"files": len(files), "directives": records, "negative": True}
+
+
 def check(args, work):
     builds = [Build(args, work, reference) for reference in (True, False)]
     manifests = [build.validate() for build in builds]
@@ -176,6 +250,7 @@ def check(args, work):
         report["clients"][name] = {"rows": count, "bytes": len(outputs[0]),
                                    "sha256": sha256(outputs[0]).hexdigest()}
     report["llvm-undname"] = exercise_tool(args, builds)
+    report["FileCheck"] = exercise_filecheck(args, builds)
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 

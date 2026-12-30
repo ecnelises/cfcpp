@@ -564,6 +564,16 @@ does not imply that the linker extracted every member or executed every
 code path. The GNU ABI, additional editions and other LLVM components
 require separate checks.
 
+The same archive command also builds LLVMFileCheck and the original
+`FileCheck` executable. On the same revision, all 32 `llvm-undname`
+pipelines in 26 upstream Demangle tests passed with each toolchain.
+The harness recognizes the supported input redirects, option flags,
+check prefixes and expected failure status. It sends both streams to
+the same file for `2>&1`, preserving the order of diagnostics. An unknown
+pipeline fails the test. A deliberately incorrect input had to trigger
+a FileCheck diagnostic on both sides. This covers the Microsoft name
+tests, a subset of LLVM's lit suite.
+
 ## Linking a closed LLVM program
 
 The [client](../tests/llvm-program.cpp) exercises multiword integers,

@@ -22,7 +22,9 @@ from llvm_windows import TARGETS, checksum
 
 
 def project(root, build, component):
-    if component.startswith("llvm-"):
+    if component.startswith("utils/"):
+        project_file = build / component / (Path(component).name + ".vcxproj")
+    elif component.startswith("llvm-"):
         project_file = build / "tools" / component / (component + ".vcxproj")
     else:
         project_file = build / "lib" / component / ("LLVM" + component + ".vcxproj")

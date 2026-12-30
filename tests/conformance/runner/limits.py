@@ -63,7 +63,7 @@ def wait(process, timeout, memory_mib):
 
 
 def capture(command, cwd=None, timeout=20, data=None, *, memory_mib=REFERENCE_MIB,
-            file_mib=64, output_bytes=4 * 1024**2, env=None):
+            file_mib=64, output_bytes=4 * 1024**2, env=None, merge_stderr=False):
     # Temporary files keep compiler diagnostics out of the runner's heap while
     # waiting and let us supervise grandchildren without blocking on pipes.
     if os.name not in ("posix", "nt"):
@@ -74,15 +74,19 @@ def capture(command, cwd=None, timeout=20, data=None, *, memory_mib=REFERENCE_MI
         if data is not None:
             inp.write(data)
             inp.seek(0)
+        # Redirect before the child starts. A later concatenation loses
+        # the ordering required by text diagnostics checked with 2>&1.
+        diagnostic = out if merge_stderr else err
         if os.name == "nt":
-            status = windows_job.run(command, cwd, timeout, (inp, out, err),
+            status = windows_job.run(command, cwd, timeout, (inp, out, diagnostic),
                                      memory_mib, file_mib, env)
             out.seek(0)
             err.seek(0)
             return subprocess.CompletedProcess(command, status,
                                                out.read(output_bytes), err.read(output_bytes))
         with subprocess.Popen(command, cwd=cwd, stdin=inp if data is not None else subprocess.DEVNULL,
-                              stdout=out, stderr=err, start_new_session=True, env=env,
+                              stdout=out, stderr=diagnostic, start_new_session=True,
+                              env=env,
                               preexec_fn=lambda: limit_resources(memory_mib, file_mib)) as process:
             handle_term = signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
             try:
