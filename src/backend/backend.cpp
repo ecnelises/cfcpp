@@ -1,5 +1,6 @@
 #include "backend/backend.hpp"
 #include <algorithm>
+#include <bit>
 #include <climits>
 #include <unordered_set>
 
@@ -60,7 +61,7 @@ string Image::object() const {
 }
 
 Signature::Signature(Target t, const vector<Type> &params, int variadic,
-                     bool vector_call) {
+                     const VectorCall &cc) {
   bool win = t.os == Target::Windows;
   bool apple = t.os == Target::Darwin;
   bool x86 = t.arch == Target::X64;
@@ -69,14 +70,21 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic,
   constexpr int win_gp[] = {1, 2, 8, 9};
   if (win && x86)
     stack = 32;
-  for (int i = 0; i < int(params.size()); ++i) {
-    Type type = params[i];
+  // The CFIR destination of a register result has no machine argument
+  // position. A real hidden return buffer, in contrast, occupies a slot.
+  int first = cc.register_result();
+  args.resize(first);
+  unsigned available = 0x3f;
+  for (int i = 0; i < int(params.size()) - first; ++i) {
+    Type type = params[i + first];
     bool unnamed = variadic && i >= variadic - 1;
     auto &p = args.emplace_back();
     bool use_fp =
         floating(type) && !(risc && unnamed) && !(win && !x86 && variadic);
     if (x86 && win) {
-      if (i < 4 || (vector_call && use_fp && i < 6)) {
+      if (i < 4 || (cc && use_fp && i < 6)) {
+        if (use_fp)
+          available &= ~(1u << i);
         p.fp = use_fp;
         p.reg = use_fp ? i : win_gp[i];
         // XMM4 and XMM5 extend the positional register window. A later
@@ -102,6 +110,22 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic,
       stack += p.width;
     }
   }
+  // HVAs are allocated left to right only after reserving the scalar
+  // registers. An aggregate either fits in full or uses the original
+  // pointer slot. A later, smaller aggregate can still use those lanes.
+  for (auto &h : cc.aggregates()) {
+    auto &p = args[h.parameter];
+    p.element = h.element;
+    if (h.result)
+      p.lanes = (1u << h.count) - 1;
+    else if (std::popcount(available) >= h.count) {
+      for (int k = 0; k < h.count; ++k) {
+        unsigned bit = 1u << std::countr_zero(available);
+        p.lanes |= bit;
+        available ^= bit;
+      }
+    }
+  }
 }
 Signature Frame::call(const Inst &x) const {
   vector<Type> params;
@@ -120,6 +144,11 @@ Frame::Frame(const Function &f, Target t)
     if (x.op == Call || x.op == Indirect)
       bytes = std::max(bytes, call(x).stack);
   bytes = int(align_up(bytes, 16));
+  for (auto &p : incoming.args)
+    if (p.lanes) {
+      p.home = bytes;
+      bytes += int(align_up(std::popcount(p.lanes) * size(p.element), 16));
+    }
   if (std::ranges::any_of(f.code,
                           [](const Inst &x) { return x.op == VaStart; })) {
     // On SysV and AAPCS64 the va_list has separate register cursors.

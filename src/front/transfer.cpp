@@ -380,10 +380,11 @@ void Lower::transfer(int dest, int src, Ty type, bool assignment, bool rvalue,
     vector<int> args{dest, src};
     auto name =
         assignment ? method->symbol : constructor_entry(*method, as_base, args);
-    auto result = CallingConvention{module.target}.result(*method);
+    CallingConvention abi{module.target, method->vector_call};
+    auto result = abi.result(*method);
     external(name, result.type, std::move(args));
     if (method->vector_call)
-      out.code.back().vector_call = module.target.windows_x64();
+      out.code.back().vector_call = abi.convention(*method, ctx.types);
     if (ctx.exceptions && !plan.no_throw && method->can_propagate)
       check_exception();
     return;

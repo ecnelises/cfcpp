@@ -1083,8 +1083,25 @@ GNU use the `@@` suffix with the argument byte count rounded separately
 to x64 slots. As with Clang 19 targeting Windows GNU, two C++ functions
 that differ only in the calling convention of a nested callback type
 can produce the same Itanium name. Avoid that overload set on this
-profile. Variadic vectorcall functions, by-value aggregates and SIMD
-vector types remain outside this execution check.
+profile.
+
+The [aggregate test](../tests/abi/msvc_vectorcall_aggregate.cpp) crosses
+the same boundary with one to four packed `float` or `double` elements.
+Scalar parameters reserve their positional registers first. A homogeneous
+aggregate can use several remaining XMM registers even if their numbers
+are not consecutive. If the complete aggregate will not fit, the caller
+passes an address in its original slot. A later argument may still use
+the remaining registers. The test also covers nested records, arrays,
+bases, unions, mixed fields, member functions and callbacks.
+
+CFIR uses a pointer to hold each aggregate. For a register return it
+uses a destination pointer in slot zero, with no corresponding machine
+argument. The encoder transfers the members through XMM0 to XMM3.
+A larger result uses an actual return buffer. The verifier checks each
+layout against the fixed signature and the result type. The two test
+files together passed 16 mixed executions with cl. Variadic vectorcall
+is rejected. SIMD vector types, over-aligned payloads and full agreement
+with other compilers on nontrivial classes remain open.
 
 The supported [`__declspec`](https://learn.microsoft.com/en-us/cpp/cpp/declspec)
 attributes include `thread`, `noreturn`, `noinline` and `align(n)`. Use a

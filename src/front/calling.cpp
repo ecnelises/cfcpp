@@ -40,6 +40,51 @@ bool register_result(const Record &r) {
     return v->access == Access::Public && !v->type->ref();
   });
 }
+
+// Flatten contiguous fields, direct bases and array elements. Union
+// alternatives overlap, so count only the largest alternative. Check the
+// actual layout at every level to exclude padding and mixed element types.
+Ty homogeneous_element(Ty type) {
+  if (type->real() && type->size() == ir::size(type->ir_type()))
+    return type->plain;
+  if (type->size() > 4 * ir::size(ir::F64))
+    return nullptr;
+  if (type->array())
+    return type->count ? homogeneous_element(type->elem) : nullptr;
+  if (!type->object())
+    return nullptr;
+  auto &record = *type->record;
+  if (record.polymorphic() || !record.virtual_bases.empty() ||
+      !record.padding.empty())
+    return nullptr;
+  Ty element = nullptr;
+  int bytes = 0;
+  auto append = [&](Variable *field) {
+    if (field->is_bit_field() || field->offset != (record.is_union ? 0 : bytes))
+      return false;
+    Ty part = homogeneous_element(field->type);
+    if (!part || (element && element != part))
+      return false;
+    element = part;
+    int extent = field->type->size();
+    bytes = record.is_union ? std::max(bytes, extent) : bytes + extent;
+    return true;
+  };
+  // fields already starts with the direct base subobjects.
+  if (!std::ranges::all_of(record.fields, append) || bytes != type->size())
+    return nullptr;
+  return element;
+}
+
+Ty hva_element(Ty type) {
+  if (!type->object())
+    return nullptr;
+  auto element = homogeneous_element(type);
+  if (!element || type->size() > 4 * element->size())
+    return nullptr;
+  auto copy = transfer_for(type->plain, false, false, false);
+  return copy.trivial && !copy.deleted ? element : nullptr;
+}
 } // namespace
 
 bool CallingConvention::microsoft_vbases(const Record &r) const {
@@ -59,19 +104,26 @@ std::optional<size_t> CallingConvention::vbase_flag(const Function &f) const {
   return f.variadic ? 1 : 1 + f.params.size();
 }
 
-void CallingConvention::check_vector_call(Ty signature, const Loc &loc) const {
-  // Do not expose ordinary integer or hidden-pointer lowering for a
-  // potential homogeneous floating-point aggregate at an ABI boundary.
-  if (target.windows_x64() && (signature->elem->indirect_value() ||
-                               std::ranges::any_of(signature->params, [](Ty p) {
-                                 return p->indirect_value();
-                               })))
-    fail(loc, "unsupported __vectorcall aggregate signature",
-         "E.windows.vectorcall");
+ir::VectorCall CallingConvention::convention(Ty signature, bool member) const {
+  if (!vector_abi())
+    return {};
+  vector<ir::HVA> shapes;
+  auto add = [&](Ty type, int index, bool output) {
+    if (auto element = hva_element(type))
+      shapes.push_back(
+          {index, element->ir_type(), type->size() / element->size(), output});
+  };
+  add(signature->elem, 0, true);
+  int index = int(member) + int(result(signature->elem, member, false).hidden);
+  for (auto type : signature->params)
+    add(type, index++, false);
+  return ir::VectorCall(std::move(shapes));
 }
 
 ir::Type CallingConvention::parameter(Ty type) const {
-  if (microsoft() && type->object())
+  if (vector_abi() && hva_element(type))
+    return ir::Ptr;
+  if ((microsoft() || vector_abi()) && type->object())
     return record_parameter(type);
   if (microsoft() && type->member_function() && type->size() == 8)
     return ir::U64;
@@ -84,6 +136,10 @@ CallResult CallingConvention::result(Ty type, bool member,
     return {ir::Ptr};
   if (!type->indirect_value())
     return {type->ir_type()};
+  // Use a CFIR destination even for a register result. It is internal
+  // to the caller and callee and consumes no physical argument slot.
+  if (vector_abi() && hva_element(type))
+    return {ir::Ptr, true};
   if (microsoft() && type->ms_member) {
     if (type->size() == 8)
       return {ir::U64};
@@ -91,7 +147,7 @@ CallResult CallingConvention::result(Ty type, bool member,
     // including on non-static member calls. The object follows in RDX.
     return {ir::Ptr, true};
   }
-  if (!microsoft() || !type->object())
+  if ((!microsoft() && !vector_abi()) || !type->object())
     return {ir::Void, true};
   // Non-static members take the result pointer after this, even for a
   // one-byte class. The callee also returns the pointer in RAX.

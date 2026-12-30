@@ -11,6 +11,8 @@ struct CallResult {
 };
 struct CallingConvention {
   Target target;
+  bool vector_call = false;
+  bool vector_abi() const { return vector_call && target.windows_x64(); }
   bool microsoft() const { return target.abi == Target::MSVC; }
   // The caller constructs the argument. On MS x64 ownership of the
   // completed class parameter passes to the callee at call entry.
@@ -18,7 +20,12 @@ struct CallingConvention {
   bool microsoft_vbases(const Record &r) const;
   // Index of the hidden complete-object flag, counting 'this' at zero.
   std::optional<size_t> vbase_flag(const Function &f) const;
-  void check_vector_call(Ty signature, const Loc &loc) const;
+  ir::VectorCall convention(Ty signature, bool member) const;
+  ir::VectorCall convention(const Function &f, TypeSystem &types) const {
+    if (!vector_abi())
+      return {};
+    return convention(f.type(types), f.implicit_object());
+  }
   ir::Type parameter(Ty type) const;
   CallResult result(Ty type, bool member, bool constructor) const;
   CallResult result(const Function &f) const {

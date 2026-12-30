@@ -2,8 +2,10 @@
 #include "base/base.hpp"
 #include "base/lifetime.hpp"
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_map>
 
 namespace cf::ir {
@@ -124,6 +126,38 @@ inline bool floating_effect(Op op, Type from, Type to) {
     return from != to && (floating(from) || floating(to));
   return floating(from) && (op == Sqrt || binary(op));
 }
+// A Windows x64 vectorcall signature can move an aggregate between
+// memory and several independent XMM registers. CFIR keeps an address
+// for each aggregate, including the destination of a register result.
+// An HVA that doesn't fit uses its ordinary pointer argument position.
+struct HVA {
+  int parameter;
+  Type element;
+  int count;
+  bool result = false;
+  bool operator==(const HVA &) const = default;
+};
+struct VectorCall {
+  VectorCall() = default;
+  explicit VectorCall(vector<HVA> fields)
+      : layout(std::make_shared<const vector<HVA>>(std::move(fields))) {}
+  explicit operator bool() const { return bool(layout); }
+  bool operator==(const VectorCall &other) const {
+    return layout == other.layout ||
+           (layout && other.layout && *layout == *other.layout);
+  }
+  std::span<const HVA> aggregates() const {
+    if (layout)
+      return *layout;
+    return {};
+  }
+  bool register_result() const {
+    return layout && !layout->empty() && layout->front().result;
+  }
+
+private:
+  std::shared_ptr<const vector<HVA>> layout;
+};
 struct Inst {
   Op op = Nop;
   Type type = Void;
@@ -151,7 +185,7 @@ struct Inst {
   uint32_t bit_group_back = 0, bit_group_bytes = 0;
   // Calling conventions belong to the call site too. An indirect call
   // has no symbol from which a back end could recover the signature.
-  bool vector_call = false;
+  VectorCall vector_call;
 
   // Labels occupy a positive int in every consumer. Do not let a
   // malformed 64-bit immediate alias an existing label by truncation.
@@ -168,7 +202,7 @@ struct Function {
   // A strong reference from another unit still requires a definition.
   bool library_fallback = false;
   bool variadic = false;
-  bool vector_call = false;
+  VectorCall vector_call;
   bool constant = false;
   // +1 and -1 are process initialization and termination. A Microsoft
   // x64 TLS initializer runs once per thread through the SDK's XD list.

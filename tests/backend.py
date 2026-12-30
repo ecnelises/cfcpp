@@ -182,6 +182,47 @@ def make_suite(tool, loop):
                 error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
                 self.assertRegex(error, "vectorcall|calling convention mismatch")
 
+        def test_vectorcall_aggregate_ir(self):
+            # The first CFIR argument supplies a destination for the two
+            # output registers. Only the second argument consumes a slot.
+            shapes = [dict(param=0, element="f64", count=2, result=True),
+                      dict(param=1, element="f32", count=3)]
+            callee = dict(name="convert", params=["ptr", "ptr"], vectorcall=True,
+                          hvas=shapes, code=[dict(op="arg", type="ptr", id=1, imm=0),
+                                             dict(op="ret", args=[1])])
+            callee["return"] = "ptr"
+            call = dict(op="call", symbol="convert", args=[1, 2], type="ptr", id=3,
+                        vectorcall=True, hvas=shapes)
+            code = [dict(op="arg", type="ptr", id=1, imm=0),
+                    dict(op="arg", type="ptr", id=2, imm=1), call, dict(op="ret")]
+            caller = {"name": "use", "return": "void", "params": ["ptr", "ptr"], "code": code}
+            module = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc",
+                          functions=[callee, caller])
+            data = json.dumps(module)
+            result = json.loads(tool("opt", "-O2", "-", input=data))
+            self.assertEqual(result["functions"][0]["hvas"], shapes)
+            self.assertEqual(result["functions"][1]["code"][2]["hvas"], shapes)
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "test.obj"
+                tool("codegen", "-o", obj, input=data)
+                self.assertEqual(obj.read_bytes()[:2], b"\x64\x86")
+            for update in (dict(count=0), dict(count=5), dict(element="i64"),
+                           dict(param=-1), dict(param=0), dict(param=2), dict(result=True)):
+                for fn in (True, False):
+                    with self.subTest(update=update, function=fn):
+                        bad = json.loads(data)
+                        provider, client = bad["functions"]
+                        node = provider if fn else client["code"][2]
+                        node["hvas"][1].update(update)
+                        error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
+                        self.assertIn("vectorcall", error)
+            for update in (dict(vectorcall=False), dict(hvas=shapes[:1]),
+                           dict(hvas=[shapes[0], shapes[1] | {"count": 2}])):
+                bad = json.loads(data)
+                bad["functions"][1]["code"][2].update(update)
+                error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
+                self.assertRegex(error, "vectorcall|calling convention mismatch")
+
         def test_coff_library_fallback(self):
             normal = {"name": "ordinary", "weak": True, "params": [], "return": "void",
                       "code": [dict(op="ret")]}

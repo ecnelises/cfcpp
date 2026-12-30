@@ -293,14 +293,14 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       thunk.out.constant = eval;
       thunk.out.local = true;
       thunk.out.result = ir::Ptr;
-      thunk.out.vector_call = f->vector_call && module.target.windows_x64();
+      CallingConvention abi{module.target, f->vector_call};
+      thunk.out.vector_call = abi.convention(*f, ctx.types);
       thunk.b.loc = f->loc;
       thunk.out.params.push_back(ir::Ptr);
       vector<int> args;
       args.push_back(thunk.b.emit(ir::Arg, ir::Ptr));
       for (size_t k = 0; k < f->params.size(); ++k) {
-        auto pt =
-            CallingConvention{module.target}.parameter(f->params[k]->type);
+        auto pt = abi.parameter(f->params[k]->type);
         thunk.out.params.push_back(pt);
         args.push_back(thunk.b.emit(ir::Arg, pt, {}, int(k + 1)));
       }
@@ -339,8 +339,8 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     thunk.name = name;
     thunk.local = true;
     thunk.variadic = f->variadic;
-    thunk.vector_call = f->vector_call && module.target.windows_x64();
-    CallingConvention convention{module.target};
+    CallingConvention convention{module.target, f->vector_call};
+    thunk.vector_call = convention.convention(*f, ctx.types);
     auto result = convention.result(*f);
     thunk.result = result.type;
     thunk.params.push_back(ir::Ptr);

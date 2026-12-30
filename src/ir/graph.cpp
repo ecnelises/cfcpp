@@ -118,6 +118,17 @@ void symbol(const string &s) {
       s.find_first_of("\r\n\t ") != string::npos || s.contains('\0'))
     reject("invalid symbol name");
 }
+bool valid_hvas(const VectorCall &cc, Type result, size_t count, auto arg) {
+  int previous = -1;
+  for (auto &h : cc.aggregates()) {
+    if (h.parameter <= previous || size_t(h.parameter) >= count ||
+        arg(h.parameter) != Ptr || !floating(h.element) || h.count < 1 ||
+        h.count > 4 || (h.result && (h.parameter != 0 || result != Ptr)))
+      return false;
+    previous = h.parameter;
+  }
+  return true;
+}
 } // namespace
 void Module::verify() const {
   for (const auto &[type, ids] : occupants)
@@ -304,6 +315,9 @@ void Module::verify() const {
     if (f.params.size() > 4096 ||
         std::ranges::find(f.params, Void) != f.params.end())
       reject("invalid parameter list in '" + f.name + "'");
+    if (f.vector_call && !valid_hvas(f.vector_call, f.result, f.params.size(),
+                                     [&](int i) { return f.params[i]; }))
+      reject("invalid vectorcall aggregate layout in '" + f.name + "'");
     int previous = -1;
     for (int i : f.indeterminate_params) {
       if (target.arch != Target::VM || dialect.year < 26 || i <= previous ||
@@ -329,7 +343,10 @@ void Module::verify() const {
     vector<int> defs_at(max_id + 1, -1);
     auto labels = f.labels();
     int label_count = 0;
-    uint64_t frame = 0;
+    // Up to six argument lanes and four result lanes require temporary
+    // homes in the callee. Each packed aggregate starts on a 16-byte boundary.
+    uint64_t frame =
+        f.vector_call && !f.vector_call.aggregates().empty() ? 160 : 0;
     for (int i = 0; i < n; ++i) {
       auto &x = f.code[i];
       auto bad = [&](string msg) {
@@ -624,6 +641,9 @@ void Module::verify() const {
                   f.params[x.extra] == Ptr && x.imm &&
                   std::in_range<int>(x.imm),
               "invalid receiver adjustment");
+        for (auto &h : f.vector_call.aggregates())
+          check(h.parameter != x.extra,
+                "vectorcall aggregate cannot be a receiver");
         check(x.symbol != f.name, "recursive receiver adjustment");
         if (auto it = decls.find(x.symbol); it != decls.end()) {
           const auto &callee = *it->second;
@@ -641,6 +661,10 @@ void Module::verify() const {
         check(argc >= 0 && argc <= 4096 && (!first || arg(0) == Ptr),
               "invalid call");
         check(x.extra >= 0 && x.extra <= argc + 1, "invalid variadic boundary");
+        if (x.vector_call)
+          check(valid_hvas(x.vector_call, t, argc,
+                           [&](int i) { return arg(i + first); }),
+                "invalid vectorcall call aggregate layout");
         if (!x.variadic_types.empty()) {
           check(x.extra &&
                     x.variadic_types.size() == size_t(argc + 1 - x.extra),

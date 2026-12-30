@@ -2755,8 +2755,31 @@ int main() { return use(f)+use(g); }
             ):
                 with self.subTest(target=target, bad=bad):
                     tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
+            sample = """
+struct P { float x, y; };
+struct Q { P pair; float third; };
+float __vectorcall f(P p) { return p.x; }
+Q __vectorcall combine(P p, float x, Q q) {
+  return {{f(p) + q.pair.y, p.y + x}, q.third};
+}
+using Callback = Q (__vectorcall *)(P, float, Q);
+Q invoke(Callback fn) { return fn({10, 2}, 3, {{11, 20}, 7}); }
+int main() {
+  Q q = invoke(combine);
+  return int(q.pair.x + q.pair.y + q.third);
+}
+"""
+            ir = tool("fe", "--target=" + target, "-", input=sample)
+            functions = json.loads(ir)["functions"]
+            aggregates = [f["hvas"] for f in functions if f.get("hvas")]
+            self.assertIn([dict(param=0, count=2, element="f32")], aggregates)
+            self.assertIn([dict(param=0, count=3, element="f32", result=True),
+                           dict(param=1, count=2, element="f32"),
+                           dict(param=3, count=3, element="f32")], aggregates)
+            for level in ("-O0", "-O2"):
+                self.assertEqual(json.loads(tool("vm", level, input=ir))["result"], 42)
             error = tool("fe", "--target=" + target, "-",
-                         input="struct P{float x,y;};float __vectorcall f(P p){return p.x;}", ok=False)
+                         input="struct P{float x,y;};float __vectorcall f(P p,...);", ok=False)
             self.assertIn("E.windows.vectorcall", error)
         for target in ("vm", "x86_64-linux", "aarch64-windows"):
             tool("", "--target=" + target, "-fsyntax-only", "-",

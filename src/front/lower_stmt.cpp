@@ -955,12 +955,10 @@ void Lower::function(Function &f, bool as_base) {
   base_subobject = as_base;
   out.name = f.dtor ? destructor_entry(ctx, f, as_base, eval)
                     : f.symbol + (as_base ? ".base" : "");
-  out.result = CallingConvention{module.target}.result(f).type;
+  CallingConvention abi{module.target, f.vector_call};
+  out.result = abi.result(f).type;
   out.variadic = f.variadic;
-  out.vector_call = f.vector_call && module.target.windows_x64();
-  if (out.vector_call)
-    CallingConvention{module.target}.check_vector_call(f.type(ctx.types),
-                                                       f.loc);
+  out.vector_call = abi.convention(f, ctx.types);
   out.local = f.local;
   out.weak = f.weak;
   out.constant = f.constant;
@@ -1044,7 +1042,7 @@ void Lower::function_body(Function &f) {
       fail(f.loc, "undefined label '" + label + "'", "E.jump");
 }
 int Lower::bind_parameters(Function &f) {
-  CallingConvention abi{module.target};
+  CallingConvention abi{module.target, f.vector_call};
   auto result = abi.result(f);
   auto argument = [&](ir::Type t) {
     int number = int(out.params.size());

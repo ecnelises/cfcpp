@@ -85,6 +85,40 @@ void put(Json &j, string key, bool b) {
   if (b)
     j[std::move(key)] = true;
 }
+void encode_convention(Json &node, const VectorCall &cc) {
+  if (!cc)
+    return;
+  node["vectorcall"] = true;
+  if (cc.aggregates().empty())
+    return;
+  Json::Array shapes;
+  for (auto &h : cc.aggregates()) {
+    Json row{{"param", h.parameter},
+             {"element", name(h.element)},
+             {"count", h.count}};
+    put(row, "result", h.result);
+    shapes.push_back(std::move(row));
+  }
+  node["hvas"] = std::move(shapes);
+}
+VectorCall decode_convention(const Json &node) {
+  auto &rows = node.get("hvas");
+  if (!flag(node, "vectorcall")) {
+    if (!rows.null())
+      fail({}, "aggregate register layout requires vectorcall", "E.ir");
+    return {};
+  }
+  vector<HVA> layout;
+  if (!rows.null()) {
+    if (rows.array().size() > 4096)
+      fail({}, "oversized vectorcall aggregate layout", "E.ir");
+    for (auto &row : rows.array())
+      layout.push_back({row.at("param").integer(),
+                        parse_type(row.at("element").str()),
+                        row.at("count").integer(), flag(row, "result")});
+  }
+  return VectorCall(std::move(layout));
+}
 Json encode_members(const vector<UnionState> &members) {
   Json::Array output;
   for (auto &member : members) {
@@ -239,7 +273,7 @@ Json Module::json() const {
       if (in.loc)
         n["loc"] = in.loc.json();
       put(n, "volatile", in.vol);
-      put(n, "vectorcall", in.vector_call);
+      encode_convention(n, in.vector_call);
       put(n, "byte_transfer", in.byte_transfer);
       code.push_back(std::move(n));
     }
@@ -251,7 +285,7 @@ Json Module::json() const {
     put(fn, "weak", f.weak);
     put(fn, "library_fallback", f.library_fallback);
     put(fn, "variadic", f.variadic);
-    put(fn, "vectorcall", f.vector_call);
+    encode_convention(fn, f.vector_call);
     put(fn, "constexpr", f.constant);
     put(fn, "library", f.library);
     if (!f.indeterminate_params.empty()) {
@@ -434,7 +468,7 @@ Module Module::parse(const Json &j) {
     f.weak = flag(v, "weak");
     f.library_fallback = flag(v, "library_fallback");
     f.variadic = flag(v, "variadic");
-    f.vector_call = flag(v, "vectorcall");
+    f.vector_call = decode_convention(v);
     f.constant = flag(v, "constexpr");
     f.library = flag(v, "library");
     if (!v.get("startup").null())
@@ -464,7 +498,7 @@ Module Module::parse(const Json &j) {
         for (auto &type : entry.at("variadic_types").array())
           n.variadic_types.push_back(type.str());
       n.vol = flag(entry, "volatile");
-      n.vector_call = flag(entry, "vectorcall");
+      n.vector_call = decode_convention(entry);
       n.byte_transfer = flag(entry, "byte_transfer");
       if (auto &l = entry.get("loc"); !l.null())
         n.loc = {l.at("file").str(), l.at("line").integer(),

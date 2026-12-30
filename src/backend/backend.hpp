@@ -138,12 +138,17 @@ struct Param {
   int stack = 0;
   bool fp = false;
   int width = 8;
+  // For register HVAs the mask can have holes after scalar arguments
+  // reserve their positional registers. The callee needs a private home.
+  unsigned lanes = 0;
+  Type element = ir::Void;
+  int home = 0;
 };
 struct Signature {
   vector<Param> args;
   int stack = 0, gp = 0, fp = 0;
   Signature(Target t, const vector<Type> &args, int variadic = 0,
-            bool vector_call = false);
+            const ir::VectorCall &cc = {});
 };
 struct Frame {
   const Function &fn;

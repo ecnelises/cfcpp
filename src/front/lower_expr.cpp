@@ -620,7 +620,7 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
   bool observe = plan && reason.empty();
   size_t start = out.code.size(), initial_temps = temps.size();
   vector<ir::ArgumentRegion> regions;
-  CallingConvention abi{module.target};
+  CallingConvention abi{module.target, signature->vector_call};
   vector<size_t> pending;
   for (size_t i = first; i < e->children.size(); ++i) {
     auto arg = e->arg(i);
@@ -633,7 +633,9 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
       formal = arg->type;
     if (formal && formal->indirect_value()) {
       auto pt = abi.parameter(formal);
-      int copy = allocate(formal, abi.microsoft() && pt == ir::Ptr ? 16 : 0);
+      int copy = allocate(
+          formal,
+          (abi.microsoft() || abi.vector_abi()) && pt == ir::Ptr ? 16 : 0);
       if (checked && indirect && ctx.opt.dialect.year >= 26)
         external("__cf_indeterminate", ir::Void,
                  {copy, args.front(), b.literal(args.size() - 1)});
@@ -687,11 +689,10 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
                  : indirect ? e->arg()->type->elem
                             : e->fn->type(ctx.types);
   Ty ret = signature->elem;
-  if (signature->vector_call)
-    CallingConvention{module.target}.check_vector_call(signature, e->loc);
   bool constructor = e->kind == N::Construct;
-  auto result = CallingConvention{module.target}.result(
-      ret, member || (!indirect && e->fn->implicit_object()), constructor);
+  bool has_object = member || (!indirect && e->fn->implicit_object());
+  CallingConvention abi{module.target, signature->vector_call};
+  auto result = abi.result(ret, has_object, constructor);
   bool materialize = ret->indirect_value() && !destination;
   vector<int> args;
   size_t first = 0;
@@ -765,8 +766,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   auto id =
       b.emit(indirect ? ir::Indirect : ir::Call, result.type, std::move(args),
              0, signature->variadic ? int(fixed + 1) : 0, symbol);
-  out.code.back().vector_call =
-      signature->vector_call && module.target.windows_x64();
+  out.code.back().vector_call = abi.convention(signature, has_object);
   out.code.back().excluded_call = excluded;
   if (signature->variadic)
     for (size_t i = first + signature->params.size(); i < e->children.size();

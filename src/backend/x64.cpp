@@ -36,11 +36,17 @@ struct X64 : Encoder {
     out.u8(load ? 0x8b : 0x89);
     memory(reg, base, offset);
   }
-  void fp_stack(bool load, int reg, int offset, Type t) {
+  void fp_stack(bool load, int reg, int offset, Type t, int base = sp) {
     out.u8(t == F32 ? 0xf3 : 0xf2);
-    rex(false, reg, sp);
+    rex(false, reg, base);
     bytes({0x0f, load ? 0x10u : 0x11u});
-    memory(reg, sp, offset);
+    memory(reg, base, offset);
+  }
+  void aggregate(bool load, const Param &p, int base, int offset = 0) {
+    for (auto mask = p.lanes; mask; mask &= mask - 1) {
+      fp_stack(load, std::countr_zero(mask), offset, p.element, base);
+      offset += size(p.element);
+    }
   }
   void get(int v, int reg = ax) { stack(true, reg, frame.value[v]); }
   void save(int v) { stack(false, ax, frame.value[v]); }
@@ -248,7 +254,13 @@ struct X64 : Encoder {
       if (x.op == Arg) {
         auto &p = frame.incoming.args[x.imm];
         int to = frame.value[x.dst];
-        if (p.reg == -1) {
+        if (p.lanes) {
+          if (x.imm || !frame.fn.vector_call.register_result())
+            aggregate(false, p, sp, p.home);
+          bytes({0x48, 0x8d}); // lea rax,[rsp+home]
+          memory(ax, sp, p.home);
+          save(x.dst);
+        } else if (p.reg == -1) {
           stack(true, ax, 16 + p.stack, bp);
           stack(false, ax, to);
         } else if (p.fp)
@@ -295,10 +307,14 @@ struct X64 : Encoder {
     auto sig = frame.call(x);
     bool win = target.os == Target::Windows;
     static constexpr int win_regs[] = {1, 2, 8, 9};
-    for (size_t i = 0; i < sig.args.size(); ++i) {
+    bool result = x.vector_call.register_result();
+    for (size_t i = result; i < sig.args.size(); ++i) {
       int a = x.args[i + (x.op == Indirect)];
       auto &p = sig.args[i];
-      if (p.reg < 0) {
+      if (p.lanes) {
+        get(a);
+        aggregate(true, p, ax);
+      } else if (p.reg < 0) {
         get(a);
         stack(false, ax, p.stack);
       } else if (p.fp) {
@@ -316,7 +332,12 @@ struct X64 : Encoder {
       get(x.args[0], 11);
       bytes({0x41, 0xff, 0xd3});
     }
-    if (floating(x.type))
+    if (result) {
+      get(x.args[x.op == Indirect]);
+      aggregate(false, sig.args[0], ax);
+      if (x.dst)
+        save(x.dst);
+    } else if (floating(x.type))
       fp_stack(false, 0, frame.value[x.dst], x.type);
     else if (x.dst) {
       extend(x.type == Bool ? U8 : x.type);
@@ -726,7 +747,10 @@ struct X64 : Encoder {
       case Ret:
         if (!x.args.empty()) {
           Type t = types[x.args[0]];
-          if (floating(t))
+          if (frame.fn.vector_call.register_result()) {
+            get(x.args[0]);
+            aggregate(true, frame.incoming.args[0], ax);
+          } else if (floating(t))
             fp_stack(true, 0, frame.value[x.args[0]], t);
           else
             get(x.args[0]);
