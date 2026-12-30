@@ -179,6 +179,13 @@ CL options. The [CMake test](../tests/driver_cmake.py) exercises transitive
 header invalidation. Project-specific compiler checks, debug runtime
 selection and arbitrary build flags remain open.
 
+For hosted MSVC objects the driver supplies shared CRT default libraries
+in `.drectve`. The CL-style `/Zl` option omits them. The
+[Microsoft header check](windows.md#driver-options) uses the installed
+MSVC and UCRT include paths to compile and run a client of `<cstddef>`.
+The broader Microsoft library, compiler intrinsics and exception model
+still require work.
+
 The Microsoft x64 guest path can replay selected native dynamic casts
 with virtual bases, ambiguous paths and failed reference casts. Eighteen
 replays that previously stopped at an unresolved runtime entry completed
@@ -266,8 +273,35 @@ Ordinary compilation keeps strong definitions for separate clients.
 The [LLVM applications](windows.md#linking-a-closed-llvm-program)
 exercise separate IR builds of integer arithmetic, container growth
 and JSON parsing with error formatting. Their reference executables
-link against a complete MSVC archive. Building all of LLVMSupport
-with cfcpp remains open.
+link against a complete MSVC archive. The [full archive
+check](windows.md#complete-support-and-demangle-archives) now compiles
+all 171 Support and Demangle C++ files with cfcpp, using cl for five
+C files. The [LLVM tools](windows.md#assembling-and-inspecting-llvm-outputs)
+also exercise assembly, bitcode and object file handling. The project
+lists, SDK, linker and C compilation still depend on the host toolchain.
+
+## Constructors and separate definitions
+
+An empty list can select a deleted default constructor even when there
+are inherited constructors. Selection of a constructor template for a
+base or member now uses the actual initialization context, including
+array elements and access checks. The implicit exception specification
+accounts for a potentially throwing default argument. Instantiation
+of the selected body can wait until the definition is needed. More
+combinations with virtual bases and constrained overloads remain open.
+
+An explicit instantiation definition of a class includes a user-provided
+member defaulted outside the class when the definition is visible at
+the point of instantiation. Distinguishing this case from defaulting at
+the first declaration restored the constructor needed by LLVM's
+`AnalysisManager` in a separate object. The [Windows tool
+tests](windows.md#assembling-and-inspecting-llvm-outputs) exercise that
+link. Dedicated provider and consumer cases also check declaration order,
+suppressed instantiation and deleted members.
+
+The parser checks class-head attributes on both ordinary and template
+definitions independently of packing. This restores the C++26 diagnostic
+for applying `[[indeterminate]]` to a class, including an unused template.
 
 ## Class lookup and friend declarations
 

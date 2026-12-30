@@ -50,9 +50,15 @@ library requirement with a reproducible example.
   with one cfcpp snapshot and verify generated COFF with both callers.
 * [x] Exercise LLVM Core and BitReader with the upstream llvm-dis client.
   Compare the complete output streams for valid and rejected inputs.
-* [ ] Repeat the full object and resource tool comparison with one frozen
-  build. Extend it to symbolization, disassembly and bitcode writing.
-  Track the DIA and structured exception handling dependency separately.
+* [x] Compare symbolization, disassembly and bitcode writing in development
+  builds. Track the [raw diagnostic differences](windows.md#assembling-and-inspecting-llvm-outputs).
+* [ ] Repeat the object, resource, symbol and IR tool comparisons from
+  one frozen compiler. Track the DIA and structured exception handling
+  dependency separately.
+* [x] Compile and run a client of the installed Microsoft `<cstddef>`
+  using host include directories and both compilers.
+* [ ] Extend the Microsoft header tests to type traits, concepts and
+  containers. Check calling conventions against real mixed objects.
 * [ ] Repeat [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
   checks alongside a complete build of the LLVM consumers.
 * [ ] Test whole projects with generated sources, response files and
@@ -111,6 +117,9 @@ library requirement with a reproducible example.
 * [x] Resolve inherited implicit assignment operators through named
   calls, member pointers and declaration images. Verify both entries
   in a Microsoft x64 client's import table.
+* [x] Check [constructor selection and separate definitions](status.md#constructors-and-separate-definitions)
+  with inherited overloads, template default arguments, implicit
+  exception specifications and explicit instantiations.
 * [ ] Extend member lookup comparisons to conflicting injected names
   in dependent bases and nested qualifiers involving conversions.
 * [x] Carry system and fallback includes through the command line,

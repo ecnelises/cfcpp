@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `d8d98343` has 1,123 entries, 140 implemented and
-983 partial. This is a selected subset. The totals apply edition
+test inventory at `601ff051` has 1,135 entries, 140 implemented and
+995 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 15,472 | 1,570 / 2,464 | 92 | 838 |
-| C++23 | 16,758 | 1,793 / 3,003 | 123 | 877 |
-| C++26 | 19,372 | 2,151 / 3,460 | 137 | 983 |
+| C++20 | 15,732 | 1,571 / 2,464 | 92 | 849 |
+| C++23 | 17,018 | 1,794 / 3,003 | 123 | 888 |
+| C++26 | 19,643 | 2,152 / 3,460 | 137 | 995 |
 
-There are 19,478 distinct files. A clause label can cover many rules,
+There are 19,749 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,48 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Constructors, separate definitions and class attributes on Windows
+
+The 271 new cases after `d8d98343` include 26 that use a second source
+file. Focused runs at the changes below passed 1,330 observations on
+each of the VM, Windows GNU and Windows MSVC profiles. C++20 contributed
+438 per profile, C++23 contributed 439 and C++26 contributed 453. Each
+case and configuration appears once. An independent cl comparison
+matched 708 of 791 checks.
+
+| Change | New cases | Passes per cfcpp profile | cl matches / checks |
+| --- | ---: | ---: | ---: |
+| Out-of-class member templates, `b96f4da3` | 46 | 234 | 138 / 138 |
+| Qualified value and direct initialization, `84161f4e` | 37 | 201 | 108 / 111 |
+| Empty lists, inherited and template constructors, `2da55903` and `5bd7d92b` | 114 | 581 | 312 / 342 |
+| Explicit instantiation of defaulted definitions, `a978303b` | 38 | 195 | 84 / 114 |
+| Class-head attributes, `601ff051` | 36 | 119 | 66 / 86 |
+
+For explicit instantiation, cl reported 18 diagnostics at other locations
+and accepted 12 negative examples. The separate link checks for these
+changes cover 26 pairs of translation units in eight configurations each.
+All 208 programs returned the expected value. See [the scope of these
+checks](status.md#constructors-and-separate-definitions).
+
+At the earlier frozen revision `4ccd4960` the VM passed 87,346 of
+87,352 observations across 19,074 cases. All six failures were in C++26.
+Subsequent focused runs checked the fixes to `linalg-bad-dot` and
+`linalg-bad-norm` in `8656934a`, and to `adaptor-bind-static-lambda` and
+`adaptor-not-closure` in `718c908d`. The frozen result above retains the
+original failures.
+
+The separate cl reference run for that revision covered 18,497 cases.
+It used the host runner, which labels the target with cfcpp's host
+default. The actual reference compiler was cl. Fourteen of the 167
+errors reached the 90 second timeout. The counts include missing
+facilities, differences in diagnostic locations and unreviewed outcomes.
+
+| cl language mode | Matched | Differed | Error | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| `/std:c++20` | 12,889 | 1,589 | 21 | 146 |
+| `/std:c++23` | 14,039 | 1,680 | 20 | 146 |
+| `/std:c++latest` | 14,357 | 3,505 | 126 | 403 |
 
 ## Range lookup, specialization and control flow on Windows
 
