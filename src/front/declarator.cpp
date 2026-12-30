@@ -992,14 +992,21 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
     return require_input(ty.decltype_of(init, loc));
   }
   if (init && init->kind == N::Init && !init->type) {
-    // [dcl.spec.auto] Copy-list deduction replaces auto with
-    // initializer_list<U>. Each element must deduce the same U.
+    // [dcl.type.auto.deduct, temp.deduct.call] Deduce initializer_list<U>
+    // from the typed clauses. Nested lists and unresolved overload sets
+    // are non-deduced contexts for U. Initialization checks them once the
+    // other clauses have supplied a common element type.
     if ((pattern->ref() ? pattern->elem : pattern) != base ||
         init->children.empty())
       diagnostic(loc, "cannot deduce auto from this braced list",
                  "E.deduction.list");
     Ty element = nullptr;
     for (auto item : init->children) {
+      item = undeduced_address(item);
+      if (!item->type &&
+          (item->kind == N::Init || item->kind == N::Function ||
+           item->kind == N::Address || item->kind == N::MemberAddress))
+        continue;
       if (!item->type || item->type->k == K::Void)
         diagnostic(item->loc, "cannot deduce an initializer list element type",
                    "E.deduction.list");
@@ -1009,6 +1016,9 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
                    "E.deduction.list");
       element = next;
     }
+    if (!element)
+      diagnostic(loc, "cannot deduce an initializer list element type",
+                 "E.deduction.list");
     if (!ctx.generic.contains("std::initializer_list"))
       diagnostic(loc, "list deduction requires <initializer_list>",
                  "E.deduction.list");

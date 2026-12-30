@@ -9273,3 +9273,18 @@ support = "partial"
 positive = ["language/braced-source-wrapper"]
 negative = ["diagnostics/braced-source-unavailable"]
 boundary = ["language/braced-source-array", "language/braced-source-derived"]
+
+[placeholder-list-nondeduced]
+clause = "dcl.type.auto.deduct"
+claim = "Deduce an initializer list from typed clauses before applying full element initialization to nested braced clauses and overload sets."
+support = "partial"
+positive = ["language/clause-deduction-scalar", "language/clause-deduction-empty", "language/clause-deduction-aggregate", "language/clause-deduction-const", "language/clause-deduction-forwarding", "language/clause-deduction-function", "language/clause-deduction-template", "language/clause-deduction-address", "language/clause-deduction-member"]
+negative = ["diagnostics/clause-deduction-no-source", "diagnostics/clause-deduction-conflict", "diagnostics/clause-deduction-unresolved", "diagnostics/clause-deduction-void", "diagnostics/clause-deduction-pointer", "diagnostics/clause-deduction-narrowing", "diagnostics/clause-deduction-explicit", "diagnostics/clause-deduction-incompatible"]
+boundary = ["language/clause-deduction-specialization"]
+
+[range-list-nondeduced]
+clause = "stmt.ranged"
+claim = "Support braced ranges that mix typed elements and non-deduced nested clauses."
+support = "partial"
+positive = ["language/clause-deduction-range", "language/clause-deduction-range-vectors"]
+boundary = ["language/clause-deduction-range-leading"]
