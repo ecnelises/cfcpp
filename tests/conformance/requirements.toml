@@ -8103,3 +8103,11 @@ support = "partial"
 positive = ["language/friend-protected-name-leading-return", "language/friend-protected-name-leading-nested", "language/friend-protected-name-out-of-line-object", "language/friend-protected-name-leading-friend", "language/friend-protected-name-primary", "language/friend-protected-name-specialization", "language/friend-protected-name-nested-specialization", "language/friend-protected-name-function-template"]
 negative = ["diagnostics/friend-protected-name-leading-ordinary", "diagnostics/friend-protected-name-leading-nonfriend", "diagnostics/friend-protected-name-nonfriend-object", "diagnostics/friend-protected-name-other-qualifier", "diagnostics/friend-protected-name-other-specialization"]
 boundary = ["language/friend-protected-name-type-requirement", "language/friend-protected-name-selected"]
+
+[default-argument-nested-name]
+clause = "dcl.fct.default"
+claim = "Distinguish a nested-name-specifier from an evaluated parameter in a default argument parsed in complete-class context."
+support = "partial"
+positive = ["language/default-qualifier-constructor", "language/default-qualifier-parenthesized", "language/default-qualifier-conditional", "language/default-qualifier-following", "language/default-qualifier-method", "language/default-qualifier-unscoped", "language/default-qualifier-member-type", "language/default-qualifier-static-call", "language/default-qualifier-later-member", "language/default-qualifier-alias", "language/default-qualifier-tag", "language/default-qualifier-member-template", "language/default-qualifier-template-constructor", "language/default-qualifier-template-outer", "language/default-qualifier-namespace"]
+negative = ["diagnostics/default-qualifier-self", "diagnostics/default-qualifier-parenthesized-self", "diagnostics/default-qualifier-earlier", "diagnostics/default-qualifier-unused", "diagnostics/default-qualifier-mixed", "diagnostics/default-qualifier-missing", "diagnostics/default-qualifier-unknown"]
+boundary = ["language/default-qualifier-elaborated", "language/default-qualifier-free-function", "language/default-qualifier-sizeof", "language/default-qualifier-decltype", "language/default-qualifier-cast"]

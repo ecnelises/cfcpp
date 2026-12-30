@@ -141,12 +141,15 @@ Tokens Parser::capture_initializer(const Loc &loc, bool parameter, bool equal) {
       diagnostic(loc, "expected default argument", "E.param.default");
     if (parameter) {
       // A direct id-expression in a default argument is potentially
-      // evaluated, independently of template substitution. Leave
-      // unevaluated operands to the full expression parser.
+      // evaluated, independently of template substitution. A leading
+      // nested-name-specifier instead names a type or namespace, even
+      // if a parameter hides that spelling for ordinary lookup. Leave
+      // it and unevaluated operands to the full expression parser.
       size_t first = expression_start;
       while (first < pos && tokens[first].is("("))
         ++first;
       if (first < pos && tokens[first].id() &&
+          (first + 1 == pos || !tokens[first + 1].is("::")) &&
           scopes.back().vars.contains(tokens[first].text))
         diagnostic(tokens[first].loc,
                    "parameter '" + tokens[first].text +
