@@ -8016,3 +8016,26 @@ support = "partial"
 positive = ["language/enumerator-scope-block-shadow", "language/enumerator-scope-block-qualification", "language/enumerator-scope-scoped-shadow", "language/enumerator-scope-scoped-type", "language/enumerator-scope-scoped-nested"]
 negative = ["diagnostics/enumerator-scope-scoped-namespace", "diagnostics/enumerator-scope-scoped-global", "diagnostics/enumerator-scope-scoped-after", "diagnostics/enumerator-scope-block-namespace", "diagnostics/enumerator-scope-block-after"]
 boundary = ["language/enumerator-scope-block-exit", "language/enumerator-scope-using-enum"]
+
+[sort-partition-permutation]
+clause = "sort"
+claim = "Sort full random-access ranges in constant evaluation and at run time while keeping the original multiset and leaving elements outside the range untouched."
+support = "partial"
+positive = ["library/sort-range-short-odd", "library/sort-range-alternating-extremes", "library/sort-range-organ-pipe", "library/sort-range-larger-odd", "library/sort-range-duplicates", "library/sort-range-descending", "library/sort-range-descending-equal", "library/sort-range-displaced-minimum", "library/sort-range-displaced-maximum", "library/sort-range-constant-range", "library/sort-range-constant-ranges"]
+boundary = ["library/sort-range-rotated", "library/sort-range-all-equal", "library/sort-range-already-ordered", "library/sort-range-empty-singleton", "library/sort-range-empty-container", "library/sort-range-partial", "library/sort-range-heap"]
+
+[sort-move-only-projection]
+clause = "sort"
+claim = "Apply the comparison to projected elements while keeping each payload attached to its key, including equivalent keys, proxies and move-only objects."
+support = "partial"
+positive = ["library/sort-range-member-pointer", "library/sort-range-const-method", "library/sort-range-reference", "library/sort-range-transformed", "library/sort-range-move-only", "library/sort-range-move-only-member", "library/sort-range-ownership", "library/sort-range-boolean-proxy", "library/sort-range-equivalent"]
+negative = ["diagnostics/sort-range-comparator-copy", "diagnostics/sort-range-invalid-projection", "diagnostics/sort-range-immovable", "diagnostics/sort-range-predicate"]
+boundary = ["library/sort-range-throwing-projection", "library/sort-range-throwing-comparator"]
+
+[sort-random-access-sentinels]
+clause = "sort"
+claim = "Use random-access iterator operations for sorting and return the concrete end iterator for distinct sentinels."
+support = "partial"
+positive = ["library/sort-range-unsized-end", "library/sort-range-counted-end", "library/sort-range-reversed-iterator"]
+negative = ["diagnostics/sort-range-read-only", "diagnostics/sort-range-forward-range"]
+boundary = ["library/sort-range-deque"]

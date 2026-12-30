@@ -66,6 +66,117 @@ constexpr void sort_prefix(I first, I middle, I finish, Comp &comp,
   }
   drain_heap(first, count, comp, proj);
 }
+// Keep the pivot in the last slot. No comparison observes a moved-from
+// value, and proxy iterators need only iter_swap and the projection.
+template <class I, class Comp, class Proj>
+constexpr void intro_sort(I first, I last, Comp &comp, Proj &proj, int depth) {
+  while (last - first > 32) {
+    if (depth == 0) {
+      sort_prefix(first, last, last, comp, proj);
+      return;
+    }
+    // An ordered partition needs no heap or pivot. Reverse a strictly
+    // descending run in place and leave equal keys alone.
+    auto run = first + 1;
+    if (before(run, first, comp, proj)) {
+      while (++run != last && before(run, run - 1, comp, proj)) {
+      }
+      if (run == last) {
+        while (last - first > 1) {
+          --last;
+          ranges::iter_swap(first, last);
+          ++first;
+        }
+        return;
+      }
+    } else {
+      while (++run != last && !before(run, run - 1, comp, proj)) {
+      }
+      if (run == last)
+        return;
+    }
+    --depth;
+    auto mid = first + (last - first) / 2;
+    auto pivot = last - 1;
+    auto median = [&](I a, I b, I c) {
+      if (before(a, b, comp, proj)) {
+        if (before(b, c, comp, proj))
+          return b;
+        return before(a, c, comp, proj) ? c : a;
+      }
+      if (before(a, c, comp, proj))
+        return a;
+      return before(b, c, comp, proj) ? c : b;
+    };
+    auto left = first, right = pivot;
+    if (last - first >= 128) {
+      auto step = (last - first) / 8;
+      left = median(first, first + step, first + step * 2);
+      mid = median(mid - step, mid, mid + step);
+      right = median(pivot - step * 2, pivot - step, pivot);
+    }
+    auto sample = median(left, mid, right);
+    if (sample != pivot)
+      ranges::iter_swap(sample, pivot);
+
+    // Inward scans keep long ordered runs intact. Both cursors move
+    // after each exchange, including when both keys equal the pivot.
+    auto lower = first;
+    auto upper = pivot;
+    for (;;) {
+      while (lower != upper && before(lower, pivot, comp, proj))
+        ++lower;
+      while (lower != upper && before(pivot, upper - 1, comp, proj))
+        --upper;
+      if (lower == upper)
+        break;
+      --upper;
+      if (lower == upper)
+        break;
+      ranges::iter_swap(lower, upper);
+      ++lower;
+    }
+    if (lower != pivot)
+      ranges::iter_swap(lower, pivot);
+    upper = lower + 1;
+    if (lower - first < last - upper) {
+      intro_sort(first, lower, comp, proj, depth);
+      first = upper;
+    } else {
+      intro_sort(upper, last, comp, proj, depth);
+      last = lower;
+    }
+  }
+
+  // Insertion sort is bounded to small ranges. Do not increment a
+  // past-the-end iterator even when a partition is empty.
+  for (auto pos = first; pos != last; ++pos) {
+    if (pos == first || !before(pos, pos - 1, comp, proj))
+      continue;
+    // Search before the first exchange. The element at pos remains a
+    // valid projected key, including for a move-only value.
+    auto target = first;
+    auto length = pos - first - 1;
+    while (length > 0) {
+      auto step = length / 2;
+      if (before(pos, target + step, comp, proj))
+        length = step;
+      else {
+        target += step + 1;
+        length -= step + 1;
+      }
+    }
+    for (auto cursor = pos; cursor != target; --cursor)
+      ranges::iter_swap(cursor, cursor - 1);
+  }
+}
+template <class I, class Comp, class Proj>
+constexpr void sort_all(I first, I last, Comp &comp, Proj &proj) {
+  int depth = 0;
+  for (auto size = last - first; size > 1; size /= 2)
+    depth += 2;
+  intro_sort(first, last, comp, proj, depth);
+}
 template <class I, class S, class Comp, class Proj>
 constexpr I sorted_prefix(I first, S last, Comp &comp, Proj &proj) {
   if (first == last)
@@ -170,7 +281,7 @@ struct Sort {
   constexpr I operator()(I first, S last, Comp comp = {},
                          Proj proj = {}) const {
     auto finish = ranges::next(first, last);
-    sort_prefix(first, finish, finish, comp, proj);
+    sort_all(first, finish, comp, proj);
     return finish;
   }
   template <class R, class Comp = ranges::less, class Proj = identity>
@@ -321,7 +432,7 @@ template <class I> constexpr void sort_heap(I first, I last) {
 }
 template <class I, class Comp> constexpr void sort(I first, I last, Comp comp) {
   identity proj;
-  ranges::__cf_algo::sort_prefix(first, last, last, comp, proj);
+  ranges::__cf_algo::sort_all(first, last, comp, proj);
 }
 template <class I> constexpr void sort(I first, I last) {
   std::sort(first, last, std::less<>());
