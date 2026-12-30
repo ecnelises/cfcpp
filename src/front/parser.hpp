@@ -494,7 +494,7 @@ class Parser {
   Expr parameter_default(Variable *parameter, const Loc &use);
   void default_exceptions(Record &record);
   void request_destruction(Record &record, const Loc &loc, bool include_self);
-  void require_destructor(Ty type, const Loc &loc);
+  void require_destructor(Ty type, const Loc &loc, bool check_access = true);
   void base_clause(Record *r);
   Variable *add_base(Record *r, Ty type, const Loc &loc, Access access,
                      bool is_virtual);

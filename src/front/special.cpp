@@ -56,11 +56,11 @@ bool const_default_constructible(Ty type, int year) {
   return elem->object() && elem->record->const_default;
 }
 
-void Parser::require_destructor(Ty type, const Loc &loc) {
+void Parser::require_destructor(Ty type, const Loc &loc, bool check_access) {
   if (type->incomplete())
     return;
   auto dtor = destruction_of(type);
-  if (dtor.method) {
+  if (check_access && dtor.method) {
     auto declaring = dtor.method->owner;
     require_access(*dtor.method, loc,
                    declaring == initializing_base ? owner : declaring);

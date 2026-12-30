@@ -644,7 +644,7 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
         args.push_back(b.literal(0, pt));
       else
         args.push_back(b.emit(ir::Load, pt, {copy}));
-      if (abi.microsoft() && formal->object() && needs_destruction(formal))
+      if (abi.owns_parameter(formal) && needs_destruction(formal))
         pending.push_back(temps.size());
       temps.push_back({copy, formal});
     } else

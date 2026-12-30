@@ -1026,7 +1026,7 @@ int Lower::bind_parameters(Function &f) {
         b.emit(ir::Store, ir::Void, {slot, param});
       }
       locals[v] = slot;
-      if (abi.microsoft() && t->object() && needs_destruction(t))
+      if (abi.owns_parameter(t) && needs_destruction(t))
         live.push_back({slot, t});
     } else {
       auto dst = locals[v] = allocate(t);

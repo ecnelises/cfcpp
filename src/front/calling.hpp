@@ -12,6 +12,9 @@ struct CallResult {
 struct CallingConvention {
   Target target;
   bool microsoft() const { return target.abi == Target::MSVC; }
+  // The caller constructs the argument. On MS x64 ownership of the
+  // completed class parameter passes to the callee at call entry.
+  bool owns_parameter(Ty type) const { return microsoft() && type->object(); }
   bool microsoft_vbases(const Record &r) const;
   // Index of the hidden complete-object flag, counting 'this' at zero.
   std::optional<size_t> vbase_flag(const Function &f) const;

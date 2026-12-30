@@ -2113,6 +2113,47 @@ int main() {
         for level in ("-O0", "-O2"):
             self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
 
+    def test_microsoft_parameter_cleanup(self):
+        source = """template<class T> struct Token {
+  ~Token() { static_assert(sizeof(T) == 0); }
+};
+"""
+        for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc"):
+            flags = ("--target=" + target, "-std=c++20", "-fsyntax-only", "-")
+            with self.subTest(target=target):
+                # Taking a reference, declaring the function and defining
+                # an unused overload do not need a callee-owned object.
+                tool("", *flags, input=source + """
+void accept(Token<int>);
+void ref(Token<int>&) {}
+void ptr(Token<int>*) {}
+template<class T> void unused(Token<T>) {}
+""")
+                definition = source + "void accept(Token<int>) {}"
+                if target == "x86_64-windows-msvc":
+                    error = tool("", *flags, input=definition, ok=False)
+                    self.assertIn("E.static_assert", error)
+                    self.assertIn("~Token", error)
+                    deleted = "struct Data { ~Data() = delete; }; void take(Data) {}"
+                    self.assertIn("E.dtor.deleted", tool("", *flags, input=deleted, ok=False))
+                else:
+                    tool("", *flags, input=definition)
+
+        # [expr.call] The caller determines access even though the
+        # Microsoft x64 callee is responsible for emitting the cleanup.
+        private = """template<class T> struct Lock {
+  friend void pass();
+private:
+  ~Lock() {}
+};
+void take(Lock<int>) {}
+void pass() { take(Lock<int>{}); }
+"""
+        flags = ("--target=x86_64-windows-msvc", "-fsyntax-only", "-")
+        tool("", *flags, input=private)
+        error = tool("", *flags, input=private + "void bad() { take(Lock<int>{}); }", ok=False)
+        self.assertIn("E.member.access", error)
+
     def test_windows_ucrt_string_compare(self):
         narrow = "int f(){return _stricmp(\"a\", \"A\") + _strnicmp(\"ab\", \"AC\", 1);}"
         wide = "int g(){return _wcsicmp(L\"a\", L\"A\") + _wcsnicmp(L\"ab\", L\"AC\", 1);}"

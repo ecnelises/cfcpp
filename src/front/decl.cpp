@@ -1,5 +1,6 @@
 #include "front/allocation.hpp"
 #include "front/c_linkage.hpp"
+#include "front/calling.hpp"
 #include "front/diagnostic.hpp"
 #include "front/immediate.hpp"
 #include "front/layout.hpp"
@@ -2754,8 +2755,15 @@ void Parser::require_body(Function *f, const Loc &use) {
 }
 void Parser::complete_signature(Function *f) {
   complete_class(f->result, f->loc);
-  for (auto v : f->params)
+  CallingConvention abi{ctx.opt.target};
+  for (auto v : f->params) {
     complete_class(v->type, v->loc);
+    // [expr.call] Access belongs to the calling full-expression. The
+    // definition can be emitted independently of every caller, so the
+    // ABI owner still needs the destructor and its subobject cleanups.
+    if (abi.owns_parameter(v->type))
+      require_destructor(v->type, v->loc, /*check_access=*/false);
+  }
 }
 
 void Parser::function_body(Function *f) {
