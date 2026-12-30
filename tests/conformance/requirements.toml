@@ -9113,3 +9113,50 @@ support = "partial"
 positive = ["templates/head-convert-alias", "templates/head-convert-auto-alias", "templates/head-convert-overload", "templates/head-convert-short-query", "templates/head-convert-negative-query", "templates/head-convert-constrained-expected", "templates/head-convert-constrained-given", "templates/head-convert-member-template", "templates/head-convert-deduced", "templates/head-convert-partial"]
 negative = ["diagnostics/head-convert-constraint-fails", "diagnostics/head-convert-deduction-type"]
 boundary = ["templates/head-convert-unused"]
+
+[constexpr-template-default-class]
+clause = "dcl.constexpr"
+claim = "Default-initialize constexpr variable templates of class type and check construction on each specialization."
+support = "partial"
+positive = ["templates/default-specialization-member-init", "templates/default-specialization-constructor", "templates/default-specialization-explicit", "templates/default-specialization-defaulted", "templates/default-specialization-delegating", "templates/default-specialization-base", "templates/default-specialization-private-field", "templates/default-specialization-reference-field", "templates/default-specialization-nested"]
+negative = ["diagnostics/default-specialization-missing-member", "diagnostics/default-specialization-deleted", "diagnostics/default-specialization-inaccessible", "diagnostics/default-specialization-runtime-ctor", "diagnostics/default-specialization-runtime-member", "diagnostics/default-specialization-missing-reference", "diagnostics/default-specialization-missing-value", "diagnostics/default-specialization-mixed-members", "diagnostics/default-specialization-abstract"]
+boundary = ["templates/default-specialization-empty", "templates/default-specialization-mutable"]
+
+[constexpr-template-default-dependent]
+clause = "temp.inst"
+claim = "Defer dependent default initialization through aliases, class specializations and constrained variables."
+support = "partial"
+positive = ["templates/default-specialization-class", "templates/default-specialization-class-ctor", "templates/default-specialization-dependent", "templates/default-specialization-static-assert", "templates/default-specialization-inline-empty", "templates/default-specialization-class-method", "templates/default-specialization-alias", "templates/default-specialization-cv", "templates/default-specialization-dependent-name", "templates/default-specialization-constrained", "templates/default-specialization-pack"]
+negative = ["diagnostics/default-specialization-scalar", "diagnostics/default-specialization-pointer", "diagnostics/default-specialization-lref", "diagnostics/default-specialization-rref", "diagnostics/default-specialization-incomplete", "diagnostics/default-specialization-member-pointer", "diagnostics/default-specialization-function", "diagnostics/default-specialization-void"]
+boundary = ["templates/default-specialization-delayed"]
+
+[constexpr-template-default-array]
+clause = "dcl.init"
+claim = "Default-initialize class arrays declared in the template and arrays supplied by substitution."
+support = "partial"
+positive = ["templates/default-specialization-fixed-array", "templates/default-specialization-array-type", "templates/default-specialization-dependent-array"]
+negative = ["diagnostics/default-specialization-array-scalar", "diagnostics/default-specialization-unknown-array"]
+boundary = ["templates/default-specialization-member-array"]
+
+[constexpr-template-default-specialization]
+clause = "temp.decls"
+claim = "Distinguish default-initialized definitions from declarations and select specialized definitions at use."
+support = "partial"
+positive = ["templates/default-specialization-partial", "templates/default-specialization-partial-type", "templates/default-specialization-explicit-value"]
+negative = ["diagnostics/default-specialization-extern", "diagnostics/default-specialization-auto", "diagnostics/default-specialization-decltype-auto", "diagnostics/default-specialization-written-pointer", "diagnostics/default-specialization-fixed-invalid", "diagnostics/default-specialization-twice"]
+boundary = ["templates/default-specialization-static-out"]
+
+[constexpr-template-default-use]
+clause = "expr.const"
+claim = "Use a default-initialized specialization from dependent constant expressions."
+support = "partial"
+positive = ["templates/default-specialization-function", "templates/default-specialization-default-argument", "templates/default-specialization-second"]
+negative = ["diagnostics/default-specialization-bool"]
+boundary = ["templates/default-specialization-address"]
+
+[constexpr-template-default-members]
+clause = "class.static.data"
+claim = "Instantiate inline constexpr static member templates with default initialization and retain the definition on a redundant redeclaration."
+support = "partial"
+positive = ["templates/default-specialization-static-class", "templates/default-specialization-static-dependent", "templates/default-specialization-static-argument", "templates/default-specialization-static-owner"]
+boundary = ["templates/default-specialization-static-redeclare", "templates/default-specialization-static-redeclare-argument"]

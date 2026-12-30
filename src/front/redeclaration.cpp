@@ -2255,6 +2255,7 @@ struct VariableForm {
   Tokens type;
   bool external = false, is_static = false, thread_storage = false;
   bool constant = false, is_inline = false, initialized = false;
+  bool placeholder = false;
 
   explicit VariableForm(const Template &def) {
     auto id = def.variable_id;
@@ -2276,6 +2277,10 @@ struct VariableForm {
           continue;
         }
         if (i < id) {
+          if (t.is("auto") ||
+              (t.is("decltype") && i + 3 < id && body[i + 1].is("(") &&
+               body[i + 2].is("auto") && body[i + 3].is(")")))
+            placeholder = true;
           if ((t.is("alignas") || t.is("__declspec") || t.is("__attribute__") ||
                t.is("__attribute")) &&
               i + 1 < id && body[i + 1].is("(")) {
@@ -2419,9 +2424,16 @@ bool Parser::merge_redeclaration(Template &def,
         !current->initialized &&
         (current->external || (def.owner && !external_member &&
                                !current->is_inline && !current->constant));
+    // [dcl.constexpr] A definition can default-initialize a class or
+    // an array of classes. Whether that works for a dependent type is
+    // checked by the ordinary declaration after substitution, including
+    // const-default-constructibility and constant evaluation.
     if (current->constant && !current->initialized &&
-        !(def.owner && external_member))
-      diagnostic(loc, "constexpr variable template requires a definition",
+        !(def.owner && external_member) &&
+        (current->external || current->placeholder))
+      diagnostic(loc,
+                 "constexpr variable template requires a definition "
+                 "with a deducible type",
                  "E.template.redecl");
   }
   auto check_variable = [&](const Template &previous, const Names &left,
@@ -2441,12 +2453,12 @@ bool Parser::merge_redeclaration(Template &def,
     if (def.owner && !external_member && !def.partial)
       diagnostic(loc, "duplicate member variable template '" + def.name + "'",
                  "E.template.redecl");
-    // A redundant constexpr declaration and a definition supplying
-    // storage for a constant both retain the in-class initializer.
+    // A redundant constexpr declaration retains the in-class definition,
+    // including a definition that default-initialized the member.
     if (def.owner && external_member && !current->initialized &&
-        first.initialized &&
         ((first.constant && current->constant) ||
-         (!first.is_inline && !first.constant && first.is_static)))
+         (first.initialized && !first.is_inline && !first.constant &&
+          first.is_static)))
       def.forward = true;
     if (!previous.forward && !def.forward)
       diagnostic(loc, "redefinition of variable template '" + def.name + "'",
