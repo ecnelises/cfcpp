@@ -538,8 +538,26 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       if (missing && type->elem->aggregate()) {
         auto tail = parens ? default_initialize(type->elem, loc, true)
                            : convert(ctx.make(N::Init, loc), type->elem);
-        result->children.push_back(tail);
-        result->bits = missing;
+        // A counted loop can finish the temporaries from each iteration
+        // only when none of them belongs to the enclosing declaration.
+        // Keep separate initializer positions for extended objects. Share
+        // the parsed expression, just as for a repeated member default.
+        size_t owners = 0;
+        binding_sources(
+            tail, [&](Expr e) { owners += materialized_binding(e); }, false);
+        if (owners) {
+          // Bound the expansion of a compact array tail, including nested
+          // arrays. Ordinary value-initialized arrays still use a loop.
+          if (owners > 65536u / unsigned(missing))
+            diagnostic(loc,
+                       "too many lifetime-extended temporaries in implicit "
+                       "array initializers",
+                       "E.init.limit");
+          result->children.resize(type->count, tail);
+        } else {
+          result->children.push_back(tail);
+          result->bits = missing;
+        }
       }
       return result;
     }

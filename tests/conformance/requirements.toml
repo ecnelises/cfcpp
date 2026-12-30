@@ -9400,3 +9400,25 @@ support = "partial"
 positive = ["language/ctor-binding-override", "language/ctor-binding-default-lvalue"]
 negative = ["diagnostics/ctor-binding-implicit-default", "diagnostics/ctor-binding-defaulted", "diagnostics/ctor-binding-user-written", "diagnostics/ctor-binding-inherited", "diagnostics/ctor-binding-instantiated"]
 boundary = ["language/ctor-binding-aggregate", "language/ctor-binding-designated", "language/ctor-binding-unused", "language/ctor-binding-unselected"]
+
+[reference-constant-boundary]
+clause = "dcl.ref"
+claim = "Verify the referent in a constant binding while preserving the provenance of the original pointer."
+support = "partial"
+positive = ["language/reference-storage-ordinary", "language/reference-storage-following", "language/reference-storage-record", "language/reference-storage-row", "language/reference-storage-before-end", "language/reference-storage-unselected"]
+negative = ["diagnostics/reference-storage-null", "diagnostics/reference-storage-end", "diagnostics/reference-storage-subarray", "diagnostics/reference-storage-record-end", "diagnostics/reference-storage-element-end", "diagnostics/reference-storage-selected", "diagnostics/reference-storage-next-row", "diagnostics/reference-storage-cast", "diagnostics/reference-storage-projected"]
+boundary = ["language/reference-storage-pointer", "language/reference-storage-function", "language/reference-storage-incomplete", "language/reference-storage-external", "language/reference-storage-empty"]
+
+[aggregate-default-distinct-storage]
+clause = "class.temporary"
+claim = "Give each lifetime-extended default member initializer its own temporary while retaining shared lvalues."
+support = "partial"
+positive = ["language/reference-storage-listed", "language/reference-storage-projected-default", "language/reference-storage-serial", "language/reference-storage-members", "language/reference-storage-implicit", "language/reference-storage-prefix", "language/reference-storage-nested", "language/reference-storage-thread", "language/reference-storage-guard"]
+boundary = ["language/reference-storage-list", "language/reference-storage-existing", "language/reference-storage-increment", "language/reference-storage-teardown", "language/reference-storage-automatic-order"]
+
+[aggregate-default-constant-identity]
+clause = "expr.const"
+claim = "Preserve the separate identity of reference targets for implicitly initialized array elements in constant images."
+support = "partial"
+positive = ["language/reference-storage-constant", "language/reference-storage-grid"]
+boundary = ["language/reference-storage-nested-constant"]

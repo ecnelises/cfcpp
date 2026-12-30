@@ -38,6 +38,16 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_implicit_array_lifetime_limit(self):
+        # Compact arrays without extended owners must still use a counted loop.
+        plain = "struct S{int n=42;}; S a[66000]{};"
+        shared = "int n; struct S{const int& x=n;}; S a[66000]{};"
+        separate = "struct S{const int& x=42;}; S a[65537]{};"
+        for source in (plain, shared):
+            tool("", "--target=vm", "-fsyntax-only", "-", input=source)
+        diagnostic = tool("", "--target=vm", "-fsyntax-only", "-", input=separate, ok=False)
+        self.assertIn("E.init.limit", diagnostic)
+
     def test_windows_link_machine(self):
         for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for flag in ("/machine:arm64", "/machine:", "/MACHINE:X86", "/Machine:x64,bad",

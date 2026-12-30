@@ -105,6 +105,18 @@ template <class F> void binding_elements(Expr e, const F &visit) {
   }
 }
 
+// Only expressions that actually materialize storage can supply an
+// extended object. A reference-returning call designates existing storage.
+inline bool materialized_binding(Expr e) {
+  if (e->kind == N::Init)
+    return e->text != "initializer_list" || !e->children.empty();
+  if (e->kind == N::Construct)
+    return true;
+  return (e->kind == N::Call || e->kind == N::Indirect ||
+          e->kind == N::Conditional) &&
+         !e->lvalue && !e->xvalue && e->type && e->type->indirect_value();
+}
+
 // [class.temporary] Follow a binding through projections of its complete
 // object and recursively through list-initialized reference elements.
 // Visit in completion order. Each conditional arm can own different

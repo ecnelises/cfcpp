@@ -70,8 +70,11 @@ using StaticTemporaries =
     std::unordered_map<const Variable *, vector<Variable>>;
 struct Lower {
   StaticTemporaries *static_temporaries = nullptr;
-  vector<Variable> *binding_owners = nullptr;
-  Variable *static_owner(Expr e) const;
+  // One default member initializer can be reused at several aggregate
+  // positions. Each evaluation needs its own complete object.
+  std::unordered_map<Expr, Vars> binding_owners;
+  Variable *static_owner(Expr e);
+  int bind_reference(Expr e);
   void commit_binding(size_t start);
   int owner_address(const Variable &owner);
   void register_finalizer(Variable &v);

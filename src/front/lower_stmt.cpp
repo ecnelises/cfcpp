@@ -9,6 +9,7 @@
 #include "front/union.hpp"
 #include <algorithm>
 #include <functional>
+#include <unordered_set>
 
 namespace cf::front {
 void Lower::completed_part(int address, Ty type, bool as_base) {
@@ -91,7 +92,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     nulls(p, type, as_base);
   };
   if (type->ref()) {
-    b.emit(ir::Store, ir::Void, {p, place(e)});
+    b.emit(ir::Store, ir::Void, {p, bind_reference(e)});
     return;
   }
   if (e->kind == N::Init && e->text == "initializer_list") {
@@ -338,12 +339,25 @@ void Lower::publish_guard(bool complete) {
   if (checked)
     external("__cf_wake_word", ir::Void, {initializing_guard});
 }
-Variable *Lower::static_owner(Expr e) const {
-  if (binding_owners && e)
-    for (auto &owner : *binding_owners)
-      if (owner.init == e)
-        return &owner;
-  return nullptr;
+Variable *Lower::static_owner(Expr e) {
+  if (binding_owners.empty())
+    return nullptr;
+  auto found = binding_owners.find(e);
+  if (found == binding_owners.end() || found->second.empty())
+    return nullptr;
+  auto owner = found->second.back();
+  found->second.pop_back();
+  return owner;
+}
+
+// [dcl.ref] A reference must designate an object. A one-past pointer is
+// valid as an address, but not as the result of reference binding. Test
+// the dereference without narrowing the original array provenance.
+int Lower::bind_reference(Expr e) {
+  int address = place(e);
+  if (eval && e->type && e->type->k != K::Fn)
+    b.emit(ir::Bounds, ir::Ptr, {address}, 1);
+  return address;
 }
 int Lower::owner_address(const Variable &owner) {
   return b.emit(owner.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {},
@@ -384,7 +398,7 @@ void Lower::commit_binding(size_t start) {
       b.mark(done);
   }
   live.resize(keep);
-  binding_owners = nullptr;
+  binding_owners.clear();
 }
 
 void Lower::global(Variable &v) {
@@ -432,10 +446,12 @@ void Lower::global(Variable &v) {
     if (static_temporaries) {
       auto it = static_temporaries->find(&v);
       if (it != static_temporaries->end())
-        binding_owners = &it->second;
+        for (auto owner = it->second.rbegin(); owner != it->second.rend();
+             ++owner)
+          binding_owners[owner->init].push_back(&*owner);
     }
     init(p, v.type, v.init);
-    if (binding_owners)
+    if (!binding_owners.empty())
       commit_binding(start);
     else
       finish_temps(start);
@@ -503,7 +519,7 @@ void Lower::declare(Variable *v) {
   b.loc = v->loc;
   auto start = temps.size();
   if (v->type->ref()) {
-    locals[v] = place(v->init);
+    locals[v] = bind_reference(v->init);
     bind_reflection(v);
     auto live_start = live.size();
     if (v->name == ".range" && ctx.opt.dialect.year >= 23) {
@@ -637,18 +653,17 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
 // conditional glvalue or the right operand of the built-in comma operator.
 // In particular, do not follow a reference returned from a function.
 void Lower::extend(Expr e, size_t start, bool bind) {
-  binding_sources(
-      e,
-      [&](Expr root) {
-        for (auto it = temps.begin() + start; it != temps.end();) {
-          if (it->origin == root) {
-            live.push_back(*it);
-            it = temps.erase(it);
-          } else
-            ++it;
-        }
-      },
-      bind);
+  if (start == temps.size())
+    return;
+  std::unordered_set<Expr> extended;
+  binding_sources(e, [&](Expr root) { extended.insert(root); }, bind);
+  // Preserve actual construction order even when the same expression
+  // occurs several times in the binding tree.
+  auto first = std::stable_partition(
+      temps.begin() + start, temps.end(),
+      [&](const Lifetime &life) { return !extended.contains(life.origin); });
+  live.insert(live.end(), first, temps.end());
+  temps.erase(first, temps.end());
 }
 void Lower::end_lifetime(Lifetime life) {
   if (life.members) {

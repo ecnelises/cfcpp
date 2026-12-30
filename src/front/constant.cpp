@@ -1187,16 +1187,10 @@ ir::Module lower_unit(Context &ctx) {
       binding_sources(
           v.init,
           [&](Expr source) {
-            if (source->kind != N::Construct && source->kind != N::Init &&
-                !((source->kind == N::Call || source->kind == N::Indirect ||
-                   source->kind == N::Conditional) &&
-                  !source->lvalue && !source->xvalue && source->type &&
-                  source->type->indirect_value()))
+            if (!materialized_binding(source))
               return;
             Ty type = source->type;
             if (source->kind == N::Init && source->text == "initializer_list") {
-              if (source->children.empty())
-                return;
               type = ctx.types.array(initializer_list_element(type),
                                      int(source->children.size()), source->loc);
             }
