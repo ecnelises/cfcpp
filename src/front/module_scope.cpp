@@ -310,7 +310,11 @@ void ModuleVisibility::Origins::add(const string &file, unsigned entity) {
 void ModuleVisibility::record_origin(const string &name, const Token &token,
                                      unsigned entity) {
   auto &file = token.loc.file;
-  if (headers.contains(file) || origins.contains(name))
+  // A later import can add a previously unseen header overload to this
+  // path. Keep the earlier declarations of the consuming file visible.
+  if (headers.contains(file) || origins.contains(name) ||
+      (current.empty() && visible.contains(current) &&
+       visible.at(current).contains(file)))
     origins[name].add(HeaderReplay::origin(file, token.inclusion), entity);
 }
 
@@ -775,8 +779,21 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
   auto &index = ctx.declarations;
   // All names arrive at one import point, regardless of hash table order.
   auto point = ++index.epoch;
+  SemanticContext before{
+      index, 0, point, ctx.modules ? &*ctx.modules : nullptr, prefix, loc.file};
   for (auto &[name, entry] : names) {
     auto id = prefix.empty() ? name : prefix + "::" + name;
+    // Importing a declaration at its own path cannot move a binding
+    // that the importer already has (e.g. through a textual include).
+    auto introduce = [&](auto item) {
+      if (item->name != id ||
+          before.hidden_header_name(id, item->first_declaration))
+        index.introduce(id, item->first_declaration, loc, point);
+    };
+    for (auto f : entry.functions)
+      introduce(f);
+    for (auto def : entry.templates)
+      introduce(def);
     if (prefix.empty() && ctx.modules) {
       // An importer can name an exported overload even if its provider
       // included a private header declaring other functions of that name.
@@ -793,10 +810,6 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
       index.bind(index.types, id, loc, point);
     if (entry.value)
       index.bind(index.objects, id, loc, point);
-    for (auto f : entry.functions)
-      index.introduce(id, f->first_declaration, loc, point);
-    for (auto def : entry.templates)
-      index.introduce(id, def->first_declaration, loc, point);
     if (entry.is_namespace) {
       ctx.namespaces.insert(id);
       if (entry.is_inline) {
@@ -1038,12 +1051,12 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
         try {
           const auto &names = visit(visit, *d.provider);
           auto &files = forwarded.at(d.provider);
+          scope.expose(ctx, names,
+                       d.exported && d.kind == ModuleDirective::Import, d.loc);
           if (!unit.header)
             access.visible[domain].insert(files.begin(), files.end());
           if (d.exported || unit.header)
             exported_headers.insert(files.begin(), files.end());
-          scope.expose(ctx, names,
-                       d.exported && d.kind == ModuleDirective::Import, d.loc);
         } catch (Error &e) {
           e.notes.emplace_back(d.loc, "while importing '" + d.name + "'");
           throw;

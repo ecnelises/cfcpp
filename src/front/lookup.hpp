@@ -56,6 +56,12 @@ struct SemanticContext {
       auto it = bindings->second.find(first);
       if (it == bindings->second.end() || it->second.epoch <= limit)
         return false;
+      // Importing an existing global declaration at the same path only
+      // introduces it to the importer. Lookup in the original header still
+      // uses the declaration point, including for alias-template deduction.
+      if (modules && it->second.imported && item->name == path &&
+          modules->headers.contains(file))
+        return false;
       point = &it->second;
     }
     if (buffer) {

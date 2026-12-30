@@ -4133,6 +4133,70 @@ int main() {
                 self.invoke("", *flags, "-fsyntax-only", image, "use.cpp")
                 self.diagnostic("E.lookup.name", *flags, "-fsyntax-only", image, "hidden.cpp")
 
+        def test_import_preserves_header_lookup(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.hpp", """template<class T, class E> struct Box { T item; };
+namespace api {
+  struct Error {};
+  struct Reply { int data; };
+  template<class T> using Result = Box<T, Error>;
+  template<class T> T take(Result<T> r) { return r.item; }
+  inline Result<Reply> read() { return {{20}}; }
+  constexpr int adjust(long) { return 11; }
+  template<class T> constexpr int scale(T) { return 11; }
+  template<class T> int score(T x) { return adjust(x) + ::api::scale(x); }
+  constexpr int adjust(int) { return 1; }
+  constexpr int scale(int) { return 2; }
+}""")
+            self.write("api.cppm", """module;
+#include "api.hpp"
+export module facade;
+export namespace api {
+  using ::api::Result, ::api::Error, ::api::Reply;
+  using ::api::take, ::api::read, ::api::adjust, ::api::scale, ::api::score;
+}""")
+            self.write("use.cpp", """import facade;
+int main() { return api::take(api::read()).data + api::score(0); }""")
+            self.write("hidden.cpp", """import facade;
+Box<api::Reply, api::Error> raw;""")
+            self.check_result(*flags, "api.cppm", "use.cpp")
+            for name, mode in (("full", ()), ("import", ("--module-import-only",))):
+                self.invoke("", *flags, "--precompile", *mode, "api.cppm", "-o", name + ".cfmi")
+            (self.path / "api.cppm").unlink()
+            (self.path / "api.hpp").unlink()
+            self.check_result(*flags, "--module-file=facade=full.cfmi", "use.cpp")
+            for name in ("full", "import"):
+                image = "--module-file=facade=" + name + ".cfmi"
+                self.invoke("", *flags, "-fsyntax-only", image, "use.cpp")
+                missing = self.diagnostic("E.template", *flags, "-fsyntax-only", image, "hidden.cpp")
+                self.assertIn("no matching class template 'Box'", missing["message"])
+
+        def test_earlier_overload_before_import(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("pick.hpp", "namespace api { constexpr int pick(int) { return 42; } }")
+            self.write("a.cppm", """module;
+#include "pick.hpp"
+export module A;
+export int other();""")
+            self.write("b.cppm", """module;
+#include "pick.hpp"
+export module B;
+export namespace api { using ::api::pick; }""")
+            # A has already read the header but has not exported pick.
+            # B must neither move an earlier declaration nor add a new
+            # overload to the definition context of call.
+            for before, expected in (("", 11), ('#include "pick.hpp"\n', 42)):
+                self.write("main.cpp", before + """import A;
+namespace api {
+  constexpr int pick(long) { return 11; }
+  template<class T> int call(T x) { return pick(x); }
+}
+import B;
+int main() { return api::pick(0) == 42 ? api::call(0) : 1; }""")
+                self.check_result(*flags, "a.cppm", "b.cppm", "main.cpp", expected=expected)
+                self.write("direct.cpp", (self.path / "main.cpp").read_text().replace("import A;", ""))
+                self.check_result(*flags, "b.cppm", "direct.cpp", expected=expected)
+
         def test_global_fragment_overload_sets(self):
             flags = ("--target=vm", "-std=c++20")
             self.write("ops.hpp", """namespace api {
