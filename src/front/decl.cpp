@@ -1191,11 +1191,14 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       v->declared_alignment.requested = spec.align;
     v->block_static = spec.is_static && !global;
     v->mutable_field = spec.mutable_field;
+    // [basic.link] Only a non-volatile, const-qualified namespace
+    // variable gets implicit internal linkage. A constexpr definition
+    // can supply storage for a static member first declared as const.
     v->is_static =
         spec.is_static ||
-        (spec.constant && global && !spec.inline_decl && !spec.external) ||
-        (!field && !v->owner && global && d.type->is_const && !spec.external &&
-         !spec.inline_decl && spec.dll != DllStorage::Import);
+        (global && !field && !v->owner && !v->type->ref() &&
+         (spec.constant || v->type->is_const) && !v->type->is_volatile &&
+         !spec.external && !spec.inline_decl && spec.dll != DllStorage::Import);
     if (module_scope && !field && global && !module_scope->private_fragment &&
         !ns.contains("__anonymous")) {
       // A qualified definition of a static member stays in class

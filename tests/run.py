@@ -1348,6 +1348,60 @@ int main() {
         code[13] = {"op": "div", "id": 9, "type": "i32", "args": [8, 4]}
         self.assertIn("division by zero", tool("vm", input=json.dumps(module), ok=False))
 
+    def test_external_constant_definitions(self):
+        # Keep each TU independent. Only the namespace-scope non-volatile
+        # const and the anonymous-namespace member have internal linkage.
+        common = """
+struct Format { int bits; };
+struct Numbers {
+    static const Format value;
+    static const int widths[2];
+};
+constexpr int local = 1;
+namespace {
+struct Private { static const int id; };
+constexpr int Private::id = 2;
+}
+"""
+        left = common + """
+constexpr Format Numbers::value{32};
+constexpr int Numbers::widths[2] = {2, 3};
+const volatile int shared = 4;
+int object = 1;
+constexpr int &binding = object;
+const int *local_address() { return &local; }
+const int *private_address() { return &Private::id; }
+"""
+        right = common + """
+extern const volatile int shared;
+extern int object;
+extern int &binding;
+const int *local_address();
+const int *private_address();
+int main() {
+    if (local_address() == &local || private_address() == &Private::id ||
+        &binding != &object) return 0;
+    return Numbers::value.bits + Numbers::widths[1] + shared + binding + Private::id;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            for target in ("vm", "x86_64-linux", "aarch64-darwin", "x86_64-windows-gnu",
+                           "x86_64-windows-msvc"):
+                flags = ("--target=" + target, "--emit-ir")
+                files = [Path(tmp) / name for name in ("left.cfir", "right.cfir")]
+                for src, path in zip((left, right), files):
+                    tool("", *flags, "-", "-o", path, input=src)
+                with self.subTest(target=target):
+                    module = json.loads(files[0].read_text())
+                    external = [d for d in module["data"] if not d.get("local")]
+                    self.assertEqual(len(external), 5)
+                    self.assertFalse(any(d.get("weak") for d in external))
+                    for level in ("-O0", "-O2"):
+                        linked = tool("", *flags, level, *files)
+                        if target == "vm":
+                            result = json.loads(tool("vm", "--json", "-", input=linked))
+                            self.assertEqual(result["result"], 42)
+
     def test_language_linkage(self):
         source = """
 namespace api {
