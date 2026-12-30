@@ -797,7 +797,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     specifier_access = global && !owner && !fn && !friend_class && !typedef_decl
                            ? &accesses
                            : nullptr;
-    return specifiers(spec, SpecifierUse::Declaration, true);
+    // [stmt.pre] A condition can refer to an elaborated type, but its
+    // specifier sequence cannot introduce a class or enum definition.
+    return specifiers(
+        spec, decision ? SpecifierUse::Type : SpecifierUse::Declaration, true);
   }();
   // [dcl.link] Only the single-declaration form supplies an implicit
   // extern. The declarations in braces keep their own storage classes.

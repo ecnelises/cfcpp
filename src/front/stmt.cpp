@@ -4,6 +4,24 @@
 
 namespace cf::front {
 namespace {
+// [stmt.select, stmt.iter] The optional init-statement ends in a
+// top-level semicolon. A colon can instead introduce an enum base
+// or belong to a conditional expression in a template argument.
+bool has_init_statement(const Tokens &tokens, size_t pos) {
+  int depth = 0;
+  for (size_t i = pos; i < tokens.size(); ++i) {
+    auto &t = tokens[i];
+    if (t.is("(") || t.is("[") || t.is("{"))
+      ++depth;
+    else if (t.is(")") || t.is("]") || t.is("}")) {
+      if (--depth < 0)
+        break;
+    } else if (!depth && t.is(";"))
+      return true;
+  }
+  return false;
+}
+
 // Follow the lexical successor through compound statements and branches.
 // Each switch checks its own labels. An iteration boundary never transfers
 // directly to a case in the same execution of the loop body.
@@ -77,7 +95,7 @@ bool binds_to_temporary(Expr e) {
 } // namespace
 
 void Parser::StatementContext::check_labels() const {
-  if (parent.empty() || jumps.empty())
+  if (jumps.empty())
     return;
   std::unordered_map<string, size_t> labels;
   for (auto [node, scope] : jumps)
@@ -244,25 +262,15 @@ Expr Parser::condition(Expr &trial, bool integral) {
   return value;
 }
 Expr Parser::selection(Args &setup, bool integral) {
-  int depth = 0;
-  for (size_t i = pos; i < tokens.size(); ++i) {
-    auto &t = tokens[i];
-    if (t.is("(") || t.is("[") || t.is("{"))
-      ++depth;
-    else if (t.is(")") || t.is("]") || t.is("}")) {
-      if (--depth < 0)
-        break;
-    } else if (!depth && t.is(";")) {
-      if (is("using")) {
-        since(23, peek().loc, "alias declaration in an init-statement");
-        using_decl();
-      } else if (decl_start())
-        setup.push_back(declaration(false));
-      else if (!take(";")) {
-        setup.push_back(expression());
-        need(";");
-      }
-      break;
+  if (has_init_statement(tokens, pos)) {
+    if (is("using")) {
+      since(23, peek().loc, "alias declaration in an init-statement");
+      using_decl();
+    } else if (decl_start())
+      setup.push_back(declaration(false));
+    else if (!take(";")) {
+      setup.push_back(expression());
+      need(";");
     }
   }
   Expr trial = nullptr;
@@ -278,9 +286,12 @@ Expr Parser::statement(bool scoped) {
   attributes(&prefix, &attrs);
   bool attributed =
       prefix.indeterminate || prefix.no_return || prefix.no_unique_address;
+  // [stmt.label] A keyword before ':' can start a declaration, for
+  // example an anonymous enum with a fixed underlying type.
+  bool identifier_label = is(":", 1) && peek().id() && !keyword(peek().text);
   if (attrs.likelihood &&
       (attributed || is("using") || is("namespace") || is("static_assert") ||
-       (!is(":", 1) && decl_start())))
+       (!identifier_label && decl_start())))
     diagnostic(attrs.likelihood, "likelihood cannot apply to a declaration",
                "E.attribute.likelihood");
   if (attrs.assume && !is(";"))
@@ -496,7 +507,7 @@ Expr Parser::statement(bool scoped) {
       statements->jumps.emplace_back(node, statements->region);
     return node;
   }
-  if (peek().id() && is(":", 1)) {
+  if (identifier_label) {
     string label = identifier().text;
     need(":");
     auto node = ctx.make(N::Label, loc, nullptr,
@@ -533,22 +544,7 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
     return decl;
   };
   auto range_declaration = [&] {
-    if (!decl_start())
-      return false;
-    int nesting = 0;
-    for (size_t i = pos; i < tokens.size(); ++i) {
-      auto &token = tokens[i];
-      if (token.is("(") || token.is("[") || token.is("{"))
-        ++nesting;
-      if (token.is(")") || token.is("]") || token.is("}"))
-        --nesting;
-      if (nesting < 0 ||
-          (!nesting && (token.is(";") || token.is("?") || token.is("="))))
-        return false;
-      if (!nesting && token.is(":"))
-        return true;
-    }
-    return false;
+    return decl_start() && !has_init_statement(tokens, pos);
   };
   bool range = range_declaration();
   if (!range) {

@@ -8399,3 +8399,35 @@ claim = "Use the declaration environment and the explicit prefix in member overl
 support = "partial"
 positive = ["templates/select-base-member", "templates/select-base-enum-tag", "templates/select-base-enum-result", "templates/select-base-static", "templates/select-base-auto-key", "templates/select-base-auto-slot"]
 boundary = ["templates/select-base-exact", "templates/select-base-conversion", "templates/select-base-both-auto"]
+
+[anonymous-enum-label]
+clause = "stmt.label"
+claim = "Distinguish an anonymous enum with a fixed underlying type from a statement label and preserve the scope and type of its enumerators."
+support = "partial"
+positive = ["language/enum-block-unnamed", "language/enum-block-increment", "language/enum-block-array", "language/enum-block-object", "language/enum-block-constant", "language/enum-block-alias", "language/enum-block-signed", "language/enum-block-after-label", "language/enum-block-scope", "language/enum-block-case", "language/enum-block-nested-lambda", "language/enum-block-closure", "language/enum-block-method", "language/enum-block-jump", "language/enum-block-dependent", "language/enum-block-dependent-value", "language/enum-block-specializations"]
+negative = ["diagnostics/enum-block-scoped", "diagnostics/enum-block-non-integral", "diagnostics/enum-block-overflow", "diagnostics/enum-block-underflow", "diagnostics/enum-block-redefinition", "diagnostics/enum-block-duplicate", "diagnostics/enum-block-leaked", "diagnostics/enum-block-enumerator-label", "diagnostics/enum-block-dependent-base"]
+boundary = ["language/enum-block-type-label", "language/enum-block-attribute", "language/enum-block-named", "language/enum-block-discarded", "language/enum-block-bool"]
+
+[statement-init-delimiter]
+clause = "stmt.pre"
+claim = "Recognize top-level init-statement separators independently of colons in a type definition, a conditional template argument or a range expression."
+support = "partial"
+positive = ["language/enum-block-for-named", "language/enum-block-for-anonymous", "language/enum-block-for-scoped", "language/enum-block-for-only", "language/enum-block-for-condition", "language/enum-block-range-unnamed", "language/enum-block-range-object", "language/enum-block-range-template", "language/enum-block-range-template-init", "language/enum-block-for-template", "language/enum-block-if", "language/enum-block-switch"]
+negative = ["diagnostics/enum-block-for-bad-base", "diagnostics/enum-block-for-out-of-scope", "diagnostics/enum-block-for-redefinition", "diagnostics/enum-block-range-definition", "diagnostics/enum-block-for-overflow"]
+boundary = ["language/enum-block-lambda-init", "language/enum-block-range-lambda", "language/enum-block-range-expression", "language/enum-block-for-struct", "language/enum-block-likely"]
+
+[condition-type-definition]
+clause = "stmt.pre"
+claim = "Accept references to existing classes and enumerations while rejecting definitions in a condition declaration."
+support = "partial"
+positive = ["language/enum-block-condition-enum", "language/enum-block-condition-class", "language/enum-block-condition-for", "language/enum-block-condition-switch"]
+negative = ["diagnostics/enum-block-condition-if-class", "diagnostics/enum-block-condition-for-class", "diagnostics/enum-block-condition-if-enum", "diagnostics/enum-block-condition-while", "diagnostics/enum-block-condition-switch-enum", "diagnostics/enum-block-condition-for-enum", "diagnostics/enum-block-condition-union"]
+boundary = ["language/enum-block-condition-constant"]
+
+[block-label-diagnostics]
+clause = "stmt.label"
+claim = "Validate function-wide label identity and jump targets during semantic analysis, including across nested blocks and boundaries of local functions."
+support = "partial"
+positive = ["language/enum-block-closure-labels", "language/enum-block-sibling-labels", "language/enum-block-alias-label", "language/enum-block-backward"]
+negative = ["diagnostics/enum-block-duplicate-label", "diagnostics/enum-block-sibling-label", "diagnostics/enum-block-missing-label", "diagnostics/enum-block-closure-target", "diagnostics/enum-block-closure-jump", "diagnostics/enum-block-unused-function", "diagnostics/enum-block-local-class-jump"]
+boundary = ["language/enum-block-distinct-functions", "language/enum-block-forward"]
