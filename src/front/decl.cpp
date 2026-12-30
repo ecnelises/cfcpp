@@ -1703,7 +1703,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // [dcl.constexpr] Constant initialization alone does not make an
     // object a valid constexpr variable. A constinit object, in contrast,
     // can have a non-constexpr destructor.
-    if (spec.constant && !v->external && !type->ref() && !literal_type(type))
+    if (spec.constant && !v->external && !type->ref() &&
+        !literal_type(type, ctx.opt.dialect.year))
       diagnostic(d.loc, "constexpr object must have literal type",
                  "E.constexpr");
     if (v->image)

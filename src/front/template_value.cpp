@@ -25,7 +25,7 @@ bool constexpr_constructor(const Record &r) {
 // [basic.types.general], [temp.param] Both properties inspect the same
 // class hierarchy. Structural types impose extra requirements on *all*
 // subobjects, including inactive union variants and their access.
-enum class TypeProperty { Literal, Structural };
+enum class TypeProperty { LiteralBefore26, Literal, Structural };
 bool satisfies_property(Ty type, TypeProperty property) {
   while (type->array())
     type = type->elem;
@@ -34,6 +34,11 @@ bool satisfies_property(Ty type, TypeProperty property) {
     return type->scalar() ||
            (strict ? type->k == K::Ref : type->ref() || type->k == K::Void);
   auto &record = *type->record;
+  // Until C++26, constructors and destructors of a class with virtual
+  // bases cannot be constexpr. Check nested classes in the same dialect.
+  if (property == TypeProperty::LiteralBefore26 &&
+      !record.virtual_bases.empty())
+    return false;
   if (strict && record.lambda)
     return record.captureless;
   auto dtor = record.destructor.method;
@@ -67,8 +72,9 @@ bool satisfies_property(Ty type, TypeProperty property) {
 }
 } // namespace
 
-bool literal_type(Ty type) {
-  return satisfies_property(type, TypeProperty::Literal);
+bool literal_type(Ty type, int year) {
+  return satisfies_property(type, year < 26 ? TypeProperty::LiteralBefore26
+                                            : TypeProperty::Literal);
 }
 
 bool structural(Ty type) {

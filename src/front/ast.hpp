@@ -942,7 +942,7 @@ struct DeclarationIndex {
                  unsigned import_point = 0);
 };
 struct ReflectionStore;
-bool literal_type(Ty type);
+bool literal_type(Ty type, int year);
 bool structural(Ty type);
 bool consteval_only(Ty type);
 // The spelling that supplied a default argument can come from an

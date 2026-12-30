@@ -606,7 +606,7 @@ Expr Parser::trait() {
         require_class(type);
     }
     if (op == "is_literal_type")
-      return literal_type(t);
+      return literal_type(t, ctx.opt.dialect.year);
     if (op == "is_structural")
       return !t->array() && structural(t);
     if (op == "can_default_initialize")
