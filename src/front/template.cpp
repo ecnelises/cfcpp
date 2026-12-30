@@ -2087,6 +2087,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   size_t body_start = 0;
   size_t qualifier = 0, qualifier_size = 0;
   bool qualified_member = false;
+  // Token removal also folds operator-function-ids such as operator[] into
+  // one token. Only a written template argument list (including <>) rules
+  // out specializing an ordinary member of a class template.
+  bool function_template_id = false;
   std::optional<string> qualified_friend;
   Record *friend_owner = nullptr;
   bool abbreviated_member = false;
@@ -2122,7 +2126,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           // Replay a member declarator with its class qualifier intact.
           // This also puts the parameter list in the scope of the class.
           qualified_member = true;
-          def.partial = omitted != 0;
+          def.partial = function_template_id;
           return;
         }
         def.scope = primary->scope;
@@ -2362,6 +2366,14 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         // body. Erasing here would shift every following declaration
         // in the translation unit for each operator template.
         omit = match + 1 - start;
+        if (is("<")) {
+          if (!def.params.empty())
+            diagnostic(tokens[match].loc,
+                       "function templates cannot be partially specialized",
+                       "E.template.specialization");
+          def.pattern = template_args();
+          def.partial = true;
+        }
         omitted = pos - match - 1;
         if (!is("("))
           error("expected parameter list after operator-function-id");
@@ -2463,6 +2475,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     }
     if (!tokens.at(match).id())
       error("expected template name");
+    function_template_id = def.partial;
     auto first = match;
     if (first > start && tokens[first - 1].is("~"))
       --first;
@@ -2487,7 +2500,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     qualified_member = !owner && first > start && tokens[first - 1].is("::") &&
                        (!def.partial || (!def.variable && class_id));
     if (qualified_member && def.params.empty() && !def.variable)
-      def.partial = omitted != 0;
+      def.partial = function_template_id;
     if (!owner && !qualified_member) {
       def.unit_local =
           ns.contains("__anonymous") ||
@@ -2579,7 +2592,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       if (!def.variable && def.params.empty() && target.type &&
           target.type->object()) {
         qualified_member = true;
-        def.partial = omitted != 0;
+        def.partial = function_template_id;
       } else
         qualified_specialization(qualifier_start, match, name);
     }

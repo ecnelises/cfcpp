@@ -8644,3 +8644,19 @@ claim = "Preserve the same conversion state type across C headers, C++ headers a
 support = "partial"
 positive = ["library/multibyte-state-split-scalar", "library/multibyte-state-pending-low", "library/multibyte-state-pending-high", "library/multibyte-state-pending-input", "library/multibyte-state-pending-output", "library/multibyte-state-position"]
 boundary = ["library/multibyte-state-headers", "library/multibyte-state-traits", "library/multibyte-state-initial"]
+
+[operator-member-specialization]
+clause = "temp.expl.spec"
+claim = "Bind ordinary operator members in explicit specializations and instantiations of enclosing class templates, preserving qualification, signature and point of use."
+support = "partial"
+positive = ["language/operator-specialization-dereference", "language/operator-specialization-call", "language/operator-specialization-subscript", "language/operator-specialization-shift", "language/operator-specialization-less", "language/operator-specialization-coawait", "language/operator-specialization-assign", "language/operator-specialization-postfix", "language/operator-specialization-equality", "language/operator-specialization-alias", "language/operator-specialization-qualified", "language/operator-specialization-nested", "language/operator-specialization-iterator", "language/operator-specialization-constant"]
+negative = ["diagnostics/operator-specialization-cv", "diagnostics/operator-specialization-ref", "diagnostics/operator-specialization-result", "diagnostics/operator-specialization-unknown", "diagnostics/operator-specialization-not-template", "diagnostics/operator-specialization-except", "diagnostics/operator-specialization-late", "diagnostics/operator-specialization-duplicate", "diagnostics/operator-specialization-extra-head"]
+boundary = ["language/operator-specialization-instantiate", "language/operator-specialization-qualified-ref", "language/operator-specialization-declared"]
+
+[operator-template-specialization-id]
+clause = "temp.expl.spec"
+claim = "Match explicit template argument lists on operator-function-ids in namespace scope, ordinary classes and class template specializations."
+support = "partial"
+positive = ["language/operator-specialization-member", "language/operator-specialization-shift-member", "language/operator-specialization-call-member", "language/operator-specialization-sub-member", "language/operator-specialization-less-member", "language/operator-specialization-free", "language/operator-specialization-ordinary"]
+negative = ["diagnostics/operator-specialization-missing-head", "diagnostics/operator-specialization-conflict", "diagnostics/operator-specialization-partial"]
+boundary = ["language/operator-specialization-member-empty", "language/operator-specialization-call-deduced", "language/operator-specialization-free-empty", "language/operator-specialization-ordinary-empty"]
