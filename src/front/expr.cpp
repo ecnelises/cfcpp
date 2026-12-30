@@ -705,6 +705,18 @@ Expr Parser::primary() {
                  "E.builtin.frame");
     return ctx.make(N::FrameAddress, t.loc, ty.ptr(ty[K::Void]));
   }
+  if (ctx.opt.ms_extensions && ctx.opt.target.windows_x64() &&
+      take("__assume")) {
+    need("(");
+    auto condition = expression();
+    need(")");
+    // Keep the argument for constant evaluation. At run time it is an
+    // optimizer hint, including __assume(0) for an unreachable path.
+    bool unreachable = condition->kind == N::Literal &&
+                       condition->type->integral() && !condition->bits;
+    return ctx.make(N::Cast, t.loc, ty[K::Void], {boolean(condition)},
+                    unreachable ? "ms-unreachable" : "ms-assume");
+  }
   if (take("__builtin_is_constant_evaluated")) {
     need("(");
     need(")");

@@ -63,7 +63,7 @@ def check_type_headers(compiler, reference):
         sdk.extend(["-isystem", path])
     with tempfile.TemporaryDirectory(prefix="cfcpp type headers ") as tmp, chdir(tmp):
         for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk),
-                            ("msvc_traits.cpp", sdk)):
+                            ("msvc_traits.cpp", sdk), ("msvc_utility.cpp", sdk)):
             source = directory / name
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",

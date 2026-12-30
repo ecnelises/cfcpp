@@ -2845,6 +2845,41 @@ int main() {
                     tool("", abi, "-fms-extensions", "-fsyntax-only", "-", ok=False,
                          input=f"int f(void *p) {{ return {expr}; }}")
 
+    def test_windows_assume(self):
+        source = """
+constexpr int test(int n) {
+  __assume(++n > 0);
+  return n;
+}
+static_assert(test(41) == 42);
+constexpr int check(int n) {
+  __assume(n == 42);
+  return n;
+}
+static_assert(check(0) == 0);
+struct X {
+  int *count;
+  explicit operator bool() { ++*count; return true; }
+};
+int main() {
+  int calls = 0;
+  __assume(X{&calls});
+  if (calls)
+    return 1;
+  if (test(42) != 42)
+    __assume(0);
+  return check(test(42));
+}
+"""
+        for profile in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            flags = ("--target=" + profile, "-std=c++20", "-fms-extensions")
+            ir = tool("fe", *flags, "-", input=source)
+            for level in ("-O0", "-O2"):
+                self.assertEqual(json.loads(tool("vm", level, input=ir))["result"], 42)
+            for operand in ("undeclared", "", "void()", "X{}"):
+                invalid = "struct X {}; int main(){ __assume(" + operand + "); }"
+                tool("", *flags, "-fsyntax-only", "-", input=invalid, ok=False)
+
     def test_windows_vendor_queries(self):
         source = """
 #if !__has_builtin(__builtin_bit_cast) || !__has_builtin(__is_corresponding_member)

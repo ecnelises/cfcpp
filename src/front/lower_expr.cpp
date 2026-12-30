@@ -923,7 +923,10 @@ int Lower::value(Expr e) {
   }
   case N::Cast: {
     if (e->type->k == K::Void) {
-      discard(e->arg());
+      if (!eval && e->text == "ms-unreachable")
+        b.emit(ir::Trap);
+      else if (eval || e->text != "ms-assume")
+        discard(e->arg());
       return 0;
     }
     if (eval && e->text == "reinterpret")
