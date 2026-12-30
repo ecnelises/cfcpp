@@ -142,6 +142,11 @@ struct Param {
   // reserve their positional registers. The callee needs a private home.
   unsigned lanes = 0;
   Type element = ir::Void;
+  int vector_bytes = 0;
+  int element_size() const {
+    return vector_bytes ? vector_bytes : ir::size(element);
+  }
+  int padding() const { return vector_bytes > 16 ? vector_bytes - 16 : 0; }
   int home = 0;
 };
 struct Signature {

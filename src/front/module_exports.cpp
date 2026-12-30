@@ -203,6 +203,8 @@ Json layout(const Record &r) {
              location(r.primary_template ? r.primary_template->loc : r.loc)},
             {"complete", r.complete},
             {"union", r.is_union}};
+  if (r.intrin_type)
+    info["intrin_type"] = true;
   if (r.complete) {
     Json::Array fields;
     for (auto field : r.fields)

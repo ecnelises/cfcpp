@@ -119,11 +119,23 @@ void symbol(const string &s) {
     reject("invalid symbol name");
 }
 bool valid_hvas(const VectorCall &cc, Type result, size_t count, auto arg) {
+  if (!cc.extended() && (cc.aggregates().size() != 1 || !cc.register_result() ||
+                         cc.aggregates().front().count != 1 ||
+                         !cc.aggregates().front().vector_bytes))
+    return false;
   int previous = -1;
   for (auto &h : cc.aggregates()) {
     if (h.parameter <= previous || size_t(h.parameter) >= count ||
-        arg(h.parameter) != Ptr || !floating(h.element) || h.count < 1 ||
-        h.count > 4 || (h.result && (h.parameter != 0 || result != Ptr)))
+        arg(h.parameter) != Ptr || h.count < 1 || h.count > 4 ||
+        (h.result && (h.parameter != 0 || result != Ptr)))
+      return false;
+    if (h.vector_bytes) {
+      if (h.element != Void ||
+          (h.vector_bytes != 16 && h.vector_bytes != 32 &&
+           h.vector_bytes != 64) ||
+          (h.positional && (h.result || h.count != 1)))
+        return false;
+    } else if (!floating(h.element) || h.positional)
       return false;
     previous = h.parameter;
   }
@@ -299,7 +311,9 @@ void Module::verify() const {
     if (tls.contains(f.name))
       reject("function used as thread storage '" + f.name + "'");
     decls[f.name] = &f;
-    if (f.vector_call && (!target.windows_x64() || f.variadic || f.startup))
+    if (f.vector_call &&
+        (!target.windows_x64() || (f.vector_call.extended() && f.variadic) ||
+         f.startup))
       reject("vectorcall requires a fixed-arity Windows x64 function");
     bool thread_init = f.startup == Function::thread_startup &&
                        target.windows_x64() && target.abi == Target::MSVC;
@@ -343,10 +357,11 @@ void Module::verify() const {
     vector<int> defs_at(max_id + 1, -1);
     auto labels = f.labels();
     int label_count = 0;
-    // Up to six argument lanes and four result lanes require temporary
-    // homes in the callee. Each packed aggregate starts on a 16-byte boundary.
-    uint64_t frame =
-        f.vector_call && !f.vector_call.aggregates().empty() ? 160 : 0;
+    // Up to six argument lanes and four result lanes, each at most 64
+    // bytes, with up to 48 bytes of padding per over-aligned home.
+    uint64_t frame = f.vector_call && !f.vector_call.aggregates().empty()
+                         ? 10 * 64 + 7 * 48
+                         : 0;
     for (int i = 0; i < n; ++i) {
       auto &x = f.code[i];
       auto bad = [&](string msg) {
@@ -381,8 +396,9 @@ void Module::verify() const {
         bad("unexpected symbol");
       if (!x.variadic_types.empty() && x.op != Call && x.op != Indirect)
         bad("variadic types require a call");
-      if (x.vector_call && (!target.windows_x64() ||
-                            (x.op != Call && x.op != Indirect) || x.extra))
+      if (x.vector_call &&
+          (!target.windows_x64() || (x.op != Call && x.op != Indirect) ||
+           (x.extra && x.vector_call.extended())))
         bad("vectorcall requires a fixed-arity Windows x64 call");
       if (x.op == Alloc) {
         if (x.imm <= 0 || x.imm > INT_MAX || x.extra < 1 || x.extra > 4096 ||

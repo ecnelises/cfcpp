@@ -48,7 +48,8 @@ Ty Parser::record(SpecifierUse use) {
     if (!t->object() || t->record->is_union != key.is("union"))
       diagnostic(key.loc, "class key does not match template",
                  "E.type.elaborated");
-    if (aligned || spec.dll != DllStorage::None || !spec.uuid.empty())
+    if (aligned || spec.intrin_type || spec.dll != DllStorage::None ||
+        !spec.uuid.empty())
       diagnostic(key.loc, "expected a class declaration");
     attach_annotations(values, nullptr, nullptr, t);
     return t;
@@ -172,6 +173,12 @@ Ty Parser::record(SpecifierUse use) {
     diagnostic(key.loc, "elaborated type cannot name an alias '" + name + "'",
                "E.type.elaborated");
   attach_annotations(values, nullptr, nullptr, t);
+  if (spec.intrin_type) {
+    if (!class_head)
+      diagnostic(key.loc, "intrin_type requires a class declaration",
+                 "E.windows.declspec");
+    t->record->intrin_type = true;
+  }
   if (!spec.uuid.empty()) {
     if (!class_head)
       diagnostic(key.loc, "expected a class declaration", "E.windows.uuid");

@@ -22,7 +22,8 @@ struct CallingConvention {
   std::optional<size_t> vbase_flag(const Function &f) const;
   ir::VectorCall convention(Ty signature, bool member) const;
   ir::VectorCall convention(const Function &f, TypeSystem &types) const {
-    if (!vector_abi())
+    if (!vector_abi() && !(target.windows_x64() && f.result &&
+                           f.result->object() && f.result->record->intrin_type))
       return {};
     return convention(f.type(types), f.implicit_object());
   }

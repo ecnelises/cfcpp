@@ -41,13 +41,32 @@ bool register_result(const Record &r) {
   });
 }
 
+// MSVC assigns SIMD registers to the intrinsic types declared by the
+// Windows headers. Neither the attribute on an arbitrary user type nor
+// a matching spelling on its own changes the calling convention. __m64
+// uses ordinary integer passing. Check the layout before moving a lane.
+int simd_width(Ty type) {
+  if (!type->object() || !type->record->intrin_type)
+    return 0;
+  auto name = unqualified(type->record->name);
+  if (name.ends_with("i") || name.ends_with("d"))
+    name.pop_back();
+  int width = name == "__m128"   ? 16
+              : name == "__m256" ? 32
+              : name == "__m512" ? 64
+                                 : 0;
+  return type->size() == width ? width : 0;
+}
+
 // Flatten contiguous fields, direct bases and array elements. Union
 // alternatives overlap, so count only the largest alternative. Check the
 // actual layout at every level to exclude padding and mixed element types.
 Ty homogeneous_element(Ty type) {
   if (type->real() && type->size() == ir::size(type->ir_type()))
     return type->plain;
-  if (type->size() > 4 * ir::size(ir::F64))
+  if (simd_width(type))
+    return type->plain;
+  if (type->size() > 4 * 64)
     return nullptr;
   if (type->array())
     return type->count ? homogeneous_element(type->elem) : nullptr;
@@ -63,7 +82,11 @@ Ty homogeneous_element(Ty type) {
     if (field->is_bit_field() || field->offset != (record.is_union ? 0 : bytes))
       return false;
     Ty part = homogeneous_element(field->type);
-    if (!part || (element && element != part))
+    // SIMD fields of the same register width are homogeneous even
+    // when their individual elements have different scalar types.
+    if (!part ||
+        (element && element != part &&
+         (!simd_width(part) || simd_width(part) != simd_width(element))))
       return false;
     element = part;
     int extent = field->type->size();
@@ -105,13 +128,20 @@ std::optional<size_t> CallingConvention::vbase_flag(const Function &f) const {
 }
 
 ir::VectorCall CallingConvention::convention(Ty signature, bool member) const {
-  if (!vector_abi())
+  if (!vector_abi()) {
+    if (!member && target.windows_x64())
+      if (int width = simd_width(signature->elem))
+        return ir::VectorCall({{0, ir::Void, 1, true, width}}, false);
     return {};
+  }
   vector<ir::HVA> shapes;
   auto add = [&](Ty type, int index, bool output) {
-    if (auto element = hva_element(type))
-      shapes.push_back(
-          {index, element->ir_type(), type->size() / element->size(), output});
+    if (auto element = hva_element(type)) {
+      int width = simd_width(element);
+      shapes.push_back({index, width ? ir::Void : element->ir_type(),
+                        type->size() / element->size(), output, width,
+                        !output && width && type->plain == element});
+    }
   };
   add(signature->elem, 0, true);
   int index = int(member) + int(result(signature->elem, member, false).hidden);
@@ -138,7 +168,10 @@ CallResult CallingConvention::result(Ty type, bool member,
     return {type->ir_type()};
   // Use a CFIR destination even for a register result. It is internal
   // to the caller and callee and consumes no physical argument slot.
-  if (vector_abi() && hva_element(type))
+  // Under the ordinary convention non-static methods retain their
+  // result buffer after this, even for an intrinsic SIMD type.
+  if ((vector_abi() && hva_element(type)) ||
+      (!member && target.windows_x64() && simd_width(type)))
     return {ir::Ptr, true};
   if (microsoft() && type->ms_member) {
     if (type->size() == 8)

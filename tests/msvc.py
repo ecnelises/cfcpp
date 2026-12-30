@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Link and execute mixed x64 C++ objects and libraries with the MSVC CRT."""
 import argparse
+import ctypes
 import json
 import os
 from contextlib import chdir
@@ -64,7 +65,8 @@ def check_type_headers(compiler, reference):
     with tempfile.TemporaryDirectory(prefix="cfcpp type headers ") as tmp, chdir(tmp):
         for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk),
                             ("msvc_traits.cpp", sdk), ("msvc_utility.cpp", sdk),
-                            ("msvc_compare.cpp", sdk), ("msvc_tuple.cpp", sdk)):
+                            ("msvc_compare.cpp", sdk), ("msvc_tuple.cpp", sdk),
+                            ("msvc_intrin.cpp", sdk)):
             source = directory / name
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
@@ -432,7 +434,15 @@ def check_module_imports(compiler, reference):
                         run(exe, expected=42)
 
 
-def check_objects(compiler, reference, name, year=20, *, dll=False, flags=()):
+def simd_arguments():
+    # IsProcessorFeaturePresent checks OS support for the extended states.
+    supported = ctypes.windll.kernel32.IsProcessorFeaturePresent
+    if not supported(39):  # PF_AVX_INSTRUCTIONS_AVAILABLE
+        return ()
+    return ("avx", "avx512") if supported(41) else ("avx",)
+
+
+def check_objects(compiler, reference, name, year=20, *, dll=False, flags=(), run_args=()):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
         target = "--target=x86_64-windows-msvc"
@@ -467,7 +477,7 @@ def check_objects(compiler, reference, name, year=20, *, dll=False, flags=()):
                     else:
                         exe = executable("client")
                         run(compiler, target, *order, "-o", exe)
-                    run(exe.resolve(), expected=42)
+                    run(exe.resolve(), *run_args, expected=42)
 
 
 def check_destructor_archive(compiler, librarian):
@@ -564,13 +574,18 @@ if __name__ == "__main__":
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
     check_type_headers(args.compiler.resolve(), args.reference)
-    print("20 compiler and installed Microsoft C++ header executions passed")
+    print("23 compiler and installed Microsoft C++ header executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall.cpp")
     print("8 mixed x64 vectorcall executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall_aggregate.cpp")
     print("8 mixed x64 vectorcall aggregate executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_simd.cpp")
+    print("8 mixed x64 SIMD executions passed")
+    widths = simd_arguments()
+    check_objects(args.compiler.resolve(), args.reference, "msvc_simd_wide.cpp", run_args=widths)
+    print("8 mixed x64 wide SIMD links passed, executed", ", ".join(widths) or "baseline")
     check_objects(args.compiler.resolve(), args.reference, "msvc_specialization.cpp")
     print("8 mixed x64 member specialization executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_long_name.cpp")

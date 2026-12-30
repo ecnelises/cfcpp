@@ -155,7 +155,9 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
           diagnostic(peek().loc, "expected a single deprecation message",
                      "E.windows.declspec");
       }
-    } else if (class_head)
+    } else if (class_head && attr.is("intrin_type"))
+      spec.intrin_type = true;
+    else if (class_head)
       diagnostic(attr.loc, "unsupported class attribute '" + attr.text + "'",
                  "E.windows.declspec");
     else if (attr.is("thread")) {

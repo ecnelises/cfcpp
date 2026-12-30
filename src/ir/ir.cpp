@@ -88,6 +88,10 @@ void put(Json &j, string key, bool b) {
 void encode_convention(Json &node, const VectorCall &cc) {
   if (!cc)
     return;
+  if (!cc.extended()) {
+    node["simd_result"] = cc.aggregates().front().vector_bytes;
+    return;
+  }
   node["vectorcall"] = true;
   if (cc.aggregates().empty())
     return;
@@ -97,12 +101,21 @@ void encode_convention(Json &node, const VectorCall &cc) {
              {"element", name(h.element)},
              {"count", h.count}};
     put(row, "result", h.result);
+    if (h.vector_bytes)
+      row["vector_bytes"] = h.vector_bytes;
+    put(row, "positional", h.positional);
     shapes.push_back(std::move(row));
   }
   node["hvas"] = std::move(shapes);
 }
 VectorCall decode_convention(const Json &node) {
   auto &rows = node.get("hvas");
+  if (!node.get("simd_result").null()) {
+    if (flag(node, "vectorcall") || !rows.null())
+      fail({}, "ordinary SIMD result conflicts with vectorcall", "E.ir");
+    return VectorCall({{0, Void, 1, true, node.at("simd_result").integer()}},
+                      false);
+  }
   if (!flag(node, "vectorcall")) {
     if (!rows.null())
       fail({}, "aggregate register layout requires vectorcall", "E.ir");
@@ -112,10 +125,14 @@ VectorCall decode_convention(const Json &node) {
   if (!rows.null()) {
     if (rows.array().size() > 4096)
       fail({}, "oversized vectorcall aggregate layout", "E.ir");
-    for (auto &row : rows.array())
+    for (auto &row : rows.array()) {
+      int bytes =
+          row.get("vector_bytes").null() ? 0 : row.at("vector_bytes").integer();
       layout.push_back({row.at("param").integer(),
                         parse_type(row.at("element").str()),
-                        row.at("count").integer(), flag(row, "result")});
+                        row.at("count").integer(), flag(row, "result"), bytes,
+                        flag(row, "positional")});
+    }
   }
   return VectorCall(std::move(layout));
 }

@@ -82,7 +82,7 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic,
     bool use_fp =
         floating(type) && !(risc && unnamed) && !(win && !x86 && variadic);
     if (x86 && win) {
-      if (i < 4 || (cc && use_fp && i < 6)) {
+      if (i < 4 || (cc.extended() && use_fp && i < 6)) {
         if (use_fp)
           available &= ~(1u << i);
         p.fp = use_fp;
@@ -110,12 +110,25 @@ Signature::Signature(Target t, const vector<Type> &params, int variadic,
       stack += p.width;
     }
   }
-  // HVAs are allocated left to right only after reserving the scalar
-  // registers. An aggregate either fits in full or uses the original
-  // pointer slot. A later, smaller aggregate can still use those lanes.
+  // Direct SIMD arguments, like floating-point arguments, have positional
+  // registers. Arguments outside the first six stay indirect even if
+  // there are unused registers below that window.
+  for (const auto &h : cc.aggregates())
+    if (h.positional && h.parameter - first < 6) {
+      auto &p = args[h.parameter];
+      p.vector_bytes = h.vector_bytes;
+      p.lanes = 1u << (h.parameter - first);
+      available &= ~p.lanes;
+    }
+  // HVAs are allocated left to right only after positional registers.
+  // An aggregate either fits in full or uses its original pointer slot.
+  // A later, smaller aggregate can still use the remaining lanes.
   for (auto &h : cc.aggregates()) {
+    if (h.positional)
+      continue;
     auto &p = args[h.parameter];
     p.element = h.element;
+    p.vector_bytes = h.vector_bytes;
     if (h.result)
       p.lanes = (1u << h.count) - 1;
     else if (std::popcount(available) >= h.count) {
@@ -147,7 +160,8 @@ Frame::Frame(const Function &f, Target t)
   for (auto &p : incoming.args)
     if (p.lanes) {
       p.home = bytes;
-      bytes += int(align_up(std::popcount(p.lanes) * size(p.element), 16));
+      bytes += int(align_up(std::popcount(p.lanes) * p.element_size(), 16)) +
+               p.padding();
     }
   if (std::ranges::any_of(f.code,
                           [](const Inst &x) { return x.op == VaStart; })) {

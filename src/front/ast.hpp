@@ -490,6 +490,7 @@ struct Record {
   DeclaredAlignment declared_alignment;
   DllStorage dll = DllStorage::None;
   bool complete = false, is_union = false, is_class = false;
+  bool intrin_type = false;
   bool anonymous_union = false, anonymous_struct = false;
   bool has_anonymous_struct = false;
   bool lambda = false, captureless = false, contract_scope = false;

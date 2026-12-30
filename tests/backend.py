@@ -223,6 +223,58 @@ def make_suite(tool, loop):
                 error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
                 self.assertRegex(error, "vectorcall|calling convention mismatch")
 
+        def test_windows_simd_result_ir(self):
+            # A register result has a CFIR destination even without
+            # __vectorcall. The physical parameter list starts after it.
+            args = [dict(op="arg", type="ptr", id=i + 1, imm=i) for i in range(2)]
+            callee = {"name": "pass", "params": ["ptr", "ptr"], "return": "ptr",
+                      "code": args + [dict(op="ret", args=[2])]}
+            call = dict(op="call", symbol="pass", args=[1, 2], type="ptr", id=3)
+            caller = {"name": "use", "params": ["ptr", "ptr"], "return": "void",
+                      "code": args + [call, dict(op="ret")]}
+            module = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc",
+                          functions=[callee, caller])
+            for width in (16, 32, 64):
+                callee["simd_result"] = call["simd_result"] = width
+                data = json.dumps(module)
+                result = json.loads(tool("opt", "-O0", "-", input=data))
+                provider, client = result["functions"]
+                self.assertEqual(provider["simd_result"], width)
+                self.assertNotIn("vectorcall", provider)
+                self.assertEqual(client["code"][2]["simd_result"], width)
+                with tempfile.TemporaryDirectory() as tmp:
+                    obj = Path(tmp) / "vectors.obj"
+                    tool("codegen", "-o", obj, input=data)
+                    self.assertEqual(obj.read_bytes()[:2], b"\x64\x86")
+            for update in (dict(simd_result=0), dict(simd_result=-1), dict(simd_result=48),
+                           dict(vectorcall=True), dict(hvas=[]), dict(simd_result=16)):
+                for index in (0, 1):
+                    with self.subTest(update=update, index=index):
+                        bad = json.loads(data)
+                        provider, client = bad["functions"]
+                        (provider if index == 0 else client["code"][2]).update(update)
+                        error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
+                        self.assertRegex(error, "vectorcall|calling convention mismatch")
+
+        def test_vectorcall_simd_ir(self):
+            shapes = [dict(param=0, element="void", count=2, vector_bytes=16),
+                      dict(param=1, element="void", count=1, vector_bytes=32, positional=True)]
+            args = [dict(op="arg", type="ptr", id=i + 1, imm=i) for i in range(2)]
+            code = args + [dict(op="ret")]
+            callee = {"name": "vectors", "params": ["ptr", "ptr"], "return": "void",
+                      "vectorcall": True, "hvas": shapes, "code": code}
+            module = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=[callee])
+            data = json.dumps(module)
+            result = json.loads(tool("opt", "-O0", "-", input=data))
+            self.assertEqual(result["functions"][0]["hvas"], shapes)
+            for update in (dict(element="f64"), dict(count=2), dict(vector_bytes=8),
+                           dict(vector_bytes=0), dict(vector_bytes=128)):
+                with self.subTest(update=update):
+                    bad = json.loads(data)
+                    bad["functions"][0]["hvas"][1].update(update)
+                    error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
+                    self.assertIn("vectorcall", error)
+
         def test_coff_library_fallback(self):
             normal = {"name": "ordinary", "weak": True, "params": [], "return": "void",
                       "code": [dict(op="ret")]}

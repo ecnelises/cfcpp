@@ -126,37 +126,49 @@ inline bool floating_effect(Op op, Type from, Type to) {
     return from != to && (floating(from) || floating(to));
   return floating(from) && (op == Sqrt || binary(op));
 }
-// A Windows x64 vectorcall signature can move an aggregate between
-// memory and several independent XMM registers. CFIR keeps an address
-// for each aggregate, including the destination of a register result.
-// An HVA that doesn't fit uses its ordinary pointer argument position.
+// CFIR represents SIMD values and homogeneous vector aggregates (HVAs)
+// by addresses. A direct vector argument reserves its positional register
+// before HVAs are assigned lanes. A register result's destination is a
+// CFIR-only argument and takes no physical argument slot.
 struct HVA {
   int parameter;
   Type element;
   int count;
   bool result = false;
+  int vector_bytes =
+      0; // Nonzero for a full SIMD register, with element == Void.
+  bool positional = false;
   bool operator==(const HVA &) const = default;
 };
 struct VectorCall {
   VectorCall() = default;
-  explicit VectorCall(vector<HVA> fields)
-      : layout(std::make_shared<const vector<HVA>>(std::move(fields))) {}
+  explicit VectorCall(vector<HVA> fields, bool extended = true)
+      : layout(std::make_shared<const Layout>(
+            Layout{std::move(fields), extended})) {}
   explicit operator bool() const { return bool(layout); }
+  // Ordinary Windows x64 also returns a direct SIMD value in register
+  // zero, but has just four positional register slots and allows varargs.
+  bool extended() const { return layout && layout->extended; }
   bool operator==(const VectorCall &other) const {
     return layout == other.layout ||
            (layout && other.layout && *layout == *other.layout);
   }
   std::span<const HVA> aggregates() const {
     if (layout)
-      return *layout;
+      return layout->fields;
     return {};
   }
   bool register_result() const {
-    return layout && !layout->empty() && layout->front().result;
+    return layout && !layout->fields.empty() && layout->fields.front().result;
   }
 
 private:
-  std::shared_ptr<const vector<HVA>> layout;
+  struct Layout {
+    vector<HVA> fields;
+    bool extended;
+    bool operator==(const Layout &) const = default;
+  };
+  std::shared_ptr<const Layout> layout;
 };
 struct Inst {
   Op op = Nop;

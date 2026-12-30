@@ -2306,6 +2306,8 @@ Json ModuleDeclarations::json() const {
              {"fields", std::move(fields)}};
     if (!r.uuid.empty())
       rec["uuid"] = r.uuid;
+    if (r.intrin_type)
+      rec["intrin_type"] = true;
     if (r.packing)
       rec["packing"] = int(r.packing);
     if (r.end_packing)
@@ -3147,6 +3149,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                      key == "union",
                      row.at("final").boolean()};
     record.uuid = read_uuid(row);
+    if (!row.get("intrin_type").null())
+      record.intrin_type = row.at("intrin_type").boolean();
     record.packing = read_packing(row);
     record.end_packing = read_packing(row, "end_packing");
     require(record.complete || (!record.packing && !record.end_packing));

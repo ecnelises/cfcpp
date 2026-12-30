@@ -24,7 +24,7 @@ struct Spec {
        explicit_ctor = false;
   bool is_virtual = false, aligned = false;
   int align = 0;
-  bool thread_storage = false;
+  bool thread_storage = false, intrin_type = false;
   DllStorage dll = DllStorage::None;
   string uuid;
   Tokens type_constraint;

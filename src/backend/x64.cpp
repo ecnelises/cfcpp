@@ -21,8 +21,8 @@ struct X64 : Encoder {
   void modrm(int mod, int reg, int rm) {
     out.u8((mod << 6) | ((reg & 7) << 3) | (rm & 7));
   }
-  void memory(int reg, int base, int disp) {
-    bool short_disp = disp >= -128 && disp <= 127;
+  void memory(int reg, int base, int disp, bool full_disp = false) {
+    bool short_disp = !full_disp && disp >= -128 && disp <= 127;
     modrm(short_disp ? 1 : 2, reg, base);
     if ((base & 7) == 4)
       out.u8(0x24);
@@ -42,10 +42,28 @@ struct X64 : Encoder {
     bytes({0x0f, load ? 0x10u : 0x11u});
     memory(reg, base, offset);
   }
+  // Transfer full SIMD values, including integer lanes, without imposing
+  // alignment on the address supplied by the caller. These operands use
+  // RAX or RSP as their base and only the low six vector registers.
+  void vector_memory(bool load, int reg, int base, int offset, int width) {
+    if (width == 16)
+      out.u8(0x0f); // MOVUPS
+    else if (width == 32)
+      bytes({0xc5, 0xfc}); // VEX.256 VMOVUPS
+    else
+      bytes({0x62, 0xf1, 0x7c, 0x48}); // EVEX.512 VMOVUPS
+    out.u8(load ? 0x10 : 0x11);
+    // EVEX disp8 is scaled by the tuple size, not a byte displacement.
+    memory(reg, base, offset, width == 64);
+  }
   void aggregate(bool load, const Param &p, int base, int offset = 0) {
     for (auto mask = p.lanes; mask; mask &= mask - 1) {
-      fp_stack(load, std::countr_zero(mask), offset, p.element, base);
-      offset += size(p.element);
+      int reg = std::countr_zero(mask);
+      if (p.vector_bytes)
+        vector_memory(load, reg, base, offset, p.vector_bytes);
+      else
+        fp_stack(load, reg, offset, p.element, base);
+      offset += p.element_size();
     }
   }
   void get(int v, int reg = ax) { stack(true, reg, frame.value[v]); }
@@ -194,7 +212,9 @@ struct X64 : Encoder {
     auto &in = frame.incoming;
     if (target.os == Target::Windows) {
       bytes({0x48, 0x8d});
-      memory(ax, bp, 16 + int(in.args.size()) * 8);
+      int fixed =
+          int(in.args.size()) - int(frame.fn.vector_call.register_result());
+      memory(ax, bp, 16 + fixed * 8);
       stack(false, ax, 0, cx);
       return;
     }
@@ -240,7 +260,9 @@ struct X64 : Encoder {
     if (frame.register_save >= 0) {
       if (target.os == Target::Windows) {
         constexpr int gp[] = {1, 2, 8, 9};
-        for (int i = int(frame.incoming.args.size()); i < 4; ++i)
+        int fixed = int(frame.incoming.args.size()) -
+                    int(frame.fn.vector_call.register_result());
+        for (int i = fixed; i < 4; ++i)
           stack(false, gp[i], 16 + 8 * i, bp);
       } else {
         constexpr int gp[] = {7, 6, 2, 1, 8, 9};
@@ -255,10 +277,16 @@ struct X64 : Encoder {
         auto &p = frame.incoming.args[x.imm];
         int to = frame.value[x.dst];
         if (p.lanes) {
+          // The frame is 16-byte aligned. Round a wide vector's private
+          // home up inside the extra space reserved for that parameter.
+          bytes({0x48, 0x8d}); // lea rax,[rsp+home+padding]
+          memory(ax, sp, p.home + p.padding());
+          if (p.padding()) {
+            bytes({0x48, 0x83, 0xe0}); // and rax,-alignment
+            out.u8(-p.vector_bytes);
+          }
           if (x.imm || !frame.fn.vector_call.register_result())
-            aggregate(false, p, sp, p.home);
-          bytes({0x48, 0x8d}); // lea rax,[rsp+home]
-          memory(ax, sp, p.home);
+            aggregate(false, p, ax);
           save(x.dst);
         } else if (p.reg == -1) {
           stack(true, ax, 16 + p.stack, bp);
@@ -320,7 +348,7 @@ struct X64 : Encoder {
       } else if (p.fp) {
         fp_stack(true, p.reg, frame.value[a], types[a]);
         if (win && x.extra)
-          get(a, win_regs[i]);
+          get(a, win_regs[i - result]);
       } else
         get(a, p.reg);
     }
