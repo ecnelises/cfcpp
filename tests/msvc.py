@@ -67,7 +67,9 @@ def check_type_headers(compiler, reference):
                             ("msvc_literal_width.cpp", ["-fms-extensions"]),
                             ("msvc_traits.cpp", sdk), ("msvc_utility.cpp", sdk),
                             ("msvc_compare.cpp", sdk), ("msvc_tuple.cpp", sdk),
-                            ("msvc_intrin.cpp", sdk), ("msvc_limits.cpp", sdk)):
+                            ("msvc_intrin.cpp", sdk), ("msvc_limits.cpp", sdk),
+                            ("msvc_interlocked.cpp", sdk),
+                            ("msvc_containers.cpp", [*sdk, "-lmsvcprt"])):
             source = directory / name
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
@@ -575,7 +577,7 @@ if __name__ == "__main__":
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
     check_type_headers(args.compiler.resolve(), args.reference)
-    print("29 compiler and installed Microsoft C++ header executions passed")
+    print("35 compiler and installed Microsoft C++ header executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_initializer_list.cpp")
     print("8 mixed x64 initializer_list executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_novtable.cpp")

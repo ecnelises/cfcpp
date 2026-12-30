@@ -599,6 +599,44 @@ int main() { return f("%d", 42); }
                      "void f(char *) __attribute__((format(printf, 1, 0), unknown));"):
             tool("", "-fsyntax-only", "-", input=text, ok=False)
 
+    def test_ms_atomic_declarations(self):
+        source = """
+extern "C" long _InterlockedExchangeAdd(volatile long *, long);
+extern "C" short _InterlockedCompareExchange16(volatile short *, short, short);
+extern "C" int __iso_volatile_load32(const volatile int *);
+extern "C" void __iso_volatile_store32(volatile int *, int);
+extern "C" void _ReadWriteBarrier();
+long test(volatile long *n, volatile short *s, volatile int *p) {
+  __iso_volatile_store32(p, __iso_volatile_load32(p));
+  _ReadWriteBarrier();
+  _InterlockedCompareExchange16(s, 3, 0);
+  return _InterlockedExchangeAdd(n, 1);
+}
+"""
+        wrong = """
+extern "C" long _InterlockedExchangeAdd(volatile int *, long);
+long _InterlockedIncrement(volatile long *);
+extern "C" long _InterlockedDecrement(volatile long *) { return 42; }
+extern "C" int __iso_volatile_load32(const int *);
+extern "C" void __iso_volatile_store32(volatile int *, unsigned);
+long test(volatile long *n, int *p) {
+  __iso_volatile_store32(p, __iso_volatile_load32(p));
+  return _InterlockedExchangeAdd(p, 3) + _InterlockedIncrement(n) + _InterlockedDecrement(n);
+}
+"""
+        def operations(source, *extra):
+            raw = tool("fe", "--target=x86_64-windows-msvc", *extra, "-", input=source)
+            ir = json.loads(tool("opt", "-O2", "-", input=raw))
+            return [op["op"] for fn in ir["functions"] for op in fn["code"]
+                    if op["op"].startswith("atomic_") or op["op"] == "x86_hint"
+                    or op.get("volatile")]
+
+        self.assertEqual(operations(source), [])
+        self.assertEqual(operations(wrong, "-fms-extensions"), [])
+        self.assertEqual(operations(source, "-fms-extensions"),
+                         ["load", "store", "x86_hint", "atomic_compare",
+                          "atomic_load", "atomic_compare"])
+
     def test_windows_fastfail(self):
         declarations = 'extern "C" void __fastfail(unsigned);'
         invoke = 'extern "C" void stop(unsigned n) { __fastfail(n); }'

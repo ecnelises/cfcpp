@@ -300,4 +300,112 @@ int Lower::atomic_expression(Expr e) {
   b.mark(done);
   return same;
 }
+
+// Lower only direct calls to the C declarations from the Microsoft
+// headers. The caller has already selected the overload and evaluated
+// the converted arguments. A zero result still denotes a handled void
+// operation, distinct from an unrecognized signature.
+std::optional<int> Lower::windows_atomic(string_view symbol, Ty result,
+                                         const Types &params,
+                                         const vector<int> &args) {
+  auto &types = ctx.types;
+  if (symbol == "_ReadWriteBarrier" || symbol == "_ReadBarrier" ||
+      symbol == "_WriteBarrier") {
+    if (result == types[K::Void] && params.empty())
+      return b.emit(ir::X86Hint, ir::Void, {}, int(ir::X86HintKind::Barrier));
+    return std::nullopt;
+  }
+  if (symbol.starts_with("__iso_volatile_")) {
+    symbol.remove_prefix(string_view("__iso_volatile_").size());
+    bool read = symbol.starts_with("load");
+    if (!read && !symbol.starts_with("store"))
+      return std::nullopt;
+    symbol.remove_prefix(read ? 4 : 5);
+    auto k = symbol == "8"    ? K::Char
+             : symbol == "16" ? K::Short
+             : symbol == "32" ? K::Int
+             : symbol == "64" ? K::LLong
+                              : K::Void;
+    if (k == K::Void || params.size() != (read ? 1u : 2u))
+      return std::nullopt;
+    auto t = types[k];
+    auto cv = types.qualify(t, read, true);
+    if (params[0] != types.ptr(cv))
+      return std::nullopt;
+    if (read && result == t)
+      return load(args[0], cv);
+    if (!read && result == types[K::Void] && params[1] == t) {
+      store(args[0], args[1], cv);
+      return 0;
+    }
+    return std::nullopt;
+  }
+
+  bool lower = symbol.starts_with("_interlocked");
+  if ((!lower && !symbol.starts_with("_Interlocked")) || params.empty())
+    return std::nullopt;
+  symbol.remove_prefix(string_view("_Interlocked").size());
+  // intrin.h also declares the lower-case 64-bit entry points.
+  if (lower && !symbol.ends_with("64"))
+    return std::nullopt;
+  Ty type = types[K::Long];
+  if (symbol.ends_with("Pointer")) {
+    type = types.ptr(types[K::Void]);
+    symbol.remove_suffix(7);
+  } else if (symbol.ends_with("64") || symbol.ends_with("16")) {
+    type = types[symbol.ends_with("64") ? K::LLong : K::Short];
+    symbol.remove_suffix(2);
+  } else if (symbol.ends_with("8")) {
+    type = types[K::Char];
+    symbol.remove_suffix(1);
+  }
+  if (result != type ||
+      params.front() != types.ptr(types.qualify(type, false, true)))
+    return std::nullopt;
+  for (size_t i = 1; i < params.size(); ++i)
+    if (params[i] != type)
+      return std::nullopt;
+  int address = args.front();
+  auto t = type->ir_type();
+  if (!lower && symbol == "CompareExchange" && args.size() == 3)
+    // MSVC takes the exchange value before the comparand.
+    return b.emit(ir::AtomicCompare, t, {address, args[2], args[1]});
+  if (symbol == (lower ? "exchange" : "Exchange") && args.size() == 2)
+    return b.emit(ir::AtomicExchange, t, args);
+  if (type->ptr())
+    return std::nullopt;
+
+  bool increment = symbol == (lower ? "increment" : "Increment");
+  bool decrement = symbol == (lower ? "decrement" : "Decrement");
+  bool after = increment || decrement;
+  ir::Op op;
+  int operand;
+  if (after && type->k != K::Char && args.size() == 1) {
+    op = increment ? ir::Add : ir::Sub;
+    operand = b.literal(1, t);
+  } else if (args.size() == 2) {
+    if (symbol == (lower ? "exchangeadd" : "ExchangeAdd"))
+      op = ir::Add;
+    else if (symbol == (lower ? "and" : "And"))
+      op = ir::BitAnd;
+    else if (symbol == (lower ? "or" : "Or"))
+      op = ir::BitOr;
+    else if (symbol == (lower ? "xor" : "Xor"))
+      op = ir::BitXor;
+    else
+      return std::nullopt;
+    operand = args[1];
+  } else
+    return std::nullopt;
+  // The CAS loop recomputes only the new bit pattern after contention.
+  // Increment/decrement return that new value, fetch operations the old.
+  auto retry = b.label(), done = b.label();
+  b.mark(retry);
+  int old = b.emit(ir::AtomicLoad, t, {address});
+  int next = b.emit(op, t, {old, operand});
+  int observed = b.emit(ir::AtomicCompare, t, {address, old, next});
+  b.branch(b.emit(ir::Eq, ir::Bool, {observed, old}), done, retry);
+  b.mark(done);
+  return after ? next : old;
+}
 } // namespace cf::front

@@ -715,6 +715,11 @@ def check_ucrt_threads(driver, exe, target):
             run(driver, target, *order, level, source, "-o", exe)
             run(exe, expected=42)
 
+    for level in ("-O0", "-O2"):
+        run(driver, target, "-fms-extensions", "-DTEST_CONTENTION", level,
+            source.with_name("msvc_interlocked.cpp"), "-o", exe)
+        run(exe, expected=42)
+
 
 def check_service_headers(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi/windows_services.cpp"

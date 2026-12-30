@@ -170,6 +170,9 @@ struct Lower {
   int exception_state();
   int exception_operation(Expr e);
   int atomic_expression(Expr e);
+  std::optional<int> windows_atomic(string_view symbol, Ty result,
+                                    const Types &params,
+                                    const vector<int> &args);
   int variable_arguments(Expr e);
   void try_block(Expr e);
   void throw_expression(Expr e);
