@@ -665,6 +665,36 @@ long test(volatile long *n, int *p) {
                 body = next(f["code"] for f in ir["functions"] if f["name"] == "stop")
                 self.assertFalse(any(op["op"] == "trap" and op.get("args") for op in body))
 
+    def test_windows_vector_declarations(self):
+        vector = """
+union __declspec(intrin_type) __declspec(align(16)) __m128i { int words[4]; };
+extern "C" int _mm_movemask_epi8(__m128i);
+extern "C" int mask(__m128i v) { return _mm_movemask_epi8(v); }
+"""
+        scan = """
+extern "C" unsigned char _BitScanForward(unsigned long*, unsigned long);
+extern "C" unsigned char scan(unsigned long *p, unsigned long m) {
+    return _BitScanForward(p, m);
+}
+"""
+        for abi in ("gnu", "msvc"):
+            def ops(source, fn, *opts):
+                module = json.loads(tool("fe", "--target=x86_64-windows-" + abi,
+                                         *opts, "-", input=source))
+                body = next(f["code"] for f in module["functions"] if f["name"] == fn)
+                return [op["op"] for op in body]
+
+            ms = "-fms-extensions"
+            self.assertIn("ctz", ops(scan, "scan", ms))
+            self.assertIn("call", ops(scan, "scan"))
+            self.assertIn("call", ops(scan.replace("unsigned long);", "unsigned int);"),
+                                      "scan", ms))
+            self.assertNotIn("call", ops(vector, "mask", ms))
+            for source in (vector.replace("__declspec(intrin_type)", ""),
+                           vector.replace("words[4]", "words[8]"),
+                           vector.replace("__m128i);", "__m128i) { return 42; }")):
+                self.assertIn("call", ops(source, "mask", ms))
+
     def test_ms_intrinsic_declarations(self):
         flag = "--target=x86_64-windows-msvc"
         declarations = """

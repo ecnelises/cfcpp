@@ -69,7 +69,9 @@ def check_type_headers(compiler, reference):
                             ("msvc_compare.cpp", sdk), ("msvc_tuple.cpp", sdk),
                             ("msvc_intrin.cpp", sdk), ("msvc_limits.cpp", sdk),
                             ("msvc_interlocked.cpp", sdk),
-                            ("msvc_containers.cpp", [*sdk, "-lmsvcprt"])):
+                            ("msvc_containers.cpp", [*sdk, "-lmsvcprt"]),
+                            ("msvc_vector_ops.cpp", sdk),
+                            ("msvc_strings.cpp", [*sdk, "-lmsvcprt"])):
             source = directory / name
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
@@ -80,6 +82,16 @@ def check_type_headers(compiler, reference):
                 run(compiler, "--target=x86_64-windows-msvc", "-std=c++20", level,
                     *extra, source, "-o", exe)
                 run(exe, expected=42)
+        # These Microsoft headers expect explicit x64 and native wchar_t
+        # markers even for a client using the GNU C++ ABI. Keep the driver
+        # defaults and exercise only C declarations in this configuration.
+        for level in ("-O0", "-O2"):
+            exe = executable("vector-gnu")
+            run(compiler, "--target=x86_64-windows-gnu", "-std=c++20", level, *sdk,
+                "-D_M_X64=100", "-D_M_AMD64=100", "-D_WCHAR_T_DEFINED=1",
+                "-D_NATIVE_WCHAR_T_DEFINED=1", directory / "msvc_vector_ops.cpp",
+                "kernel32.lib", "-o", exe)
+            run(exe, expected=42)
         # The ordinary cl comparison for this run-time query is recorded
         # separately by the conformance runner. Keep the same source and
         # the same expected result with Microsoft's headers under cfcpp.

@@ -770,6 +770,12 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     auto &params = signature->params;
     if (auto op = windows_atomic(symbol, ret, params, args))
       return *op;
+    if (!eval)
+      if (auto op = windows_vector(symbol, ret, params, args)) {
+        if (materialize)
+          temps.push_back({destination, ret, e});
+        return *op;
+      }
     if (symbol == "__fastfail" && ret == ty[K::Void] && params.size() == 1 &&
         params.front() == ty[K::UInt])
       return b.emit(ir::Trap, ir::Void, std::move(args));
