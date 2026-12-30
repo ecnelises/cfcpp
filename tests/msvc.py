@@ -181,6 +181,7 @@ def check_definition_sections(compiler, reference):
 extern "C" {
 int cf_live = 10, cf_dead = 15;
 static int local = 9;
+char cf_marker[] = "cfcpp unreferenced data contribution";
 int *cf_ref = &cf_live;
 static int helper() { return ++local; }
 int cf_unused() { return ++cf_dead; }
@@ -203,6 +204,19 @@ int cf_probe() { return helper() + *cf_ref + 22; }
                 assert all(n in names for n in (b"cf_probe", b"cf_ref", b"cf_live")), flags
                 for name in (b"cf_unused", b"cf_dead"):
                     assert (name in names) == (ref == "NOREF"), (flags, ref, name)
+                # Check the driver mapping separately from the cl link above.
+                # Conflicting requests use the last setting.
+                exe = executable("driver")
+                keep = ref == "NOREF"
+                if cl:
+                    options = ["/Fe" + exe.name, "/link", "/OPT:REF" if keep else "/OPT:NOREF",
+                               "/opt:" + ref.lower()]
+                else:
+                    choices = ["-Wl,--gc-sections", "-Wl,--no-gc-sections"]
+                    options = ["-o", exe, *(choices if keep else choices[::-1])]
+                run(compiler, *flags, "defs.obj", "client.obj", *options)
+                run(exe, expected=42)
+                assert (b"cfcpp unreferenced data contribution" in exe.read_bytes()) == keep
 
             # A separately compiled duplicate must still be a link error.
             for decl in ("int cf_probe() { return 1; }", "int cf_live = 11;"):

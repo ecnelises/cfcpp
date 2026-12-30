@@ -75,6 +75,7 @@ string usage() {
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   --gc-ir [--keep-symbol=name]  keep definitions reachable from the program entry
   -ffunction-sections  -fdata-sections  package individual COFF definitions
+  -Wl,--gc-sections  -Wl,--no-gc-sections  choose section retention at link time
   -fsyntax-only  --tokens  --scan-deps  -D key=value  -U key
   -include file  -I dir  -isystem dir  -idirafter dir  -nostdinc
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
@@ -258,6 +259,8 @@ Result<void> Options::parse(int count, char **raw) {
       function_sections = a == "-ffunction-sections";
     } else if (a == "-fdata-sections" || a == "-fno-data-sections") {
       data_sections = a == "-fdata-sections";
+    } else if (a == "-Wl,--gc-sections" || a == "-Wl,--no-gc-sections") {
+      gc_sections = a == "-Wl,--gc-sections";
     } else if (a == "--gc-ir") {
       gc_ir = true;
     } else if (a.starts_with("--keep-symbol=")) {
@@ -424,6 +427,10 @@ Result<void> Options::parse(int count, char **raw) {
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");
+  if (gc_sections && (action != Action::Link || (target.os != Target::Windows &&
+                                                 target.os != Target::Linux)))
+    return failure("section retention requires a Windows or Linux link",
+                   "E.driver.sections");
   if (pe_link && (action != Action::Link || !target.windows_x64()))
     return failure("PE linker options require a Windows x64 link",
                    "E.driver.pe");

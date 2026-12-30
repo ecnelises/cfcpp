@@ -329,6 +329,8 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
             entry("_start"),
             "-z",
             "noexecstack"};
+    if (opt.gc_sections)
+      args.push_back(*opt.gc_sections ? "--gc-sections" : "--no-gc-sections");
     if (!opt.sysroot.empty())
       args.push_back("--sysroot=" + opt.sysroot.string());
     if (hosted && (!cross || !opt.sysroot.empty())) {
@@ -450,6 +452,8 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
             fs::path(pe_linker).stem() == "link" ? "/Brepro" : "/timestamp:0",
             t.arch == Target::X64 ? "/machine:x64" : "/machine:arm64",
             "/out:" + path};
+    if (opt.gc_sections)
+      args.push_back(*opt.gc_sections ? "/opt:ref" : "/opt:noref");
     if (opt.stack_reserve)
       args.push_back("/stack:" + to_string(opt.stack_reserve));
     if (!opt.windows_manifest.empty()) {

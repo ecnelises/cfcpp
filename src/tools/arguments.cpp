@@ -61,7 +61,16 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
         out.push_back("--stack-reserve=" + value);
       else if (key == "INCREMENTAL")
         out.push_back("/incremental:" + value);
-      else if (key != "MACHINE" || (value != "x64" && value != "X64"))
+      else if (key == "OPT") {
+        for (auto &c : value)
+          if (c >= 'a' && c <= 'z')
+            c += 'A' - 'a';
+        if (value != "REF" && value != "NOREF")
+          return failure("unsupported linker option '" + arg + "'",
+                         "E.driver.cl");
+        out.push_back(value == "REF" ? "-Wl,--gc-sections"
+                                     : "-Wl,--no-gc-sections");
+      } else if (key != "MACHINE" || (value != "x64" && value != "X64"))
         return failure("unsupported linker option '" + arg + "'",
                        "E.driver.cl");
       continue;

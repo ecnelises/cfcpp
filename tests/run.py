@@ -57,6 +57,18 @@ class Driver(unittest.TestCase):
         self.assertIn("E.driver.pe", tool("", "--driver-mode=cl", "a.obj", "/link",
                                           "/INCREMENTAL:YES", ok=False))
 
+    def test_section_retention_flags(self):
+        for target in ("vm", "aarch64-darwin"):
+            error = tool("", "--target=" + target, "-Wl,--gc-sections", "missing.o", ok=False)
+            self.assertIn("E.driver.sections", error)
+        error = tool("", "--target=x86_64-windows-msvc", "-Wl,--no-gc-sections",
+                     "-c", "-", ok=False)
+        self.assertIn("E.driver.sections", error)
+        error = tool("", "--driver-mode=cl", "a.obj", "/link", "/OPT:REF,ICF", ok=False)
+        self.assertIn("E.driver.cl", error)
+        error = tool("", "-Wl,--gc-sections,--unknown", "a.obj", ok=False)
+        self.assertIn("unknown option", error)
+
     def test_explicit_windows_target(self):
         old = "x86_64-windows"
         gnu = old + "-gnu"
