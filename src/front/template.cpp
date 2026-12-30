@@ -2173,6 +2173,17 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     }
   };
   skip_attributes(true);
+  // A member class template has a second template-head. Retain it for
+  // replay in the enclosing specialization, but look through it when
+  // finding the class name before a base-clause or a final specifier.
+  const auto inner = pos;
+  if (!owner && !def.params.empty() && is("template") && is("<", 1)) {
+    ++pos;
+    template_args();
+    if (is("requires"))
+      requires_clause();
+    skip_attributes();
+  }
   def.record = !abbreviated && (is("struct") || is("class") || is("union"));
   // An elaborated type can also begin the result type of a function
   // template or the declared type of a variable template.
@@ -2205,6 +2216,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     }
     def.record = is("{") || is(":") || is("final") || is(";") || is("[");
     pos = saved;
+  }
+  if (pos != inner && (!def.record || !dependent_member)) {
+    pos = inner;
+    def.record = false;
   }
   def.alias = is("using");
   if (heads > 0 && !def.params.empty() && !def.record)
@@ -2251,7 +2266,20 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         bool prev;
         ~RestoreDecl() { slot = prev; }
       } restore_decl{specialization_declarator, prev_decl};
-      name = qualified_id();
+      Qualifier target;
+      name = qualified_id(false, nullptr, nullptr, &target);
+      // [temp.mem] A qualified member class template definition still
+      // belongs to the class that declared it. Replay in its scope just
+      // like a member function template, even for a non-dependent owner.
+      if (!owner && def.record && !heads && !def.params.empty() && !is("<") &&
+          target.type && target.type->object()) {
+        if (is(";"))
+          diagnostic(
+              loc,
+              "out-of-class declaration of a member class must be a definition",
+              "E.member.definition");
+        qualified_member = true;
+      }
     }
     raw_name = name;
     if (pos > first + 1) {

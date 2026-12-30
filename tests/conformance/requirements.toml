@@ -8660,3 +8660,19 @@ support = "partial"
 positive = ["language/operator-specialization-member", "language/operator-specialization-shift-member", "language/operator-specialization-call-member", "language/operator-specialization-sub-member", "language/operator-specialization-less-member", "language/operator-specialization-free", "language/operator-specialization-ordinary"]
 negative = ["diagnostics/operator-specialization-missing-head", "diagnostics/operator-specialization-conflict", "diagnostics/operator-specialization-partial"]
 boundary = ["language/operator-specialization-member-empty", "language/operator-specialization-call-deduced", "language/operator-specialization-free-empty", "language/operator-specialization-ordinary-empty"]
+
+[member-class-template-owner]
+clause = "temp.mem"
+claim = "Preserve the declaring class, access, defaults and point of declaration when defining a member class template outside a concrete owner."
+support = "partial"
+positive = ["language/member-class-scope-base", "language/member-class-scope-qualified", "language/member-class-scope-alias", "language/member-class-scope-template-base", "language/member-class-scope-protected", "language/member-class-scope-private-base", "language/member-class-scope-default", "language/member-class-scope-namespace", "language/member-class-scope-shadow", "language/member-class-scope-nested", "language/member-class-scope-full-specialization", "language/member-class-scope-private-member", "language/member-class-scope-friend", "language/member-class-scope-field", "language/member-class-scope-body", "language/member-class-scope-final"]
+negative = ["diagnostics/member-class-scope-hidden", "diagnostics/member-class-scope-unrelated", "diagnostics/member-class-scope-namespace", "diagnostics/member-class-scope-missing", "diagnostics/member-class-scope-unused", "diagnostics/member-class-scope-no-definition", "diagnostics/member-class-scope-unspecialized", "diagnostics/member-class-scope-redefinition"]
+boundary = ["language/member-class-scope-delayed", "language/member-class-scope-type-only", "language/member-class-scope-alias-owner", "language/member-class-scope-partial"]
+
+[member-class-template-heads]
+clause = "temp.mem"
+claim = "Parse two template-heads in an out-of-class definition of a nested class template and bind both parameter scopes when replaying a definition with bases."
+support = "partial"
+positive = ["language/member-class-scope-outer-base", "language/member-class-scope-early-pointer", "language/member-class-scope-existing", "language/member-class-scope-distinct", "language/member-class-scope-inner-default", "language/member-class-scope-rename", "language/member-class-scope-outer-default", "language/member-class-scope-outer-final", "language/member-class-scope-intermediate"]
+negative = ["diagnostics/member-class-scope-outer-private", "diagnostics/member-class-scope-outer-parameter", "diagnostics/member-class-scope-outer-absent", "diagnostics/member-class-scope-outer-duplicate", "diagnostics/member-class-scope-outer-forward", "diagnostics/member-class-scope-outer-single"]
+boundary = ["language/member-class-scope-ordinary", "language/member-class-scope-non-type", "language/member-class-scope-pack"]

@@ -309,7 +309,9 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
   auto name = label.substr(0, label.find('<'));
   current.names[name] = current.names[label] = type;
   auto source = def.tokens;
-  bool member_class = def.head && def.head->record;
+  // A second template-head must be replayed as a member template. Only
+  // ordinary nested classes are completed by the record parser here.
+  bool member_class = !def.templated && def.head && def.head->record;
   if (def.templated || member_class) {
     source.erase(source.begin() + def.qualifier, source.begin() + def.member);
   } else {

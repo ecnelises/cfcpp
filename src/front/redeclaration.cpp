@@ -2336,6 +2336,7 @@ bool Parser::merge_redeclaration(Template &def,
         def.name = previous->name;
         def.first_declaration = previous->first_declaration;
         def.declared_at = previous->declared_at;
+        def.access = previous->access;
         def.template_name = previous->template_name;
         def.exported = previous->exported;
         def.interface_template |= previous->interface_template;
@@ -2345,6 +2346,9 @@ bool Parser::merge_redeclaration(Template &def,
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;
     }
+    if (external_member && def.owner && def.owner->complete && def.record)
+      diagnostic(loc, "no matching declaration for '" + def.name + "'",
+                 "E.member.definition");
   }
   if (def.record || def.alias || (def.variable && !def.is_concept))
     check_defaults(def, loc);
