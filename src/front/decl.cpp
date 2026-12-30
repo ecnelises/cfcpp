@@ -2800,14 +2800,21 @@ void Parser::function_body(Function *f) {
   auto old_self = self;
   fn = f;
   StatementContext body_context{statements};
-  // Local classes and non-generic closures can themselves be contained
-  // in the templated entity whose body is being instantiated.
+  // [stmt.if] A lambda in a class template, default argument or
+  // exception specification can be instantiated without an enclosing
+  // function. The opening brace retains the lexical template context
+  // even when operator() has a synthesized declarator.
   for (auto host = f; host;
-       host = host->owner ? host->owner->enclosing_function : nullptr)
-    if (host->instantiated && !host->explicit_specialization) {
+       host = host->owner ? host->owner->enclosing_function : nullptr) {
+    if (host->explicit_specialization)
+      break;
+    if (host->instantiated ||
+        (host->owner && host->owner->lambda &&
+         !host->owner->enclosing_function && peek().lookup_epoch)) {
       body_context.templated = true;
       break;
     }
+  }
   auto enclosing_ns = ns;
   if (!f->owner && !friend_class && f->name.contains("::")) {
     auto declared_in = scope_of(f->name);

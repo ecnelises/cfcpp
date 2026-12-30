@@ -8542,3 +8542,11 @@ support = "partial"
 positive = ["templates/lookup-fixed-range", "templates/lookup-fixed-range-cast", "templates/lookup-fixed-range-condition", "templates/lookup-fixed-range-global", "templates/lookup-fixed-range-local", "templates/lookup-fixed-range-call", "templates/lookup-fixed-range-address", "templates/lookup-fixed-range-coincidence", "templates/lookup-fixed-range-deleted", "templates/lookup-fixed-expansion", "templates/lookup-fixed-expansion-deleted"]
 negative = ["diagnostics/lookup-fixed-range-dependent-delete", "diagnostics/lookup-fixed-expansion-dependent-delete"]
 boundary = ["templates/lookup-fixed-range-dependent", "templates/lookup-fixed-range-dependent-cast", "templates/lookup-fixed-expansion-dependent"]
+
+[constexpr-if-lambda-template-context]
+clause = "stmt.if"
+claim = "Discard an unselected constexpr if substatement while instantiating a non-generic lambda inside a templated entity, including class definitions, default arguments and exception specifications."
+support = "partial"
+positive = ["language/if-lambda-context-assertion", "language/if-lambda-context-nested", "language/if-lambda-context-closure", "language/if-lambda-context-partial", "language/if-lambda-context-default", "language/if-lambda-context-parameter", "language/if-lambda-context-noexcept", "language/if-lambda-context-variable", "language/if-lambda-context-field", "language/if-lambda-context-static"]
+negative = ["diagnostics/if-lambda-context-selected", "diagnostics/if-lambda-context-concrete", "diagnostics/if-lambda-context-global", "diagnostics/if-lambda-context-specialization", "diagnostics/if-lambda-context-specialized-function"]
+boundary = ["language/if-lambda-context-local", "language/if-lambda-context-method", "language/if-lambda-context-function"]
