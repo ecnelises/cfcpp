@@ -41,8 +41,9 @@ $bin = (Resolve-Path build-win/bin).Path
 ```
 
 Use `cfcpp --driver-mode=cl` with the mode switch first to get the same
-parser as `cfcpp-cl`. The ordinary driver treats slash-prefixed paths as
-filenames. The target selects layout, mangling and runtime conventions.
+parser as `cfcpp-cl`. The ordinary driver interprets slash-prefixed paths
+as filenames except for the two [CMake link options](#building-a-cmake-project)
+below. The target selects layout, mangling and runtime conventions.
 The driver mode selects the command syntax.
 
 | Purpose | Ordinary driver | CL mode |
@@ -53,6 +54,8 @@ The driver mode selects the command syntax.
 | Forced includes | `-include file`, `--include=file` | `/FIfile`, `/FI file` |
 | Check or preprocess | `-fsyntax-only`, `-E` | `/Zs`, `/E`, `/EP` |
 | Objects and programs | `-c -o file.obj`, `-o file.exe` | `/c /Fofile.obj`, `/Fefile.exe` |
+| COFF sections | `-ffunction-sections`, `-fdata-sections` | `/Gy`, `/Gw` |
+| Linker section removal | `-Wl,--gc-sections`, `-Wl,--no-gc-sections` | `/link /OPT:REF`, `/link /OPT:NOREF` |
 | Shared libraries | `-shared`, `--implib=file.lib` | `/LD`, `/link /IMPLIB:file.lib` |
 | Dependencies | `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP` | `/showIncludes` |
 
@@ -68,7 +71,8 @@ The ordinary driver also accepts `-std=c++2a`, `-std=c++2b` and
 CL mode accepts an existing output directory with a trailing separator
 after `/Fo`. Use `/Fo` with `/c` and `/Fe` when linking. Supply
 `/link` options last. The subset includes `/OUT`, `/LIBPATH`,
-`/IMPLIB`, `/STACK`, `/MACHINE:X64` and `/DLL`.
+`/IMPLIB`, `/STACK`, `/MACHINE:X64`, `/INCREMENTAL:NO`, `/OPT:REF`,
+`/OPT:NOREF` and `/DLL`.
 
 CL mode enables `-fms-extensions` and searches directories from `INCLUDE`
 after the target headers on Windows unless `/X`, `-nostdinc` or a sysroot
@@ -144,6 +148,31 @@ for the builtin. These local trials ran alongside other builds. The
 [large sequence case](../tests/conformance/cases/library/intseq-generate-large.cpp)
 also checks execution and constant evaluation.
 
+The [installed-header tests](../tests/msvc.py) also cover
+[limits](../tests/abi/msvc_limits.cpp), [atomic intrinsics](../tests/abi/msvc_interlocked.cpp),
+[containers](../tests/abi/msvc_containers.cpp) and
+[strings](../tests/abi/msvc_strings.cpp). The container and string clients
+use `-lmsvcprt`. They exercise vector construction, ranges, shared and
+weak ownership, atomics, string views and character traits. The Microsoft
+`initializer_list` layout uses a pair of pointers. The GNU layout uses a
+pointer and a count. The [interchange test](../tests/abi/msvc_initializer_list.cpp)
+exchanges initializer lists with cl in both directions.
+
+Windows extension mode accepts Microsoft width suffixes, including in
+preprocessor expressions, and the C++20 forms of static lambdas and
+omitted parameter lists used by these headers. The `novtable` attribute
+suppresses the annotated class's own constructor and destructor vptr
+writes. The derived class still installs its own vptr. The `__fastfail`
+path passes the code in ECX and emits `int 29h`. This path was inspected
+in object code without triggering a fail-fast termination.
+
+The [vector operations](../tests/abi/msvc_vector_ops.cpp) include
+unaligned loads and stores, splats, comparisons and byte masks on
+128- and 256-bit integer vectors. The implementation lowers these
+operations to scalar CFIR. Tests also cover 32- and 64-bit forward and
+reverse bit scans. Passing these clients does not imply complete SIMD
+instruction selection or support for arbitrary Microsoft headers.
+
 The [run-time member check](../tests/conformance/cases/library/member-relation-runtime.cpp)
 is a separate comparison. With the installed Microsoft headers cfcpp
 returned 42 in C++20, C++23 and C++26 at both optimization levels.
@@ -212,18 +241,60 @@ cmake -S ../app -B build-win/app -G Ninja --toolchain "$toolchain" "-DCMAKE_CXX_
 cmake --build build-win/app --parallel 2
 ```
 
-CMake can report an unknown compiler ID. Its compiler and ABI probes
-remain enabled. The toolchain supplies C++20, C++23 and C++26 standard
-flags and Make-style dependency files. On Windows it uses `lib.exe`
-or `llvm-lib.exe` to create COFF archives, respecting custom archive
-rules. The [Ninja test](../tests/driver_cmake.py) links a two-source
-executable against a static library with spaces in its name and forces
-response files on Windows. It edits headers of the executable and library
-separately and checks object and archive timestamps. All six edition and
-x64 ABI combinations returned 42, 42, 44, 46 and 46, including two
-no-op rebuilds.
-An arbitrary Visual Studio solution, a project dispatching on compiler ID,
-a CMake module build and the entire LLVM project require separate validation.
+The toolchain reads the compiler name and version with `--version --json`.
+CMake still checks that it can compile and link and determines the ABI.
+The file supplies C++20, C++23 and C++26 flags and Make-style dependency
+files. On Windows it uses `lib.exe` or `llvm-lib.exe` for COFF archives
+and respects custom archive rules. To compile C with cl and C++ with
+cfcpp, add `-DCMAKE_C_COMPILER=cl -DCMAKE_BUILD_TYPE=Release` and
+`-DCMAKE_TRY_COMPILE_CONFIGURATION=Release`. Projects that select C++
+options by testing the global CMake variable `MSVC` may still choose
+flags for their C compiler. Check `CMAKE_CXX_COMPILER_ID` for C++.
+
+The [Ninja test](../tests/driver_cmake.py) links a static library with
+spaces in its name and requests response files on Windows. Its
+`--mixed` variant also calls a C function from C++. It checks the driver
+identity and timestamps after editing the headers of the executable
+and library separately. All 12 combinations of project type, edition
+and x64 ABI returned 42, 42, 44, 46 and 46, including two no-op builds.
+The ordinary driver accepts `/machine:x64` and `/incremental:no` for
+Windows x64 links. Neither option selects an ABI. Use `--` before an
+input with one of these spellings.
+
+Use `-ffunction-sections` and `-fdata-sections` or
+[`/Gy`](https://learn.microsoft.com/en-us/cpp/build/reference/gy-enable-function-level-linking?view=msvc-170)
+and [`/Gw`](https://learn.microsoft.com/en-us/cpp/build/reference/gw-optimize-global-data?view=msvc-170)
+to package COFF functions and data separately. The corresponding disable
+flags are `-fno-function-sections`, `-fno-data-sections`, `/Gy-` and
+`/Gw-`. The object tests cover strong, local and weak definitions,
+rebased fixups and the unwind records associated with each function.
+The [cl link tests](../tests/msvc.py) compare the map files with
+`/OPT:REF` and `/OPT:NOREF` and check that duplicate strong definitions
+produce LNK2005. They also check static and thread-local cleanup with
+both link orders.
+The driver maps `-Wl,--gc-sections` and `-Wl,--no-gc-sections` to
+`/OPT:REF` and `/OPT:NOREF` on Windows. The last request takes effect.
+The tests check for an unreferenced byte string in the linked images.
+The separate `--gc-ir` option works before object emission.
+
+#### Google Benchmark
+
+The source was `third-party/benchmark` in LLVM revision
+`f26360f2150e7ff916f2aa5d5fe3ff32d1780c8c`. A frozen cfcpp at
+`56b98276` built the two archives and 30 modern executables for both
+x64 ABIs in C++20, C++23 and C++26 at `-O2`. In each of the six builds
+65 of 66 CTest entries passed. The one extra target, `cxx03`, requested
+C++98 and did not build. Ninja and CTest both returned failure. The cl
+reference build passed its 65 registered tests.
+
+The build enabled upstream tests, disabled dependency downloads and
+GoogleTest-dependent cases, and used the Windows SDK. The toolchain
+mapped the project's C++11 minimum to the selected modern edition and
+kept its explicit C++98 request as `-std=c++98`. Neither C++11 nor C++98
+is a supported cfcpp dialect. The GNU ABI build passed `kernel32.lib`
+explicitly. This exercise covers the tested CMake targets and settings.
+It leaves Visual Studio solutions, project-specific compiler dispatch
+and dependency scanning for standard C++ modules as separate work.
 
 ## Querying x86-64 CPU features
 
@@ -614,8 +685,9 @@ identifiers and matching file digests. The 52 remaining failures at
 `b2890ee2` included unavailable platform headers, premature uses of an
 incomplete JSON key type and access to YAML iterator state. Although
 `APInt.cpp` compiled, a separate link experiment still needed additional
-stream, error reporting and debug definitions. The complete Support
-library and LLVM tools have yet to pass a build and execution test.
+stream, error reporting and debug definitions. Subsequent
+[complete archive builds](#complete-support-and-demangle-archives)
+and [tool runs](#assembling-and-inspecting-llvm-outputs) cover those steps.
 
 At `ccbd5313`, a focused rebuild of `YAMLParser.cpp`, `YAMLTraits.cpp`
 and `Statistic.cpp` produced x64 objects. The qualified iterator friends
@@ -1131,9 +1203,15 @@ CFIR verification and native execution on both Windows ABIs.
 The front end exposes `__sync_synchronize`, `__sync_val_compare_and_swap`,
 `__sync_bool_compare_and_swap`, `__sync_lock_test_and_set` and
 `__sync_lock_release` via `__has_builtin`. The supported integer and
-pointer operations use the same CFIR atomics as the library. The
-[GNU interfaces](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fsync-Builtins.html)
-also include arithmetic operations outside this subset.
+pointer operations use the same CFIR atomics as the library. Both
+[GNU fetch variants](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fsync-Builtins.html)
+cover add, subtract, AND, OR, XOR and NAND. Arithmetic wraps at the
+object width. Pointer increments are measured in bytes. The
+[update tests](../tests/programs/sync-updates.cpp) exercise signed
+and unsigned boundaries, argument evaluation, narrow NAND, pointer
+offsets and contended updates. The compare-exchange loop also supplies
+Microsoft Interlocked arithmetic. The tests do not imply coverage of
+the separate GNU `__atomic_*` family.
 
 Windows `generic_category().message()` derives portable descriptions
 from the [errc list](../lib/c++/include/__cf/errc_values). The

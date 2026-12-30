@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `75c81d9e` has 1,173 entries, 140 implemented and
-1,033 partial. This is a selected subset. The totals apply edition
+test inventory at `bf09fac3` has 1,198 entries, 140 implemented and
+1,058 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 16,179 | 1,572 / 2,464 | 92 | 887 |
-| C++23 | 17,465 | 1,795 / 3,003 | 123 | 926 |
-| C++26 | 20,090 | 2,153 / 3,460 | 137 | 1,033 |
+| C++20 | 16,521 | 1,572 / 2,464 | 92 | 912 |
+| C++23 | 17,807 | 1,795 / 3,003 | 123 | 951 |
+| C++26 | 20,432 | 2,153 / 3,460 | 137 | 1,058 |
 
-There are 20,196 distinct files. A clause label can cover many rules,
+There are 20,538 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,34 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Constant objects, lifetime and template arguments
+
+The following are targeted checks from successive Windows builds. Each
+cfcpp column includes the applicable C++20, C++23 and C++26 cases at
+`-O0` and `-O2` for execution and one check per diagnostic case. The
+separate cl run compares one result per file and edition against the
+same expectations. It does not contribute to any cfcpp total.
+
+| Change | Files | VM | Windows GNU | Windows MSVC | cl matched / attempted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Template template arguments, `0d7dd35d` | 81 | 402/402 | 402/402 | 402/402 | 171/243 |
+| Default initialization of variable templates, `3b2e0ee6` | 67 | 324/324 | 324/324 | 324/324 | 168/201 |
+| Literal types and virtual bases, `56b98276` | 52 | 238/238 | 238/238 | 238/238 | 140/156 |
+| Constant destruction, `cface04d` | 77 | 336/336 | 336/336 | 336/336 | 108/231 |
+| References to subobjects, `bf09fac3` | 65 | 360/360 | 360/360 | 360/360 | 135/195 |
+
+The 342 files add 25 partial review entries. The 4,980 cfcpp outcomes
+span five development builds. The cl runs had 722 matches, 301
+differences and three compiler errors. All three errors were C1001 on
+the same placeholder template argument case, once per edition. For
+constant destruction cl matched all 105 executions and 3 of 126 expected
+diagnostics. For reference binding it matched 126 of 165 executions and
+9 of 30 expected diagnostics. A difference calls for checking the
+source, draft wording, driver mode and implementation independently.
+
+See [constant object evaluation](status.md#constant-objects-and-reference-lifetimes)
+for the implementation and remaining limits.
 
 ## Variable templates and separate compilation on Windows
 

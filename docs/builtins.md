@@ -6,10 +6,11 @@ operation. The [audit](../tests/builtin_audit.py) runs with
 `make regression` and records the first frontend source location and the
 number of expanded uses per edition. It fails on new unclassified entries,
 duplicate classifications, missing dispatch or library entries with
-no observed header use in any edition. Two additional probes translate
-the x86-64 `<cpuid.h>` wrapper and the public `__builtin_frame_address`
-extension in each edition. The JSON lists their targets and uses separately
-under `supplemental`.
+no observed header use in any edition. Another 34 probes cover the
+x86-64 `<cpuid.h>` wrapper, `__builtin_frame_address`, floating-point
+constants and string and memory builtins. The JSON reports the targets
+and uses separately under `supplemental`. The probes are outside the
+81-operation count in the table below.
 
 ## Current boundary
 

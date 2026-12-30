@@ -102,8 +102,10 @@ The [variable template checks](standards.md#variable-templates-and-separate-comp
 cover both Windows targets and the VM. Cross-module instantiation
 ownership, all dependent declarator forms and interchange with other
 compilers' TLS initialization protocols remain open. The Windows builds at
-`4428b3c8` and `75c81d9e` passed all 15 CTest entries. A separate Linux Clang 19 Release build of
-`26bee246` passed all 13 entries, including modules.
+`4428b3c8` and `75c81d9e` passed all 15 CTest entries. The suite at
+`6cc938c8` passed all 16 with the mixed CMake project. The Linux Release
+builds passed 6/6 entries with GCC 14 at `75c81d9e` and 13/13 including
+modules with Clang 19 at `2e6d4db8`.
 
 The [template binder](../src/front/template.cpp) forms integer sequences
 and selects pack elements with the same converted constant arguments and
@@ -313,6 +315,41 @@ address resolution merge equivalent candidates while keeping the
 declarations that contributed defaults. See the [comparison with three
 other compilers](standards.md#function-declarations-and-language-linkage).
 
+## Constant objects and reference lifetimes
+
+The template binder compares adjusted constant parameter types when
+matching template template arguments, including fixed integral types,
+placeholder types, array and function parameters and qualifications.
+Matching a template name can succeed before a particular argument is
+substituted. Applying it still checks the actual value, conversions and
+dependent defaults. A default-initialized specialization of a constexpr
+variable template also needs to pass the ordinary initialization checks.
+
+For a constexpr object the evaluator first saves the initialized image.
+It checks hypothetical destruction on the initialized object, including
+the active member of a union. The initializer runs once. Mutable
+subobjects stay outside the hypothetical lifetime, down to individual
+bit-fields. Forming a base address checks
+bounds but does not itself read the base. The tests distinguish address
+formation, reading uninitialized storage, a forbidden mutable read and
+leaking storage during destruction. See
+[N4950 on constexpr declarations](https://timsong-cpp.github.io/cppwp/n4950/dcl.constexpr)
+and [N5050 on constant destruction](https://timsong-cpp.github.io/cppwp/n5050/expr.const.defns).
+Literal-type queries follow nested subobjects and account for the draft
+difference for virtual bases.
+
+A [shared expression walk](../src/front/temporary.hpp) identifies the
+complete object behind direct bindings to fields, array elements and
+base subobjects. Local lifetime extension, static backing storage and
+C++26 return diagnostics use this information. A reference member or
+an ordinary dereference can designate an unrelated object. In particular
+`array[i]` and `*(array + i)` need separate treatment for lifetime
+extension. Static storage covers comma expressions and conditional
+arms with the same projection. Different runtime-selected projection
+paths and their destruction order still need work. The
+[three-target tests](standards.md#constant-objects-lifetime-and-template-arguments)
+record execution and cl differences.
+
 ## Program reachability
 
 `--gc-ir` selects functions and data after semantic checking and IR
@@ -325,6 +362,11 @@ and data relocations. Missing roots and multiple strong definitions
 remain errors. The option does not inspect external object files,
 analyze runtime symbol names or apply to shared library builds.
 Ordinary compilation keeps strong definitions for separate clients.
+The [COFF section options](windows.md#building-a-cmake-project) work at
+the object and link stages. A linker can remove individual packaged
+definitions even when it has no IR. Weak definitions remain eligible
+for coalescing. A separately compiled duplicate strong definition
+still fails to link.
 The [LLVM applications](windows.md#linking-a-closed-llvm-program)
 exercise separate IR builds of integer arithmetic, container growth
 and JSON parsing with error formatting. Their reference executables

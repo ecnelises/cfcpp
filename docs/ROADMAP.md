@@ -66,10 +66,19 @@ library requirement with a reproducible example.
   aggregates and long decorated names with real cl objects.
 * [x] Preserve [intrinsic vector layouts and calling conventions](windows.md#microsoft-intrinsic-vectors).
   Check 128- and 256-bit execution and inspect 512-bit code generation.
-* [ ] Run the 512-bit paths on a capable host and extend intrinsic operations.
-  Exercise `<memory>` and `<vector>` with the original Microsoft headers.
+* [x] Exercise [installed Microsoft containers and strings](windows.md#driver-options)
+  with cl and cfcpp, including shared ownership, atomics and string views.
+* [ ] Run the 512-bit paths on a capable host, extend intrinsic operations
+  and verify more of the installed standard library across object boundaries.
 * [x] Build and relink a [static CMake library](windows.md#building-a-cmake-project)
   and its executable with Windows response files. Verify selective rebuilds.
+* [x] Detect the C++ driver and link cl C objects into a CMake C++ target.
+  Verify selective rebuilds for both Windows ABIs and all three editions.
+* [x] Check [COFF section selection](windows.md#building-a-cmake-project),
+  associated unwind data, live relocations and duplicate definitions.
+* [x] Build the modern [Google Benchmark](windows.md#google-benchmark)
+  executables under both Windows ABIs. Retain the unsupported C++98
+  target and its failed build and test results.
 * [x] Execute x86-64 timestamps and fixed-register outputs with supported
   [CPU instructions](windows.md#querying-x86-64-cpu-features).
 * [ ] Repeat [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
@@ -191,9 +200,15 @@ library requirement with a reproducible example.
   Check identity and dynamic initialization with independently compiled clients.
 * [ ] Extend these checks to exported templates with private declarations,
   module partitions and mixed-toolchain TLS initializers.
-* [ ] Reconcile remaining template template argument differences for
-  fixed constant types, constrained packs and nested defaults. Test
-  redeclarations before and after exporting a specialization.
+* [x] Match fixed integral and adjusted parameter types when binding
+  template template arguments. Check conversions when applying them.
+* [ ] Reconcile remaining constrained packs, nested defaults, and
+  redeclarations before and after exporting a specialization. Investigate
+  [reference compiler differences](standards.md#constant-objects-lifetime-and-template-arguments).
+* [x] Check [constant destruction and lifetime extension](status.md#constant-objects-and-reference-lifetimes)
+  on the complete object and distinguish an address from a read.
+* [ ] Handle runtime conditionals with distinct subobject paths,
+  including initialization failure and reverse destruction order.
 * [x] Select the active library's comparison category constants and
   evaluate immediate conversions in defaulted comparison bodies.
 * [x] Share range-for binding across parsing and module replay. Track
