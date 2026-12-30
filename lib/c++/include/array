@@ -72,6 +72,9 @@ template <class T, size_t N> struct array {
   }
 };
 template <class T> struct array<T, 0> {
+  // Preserve the aggregate's storage subobject for nested braces,
+  // including {{args...}} with an empty pack. It must hold no T.
+  struct __empty_storage {} __elems;
   using value_type = T;
   using size_type = size_t;
   using difference_type = ptrdiff_t;

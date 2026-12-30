@@ -8039,3 +8039,19 @@ support = "partial"
 positive = ["library/sort-range-unsized-end", "library/sort-range-counted-end", "library/sort-range-reversed-iterator"]
 negative = ["diagnostics/sort-range-read-only", "diagnostics/sort-range-forward-range"]
 boundary = ["library/sort-range-deque"]
+
+[array-zero-aggregate-storage]
+clause = "array.zero"
+claim = "Keep a zero-length array usable in aggregate and constant initialization without constructing a T. Exercise the nested storage braces used by generic callers of this library."
+support = "partial"
+positive = ["library/array-zero-storage-direct-list", "library/array-zero-storage-copy-list", "library/array-zero-storage-constant", "library/array-zero-storage-no-element", "library/array-zero-storage-aggregate-traits", "library/array-zero-storage-comparison", "library/array-zero-storage-at"]
+negative = ["diagnostics/array-zero-storage-scalar", "diagnostics/array-zero-storage-nested-value", "diagnostics/array-zero-storage-excess-list", "diagnostics/array-zero-storage-nonempty"]
+boundary = ["library/array-zero-storage-noncopyable", "library/array-zero-storage-move-only", "library/array-zero-storage-structural", "library/array-zero-storage-tuple-size"]
+
+[array-zero-pack-expansion]
+clause = "array.overview"
+claim = "Use one aggregate initialization pattern for empty and nonempty argument packs, including arrays of pointers returned through apply."
+support = "partial"
+positive = ["library/array-zero-storage-pointer-pack", "library/array-zero-storage-member-pack", "library/array-zero-storage-constant-pack", "library/array-zero-storage-flat-pack"]
+negative = ["diagnostics/array-zero-storage-converting"]
+boundary = ["library/array-zero-storage-empty-apply", "library/array-zero-storage-nested-array"]
