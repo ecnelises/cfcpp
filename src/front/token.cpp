@@ -622,7 +622,19 @@ Character character_literal(const Token &t, Dialect d, Target target) {
     bits |= ~uint64_t(0) << width;
   return {std::move(q.prefix), std::move(q.suffix), bits, unsign, multi};
 }
-Integer integer_literal(const Token &t, Dialect d) {
+int ms_integer_width(string_view suffix) {
+  if (suffix.starts_with('u') || suffix.starts_with('U'))
+    suffix.remove_prefix(1);
+  if (!suffix.starts_with('i') && !suffix.starts_with('I'))
+    return 0;
+  suffix.remove_prefix(1);
+  return suffix == "8"    ? 8
+         : suffix == "16" ? 16
+         : suffix == "32" ? 32
+         : suffix == "64" ? 64
+                          : 0;
+}
+Integer integer_literal(const Token &t, Dialect d, bool ms_extensions) {
   string_view s = t.text;
   int base = 10;
   if (s.starts_with("0x") || s.starts_with("0X")) {
@@ -650,6 +662,18 @@ Integer integer_literal(const Token &t, Dialect d) {
                            base);
   if (r.ec != std::errc{})
     bad(t.loc, "invalid or out-of-range integer literal '" + t.text + "'");
+  if (int width = ms_extensions ? ms_integer_width(s) : 0) {
+    bool unsign = s.front() == 'u' || s.front() == 'U';
+    // MSVC first converts to the specified width, even for a decimal
+    // constant. The preprocessor also observes this signed value.
+    if (width < 64) {
+      auto mask = (uint64_t(1) << width) - 1;
+      value &= mask;
+      if (!unsign && value > (mask >> 1))
+        value |= ~mask;
+    }
+    return {value, base, unsign, 0, width};
+  }
   bool u = false;
   int length = 0;
   while (!s.empty()) {

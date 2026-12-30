@@ -150,7 +150,8 @@ Expr Parser::number(const Token &t) {
       type = K::Float32;
     else if (fixed && (tail == "f64" || tail == "F64"))
       type = K::Float64;
-    else if (tail.find_first_not_of(floating ? "fFlL" : "uUlLzZ") !=
+    else if ((floating || !ctx.opt.ms_extensions || !ms_integer_width(tail)) &&
+             tail.find_first_not_of(floating ? "fFlL" : "uUlLzZ") !=
                  tail.npos &&
              (tail.starts_with('_') ||
               std::isalpha(static_cast<unsigned char>(tail.front()))))
@@ -159,7 +160,7 @@ Expr Parser::number(const Token &t) {
       s.resize(pos);
   }
   if (!floating) {
-    auto n = integer_literal(t, ctx.opt.dialect);
+    auto n = integer_literal(t, ctx.opt.dialect, ctx.opt.ms_extensions);
     auto literal = ctx.literal(t.loc, ty.integer(n, t.loc), n.value);
     literal->integer_literal = true;
     return literal;

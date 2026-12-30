@@ -594,6 +594,20 @@ int f(unsigned *p, int *q) { __cpuid(p, 1); __cpuidex(q, 0, 1); return __rdtsc()
         self.assertEqual(instructions(declarations, "-fms-extensions"),
                          ["x86_cpuid", "x86_cpuid", "x86_timestamp", "x86_timestamp"])
 
+    def test_ms_integer_suffixes(self):
+        source = ROOT / "tests/abi/msvc_literal_width.cpp"
+        for abi in ("gnu", "msvc"):
+            flag = "--target=x86_64-windows-" + abi
+            for edition in (20, 23, 26):
+                tool("", flag, "-fms-extensions", f"-std=c++{edition}", "-fsyntax-only", source)
+            for suffix in ("i8", "ui16", "I32", "UI64"):
+                tool("", flag, "-fsyntax-only", "-", input=f"auto n=4{suffix};", ok=False)
+            for token in ("1i128", "1i8u", "1ui32L", "1.5i64", "18446744073709551616ui64"):
+                tool("", flag, "-fms-extensions", "-fsyntax-only", "-",
+                     input=f"auto n={token};", ok=False)
+            tool("", flag, "-fsyntax-only", "-", input="#if 3i64\n#endif\n", ok=False)
+        tool("cl", "/Zs", "/std:c++20", source)
+
     def test_type_intrinsics(self):
         names = """
 is_integral is_floating_point is_enum is_scoped_enum is_union is_class is_arithmetic

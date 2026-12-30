@@ -67,8 +67,8 @@ struct Expression {
     }
     if (t.kind != Kind::Number)
       error("expected integer constant");
-    auto n = integer_literal(t, options.dialect);
-    return {n.value, n.unsign || n.value > INT64_MAX};
+    auto n = integer_literal(t, options.dialect, options.ms_extensions);
+    return {n.value, n.unsign || (!n.width && n.value > INT64_MAX)};
   }
   Number parse(int min, bool active) {
     if (++depth > 512)

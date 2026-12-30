@@ -428,6 +428,13 @@ Ty TypeSystem::common(Ty a, Ty b) {
 }
 Ty TypeSystem::integer(const Integer &n, const Loc &loc) {
   using enum K;
+  if (n.width) {
+    auto k = n.width == 8    ? Char
+             : n.width == 16 ? Short
+             : n.width == 32 ? Int
+                             : LLong;
+    return n.unsign ? unsigned_of((*this)[k]) : (*this)[k];
+  }
   constexpr K options[] = {Int, UInt, Long, ULong, LLong, ULLong};
   if (n.length == 3) {
     Ty t = n.unsign ? size_type() : diff_type();

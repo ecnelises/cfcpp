@@ -2167,7 +2167,8 @@ struct ValueReader : ValueScope {
         // Reuse the compiler's own integer literal parser so bases, suffixes,
         // digit separators, and C++23 size suffixes agree with expressions.
         try {
-          auto parsed = integer_literal(token, ctx.opt.dialect);
+          auto parsed =
+              integer_literal(token, ctx.opt.dialect, ctx.opt.ms_extensions);
           auto type = ctx.types.integer(parsed, token.loc);
           node->literal_kind = type->k;
           node->literal = parsed.value;

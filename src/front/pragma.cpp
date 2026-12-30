@@ -101,7 +101,7 @@ void Preprocessor::pack_pragma(const Tokens &args, const Loc &loc) {
   if (pos != end) {
     if (pos + 1 != end || args[pos].kind != Kind::Number)
       return malformed();
-    auto n = integer_literal(args[pos], opt.dialect).value;
+    auto n = integer_literal(args[pos], opt.dialect, opt.ms_extensions).value;
     if ((!n && opt.target.abi == Target::MSVC) ||
         (n && (n > 16 || !valid_packing(int(n)))))
       return malformed();

@@ -71,6 +71,8 @@ struct Integer {
   int base;
   bool unsign;
   int length; // 0, long, long long or size suffix
+  int width = 0; // Explicit Microsoft i8/i16/i32/i64 suffix.
 };
-Integer integer_literal(const Token &t, Dialect d);
+int ms_integer_width(string_view suffix);
+Integer integer_literal(const Token &t, Dialect d, bool ms_extensions);
 } // namespace cf::front
