@@ -303,6 +303,7 @@ Json Module::json() const {
     put(fn, "local", f.local);
     put(fn, "weak", f.weak);
     put(fn, "library_fallback", f.library_fallback);
+    put(fn, "inline_candidate", f.inline_candidate);
     put(fn, "variadic", f.variadic);
     encode_convention(fn, f.vector_call);
     put(fn, "constexpr", f.constant);
@@ -486,6 +487,7 @@ Module Module::parse(const Json &j) {
     f.local = flag(v, "local");
     f.weak = flag(v, "weak");
     f.library_fallback = flag(v, "library_fallback");
+    f.inline_candidate = flag(v, "inline_candidate");
     f.variadic = flag(v, "variadic");
     f.vector_call = decode_convention(v);
     f.constant = flag(v, "constexpr");

@@ -1,8 +1,10 @@
 #include "ir/ir.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cfenv>
 #include <map>
+#include <unordered_map>
 
 namespace cf::ir {
 namespace {
@@ -327,6 +329,124 @@ void simplify(Function &f, int level) {
     f.code = std::move(code);
   }
 }
+
+// Small, straight-line bodies are common for accessors, iterator
+// primitives and forwarding functions. Only use definitions the producer
+// identified as local or ODR-equivalent. In particular, a COFF weak
+// external can be replaced by a definition from another object or archive.
+constexpr size_t leaf_limit = 16;
+struct Leaf {
+  const Function *fn;
+  size_t cost;
+};
+using Leaves = std::unordered_map<string_view, Leaf>;
+
+void consider(Leaves &leaves, const Function &f) {
+  if (!f.inline_candidate || (!f.local && !f.weak) || f.library_fallback ||
+      f.startup || f.variadic || f.vector_call || f.code.empty() ||
+      f.code.size() > leaf_limit || f.code.back().op != Ret)
+    return;
+  size_t cost = 0;
+  for (size_t i = 0; i + 1 < f.code.size(); ++i) {
+    auto op = f.code[i].op;
+    if (op == Arg)
+      continue;
+    // No frame-dependent operations, control flow or further calls. Keep
+    // ordinary and volatile memory effects in their original order.
+    if (op != Const && op != Addr && op != ThreadAddr && op != Load &&
+        op != Store && op != BitCast && !(op >= Cast && op <= Ge))
+      return;
+    if (++cost > 8)
+      return;
+  }
+  leaves.emplace(f.name, Leaf{&f, cost});
+}
+
+bool inline_calls(Function &f, const Leaves &leaves, size_t &budget) {
+  vector<Inst> expanded;
+  size_t copied = 0;
+  int next = 0;
+  for (size_t i = 0; i < f.code.size(); ++i) {
+    auto &call = f.code[i];
+    if (call.op != Call)
+      continue;
+    auto found = leaves.find(call.symbol);
+    if (found == leaves.end() || found->second.cost > budget)
+      continue;
+    auto [fn, cost] = found->second;
+    if (!copied) {
+      next = f.max_id();
+      expanded.reserve(f.code.size() + budget);
+    }
+    budget -= cost;
+    while (copied < i)
+      expanded.push_back(std::move(f.code[copied++]));
+    copied = i + 1;
+    // prune() compacted the leaf's register numbers. Its formal arguments
+    // name already evaluated SSA values, including repeated or unused ones.
+    std::array<int, leaf_limit + 1> values{};
+    for (const auto &x : fn->code) {
+      if (x.op == Arg) {
+        values[x.dst] = call.args[size_t(x.imm)];
+      } else if (x.op == Ret) {
+        if (call.dst) {
+          // Keep all uses of the old result valid, even in blocks stored
+          // before their dominator. The ordinary simplifier removes this
+          // identity cast on its next pass.
+          Inst result{Cast, call.type, call.dst, {values[x.args[0]]}};
+          result.loc = call.loc;
+          expanded.push_back(std::move(result));
+        }
+      } else {
+        auto &clone = expanded.emplace_back(x);
+        for (auto &a : clone.args)
+          a = values[a];
+        if (x.dst)
+          clone.dst = values[x.dst] = ++next;
+      }
+    }
+  }
+  if (!copied)
+    return false;
+  while (copied < f.code.size())
+    expanded.push_back(std::move(f.code[copied++]));
+  f.code = std::move(expanded);
+  return true;
+}
+
+void simplify_body(Function &f, int level) {
+  prune(f);
+  for (int round = 0; round < (level == 1 ? 2 : 6); ++round) {
+    auto n = f.code.size();
+    simplify(f, level);
+    prune(f);
+    if (f.code.size() == n)
+      break;
+  }
+}
+
+void inline_leaves(Module &m, int level) {
+  Leaves leaves;
+  vector<size_t> room;
+  room.reserve(m.functions.size());
+  for (const auto &f : m.functions) {
+    consider(leaves, f);
+    room.push_back(std::min<size_t>(512, 64 + f.code.size() / 4));
+  }
+  // A wrapper may become a new leaf after inlining. Publish it only to
+  // the next round, so definition order cannot affect the result.
+  for (int round = 0; round < 3 && !leaves.empty(); ++round) {
+    Leaves fresh;
+    for (size_t i = 0; i < m.functions.size(); ++i) {
+      auto &f = m.functions[i];
+      if (inline_calls(f, leaves, room[i])) {
+        simplify_body(f, level);
+        consider(fresh, f);
+      }
+    }
+    leaves = std::move(fresh);
+  }
+}
 } // namespace
 void optimize(Module &m, int level) {
   m.verify();
@@ -334,16 +454,10 @@ void optimize(Module &m, int level) {
   // operation can trap. Keep all observations until a proof of safety exists.
   if (level <= 0 || m.target.arch == Target::VM)
     return;
-  for (auto &f : m.functions) {
-    prune(f);
-    for (int round = 0; round < (level == 1 ? 2 : 6); ++round) {
-      auto n = f.code.size();
-      simplify(f, level);
-      prune(f);
-      if (f.code.size() == n)
-        break;
-    }
-  }
+  for (auto &f : m.functions)
+    simplify_body(f, level);
+  if (level >= 2 && m.target.arch != Target::Wasm64)
+    inline_leaves(m, level);
   m.verify();
 }
 } // namespace cf::ir

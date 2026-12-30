@@ -1666,6 +1666,114 @@ int main() {
                 self.assertEqual(report["status"], "ERROR")
                 self.assertIn(reason, report["reason"])
 
+    def test_inline_leaves(self):
+        source = """
+static int local(int v) {return v + 1;}
+inline int plus(int a, int b) {return a + b;}
+template<class T> constexpr T&& forward(T& x) {return static_cast<T&&>(x);}
+struct R {
+  int n, m;
+  constexpr int size() const {return m - n;}
+  constexpr int& operator*() {return n;}
+  void set(int x) {m = x;}
+};
+extern "C" int use(R& obj) {
+  int q = local(obj.size());
+  obj.set(q);
+  return plus(*obj, forward(q));
+}
+extern "C" int folded() {return plus(local(41), 0);}
+extern "C" {
+  int side();
+  inline int duplicate(int v) {return v + v;}
+  inline int ignore(int x) {return 0;}
+  inline int twice(int x) {return duplicate(x);}
+  int once() {int x = twice(side()); return x + ignore(side());}
+  inline void touch(volatile int &x) {x = x + 1;}
+  int access(volatile int &x) {touch(x); return x;}
+  inline double divide(double x) {return 1.0 / x;}
+  int effect(double x) {divide(x); return 0;}
+  int common() {return 0;}
+  int nonlocal() {return common();}
+  inline int vari(int n, ...) {return n;}
+  int extra() {return vari(1, 2);}
+  int indirect(int (*f)(int)) {return f(3);}
+  using Fn = int(*)(int);
+  Fn address() {return &duplicate;}
+  [[gnu::noinline]] inline int keep1(int);
+  inline int keep1(int x) {return x;}
+  __attribute__((__noinline__)) static int keep2(int x) {return x;}
+  static int keep3(int x) __attribute__((noinline)) {return x;}
+  [[clang::noinline]] inline int keep4(int x) {return x;}
+  inline int stack(int n) {volatile int value = n; return value;}
+  int out(int x) {return stack(x);}
+  inline int branch(int x) {return x ? 1 : 2;}
+  int paths(int x) {return branch(x);}
+  int keep() {return keep1(1) + keep2(2) + keep3(3) + keep4(4);}
+}
+"""
+        windows = """
+extern "C" {
+  __declspec(noinline) inline int keep_decl(int);
+  inline int keep_decl(int x) {return x;}
+  __declspec(dllexport) inline int keep_exp(int x) {return x;}
+  int preserved() {return keep_decl(1) + keep_exp(2);}
+}
+"""
+
+        def optimize(raw, level):
+            result = json.loads(tool("opt", "-O" + str(level), "-", input=raw))
+            return {f["name"]: f["code"] for f in result["functions"]}
+
+        def calls(body):
+            return [x["symbol"] for x in body if x["op"] == "call"]
+
+        for target in ("x86_64-linux", "aarch64-darwin",
+                       "x86_64-windows-gnu", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                win = "windows" in target
+                raw = tool("fe", "--target=" + target, "-", input=source + (windows if win else ""))
+                for level in (0, 1):
+                    self.assertEqual(len(calls(optimize(raw, level)["folded"])), 2)
+                functions = optimize(raw, 2)
+                self.assertEqual(calls(functions["use"]), [])
+                self.assertEqual([x["op"] for x in functions["folded"]], ["const", "ret"])
+                self.assertEqual(functions["folded"][0]["imm"], 42)
+                self.assertEqual(calls(functions["once"]), ["side", "side"])
+                self.assertEqual([x["op"] for x in functions["access"] if x.get("volatile")],
+                                 ["load", "store", "load"])
+                self.assertIn("div", [x["op"] for x in functions["effect"]])
+                self.assertEqual(calls(functions["nonlocal"]), ["common"])
+                self.assertEqual(calls(functions["extra"]), ["vari"])
+                self.assertIn("indirect", [x["op"] for x in functions["indirect"]])
+                self.assertEqual(calls(functions["out"]), ["stack"])
+                self.assertEqual(calls(functions["paths"]), ["branch"])
+                self.assertIn("duplicate", functions)
+                self.assertIn("duplicate", [x.get("symbol") for x in functions["address"]])
+                self.assertEqual(len(calls(functions["keep"])), 4)
+                if win:
+                    self.assertEqual(calls(functions["preserved"]), ["keep_decl", "keep_exp"])
+
+                image = json.loads(raw)
+                image["functions"].reverse()
+                self.assertEqual(calls(optimize(json.dumps(image), 3)["once"]), ["side", "side"])
+                if win:
+                    # Even if a producer marked the original ODR definition, a
+                    # later library fallback must remain replaceable at link time.
+                    for fn in image["functions"]:
+                        if fn["name"] == "duplicate":
+                            self.assertTrue(fn["inline_candidate"])
+                            fn["library_fallback"] = True
+                    self.assertEqual(calls(optimize(json.dumps(image), 2)["twice"]), ["duplicate"])
+
+                for fn in image["functions"]:
+                    fn.pop("inline_candidate", None)
+                legacy = optimize(json.dumps(image), 2)
+                self.assertEqual(len(calls(legacy["folded"])), 2)
+        for target in ("vm", "wasm64"):
+            raw = tool("fe", "--target=" + target, "-", input=source)
+            self.assertEqual(len(calls(optimize(raw, 2)["folded"])), 2)
+
     def test_integer_reductions(self):
         source = """extern "C" {
           int side();

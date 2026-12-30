@@ -237,6 +237,9 @@ struct Function {
     Loc location;
   };
   vector<ExceptionSite> exception_sites;
+  // The producer permits substituting this local or ODR-equivalent
+  // definition at direct call sites. Absent in legacy CFIR.
+  bool inline_candidate = false;
   int max_id() const;
   vector<Type> types() const;
   std::unordered_map<int, int> labels() const;

@@ -1,3 +1,4 @@
+#include "front/allocation.hpp"
 #include "front/calling.hpp"
 #include "front/diagnostic.hpp"
 #include "front/layout.hpp"
@@ -1016,6 +1017,17 @@ void Lower::function(Function &f, bool as_base) {
   out.vector_call = abi.convention(f, ctx.types);
   out.local = f.local;
   out.weak = f.weak;
+  // Synthetic weak stubs and replaceable free functions in the target
+  // headers must continue to resolve at link time. Instantiations and
+  // ordinary inline definitions are interchangeable under the ODR.
+  if (!checked && !f.no_inline && !f.no_return && !f.variadic &&
+      !f.vector_call && !f.coroutine && !ctx.dll_exports.contains(f.symbol) &&
+      !ctx.dll_imports.contains(f.symbol) && !is_storage_operator(f.name))
+    out.inline_candidate =
+        f.local ||
+        (f.weak && (f.instantiated ||
+                    (f.inline_decl &&
+                     (f.owner || !is_library_location(f.loc, ctx.opt)))));
   out.constant = f.constant;
   out.library = checked && is_library_location(f.loc, ctx.opt);
   b.loc = f.loc;

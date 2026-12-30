@@ -408,7 +408,7 @@ struct Function {
   bool body_requested() const { return body_use != BodyUse::None; }
   bool source_location = false;
   std::optional<uint64_t> literal_max;
-  bool ordinary_return = false, no_return = false;
+  bool ordinary_return = false, no_return = false, no_inline = false;
   std::optional<Coroutine> coroutine;
   bool function_template = false, explicit_ctor = false;
   bool explicit_specialization = false, inline_decl = false;

@@ -187,6 +187,13 @@ void Parser::attributes(DeclarationAttributes *declaration,
   bool likely = false;
   for (;;) {
     if (formats && (is("__attribute__") || is("__attribute")) && is("(", 1) &&
+        is("(", 2) && (is("noinline", 3) || is("__noinline__", 3)) &&
+        is(")", 4) && is(")", 5)) {
+      formats->no_inline = peek(3).loc;
+      pos += 6;
+      continue;
+    }
+    if (formats && (is("__attribute__") || is("__attribute")) && is("(", 1) &&
         is("(", 2) && (is("format", 3) || is("__format__", 3))) {
       pos += 3;
       format(pop());
@@ -232,6 +239,11 @@ void Parser::attributes(DeclarationAttributes *declaration,
       if (take("::")) {
         prefix = attr.text;
         attr = pop();
+      }
+      if (formats && (prefix == "gnu" || prefix == "clang") &&
+          (attr.is("noinline") || attr.is("__noinline__")) && !is("(")) {
+        formats->no_inline = attr.loc;
+        continue;
       }
       if (formats && prefix == "gnu" &&
           (attr.is("format") || attr.is("__format__"))) {

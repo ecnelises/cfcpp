@@ -203,7 +203,8 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
   for (;;) {
     if (use == SpecifierUse::Declaration &&
         (is("__attribute__") || is("__attribute")) &&
-        (is("format", 3) || is("__format__", 3)))
+        (is("format", 3) || is("__format__", 3) || is("noinline", 3) ||
+         is("__noinline__", 3)))
       attributes(&spec.attrs);
     else
       attributes();

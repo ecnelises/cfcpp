@@ -1885,6 +1885,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   const auto &no_return =
       d.attrs.no_return ? d.attrs.no_return : spec.attrs.no_return;
   current.no_return = bool(no_return);
+  current.no_inline = d.attrs.no_inline || spec.attrs.no_inline;
   current.loc = d.loc;
   current.result = d.type;
   current.return_constraint = spec.type_constraint;
@@ -2052,6 +2053,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     current.no_throw = true;
   DeclarationAttributes trailing_attrs;
   attributes(&trailing_attrs, nullptr, &current);
+  current.no_inline |= bool(trailing_attrs.no_inline);
   auto function_annotations = std::exchange(annotations, {});
   if (take("->")) {
     if (current.result != ty[K::Auto])
@@ -2457,6 +2459,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                      current.name + "'",
                  "E.attribute.noreturn");
     current.no_return = prev->no_return;
+    current.no_inline |= prev->no_inline;
     if (prev->literal_max && current.literal_max &&
         prev->literal_max != current.literal_max)
       diagnostic(d.loc, "conflicting literal_max attributes",
