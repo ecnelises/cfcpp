@@ -510,6 +510,8 @@ if __name__ == "__main__":
     print("8 mixed x64 UCRT environment executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_mbstate.cpp")
     print("8 mixed x64 multibyte conversion state executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_file.cpp")
+    print("8 mixed x64 FILE stream executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_time.cpp")
     print("8 mixed x64 C time structure executions passed")
     check(args.compiler.resolve(), args.reference, args.lib)

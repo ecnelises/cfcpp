@@ -4,12 +4,14 @@
 #define WIN32_LEAN_AND_MEAN
 #ifdef SDK_FIRST
 #include <corecrt.h>
+#include <mbstring.h>
 #include <windows.h>
 #endif
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <compare>
+#include <cstdio>
 #include <cwchar>
 #include <intrin.h>
 #include <random>
@@ -17,9 +19,12 @@
 #include <wchar.h>
 #ifndef SDK_FIRST
 #include <corecrt.h>
+#include <mbstring.h>
 #include <windows.h>
 #endif
 int main() {
+  static_assert(std::is_same_v<std::FILE, ::_iobuf>);
+  static_assert(std::is_same_v<std::FILE, ::FILE>);
   static_assert(std::is_same_v<std::mbstate_t, ::mbstate_t>);
   static_assert(sizeof(std::mbstate_t) == 8 && alignof(std::mbstate_t) == 4);
   std::mbstate_t state{};

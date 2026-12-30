@@ -37,9 +37,23 @@
 #define _PRINTF_NAN_LEN_MAX 3
 #endif
 
+#ifdef _WIN32
+// Share the UCRT tag and definition guard with SDK headers such as mbstring.h.
+#ifndef _FILE_DEFINED
+#define _FILE_DEFINED
+typedef struct _iobuf {
+  void *_Placeholder;
+} FILE;
+#endif
+#endif
+
 namespace std {
+#ifdef _WIN32
+using ::FILE;
+#else
 struct __cf_file;
 using FILE = __cf_file;
+#endif
 #ifdef __linux__
 struct fpos_t {
   long long __position;
@@ -134,7 +148,9 @@ inline int fscanf(FILE *stream, const char *format, ...) {
 
 // Share the C compatibility bindings with <stdio.h>.
 using std::size_t;
+#ifndef _WIN32
 using std::FILE;
+#endif
 using std::va_list;
 using std::fpos_t;
 using std::vprintf;
