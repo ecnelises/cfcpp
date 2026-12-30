@@ -295,25 +295,30 @@ Expr Parser::lambda() {
   if (prefix.no_return)
     since(23, prefix.no_return, "noreturn on a lambda call operator");
   def.no_return = prefix.no_return;
+  // cl accepts both the omitted parameter clause and static call
+  // operators as extensions in C++20, including in the installed STL.
+  bool microsoft = ctx.opt.ms_extensions && ctx.opt.target.windows_x64();
   Tokens parameters;
   if (is("("))
     parameters = group("(", ")");
-  else if (!is("{"))
+  else if (!is("{") && !microsoft)
     since(23, loc, "lambda specifiers without a parameter clause");
   bool is_mutable = false, is_static = false, immediate = false;
   bool explicit_constant = false;
   while (is("constexpr") || is("mutable") || is("consteval") || is("static")) {
-    if (take("mutable"))
-      is_mutable = true;
-    else if (take("consteval"))
-      immediate = true;
-    else if (take("constexpr"))
-      explicit_constant = true;
-    else if (take("static")) {
+    auto spec = pop();
+    auto &seen = spec.is("mutable")     ? is_mutable
+                 : spec.is("consteval") ? immediate
+                 : spec.is("constexpr") ? explicit_constant
+                                        : is_static;
+    if (seen)
+      diagnostic(spec.loc, "duplicate lambda specifier", "E.lambda.specifier");
+    seen = true;
+    if (immediate && explicit_constant)
+      diagnostic(spec.loc, "lambda cannot be both constexpr and consteval",
+                 "E.lambda.specifier");
+    if (spec.is("static") && !microsoft)
       since(23, loc, "static lambda");
-      is_static = true;
-    } else
-      pop();
   }
   bool explicit_object = !parameters.empty() && parameters.front().is("this");
   if (explicit_object) {

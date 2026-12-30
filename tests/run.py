@@ -763,6 +763,22 @@ int main() {
                     f"constexpr auto v = {expr};")
             self.assertIn("E.constexpr", tool("", "-fsyntax-only", "-", input=text, ok=False))
 
+    def test_ms_lambda_specifiers(self):
+        for spec in ("() static", "static", "constexpr", "static constexpr noexcept"):
+            source = "int main() { return [] " + spec + " { return 42; }(); }"
+            for abi in ("gnu", "msvc"):
+                opts = ["--target=x86_64-windows-" + abi, "-std=c++20", "-fsyntax-only", "-"]
+                self.assertIn("E.version", tool("", *opts, input=source, ok=False))
+                tool("", "-fms-extensions", *opts, input=source)
+            tool("", "-std=c++23", "-fsyntax-only", "-", input=source)
+        for spec in ("static static", "mutable mutable", "constexpr consteval",
+                     "consteval consteval", "static mutable"):
+            source = "int main() { return []() " + spec + " { return 42; }(); }"
+            for mode in ("-std=c++20", "-std=c++23", "-std=c++26"):
+                error = tool("", "--target=x86_64-windows-msvc", mode, "-fms-extensions",
+                             "-fsyntax-only", "-", input=source, ok=False)
+                self.assertIn("E.lambda.", error)
+
     def test_windows_novtable(self):
         source = """
 struct Interface {
