@@ -599,6 +599,34 @@ int main() { return f("%d", 42); }
                      "void f(char *) __attribute__((format(printf, 1, 0), unknown));"):
             tool("", "-fsyntax-only", "-", input=text, ok=False)
 
+    def test_windows_fastfail(self):
+        declarations = 'extern "C" void __fastfail(unsigned);'
+        invoke = 'extern "C" void stop(unsigned n) { __fastfail(n); }'
+        source = "#include <intrin.h>\n" + invoke
+        for suffix in ("gnu", "msvc"):
+            flag = "--target=x86_64-windows-" + suffix
+            raw = tool("fe", flag, "-fms-extensions", "-", input=source)
+            module = json.loads(tool("opt", "-O2", "-", input=raw))
+            code = next(f["code"] for f in module["functions"] if f["name"] == "stop")
+            trap = next(op for op in code if op["op"] == "trap")
+            self.assertEqual(len(trap["args"]), 1)
+            trap["args"] *= 2
+            self.assertIn("invalid trap", tool("opt", "--verify", "-",
+                                              input=json.dumps(module), ok=False))
+            with tempfile.TemporaryDirectory() as tmp:
+                for level in ("-O0", "-O2"):
+                    obj = Path(tmp) / "stop.obj"
+                    tool("", flag, "-fms-extensions", level, "-c", "-", "-o", obj, input=source)
+                    data = obj.read_bytes()
+                    self.assertIn(b"\xcd\x29", data)
+                    self.assertNotIn(b"__fastfail\0", data)
+            for decl, extra in ((declarations, ()),
+                                ('extern "C" void __fastfail(int);', ("-fms-extensions",)),
+                                ('extern "C" void __fastfail(unsigned) {}', ("-fms-extensions",))):
+                ir = json.loads(tool("fe", flag, *extra, "-", input=decl + invoke))
+                body = next(f["code"] for f in ir["functions"] if f["name"] == "stop")
+                self.assertFalse(any(op["op"] == "trap" and op.get("args") for op in body))
+
     def test_ms_intrinsic_declarations(self):
         flag = "--target=x86_64-windows-msvc"
         declarations = """

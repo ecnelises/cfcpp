@@ -804,7 +804,12 @@ struct X64 : Encoder {
         out.u8(0xcc); // int3
         break;
       case Trap:
-        bytes({0x0f, 0x0b});
+        if (x.args.empty())
+          bytes({0x0f, 0x0b}); // ud2
+        else {
+          get(x.args[0], cx);
+          bytes({0xcd, 0x29}); // Windows __fastfail, code in ECX
+        }
         break;
       case Ret:
         if (!x.args.empty()) {

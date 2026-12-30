@@ -1,6 +1,9 @@
 #pragma once
 #ifdef __x86_64__
 #include <__cf/cpuid>
+#if defined(_WIN32) && defined(_MSC_EXTENSIONS)
+extern "C" __declspec(noreturn) void __fastfail(unsigned int);
+#endif
 #if __has_builtin(__builtin_ia32_rdtsc) && __has_builtin(__builtin_ia32_rdtscp)
 extern "C" inline unsigned long long __rdtsc() {
   return __builtin_ia32_rdtsc();

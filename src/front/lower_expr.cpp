@@ -767,6 +767,9 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
       !signature->variadic && !signature->vector_call) {
     auto &ty = ctx.types;
     auto &params = signature->params;
+    if (symbol == "__fastfail" && ret == ty[K::Void] && params.size() == 1 &&
+        params.front() == ty[K::UInt])
+      return b.emit(ir::Trap, ir::Void, std::move(args));
     if (ret == ty[K::ULLong] && ((symbol == "__rdtsc" && params.empty()) ||
                                  (symbol == "__rdtscp" && params.size() == 1 &&
                                   params[0] == ty.ptr(ty[K::UInt]))))

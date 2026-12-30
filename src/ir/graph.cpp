@@ -460,10 +460,16 @@ void Module::verify() const {
       case Nop:
       case Label:
       case Jump:
-      case Trap:
       case Breakpoint:
         arity(0);
         check(!t, "unexpected result");
+        break;
+      case Trap:
+        // The Windows fast-fail trap carries a 32-bit failure code.
+        check(!t && !x.imm && !x.extra &&
+                  (x.args.empty() || (target.windows_x64() &&
+                                      x.args.size() == 1 && arg(0) == U32)),
+              "invalid trap operation");
         break;
       case Freeze:
         check(!t && (x.args.size() == 1 || x.args.size() == 2) &&
