@@ -203,7 +203,14 @@ void Parser::select_virtual_deallocation(Record &r) {
     }
   }
   // Deletion through a base does not name the final overrider.
-  if (!r.destructor.deleted)
+  // Keep its user-provided body available for dispatch. A synthesized
+  // destructor has no independent body to emit here. Its subobject
+  // destructors are requested by construction and destruction, not
+  // merely by completing the class (e.g. a smart pointer to a forward
+  // declaration in a class with out-of-line constructors).
+  if (!r.destructor.deleted && r.destructor.method &&
+      (!r.destructor.method->defaulted_first() ||
+       r.destructor.method->contracts))
     request_destruction(r, r.loc, true);
 }
 

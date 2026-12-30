@@ -8255,3 +8255,27 @@ support = "partial"
 positive = ["language/closure-static-mixed", "language/closure-static-deduced", "language/closure-static-explicit-arguments", "language/closure-static-inherited-overload", "language/closure-static-generic", "language/closure-static-nested-copy"]
 negative = ["diagnostics/closure-static-ambiguous", "diagnostics/closure-static-deleted", "diagnostics/closure-static-non-static-constant", "diagnostics/closure-static-shadow-capture"]
 boundary = ["language/closure-static-address", "language/closure-static-decay", "language/closure-static-address-overload", "language/closure-static-shadow", "language/closure-static-non-static"]
+
+[destructor-implicit-virtual-instantiation]
+clause = "class.dtor"
+claim = "Delay the definitions of subobject destructors behind an implicit or first-declaration defaulted virtual destructor until an operation requires destruction or constructor cleanup."
+support = "partial"
+positive = ["language/virtual-owner-inherited", "language/virtual-owner-final", "language/virtual-owner-defaulted", "language/virtual-owner-nested", "language/virtual-owner-specialization", "language/virtual-owner-constructor", "language/virtual-owner-virtual-call"]
+negative = ["diagnostics/virtual-owner-user-constructor", "diagnostics/virtual-owner-user-destructor", "diagnostics/virtual-owner-automatic", "diagnostics/virtual-owner-allocation", "diagnostics/virtual-owner-temporary-call", "diagnostics/virtual-owner-qualified", "diagnostics/virtual-owner-delete"]
+boundary = ["language/virtual-owner-abstract", "language/virtual-owner-nonvirtual", "language/virtual-owner-signature", "language/virtual-owner-exception-query", "language/virtual-owner-decltype", "language/virtual-owner-private", "language/virtual-owner-class-delete"]
+
+[destructor-virtual-resource-lifetime]
+clause = "expr.delete"
+claim = "Run the selected virtual destructor and its subobject cleanups once per object after a previously opaque resource becomes complete."
+support = "partial"
+positive = ["language/virtual-owner-through-base", "language/virtual-owner-defaulted-dispatch", "language/virtual-owner-private-dispatch", "language/virtual-owner-out-of-line-constructor", "language/virtual-owner-out-of-line-destructor", "language/virtual-owner-custom-delete"]
+negative = ["diagnostics/virtual-owner-incomplete-delete"]
+boundary = ["language/virtual-owner-global-delete", "language/virtual-owner-array", "language/virtual-owner-brace-new", "language/virtual-owner-temporary", "language/virtual-owner-copy"]
+
+[unique-ptr-virtual-owner-completeness]
+clause = "unique.ptr.single.dtor"
+claim = "Permit a polymorphic owner of unique_ptr to name an incomplete type and enforce the selected deleter's requirements at destruction."
+support = "partial"
+positive = ["library/virtual-owner-resource", "library/virtual-owner-resources", "library/virtual-owner-resource-base", "library/virtual-owner-custom-resource"]
+negative = ["diagnostics/virtual-owner-incomplete-resource"]
+boundary = ["library/virtual-owner-explicit-destructor", "library/virtual-owner-defaulted-resource", "library/virtual-owner-opaque-deleter"]

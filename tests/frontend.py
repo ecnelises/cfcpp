@@ -1480,6 +1480,26 @@ int main(){ int32_t n = -42; assert(++n); if(true and n < 0) printf("%d", abs(n)
                     self.assertEqual(Path(note["location"]["file"]).name, header)
                     self.assertGreater(note["location"]["line"], 0)
 
+        def test_virtual_owner_requires_complete_delete(self):
+            source = """#include <memory>
+struct Resource;
+struct Base { virtual ~Base() = default; };
+struct Owner : Base { std::unique_ptr<Resource> resource; };
+"""
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = [f"-std=c++{year}", "--json", "-"]
+                    tool("check", *flags, input=source + "static_assert(sizeof(Owner) > 0);")
+                    diag = json.loads(tool("check", *flags, ok=False,
+                                           input=source + "void use() { Owner o; }"))
+                    self.assertEqual(diag["code"], "E.sema")
+                    self.assertIn("complete type", diag["message"])
+                    notes = diag["notes"]
+                    self.assertTrue(any("default_delete<Resource>" in n["message"]
+                                        for n in notes), diag)
+                    self.assertTrue(any(n["location"]["line"] == 5 and
+                                        "~unique_ptr" in n["message"] for n in notes), diag)
+
         def test_library_diagnostics(self):
             for header, src, reason in [
                 ("vector", "std::vector<int> v{1, 2}; return v[2];", "precondition"),
