@@ -1531,7 +1531,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // A packing directive can intervene even between two declarators
     // of one member declaration. Use the state at the delimiter.
     if (member)
-      v->packing = peek().packing;
+      v->packing = owner->packed_members || spec.attrs.packed || d.attrs.packed
+                       ? 1
+                       : peek().packing;
     if (spec.align && spec.align < (member ? field_alignment(type, v->packing)
                                            : type->align()))
       diagnostic(d.loc, "alignas weakens natural alignment");

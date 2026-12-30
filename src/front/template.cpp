@@ -2174,6 +2174,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   // template or the declared type of a variable template.
   size_t dependent_member = 0;
   if (def.record && !is("alignas", 1) && !is("[", 1) &&
+      !is("__attribute__", 1) && !is("__attribute", 1) &&
       !(ctx.opt.target.windows_x64() && is("__declspec", 1))) {
     auto saved = pos++;
     take("::");
@@ -2213,12 +2214,17 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     // Leave dependent alignment operands in the captured class-head.
     // They are checked with the bindings of the selected specialization.
     Spec head;
-    while (def.record && (is("alignas") ||
-                          (ctx.opt.target.windows_x64() && is("__declspec")))) {
-      if (take("alignas"))
+    while (def.record &&
+           (is("alignas") || is("__attribute__") || is("__attribute") ||
+            (ctx.opt.target.windows_x64() && is("__declspec")))) {
+      if (auto count = gnu_packed(std::span(tokens).subspan(pos)))
+        pos += count;
+      else if (take("alignas"))
         group("(", ")");
-      else
+      else if (is("__declspec"))
         windows_declspec(head, true, true);
+      else
+        diagnostic(peek().loc, "unsupported class attribute", "E.attribute");
       skip_attributes();
     }
     auto first = pos;
@@ -3603,7 +3609,8 @@ void Parser::name_instance(const Template &def, const string &key) {
   auto saved = pos;
   pos = 0;
   while (!done()) {
-    if (take("alignas") || (ctx.opt.target.windows_x64() && take("__declspec")))
+    if (take("alignas") || take("__attribute__") || take("__attribute") ||
+        (ctx.opt.target.windows_x64() && take("__declspec")))
       group("(", ")");
     else if (is("[") && is("[", 1))
       group("[", "]");

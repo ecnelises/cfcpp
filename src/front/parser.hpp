@@ -3,13 +3,16 @@
 #include <compare>
 
 namespace cf::front {
+// Length of a sequence of GNU packed attributes, including parentheses.
+size_t gnu_packed(std::span<const Token> tokens);
+
 // Attributes on a simple-declaration apply to each declarator. Keep
 // their sites until the declaration kind and storage are known.
 enum class DeclTarget { Other, Function, Field, Automatic, Global };
 enum class SpecifierUse { Type, Declaration, Alias };
 struct DeclarationAttributes {
   Loc indeterminate, no_return, no_unique_address, no_inline, allocator,
-      no_alias, select_any;
+      no_alias, select_any, packed;
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };

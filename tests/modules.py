@@ -230,6 +230,31 @@ int main() { return Use::value; }
                     self.check_result(*imported, "use.cpp")
                     self.diagnostic("E.lookup.name", *imported, "-fsyntax-only", "bad.cpp")
 
+        def test_gnu_packed_layout(self):
+            self.write("compact.cppm", """export module compact;
+export struct Header { char tag; int n; } __attribute__((packed));
+export template<class T> struct __attribute__((__packed__)) Block { char tag; T n; };
+export template<class T> struct Tail { char tag; T n; } __attribute__((packed));
+export inline constexpr Header sample{2, 40};""")
+            self.write("use.cpp", """import compact;
+struct Ordinary { char tag; int n; };
+static_assert(sizeof(Header) == 5 && alignof(Header) == 1);
+static_assert(sizeof(Block<int>) == 5 && sizeof(Tail<long long>) == 9);
+static_assert(sizeof(Ordinary) == 8 && sample.n == 40);
+int main() {
+  Block<int> b[2]{};
+  b[1].n = sample.n;
+  Tail<long long> t{1, sample.tag};
+  return b[1].n + int(t.n);
+}""")
+            flags = ("--target=vm", "-std=c++23")
+            images = [self.invoke("", *flags, "--precompile", *options, "compact.cppm")
+                      for options in ((), ("--module-semantic-only",))]
+            (self.path / "compact.cppm").unlink()
+            for image in images:
+                self.write("compact.cfmi", image)
+                self.check_result(*flags, "--module-file=compact.cfmi", "use.cpp")
+
         def test_packed_layout(self):
             self.write("packed.cppm", """export module packed;
 #pragma pack(push, 1)

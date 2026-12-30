@@ -1256,6 +1256,80 @@ int main(){
                 if target == "vm":
                     self.assertEqual(json.loads(tool("vm", "-", input=raw))["result"], 11)
 
+    def test_gnu_packed_records(self):
+        source = """
+#include <cstddef>
+
+struct __attribute__((packed)) Head { char c; int x; };
+struct Tail {
+  char c;
+  int x;
+  constexpr int sum() const { return c + x; }
+} __attribute__((__packed__));
+struct [[gnu::packed]] Cxx { char c; int x; };
+struct One { char c; int x __attribute__((packed)); short y; };
+struct Array { char c; int x[2] __attribute__((packed)); };
+struct __attribute__((packed)) Explicit { char c; alignas(4) int x; };
+union __attribute__((packed)) Choice { char c; int x; };
+struct Outer {
+  char prefix;
+  struct Inner { char c; int x; } inner;
+} __attribute__((packed));
+template<class T> struct __attribute__((__packed__)) Item { char c; T x; };
+template<class T> struct Item<T *> { char c; int x; };
+template<class T> struct Entry { char c; T x; } __attribute__((packed));
+template<class T> struct Container {
+  struct Inside { char c; T x; } __attribute__((packed));
+};
+struct Base { int n; };
+struct __attribute__((packed)) Derived : Base { char tag; int value; };
+#pragma pack(push, 2)
+struct __attribute__((packed)) P { char c; int x; };
+struct Q { char c; int x; };
+#pragma pack(pop)
+
+static_assert(sizeof(Head) == 5 && alignof(Head) == 1 && offsetof(Head, x) == 1);
+static_assert(sizeof(Tail) == sizeof(Head) && alignof(Tail) == 1);
+static_assert(sizeof(Cxx) == 5 && sizeof(One) == 8 && offsetof(One, x) == 1);
+static_assert(offsetof(One, y) == 6 && sizeof(Array) == 9);
+static_assert(sizeof(Explicit) == 8 && offsetof(Explicit, x) == 4);
+static_assert(sizeof(Choice) == 4 && alignof(Choice) == 1);
+static_assert(sizeof(Outer::Inner) == 8 && sizeof(Outer) == 9);
+static_assert(offsetof(Outer, inner) == 1 && offsetof(Outer::Inner, x) == 4);
+static_assert(sizeof(Item<int>) == 5 && sizeof(Item<int *>) == 8);
+static_assert(sizeof(Entry<long long>) == 9 && sizeof(Container<int>::Inside) == 5);
+static_assert(sizeof(Derived) == 12 && alignof(Derived) == 4);
+static_assert(sizeof(P) == 5 && sizeof(Q) == 6);
+constexpr Tail sample{2, 40};
+static_assert(sample.sum() == 42);
+int main() {
+  Head h[3]{};
+  h[1].x = 10;
+  h[2].x = 20;
+  Outer o{};
+  o.inner.x = h[2].x;
+  Item<int> t{1, h[1].x};
+  Entry<long long> e{2, 12};
+  return o.inner.x + t.x + int(e.x);
+}
+"""
+        for target in ("vm", "x86_64-linux", "aarch64-darwin",
+                       "x86_64-windows-gnu", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                ir = tool("fe", "--target=" + target, "-", input=source)
+                for level in ("-O0", "-O2"):
+                    self.assertEqual(json.loads(tool("vm", level, input=ir))["result"], 42)
+        for bad in (
+            "struct __attribute__((packed(2))) Bad { int x; };",
+            "struct Bad { int x; } __attribute__((packed(2)));",
+            "struct Bad { int x __attribute__((packed(2))); };",
+            "struct [[gnu::packed(1)]] Bad { int x; };",
+            "__attribute__((packed)) int global;",
+        ):
+            with self.subTest(bad=bad):
+                error = tool("", "-fsyntax-only", "-", input=bad, ok=False)
+                self.assertIn("E.attribute.packed", error)
+
     def test_packed_ir(self):
         source = """
 #pragma pack(push, 1)

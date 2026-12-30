@@ -65,6 +65,21 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   }
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
+size_t gnu_packed(std::span<const Token> ts) {
+  auto start = ts.size();
+  while (ts.size() >= 4 &&
+         (ts[0].is("__attribute__") || ts[0].is("__attribute")) &&
+         ts[1].is("(") && ts[2].is("(") &&
+         (ts[3].is("packed") || ts[3].is("__packed__"))) {
+    if (ts.size() < 6 || !ts[4].is(")") || !ts[5].is(")"))
+      fail(ts[3].loc,
+           "expected a standalone packed attribute with no arguments",
+           "E.attribute.packed");
+    ts = ts.subspan(6);
+  }
+  return start - ts.size();
+}
+
 void DeclarationAttributes::check(DeclTarget target) const {
   if (select_any && target != DeclTarget::Global)
     fail(select_any, "selectany requires a global data declaration",
@@ -77,6 +92,9 @@ void DeclarationAttributes::check(DeclTarget target) const {
     fail(no_alias, "noalias requires a function", "E.windows.declspec");
   if (no_return && target != DeclTarget::Function)
     fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
+  if (packed && target != DeclTarget::Field)
+    fail(packed, "packed requires a class definition or data member",
+         "E.attribute.packed");
   if (no_unique_address && target != DeclTarget::Field)
     fail(no_unique_address,
          "no_unique_address requires a non-static data member other than a "
@@ -104,7 +122,15 @@ void DeclarationAttributes::add(const Token &name, const Token &after,
 void Parser::attributes(DeclarationAttributes *declaration,
                         StatementAttributes *statement, Function *target) {
   bool likely = false;
-  while (is("[") && is("[", 1)) {
+  for (;;) {
+    if (declaration && (is("__attribute__") || is("__attribute")))
+      if (auto count = gnu_packed(std::span(tokens).subspan(pos))) {
+        declaration->packed = peek().loc;
+        pos += count;
+        continue;
+      }
+    if (!is("[") || !is("[", 1))
+      break;
     pos += 2;
     // N4861 limits repetitions within one list. Conflicting likelihood
     // hints are invalid across the entire sequence in every edition.
@@ -136,7 +162,13 @@ void Parser::attributes(DeclarationAttributes *declaration,
         prefix = attr.text;
         attr = pop();
       }
-      if (prefix.empty() && attr.is("assume")) {
+      if (declaration && prefix == "gnu" &&
+          (attr.is("packed") || attr.is("__packed__"))) {
+        if (is("("))
+          diagnostic(attr.loc, "packed takes no arguments",
+                     "E.attribute.packed");
+        declaration->packed = attr.loc;
+      } else if (prefix.empty() && attr.is("assume")) {
         since(23, attr.loc, "[[assume]]");
         if (!statement || !take("(") || is(")"))
           diagnostic(attr.loc,

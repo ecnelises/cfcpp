@@ -435,6 +435,35 @@ DependentClass::parse(Context &ctx, const Template &def,
   auto body = override_body.empty() ? std::span(def.body) : override_body;
   bool is_nested = !override_body.empty();
   bool forward = !is_nested && def.forward;
+  // Keep the class key, name and body positions used by the semantic
+  // parser. Only the direct fields receive the attribute, so nested
+  // records still inherit the lexical pragma state of their own tokens.
+  Tokens normalized;
+  bool packed = false;
+  if (!forward && body.size() >= 5 && body.back().is(";")) {
+    auto after_key = body.subspan(1);
+    auto head = gnu_packed(after_key);
+    if (after_key.size() >= 7 && after_key[0].is("[") && after_key[1].is("[") &&
+        after_key[2].is("gnu") && after_key[3].is("::") &&
+        (after_key[4].is("packed") || after_key[4].is("__packed__")) &&
+        after_key[5].is("]") && after_key[6].is("]"))
+      head = 7;
+    auto end = body.size() - 1;
+    while (end && !body[end - 1].is("}"))
+      --end;
+    auto tail = body.size() - 1 - end;
+    if (end <= 1 + head || (tail && gnu_packed(body.subspan(end)) != tail))
+      return {};
+    if (head || tail) {
+      packed = true;
+      normalized.reserve(body.size() - head - tail);
+      normalized.push_back(body.front());
+      normalized.insert(normalized.end(), body.begin() + 1 + head,
+                        body.begin() + end);
+      normalized.push_back(body.back());
+      body = normalized;
+    }
+  }
   if ((!is_nested && def.owner) || def.params.empty() ||
       (forward ? body.size() != 3 : body.size() < 5) || !body.back().is(";") ||
       (!forward && !body[body.size() - 2].is("}")) ||
@@ -2296,7 +2325,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       result->fields.push_back(
           {name.text, name.loc, mut, std::move(data->type), data->init_loc,
            std::move(data->value), current_access, no_unique_address,
-           std::move(data->bit_width), align_expr, members[delimiter].packing});
+           std::move(data->bit_width), align_expr,
+           packed ? uint8_t{1} : members[delimiter].packing});
     }
     members = members.subspan(size_t(end - members.begin()) + 1);
   }

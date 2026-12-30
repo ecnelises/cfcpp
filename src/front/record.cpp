@@ -16,8 +16,8 @@ Record &Context::new_record(const string &name, const Loc &loc) {
 Ty Parser::record(SpecifierUse use) {
   auto first_token = pos;
   auto key = pop();
-  attributes();
   Spec spec;
+  attributes(&spec.attrs);
   while (is("alignas") || (is("__declspec") && ctx.opt.target.windows_x64())) {
     if (is("alignas")) {
       auto at = pop().loc;
@@ -25,7 +25,7 @@ Ty Parser::record(SpecifierUse use) {
       spec.align = std::max(spec.align, alignment_specifier(at));
     } else
       windows_declspec(spec, true);
-    attributes();
+    attributes(&spec.attrs);
   }
   bool aligned = spec.aligned;
   int alignment = spec.align;
@@ -203,6 +203,7 @@ Ty Parser::record(SpecifierUse use) {
                               (fn ? name : t->record->name) + "'");
     t->record->is_class = key.is("class");
     t->record->packing = key.packing;
+    t->record->packed_members = bool(spec.attrs.packed);
     // [temp.inst] An implicit instantiation declares its member classes.
     // Even a base class can still be incomplete at this point, as in a
     // cursor derived from the eventual CRTP view.
@@ -225,6 +226,9 @@ Ty Parser::record(SpecifierUse use) {
         }
       }
       group("{", "}");
+      // A deferred member class saves the braced definition alone.
+      // Consume a trailing type attribute in the enclosing parser.
+      auto packed = gnu_packed(std::span(tokens).subspan(pos));
       DelayedBody body{Tokens(tokens.begin() + first, tokens.begin() + pos),
                        scopes,
                        ns,
@@ -232,6 +236,10 @@ Ty Parser::record(SpecifierUse use) {
                        template_depth,
                        false,
                        packed_class};
+      if (packed) {
+        t->record->packed_members = true;
+        pos += packed;
+      }
       // A member template in this class can suspend expansion of the
       // enclosing class pack. Its pattern must stay unexpanded until
       // capture, but following members of the outer class can resume.
@@ -280,18 +288,23 @@ void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
     auto &r = *t->record;
     bool structure =
         owner && !r.is_class && !r.is_union && ctx.opt.target.windows_x64();
-    if (unnamed && (r.is_union || structure)) {
-      size_t depth = 0;
-      for (size_t i = pos; i + 1 < tokens.size(); ++i) {
-        if (tokens[i].is("{"))
-          ++depth;
-        else if (tokens[i].is("}") && --depth == 0) {
-          if (tokens[i + 1].is(";")) {
-            r.anonymous_union = r.is_union;
-            r.anonymous_struct = structure;
-          }
-          break;
+    // The attribute may follow the closing brace. Find it before placing
+    // the first field, without changing packing in nested definitions.
+    size_t trailing = 0;
+    for (size_t i = pos, depth = 0; i < tokens.size(); ++i) {
+      if (tokens[i].is("{"))
+        ++depth;
+      else if (tokens[i].is("}") && --depth == 0) {
+        auto rest = std::span(tokens).subspan(i + 1);
+        trailing = gnu_packed(rest);
+        if (trailing)
+          r.packed_members = true;
+        if (unnamed && (r.is_union || structure) && trailing < rest.size() &&
+            rest[trailing].is(";")) {
+          r.anonymous_union = r.is_union;
+          r.anonymous_struct = structure;
         }
+        break;
       }
     }
     // Windows also permits an unnamed struct or union type with its own
@@ -301,6 +314,7 @@ void Parser::finish_record(Ty t, const Loc &loc, bool unnamed, bool define,
     if (owner && owner->anonymous_union && !windows_member)
       diagnostic(loc, "nested type in an anonymous union", "E.union.anonymous");
     record_body(t->record);
+    pos += trailing;
     if (alignment && t->record->align > alignment)
       diagnostic(loc, "alignas weakens natural alignment");
   }

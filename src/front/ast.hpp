@@ -478,6 +478,9 @@ struct Record {
   // through enclosing objects even when the outer class is packed.
   int required_alignment = 1;
   uint8_t packing = 0, end_packing = 0;
+  // Unlike #pragma pack, GNU packed applies only to direct fields.
+  // Completed layouts retain the effective packing on each field.
+  bool packed_members = false;
   DeclaredAlignment declared_alignment;
   DllStorage dll = DllStorage::None;
   bool complete = false, is_union = false, is_class = false;

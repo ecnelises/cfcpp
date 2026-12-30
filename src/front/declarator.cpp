@@ -706,7 +706,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       bounds.push_back(int(n));
       need("]");
     }
-    attributes();
+    attributes(use == DeclaratorUse::Field ? &d.attrs : nullptr);
   }
   for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
     d.type = ty.array(d.type, *it, d.loc);
