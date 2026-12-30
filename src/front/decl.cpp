@@ -1906,7 +1906,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (storage_operator && id.starts_with("operator delete") &&
       !current.explicit_noexcept)
     current.no_throw = true;
-  attributes(nullptr, nullptr, &current);
+  DeclarationAttributes trailing_attrs;
+  attributes(&trailing_attrs, nullptr, &current);
   auto function_annotations = std::exchange(annotations, {});
   if (take("->")) {
     if (current.result != ty[K::Auto])
@@ -2466,6 +2467,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
       diagnostic(d.loc, "function cannot be overloaded");
     f = ctx.introduce_function(std::move(current));
   }
+  // A qualified definition acquires static member status from the
+  // declaration it matches, so validate the format indices here.
+  spec.attrs.check_formats(*f);
+  d.attrs.check_formats(*f);
+  trailing_attrs.check_formats(*f);
   ctx.check_c_name(*f, defined, d.loc);
   auto dll = member_dll(f->owner, spec.dll, d.loc);
   // Imported inline bodies remain available for constant evaluation.

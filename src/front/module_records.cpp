@@ -710,6 +710,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
                    r.packing,
                    r.end_packing};
   result.intrin_type = r.intrin_type;
+  result.novtable = r.novtable;
   if (auto id = ctx.type_uuids.find(r.type); id != ctx.type_uuids.end())
     result.uuid = id->second;
   result.enclosing_record = std::move(enclosing_record);
@@ -1285,6 +1286,9 @@ void ModuleDeclarations::declare_records(Context &ctx,
     if (entry.intrin_type && !ctx.opt.target.windows_x64())
       invalid(entry.location, "intrin_type requires a Windows x64 target");
     r.intrin_type = entry.intrin_type;
+    if (entry.novtable && (!ctx.opt.target.windows_x64() || entry.is_union))
+      invalid(entry.location, "novtable requires a Windows class or struct");
+    r.novtable = entry.novtable;
     r.is_class = entry.is_class;
     r.is_union = entry.is_union;
     r.is_final = entry.is_final;

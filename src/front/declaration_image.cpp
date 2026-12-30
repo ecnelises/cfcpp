@@ -2308,6 +2308,8 @@ Json ModuleDeclarations::json() const {
       rec["uuid"] = r.uuid;
     if (r.intrin_type)
       rec["intrin_type"] = true;
+    if (r.novtable)
+      rec["novtable"] = true;
     if (r.packing)
       rec["packing"] = int(r.packing);
     if (r.end_packing)
@@ -3151,6 +3153,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     record.uuid = read_uuid(row);
     if (!row.get("intrin_type").null())
       record.intrin_type = row.at("intrin_type").boolean();
+    if (!row.get("novtable").null())
+      record.novtable = row.at("novtable").boolean();
     record.packing = read_packing(row);
     record.end_packing = read_packing(row, "end_packing");
     require(record.complete || (!record.packing && !record.end_packing));

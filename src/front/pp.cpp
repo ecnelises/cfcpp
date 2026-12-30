@@ -227,6 +227,8 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
     } else {
       add("__MINGW32__");
       add("__MINGW64__");
+      add("__MINGW_PRINTF_FORMAT", "ms_printf");
+      add("__MINGW_SCANF_FORMAT", "ms_scanf");
     }
   }
   if (t.os == Target::Linux) {

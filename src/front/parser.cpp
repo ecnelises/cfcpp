@@ -81,7 +81,29 @@ size_t gnu_packed(std::span<const Token> ts) {
   return start - ts.size();
 }
 
+void DeclarationAttributes::check_formats(const Function &fn) const {
+  // The implicit object counts as parameter 1 in a GNU format attribute.
+  // Static and explicit-object members use the written parameter list.
+  uint64_t start = fn.implicit_object() ? 2 : 1;
+  for (auto &format : formats) {
+    if (format.index < start || format.index - start >= fn.params.size())
+      fail(format.loc, "format index does not name a parameter",
+           "E.attribute.format");
+    auto t = fn.params[format.index - start]->type;
+    if (!t->ptr() || t->elem->k != K::Char)
+      fail(format.loc, "format parameter must be a pointer to char",
+           "E.attribute.format");
+    if (format.first &&
+        (!fn.variadic || format.first != start + fn.params.size()))
+      fail(format.loc, "format arguments must start at the ellipsis",
+           "E.attribute.format");
+  }
+}
+
 void DeclarationAttributes::check(DeclTarget target) const {
+  if (!formats.empty() && target != DeclTarget::Function)
+    fail(formats.front().loc, "format requires a function",
+         "E.attribute.format");
   if (select_any && target != DeclTarget::Global)
     fail(select_any, "selectany requires a global data declaration",
          "E.windows.declspec");
@@ -126,8 +148,52 @@ void DeclarationAttributes::add(const Token &name, const Token &after,
 
 void Parser::attributes(DeclarationAttributes *declaration,
                         StatementAttributes *statement, Function *target) {
+  // A GNU format attribute may follow a function signature. Keep that
+  // syntax distinct from standard attributes on the function type.
+  auto formats = declaration;
+  if (target)
+    declaration = nullptr;
+  auto format = [&](const Token &attr) {
+    need("(");
+    auto family = identifier();
+    string_view name = family.text;
+    if (name.size() > 4 && name.starts_with("__") && name.ends_with("__"))
+      name = name.substr(2, name.size() - 4);
+    bool plain = name == "strfmon";
+    if (name.starts_with("gnu_"))
+      name.remove_prefix(4);
+    else if (name.starts_with("ms_") && ctx.opt.target.windows_x64())
+      name.remove_prefix(3);
+    if (!plain && name != "printf" && name != "scanf" && name != "strftime")
+      diagnostic(family.loc,
+                 "unsupported format archetype '" + family.text + "'",
+                 "E.attribute.format");
+    auto number = [&] {
+      need(",");
+      auto arg = expression(2);
+      if (!arg->type || !arg->type->integral())
+        diagnostic(attr.loc, "format index requires an integer constant",
+                   "E.attribute.format");
+      return constant(ctx, arg);
+    };
+    auto index = number();
+    auto first = number();
+    need(")");
+    if (name == "strftime" && first)
+      diagnostic(attr.loc, "strftime format requires a zero argument index",
+                 "E.attribute.format");
+    formats->formats.push_back({attr.loc, index, first});
+  };
   bool likely = false;
   for (;;) {
+    if (formats && (is("__attribute__") || is("__attribute")) && is("(", 1) &&
+        is("(", 2) && (is("format", 3) || is("__format__", 3))) {
+      pos += 3;
+      format(pop());
+      need(")");
+      need(")");
+      continue;
+    }
     if (declaration && (is("__attribute__") || is("__attribute")))
       if (auto count = gnu_packed(std::span(tokens).subspan(pos))) {
         declaration->packed = peek().loc;
@@ -166,6 +232,11 @@ void Parser::attributes(DeclarationAttributes *declaration,
       if (take("::")) {
         prefix = attr.text;
         attr = pop();
+      }
+      if (formats && prefix == "gnu" &&
+          (attr.is("format") || attr.is("__format__"))) {
+        format(attr);
+        continue;
       }
       if (declaration && prefix == "gnu" &&
           (attr.is("packed") || attr.is("__packed__"))) {

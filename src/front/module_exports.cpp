@@ -205,6 +205,8 @@ Json layout(const Record &r) {
             {"union", r.is_union}};
   if (r.intrin_type)
     info["intrin_type"] = true;
+  if (r.novtable)
+    info["novtable"] = true;
   if (r.complete) {
     Json::Array fields;
     for (auto field : r.fields)

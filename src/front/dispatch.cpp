@@ -594,6 +594,11 @@ void Lower::set_dynamic_type(int p, Record *r) {
       b.emit(ir::Store, ir::Void, {offset(start, -4), delta});
     }
   }
+  // A novtable interface retains its vfptr layout and any vtordisp
+  // adjustments. Its own constructors and destructors leave the vfptrs
+  // alone. A derived class installs its tables in the usual way.
+  if (r->novtable)
+    return;
   for (auto &table : r->tables) {
     int address;
     if (!table.virtual_base) {

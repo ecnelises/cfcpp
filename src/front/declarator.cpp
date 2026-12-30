@@ -157,6 +157,8 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
       }
     } else if (class_head && attr.is("intrin_type"))
       spec.intrin_type = true;
+    else if (class_head && attr.is("novtable"))
+      spec.novtable = true;
     else if (class_head)
       diagnostic(attr.loc, "unsupported class attribute '" + attr.text + "'",
                  "E.windows.declspec");
@@ -199,7 +201,12 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
   Ty t = nullptr;
   auto loc = peek().loc;
   for (;;) {
-    attributes();
+    if (use == SpecifierUse::Declaration &&
+        (is("__attribute__") || is("__attribute")) &&
+        (is("format", 3) || is("__format__", 3)))
+      attributes(&spec.attrs);
+    else
+      attributes();
     if (is("__declspec") && ctx.opt.target.windows_x64()) {
       if (use != SpecifierUse::Declaration)
         diagnostic(peek().loc, "__declspec requires a declaration",

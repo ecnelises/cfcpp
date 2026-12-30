@@ -564,6 +564,41 @@ int main() {
                     tool("", flag, "-O2", "-c", "-", "-o", Path(folder) / (target + ".o"),
                          input=source)
 
+    def test_format_attribute(self):
+        declarations = """
+__attribute__((format(printf, 1, 2))) int f(const char *, ...);
+int f(const char *, ...) { return 42; }
+void log(int, char *, ...) __attribute__((__format__(__scanf__, 2, 3)));
+[[gnu::format(gnu_printf, 1, 0)]] void with_list(const char *, void *);
+struct X {
+  __attribute__((format(printf, 2, 3))) void report(const char *, ...) const;
+  static void s(const char *, ...);
+};
+__attribute__((format(printf, 1, 2))) void X::s(const char *, ...) {}
+[[using gnu: format(strftime, 1, 0)]] void date(const char *);
+int main() { return f("%d", 42); }
+"""
+        result = tool("", "--target=vm", "--run", "--json", "-", input=declarations)
+        self.assertEqual(json.loads(result)["result"], 42)
+        target = "--target=x86_64-windows-gnu"
+        for name in ("__MINGW_PRINTF_FORMAT", "__MINGW_SCANF_FORMAT"):
+            text = "void f(const char *, ...) __attribute__((format(" + name + ", 1, 2)));"
+            tool("", target, "-fsyntax-only", "-", input=text)
+        for arguments, decl in (
+                ("printf, 0, 2", "void f(const char *, ...);"),
+                ("printf, 2, 3", "void f(const char *, ...);"),
+                ("printf, 1, 2", "void f(int *, ...);"),
+                ("printf, 1, 2", "void f(const char *);"),
+                ("printf, 1, 2", "void f(const char *, int, ...);"),
+                ("printf, 1, 0", "int n;"),
+                ("strftime, 1, 2", "void f(const char *, ...);"),
+                ("unknown, 1, 2", "void f(const char *, ...);")):
+            text = f"__attribute__((format({arguments}))) {decl}"
+            self.assertIn("E.attribute.format", tool("", "-fsyntax-only", "-", input=text, ok=False))
+        for text in ("void f(char *, ...) __attribute__((format(printf, 1)));",
+                     "void f(char *) __attribute__((format(printf, 1, 0), unknown));"):
+            tool("", "-fsyntax-only", "-", input=text, ok=False)
+
     def test_ms_intrinsic_declarations(self):
         flag = "--target=x86_64-windows-msvc"
         declarations = """
@@ -643,6 +678,52 @@ int main() {
             self.assertIn("E.builtin.nan", tool("", "-fsyntax-only", "-", input=text, ok=False))
         for expr in ("__builtin_inf(1)", "__builtin_nansf()", '__builtin_nanl("", 1)'):
             tool("", "-fsyntax-only", "-", input=f"auto v = {expr};", ok=False)
+
+    def test_windows_novtable(self):
+        source = """
+struct Interface {
+  int value;
+  Interface() : value(4) {}
+  virtual int read() const = 0;
+  virtual ~Interface() { value = 0; }
+};
+struct Derived : Interface {
+  int read() const override { return value * 10 + 2; }
+};
+int get(Interface &x) { return x.read(); }
+int main() { Derived d; return get(d); }
+"""
+        named = source.replace("struct Interface", "struct __declspec(novtable) Interface")
+        flag = "--target=x86_64-windows-msvc"
+
+        def references(text):
+            ir = json.loads(tool("fe", flag, "-", input=text))
+            return [op.get("symbol", "") for f in ir["functions"] for op in f["code"]
+                    if op["op"] == "addr" and ".vtable." in op.get("symbol", "")]
+
+        ordinary = references(source)
+        suppressed = references(named)
+        interface = ".vtable." + b"Interface".hex() + "."
+        derived = ".vtable." + b"Derived".hex() + "."
+        self.assertTrue(any(interface in name for name in ordinary))
+        self.assertFalse(any(interface in name for name in suppressed))
+        self.assertTrue(any(derived in name for name in suppressed))
+        for invalid in ("union __declspec(novtable) U { int i; };",
+                        "__declspec(novtable) int n;", "__declspec(novtable) void fn();"):
+            self.assertIn("E.windows.declspec", tool("", flag, "-fsyntax-only", "-",
+                                                      input=invalid, ok=False))
+
+        # Import an interface without its source or a token replay fallback.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "Service.cppm"
+            path.write_text("export module Service;\nexport " + named.split("struct Derived")[0])
+            tool("", flag, "--precompile", "--module-semantic-only", path.name,
+                 "-o", "Service.cfmi", cwd=root)
+            path.unlink()
+            body = "import Service;\nstruct Derived" + named.split("struct Derived")[1]
+            tool("", flag, "--module-path=.", "-fsyntax-only", "-", input=body, cwd=root)
+            self.assertIn('"novtable"', (root / "Service.cfmi").read_text())
 
     def test_ms_integer_suffixes(self):
         source = ROOT / "tests/abi/msvc_literal_width.cpp"

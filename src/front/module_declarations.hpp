@@ -260,6 +260,7 @@ struct ModuleDeclarations {
     Access access = Access::Public;
     string uuid;
     bool intrin_type = false;
+    bool novtable = false;
     static Aggregate capture(Context &ctx, const ModuleScope &scope,
                              const Record &r, bool allow_primary = false);
   };

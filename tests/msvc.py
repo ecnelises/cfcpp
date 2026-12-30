@@ -576,6 +576,8 @@ if __name__ == "__main__":
     print("4 SDK and C++ header order executions passed")
     check_type_headers(args.compiler.resolve(), args.reference)
     print("29 compiler and installed Microsoft C++ header executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_novtable.cpp")
+    print("8 mixed x64 novtable executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_timestamp.cpp")

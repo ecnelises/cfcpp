@@ -11,6 +11,12 @@ size_t gnu_packed(std::span<const Token> tokens);
 enum class DeclTarget { Other, Record, Function, Field, Automatic, Global };
 enum class SpecifierUse { Type, Declaration, Alias };
 struct DeclarationAttributes {
+  struct Format {
+    Loc loc;
+    uint64_t index, first;
+  };
+  vector<Format> formats;
+  void check_formats(const Function &) const;
   Loc indeterminate, no_return, no_unique_address, no_inline, allocator,
       no_alias, restrict_result, select_any, packed;
   void check(DeclTarget target = DeclTarget::Other) const;
@@ -24,7 +30,7 @@ struct Spec {
        explicit_ctor = false;
   bool is_virtual = false, aligned = false;
   int align = 0;
-  bool thread_storage = false, intrin_type = false;
+  bool thread_storage = false, intrin_type = false, novtable = false;
   DllStorage dll = DllStorage::None;
   string uuid;
   Tokens type_constraint;
