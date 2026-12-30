@@ -1,3 +1,4 @@
+#include "front/immediate.hpp"
 #include "front/match.hpp"
 #include <algorithm>
 #include <deque>
@@ -566,5 +567,10 @@ void Parser::define_comparison(Record &record, Function &f) {
   if (infer)
     f.no_throw = no_throw;
   f.body = ctx.make(N::Block, loc, nullptr, std::move(body));
+  // The synthesized body has no ordinary function-definition epilogue.
+  // A comparison against zero can itself call an immediate converting
+  // constructor. Fold such calls before emitting a runtime definition.
+  check_immediate_signature(ctx, f, true);
+  resolve_immediate(ctx, f.body, &f);
 }
 } // namespace cf::front

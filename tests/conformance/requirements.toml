@@ -8843,3 +8843,19 @@ clause = "intseq.intseq"
 claim = "Preserve the generated sequence across dependent aliases, deduction, partial specialization, array initialization and fold expressions."
 support = "partial"
 positive = ["library/intseq-generate-forward", "library/intseq-generate-fold", "library/intseq-generate-array", "library/intseq-generate-dependent", "library/intseq-generate-even", "library/intseq-generate-variable", "library/intseq-generate-partial"]
+
+[builtin-comparison-result-object]
+clause = "expr.spaceship"
+claim = "Produce a comparison category prvalue using the named constants. Preserve value category, operand evaluation count and both ordered and unordered floating-point results."
+support = "partial"
+positive = ["language/comparison-result-constants", "language/comparison-result-order", "language/comparison-result-pointers", "language/comparison-result-return", "language/comparison-result-increment", "language/comparison-result-concept", "language/comparison-result-effects"]
+negative = ["diagnostics/comparison-result-reference"]
+boundary = ["language/comparison-result-nan", "language/comparison-result-unordered", "language/comparison-result-zero", "language/comparison-result-lifetime"]
+
+[defaulted-comparison-category-use]
+clause = "class.spaceship"
+claim = "Use category results in defaulted comparisons, deduce the common category and stop at the first non-equivalent subobject."
+support = "partial"
+positive = ["language/comparison-result-partial", "language/comparison-result-default", "language/comparison-result-template", "language/comparison-result-nothrow"]
+negative = ["diagnostics/comparison-result-deleted"]
+boundary = ["language/comparison-result-stop"]

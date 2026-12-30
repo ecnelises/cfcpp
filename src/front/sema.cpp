@@ -768,15 +768,32 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
     if (!ctx.names.contains(category) || ctx.names.at(category)->incomplete())
       diagnostic(loc, string("include <compare> before using ") + category,
                  "E.compare.header");
+    // [expr.spaceship] The named constants determine the category's
+    // representation. In particular, unordered need not have the same
+    // encoding in different standard libraries. Index the constants with
+    // the single comparison result, never the original operands again.
+    auto type = ctx.names.at(category);
+    auto result = [&](string_view name) {
+      auto it = ctx.globals.find(type->name + "::" + string(name));
+      if (it == ctx.globals.end() || it->second->type->plain != type ||
+          !it->second->type->is_const)
+        diagnostic(loc,
+                   "invalid comparison category constant '" + type->name +
+                       "::" + string(name) + "'",
+                   "E.compare.header");
+      return ctx.use(require_static(it->second, loc), loc);
+    };
+    bool partial = a->type->real();
+    Args choices{result("less"), result(partial ? "equivalent" : "equal"),
+                 result("greater")};
+    if (partial)
+      choices.push_back(result("unordered"));
+    auto list_type = ty.array(type, int(choices.size()), loc);
+    auto list = ctx.make(N::Init, loc, list_type, std::move(choices));
     auto code = ctx.make(N::Binary, loc, ty[K::Int], {a, b}, op);
-    auto tag = ctx.names.find("std::__cf::Order");
-    if (tag == ctx.names.end() || !tag->second->object() ||
-        tag->second->record->fields.size() != 1 ||
-        tag->second->record->fields[0]->type != ty[K::Int])
-      diagnostic(loc, "invalid comparison category declaration",
-                 "E.compare.header");
-    auto value = ctx.make(N::Init, loc, tag->second, {code});
-    return construct(ctx.names.at(category), {value}, loc);
+    auto index = binary("+", code, literal(loc, 1), loc);
+    auto pointer = binary("+", list, index, loc);
+    return construct(type, {deref(pointer, loc)}, loc);
   }
   if ((op == "+" || op == "-") && x->ptr())
     complete_class(x->elem, loc);

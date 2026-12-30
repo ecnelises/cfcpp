@@ -63,7 +63,8 @@ def check_type_headers(compiler, reference):
         sdk.extend(["-isystem", path])
     with tempfile.TemporaryDirectory(prefix="cfcpp type headers ") as tmp, chdir(tmp):
         for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk),
-                            ("msvc_traits.cpp", sdk), ("msvc_utility.cpp", sdk)):
+                            ("msvc_traits.cpp", sdk), ("msvc_utility.cpp", sdk),
+                            ("msvc_compare.cpp", sdk)):
             source = directory / name
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
@@ -563,7 +564,7 @@ if __name__ == "__main__":
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
     check_type_headers(args.compiler.resolve(), args.reference)
-    print("14 compiler and Microsoft cstddef, type traits, concepts and utility executions passed")
+    print("17 compiler and installed Microsoft C++ header executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall.cpp")

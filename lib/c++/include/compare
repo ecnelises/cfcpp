@@ -15,8 +15,8 @@ struct Order {
 };
 } // namespace __cf
 
-// The front end constructs a category from -1, 0, 1 or the unordered
-// sentinel 2. A null pointer constant permits comparisons with literal zero.
+// The named constants carry this implementation's representation. A null
+// pointer constant permits comparisons with literal zero.
 #define __CF_ORDER_BODY(Type)                                                  \
   int __value;                                                                 \
   constexpr explicit Type(__cf::Order code) noexcept : __value(code.value) {}  \
