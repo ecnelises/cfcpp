@@ -23,7 +23,9 @@ inline wint_t btowc(int c) noexcept {
 inline int wctob(wint_t c) noexcept {
   return static_cast<unsigned>(c) < 128 ? static_cast<int>(c) : EOF;
 }
-inline int mbsinit(const mbstate_t *ps) noexcept { return !ps || !ps->__count; }
+inline int mbsinit(const mbstate_t *ps) noexcept {
+  return !ps || !__cf::mb_count(*ps);
+}
 inline size_t mbrlen(const char *s, size_t n, mbstate_t *ps) noexcept {
   auto &state = __cf::conversion_state<1>(ps);
   return __cf::decode_wide(state, nullptr, s ? s : "", s ? n : 1);

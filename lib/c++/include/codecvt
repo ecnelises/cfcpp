@@ -44,8 +44,8 @@ class UnicodeFacet : public codecvt<Elem, char, mbstate_t> {
     le = little;
     if (!consume || p == end)
       return true;
-    if (state.__count & input_started) {
-      le = (state.__count & input_little) != 0;
+    if (mb_count(state) & input_started) {
+      le = (mb_count(state) & input_little) != 0;
       return true;
     }
     if (External16) {
@@ -66,7 +66,7 @@ class UnicodeFacet : public codecvt<Elem, char, mbstate_t> {
           p += 3;
       }
     }
-    state.__count |= input_started | (le ? input_little : 0);
+    mb_count(state) |= input_started | (le ? input_little : 0);
     return true;
   }
   static int decode(const char *p, const char *end, bool le, unsigned &u) {
@@ -143,7 +143,7 @@ protected:
                 char *&written) const override {
     next = from;
     written = to;
-    if (generate && !(state.__count & output_started)) {
+    if (generate && !(mb_count(state) & output_started)) {
       if (limit - written < header_size)
         return codecvt_base::partial;
       if (External16)
@@ -151,7 +151,7 @@ protected:
       else
         encode_utf8(written, 0xfeff, 3);
       written += header_size;
-      state.__count |= output_started;
+      mb_count(state) |= output_started;
     }
     while (next != end) {
       if (written == limit)
@@ -183,7 +183,7 @@ protected:
   Result do_unshift(mbstate_t &state, char *to, char *,
                     char *&written) const override {
     written = to;
-    state.__count = 0;
+    mb_count(state) = 0;
     return codecvt_base::noconv;
   }
   int do_encoding() const noexcept override {

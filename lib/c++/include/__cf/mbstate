@@ -1,9 +1,27 @@
 #pragma once
+#ifdef _WIN32
+// Use the UCRT type in both header orders. When the Windows SDK isn't
+// on the include path, keep its tag, member types and alignment so that
+// C++ declarations mangle the same way in either configuration.
+#if defined(_MSC_EXTENSIONS) &&                                                \
+    __has_include(<corecrt.h>) && __has_include(<vcruntime.h>)
+#include <corecrt.h>
+#else
+struct _Mbstatet {
+  unsigned long _Wchar;
+  unsigned short _Byte, _State;
+};
+#endif
+#endif
+
 namespace std {
 using wint_t = __WINT_TYPE__;
 
 // Retain the size and alignment of the target's conversion state. The
 // active bytes encode a pending UTF-8 prefix or the remaining output.
+#ifdef _WIN32
+using mbstate_t = ::_Mbstatet;
+#else
 struct mbstate_t {
 #if defined(__APPLE__)
   alignas(8) unsigned __count;
@@ -13,4 +31,36 @@ struct mbstate_t {
   unsigned char __bytes[4];
 #endif
 };
+#endif
+
+namespace __cf {
+template <class State> inline auto &mb_count(State &s) noexcept {
+#ifdef _WIN32
+  return s._Wchar;
+#else
+  return s.__count;
+#endif
+}
+
+// The UCRT has two shorts instead of a four-byte array. Access the
+// code units through those fields, without aliasing a different type.
+inline unsigned char mb_byte(const mbstate_t &s, unsigned i) noexcept {
+#ifdef _WIN32
+  auto word = i < 2 ? s._Byte : s._State;
+  return static_cast<unsigned char>(word >> (8 * (i % 2)));
+#else
+  return s.__bytes[i];
+#endif
+}
+inline void mb_store(mbstate_t &s, unsigned i, unsigned char c) noexcept {
+#ifdef _WIN32
+  auto &word = i < 2 ? s._Byte : s._State;
+  unsigned shift = 8 * (i % 2);
+  word = static_cast<unsigned short>((word & ~(255u << shift)) |
+                                     (unsigned(c) << shift));
+#else
+  s.__bytes[i] = c;
+#endif
+}
+} // namespace __cf
 } // namespace std

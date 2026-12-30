@@ -15,11 +15,12 @@ inline size_t mbrtoc8(char8_t *out, const char *s, size_t n,
   }
   // A count from five through seven identifies the next code unit
   // of an already decoded character, right-aligned in four bytes.
-  if (state.__count >= 5 && state.__count < 8) {
+  if (__cf::mb_count(state) >= 5 && __cf::mb_count(state) < 8) {
     if (out)
-      *out = static_cast<char8_t>(state.__bytes[state.__count - 4]);
-    if (++state.__count == 8)
-      state.__count = 0;
+      *out =
+          static_cast<char8_t>(__cf::mb_byte(state, __cf::mb_count(state) - 4));
+    if (++__cf::mb_count(state) == 8)
+      __cf::mb_count(state) = 0;
     return __cf::pending_mb;
   }
   unsigned scalar = 0;
@@ -27,12 +28,16 @@ inline size_t mbrtoc8(char8_t *out, const char *s, size_t n,
   if (result == __cf::partial_mb || result == __cf::invalid_mb)
     return result;
   auto width = __cf::utf8_size(scalar);
-  auto *begin = state.__bytes + (4 - width);
+  unsigned char bytes[4];
+  auto *begin = bytes + (4 - width);
   __cf::encode_utf8(begin, scalar, width);
   if (out)
     *out = static_cast<char8_t>(*begin);
-  if (width > 1)
-    state.__count = 9 - width;
+  if (width > 1) {
+    for (unsigned i = 5 - width; i < 4; ++i)
+      __cf::mb_store(state, i, bytes[i]);
+    __cf::mb_count(state) = 9 - width;
+  }
   return result;
 }
 inline size_t c8rtomb(char *s, char8_t unit, mbstate_t *ps) noexcept {
@@ -59,10 +64,10 @@ inline size_t mbrtoc16(char16_t *out, const char *s, size_t n,
     n = 1;
     out = nullptr;
   }
-  if (state.__count >= 0xdc00 && state.__count <= 0xdfff) {
+  if (__cf::mb_count(state) >= 0xdc00 && __cf::mb_count(state) <= 0xdfff) {
     if (out)
-      *out = static_cast<char16_t>(state.__count);
-    state.__count = 0;
+      *out = static_cast<char16_t>(__cf::mb_count(state));
+    __cf::mb_count(state) = 0;
     return __cf::pending_mb;
   }
   unsigned scalar = 0;
@@ -71,7 +76,7 @@ inline size_t mbrtoc16(char16_t *out, const char *s, size_t n,
     return result;
   if (scalar > 0xffff) {
     scalar -= 0x10000;
-    state.__count = 0xdc00 + (scalar & 1023);
+    __cf::mb_count(state) = 0xdc00 + (scalar & 1023);
     scalar = 0xd800 + (scalar >> 10);
   }
   if (out)
@@ -86,14 +91,15 @@ inline size_t c16rtomb(char *s, char16_t unit, mbstate_t *ps) noexcept {
     unit = 0;
   }
   unsigned scalar = unit;
-  if (state.__count) {
-    if (state.__count < 0xd800 || state.__count > 0xdbff || scalar < 0xdc00 ||
-        scalar > 0xdfff)
+  if (__cf::mb_count(state)) {
+    if (__cf::mb_count(state) < 0xd800 || __cf::mb_count(state) > 0xdbff ||
+        scalar < 0xdc00 || scalar > 0xdfff)
       return __cf::mb_error(state);
-    scalar = 0x10000 + ((state.__count - 0xd800) << 10) + scalar - 0xdc00;
-    state.__count = 0;
+    scalar =
+        0x10000 + ((__cf::mb_count(state) - 0xd800) << 10) + scalar - 0xdc00;
+    __cf::mb_count(state) = 0;
   } else if (scalar >= 0xd800 && scalar <= 0xdbff) {
-    state.__count = scalar;
+    __cf::mb_count(state) = scalar;
     return 0;
   }
   return __cf::encode_mb(state, s, scalar);

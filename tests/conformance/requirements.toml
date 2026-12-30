@@ -8637,3 +8637,10 @@ support = "partial"
 positive = ["language/jump-lifetime-leave-try", "language/jump-lifetime-leave-handler", "language/jump-lifetime-exception-object", "language/jump-lifetime-nested-handler", "language/jump-lifetime-nested-try"]
 negative = ["diagnostics/jump-lifetime-enter-try", "diagnostics/jump-lifetime-enter-handler", "diagnostics/jump-lifetime-case-handler", "diagnostics/jump-lifetime-case-try-entry", "diagnostics/jump-lifetime-enter-nested-try"]
 boundary = ["language/jump-lifetime-within-try"]
+
+[multibyte-state-copy]
+clause = "c.mb.wcs"
+claim = "Preserve the same conversion state type across C headers, C++ headers and stream positions, including independent copies of an incomplete conversion."
+support = "partial"
+positive = ["library/multibyte-state-split-scalar", "library/multibyte-state-pending-low", "library/multibyte-state-pending-high", "library/multibyte-state-pending-input", "library/multibyte-state-pending-output", "library/multibyte-state-position"]
+boundary = ["library/multibyte-state-headers", "library/multibyte-state-traits", "library/multibyte-state-initial"]

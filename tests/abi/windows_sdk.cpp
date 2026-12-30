@@ -3,19 +3,28 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #ifdef SDK_FIRST
+#include <corecrt.h>
 #include <windows.h>
 #endif
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <compare>
+#include <cwchar>
 #include <intrin.h>
 #include <random>
 #include <thread>
+#include <wchar.h>
 #ifndef SDK_FIRST
+#include <corecrt.h>
 #include <windows.h>
 #endif
 int main() {
+  static_assert(std::is_same_v<std::mbstate_t, ::mbstate_t>);
+  static_assert(sizeof(std::mbstate_t) == 8 && alignof(std::mbstate_t) == 4);
+  std::mbstate_t state{};
+  if (!std::mbsinit(&state))
+    return 8;
   using namespace std::chrono;
   int leaf[4], counted[4];
   __cpuid(leaf, 0);

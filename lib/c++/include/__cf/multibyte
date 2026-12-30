@@ -17,7 +17,7 @@ template <int I> mbstate_t &conversion_state(mbstate_t *p) noexcept {
 }
 
 inline size_t mb_error(mbstate_t &state) noexcept {
-  state.__count = 0;
+  mb_count(state) = 0;
   errno = EILSEQ;
   return invalid_mb;
 }
@@ -26,12 +26,15 @@ inline size_t mb_error(mbstate_t &state) noexcept {
 // every byte as it arrives, including the restricted second-byte ranges.
 inline int append_utf8(mbstate_t &state, unsigned char byte,
                        unsigned &value) noexcept {
-  if (state.__count >= 4)
+  if (mb_count(state) >= 4)
     return -1;
-  state.__bytes[state.__count++] = byte;
-  auto width = decode_utf8(state.__bytes, state.__bytes + state.__count, value);
+  mb_store(state, mb_count(state)++, byte);
+  unsigned char prefix[4];
+  for (unsigned i = 0; i < mb_count(state); ++i)
+    prefix[i] = mb_byte(state, i);
+  auto width = decode_utf8(prefix, prefix + mb_count(state), value);
   if (width)
-    state.__count = 0;
+    mb_count(state) = 0;
   return width;
 }
 
@@ -41,7 +44,7 @@ inline size_t decode_mb(mbstate_t &state, unsigned &value, const char *p,
     return partial_mb;
   if (!multibyte_utf8()) {
     value = static_cast<unsigned char>(*p);
-    if (state.__count || value > 127)
+    if (mb_count(state) || value > 127)
       return mb_error(state);
     return value ? 1 : 0;
   }
@@ -59,7 +62,7 @@ inline size_t decode_mb(mbstate_t &state, unsigned &value, const char *p,
 
 inline size_t encode_mb(mbstate_t &state, char *p, unsigned value) noexcept {
   auto width = utf8_size(value);
-  if (state.__count || !width || (width > 1 && !multibyte_utf8()))
+  if (mb_count(state) || !width || (width > 1 && !multibyte_utf8()))
     return mb_error(state);
   encode_utf8(p, value, width);
   return width;

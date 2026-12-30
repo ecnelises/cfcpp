@@ -29,7 +29,7 @@ struct WideStream : StreamAccess {
     for (;;) {
       int c = raw::fgetc(mode->file);
       if (c == EOF) {
-        if (state.__count && !raw::ferror(mode->file))
+        if (mb_count(state) && !raw::ferror(mode->file))
           return invalid();
         return false;
       }
