@@ -197,8 +197,13 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
       if (member.semantic_class)
         p.instantiate_members(*body.semantic_def, *member.semantic_class,
                               *type->record);
-      else
+      else {
+        // The delayed tokens retain their original class positions.
+        // Resume expansion after each member template in this class
+        // with the same pack bindings and constraint patterns.
+        p.packed_class = body.semantic_def;
         p.finish_record(type, type->record->loc, false, true, member.alignment);
+      }
       for (auto &definition : member.members)
         p.define_member(*definition.definition, definition.outer,
                         std::move(definition.binding));

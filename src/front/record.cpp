@@ -226,7 +226,20 @@ Ty Parser::record(SpecifierUse use) {
       }
       group("{", "}");
       DelayedBody body{Tokens(tokens.begin() + first, tokens.begin() + pos),
-                       scopes, ns, owner, template_depth};
+                       scopes,
+                       ns,
+                       owner,
+                       template_depth,
+                       false,
+                       packed_class};
+      // A member template in this class can suspend expansion of the
+      // enclosing class pack. Its pattern must stay unexpanded until
+      // capture, but following members of the outer class can resume.
+      if (packed_class &&
+          std::ranges::any_of(body.tokens, [](const Token &token) {
+            return token.is("template");
+          }))
+        expand_packs();
       ctx.pending_member_classes.emplace(
           t, PendingMemberClass{std::move(body), specialization, member_access,
                                 alignment});

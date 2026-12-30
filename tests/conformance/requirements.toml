@@ -8183,3 +8183,19 @@ support = "partial"
 positive = ["language/enum-binding-template-public", "language/enum-binding-template-object", "language/enum-binding-template-derived", "language/enum-binding-template-promoted"]
 negative = ["diagnostics/enum-binding-template-private", "diagnostics/enum-binding-template-through-object", "diagnostics/enum-binding-template-through-enum", "diagnostics/enum-binding-template-private-derived", "diagnostics/enum-binding-template-private-using", "diagnostics/enum-binding-template-inherited", "diagnostics/enum-binding-template-protected-inherited", "diagnostics/enum-binding-template-mixed-private"]
 boundary = ["language/enum-binding-template-public-test", "language/enum-binding-template-private-test", "language/enum-binding-template-protected-test", "language/enum-binding-template-mixed-test"]
+
+[nested-class-pack-resumption]
+clause = "temp.variadic"
+claim = "Preserve the enclosing pack when a member template interrupts expansion inside a delayed nested class, and resume subsequent declarations in their own scope."
+support = "partial"
+positive = ["templates/nested-resume-parameter-type", "templates/nested-resume-parameter-types", "templates/nested-resume-extern-empty", "templates/nested-resume-explicit-nonempty", "templates/nested-resume-outer-empty", "templates/nested-resume-outer-single", "templates/nested-resume-outer-multiple", "templates/nested-resume-after-empty", "templates/nested-resume-after-multiple", "templates/nested-resume-twice", "templates/nested-resume-deep", "templates/nested-resume-enclosing", "templates/nested-resume-sibling", "templates/nested-resume-after-siblings", "templates/nested-resume-body", "templates/nested-resume-trailing", "templates/nested-resume-alias", "templates/nested-resume-field", "templates/nested-resume-default", "templates/nested-resume-exception"]
+negative = ["diagnostics/nested-resume-excess-empty", "diagnostics/nested-resume-excess-multiple", "diagnostics/nested-resume-missing-empty", "diagnostics/nested-resume-missing-type"]
+boundary = ["templates/nested-resume-deep-empty", "templates/nested-resume-sibling-empty", "templates/nested-resume-unneeded-empty", "templates/nested-resume-unneeded"]
+
+[nested-member-pack-capture]
+clause = "temp.variadic"
+claim = "Keep a captured member template's own parameter packs for deduction, expansion and ranking after the surrounding class pack is available."
+support = "partial"
+positive = ["templates/nested-resume-separate", "templates/nested-resume-simultaneous", "templates/nested-resume-simultaneous-single", "templates/nested-resume-signature", "templates/nested-resume-constraint", "templates/nested-resume-exact"]
+negative = ["diagnostics/nested-resume-unequal-empty", "diagnostics/nested-resume-unequal-single", "diagnostics/nested-resume-unequal-multiple"]
+boundary = ["templates/nested-resume-exact-empty", "templates/nested-resume-conversion", "templates/nested-resume-simultaneous-empty", "templates/nested-resume-constraint-empty", "templates/nested-resume-signature-empty"]
