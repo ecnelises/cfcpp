@@ -8,6 +8,15 @@ namespace cf::front {
 void Parser::base_clause(Record *r) {
   if (r->is_union || r->complete || !r->bases.empty())
     diagnostic(r->loc, "invalid base clause", "E.class.base");
+  // [basic.scope.class], [class.access.general] A base-clause belongs
+  // to the derived class, including in an out-of-class definition of
+  // a private nested class. Use it for both lookup and access.
+  struct RestoreOwner {
+    Record *&slot;
+    Record *previous;
+    ~RestoreOwner() { slot = previous; }
+  } restore{owner, owner};
+  owner = r;
   do {
     auto loc = peek().loc;
     attributes();

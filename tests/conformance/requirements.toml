@@ -7663,3 +7663,18 @@ support = "partial"
 positive = ["language/lambda-class-scope-method-argument", "language/lambda-class-scope-method-local", "language/lambda-class-scope-method-constant", "language/lambda-class-scope-method-lambda-constant", "language/lambda-class-scope-method-static"]
 negative = ["diagnostics/lambda-class-scope-method-automatic", "diagnostics/lambda-class-scope-method-capture", "diagnostics/lambda-class-scope-method-explicit", "diagnostics/lambda-class-scope-method-init", "diagnostics/lambda-class-scope-method-nested-capture", "diagnostics/lambda-class-scope-method-reference", "diagnostics/lambda-class-scope-constructor-outer", "diagnostics/lambda-class-scope-method-parameter", "diagnostics/lambda-class-scope-method-binding"]
 boundary = ["language/lambda-class-scope-constructor-shadow", "language/lambda-class-scope-method-nested", "language/lambda-class-scope-method-sizeof"]
+
+[base-clause-nested-class-context]
+clause = "basic.scope.class"
+claim = "Use the derived class's scope to resolve the base-clause of a nested class defined outside its enclosing class."
+support = "partial"
+positive = ["language/base-clause-context-private-crtp", "language/base-clause-context-injected-crtp", "language/base-clause-context-private-pointer", "language/base-clause-context-qualified-private-base", "language/base-clause-context-private-base", "language/base-clause-context-private-alias", "language/base-clause-context-public-member", "language/base-clause-context-namespace", "language/base-clause-context-multiple"]
+negative = ["diagnostics/base-clause-context-unrelated-argument", "diagnostics/base-clause-context-unrelated-base", "diagnostics/base-clause-context-different-enclosing"]
+boundary = ["language/base-clause-context-following-declarator", "language/base-clause-context-member-definition"]
+
+[base-clause-friend-access]
+clause = "class.friend"
+claim = "Honor friendship of the class being defined when checking type access in its base list."
+support = "partial"
+positive = ["language/base-clause-context-template-friend", "language/base-clause-context-nested-friend"]
+boundary = ["language/base-clause-context-inherited-friend", "language/base-clause-context-member-privilege"]
