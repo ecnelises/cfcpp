@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory has 1,011 entries, 140 implemented and 871 partial. This is a selected
+test inventory has 1,059 entries, 140 implemented and 919 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 13,419 | 1,561 / 2,464 | 92 | 727 |
-| C++23 | 14,692 | 1,784 / 3,003 | 123 | 765 |
-| C++26 | 17,306 | 2,144 / 3,460 | 137 | 871 |
+| C++20 | 14,142 | 1,563 / 2,464 | 92 | 775 |
+| C++23 | 15,415 | 1,786 / 3,003 | 123 | 813 |
+| C++26 | 18,029 | 2,146 / 3,460 | 137 | 919 |
 
-There are 17,412 distinct files. A clause label can cover many rules,
+There are 18,135 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,59 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Windows frontend and library checks through `2485181b`
+
+The frozen `71533a83` build (driver SHA-256 prefix `8829799a276f`) ran
+76,904 VM checks on 16,988 files. All passed. Its independent x64
+cl 19.52.37032 comparison used the same input snapshot, with 16,411
+eligible sources. The reference used `/std:c++20`, `/std:c++23` and
+`/std:c++latest`, respectively. The driver host label in the report
+does not identify the reference ABI.
+
+| Edition | VM passes | cl passes | cl failures | cl errors | cl skips |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C++20 | 22,529 | 10,974 | 1,432 | 20 | 146 |
+| C++23 | 24,855 | 12,113 | 1,519 | 21 | 146 |
+| C++26 | 29,520 | 12,433 | 3,346 | 123 | 403 |
+| Total | 76,904 | 35,520 | 6,297 | 164 | 695 |
+
+Of 2,371 reference failures on diagnostic tests, cl accepted 1,929
+negative inputs, diagnosed 261 on another line and 181 in another file.
+There were 899 mismatches when executing a reference program. Of the
+164 errors, 138 were prerequisite translation unit failures. A reference
+difference calls for review of both implementations, the case and the
+applicable language or library rules.
+
+The following checks use later builds. Each cfcpp count is the number
+of passes **on each** of the VM, `x86_64-windows-gnu` and
+`x86_64-windows-msvc`. Each profile passed every scheduled check in
+its row. The executable cases ran at both optimization levels. The cl
+column counts a separate reference run by edition. The commit identifies
+the change under test. Some builds include adjacent fixes.
+
+| Change | Files | Per cfcpp target | cl passes / checks |
+| --- | ---: | ---: | ---: |
+| Static member access through using-declarations, `8fe16ea2` | 98 | 447 | 264 / 294 |
+| Overload sets and converting constructors, `c7b36dc2` | 100 | 504 | 300 / 300 |
+| Callback deduction, `bec7bf58` | 118 | 630 | 345 / 354 |
+| Static function lvalues and object evaluation, `93f3368b` | 85 | 456 | 153 / 255 |
+| Enumerator visibility, `04ee4248` | 53 | 276 | 150 / 159 |
+| Classic and ranges sorting, `7d4cdbc1` | 39 | 216 | 117 / 117 |
+| Empty array storage, `f6444134` | 22 | 117 | 57 / 66 |
+| Anonymous union access, `f9bdd1a1` | 37 | 189 | 105 / 111 |
+| Dependent field lookup, `48f5adfb` | 36 | 210 | 90 / 108 |
+| Friends and inherited protected names, `aebe7833` | 40 | 201 | 120 / 120 |
+| Default argument qualifiers, `b2b17dd9` | 27 | 141 | 75 / 81 |
+| Defining type IDs in aliases, `2485181b` | 68 | 321 | 198 / 204 |
+
+For example, the reference rejected `sizeof` and `decltype` of an
+earlier parameter in delayed defaults. It accepted an alias of a bare
+class template and an alias of `decltype(auto)`. GCC 14, Clang 19 and
+cfcpp agreed on the reduced examples. The zero-length array tests also
+measure a concrete storage choice. The standard does not prescribe
+every aggregate brace shape for a zero-length array. Keep these
+observations separate from claims about mandatory behavior.
 
 ## Lookup, conversions and thread ownership on Windows
 

@@ -50,10 +50,18 @@ The driver mode selects the command syntax.
 | Language | `-std=c++20`, `-std=c++23`, `-std=c++26` | `/std:c++20`, `/std:c++23preview`, `/std:c++latest` |
 | Optimization | `-O0`, `-O1`, `-O2` | `/Od`, `/O1`, `/O2` |
 | Includes and macros | `-I`, `-isystem`, `-D`, `-U` | `/I`, `/external:I`, `/D`, `/U` |
+| Forced includes | `-include file`, `--include=file` | `/FIfile`, `/FI file` |
 | Check or preprocess | `-fsyntax-only`, `-E` | `/Zs`, `/E`, `/EP` |
 | Objects and programs | `-c -o file.obj`, `-o file.exe` | `/c /Fofile.obj`, `/Fefile.exe` |
 | Shared libraries | `-shared`, `--implib=file.lib` | `/LD`, `/link /IMPLIB:file.lib` |
 | Dependencies | `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP` | `/showIncludes` |
+
+Supply multiple forced includes in the order they should be read.
+The preprocessor applies command-line macros before reading the headers.
+The ordinary driver starts relative lookup in the working directory.
+CL mode starts next to the primary source file. The headers participate
+in dependency reporting. A header unit has its own preprocessing context
+and does not replay the primary source's prefix.
 
 The ordinary driver also accepts `-std=c++2a`, `-std=c++2b` and
 `-x c++`. With multiple sources `-c` and `-S` produce separate outputs.
@@ -102,6 +110,23 @@ and checks that only the dependent object is rebuilt and the executable
 changes its result. All six edition and x64 ABI combinations passed here.
 An arbitrary Visual Studio solution, a project dispatching on compiler ID,
 a CMake module build and the entire LLVM project require separate validation.
+
+## Querying x86-64 CPU features
+
+The Windows headers expose `__cpuid` and `__cpuidex` through
+`<intrin.h>`. The shared declarations use C linkage so the same
+translation unit can include the Windows SDK. The GNU-style
+`<cpuid.h>` also supplies register-output forms, `__get_cpuid_max`,
+`__get_cpuid` and `__get_cpuid_count`. The x86-64 backend runs CPUID
+on the target and stores EAX, EBX, ECX and EDX in order. The VM
+diagnoses an attempted query. This interface does not establish that
+the OS saves extended register state.
+
+The [mixed tests](../tests/abi/msvc_cpuid.cpp) call between cl and
+cfcpp at both optimization levels and in both link orders. With
+`-include cpuid.h`, cfcpp also compiled LLVM's original
+`lib/TargetParser/Host.cpp` without defining a foreign compiler's
+identity macros. LLVM retains its own fallback for XGETBV.
 
 ## Bootstrap audit
 
@@ -573,6 +598,21 @@ the same file for `2>&1`, preserving the order of diagnostics. An unknown
 pipeline fails the test. A deliberately incorrect input had to trigger
 a FileCheck diagnostic on both sides. This covers the Microsoft name
 tests, a subset of LLVM's lit suite.
+
+## Checking generated LLVM headers
+
+Using the same LLVM tree and project configuration as the archive
+test, the build with the driver changes in `e50965df` repeated the
+176-object check and the client, llvm-undname and FileCheck comparisons.
+Both toolchains then compiled LLVMTableGen and the registration and
+entry point objects of `llvm-min-tblgen`. All 32 generated headers
+matched byte for byte. These included the 1,249,079-byte
+`IR/RuntimeLibcalls.inc`, where sorting records with equivalent keys
+had previously produced a different order.
+
+This result covers the configured minimal generators. Full target
+generators, the libraries that consume their output and an end-to-end
+build of LLVM require independent verification.
 
 ## Linking a closed LLVM program
 

@@ -58,6 +58,38 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Overloaded arguments and class scope
+
+When a destination class has converting constructors, the parameter of
+each candidate can supply the target type for an overload set. This
+includes function references and pointers to members. The conversion
+must still select a unique viable declaration and respect deletion and
+access. Callback deduction tries eligible non-template overloads with
+the explicit template arguments already bound. A failed or conflicting
+trial need not determine the final argument if another parameter
+deduces it. Pack expansions in nested function declarators still need
+more coverage.
+
+A static function stays an lvalue when used through an object. The
+written object expression can have side effects even when no receiver
+is passed. For an inherited name, the naming class controls access
+through a using-declaration. The same distinction applies to protected
+types named from friends and to fields injected by an anonymous union.
+The layout projection through a hidden subobject does not start a
+second access check on that subobject's type.
+
+An unevaluated dependent field reference keeps the resolved qualifier
+even when the substituted class was declared after the template. A
+default argument can use a type or namespace as a qualifier when a
+parameter hides that spelling in ordinary lookup.
+
+A normal alias declaration may define a record or enumeration, including
+a member of a class template. An unnamed union in that position adds no
+object to the containing class. Alias templates cannot define those
+types. Linkage names for unnamed definitions, cross-unit identity and
+the restrictions on unnamed classes with typedef names for linkage
+need separate checks. See the [focused comparisons](standards.md#windows-frontend-and-library-checks-through-2485181b).
+
 ## Windows driver and compiler interoperability
 
 The [command-line guide](windows.md#driver-options) covers two input

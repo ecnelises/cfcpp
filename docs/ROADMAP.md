@@ -37,6 +37,15 @@ library requirement with a reproducible example.
   target when reading older IR, module interfaces and definition indexes.
   Check the [CL driver](windows.md#driver-options) with mixed objects and
   the CMake client with transitive header changes.
+* [x] Check [forced includes](windows.md#driver-options) with both driver
+  syntaxes, dependency scans and a Windows SDK header. Exercise the
+  x86-64 CPUID interface against cl in both object directions.
+* [x] Build the upstream LLVM minimal TableGen tool for the Microsoft
+  ABI and compare all 32 generated headers against cl. Keep the five
+  C translation units and their compiler explicit.
+* [ ] Extend the external check through LLVM Core and MC, then link a
+  consumer of those archives. Track remaining compilation errors and
+  differences in target-specific generated files independently.
 * [ ] Test whole projects with generated sources, response files and
   named modules. Verify that changing an imported interface rebuilds
   its consumers and leaves unrelated units alone.
@@ -143,6 +152,14 @@ library requirement with a reproducible example.
 
 ## P0 · Improve frontend analysis
 
+* [x] Check [overloaded arguments and class scope](status.md#overloaded-arguments-and-class-scope)
+  in converting constructors, callback deduction, friend templates,
+  unevaluated field references and delayed default arguments.
+* [x] Parse record and enum definitions in ordinary aliases and reject
+  definitions in alias templates. Keep actual anonymous union objects
+  distinct from unnamed types in member aliases.
+* [ ] Check cross-unit naming of unnamed records and enumerations in
+  typedefs and aliases, including module images and ABI spelling.
 * [x] Rank built-in unary, increment, decrement and short-circuit
   operators against user-defined overloads. Check access to the selected
   conversion and preserve the operand value category.
