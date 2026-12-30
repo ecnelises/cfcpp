@@ -240,14 +240,36 @@ bool same_source(const ModuleUnit &a, const ModuleUnit &b) {
                ? tokens.first(unit.import_limit())
                : tokens;
   };
-  return a.name == b.name && a.header == b.header &&
-         a.interface == b.interface &&
-         std::ranges::equal(
-             content(a), content(b), [](const Token &x, const Token &y) {
-               return x.kind == y.kind && x.text == y.text &&
-                      x.space == y.space && x.loc.file == y.loc.file &&
-                      x.loc.line == y.loc.line && x.loc.column == y.loc.column;
-             });
+  auto left = content(a), right = content(b);
+  if (a.name != b.name || a.header != b.header || a.interface != b.interface ||
+      left.size() != right.size())
+    return false;
+  // File indices are local to each image. Number the inclusions of each
+  // path in order of first use, so merging two paths through a diamond
+  // cannot silently change which fragments are replayed together.
+  struct Groups {
+    Map<std::unordered_map<unsigned, unsigned>> files;
+    unsigned number(const Token &token) {
+      auto &ids = files[token.loc.file];
+      return ids.try_emplace(token.inclusion, unsigned(ids.size()))
+          .first->second;
+    }
+  } first, second;
+  for (size_t i = 0; i < left.size(); ++i) {
+    auto &x = left[i];
+    auto &y = right[i];
+    if (x.kind != y.kind || x.text != y.text || x.space != y.space ||
+        x.packing != y.packing || x.loc.file != y.loc.file ||
+        x.loc.line != y.loc.line || x.loc.column != y.loc.column)
+      return false;
+    if (i && x.inclusion == left[i - 1].inclusion &&
+        y.inclusion == right[i - 1].inclusion &&
+        x.loc.file == left[i - 1].loc.file)
+      continue;
+    if (first.number(x) != second.number(y))
+      return false;
+  }
+  return true;
 }
 } // namespace
 

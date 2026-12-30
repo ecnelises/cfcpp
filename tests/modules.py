@@ -744,6 +744,69 @@ export union Number {
                                    timeout=15, capture_output=True)
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (42, b"", b""))
 
+        def test_replay_diamond_token_identity(self):
+            flags = ("-std=c++23", "--target=x86_64-windows-msvc")
+            self.write("field.inc", "struct RECORD { char tag; int value; };")
+            self.write("base.cppm", """module;
+#pragma pack(push, 2)
+#define RECORD A
+#include "field.inc"
+#undef RECORD
+#define RECORD B
+#include "field.inc"
+#pragma pack(pop)
+export module base;
+export using ::A;
+export using ::B;""")
+            self.invoke("", *flags, "--precompile", "base.cppm", "-o", "base.cfmi")
+            for branch in ("left", "right"):
+                self.write(branch + ".cppm", f"""export module {branch};
+export import base;""")
+                self.invoke("", *flags, "--module-file=base=base.cfmi",
+                            "--precompile", branch + ".cppm", "-o", branch + ".cfmi")
+            self.write("join.cppm", """export module join;
+export import left;
+export import right;
+static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
+            deps = ("--module-file=left=left.cfmi", "--module-file=right=right.cfmi")
+            self.invoke("", *flags, *deps, "--precompile", "join.cppm", "-o", "one.cfmi")
+            self.invoke("", *flags, *deps, "-c", "join.cppm",
+                        "--module-output=two.cfmi", "-o", "join.obj")
+            one = (self.path / "one.cfmi").read_bytes()
+            self.assertEqual(one, (self.path / "two.cfmi").read_bytes())
+            self.assertEqual([unit["name"] for unit in json.loads(one)["units"]],
+                             ["base", "left", "right", "join"])
+
+            def change_base(edit):
+                image = json.loads((self.path / "right.cfmi").read_bytes())
+                base = image["units"][0]
+                groups = [i for i, path in enumerate(base["files"]) if path == "field.inc"]
+                self.assertEqual(len(groups), 2)
+                edit(base["tokens"], groups)
+                self.write("changed.cfmi", json.dumps(image))
+                return (deps[0], "--module-file=right=changed.cfmi")
+
+            def renumber(rows, groups):
+                for row in rows:
+                    if row[2] in groups:
+                        row[2] = groups[1 - groups.index(row[2])]
+
+            def coalesce(rows, groups):
+                for row in rows:
+                    if row[2] == groups[1]:
+                        row[2] = groups[0]
+
+            def repack(rows, groups):
+                for row in rows:
+                    if row[2] == groups[1]:
+                        row[6] = 1
+
+            self.invoke("", *flags, *change_base(renumber), "-fsyntax-only", "join.cppm")
+            for edit in (coalesce, repack):
+                with self.subTest(change=edit.__name__):
+                    self.diagnostic("E.module.duplicate", *flags, *change_base(edit),
+                                    "-fsyntax-only", "join.cppm")
+
         def test_bundle_of_partitions(self):
             for path in ("core.cppm", "calc.cppm", "partition.cpp"):
                 self.fixture(path)
