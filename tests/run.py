@@ -283,6 +283,27 @@ class Driver(unittest.TestCase):
             self.assertIn("E.driver.cl", tool("cl", "/Zs", "old.c", ok=False, cwd=base))
             tool("cl", "/Zs", "/TP", "old.c", cwd=base)
 
+    def test_windows_default_libraries(self):
+        source = "__declspec(dllexport) int answer() { return 42; }\n"
+        for abi, flags, hosted in (("msvc", [], True), ("gnu", [], False),
+                                   ("msvc", ["-ffreestanding"], False),
+                                   ("msvc", ["-nostdlib"], False)):
+            with self.subTest(abi=abi, flags=flags):
+                asm = tool("", "--target=x86_64-windows-" + abi, *flags,
+                           "-S", "-o", "-", "-", input=source).lower()
+                self.assertIn("/export:", asm)
+                for lib in ("msvcrt", "vcruntime", "ucrt", "kernel32", "synchronization", "oldnames"):
+                    self.assertEqual("/defaultlib:" + lib in asm, hosted)
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["/Zl"]):
+                value = int(bool(flags))
+                check = f"#if defined(_VC_NODEFAULTLIB) != {value}\n#error /Zl\n#endif\n"
+                tool("cl", "/nologo", "/MD", *flags, "/c", "/Foone.obj", "-",
+                     input=check + source, cwd=tmp)
+                obj = (Path(tmp) / "one.obj").read_bytes().lower()
+                self.assertIn(b"/export:", obj)
+                self.assertEqual(b"/defaultlib:" in obj, not flags)
+
     def test_driver_rejects_unsupported_modes(self):
         self.assertIn("unsupported driver mode", tool("", "--driver-mode=c", ok=False))
         for flags in (["/TC"], ["/MT"], ["/MDd"], ["/GR-"], ["/Zi"], ["/W4"],

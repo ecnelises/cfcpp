@@ -16,6 +16,15 @@
 
 namespace cf {
 namespace {
+// Both the driver and a standalone MSVC object need the /MD startup
+// libraries. The linker may receive only cfcpp objects or an archive.
+constexpr const char *windows_libraries[] = {"/defaultlib:msvcrt",
+                                             "/defaultlib:vcruntime",
+                                             "/defaultlib:ucrt",
+                                             "/defaultlib:kernel32",
+                                             "/defaultlib:synchronization",
+                                             "/defaultlib:oldnames"};
+
 string windows_linker() {
 #ifdef CFCPP_WINDOWS_LINKER
   std::error_code ec;
@@ -259,6 +268,14 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       return failure("expected one translation unit");
     bool listing = opt.action == Action::Assembly;
     auto im = backend::generate(modules[0], listing);
+    // Only the hosted source driver selects a CRT. Leave bare CFIR
+    // code generation and the GNU Windows ABI independent of this choice.
+    if (hosted && t.windows_x64() && t.abi == Target::MSVC &&
+        opt.tool != "cfcpp-codegen" && !opt.omit_default_libraries)
+      for (auto library : windows_libraries) {
+        im.directives += ' ';
+        im.directives += library;
+      }
     return write_file(path, listing ? im.assembly() : im.object())
         .transform([] { return 0; });
   }
@@ -465,12 +482,8 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
       }
       if (!opt.entry.empty())
         args.push_back("/entry:" + opt.entry);
-      tail = {"/defaultlib:msvcrt",
-              "/defaultlib:vcruntime",
-              "/defaultlib:ucrt",
-              "/defaultlib:kernel32",
-              "/defaultlib:synchronization",
-              "/defaultlib:oldnames"};
+      for (auto library : windows_libraries)
+        tail.emplace_back(library);
     } else if (hosted && !opt.sysroot.empty()) {
       auto lib = opt.sysroot / "lib";
       args.push_back("/libpath:" + lib.string());

@@ -92,6 +92,35 @@ def check_driver_mode(compiler, reference, librarian):
             run(exe, expected=42)
 
 
+def check_standalone_objects(compiler, reference, librarian):
+    # cl links a pair of objects without compiling a source. No incidental
+    # cl-generated main is available to select the CRT for a cfcpp program.
+    alias = compiler.with_name("cfcpp-cl.exe")
+    cases = Path(__file__).resolve().parent / "conformance/cases/templates"
+    flags = ["/nologo", "/std:c++20", "/MD", "/EHsc", "/TP", "/c"]
+    with tempfile.TemporaryDirectory(prefix="cfcpp obj crt ") as tmp, chdir(tmp):
+        for provider, client in (("packed", "empty-pack"), ("move", "move"),
+                                 ("dtor", "destructor")):
+            source = cases / "units" / f"explicit-default-{provider}.cc"
+            main = cases / f"explicit-default-{client}.cpp"
+            for left, right in ((alias, alias), (alias, reference), (reference, alias)):
+                run(left, *flags, source, "/Foserver.obj")
+                run(right, *flags, main, "/Foclient.obj")
+                run(librarian, "/nologo", "/out:server.lib", "server.obj")
+                for dependency in ("server.obj", "server.lib"):
+                    exe = executable("standalone")
+                    run(reference, "/nologo", "client.obj", dependency, "/Fe" + exe.name)
+                    run(exe, expected=42)
+        Path("tls.cpp").write_text(
+            "thread_local int state = 41;\nint main() { return ++state; }\n")
+        for options, libs in [([], []), (["/Zl"], ["msvcrt.lib", "vcruntime.lib",
+                                                   "ucrt.lib", "kernel32.lib"])]:
+            run(alias, *flags, *options, "tls.cpp", "/Fotls.obj")
+            exe = executable("tls")
+            run(reference, "/nologo", "tls.obj", *libs, "/Fe" + exe.name)
+            run(exe, expected=42)
+
+
 def check_bigobj(compiler, reference):
     client = Path(__file__).resolve().parent / "abi" / "bigobj.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp bigobj ") as tmp, chdir(tmp):
@@ -494,6 +523,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check_driver_mode(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed and 2 cfcpp x64 executions using CL options passed")
+    check_standalone_objects(args.compiler.resolve(), args.reference, args.lib)
+    print("18 explicit instantiation and 2 standalone TLS executions passed")
     check_forced_includes(args.compiler.resolve(), args.reference)
     print("2 forced include executions passed")
     check_sdk_headers(args.compiler.resolve(), args.reference)

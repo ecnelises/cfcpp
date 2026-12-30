@@ -36,6 +36,7 @@ struct Options : CompileRequest {
   string tool;
   Action action = Action::Link;
   bool cl_mode = false, force_cpp = false, ignore_env = false;
+  bool omit_default_libraries = false;
   string cl_object, cl_image;
   vector<string> response_files;
   bool dep_generate = false, dep_only = false, dep_users = false;

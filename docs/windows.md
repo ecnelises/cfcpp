@@ -80,6 +80,16 @@ The flags do not promise identical optimizer passes, diagnostics,
 preprocessor text or exception handling. Use of `/MT`, `/MDd`, `/TC`,
 `/GR-`, `/Zi`, `/W4` or `/WX` produces a diagnostic.
 
+A hosted standalone object for `x86_64-windows-msvc` carries the driver's
+shared CRT and system default libraries in COFF `.drectve`. This also
+works when cl receives only cfcpp objects or static archives and has
+no source to compile. CL mode accepts `/Zl` to omit those library records
+and defines `_VC_NODEFAULTLIB` as 1. Explicit exports are retained. Pass
+the required libraries when linking such objects separately. The final
+cfcpp link still selects its own runtime unless `-nostdlib` is requested.
+GNU Windows, freestanding objects and raw CFIR code generation receive
+no automatic MSVC library directives.
+
 On Windows, `-fms-extensions` permits explicit pointer casts to narrower
 non-boolean integers, including the conversions in SDK `basetsd.h`.
 The ordinary driver rejects those conversions by default. The extension

@@ -73,6 +73,11 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
         name == "Zc:wchar_t" || name == "Zc:preprocessor" || name == "MD" ||
         name == "GR")
       continue; // Already the behavior of this driver and runtime.
+    if (name == "Zl") {
+      opt.omit_default_libraries = true;
+      out.push_back("-D_VC_NODEFAULTLIB=1");
+      continue;
+    }
     if (name == "TP") {
       opt.force_cpp = true;
       continue;
