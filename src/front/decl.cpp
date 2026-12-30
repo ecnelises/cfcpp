@@ -948,6 +948,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       else if (!field && !global && !spec.is_static && !spec.external &&
                !spec.thread_storage)
         target = DeclTarget::Automatic;
+      else if (global && !field)
+        target = DeclTarget::Global;
     }
     spec.attrs.check(target);
     d.attrs.check(target);
@@ -1145,7 +1147,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                             member_dll(prev->owner, spec.dll, d.loc), d.loc,
                             true, unit_local, prev->thread_storage);
             prev->is_static = unit_local || prev->owner->type->unit_local;
-            prev->inline_storage = external_member && !prev->is_static;
+            if (spec.attrs.select_any && !prev->is_static)
+              ctx.select_any.insert(prev->symbol);
+            prev->inline_storage =
+                (external_member || spec.attrs.select_any) && !prev->is_static;
             if (prev->image) {
               prev->image->align = std::max(prev->image->align, spec.align);
               prev->image->local = prev->is_static;
@@ -1327,7 +1332,19 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         bindings[d.name] = binding;
       } else
         declare(v);
+      // Check after declare() has inherited any preceding extern
+      // linkage, in particular for a const-qualified definition.
       ctx.check_c_name(*v);
+      if (spec.attrs.select_any) {
+        if (spec.is_static || (v->is_static && !unit_local))
+          diagnostic(spec.attrs.select_any,
+                     "selectany requires external linkage",
+                     "E.windows.declspec");
+        if (!unit_local)
+          ctx.select_any.insert(v->symbol);
+      }
+      if (global && !v->is_static && ctx.select_any.contains(v->symbol))
+        v->inline_storage = true;
     }
     auto check_dll = [&] {
       if (storage != Storage::Global || v->block_static)

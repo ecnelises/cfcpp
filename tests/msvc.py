@@ -496,6 +496,8 @@ if __name__ == "__main__":
     print("8 mixed x64 anonymous struct executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_linkage.cpp")
     print("8 mixed x64 static data linkage executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_selectany.cpp")
+    print("8 mixed x64 selectany executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_unaligned.cpp")
     print("8 mixed x64 unaligned access executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_templates.cpp")

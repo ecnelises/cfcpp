@@ -950,6 +950,7 @@ struct Context {
   void check_c_name(Function &f, bool defining, const Loc &where);
   // Linkage follows the symbol through redeclarations and C aliases.
   std::set<string> dll_imports, dll_exports;
+  std::set<string> select_any;
   void dll_linkage(const string &symbol, DllStorage kind, const Loc &where,
                    bool defined, bool internal, bool thread_storage = false);
   // A block extern declaration participates in namespace redeclaration

@@ -2160,6 +2160,37 @@ int main() {
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
 
+    def test_windows_selectany(self):
+        header = """
+#if defined(_MSC_VER) || !defined(DECLSPEC_SELECTANY)
+#error SDK selectany must work independently of the compiler version
+#endif
+struct Tag { unsigned a; unsigned b; };
+extern "C" const Tag DECLSPEC_SELECTANY id = {17, 25};
+__declspec(selectany) int counter;
+extern __declspec(selectany) int state;
+int state = 1;
+int plain = 2;
+"""
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                flags = ("--target=" + target, "-fms-extensions")
+                ir = json.loads(tool("", *flags, "--emit-ir", "-", input=header))
+                weak = {d["name"] for d in ir["data"] if d.get("weak")}
+                self.assertIn("id", weak)
+                self.assertEqual(len(weak), 3)
+                self.assertEqual(len(ir["data"]), 4)
+                for code in ("__declspec(selectany) static int x = 1;",
+                             "__declspec(selectany) const int x = 1;",
+                             "__declspec(selectany) int f();",
+                             "typedef __declspec(selectany) int T;",
+                             "struct X { __declspec(selectany) int x; };",
+                             "void f() { __declspec(selectany) static int x = 1; }",
+                             "void f() { __declspec(selectany) int x = 1; }"):
+                    err = tool("", *flags, "--json", "-fsyntax-only", "-",
+                               input=code, ok=False)
+                    self.assertEqual(json.loads(err)["code"], "E.windows.declspec", code)
+
     def test_windows_sdk_member_extensions(self):
         source = """
 #include <cstddef>

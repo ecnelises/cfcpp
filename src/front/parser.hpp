@@ -5,9 +5,10 @@
 namespace cf::front {
 // Attributes on a simple-declaration apply to each declarator. Keep
 // their sites until the declaration kind and storage are known.
-enum class DeclTarget { Other, Function, Field, Automatic };
+enum class DeclTarget { Other, Function, Field, Automatic, Global };
 struct DeclarationAttributes {
-  Loc indeterminate, no_return, no_unique_address, no_inline, allocator;
+  Loc indeterminate, no_return, no_unique_address, no_inline, allocator,
+      select_any;
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };

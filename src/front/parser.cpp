@@ -66,6 +66,9 @@ Tokens Parser::group(string_view open, string_view close, bool edges) {
   return Tokens(tokens.begin() + start + !edges, tokens.begin() + pos - !edges);
 }
 void DeclarationAttributes::check(DeclTarget target) const {
+  if (select_any && target != DeclTarget::Global)
+    fail(select_any, "selectany requires a global data declaration",
+         "E.windows.declspec");
   if (no_inline && target != DeclTarget::Function)
     fail(no_inline, "noinline requires a function", "E.windows.declspec");
   if (allocator && target != DeclTarget::Function)

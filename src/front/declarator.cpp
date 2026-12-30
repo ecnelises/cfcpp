@@ -161,7 +161,9 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
       if (spec.thread_storage)
         diagnostic(attr.loc, "duplicate thread storage", "E.decl.thread");
       spec.thread_storage = true;
-    } else if (attr.is("noreturn"))
+    } else if (attr.is("selectany"))
+      spec.attrs.select_any = attr.loc;
+    else if (attr.is("noreturn"))
       spec.attrs.no_return = attr.loc;
     else if (attr.is("noinline"))
       spec.attrs.no_inline = attr.loc;

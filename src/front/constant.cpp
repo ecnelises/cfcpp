@@ -1215,6 +1215,9 @@ ir::Module lower(Context &ctx) {
   // An explicit instantiation definition can be the only body available
   // to a different translation unit, even when emitted as a weak symbol.
   vector<string> roots{ctx.opt.entry};
+  // A selectany definition may be used only by a different TU. Emit
+  // its COMDAT and let the final link select or discard the data.
+  roots.insert(roots.end(), ctx.select_any.begin(), ctx.select_any.end());
   for (auto &f : ctx.functions)
     if (f.instantiation == Instantiation::Definition && !f.immediate)
       roots.push_back(f.symbol);

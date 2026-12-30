@@ -210,8 +210,12 @@ Preprocessor::Preprocessor(const CompileRequest &opts, HeaderCache *cache)
   if (t.os == Target::Windows) {
     add("_WIN32");
     add("_WIN64");
-    if (opt.ms_extensions)
+    if (opt.ms_extensions) {
       add("_MSC_EXTENSIONS");
+      // The SDK gates its default on _MSC_VER. Advertise the supported
+      // attribute independently without claiming an MSVC version.
+      add("DECLSPEC_SELECTANY", "__declspec(selectany)");
+    }
     if (t.abi == Target::MSVC) {
       add("__CFCPP_MSVC_ABI__");
       // wchar_t is always a native keyword, including with -nostdinc.
