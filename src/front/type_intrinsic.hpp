@@ -66,6 +66,7 @@ inline IntrinsicForm type_intrinsic(string_view name) {
                                  "is_compound",
                                  "is_signed",
                                  "is_unsigned",
+                                 "is_literal_type",
                                  "is_trivial",
                                  "is_trivially_copyable",
                                  "has_unique_object_representations",

@@ -9160,3 +9160,36 @@ claim = "Instantiate inline constexpr static member templates with default initi
 support = "partial"
 positive = ["templates/default-specialization-static-class", "templates/default-specialization-static-dependent", "templates/default-specialization-static-argument", "templates/default-specialization-static-owner"]
 boundary = ["templates/default-specialization-static-redeclare", "templates/default-specialization-static-redeclare-argument"]
+
+[constexpr-object-destructor]
+clause = "dcl.constexpr"
+claim = "Require a constexpr-capable destructor for class objects defined with constexpr."
+support = "partial"
+positive = ["language/literal-object-destructor", "language/literal-object-defaulted-dtor", "language/literal-object-destructor-write", "language/literal-object-virtual-destructor"]
+negative = ["diagnostics/literal-object-runtime-dtor", "diagnostics/literal-object-throwing-dtor", "diagnostics/literal-object-virtual-runtime", "diagnostics/literal-object-deleted-dtor", "diagnostics/literal-object-inaccessible-dtor", "diagnostics/literal-object-brace-equal"]
+boundary = ["language/literal-object-member-destructor"]
+
+[constexpr-object-literal-subobjects]
+clause = "basic.types"
+claim = "Check literal types recursively through arrays, base classes, members and union variants of constexpr objects."
+support = "partial"
+positive = ["language/literal-object-array-field", "language/literal-object-nested-dtor", "language/literal-object-pointer", "language/literal-object-pointer-volatile", "language/literal-object-mutable", "language/literal-object-private", "language/literal-object-union"]
+negative = ["diagnostics/literal-object-volatile-field", "diagnostics/literal-object-volatile-array", "diagnostics/literal-object-subobject", "diagnostics/literal-object-nested-volatile", "diagnostics/literal-object-base", "diagnostics/literal-object-array", "diagnostics/literal-object-member-array", "diagnostics/literal-object-union-dtor", "diagnostics/literal-object-union-volatile"]
+boundary = ["language/literal-object-union-empty", "language/literal-object-volatile-scalar"]
+
+[constexpr-object-type-formation]
+clause = "basic.types"
+claim = "Check aggregate, closure and constructor alternatives when forming a constexpr object."
+support = "partial"
+positive = ["language/literal-object-aggregate", "language/literal-object-constructor", "language/literal-object-virtual", "language/literal-object-explicit", "language/literal-object-constructor-template", "language/literal-object-constructors", "language/literal-object-capture", "language/literal-object-closure"]
+negative = ["diagnostics/literal-object-nonconstant", "diagnostics/literal-object-private-ctor", "diagnostics/literal-object-virtual-base-destructor"]
+difference = ["diagnostics/literal-object-virtual-base"]
+boundary = ["language/literal-object-aggregate-value"]
+
+[constexpr-object-storage-context]
+clause = "dcl.constexpr"
+claim = "Apply the literal type requirement to local, deduced, class and variable template objects without restricting constinit or reference declarations."
+support = "partial"
+positive = ["language/literal-object-reference", "language/literal-object-constant-init", "language/literal-object-constant-array"]
+negative = ["diagnostics/literal-object-local", "diagnostics/literal-object-deduced", "diagnostics/literal-object-class-template", "diagnostics/literal-object-member-template", "diagnostics/literal-object-static-member", "diagnostics/literal-object-default-template"]
+boundary = ["language/literal-object-constant-template"]

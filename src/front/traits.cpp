@@ -592,7 +592,8 @@ Expr Parser::trait() {
     // class or the layout of an array require the corresponding definition.
     // Unknown-bound arrays are still valid operands of the construction
     // and destruction predicates.
-    if (t->array() && (op == "is_trivial" || op == "is_trivially_copyable" ||
+    if (t->array() && (op == "is_literal_type" || op == "is_trivial" ||
+                       op == "is_trivially_copyable" ||
                        op == "has_unique_object_representations" ||
                        op == "is_standard_layout" || spelling.is("__is_pod")))
       require_class(scalar_base(t));
@@ -604,6 +605,8 @@ Expr Parser::trait() {
       for (auto type : rest)
         require_class(type);
     }
+    if (op == "is_literal_type")
+      return literal_type(t);
     if (op == "is_structural")
       return !t->array() && structural(t);
     if (op == "can_default_initialize")

@@ -10,7 +10,8 @@ bool constexpr_constructor(const Record &r) {
     return true;
   for (auto f : r.methods)
     if (f->ctor) {
-      if ((f->constant || f->defaulted_first()) && !transfer_member(*f))
+      if ((f->constant || f->defaulted_first() || f->is_deleted) &&
+          !transfer_member(*f))
         return true;
     }
   if (r.default_form == DefaultConstructor::Implicit && !r.default_ctor.deleted)
@@ -20,37 +21,58 @@ bool constexpr_constructor(const Record &r) {
       return true;
   return false;
 }
-} // namespace
 
-// [temp.param], [basic.types.general] Structural subobjects guarantee
-// literal types recursively. Only the variant members of a union can
-// have volatile types, and an aggregate union needs a non-volatile option.
-bool structural(Ty type) {
-  if (type->array())
-    return structural(type->elem);
+// [basic.types.general], [temp.param] Both properties inspect the same
+// class hierarchy. Structural types impose extra requirements on *all*
+// subobjects, including inactive union variants and their access.
+enum class TypeProperty { Literal, Structural };
+bool satisfies_property(Ty type, TypeProperty property) {
+  while (type->array())
+    type = type->elem;
+  bool strict = property == TypeProperty::Structural;
   if (!type->object())
-    return type->scalar() || type->k == K::Ref;
+    return type->scalar() ||
+           (strict ? type->k == K::Ref : type->ref() || type->k == K::Void);
   auto &record = *type->record;
-  if (record.lambda)
+  if (strict && record.lambda)
     return record.captureless;
   auto dtor = record.destructor.method;
-  if (!record.complete || record.destructor.deleted ||
+  // A union's defaulted destructor can be deleted because of a
+  // non-trivial variant, even when that variant has a constexpr
+  // destructor. Its usability is checked separately at object creation.
+  if (!record.complete ||
+      (record.destructor.deleted && (strict || !record.is_union)) ||
       (dtor && !dtor->defaulted_first() && !dtor->constant))
     return false;
-  bool nonvolatile = record.fields.empty();
+  bool usable_variant = record.fields.empty();
   for (auto field : record.fields) {
-    if (field->access != Access::Public || field->mutable_field ||
-        !structural(field->type))
+    if (strict && (field->access != Access::Public || field->mutable_field))
       return false;
     auto elem = field->type;
     while (elem->array())
       elem = elem->elem;
-    if (!elem->is_volatile)
-      nonvolatile = true;
+    bool valid = satisfies_property(elem, property);
+    if (strict && !valid)
+      return false;
+    if (valid && !elem->is_volatile)
+      usable_variant = true;
     else if (!record.is_union)
       return false;
   }
-  return record.aggregate() ? nonvolatile : constexpr_constructor(record);
+  if (record.lambda)
+    return true;
+  if (!usable_variant)
+    return false;
+  return record.aggregate() || constexpr_constructor(record);
+}
+} // namespace
+
+bool literal_type(Ty type) {
+  return satisfies_property(type, TypeProperty::Literal);
+}
+
+bool structural(Ty type) {
+  return satisfies_property(type, TypeProperty::Structural);
 }
 
 namespace {

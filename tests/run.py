@@ -805,6 +805,48 @@ int main() { Derived d; return get(d); }
             tool("", flag, "-fsyntax-only", "-", input="#if 3i64\n#endif\n", ok=False)
         tool("cl", "/Zs", "/std:c++20", source)
 
+    def test_literal_type_intrinsic(self):
+        source = r"""
+#if !__has_builtin(__is_literal_type)
+#error Missing literal-type query
+#endif
+struct X { int n; ~X() {} };
+struct B { int a; constexpr ~B() {} };
+struct Good : B { mutable int n; };
+struct Bad : X { int value; };
+struct Ref { X &ref; };
+struct Self { Self *p; };
+struct Mixed { int n; volatile int v; };
+struct HasCtor { HasCtor(int); constexpr HasCtor() {} };
+struct NoCtor { NoCtor(int); };
+struct Private { private: int n = 1; };
+struct Template { template<class T> constexpr Template(T) {} };
+union Union { volatile int i; B b; };
+union NoVariant { volatile int i; volatile long x; };
+static_assert(__is_literal_type(void));
+static_assert(__is_literal_type(volatile int[3]));
+static_assert(__is_literal_type(X&&) && __is_literal_type(X*));
+static_assert(!__is_literal_type(X[]) && !__is_literal_type(X));
+static_assert(!__is_literal_type(int()));
+static_assert(__is_literal_type(Ref) && __is_literal_type(Self));
+static_assert(__is_literal_type(B) && __is_literal_type(Good));
+static_assert(!__is_literal_type(Bad) && !__is_literal_type(Mixed));
+static_assert(__is_literal_type(Private) && __is_literal_type(Template));
+static_assert(__is_literal_type(HasCtor) && !__is_literal_type(NoCtor));
+static_assert(__is_literal_type(Union) && !__is_literal_type(NoVariant));
+static_assert(__is_literal_type(decltype([n=7]{return n;})));
+template<class T> concept Lit = __is_literal_type(T);
+static_assert(Lit<Good> && !Lit<Bad>);
+int main() { return 42; }
+"""
+        for year in (20, 23, 26):
+            report = tool("", "--run", "--json", "--target=vm", f"-std=c++{year}", "-",
+                          input=source)
+            self.assertEqual(json.loads(report)["result"], 42)
+        for operand in ("X", "X[]", "X[3]", "int, int"):
+            tool("", "-fsyntax-only", "-", ok=False,
+                 input=f"struct X; bool b = __is_literal_type({operand});")
+
     def test_type_intrinsics(self):
         names = """
 is_integral is_floating_point is_enum is_scoped_enum is_union is_class is_arithmetic

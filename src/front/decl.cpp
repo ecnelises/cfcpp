@@ -1700,6 +1700,12 @@ Expr Parser::declaration(bool global, bool field, bool decision,
          (type->aggregate() || type->member_function() || type->ref())))
       static_initialize(ctx, *v,
                         spec.constant || spec.init || in_class_constant);
+    // [dcl.constexpr] Constant initialization alone does not make an
+    // object a valid constexpr variable. A constinit object, in contrast,
+    // can have a non-constexpr destructor.
+    if (spec.constant && !v->external && !type->ref() && !literal_type(type))
+      diagnostic(d.loc, "constexpr object must have literal type",
+                 "E.constexpr");
     if (v->image)
       check_immediate_result(ctx, *v);
     else if (storage == Storage::Global)
