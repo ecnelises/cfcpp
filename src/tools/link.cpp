@@ -537,12 +537,33 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   }
   args.insert(args.end(), inputs.begin(), inputs.end());
   for (auto &flag : opt.link) {
-    if (t.os == Target::Windows)
-      args.push_back(flag.starts_with("-L")  ? "/libpath:" + flag.substr(2)
-                     : t.abi == Target::MSVC ? flag.substr(2) + ".lib"
-                                             : "lib" + flag.substr(2) + ".a");
-    else
+    if (t.os != Target::Windows) {
       args.push_back(flag);
+      continue;
+    }
+    if (flag.starts_with("-L")) {
+      args.push_back("/libpath:" + flag.substr(2));
+      continue;
+    }
+    // CMake can spell an SDK import as -lfoo.lib even for a GNU-style
+    // driver. Preserve explicit COFF archive names and -l:filename on
+    // either Windows ABI. Only a stem needs the ABI's prefix and suffix.
+    auto library = flag.substr(2);
+    bool exact = library.starts_with(':');
+    if (exact)
+      library.erase(0, 1);
+    if (library.empty() || library.find_first_of("/\\:") != string::npos ||
+        library.starts_with('-') || library.starts_with('@'))
+      return failure("expected a library name after '-l'");
+    auto suffix = fs::path(library).extension().string();
+    for (auto &ch : suffix)
+      if (ch >= 'A' && ch <= 'Z')
+        ch += 'a' - 'A';
+    if (exact || suffix == ".lib" || suffix == ".a")
+      args.push_back(library);
+    else
+      args.push_back(t.abi == Target::MSVC ? library + ".lib"
+                                           : "lib" + library + ".a");
   }
   args.insert(args.end(), tail.begin(), tail.end());
   // Apple's /usr/bin/ld shim consults SDKROOT before it can read

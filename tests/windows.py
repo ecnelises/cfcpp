@@ -734,6 +734,12 @@ int main() {
 """
     run(driver, target, "-I" + str(include), "-", "bcrypt.lib", "-o", exe, data=source)
     run(exe, expected=42)
+    # Ninja may supply the complete import library name via -l.
+    run(driver, target, "-I" + str(include), "-c", "-", "-o", "services.obj", data=source)
+    for name in ("-lbcrypt.lib", "-lBCRYPT.LIB", "-l:bcrypt.lib"):
+        run(driver, target, "services.obj", name, "-o", exe)
+        run(exe, expected=42)
+    run(driver, target, "services.obj", "-l:", "-o", exe, expected=1)
 
 
 def check_junction(driver, exe, target):
