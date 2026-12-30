@@ -3,7 +3,7 @@
 import argparse
 import json
 from contextlib import chdir
-from itertools import product
+from itertools import count, product
 from pathlib import Path
 import struct
 import subprocess
@@ -13,13 +13,23 @@ from backend import large_coff
 from windows import run
 
 
+# An executable or DLL can still be mapped briefly after the child exits.
+# Keep each link result until the case directory is cleaned up. Reusing
+# the path can produce LNK1104 or accidentally test an earlier image.
+_image_ids = count()
+
+
+def executable(stem):
+    return Path(f"{stem}-{next(_image_ids)}.exe").resolve()
+
+
 def check_sdk_headers(compiler, reference):
     # Read the real SDK from the developer environment's INCLUDE directories.
     source = Path(__file__).resolve().parent / "abi" / "windows_sdk.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp sdk ") as tmp, chdir(tmp):
-        exe = Path("headers.exe").resolve()
         for flags in ((), ("/DSDK_FIRST",)):
             for driver in (reference, compiler.with_name("cfcpp-cl.exe")):
+                exe = executable("headers")
                 run(driver, "/nologo", "/std:c++20", "/MD", "/EHsc", "/O2",
                     *flags, source, "synchronization.lib", "/Fe" + str(exe))
                 run(exe, expected=42)
@@ -42,7 +52,6 @@ def check_driver_mode(compiler, reference, librarian):
             '#include "value.hpp"\nint calculate(int x) { return twice(x) + FACTOR; }\n')
         Path("client.cpp").write_text(
             '#include "value.hpp"\nint main() { return calculate(20); }\n')
-        exe = Path("answer.exe").resolve()
         archive = Path("library dir") / "provider.lib"
         archive.parent.mkdir()
         for level in ("/Od", "/O2"):
@@ -52,12 +61,15 @@ def check_driver_mode(compiler, reference, librarian):
                 args = [*flags, "/c", "source file.cpp", "/Foprovider.obj"]
                 Path("options file.rsp").write_text(subprocess.list2cmdline(args))
                 run(provider, "@options file.rsp")
+                exe = executable("object")
                 run(client, *flags, "client.cpp", "provider.obj", "/Fe" + exe.name)
                 run(exe, expected=42)
                 run(librarian, "/nologo", "/out:" + str(archive), "provider.obj")
+                exe = executable("archive")
                 run(client, *flags, "client.cpp", archive.name, "/link",
                     "/LIBPATH:" + str(archive.parent), "/OUT:" + exe.name, "/MACHINE:X64")
                 run(exe, expected=42)
+            exe = executable("source")
             run(compiler, "--driver-mode=cl", *flags, "client.cpp", "source file.cpp",
                 "/Fe" + exe.name)
             run(exe, expected=42)
@@ -69,12 +81,12 @@ def check_bigobj(compiler, reference):
         Path("strong.cpp").write_text('extern "C" int answer() { return 17; }\n')
         run(reference, "/nologo", "/c", "/MD", client, "strong.cpp")
         codegen = compiler.with_name("cfcpp-codegen.exe")
-        exe = Path("big.exe").resolve()
         for target, count in (("x86_64-windows-gnu", 0xfeff), ("x86_64-windows-msvc", 0x10003)):
             run(codegen, "-o", "large.obj", data=large_coff(target, count).encode())
             for inputs, result in ((["bigobj.obj", "large.obj"], 42),
                                    (["large.obj", "strong.obj", "bigobj.obj"], 17)):
-                run(reference, "/nologo", "/Febig.exe", *inputs,
+                exe = executable("big")
+                run(reference, "/nologo", "/Fe" + exe.name, *inputs,
                     "/link", "/INCREMENTAL:NO", "/OPT:REF")
                 run(exe, expected=result)
 
@@ -87,7 +99,8 @@ def check_bigobj(compiler, reference):
                                    dict(op="ret", args=[1])]})
         module = dict(format="cfcpp.ir/1", target="x86_64-windows-msvc", functions=functions)
         run(codegen, "-o", "high.obj", data=json.dumps(module, separators=(",", ":")).encode())
-        run(reference, "/nologo", "/Febig.exe", "bigobj.obj", "high.obj",
+        exe = executable("high")
+        run(reference, "/nologo", "/Fe" + exe.name, "bigobj.obj", "high.obj",
             "/link", "/INCREMENTAL:NO", "/OPT:REF")
         run(exe, expected=42)
 
@@ -110,10 +123,10 @@ def check_library_fallback(compiler, reference, librarian):
         Path("direct.cpp").write_text('extern "C" int answer(); int main() { return answer(); }\n')
         run(reference, "/nologo", "/c", "/MD", "provider.cpp", "client.cpp", "direct.cpp")
         run(librarian, "/nologo", "/out:provider.lib", "provider.obj")
-        exe = Path("test.exe").resolve()
         for objs in (("optional.obj", "client.obj"), ("client.obj", "optional.obj")):
             for libs, expected in (((), 17), (("provider.lib",), 42)):
-                run(reference, "/nologo", *objs, *libs, "/Fetest.exe", "/link", "/INCREMENTAL:NO")
+                exe = executable("fallback")
+                run(reference, "/nologo", *objs, *libs, "/Fe" + exe.name, "/link", "/INCREMENTAL:NO")
                 run(exe, expected=expected)
         for objs in (("optional.obj", "direct.obj"), ("direct.obj", "optional.obj")):
             link = subprocess.run([reference, "/nologo", *objs, "/Febad.exe", "/link",
@@ -153,8 +166,10 @@ def check_dll(compiler, reference):
                     run(*cf, "-DPROVIDER", "-c", source, "-o", "server.obj")
                     run(*cf, "-shared", "server.obj", "--implib", archive, "-o", "mine.dll")
                     peer = [archive]
-                run(*cl, "/Feclient.exe", "/link", "/INCREMENTAL:NO", archive)
+                exe = executable("cl")
+                run(*cl, "/Fe" + exe.name, "/link", "/INCREMENTAL:NO", archive)
                 run(exe, expected=42)
+                exe = executable("self")
                 run(*cf, source, *peer, "-o", exe)
                 run(exe, expected=42)
                 # A pure freestanding DLL has no CRT startup or entry point.
@@ -188,13 +203,19 @@ def check_dll_classes(compiler, reference, name="dll_class.cpp"):
                     if symbol not in imports:
                         raise AssertionError((opt, symbol, imports))
             run(*cf, "-DPROVIDER", "-shared", "-o", "mine.dll")
-            run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", "mine.lib")
+            exe = executable("cl")
+            run(*cl, "/Fe" + exe.name, "/link", "/INCREMENTAL:NO", "mine.lib")
             run(exe, expected=42)
             for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 args = [compiler, "--target=" + target, "-std=c++20", opt, "-DDLL_TEST", source]
-                run(*args, "-DPROVIDER", "-shared", "-o", "self.dll")
-                run(*args, "-L.", "-lself", "-o", exe)
-                run(exe, expected=42)
+                # Isolate the two self import libraries as well. A previous
+                # libself.a must not satisfy a request for the MSVC self.lib.
+                Path(target).mkdir()
+                with chdir(target):
+                    exe = Path("caller.exe").resolve()
+                    run(*args, "-DPROVIDER", "-shared", "-o", "self.dll")
+                    run(*args, "-L.", "-lself", "-o", exe)
+                    run(exe, expected=42)
 
 
 def check_destructors(compiler, reference):
@@ -218,7 +239,8 @@ def check_destructors(compiler, reference):
                     peer, mine = "peer.obj", "mine.obj"
                 run(*cf, peer, "-o", exe)
                 run(exe, expected=42)
-                run(*cl, "/Fecaller.exe", "/link", "/INCREMENTAL:NO", mine)
+                exe = executable("cl")
+                run(*cl, "/Fe" + exe.name, "/link", "/INCREMENTAL:NO", mine)
                 run(exe, expected=42)
 
 
@@ -231,6 +253,7 @@ def check_error_conditions(compiler, reference):
         expected = dict(line.split(b"=") for line in run(exe, expected=42).splitlines())
         for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             for opt in ("-O0", "-O2"):
+                exe = executable("cf")
                 run(compiler, "--target=" + target, "-std=c++20", opt, source, "-o", exe)
                 actual = dict(line.split(b"=") for line in run(exe, expected=42).splitlines())
                 if actual != expected:
@@ -274,7 +297,6 @@ def check_module_linkage(compiler, reference):
     module = cases / "units" / "global_link_bridge.cppm"
     plain = cases / "global-link-bridge.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp module linkage ") as tmp, chdir(tmp):
-        exe = Path("bridge.exe").resolve()
         target = "--target=x86_64-windows-msvc"
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             for provider in (False, True):
@@ -284,6 +306,7 @@ def check_module_linkage(compiler, reference):
                 run(compiler, target, "-std=c++20", opt, "-c",
                     module if provider else plain, "-o", "test.obj")
                 for order in (("peer.obj", "test.obj"), ("test.obj", "peer.obj")):
+                    exe = executable("bridge")
                     run(compiler, target, *order, "-o", exe)
                     run(exe, expected=42)
 
@@ -303,7 +326,6 @@ def check_module_imports(compiler, reference):
         caller = cases / f"native-link-{case}.cpp"
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             with tempfile.TemporaryDirectory(prefix="cfcpp mixed imports ") as tmp, chdir(tmp):
-                exe = Path("client.exe").resolve()
                 cl = [reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
                       "/MD", "/GS-", level, "/Ob0", "/c"]
                 cf = [compiler, target, "-std=c++20", opt, "-c"]
@@ -325,6 +347,7 @@ def check_module_imports(compiler, reference):
                         continue
                     objects = [f"{tool}-{stem}.obj" for tool, stem in zip(tools, stems)]
                     for order in (objects, objects[::-1]):
+                        exe = executable("client")
                         run(compiler, target, *order, "-o", exe)
                         run(exe, expected=42)
 
@@ -332,9 +355,9 @@ def check_module_imports(compiler, reference):
 def check_objects(compiler, reference, name, year=20, *, dll=False, flags=()):
     source = Path(__file__).resolve().parent / "abi" / name
     with tempfile.TemporaryDirectory(prefix="cfcpp objects ") as tmp, chdir(tmp):
-        exe = Path("client.exe").resolve()
         target = "--target=x86_64-windows-msvc"
         if dll:
+            loader = Path("client.exe").resolve()
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8",
                 "/MD", "/DLOADER", source, "/Feclient.exe")
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
@@ -354,10 +377,17 @@ def check_objects(compiler, reference, name, year=20, *, dll=False, flags=()):
                 run(*cf)
                 for order in (("peer.obj", "test.obj"), ("test.obj", "peer.obj")):
                     if dll:
-                        run(compiler, target, *order, "-shared", "-o", "peer.dll")
+                        # The loader requests peer.dll by name in its own
+                        # directory. Give each link order its own copy.
+                        directory = Path(f"dll-{next(_image_ids)}")
+                        directory.mkdir()
+                        exe = directory / loader.name
+                        exe.write_bytes(loader.read_bytes())
+                        run(compiler, target, *order, "-shared", "-o", directory / "peer.dll")
                     else:
+                        exe = executable("client")
                         run(compiler, target, *order, "-o", exe)
-                    run(exe, expected=42)
+                    run(exe.resolve(), expected=42)
 
 
 def check_destructor_archive(compiler, librarian):
@@ -365,12 +395,12 @@ def check_destructor_archive(compiler, librarian):
     # a weak reference to the complete entry initially needs the archive.
     cases = Path(__file__).resolve().parent / "conformance/cases/language"
     with tempfile.TemporaryDirectory(prefix="cfcpp virtual dtor ") as tmp, chdir(tmp):
-        exe = Path("client.exe").resolve()
         for opt in ("-O0", "-O2"):
             args = [compiler, "--target=x86_64-windows-msvc", opt, "-std=c++20"]
             run(*args, "-c", cases / "units/virtual_dtor_handler.cc", "-o", "impl.obj")
             run(librarian, "/nologo", "/out:impl.lib", "impl.obj")
             run(*args, "-c", cases / "virtual-dtor-handler.cpp", "-o", "caller.obj")
+            exe = executable("client")
             run(*args, "caller.obj", "impl.lib", "-o", exe)
             run(exe, expected=42)
 
@@ -378,7 +408,6 @@ def check_destructor_archive(compiler, librarian):
 def check_unwind(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "unwind.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp unwind ") as tmp, chdir(tmp):
-        exe = Path("unwind.exe").resolve()
         run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
             "/O2", "/c", source, "/Fowalk.obj")
         for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
@@ -387,6 +416,7 @@ def check_unwind(compiler, reference):
                 run(*args, "-o", "first.obj")
                 run(*args, "-DSECOND_UNIT", "-o", "second.obj")
                 for order in (("first.obj", "second.obj"), ("second.obj", "first.obj")):
+                    exe = executable("unwind")
                     run(reference, "/nologo", "walk.obj", *order, "/Fe" + str(exe),
                         "/link", "kernel32.lib", "/INCREMENTAL:NO", "/STACK:2097152")
                     run(exe, expected=42)
@@ -395,7 +425,6 @@ def check_unwind(compiler, reference):
 def check_exception_transit(compiler, reference):
     source = Path(__file__).resolve().parent / "abi" / "msvc_transit.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp exception transit ") as tmp, chdir(tmp):
-        exe = Path("host.exe").resolve()
         for level, opt in (("/Od", "-O0"), ("/O2", "-O2")):
             for dll in (False, True):
                 flags = ["-DDLL_TEST"] if dll else []
@@ -408,10 +437,14 @@ def check_exception_transit(compiler, reference):
                     run(*args, "-o", "outer.obj")
                     run(*args, "-DSECOND_UNIT", "-o", "inner.obj")
                     for order in (("outer.obj", "inner.obj"), ("inner.obj", "outer.obj")):
+                        exe = executable("host")
                         if dll:
-                            run(reference, "/nologo", "/LD", *order, "/Febridge.dll",
+                            bridge = exe.with_suffix(".dll")
+                            run(reference, "/nologo", "/LD", *order, "/Fe" + bridge.name,
                                 "/link", "/NOENTRY", "/INCREMENTAL:NO")
-                        inputs = ["bridge.lib"] if dll else order
+                            inputs = [bridge.with_suffix(".lib")]
+                        else:
+                            inputs = order
                         run(reference, "/nologo", "host.obj", *inputs, "/Fe" + str(exe),
                             "/link", "/INCREMENTAL:NO", "/STACK:2097152")
                         run(exe, expected=42)
@@ -420,7 +453,6 @@ def check_exception_transit(compiler, reference):
 def check(compiler, reference, librarian):
     source = Path(__file__).resolve().parent / "abi" / "msvc.cpp"
     with tempfile.TemporaryDirectory(prefix="cfcpp abi ") as tmp, chdir(tmp):
-        exe = Path("mixed.exe").resolve()
         libraries = Path("library path")
         libraries.mkdir()
         archive = libraries / "peer.lib"
@@ -432,6 +464,7 @@ def check(compiler, reference, librarian):
             for opt in ("-O0", "-O2"):
                 run(compiler, target, "-std=c++20", opt, "-c", source, "-o", "caller.obj")
                 for peer in (["peer.obj"], ["-L" + str(libraries), "-lpeer"]):
+                    exe = executable("mixed")
                     run(compiler, target, "caller.obj", *peer, "-o", exe)
                     run(exe, expected=42)
 
