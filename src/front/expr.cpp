@@ -615,6 +615,18 @@ Expr Parser::primary() {
     return ctx.make(N::NonlocalJump, t.loc, ty[save ? K::Int : K::Void],
                     std::move(args));
   }
+  if (take("__builtin_ia32_rdtsc") || take("__builtin_ia32_rdtscp") ||
+      take("__builtin_readcyclecounter")) {
+    if (ctx.opt.target.arch != Target::X64)
+      diagnostic(t.loc, "timestamp counter requires an x86-64 target",
+                 "E.builtin.timestamp");
+    need("(");
+    Args args;
+    if (t.is("__builtin_ia32_rdtscp"))
+      args.push_back(convert(expression(2), ty.ptr(ty[K::UInt])));
+    need(")");
+    return ctx.make(N::X86Timestamp, t.loc, ty[K::ULLong], std::move(args));
+  }
   if (take("__builtin_cfcpp_x86_cpuid")) {
     if (ctx.opt.target.arch != Target::X64)
       diagnostic(t.loc, "CPUID requires an x86-64 target", "E.builtin.cpuid");

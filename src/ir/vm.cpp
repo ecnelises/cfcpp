@@ -1916,6 +1916,9 @@ void VM::execute_frame() {
       break;
     case X86Cpuid:
       error("CPUID requires native execution", "E.vm.target");
+    case X86Timestamp:
+    case X86Hint:
+      error("x86-64 instruction requires native execution", "E.vm.target");
     case FrameAddress:
       if (strict)
         error("frame address in a constant expression");

@@ -540,6 +540,7 @@ class Parser {
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
                               const Loc &loc, Expr use);
   Expr statement(bool scoped = false);
+  Expr asm_statement(Loc loc);
   Expr try_block(Loc function_try = {});
   Expr throw_expression(Loc loc);
   Expr atomic_expression(Loc loc);

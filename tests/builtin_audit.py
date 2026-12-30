@@ -21,6 +21,12 @@ ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof",
 SUPPLEMENTAL = {
     "__builtin_cfcpp_x86_cpuid": ("x86_64-windows-msvc", "target header",
                                   "#include <cpuid.h>\nvoid leaf(int *p) { __cpuid(p, 0); }\n"),
+    "__builtin_ia32_rdtsc": ("x86_64-windows-msvc", "target header",
+                             "#include <intrin.h>\nauto read() { return __rdtsc(); }\n"),
+    "__builtin_ia32_rdtscp": ("x86_64-windows-msvc", "target header",
+                              "#include <intrin.h>\nauto read(unsigned *p) { return __rdtscp(p); }\n"),
+    "__builtin_readcyclecounter": ("x86_64-linux", "public extension",
+                                   "auto read() { return __builtin_readcyclecounter(); }\n"),
     "__builtin_frame_address": ("vm", "public extension",
                                 "void *frame() { return __builtin_frame_address(0); }\n"),
 }

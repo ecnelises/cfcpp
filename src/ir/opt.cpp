@@ -33,7 +33,8 @@ std::optional<uint64_t> exact_result(Op op, Type from, Type to, uint64_t a,
 }
 bool pure(const Inst &x, const vector<Type> &types) {
   return x.dst && x.op != Call && x.op != Indirect && x.op != VaArg &&
-         x.op != SaveContext && !atomic(x.op) && !x.vol &&
+         x.op != SaveContext && x.op != X86Timestamp && !atomic(x.op) &&
+         !x.vol &&
          (x.args.empty() || !floating_effect(x.op, types[x.args[0]], x.type));
 }
 void prune(Function &f) {

@@ -537,6 +537,19 @@ void Module::verify() const {
                   !x.vol,
               "invalid x86-64 CPUID operation");
         break;
+      case X86Timestamp:
+        check(target.arch == Target::X64 && t == U64 &&
+                  (x.args.empty() || (x.args.size() == 1 && arg(0) == Ptr)) &&
+                  !x.imm && !x.extra && x.symbol.empty(),
+              "invalid x86-64 timestamp operation");
+        break;
+      case X86Hint:
+        arity(0);
+        check(target.arch == Target::X64 && !t &&
+                  uint64_t(x.imm) <= uint64_t(X86HintKind::MFence) &&
+                  !x.extra && x.symbol.empty(),
+              "invalid x86-64 instruction hint");
+        break;
       case Alloc:
         check(x.symbol.empty() || occupants.contains(x.symbol),
               "unknown automatic object type");

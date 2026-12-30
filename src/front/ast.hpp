@@ -250,6 +250,9 @@ enum class N {
   Trap,
   FrameAddress,
   X86Cpuid,
+  X86Timestamp,
+  X86Hint,
+  X86Asm,
   MemberRelation
 };
 string_view node_name(N n);

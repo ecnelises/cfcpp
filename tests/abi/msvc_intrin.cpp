@@ -22,6 +22,23 @@ __declspec(noinline) __m128d __vectorcall select(int index, __m128i v) {
 }
 
 int main() {
+  int basic[4], extended[4];
+  ::__cpuid(basic, 0);
+  ::__cpuidex(extended, 0, 0);
+  for (int i = 0; i < 4; ++i)
+    if (basic[i] != extended[i])
+      return 2;
+  if (!::__rdtsc())
+    return 3;
+  __cpuid(basic, static_cast<int>(0x80000000u));
+  if (static_cast<unsigned>(basic[0]) >= 0x80000001u) {
+    __cpuid(basic, static_cast<int>(0x80000001u));
+    if (basic[3] & (1 << 27)) {
+      unsigned aux[3] = {17, 0, 29};
+      if (!::__rdtscp(aux + 1) || aux[0] != 17 || aux[2] != 29)
+        return 4;
+    }
+  }
   __m128i input;
   for (int i = 0; i < 4; ++i)
     input.m128i_i32[i] = 18 + i;

@@ -321,6 +321,34 @@ struct X64 : Encoder {
       offset += 4;
     }
   }
+  void timestamp(const Inst &x) {
+    if (x.args.empty())
+      bytes({0x0f, 0x31}); // rdtsc
+    else {
+      get(x.args[0], 11);
+      bytes({0x0f, 0x01, 0xf9}); // rdtscp
+      bytes({0x41, 0x89, 0x0b}); // mov [r11],ecx
+    }
+    bytes({0x48, 0xc1, 0xe2, 0x20}); // shl rdx,32
+    bytes({0x48, 0x09, 0xd0});       // or rax,rdx
+    save(x.dst);
+  }
+  void hint(X86HintKind op) {
+    switch (op) {
+    case X86HintKind::Barrier:
+      return;
+    case X86HintKind::Nop:
+      return bytes({0x90});
+    case X86HintKind::Pause:
+      return bytes({0xf3, 0x90});
+    case X86HintKind::LFence:
+      return bytes({0x0f, 0xae, 0xe8});
+    case X86HintKind::SFence:
+      return bytes({0x0f, 0xae, 0xf8});
+    case X86HintKind::MFence:
+      return bytes({0x0f, 0xae, 0xf0});
+    }
+  }
   void direct(const Inst &x, bool jump) {
     if (image.dll_imports.contains(x.symbol)) {
       bytes({0xff, jump ? 0x25u : 0x15u}); // jmp/call [rip + IAT slot]
@@ -657,6 +685,12 @@ struct X64 : Encoder {
         break;
       case X86Cpuid:
         cpuid(x);
+        break;
+      case X86Timestamp:
+        timestamp(x);
+        break;
+      case X86Hint:
+        hint(X86HintKind(x.imm));
         break;
       case FrameAddress:
         bytes({0x48, 0x89, 0xe8}); // mov rax,rbp

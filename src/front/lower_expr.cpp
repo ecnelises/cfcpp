@@ -758,6 +758,29 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     *arguments = args;
   b.loc = e->loc;
   auto symbol = indirect ? string{} : e->fn->symbol;
+  // Installed Microsoft headers declare these as ordinary C functions.
+  // Recognize the exact signatures after overload resolution and argument
+  // conversion. In particular, don't intercept a GNU __cpuid overload or
+  // a function defined in this translation unit.
+  if (!indirect && ctx.opt.ms_extensions && ctx.opt.target.windows_x64() &&
+      e->fn->c_link && !e->fn->defined && !e->fn->owner &&
+      !signature->variadic && !signature->vector_call) {
+    auto &ty = ctx.types;
+    auto &params = signature->params;
+    if (ret == ty[K::ULLong] && ((symbol == "__rdtsc" && params.empty()) ||
+                                 (symbol == "__rdtscp" && params.size() == 1 &&
+                                  params[0] == ty.ptr(ty[K::UInt]))))
+      return b.emit(ir::X86Timestamp, ir::U64, std::move(args));
+    if (ret == ty[K::Void] &&
+        ((symbol == "__cpuid" && params.size() == 2) ||
+         (symbol == "__cpuidex" && params.size() == 3 &&
+          params[2] == ty[K::Int])) &&
+        params[0] == ty.ptr(ty[K::Int]) && params[1] == ty[K::Int]) {
+      if (args.size() == 2)
+        args.push_back(b.literal(0));
+      return b.emit(ir::X86Cpuid, ir::Void, std::move(args));
+    }
+  }
   if (constructor) {
     auto size = args.size();
     symbol = constructor_entry(*e->fn, as_base, args);
@@ -846,6 +869,51 @@ int Lower::value(Expr e) {
     int result = value(e->children[1]);
     b.loc = e->loc;
     return b.emit(ir::RestoreContext, ir::Void, {env, result});
+  }
+  case N::X86Timestamp: {
+    vector<int> args;
+    if (!e->children.empty())
+      args.push_back(value(e->arg()));
+    b.loc = e->loc;
+    return b.emit(ir::X86Timestamp, ir::U64, std::move(args));
+  }
+  case N::X86Hint:
+    return b.emit(ir::X86Hint, ir::Void, {}, e->bits);
+  case N::X86Asm: {
+    // The first children are the output places, in source order. Execute
+    // the instructions before writing any register back to user memory.
+    auto &outputs = e->text;
+    vector<int> places;
+    for (size_t i = 0; i < outputs.size(); ++i)
+      places.push_back(place(e->arg(i)));
+    int aux = 0, stamp = 0;
+    if (outputs.find('c') != string::npos)
+      aux = b.alloc(4, 4);
+    for (size_t i = outputs.size(); i < e->children.size(); ++i) {
+      auto instruction = e->arg(i);
+      b.loc = instruction->loc;
+      if (instruction->kind == N::X86Timestamp)
+        stamp = aux ? b.emit(ir::X86Timestamp, ir::U64, {aux})
+                    : b.emit(ir::X86Timestamp, ir::U64);
+      else
+        value(instruction);
+    }
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      // Each result is a 32-bit register write, zero-extended for a
+      // 64-bit destination even when the destination is signed.
+      int part;
+      if (outputs[i] == 'c')
+        part = b.emit(ir::Load, ir::U32, {aux});
+      else {
+        int bits = stamp;
+        if (outputs[i] == 'd')
+          bits = b.emit(ir::Shr, ir::U64, {stamp, b.literal(32, ir::U64)});
+        part = cast(bits, ir::U64, ir::U32);
+      }
+      auto type = e->arg(i)->type;
+      store(places[i], cast(part, ir::U32, type->ir_type()), type);
+    }
+    return 0;
   }
   case N::X86Cpuid: {
     int output = value(e->arg());

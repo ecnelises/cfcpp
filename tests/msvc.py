@@ -577,6 +577,8 @@ if __name__ == "__main__":
     print("23 compiler and installed Microsoft C++ header executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_timestamp.cpp")
+    print("8 mixed x64 timestamp executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall.cpp")
     print("8 mixed x64 vectorcall executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall_aggregate.cpp")

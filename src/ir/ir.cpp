@@ -75,8 +75,10 @@ constexpr string_view ops[] = {"nop",
                                "adjust_this",
                                "trap",
                                "frame_address",
-                               "x86_cpuid"};
-static_assert(std::size(types) == F64 + 1 && std::size(ops) == X86Cpuid + 1);
+                               "x86_cpuid",
+                               "x86_timestamp",
+                               "x86_hint"};
+static_assert(std::size(types) == F64 + 1 && std::size(ops) == X86Hint + 1);
 bool flag(const Json &node, string_view key) {
   auto &v = node.get(key);
   return !v.null() && v.boolean();
@@ -166,7 +168,7 @@ Type parse_type(string_view s) {
   fail({}, "unknown IR type '" + string(s) + "'", "E.ir");
 }
 Op parse_op(string_view s) {
-  for (int i = 0; i <= X86Cpuid; ++i)
+  for (int i = 0; i <= X86Hint; ++i)
     if (ops[i] == s)
       return Op(i);
   fail({}, "unknown IR operation '" + string(s) + "'", "E.ir");

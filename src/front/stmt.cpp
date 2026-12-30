@@ -257,6 +257,121 @@ Expr Parser::selection(Args &setup, bool integral) {
     setup.push_back(trial);
   return result;
 }
+// Decode a bounded subset of x86 GNU asm into typed operations. No
+// assembler text reaches the backend. Register outputs are evaluated
+// once, even when the statement also contains fences.
+Expr Parser::asm_statement(Loc loc) {
+  if (ctx.opt.target.arch != Target::X64)
+    diagnostic(loc, "inline assembly requires an x86-64 target",
+               "E.asm.target");
+  if (is("volatile") || is("__volatile") || is("__volatile__"))
+    pop();
+  need("(");
+  auto literal = [&]() {
+    if (peek().kind != Kind::String)
+      diagnostic(peek().loc, "expected an assembly string", "E.asm.string");
+    string result;
+    do {
+      auto token = pop();
+      auto q = decode(token, ctx.opt.dialect);
+      if (!q.prefix.empty() || !q.suffix.empty() ||
+          q.bytes.find('\0') != string::npos)
+        diagnostic(token.loc, "expected an ordinary assembly string",
+                   "E.asm.string");
+      result += q.bytes;
+    } while (peek().kind == Kind::String);
+    return result;
+  };
+  auto code = literal();
+  using Hint = ir::X86HintKind;
+  Args instructions;
+  string_view required;
+  auto hint = [&](Hint op, string_view name) {
+    auto node = ctx.make(N::X86Hint, loc, ty[K::Void], {}, string(name));
+    node->bits = uint64_t(op);
+    instructions.push_back(node);
+  };
+  string_view rest = code;
+  while (!rest.empty()) {
+    auto end = rest.find_first_of(";\n");
+    auto word = rest.substr(0, end);
+    rest.remove_prefix(end == string_view::npos ? rest.size() : end + 1);
+    auto first = word.find_first_not_of(" \t\r");
+    if (first == string_view::npos)
+      continue;
+    word = word.substr(first, word.find_last_not_of(" \t\r") - first + 1);
+    if (word == "rdtsc" || word == "rdtscp") {
+      if (!required.empty())
+        diagnostic(loc, "multiple timestamp reads in one assembly statement",
+                   "E.asm.instruction");
+      required = word == "rdtsc" ? "ad" : "adc";
+      instructions.push_back(
+          ctx.make(N::X86Timestamp, loc, ty[K::ULLong], {}, string(word)));
+    } else if (word == "nop")
+      hint(Hint::Nop, word);
+    else if (word == "pause")
+      hint(Hint::Pause, word);
+    else if (word == "lfence")
+      hint(Hint::LFence, word);
+    else if (word == "sfence")
+      hint(Hint::SFence, word);
+    else if (word == "mfence")
+      hint(Hint::MFence, word);
+    else
+      diagnostic(
+          loc, "unsupported x86-64 assembly instruction '" + string(word) + "'",
+          "E.asm.instruction");
+  }
+  if (instructions.empty())
+    hint(Hint::Barrier, "barrier");
+
+  // Adjacent colons can arrive as a single scope-resolution token.
+  Args operands;
+  string outputs;
+  int section = 0;
+  while (is(":") || is("::")) {
+    section += pop().is("::") ? 2 : 1;
+    if (section > 3)
+      diagnostic(loc, "unsupported assembly section", "E.asm.section");
+    if (is(")") || is(":") || is("::"))
+      continue;
+    do {
+      auto at = peek().loc;
+      auto constraint = literal();
+      if (section == 3) {
+        if (constraint != "memory" && constraint != "cc")
+          diagnostic(at, "unsupported assembly clobber", "E.asm.clobber");
+        continue;
+      }
+      if (section != 1 || constraint.size() != 2 || constraint[0] != '=' ||
+          required.find(constraint[1]) == string_view::npos ||
+          outputs.find(constraint[1]) != string::npos)
+        diagnostic(at, "unsupported or repeated assembly operand constraint",
+                   "E.asm.constraint");
+      need("(");
+      auto operand = expression();
+      need(")");
+      auto type = operand->type;
+      if (!type || !type->integral() ||
+          (type->size() != 4 && type->size() != 8) || !operand->lvalue ||
+          type->is_const || operand->bit_field())
+        diagnostic(
+            at,
+            "assembly output requires a writable 32- or 64-bit integer lvalue",
+            "E.asm.output");
+      outputs += constraint[1];
+      operands.push_back(operand);
+    } while (take(","));
+  }
+  if (outputs.size() != required.size())
+    diagnostic(loc, "missing fixed-register assembly output", "E.asm.output");
+  need(")");
+  need(";");
+  operands.insert(operands.end(), instructions.begin(), instructions.end());
+  return ctx.make(N::X86Asm, loc, ty[K::Void], std::move(operands),
+                  std::move(outputs));
+}
+
 Expr Parser::statement(bool scoped) {
   Depth guard(*this);
   DeclarationAttributes prefix;
@@ -288,6 +403,8 @@ Expr Parser::statement(bool scoped) {
     return declaration(false, false, false, std::move(prefix));
   }
   auto loc = peek().loc;
+  if (take("asm") || take("__asm__") || take("__asm"))
+    return asm_statement(loc);
   if (is("consteval") && is("{", 1)) {
     immediate_block();
     return empty(loc);

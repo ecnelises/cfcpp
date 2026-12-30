@@ -27,7 +27,10 @@ bool special(string_view s) {
 }
 // Only advertise public spellings accepted by the frontend.
 // Keep identifiers literal as for __has_feature.
-bool builtin_expression(string_view name) {
+bool builtin_expression(string_view name, Target target) {
+  if (name == "__builtin_ia32_rdtsc" || name == "__builtin_ia32_rdtscp" ||
+      name == "__builtin_readcyclecounter")
+    return target.arch == Target::X64;
   constexpr string_view names[] = {"__builtin_addressof",
                                    "__builtin_is_constant_evaluated",
                                    "__builtin_bit_cast",
@@ -452,7 +455,7 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
         if (args[0].size() != 1 || !args[0].front().id())
           bad(t.loc, "expected an identifier in " + t.text);
         auto &name = args[0].front().text;
-        value = t.is("__has_builtin") ? builtin_expression(name)
+        value = t.is("__has_builtin") ? builtin_expression(name, opt.target)
                                       : language_feature(name);
       } else if (t.is("__has_embed"))
         value = resource(argument(false), t.loc, true, depth + 1);

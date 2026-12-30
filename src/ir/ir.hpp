@@ -111,8 +111,13 @@ enum Op {
   FrameAddress,
   // Write EAX, EBX, ECX, EDX to the buffer addressed by operand 0.
   // Operands 1 and 2 supply the leaf and subleaf for the target CPU.
-  X86Cpuid
+  X86Cpuid,
+  // RDTSC returns EDX:EAX. A pointer operand selects RDTSCP and
+  // receives the 32-bit IA32_TSC_AUX value from ECX.
+  X86Timestamp,
+  X86Hint
 };
+enum class X86HintKind { Barrier, Nop, Pause, LFence, SFence, MFence };
 string_view name(Op op);
 Op parse_op(string_view s);
 inline bool terminal(Op op) { return op >= Jump && op <= Trap; }

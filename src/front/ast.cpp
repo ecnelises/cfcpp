@@ -68,6 +68,9 @@ string_view node_name(N n) {
                                           "trap",
                                           "frame_address",
                                           "x86_cpuid",
+                                          "x86_timestamp",
+                                          "x86_hint",
+                                          "x86_asm",
                                           "member_relation"};
   static_assert(std::size(table) == int(N::MemberRelation) + 1);
   return table[int(n)];

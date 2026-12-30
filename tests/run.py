@@ -464,6 +464,136 @@ int main() {
                         p = subprocess.run([exe], capture_output=True, timeout=TOOL_TIMEOUT)
                         self.assertEqual(p.returncode, 42, p.stderr)
 
+    def test_x86_timestamp(self):
+        source = r"""
+#include <intrin.h>
+using U = unsigned long long;
+static_assert(__has_builtin(__builtin_ia32_rdtsc));
+static_assert(__has_builtin(__builtin_ia32_rdtscp));
+static_assert(__has_builtin(__builtin_readcyclecounter));
+template<class T> U read_counter(T *low, T *high) {
+  __asm__ volatile("lfence\n\t" "rdtsc; lfence" : "=d"(*high), "=a"(*low) :: "memory");
+  return (U(*high) << 32) | *low;
+}
+int main() {
+  unsigned lo = 0, hi = 0;
+  U wide[3] = {~0ull, ~0ull, ~0ull};
+  if (!read_counter(&lo, &hi) || !read_counter(wide, wide + 1) ||
+      wide[0] >> 32 || wide[1] >> 32)
+    return 1;
+  int i = 0, j = 1;
+  asm __volatile__("rdtsc" : "=a"(wide[i++]), "=d"(wide[j++]));
+  if (i != 1 || j != 2 || wide[0] >> 32 || wide[1] >> 32)
+    return 2;
+  __asm("nop; pause; sfence; mfence");
+  asm volatile("" ::: "memory");
+  if (!__rdtsc() || !__builtin_readcyclecounter())
+    return 3;
+  int features[4];
+  __cpuid(features, int(0x80000000u));
+  if (unsigned(features[0]) >= 0x80000001u) {
+    __cpuid(features, int(0x80000001u));
+    if (features[3] & (1 << 27)) {
+      volatile U aux = ~0ull;
+      asm volatile("rdtscp" : "=c"(aux), "=d"(hi), "=a"(lo) : : "cc");
+      unsigned words[3] = {7, 0, 51};
+      if ((aux >> 32) || !(lo || hi) || !__rdtscp(words + 1) ||
+          words[0] != 7 || words[2] != 51)
+        return 4;
+    }
+  }
+  return 42;
+}
+"""
+        flag = "--target=x86_64-windows-msvc"
+        raw = ('void stamp(unsigned *aux){ __builtin_ia32_rdtsc(); '
+               '__builtin_ia32_rdtscp(aux); asm volatile("lfence"); }')
+        ir = tool("fe", flag, "-", input=raw)
+        module = json.loads(tool("opt", "-O2", "-", input=ir))
+        code = [op for f in module["functions"] for op in f["code"]
+                if op["op"].startswith("x86_")]
+        self.assertEqual([i["op"] for i in code], ["x86_timestamp", "x86_timestamp", "x86_hint"])
+        self.assertEqual([len(i.get("args", [])) for i in code], [0, 1, 0])
+        for index, bad in ((0, {"imm": 1}), (1, {"extra": 1}),
+                           (2, {"imm": -1}), (2, {"imm": 999})):
+            op = code[index]
+            original = op.copy()
+            op.update(bad)
+            message = tool("opt", "--verify", "-", input=json.dumps(module), ok=False)
+            self.assertIn("invalid x86-64", message)
+            op.clear()
+            op.update(original)
+        for args, error in (
+            ('"unknown"', "instruction"),
+            ('"rdtsc" : "=a"(lo)', "output"),
+            ('"rdtsc" : "=a"(lo), "=d"(1)', "output"),
+            ('"rdtsc" : "=a"(lo), "=d"(fixed)', "output"),
+            ('"rdtsc" : "=a"(lo), "=d"(tiny)', "output"),
+            ('"rdtsc" : "=a"(lo), "=a"(hi)', "constraint"),
+            ('"rdtscp" : "=a"(lo), "=d"(hi)', "output"),
+            ('"rdtsc" : "=r"(lo), "=d"(hi)', "constraint"),
+            ('"pause" :: "r"(lo)', "constraint"),
+            ('"pause" ::: "rax"', "clobber"),
+        ):
+            text = 'void f(){int lo,hi; const int fixed=0; char tiny; asm(' + args + ');}'
+            result = tool("", flag, "-fsyntax-only", "-", input=text, ok=False)
+            self.assertIn("E.asm." + error, result)
+        tool("", flag, "-fsyntax-only", "-", ok=False,
+             input="static_assert(__builtin_ia32_rdtsc() != 0);")
+        tool("", flag, "-fsyntax-only", "-", ok=False, input=raw.replace("unsigned", "const int"))
+        host = json.loads(tool("", "--version", "--json"))["host"]
+        hosts = ("x86_64-windows-gnu", "x86_64-windows-msvc") if host in (
+            "x86_64-windows-gnu", "x86_64-windows-msvc") else (host,)
+        with tempfile.TemporaryDirectory() as folder:
+            for target in tool("", "--list-targets").splitlines():
+                flag = "--target=" + target
+                if not target.startswith("x86_64-"):
+                    tool("", flag, "-fsyntax-only", "-",
+                         input="static_assert(!__has_builtin(__builtin_readcyclecounter));")
+                    self.assertIn("E.builtin.timestamp", tool("", flag, "-fsyntax-only",
+                                                              "-", input=raw, ok=False))
+                    self.assertIn("E.asm.target", tool("", flag, "-fsyntax-only", "-",
+                                                       input='void f(){asm("rdtsc");}', ok=False))
+                elif target in hosts:
+                    for opt in ("-O0", "-O2"):
+                        exe = Path(folder) / (target + opt + (".exe" if os.name == "nt" else ""))
+                        tool("", flag, opt, "-", "-o", exe, input=source)
+                        result = subprocess.run([exe], capture_output=True, timeout=TOOL_TIMEOUT)
+                        self.assertEqual(result.returncode, 42, result.stderr)
+                else:
+                    tool("", flag, "-O2", "-c", "-", "-o", Path(folder) / (target + ".o"),
+                         input=source)
+
+    def test_ms_intrinsic_declarations(self):
+        flag = "--target=x86_64-windows-msvc"
+        declarations = """
+extern "C" void __cpuid(int*, int);
+extern "C" void __cpuidex(int*, int, int);
+extern "C" unsigned long long __rdtsc();
+extern "C" unsigned long long __rdtscp(unsigned*);
+int read(unsigned *aux, int *words) {
+  ::__cpuid(words, 0);
+  ::__cpuidex(words, 1, 0);
+  return ::__rdtsc() != ::__rdtscp(aux);
+}
+"""
+        ordinary = """
+extern "C" unsigned long long __rdtsc() { return 42; }
+extern "C" void __cpuid(unsigned*, long);
+void __cpuidex(int*, int, int);
+int f(unsigned *p, int *q) { __cpuid(p, 1); __cpuidex(q, 0, 1); return __rdtsc(); }
+"""
+
+        def instructions(text, *opts):
+            module = json.loads(tool("fe", flag, *opts, "-", input=text))
+            return [op["op"] for f in module["functions"] for op in f["code"]
+                    if op["op"].startswith("x86_")]
+
+        self.assertEqual(instructions(declarations), [])
+        self.assertEqual(instructions(ordinary, "-fms-extensions"), [])
+        self.assertEqual(instructions(declarations, "-fms-extensions"),
+                         ["x86_cpuid", "x86_cpuid", "x86_timestamp", "x86_timestamp"])
+
     def test_type_intrinsics(self):
         names = """
 is_integral is_floating_point is_enum is_scoped_enum is_union is_class is_arithmetic
