@@ -660,6 +660,61 @@ positions and the 7,126,520 output bytes. The normal test keeps the
 upstream source and strict byte comparison. These runs cover selected
 tools and generators. A complete LLVM build remains open.
 
+## Assembling and inspecting LLVM outputs
+
+For the additional consumers use an X86-only Release x64 configuration.
+The following commands use the LLVM source at `f26360f2`. Run the two
+[object builds](#complete-support-and-demangle-archives) again with the
+new `$tree` before running the last command. Keep the source, configuration,
+SDK, compiler and project headers fixed for the whole run.
+
+```powershell
+cmake -S ../llvm/llvm-project/llvm -B build-win/llvm-x86 -G "Visual Studio 18 2026" -A x64 -DLLVM_TARGETS_TO_BUILD=X86 -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF
+cmake --build build-win/llvm-x86 --config Release --target llvm_vcsrevision_h LLVMSupportBlake3 --parallel 2
+$tree = @('--source','../llvm/llvm-project','--build','build-win/llvm-x86')
+python -B tests/llvm_objects.py @tree --target cl --objects build-win/x86-host --json build-win/x86-host.json
+python -B tests/llvm_objects.py @tree --bin build-win/bin --target x86_64-windows-msvc --windows-sdk --gnu-atomics --c-compiler cl --objects build-win/x86-cf --json build-win/x86-cf.json
+python -B tests/llvm_tablegen.py @tree --bin build-win/bin --objects build-win/x86-cf --report build-win/x86-cf.json --reference-objects build-win/x86-host --reference-report build-win/x86-host.json --output build-win/x86-tools --json build-win/x86-tools.json --object-tools
+```
+
+Use fresh directories for another configuration. `--object-tools` enables
+`--all-tools`, `--mc-x86` and `--bitcode`. Either of the latter two
+options can also run separately. The harness verifies project references,
+archives and generated inputs before use. Both sets of object readers
+consume the same eight Release objects from the separate C and MASM
+project, plus the revision header. The C++ compilers build their own
+libraries, generators and tools. The five C source files compiled with
+cl in the [Support archive](#complete-support-and-demangle-archives)
+remain a separate dependency.
+
+* [llvm-mc](../tests/llvm_mc.py) assembles x86-64 source with a
+  call, stack allocation and unwind directives into a COFF object. At
+  `4ccd4960`, both builds matched on 32 minimal and 41 full generator commands, including nine
+  X86 tables. Four additional register-info files matched too. All 13
+  llvm-mc comparisons matched. Both assemblers emitted the same COFF
+  object and both C++ callers linked with each object and returned 42.
+* [llvm-dis](../tests/llvm_bitcode.py) uses Core and BitReader to process
+  every top-level upstream Bitcode fixture in three modes. The initial
+  client comparison covered 115 files. The two tools agreed on 324
+  successful reads and 21 rejections, including stdout and stderr.
+* [Object and resource tools](../tests/llvm_inspect.py) compare resource
+  output, archives, objects, relocations, symbols and unwind information.
+  A reference downcast through an iterator had selected a converting
+  constructor and returned a dangling reference. Rebuilding the iterator
+  definitions with `6273fd86` restored the missing COFF symbol output.
+  The development comparison across compiler revisions matched 142
+  llvm-readobj, 10 llvm-size, 9 llvm-strings and 4 llvm-rc commands. This
+  includes 34 upstream inputs and common COFF and PE fixtures. The reader's
+  XCOFF unwind routine calls `llvm_unreachable` unconditionally. Eight
+  exploratory invocations of that routine differed and are outside the
+  165 comparisons. XCOFF headers, sections, symbols, relocations and
+  needed libraries remain in the comparison.
+
+A completed report has `complete` set to true. A client-only comparison
+or a partially written run cannot establish a full build from one revision.
+The harness currently builds selected tools from the Visual Studio project
+metadata. It does not build the entire LLVM project.
+
 ## Linking a closed LLVM program
 
 The [client](../tests/llvm-program.cpp) exercises multiword integers,

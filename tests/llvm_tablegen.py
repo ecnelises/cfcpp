@@ -6,6 +6,7 @@ Load Release metadata from the configured Visual Studio projects. Never run
 MSBuild commands from those projects or write to the LLVM source/build tree.
 """
 import argparse
+from copy import copy
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -13,6 +14,9 @@ import re
 import time
 from xml.etree import ElementTree
 
+import llvm_bitcode
+import llvm_inspect
+import llvm_mc
 from llvm_archive import Build, run, run_tool
 from llvm_windows import LIMIT, capture, checksum, decode
 
@@ -115,6 +119,16 @@ def jobs(args, program):
 
 def check_generators(args, builds, report, program):
     schedule = list(jobs(args, program))
+    if program == FULL and args.mc_x86:
+        # An explicit --backend X86 always checks the entire backend.
+        if "X86" not in args.backend:
+            selected = copy(args)
+            selected.backend = ["X86"]
+            selected.all_tools = False
+            schedule.extend(job for job in jobs(selected, program) if job[1] in llvm_mc.HEADERS)
+        missing = llvm_mc.HEADERS.difference(output for _, output, _ in schedule)
+        if missing:
+            raise ValueError(f"missing X86 MC generators: {sorted(missing)}")
     for i, (project, output, flags) in enumerate(schedule, 1):
         row = {"project": str(project.relative_to(args.build)), "project_sha256": checksum(project),
                "program": program, "arguments": flags, "input_sha256": checksum(Path(flags[-1])),
@@ -134,10 +148,11 @@ def check_generators(args, builds, report, program):
             row["results"][build.target] = {
                 "seconds": round(time.monotonic() - start, 3),
                 "size": dest.stat().st_size, "sha256": checksum(dest),
-                "stdout": sha256(p.stdout).hexdigest(), "stderr": sha256(p.stderr).hexdigest()}
+                "stdout": sha256(p.stdout).hexdigest(), "stderr": sha256(p.stderr).hexdigest(),
+                "parts": llvm_mc.additional_outputs(build.work, output)}
         first, second = row["results"].values()
         row["match"] = all(first[key] == second[key]
-                           for key in ("size", "sha256", "stdout", "stderr"))
+                           for key in ("size", "sha256", "stdout", "stderr", "parts"))
         print(program, i, "of", len(schedule), output, first["size"],
               "matched" if row["match"] else "DIFFERENT", flush=True)
     if any(not r["match"] for r in report["generators"]):
@@ -218,16 +233,27 @@ def check_cxxfilt(builds, report):
 
 
 def check(args, work):
-    if args.minimal and (args.all_tools or args.backend):
+    if args.object_tools:
+        # These clients consume portions of both prior link closures
+        # and inspect the objects and mixed PE programs built by llvm-mc.
+        args.all_tools = args.mc_x86 = args.bitcode = True
+    if args.minimal and (args.all_tools or args.backend or args.mc_x86 or args.bitcode):
         raise ValueError("tool or backend generation requires the full TableGen executable")
     if not 0 < args.timeout <= 7200:
         raise ValueError("expect a generator timeout between 1 and 7200 seconds")
+    mc_projects = llvm_mc.projects(args) if args.mc_x86 else None
+    bitcode_projects = llvm_bitcode.projects(args) if args.bitcode else None
+    inspection = llvm_inspect.projects(args) if args.object_tools else None
+    support = llvm_inspect.support_inputs(args) if args.object_tools else []
     builds = [Build(args, work, ref) for ref in (True, False)]
     manifests = [build.validate() for build in builds]
     report = {"builds": {build.target: build.info for build in builds},
               "generators": [], "clients": {}, "complete": False}
     try:
         for build, manifest in zip(builds, manifests):
+            if support:
+                manifest["Support"].extend(support)
+                build.info["support_inputs"] = {str(p): checksum(p) for p in support}
             build.archive(manifest)
         registrations = [compile_tablegen(build) for build in builds]
         check_tablegen(args, builds, report, MINIMAL)
@@ -236,6 +262,22 @@ def check(args, work):
                 compile_full(build, lib, basic)
             check_tablegen(args, builds, report, FULL)
             check_cxxfilt(builds, report)
+            if args.mc_x86:
+                for build in builds:
+                    llvm_mc.compile_tool(build, mc_projects)
+                compare_tools(builds, report, llvm_mc.TOOL, llvm_mc.examples())
+                llvm_mc.check_objects(builds, report)
+            if args.bitcode:
+                for build in builds:
+                    llvm_bitcode.compile_tool(build, bitcode_projects)
+                compare_tools(builds, report, llvm_bitcode.TOOL, [
+                    (["--help"], None, 0), (["--version"], None, 0),
+                    (["-o", "-"], b"bad bitcode", 1)])
+                llvm_bitcode.check_files(args, builds, report)
+            if args.object_tools:
+                for build in builds:
+                    llvm_inspect.compile_tools(build, inspection)
+                llvm_inspect.check_files(args, builds, report)
         report["complete"] = True
     finally:
         if args.json:
@@ -249,5 +291,12 @@ if __name__ == "__main__":
     parser.add_argument("--all-tools", action="store_true", help="generate all LLVM option tables")
     parser.add_argument("--backend", action="append", default=[], metavar="NAME",
                         help="also run a configured target's generators, e.g. X86 (repeatable)")
+    parser.add_argument("--mc-x86", action="store_true",
+                        help="build and exercise llvm-mc from an X86-only configuration")
+    parser.add_argument("--bitcode", action="store_true",
+                        help="build llvm-dis and compare the upstream Bitcode fixtures")
+    parser.add_argument("--object-tools", action="store_true",
+                        help="also build llvm-size, llvm-strings, llvm-rc and llvm-readobj "
+                             "(implies --all-tools --mc-x86 --bitcode)")
     parser.add_argument("--timeout", type=int, default=1200, help="seconds per generator")
     run(parser, check)

@@ -3,7 +3,8 @@
 
 Both object directories must come from llvm_objects.py. Check the exact
 project schedule before giving either librarian its inputs. Only the five
-C sources in the current LLVM tree use cl in the cfcpp build.
+direct C sources in the current LLVM tree use cl in the cfcpp build.
+The optional object readers also need LLVM's C and MASM object library.
 """
 import argparse
 from contextlib import chdir
@@ -12,6 +13,7 @@ import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 from llvm_objects import amd64_object, cl_identity, object_command, project, sdk_flags
 from llvm_program import PROFILES
@@ -21,6 +23,35 @@ from llvm_windows import HERE, LIMIT, TARGETS, capture, checksum, invoke, lines
 SYSTEM_LIBS = [name + ".lib" for name in (
     "advapi32", "shell32", "ole32", "uuid", "user32", "psapi",
     "version", "ws2_32", "ntdll", "dbghelp", "kernel32")]
+
+
+def tool_libraries(args, tool, libraries, *, reuse=(), generated=()):
+    """Validate all direct dependencies before reusing an archive."""
+    path, _, _, _ = project(args.source, args.build, tool)
+    files = {}
+    tables = set(generated)
+    for item in ElementTree.parse(path).findall(".//{*}ProjectReference[@Include]"):
+        ref = (path.parent / item.attrib["Include"]).resolve(strict=True)
+        relative = ref.relative_to(args.build).as_posix()
+        if relative in tables:
+            tables.remove(relative)
+            continue
+        if relative == "ZERO_CHECK.vcxproj":
+            continue
+        if (ref.suffix != ".vcxproj" or not ref.stem.startswith("LLVM")
+                or ref.stem[4:] in files):
+            raise ValueError(f"unexpected {tool} dependency {ref}")
+        files[ref.stem[4:]] = relative
+    if tables:
+        raise ValueError(f"missing {tool} generator projects: {sorted(tables)}")
+    required = {"Demangle", "Support", *reuse, *libraries}
+    if files.keys() != required:
+        raise ValueError(f"unexpected {tool} dependencies: "
+                         f"{sorted(required.symmetric_difference(files))}")
+    for name in ("Demangle", "Support", *reuse):
+        if files[name] != f"lib/{name}/LLVM{name}.vcxproj":
+            raise ValueError(f"unexpected reused project {files[name]}")
+    return files
 
 
 class Build:
@@ -90,27 +121,42 @@ class Build:
         print(self.target, component, len(objects), "objects", flush=True)
         return library
 
+    def existing_library(self, name):
+        library = self.work / f"LLVM{name}.lib"
+        if checksum(library) != self.info["archives"][name]["sha256"]:
+            raise ValueError(f"changed LLVM library {library}")
+        return library
+
     def archive(self, archives):
         self.work.mkdir()
         for component, objects in archives.items():
             self.libraries.append(self.library(component, objects))
 
-    def compile_unit(self, name, includes, macros, source, extra=()):
+    def compile_unit(self, name, includes, macros, source, extra=(), **budget):
         obj = self.work / (name + ".obj")
         command, _ = self.command(includes, macros, source, obj, extra)
-        invoke(self.work, command)
+        invoke(self.work, command, **budget)
         if not amd64_object(obj):
             raise ValueError(f"invalid AMD64 object for {source}")
         self.info.setdefault("compiled", {})[name] = {
             "source": checksum(source), "object": checksum(obj), "arguments": command}
         return obj
 
-    def compile_component(self, component, *, prepend=(), extra=()):
+    def compile_component(self, component, *, prepend=(), extra=(), **budget):
         proj, includes, macros, sources = project(self.source, self.build, component)
         self.info.setdefault("projects", {})[component] = checksum(proj)
         paths = [*prepend, *includes]
-        return [self.compile_unit(proj.stem + "-" + str(i), paths, macros, path, extra)
+        return [self.compile_unit(proj.stem + "-" + str(i), paths, macros, path, extra, **budget)
                 for i, path in enumerate(sources, 1)]
+
+    def component_library(self, name, path, **options):
+        # Several tools share an archive. Reuse it only if both the
+        # providing project and the library still match this build.
+        if name in self.info["archives"]:
+            if self.info["projects"].get(path) != checksum(self.build / path):
+                raise ValueError(f"changed LLVM project {path}")
+            return self.existing_library(name)
+        return self.library(name, self.compile_component(path, **options))
 
     def program(self, name, source=None, *, component=None, libraries=()):
         component = component or ("Support" if source else name)

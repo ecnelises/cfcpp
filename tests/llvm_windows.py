@@ -15,10 +15,10 @@ TARGETS = ("x86_64-windows-gnu", "x86_64-windows-msvc")
 LIMIT = 16 * 1024**2
 
 
-def invoke(work, args, data=None):
+def invoke(work, args, data=None, *, timeout=180, memory_mib=2560):
     command = [str(x) for x in args]
-    p = capture(command, cwd=work, data=data, timeout=180,
-                memory_mib=2560, file_mib=192, output_bytes=LIMIT)
+    p = capture(command, cwd=work, data=data, timeout=timeout,
+                memory_mib=memory_mib, file_mib=192, output_bytes=LIMIT)
     if p.returncode or len(p.stdout) == LIMIT or len(p.stderr) == LIMIT:
         raise RuntimeError(f"{command} returned {p.returncode}\n"
                            + decode(p.stderr[:2000] + p.stdout[-2000:]))
