@@ -157,7 +157,7 @@ Expr Parser::named(string name, Loc loc, Record *naming) {
         t && t->deduction && t->deduction->variable)
       return template_variable(*t->deduction, loc, name);
   }
-  if (auto v = lookup(name, &loc)) {
+  if (auto v = lookup(name, &loc, naming)) {
     if (v->storage == Storage::Field) {
       // [expr.prim.id.general] Finding a data member of an enclosing
       // class does not make this an object of that class. An unevaluated
@@ -580,6 +580,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   }
   if (ctx.globals.contains(qualified)) {
     auto data = ctx.globals.at(qualified);
+    if (data->storage == Storage::Enumerator)
+      require_enumerator_access(qualified, loc, naming);
     require_access(*data, loc, through, naming);
     auto use = id_expression(require_static(data, loc), loc);
     if (evaluate_object(object, self))

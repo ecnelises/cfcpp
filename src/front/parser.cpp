@@ -841,7 +841,13 @@ Variable *Parser::lookup_field(Record *record, const string &name,
   }
   return field;
 }
-Variable *Parser::lookup(const string &name, const Loc *use) const {
+Variable *Parser::lookup(const string &name, const Loc *use,
+                         Record *naming) const {
+  auto check_enumerator = [&](const string &path, Variable *v) {
+    if (use && v->storage == Storage::Enumerator)
+      require_enumerator_access(path, *use, naming);
+    return v;
+  };
   auto member = [&]() -> Variable * {
     auto field = implicit_field(name);
     if (unevaluated && owner && owner->lambda && (!field || !self)) {
@@ -861,7 +867,9 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
       if (auto field = base->field(name); field && !field->is_base)
         return field;
       auto found = ctx.globals.find(base->name + "::" + name);
-      return found == ctx.globals.end() ? nullptr : found->second;
+      return found == ctx.globals.end()
+                 ? nullptr
+                 : check_enumerator(found->first, found->second);
     }
     if (auto v = it->vars.find(name); v != it->vars.end()) {
       if (use && v->second->binding &&
@@ -898,7 +906,7 @@ Variable *Parser::lookup(const string &name, const Loc *use) const {
         context.visible(ctx.declarations.objects, p)) {
       if (use && v->second->owner && p.ends_with("::_"))
         lookup_field(v->second->owner, "_", *use);
-      return v->second;
+      return check_enumerator(p, v->second);
     }
     // [basic.lookup.unqual] A nearer function declaration stops the
     // search even if a variable in an enclosing scope is callable.

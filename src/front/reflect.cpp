@@ -72,7 +72,12 @@ Expr Parser::reflect_expression(Loc loc) {
                      std::ranges::any_of(paths_found, [&](auto &path) {
                        return ctx.generic.contains(path);
                      });
-  auto var = bound || template_id ? nullptr : lookup(name, &loc);
+  auto var = bound || template_id
+                 ? nullptr
+                 : lookup(name, &loc,
+                          qualifier.type && qualifier.type->object()
+                              ? qualifier.type->record
+                              : nullptr);
   if (!var && !is("<") && !type)
     if (auto target = namespace_target(name, loc)) {
       for (auto &p : paths_found)

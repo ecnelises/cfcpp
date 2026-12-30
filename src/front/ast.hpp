@@ -875,6 +875,9 @@ struct DeclarationIndex {
   Map<Map<Point>> directives;
   Map<std::unordered_map<unsigned, Point>> introductions;
   FileSet using_names, type_aliases;
+  // [class.access] An unscoped enumerator can have several class
+  // bindings, each with its own access. Keep one enumerator entity.
+  Map<std::pair<Record *, Access>> member_enumerators;
   // Lookup sees a substituted declaration. Constraint ordering still needs
   // the type and initializer as written in the enclosing template.
   struct MemberPattern {

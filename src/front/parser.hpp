@@ -328,7 +328,10 @@ class Parser {
                  LookupKind kind = LookupKind::Ordinary,
                  bool *via_alias = nullptr) const;
   Variable *implicit_field(const string &name, bool as_template = false) const;
-  Variable *lookup(const string &name, const Loc *use = nullptr) const;
+  Variable *lookup(const string &name, const Loc *use = nullptr,
+                   Record *naming = nullptr) const;
+  void require_enumerator_access(const string &path, const Loc &loc,
+                                 Record *naming) const;
   Variable *lookup_field(Record *record, const string &name,
                          const Loc &loc) const;
   vector<string> function_paths(const string &name, bool nonmember = false,

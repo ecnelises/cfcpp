@@ -175,9 +175,11 @@ bool Parser::import_member(Ty base, const string &name, const Loc &loc,
   // then governs how the member can be named through this derived class.
   if (auto field = lookup_field(source, id, loc))
     require_access(*field, loc, owner);
-  else if (auto item = ctx.globals.find(key); item != ctx.globals.end())
+  else if (auto item = ctx.globals.find(key); item != ctx.globals.end()) {
+    if (item->second->storage == Storage::Enumerator)
+      require_enumerator_access(key, loc, base->record);
     require_access(*item->second, loc, owner);
-  else {
+  } else {
     if (auto set = ctx.overloads.find(key); set != ctx.overloads.end())
       for (auto method : set->second)
         require_access(*method, loc, owner);
@@ -187,6 +189,22 @@ bool Parser::import_member(Ty base, const string &name, const Loc &loc,
   }
   owner->imports[id].push_back({source, member_access});
   return true;
+}
+
+void Parser::require_enumerator_access(const string &path, const Loc &loc,
+                                       Record *naming) const {
+  auto &bindings = ctx.declarations.member_enumerators;
+  auto it = bindings.find(path);
+  if (it == bindings.end())
+    return;
+  auto [declaring, access] = it->second;
+  if (!naming)
+    for (auto r = owner; r; r = r->enclosing)
+      if (r->offset_to(declaring, false) != -1) {
+        naming = r;
+        break;
+      }
+  require_access(declaring, access, path, loc, nullptr, naming);
 }
 
 void Parser::require_access(Record *declaring, Access access, string_view name,

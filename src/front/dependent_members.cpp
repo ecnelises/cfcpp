@@ -112,8 +112,11 @@ void Parser::instantiate_nested_types(const Template &def,
         diagnostic(e.loc, "duplicate enumerator '" + e.name + "'");
       members.push_back(v);
       if (!ne.scoped) {
-        if (!ctx.globals.emplace(record.name + "::" + e.name, v).second)
+        auto binding = record.name + "::" + e.name;
+        if (!ctx.globals.emplace(binding, v).second)
           diagnostic(e.loc, "conflicting enumerator '" + e.name + "'");
+        ctx.declarations.member_enumerators.emplace(
+            binding, std::pair{&record, ne.access});
       }
     }
   }

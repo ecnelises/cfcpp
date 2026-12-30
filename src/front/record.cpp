@@ -673,11 +673,12 @@ Ty Parser::enumeration(SpecifierUse use) {
                  "E.windows.declspec");
   }
   auto values = std::exchange(annotations, {});
-  bool named = peek().id();
+  bool named = peek().id() || is("::");
   if (scoped && !named)
     diagnostic(loc, "scoped enumeration requires a name", "E.enum.name");
   string id =
-      named ? identifier().text : "__anonymous_enum_" + to_string(ctx.unique++);
+      named ? qualified_id() : "__anonymous_enum_" + to_string(ctx.unique++);
+  bool qualified = id.contains("::");
   string full = qualify(id);
   Ty base = ty[K::Int];
   bool explicit_base = take(":");
@@ -691,24 +692,60 @@ Ty Parser::enumeration(SpecifierUse use) {
   bool define = use == SpecifierUse::Declaration ||
                 (use == SpecifierUse::Alias && is("{"));
   bool body = define && is("{");
-  if (owner && owner->anonymous_union && define && (body || is(";")))
+  bool opaque = define && is(";");
+  if (opaque && !fixed)
+    diagnostic(loc, "opaque enumeration needs a fixed underlying type",
+               "E.enum.base");
+  if (!body && !opaque && fixed)
+    diagnostic(loc,
+               "an elaborated enum type cannot specify a scope key or base",
+               "E.type.elaborated");
+  if (owner && owner->anonymous_union && (body || opaque))
     diagnostic(loc, "nested enum declaration in an anonymous union",
                "E.union.anonymous");
   bool local = block_scope();
-  Ty t = lookup_type(id, false, nullptr, LookupKind::TypeOnly);
-  if (module_scope && define && (body || is(";")))
+  bool via_alias = false;
+  // [dcl.enum] An unqualified enum-head introduces its name in the
+  // current scope, even for an opaque declaration. Inherited or outer
+  // types only participate in an elaborated type reference.
+  Ty t = nullptr;
+  if (!qualified && (body || opaque) && !(ctx.modules && !fn && !owner)) {
+    auto &names = local ? scopes.back().names : ctx.names;
+    if (auto it = names.find(local ? id : full); it != names.end())
+      t = it->second;
+  } else
+    t = lookup_type(id, false, &loc, LookupKind::TypeOnly, &via_alias);
+  if (qualified && !t)
+    diagnostic(loc, "unknown enumeration '" + id + "'", "E.lookup.type");
+  if (qualified && opaque)
+    diagnostic(loc, "qualified opaque enumeration declaration", "E.enum.name");
+  if (module_scope && (body || opaque))
     check_header_tag(full, loc);
   bool same_scope = t && t->name == full;
-  if (ctx.modules && t && define && (body || is(";")) && !fn && !owner)
+  if (ctx.modules && t && (body || opaque) && !fn && !owner)
     same_scope =
         same_module_entity(full, t->name, ctx.global_attachment(t), loc);
-  if (body && t &&
-      ((local && !scopes.back().names.contains(id)) || (!local && !same_scope)))
+  if (qualified && body &&
+      (owner || fn || !same_scope || !encloses_namespace(scope_of(full))))
+    diagnostic(loc,
+               "enumeration definition does not match an enclosing declaration",
+               "E.enum.name");
+  if (t && (body || opaque) && !local && !same_scope)
     t = nullptr;
+  if (t && owner && !local && !qualified && (body || opaque)) {
+    auto prior = ctx.type_access.find(full);
+    if (prior != ctx.type_access.end() && prior->second.second != member_access)
+      diagnostic(loc, "enumeration redeclared with different access",
+                 "E.member.access");
+  }
+  if (t && via_alias)
+    diagnostic(loc, "elaborated type cannot name an alias '" + id + "'",
+               "E.type.elaborated");
+  if (t && !body && !opaque)
+    require_type_access(id, loc);
   if (!t) {
-    if (!body && !fixed)
-      diagnostic(loc, "opaque enumeration needs a fixed underlying type",
-                 "E.enum.base");
+    if (!body && !opaque)
+      diagnostic(loc, "unknown enumeration '" + id + "'", "E.lookup.type");
     if (local)
       full += ".__local." + to_string(ctx.unique++);
     if (full == "std::align_val_t")
@@ -746,6 +783,34 @@ Ty Parser::enumeration(SpecifierUse use) {
     return t;
   if (ctx.enumerators.contains(t))
     diagnostic(loc, "enumeration is already defined", "E.decl.redefinition");
+  // [dcl.enum] A qualified definition inhabits the target scope of
+  // the prior opaque declaration. Enter it for the enumerator list,
+  // including lookup in initializers and unscoped member injection.
+  struct RestoreEnumScope {
+    Parser &p;
+    Record *owner;
+    Access access;
+    std::optional<string> space;
+    ~RestoreEnumScope() {
+      p.owner = owner;
+      p.member_access = access;
+      if (space)
+        p.ns = std::move(*space);
+    }
+  } restore{*this, owner, member_access, {}};
+  if (qualified) {
+    auto target = scope_of(t->name);
+    if (auto it = ctx.type_access.find(t->name); it != ctx.type_access.end()) {
+      owner = it->second.first;
+      member_access = it->second.second;
+      auto enclosing = owner;
+      while (enclosing->enclosing)
+        enclosing = enclosing->enclosing;
+      target = scope_of(enclosing->name);
+    }
+    if (ns != target)
+      restore.space = std::exchange(ns, std::move(target));
+  }
   auto &members = ctx.enumerators[t];
   need("{");
   // Before the closing brace a fixed enumeration's enumerators have the
@@ -809,6 +874,9 @@ Ty Parser::enumeration(SpecifierUse use) {
     if (!scoped && !local && !ctx.globals.emplace(qualify(item.text), v).second)
       diagnostic(item.loc, "redefinition of '" + item.text + "'",
                  "E.decl.redefinition");
+    if (!scoped && !local && owner)
+      ctx.declarations.member_enumerators.emplace(
+          qualify(item.text), std::pair{owner, member_access});
     declare(v);
     members.push_back(v);
     if (take("}"))

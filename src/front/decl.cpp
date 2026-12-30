@@ -161,7 +161,7 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
   bool new_name = local ? !scopes.back().names.contains(name)
                         : !ctx.names.contains(qualify(name));
   alias(name, t, loc);
-  if (new_name && t->object()) {
+  if (new_name && (t->object() || t->k == K::Enum)) {
     if (local)
       scopes.back().type_aliases.push_back(name);
     else
@@ -200,6 +200,9 @@ void Parser::import_enumerator(Variable *member, const Loc &loc) {
   auto [it, inserted] = table.emplace(id, member);
   if (!inserted && it->second != member)
     diagnostic(loc, "conflicting using enum declaration", "E.enum.conflict");
+  if (inserted && !local && owner)
+    ctx.declarations.member_enumerators.emplace(
+        id, std::pair{owner, member_access});
   note_using(member->name);
   if (!local)
     publish(id, nullptr, member);
@@ -258,10 +261,14 @@ void Parser::using_decl() {
                              : (r.name.empty() ? "::" : "::" + r.name);
         auto name = qualified_id(false, nullptr, nullptr, nullptr, 0, prefix);
         type = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
+        if (type)
+          require_type_access(name, loc);
       }
     } else {
       auto name = qualified_id();
       type = lookup_type(name, false, nullptr, LookupKind::TypeOnly);
+      if (type)
+        require_type_access(name, loc);
     }
     if (!type || type->k != K::Enum || !ctx.enumerators.contains(type->plain))
       diagnostic(loc, "using enum requires a defined enumeration",
@@ -381,7 +388,10 @@ void Parser::using_decl() {
           else
             module_scope->unsupported_using = loc;
         }
-      } else if (auto v = lookup(name)) {
+      } else if (auto v = lookup(name, &loc,
+                                 qualifier.type && qualifier.type->object()
+                                     ? qualifier.type->record
+                                     : nullptr)) {
         require_access(*v, loc);
         if (v->storage == Storage::Enumerator)
           require_external(v->type->plain);

@@ -1379,6 +1379,9 @@ void ModuleDeclarations::restore_enums(Context &ctx, ModuleScope &scope) const {
           if (!ctx.globals.emplace(encl_id, v).second)
             fail(e.location, "conflicting enumerator in module interface",
                  "E.module.image");
+          if (enclosing)
+            ctx.declarations.member_enumerators.emplace(
+                encl_id, std::pair{enclosing, entry.access});
           ctx.declarations.bind(ctx.declarations.objects, encl_id, e.location);
           if (entry.exported && !enclosing)
             scope.publish_object(ctx, encl_id, *v);

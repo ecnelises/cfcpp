@@ -36,6 +36,43 @@ def module_suite(tool):
             self.assertEqual((result["result"], result["stdout"], result["stderr"]),
                              (expected, "", ""))
 
+        def test_semantic_enumerator_access(self):
+            source = """export module api;
+export enum class Colour { blue = 2 };
+export struct Base {
+protected:
+  enum Value { number = 40 };
+};
+export struct Hidden { private: using enum Colour; };
+export struct Shown { using enum Colour; };
+export struct Secret { private: enum Local { code = 7 }; };
+"""
+            self.write("use.cpp", """import api;
+struct Derived : Base {
+  static int value() { return number; }
+};
+int main() {
+  static_assert(Shown::blue == Colour::blue);
+  return Derived::value() + int(Shown::blue);
+}""")
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = ("--target=vm", f"-std=c++{year}")
+                    self.write("api.cppm", source)
+                    self.check_result(*flags, "api.cppm", "use.cpp")
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "api.cppm", "-o", "api.cfmi")
+                    unit = json.loads((self.path / "api.cfmi").read_text())["units"][0]
+                    self.assertIn("declarations", unit)
+                    self.assertNotIn("tokens", unit)
+                    (self.path / "api.cppm").unlink()
+                    use = (*flags, "--module-file=api.cfmi")
+                    self.check_result(*use, "use.cpp")
+                    for name in ("Base::number", "Secret::code", "Hidden::blue"):
+                        with self.subTest(member=name):
+                            self.write("bad.cpp", f"import api;\nint f(){{ return int({name}); }}")
+                            self.diagnostic("E.member.access", *use, "-fsyntax-only", "bad.cpp")
+
         def test_semantic_assignment_using(self):
             source = """export module api;
 export struct Base { int n; };

@@ -1853,6 +1853,9 @@ void ModuleDeclarations::define_records(
             ctx.globals.emplace(r.name + "::" + member->name, member);
         if (!added && ins->second != member)
           invalid(ue.location, "conflicting class-scope using enum");
+        if (added)
+          ctx.declarations.member_enumerators.emplace(ins->first,
+                                                      std::pair{&r, ue.access});
         if (ctx.opt.dialect.year >= 26)
           ctx.declarations.using_names.insert(r.name + "::" + member->name);
       }

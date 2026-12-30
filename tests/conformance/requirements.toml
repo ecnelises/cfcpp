@@ -8151,3 +8151,35 @@ support = "partial"
 positive = ["language/alias-definition-trailing-return", "language/alias-definition-trailing-pointer"]
 negative = ["diagnostics/alias-definition-auto", "diagnostics/alias-definition-auto-reference", "diagnostics/alias-definition-auto-pointer", "diagnostics/alias-definition-decltype-auto", "diagnostics/alias-definition-auto-function", "diagnostics/alias-definition-bare-template", "diagnostics/alias-definition-auto-member", "diagnostics/alias-definition-extern", "diagnostics/alias-definition-inline", "diagnostics/alias-definition-friend", "diagnostics/alias-definition-mutable"]
 boundary = ["language/alias-definition-generic-lambda", "language/alias-definition-specialization"]
+
+[elaborated-enum-lookup]
+clause = "dcl.type.elab"
+claim = "Resolve qualified enumeration references with type-only lookup, retaining access checks and rejecting typedef-names."
+support = "partial"
+positive = ["language/enum-binding-result", "language/enum-binding-scoped", "language/enum-binding-unrelated", "language/enum-binding-global", "language/enum-binding-nested", "language/enum-binding-hidden-field", "language/enum-binding-hidden-scoped", "language/enum-binding-hidden-object", "language/enum-binding-hidden-function", "language/enum-binding-inherited", "language/enum-binding-inherited-hidden", "language/enum-binding-namespace-alias", "language/enum-binding-type-qualifier", "language/enum-binding-protected-return", "language/enum-binding-private-return", "language/enum-binding-friend-return", "language/enum-binding-parameter", "language/enum-binding-dependent", "language/enum-binding-template-id"]
+negative = ["diagnostics/enum-binding-member-alias", "diagnostics/enum-binding-simple-alias", "diagnostics/enum-binding-local-alias", "diagnostics/enum-binding-class-tag", "diagnostics/enum-binding-unknown", "diagnostics/enum-binding-unknown-global", "diagnostics/enum-binding-inaccessible", "diagnostics/enum-binding-private-base", "diagnostics/enum-binding-inaccessible-alias", "diagnostics/enum-binding-unrelated-return", "diagnostics/enum-binding-base-reference", "diagnostics/enum-binding-scoped-reference"]
+boundary = ["language/enum-binding-sizeof", "language/enum-binding-block-using", "language/enum-binding-field"]
+
+[opaque-enum-target-scope]
+clause = "dcl.enum"
+claim = "Bind opaque enumerations to their declaration scope and restore that scope when defining the enumerators through a qualified name."
+support = "partial"
+positive = ["language/enum-binding-member-definition", "language/enum-binding-scoped-definition", "language/enum-binding-namespace-definition", "language/enum-binding-prior-name", "language/enum-binding-namespace-lookup", "language/enum-binding-scoped-lookup", "language/enum-binding-nested-definition", "language/enum-binding-private-definition", "language/enum-binding-protected-definition", "language/enum-binding-defining-qualifier", "language/enum-binding-defining-hidden", "language/enum-binding-shadow-global", "language/enum-binding-shadow-namespace", "language/enum-binding-shadow-local", "language/enum-binding-shadow-alias", "language/enum-binding-shadow-private"]
+negative = ["diagnostics/enum-binding-no-opaque", "diagnostics/enum-binding-mismatched-base", "diagnostics/enum-binding-changed-key", "diagnostics/enum-binding-redefined", "diagnostics/enum-binding-conflicting-member", "diagnostics/enum-binding-unrelated-namespace", "diagnostics/enum-binding-qualified-opaque", "diagnostics/enum-binding-private-value", "diagnostics/enum-binding-changed-access", "diagnostics/enum-binding-narrowed-access", "diagnostics/enum-binding-redeclared-base", "diagnostics/enum-binding-missing-base", "diagnostics/enum-binding-shadow-injection"]
+boundary = ["language/enum-binding-shadow-blocks", "language/enum-binding-shadow-inside", "language/enum-binding-opaque-size", "language/enum-binding-prior-alias"]
+
+[class-enumerator-access-paths]
+clause = "class.access"
+claim = "Enforce access on the class binding selected for an enumerator, including inherited names, using-declarations and aliases."
+support = "partial"
+positive = ["language/enum-binding-public-inherited", "language/enum-binding-object", "language/enum-binding-derived-unqualified", "language/enum-binding-base-qualified", "language/enum-binding-derived-qualified", "language/enum-binding-using-public", "language/enum-binding-alias-public", "language/enum-binding-bulk-using", "language/enum-binding-derived-friend", "language/enum-binding-alias-inside", "language/enum-binding-scoped-public-alias", "language/enum-binding-friend", "language/enum-binding-initializer", "language/enum-binding-static-initializer", "language/enum-binding-public-type"]
+negative = ["diagnostics/enum-binding-anonymous-outside", "diagnostics/enum-binding-private-direct", "diagnostics/enum-binding-private-through-type", "diagnostics/enum-binding-private-derived", "diagnostics/enum-binding-private-base-qualified", "diagnostics/enum-binding-private-inherited", "diagnostics/enum-binding-private-using", "diagnostics/enum-binding-private-bulk", "diagnostics/enum-binding-private-derived-friend", "diagnostics/enum-binding-private-object", "diagnostics/enum-binding-private-local", "diagnostics/enum-binding-private-path", "diagnostics/enum-binding-private-rebinding", "diagnostics/enum-binding-using-global", "diagnostics/enum-binding-protected-derived", "diagnostics/enum-binding-protected-object", "diagnostics/enum-binding-default-name"]
+boundary = ["language/enum-binding-public-requirement", "language/enum-binding-private-requirement", "language/enum-binding-protected-requirement", "language/enum-binding-using-inside", "language/enum-binding-anonymous-inside"]
+
+[class-template-enumerator-access]
+clause = "class.access"
+claim = "Carry per-binding access for unscoped enumerators through dependent class instantiation, lookup and substitution."
+support = "partial"
+positive = ["language/enum-binding-template-public", "language/enum-binding-template-object", "language/enum-binding-template-derived", "language/enum-binding-template-promoted"]
+negative = ["diagnostics/enum-binding-template-private", "diagnostics/enum-binding-template-through-object", "diagnostics/enum-binding-template-through-enum", "diagnostics/enum-binding-template-private-derived", "diagnostics/enum-binding-template-private-using", "diagnostics/enum-binding-template-inherited", "diagnostics/enum-binding-template-protected-inherited", "diagnostics/enum-binding-template-mixed-private"]
+boundary = ["language/enum-binding-template-public-test", "language/enum-binding-template-private-test", "language/enum-binding-template-protected-test", "language/enum-binding-template-mixed-test"]
