@@ -611,6 +611,133 @@ void Parser::match_namespace_declarator(Declarator &d) const {
   d.target_namespace = std::move(found);
 }
 
+bool Parser::parameter_clause(const Template *head) {
+  bool windows = ctx.opt.target.windows_x64();
+  auto starts_type = [&] {
+    if (!head)
+      return decl_start(true);
+    // [dcl.ambig.res] During signature capture a dependent name may
+    // still introduce a parameter type. Only rule out declarations
+    // for known values and unambiguous expression starters.
+    if (is("true") || is("false") || is("nullptr") || is("sizeof") ||
+        is("alignof") || is("static_cast") || is("dynamic_cast") ||
+        is("reinterpret_cast") || is("const_cast") || is("noexcept") ||
+        is("requires") || is("new") || is("delete"))
+      return false;
+    if (!peek().id())
+      return is("::") || is("[:") || (is("[") && is("[", 1));
+    for (auto &param : head->params)
+      if (is(param.name))
+        return param.type;
+    return keyword(peek().text) || is("::", 1) || is("<", 1) ||
+           !lookup(peek().text);
+  };
+  if (is("mutable") || is("thread_local") || is("alignas") ||
+      (is("[") && is("[", 1)))
+    return true;
+  if (is("this")) {
+    ++pos;
+    bool type = head ? starts_type() : type_start();
+    --pos;
+    return type;
+  }
+  if (!starts_type())
+    return false;
+  // A type-specifier at the start of a direct initializer can begin
+  // a functional conversion. Look through qualified and template names
+  // for tokens that rule out a parameter declaration ([dcl.ambig.res]).
+  auto parameter_start = [&](size_t offset) {
+    auto saved = pos;
+    pos += offset;
+    bool possible = starts_type() || is("...") || is("this") || is("alignas") ||
+                    (is("[") && is("[", 1));
+    pos = saved;
+    return possible;
+  };
+  // A binary or postfix operation on a functional conversion
+  // excludes a declaration. A single '=' can instead introduce a
+  // default argument, and '&' or '&&' can end a function declarator.
+  auto operation = [&](size_t at) {
+    const auto &op = peek(at);
+    if (op.is("&") || op.is("&&")) {
+      const auto &next = peek(at + 1);
+      if (next.is(",") || next.is(")") || next.is("noexcept") || next.is("[") ||
+          next.is("=") || next.is("->"))
+        return false;
+    }
+    return (!op.is("=") && precedence(op.text) >= 2) || op.is(".") ||
+           op.is("++") || op.is("--");
+  };
+  bool conversion = false, placeholder = false;
+  int angles = 0, brackets = 0, nested = 0;
+  for (size_t i = 0; pos + i < tokens.size(); ++i) {
+    const auto &t = peek(i);
+    if (!nested && !angles && !brackets && t.is("auto"))
+      placeholder = true;
+    if (t.is("(")) {
+      if (!nested)
+        conversion = !angles && !brackets && i && !peek(i - 1).is("decltype") &&
+                     !peek(i - 1).is("alignas") &&
+                     !peek(i - 1).is("noexcept") &&
+                     !type_transform(peek(i - 1));
+      if (!nested && conversion) {
+        const auto &next = peek(i + 1);
+        // T(a,b) can declare a parameter of function type only
+        // when a itself starts a parameter declaration. T(a)
+        // remains ambiguous and must keep its declaration reading.
+        size_t name = i + 1;
+        if (windows && peek(name).is("__vectorcall"))
+          ++name;
+        while (peek(name).is("*") || peek(name).is("&"))
+          ++name;
+        if (peek(name).id() &&
+            (peek(name + 1).is(",") || operation(name + 1) ||
+             peek(name + 1).is("->")) &&
+            !parameter_start(name))
+          return false;
+        if (next.kind == Kind::Number || next.kind == Kind::String ||
+            next.kind == Kind::Character || next.is("true") ||
+            next.is("false") || next.is("nullptr") || next.is("{") ||
+            next.is("-") || next.is("+") || next.is("!") || next.is("~") ||
+            next.is("sizeof") || next.is("alignof") || next.is("this") ||
+            next.is("static_cast") || next.is("reinterpret_cast") ||
+            next.is("const_cast") || next.is("dynamic_cast"))
+          return false;
+      }
+      ++nested;
+    } else if (t.is(")")) {
+      if (!nested)
+        break;
+      --nested;
+      if (!nested && conversion &&
+          (operation(i + 1) || (!placeholder && peek(i + 1).is("->"))))
+        return false;
+    } else if (!nested) {
+      if (t.is("["))
+        ++brackets;
+      if (t.is("]"))
+        --brackets;
+      if (!brackets) {
+        if (t.is("<"))
+          ++angles;
+        else if (t.is(">") || t.is(">>"))
+          angles -= t.is(">") ? 1 : 2;
+        else if (!angles && t.is("{"))
+          return false;
+        // The entire clause must be a possible declaration. In
+        // T x(U(a), n) a value n disambiguates U(a) as a conversion.
+        else if (!angles && t.is(",")) {
+          if (!parameter_start(i + 1))
+            return false;
+          placeholder = false;
+        } else if (!angles && (t.is("=") || t.is(";")))
+          break;
+      }
+    }
+  }
+  return true;
+}
+
 Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
                               DeclaratorUse use) {
   const bool typedef_decl = use == DeclaratorUse::Typedef;
@@ -729,112 +856,6 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
     d.type = ty.array(d.type, *it, d.loc);
   if (is("(")) {
     ++pos;
-    auto parameter_clause = [&] {
-      if (is("mutable") || is("thread_local") || is("alignas") ||
-          (is("[") && is("[", 1)))
-        return true;
-      if (is("this")) {
-        ++pos;
-        bool type = type_start();
-        --pos;
-        return type;
-      }
-      if (!decl_start(true))
-        return false;
-      // A type-specifier at the start of a direct initializer can begin
-      // a functional conversion. Look through qualified and template names
-      // for tokens that rule out a parameter declaration ([dcl.ambig.res]).
-      auto parameter_start = [&](size_t offset) {
-        auto saved = pos;
-        pos += offset;
-        bool possible = decl_start(true) || is("...") || is("this") ||
-                        is("alignas") || (is("[") && is("[", 1));
-        pos = saved;
-        return possible;
-      };
-      // A binary or postfix operation on a functional conversion
-      // excludes a declaration. A single '=' can instead introduce a
-      // default argument, and '&' or '&&' can end a function declarator.
-      auto operation = [&](size_t at) {
-        const auto &op = peek(at);
-        if (op.is("&") || op.is("&&")) {
-          const auto &next = peek(at + 1);
-          if (next.is(",") || next.is(")") || next.is("noexcept") ||
-              next.is("[") || next.is("=") || next.is("->"))
-            return false;
-        }
-        return (!op.is("=") && precedence(op.text) >= 2) || op.is(".") ||
-               op.is("++") || op.is("--");
-      };
-      bool conversion = false, placeholder = false;
-      int angles = 0, brackets = 0, nested = 0;
-      for (size_t i = 0; pos + i < tokens.size(); ++i) {
-        const auto &t = peek(i);
-        if (!nested && !angles && !brackets && t.is("auto"))
-          placeholder = true;
-        if (t.is("(")) {
-          if (!nested)
-            conversion =
-                !angles && !brackets && i && !peek(i - 1).is("decltype") &&
-                !peek(i - 1).is("alignas") && !peek(i - 1).is("noexcept") &&
-                !type_transform(peek(i - 1));
-          if (!nested && conversion) {
-            const auto &next = peek(i + 1);
-            // T(a,b) can declare a parameter of function type only
-            // when a itself starts a parameter declaration. T(a)
-            // remains ambiguous and must keep its declaration reading.
-            size_t name = i + 1;
-            if (windows && peek(name).is("__vectorcall"))
-              ++name;
-            while (peek(name).is("*") || peek(name).is("&"))
-              ++name;
-            if (peek(name).id() &&
-                (peek(name + 1).is(",") || operation(name + 1) ||
-                 peek(name + 1).is("->")) &&
-                !parameter_start(name))
-              return false;
-            if (next.kind == Kind::Number || next.kind == Kind::String ||
-                next.kind == Kind::Character || next.is("true") ||
-                next.is("false") || next.is("nullptr") || next.is("{") ||
-                next.is("-") || next.is("+") || next.is("!") || next.is("~") ||
-                next.is("sizeof") || next.is("alignof") || next.is("this") ||
-                next.is("static_cast") || next.is("reinterpret_cast") ||
-                next.is("const_cast") || next.is("dynamic_cast"))
-              return false;
-          }
-          ++nested;
-        } else if (t.is(")")) {
-          if (!nested)
-            break;
-          --nested;
-          if (!nested && conversion &&
-              (operation(i + 1) || (!placeholder && peek(i + 1).is("->"))))
-            return false;
-        } else if (!nested) {
-          if (t.is("["))
-            ++brackets;
-          if (t.is("]"))
-            --brackets;
-          if (!brackets) {
-            if (t.is("<"))
-              ++angles;
-            else if (t.is(">") || t.is(">>"))
-              angles -= t.is(">") ? 1 : 2;
-            else if (!angles && t.is("{"))
-              return false;
-            // The entire clause must be a possible declaration. In
-            // T x(U(a), n) a value n disambiguates U(a) as a conversion.
-            else if (!angles && t.is(",")) {
-              if (!parameter_start(i + 1))
-                return false;
-              placeholder = false;
-            } else if (!angles && (t.is("=") || t.is(";")))
-              break;
-          }
-        }
-      }
-      return true;
-    };
     if (abstract || (is(")") && !tokens[pos - 1].pack_initializer) ||
         is("...") || parameter_clause()) {
       d.function = true;

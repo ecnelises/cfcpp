@@ -8781,3 +8781,27 @@ claim = "Compare the declared alternatives of anonymous unions within a common i
 support = "partial"
 positive = ["library/member-relation-alt-injected", "library/member-relation-alt-reordered", "library/member-relation-alt-nested-cv", "library/member-relation-alt-array-pair"]
 boundary = ["library/member-relation-alt-distinct", "library/member-relation-alt-same-union", "library/member-relation-alt-empty-tail"]
+
+[parenthesized-function-template]
+clause = "dcl.meaning"
+claim = "Preserve the function template declarator-id through nested parentheses, including a macro-protected name, return declarators, default arguments and trailing constraints."
+support = "partial"
+positive = ["templates/grouped-template-simple", "templates/grouped-template-empty", "templates/grouped-template-dependent", "templates/grouped-template-nested", "templates/grouped-template-macro", "templates/grouped-template-reference", "templates/grouped-template-comparator", "templates/grouped-template-exception", "templates/grouped-template-trailing", "templates/grouped-template-pack", "templates/grouped-template-default", "templates/grouped-template-constraint", "templates/grouped-template-callback", "templates/grouped-template-decltype", "templates/grouped-template-pointer-result", "templates/grouped-template-array-result", "templates/grouped-template-qualified-type", "templates/grouped-template-adl"]
+negative = ["diagnostics/grouped-template-early-lookup", "diagnostics/grouped-template-unsatisfied", "diagnostics/grouped-template-shadow"]
+boundary = ["templates/grouped-template-pointer-variable"]
+
+[parenthesized-template-identity]
+clause = "temp.fct"
+claim = "Match grouped and ungrouped declarations in a single overload set, out-of-class definition, friendship or explicit specialization without rewriting the source retained for ODR checks."
+support = "partial"
+positive = ["templates/grouped-template-declaration", "templates/grouped-template-definition", "templates/grouped-template-repeated", "templates/grouped-template-default-merge", "templates/grouped-template-friendship", "templates/grouped-template-hidden-find", "templates/grouped-template-method", "templates/grouped-template-out-of-class", "templates/grouped-template-method-decl", "templates/grouped-template-namespace", "templates/grouped-template-operator", "templates/grouped-template-operator-call", "templates/grouped-template-subscript", "templates/grouped-template-specialization", "templates/grouped-template-qualified-specialization", "templates/grouped-template-address", "templates/grouped-template-overload", "templates/grouped-template-constrained", "templates/grouped-template-noexcept-merge"]
+negative = ["diagnostics/grouped-template-redefinition", "diagnostics/grouped-template-partial", "diagnostics/grouped-template-default-repeat", "diagnostics/grouped-template-deleted", "diagnostics/grouped-template-mismatch"]
+boundary = ["templates/grouped-template-unnamed", "templates/grouped-template-constructor"]
+
+[template-direct-initializer]
+clause = "dcl.ambig.res"
+claim = "Distinguish direct initialization of a variable template from a parameter-declaration-clause. Preserve enclosing parentheses, explicit constructors, dependent expressions and parameter packs."
+support = "partial"
+positive = ["templates/template-direct-scalar", "templates/template-direct-grouped", "templates/template-direct-deduced", "templates/template-direct-parameter", "templates/template-direct-expression", "templates/template-direct-constructor", "templates/template-direct-explicit", "templates/template-direct-constant", "templates/template-direct-fold", "templates/template-direct-sizeof", "templates/template-direct-cardinality", "templates/template-direct-boolean", "templates/template-direct-unary", "templates/template-direct-array", "templates/template-direct-nested", "templates/template-direct-conversion", "templates/template-direct-list", "templates/template-direct-cast", "templates/template-direct-null", "templates/template-direct-character", "templates/template-direct-closure", "templates/template-direct-addition", "templates/template-direct-placeholder", "templates/template-direct-equal", "templates/template-direct-grouped-list", "templates/template-direct-grouped-array", "templates/template-direct-grouped-full"]
+negative = ["diagnostics/template-direct-excess", "diagnostics/template-direct-function", "diagnostics/template-direct-attribute"]
+boundary = ["templates/template-direct-callback", "templates/template-direct-empty", "templates/template-direct-default"]

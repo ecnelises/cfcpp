@@ -1763,6 +1763,51 @@ std::optional<size_t> parameter_placeholder(std::span<const Token> form) {
   }
   return result;
 }
+// [dcl.meaning] Extra parentheses around the declarator-id do not
+// belong to either the return type or the parameter-declaration-clause.
+// Recognize only that part, leaving (*p), (&f(T)) and other grouped
+// declarators to the normal pointer and reference handling.
+struct DeclaratorParens {
+  size_t open = 0, close = 0, depth = 0;
+
+  size_t before(size_t end) const { return end == close + depth ? close : end; }
+};
+
+DeclaratorParens declarator_parens(std::span<const Token> ts, size_t start) {
+  size_t first = start;
+  while (first < ts.size() && ts[first].is("("))
+    ++first;
+  size_t depth = first - start;
+  bool name = false, op = false;
+  TemplateNesting nesting;
+  size_t i = first;
+  for (; i < ts.size(); ++i) {
+    auto &t = ts[i];
+    if (nesting.top_level()) {
+      if (t.is(")"))
+        break;
+      if (t.is("operator"))
+        op = true;
+      if (t.is(";") || t.is("{"))
+        return {};
+      if (t.id()) {
+        if (name && !op)
+          return {};
+        name = true;
+      } else if (t.is("::"))
+        name = false;
+      else if (!op && (!name || !t.is("<")))
+        return {};
+    }
+    nesting.advance(t, ts.subspan(first, i - first));
+  }
+  if (!name || i + depth >= ts.size())
+    return {};
+  for (size_t j = 0; j < depth; ++j)
+    if (!ts[i + j].is(")"))
+      return {};
+  return {start, i, depth};
+}
 } // namespace
 
 void Parser::invent_parameters(Template &def, size_t body) {
@@ -2086,6 +2131,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   size_t start = pos, omit = 0, omitted = 0;
   size_t body_start = 0;
   size_t qualifier = 0, qualifier_size = 0;
+  DeclaratorParens parens;
   bool qualified_member = false;
   // Token removal also folds operator-function-ids such as operator[] into
   // one token. Only a written template argument list (including <>) rules
@@ -2350,6 +2396,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     vector<Tokens> last_args;
     vector<std::pair<size_t, size_t>> qualifier_ids;
     while (!is(";") && !is("{") && !is("=")) {
+      if (parens.depth && pos == parens.close) {
+        pos += parens.depth;
+        continue;
+      }
       if (owner && is("virtual"))
         diagnostic(peek().loc, "a member function template cannot be virtual",
                    "E.template.virtual");
@@ -2411,6 +2461,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           def.partial = true;
         }
         omitted = pos - match - 1;
+        if (parens.depth && pos == parens.close)
+          pos += parens.depth;
         if (!is("("))
           error("expected parameter list after operator-function-id");
         break;
@@ -2426,15 +2478,44 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           qualifier_ids.emplace_back(last_open - 1, last_end);
         continue;
       }
-      if (is("[") && pos > start && tokens[pos - 1].id() && !is("[", 1)) {
+      if (is("[") && pos > start && tokens[parens.before(pos) - 1].id() &&
+          !is("[", 1)) {
         // Array bounds belong to the declarator, not the template name.
-        match = pos - 1;
+        match = parens.before(pos) - 1;
         def.variable = true;
         while (is("["))
           group("[", "]");
         break;
       }
       if (is("(")) {
+        if (!parens.depth && pos > start && !tokens[pos - 1].is("decltype") &&
+            !tokens[pos - 1].is("explicit")) {
+          auto wrapped = declarator_parens(tokens, pos);
+          if (wrapped.depth) {
+            size_t suffix = wrapped.close + wrapped.depth;
+            const auto &prev = tokens[pos - 1];
+            // In T f(U), f is the name. A variable such as T (v) = 1
+            // requires a type before the opening parenthesis.
+            bool variable = tokens[suffix].is("=") || tokens[suffix].is("{") ||
+                            tokens[suffix].is(";") || tokens[suffix].is("[");
+            if (tokens[suffix].is("(") ||
+                (variable &&
+                 (prev.is("*") || prev.is("&") || prev.is("&&") ||
+                  prev.is(")") || keyword(prev.text) ||
+                  std::ranges::any_of(def.params, [&](const auto &p) {
+                    return p.type && prev.is(p.name);
+                  })))) {
+              if (tokens[suffix].is("[") && suffix + 1 < tokens.size() &&
+                  tokens[suffix + 1].is("["))
+                diagnostic(tokens[suffix].loc,
+                           "attribute cannot follow a parenthesized declarator",
+                           "E.decl.attribute");
+              parens = wrapped;
+              pos += parens.depth;
+              continue;
+            }
+          }
+        }
         // A parenthesized ptr-declarator can contain the function name
         // and its parameters. In T (&f(U))[N] the first '(' belongs to
         // the return type. Keep both suffixes for the declarator parser.
@@ -2445,6 +2526,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           while (is("const", next) || is("volatile", next) || is("*", next) ||
                  is("&", next) || is("&&", next))
             ++next;
+          if (is("(", next) && declarator_parens(tokens, pos + next).depth) {
+            pos += next;
+            continue;
+          }
           if (peek(next).id() &&
               (is("(", next + 1) || is(")", next + 1) || is("<", next + 1))) {
             pos += next;
@@ -2458,12 +2543,22 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
             continue;
           }
         }
-        auto end = pos == after_attributes ? before_attributes : pos;
+        auto end =
+            parens.before(pos == after_attributes ? before_attributes : pos);
+        auto direct_initializer = [&] {
+          if (abbreviated || owner || is(")", 1) || is("...", 1))
+            return false;
+          ++pos;
+          bool init = !parameter_clause(&def);
+          --pos;
+          return init;
+        };
         // An explicit specialization can spell its function template-id
         // immediately before the parameter list. Keep those arguments for
         // deduction instead of consuming the parameter list as a group.
         if (last_end == end && last_open > start + 1) {
-          if (!def.params.empty())
+          def.variable = direct_initializer();
+          if (!def.variable && !def.params.empty())
             diagnostic(tokens[last_open - 1].loc,
                        "function templates cannot be partially specialized",
                        "E.template.specialization");
@@ -2472,8 +2567,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           def.partial = true;
           omit = last_open - start;
           omitted = last_end - last_open;
-          if (end != pos) {
-            pos = end;
+          if (pos == after_attributes) {
+            pos = before_attributes;
             skip_attributes(&prefix_attrs);
           }
           break;
@@ -2481,11 +2576,12 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         if (end > start && tokens[end - 1].id() &&
             tokens[end - 1].text != "decltype" &&
             !tokens[end - 1].is("explicit")) {
-          if (end != pos) {
-            pos = end;
+          if (pos == after_attributes) {
+            pos = before_attributes;
             skip_attributes(&prefix_attrs);
           }
           match = end - 1;
+          def.variable = direct_initializer();
           break;
         }
         group("(", ")");
@@ -2496,7 +2592,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     if (!is("(") && !def.variable) {
       if (pos == start)
         error("expected template name");
-      auto end = pos == after_attributes ? before_attributes : pos;
+      auto end =
+          parens.before(pos == after_attributes ? before_attributes : pos);
       match = end - 1;
       def.variable = true;
       // A specialized variable has a template-id immediately before
@@ -2684,6 +2781,18 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   if (qualifier_size)
     def.body.erase(def.body.begin() + qualifier,
                    def.body.begin() + qualifier + qualifier_size);
+  if (parens.depth) {
+    // Keep the source range used for ODR checks. The replayed declaration
+    // and all signature consumers expect name, then parameter list.
+    auto right = parens.close - start - omitted - qualifier_size;
+    auto left = parens.open - start;
+    def.body.erase(def.body.begin() + right,
+                   def.body.begin() + right + parens.depth);
+    def.body.erase(def.body.begin() + left,
+                   def.body.begin() + left + parens.depth);
+    if (body_start)
+      body_start -= 2 * parens.depth;
+  }
   if (!full_class) {
     introduce_template_tags(def, body_start);
     def.capture_lookup(ctx.declarations.epoch);

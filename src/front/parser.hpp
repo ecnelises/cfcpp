@@ -443,6 +443,7 @@ class Parser {
   enum class DeclaratorUse { Ordinary, Typedef, Field };
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false,
                         DeclaratorUse use = DeclaratorUse::Ordinary);
+  bool parameter_clause(const Template *head = nullptr);
   Vars parameters(bool &variadic);
   Ty record(SpecifierUse use);
   Spec member_specifiers();
