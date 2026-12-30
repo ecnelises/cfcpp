@@ -637,6 +637,11 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg,
                           const TemplateParam *slot) {
   Parser p(parser.ctx, std::move(form));
   p.scopes = def.environment;
+  // [temp.arg.explicit] The explicit prefix has already been bound
+  // before call deduction. Compare it during each trial, so different
+  // base specializations can be distinguished before ambiguity testing.
+  if (explicit_count)
+    p.scopes.push_back(parser.scopes.back());
   p.ns = def.scope;
   p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = parser.template_depth;
@@ -647,9 +652,12 @@ bool TemplateMatch::fixed(Tokens form, TemplateArgument arg,
       return false;
     if (arg.value)
       return matches_constant(p, arg, slot) && p.done();
-    auto t = p.type_id();
+    auto t = p.type_id(true);
     return p.done() && t == arg.type;
-  } catch (const Error &) {
+  } catch (const Error &error) {
+    if (error.code == "E.static_assert" ||
+        (!error.notes.empty() && error.code != "E.constexpr"))
+      throw;
     return false;
   }
 }
@@ -898,10 +906,10 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   if (form.empty() || !arg.type)
     return false;
   auto &ty = parser.ty;
-  auto defer = [&](bool supplied = false) {
+  auto defer = [&] {
     // Function parameters in a non-deduced context are substituted after
     // deduction. Leave their conversions to the resulting overload set.
-    if (def.partial || supplied)
+    if (def.partial)
       pending_arguments.push_back(
           {std::move(form), arg, pack_position, {}, slot});
     return true;
@@ -909,12 +917,6 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   auto check_fixed = [&] {
     if (!def.partial && !exact)
       return true;
-    // Explicit template arguments are bound after deduction. Compare a
-    // dependent pattern using those bindings before testing constraints.
-    for (size_t i = 0; i < explicit_count; ++i)
-      if (std::ranges::find(form, def.params[i].name, &Token::text) !=
-          form.end())
-        return defer(true);
     return fixed(std::move(form), arg, slot);
   };
   if (!any(form))

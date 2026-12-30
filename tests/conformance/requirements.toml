@@ -8384,3 +8384,18 @@ support = "partial"
 positive = ["templates/array-element-alias-template", "templates/array-element-deferred", "templates/array-element-pointer-size", "templates/array-element-deferred-parameter", "templates/array-element-deferred-ref", "templates/array-element-deferred-static", "templates/array-element-deferred-cv", "templates/array-element-argument", "templates/array-element-specialization-size", "templates/array-element-specialization-align", "templates/array-element-specialization-nested"]
 negative = ["diagnostics/array-element-demand-size", "diagnostics/array-element-demand-align", "diagnostics/array-element-demand-member", "diagnostics/array-element-demand-object", "diagnostics/array-element-demand-indirect", "diagnostics/array-element-still-unbounded", "diagnostics/array-element-still-unknown"]
 boundary = ["templates/array-element-specialization-inferred", "templates/array-element-specialization-static", "templates/array-element-template-completion"]
+
+[explicit-prefix-base-selection]
+clause = "temp.deduct.call"
+claim = "Compare explicitly supplied arguments in each candidate base specialization before resolving ambiguity among base deductions."
+support = "partial"
+positive = ["templates/select-base-first", "templates/select-base-second", "templates/select-base-third", "templates/select-base-reverse", "templates/select-base-repeat", "templates/select-base-indirect", "templates/select-base-shared", "templates/select-base-type", "templates/select-base-nested-type", "templates/select-base-pointer-form", "templates/select-base-alias", "templates/select-base-expression", "templates/select-base-sizeof", "templates/select-base-constant", "templates/select-base-converted", "templates/select-base-auto", "templates/select-base-reference", "templates/select-base-volatile", "templates/select-base-template-head", "templates/select-base-forwarded"]
+negative = ["diagnostics/select-base-conflict-error", "diagnostics/select-base-absent-error", "diagnostics/select-base-contradictory", "diagnostics/select-base-double-pointer", "diagnostics/select-base-constraint"]
+boundary = ["templates/select-base-absent", "templates/select-base-conflicting", "templates/select-base-unrelated", "templates/select-base-single", "templates/select-base-only"]
+
+[explicit-prefix-pack-lookup]
+clause = "temp.arg.explicit"
+claim = "Use the declaration environment and the explicit prefix in member overloads of a class inheriting a pack of specializations."
+support = "partial"
+positive = ["templates/select-base-member", "templates/select-base-enum-tag", "templates/select-base-enum-result", "templates/select-base-static", "templates/select-base-auto-key", "templates/select-base-auto-slot"]
+boundary = ["templates/select-base-exact", "templates/select-base-conversion", "templates/select-base-both-auto"]

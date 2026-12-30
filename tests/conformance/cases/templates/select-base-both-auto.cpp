@@ -1,0 +1,16 @@
+/* cf-test
+purpose = "Keep exact deduction with two placeholder non-type parameters."
+clauses = ["temp.arg.explicit", "temp.arg.nontype"]
+mode = "run"
+result = 42
+*/
+enum E : unsigned { one = 1, two = 2 };
+template<auto I, class T> struct B {
+  using P = T;
+};
+template<class X, class Y> constexpr bool same = false;
+template<class T> constexpr bool same<T, T> = true;
+template<auto N, class T> static B<N, T> select(B<N, T> *);
+template<auto N> static void select(...);
+static_assert(same<decltype(select<2>((B<2, long> *)nullptr)), B<2, long>>);
+int main() { return 42; }

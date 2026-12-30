@@ -1,0 +1,22 @@
+/* cf-test
+purpose = "Convert the bound constant to the primary template parameter type."
+clauses = ["temp.deduct.call", "temp.arg.nontype"]
+mode = "run"
+result = 42
+*/
+struct A {
+  static constexpr int value = 21;
+};
+struct C {
+  using type = C;
+  static constexpr int value = 42;
+};
+template<class T> using Id = T;
+template<int K, class T> struct B {};
+struct D : B<1, A>, B<2, C> {};
+template<char I, class T> int read(const B<I, T> *) { return T::value; }
+template<char I> int read(...) { return 9; }
+int main() {
+  D d;
+  return read<2>(&d);
+}
