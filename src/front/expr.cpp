@@ -615,6 +615,18 @@ Expr Parser::primary() {
     return ctx.make(N::NonlocalJump, t.loc, ty[save ? K::Int : K::Void],
                     std::move(args));
   }
+  if (take("__builtin_cfcpp_x86_cpuid")) {
+    if (ctx.opt.target.arch != Target::X64)
+      diagnostic(t.loc, "CPUID requires an x86-64 target", "E.builtin.cpuid");
+    need("(");
+    auto output = convert(expression(2), ty.ptr(ty[K::Int]));
+    need(",");
+    auto leaf = convert(expression(2), ty[K::Int]);
+    need(",");
+    auto subleaf = convert(expression(2), ty[K::Int]);
+    need(")");
+    return ctx.make(N::X86Cpuid, t.loc, ty[K::Void], {output, leaf, subleaf});
+  }
   if (take("__builtin_cfcpp_fenv_get")) {
     need("(");
     need(")");

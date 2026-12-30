@@ -492,6 +492,13 @@ void Module::verify() const {
         check(t == Ptr && !x.imm && !x.extra && !x.vol,
               "invalid frame address");
         break;
+      case X86Cpuid:
+        arity(3);
+        check(target.arch == Target::X64 && !t && arg(0) == Ptr &&
+                  arg(1) == I32 && arg(2) == I32 && !x.imm && !x.extra &&
+                  !x.vol,
+              "invalid x86-64 CPUID operation");
+        break;
       case Alloc:
         check(x.symbol.empty() || occupants.contains(x.symbol),
               "unknown automatic object type");

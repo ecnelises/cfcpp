@@ -246,7 +246,8 @@ enum class N {
   StartLifetime,
   Contract,
   Trap,
-  FrameAddress
+  FrameAddress,
+  X86Cpuid
 };
 string_view node_name(N n);
 // [temp.dep.expr] A cast can be a no-op after substitution, and a

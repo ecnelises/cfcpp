@@ -1914,6 +1914,8 @@ void VM::execute_frame() {
     case Const:
       v = x.imm;
       break;
+    case X86Cpuid:
+      error("CPUID requires native execution", "E.vm.target");
     case FrameAddress:
       if (strict)
         error("frame address in a constant expression");

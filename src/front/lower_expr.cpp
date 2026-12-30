@@ -834,6 +834,13 @@ int Lower::value(Expr e) {
     b.loc = e->loc;
     return b.emit(ir::RestoreContext, ir::Void, {env, result});
   }
+  case N::X86Cpuid: {
+    int output = value(e->arg());
+    int leaf = value(e->arg(1));
+    int subleaf = value(e->arg(2));
+    b.loc = e->loc;
+    return b.emit(ir::X86Cpuid, ir::Void, {output, leaf, subleaf});
+  }
   case N::Fenv: {
     if (e->children.empty())
       return b.emit(ir::FenvGet, ir::U64);

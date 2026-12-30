@@ -269,6 +269,83 @@ class Driver(unittest.TestCase):
         result = json.loads(tool("vm", "--json", "-", input=optimized))
         self.assertEqual((result["result"], result["stdout"], result["stderr"]), (0, expected, ""))
 
+    def test_x86_cpuid(self):
+        source = """
+#ifdef INTRIN_FIRST
+#include <intrin.h>
+#endif
+#include <cpuid.h>
+#include <intrin.h>
+int main() {
+  int basic[4], extra[4];
+  __cpuid(basic, 0);
+  __cpuidex(extra, 0, 0);
+  unsigned a, b, c, d, vendor;
+  if (!__get_cpuid(0, &a, &b, &c, &d) || a != __get_cpuid_max(0, &vendor) ||
+      b != vendor || a != unsigned(basic[0]) || b != unsigned(basic[1]) ||
+      c != unsigned(extra[2]) || d != unsigned(extra[3]))
+    return 1;
+  unsigned limit = a;
+  unsigned raw[4] = {};
+  int n = 0;
+  __cpuid(0, raw[n++], raw[1], raw[2], raw[3]);
+  if (n != 1 || a != raw[0] || b != raw[1] || c != raw[2] || d != raw[3])
+    return 2;
+  if (limit >= 7) {
+    __cpuidex(extra, 7, 1);
+    if (!__get_cpuid_count(7, 1, &a, &b, &c, &d) || a != unsigned(extra[0]) ||
+        b != unsigned(extra[1]) || c != unsigned(extra[2]) || d != unsigned(extra[3]))
+      return 3;
+  }
+  a = 3; b = 4; c = 5; d = 6;
+  if (__get_cpuid_count(0x3fffffffu, 1, &a, &b, &c, &d) ||
+      a != 3 || b != 4 || c != 5 || d != 6)
+    return 4;
+  __cpuid_count(0x80000000u, 0, a, b, c, d);
+  return a == __get_cpuid_max(0x80000000u, nullptr) ? 42 : 5;
+}
+"""
+        raw = "void read(int *p, int n) { __builtin_cfcpp_x86_cpuid(p, n, 0); }"
+        x64 = "--target=x86_64-windows-msvc"
+        module = json.loads(tool("fe", x64, "-", input=raw))
+        op = next(i for f in module["functions"] for i in f["code"] if i["op"] == "x86_cpuid")
+        self.assertEqual(len(op["args"]), 3)
+        for bad in (dict(imm=1), dict(args=op["args"][::-1]), dict(extra=1)):
+            original = op.copy()
+            op.update(bad)
+            error = tool("opt", "--verify", "-", input=json.dumps(module), ok=False)
+            self.assertIn("invalid x86-64 CPUID", error)
+            op.clear()
+            op.update(original)
+        module["target"] = "vm"
+        error = tool("opt", "--verify", "-", input=json.dumps(module), ok=False)
+        self.assertIn("invalid x86-64 CPUID", error)
+        for buf in ("const int *", "char *", "double *"):
+            tool("", x64, "-fsyntax-only", "-", input=raw.replace("int *", buf), ok=False)
+        bad = "constexpr int f(){int a[4]={};__builtin_cfcpp_x86_cpuid(a,0,0);return a[0];}"
+        tool("", x64, "-fsyntax-only", "-", input=bad + "static_assert(f()>=0);", ok=False)
+
+        host = json.loads(tool("", "--version", "--json"))["host"]
+        hosts = ("x86_64-windows-gnu", "x86_64-windows-msvc") if host in (
+            "x86_64-windows-gnu", "x86_64-windows-msvc") else (host,)
+        with tempfile.TemporaryDirectory() as folder:
+            for target in tool("", "--list-targets").splitlines():
+                with self.subTest(target=target):
+                    flag = "--target=" + target
+                    if not target.startswith("x86_64-"):
+                        err = tool("", flag, "--json", "-fsyntax-only", "-", input=raw, ok=False)
+                        self.assertEqual(json.loads(err)["code"], "E.builtin.cpuid")
+                        continue
+                    if target not in hosts:
+                        tool("", flag, "-O2", "-c", "-", "-o", Path(folder) / (target + ".o"),
+                             input=source)
+                        continue
+                    for level, flags in (("-O0", ()), ("-O2", ("-DINTRIN_FIRST",))):
+                        exe = Path(folder) / (target + level + (".exe" if os.name == "nt" else ""))
+                        tool("", flag, level, *flags, "-", "-o", exe, input=source)
+                        p = subprocess.run([exe], capture_output=True, timeout=TOOL_TIMEOUT)
+                        self.assertEqual(p.returncode, 42, p.stderr)
+
     def test_current_frame_address(self):
         source = """
 #if !__has_builtin(__builtin_frame_address)

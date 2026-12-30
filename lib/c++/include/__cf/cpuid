@@ -1,0 +1,9 @@
+#pragma once
+// Shared by <intrin.h> and <cpuid.h> on x86-64. The instruction runs
+// on the target, never on the machine compiling the translation unit.
+extern "C++" {
+inline void __cpuidex(int __info[4], int __leaf, int __subleaf) {
+  __builtin_cfcpp_x86_cpuid(__info, __leaf, __subleaf);
+}
+inline void __cpuid(int __info[4], int __leaf) { __cpuidex(__info, __leaf, 0); }
+}

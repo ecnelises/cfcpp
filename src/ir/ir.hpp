@@ -106,7 +106,10 @@ enum Op {
   // transfer all arguments, including the unnamed ones, to symbol.
   AdjustThis,
   Trap,
-  FrameAddress
+  FrameAddress,
+  // Write EAX, EBX, ECX, EDX to the buffer addressed by operand 0.
+  // Operands 1 and 2 supply the leaf and subleaf for the target CPU.
+  X86Cpuid
 };
 string_view name(Op op);
 Op parse_op(string_view s);

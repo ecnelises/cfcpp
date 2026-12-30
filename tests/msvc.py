@@ -479,6 +479,8 @@ if __name__ == "__main__":
     print("8 mixed and 2 cfcpp x64 executions using CL options passed")
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
+    print("8 mixed x64 CPUID executions passed")
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
     check_module_linkage(args.compiler.resolve(), args.reference)

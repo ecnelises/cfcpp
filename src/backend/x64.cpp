@@ -263,6 +263,24 @@ struct X64 : Encoder {
         save(x.dst);
       }
   }
+  void cpuid(const Inst &x) {
+    // Both x64 ABIs reserve RBX for the caller. Keep it in a volatile
+    // register across CPUID and restore it before writing through the
+    // caller's pointer, without disturbing the stack or the unwind info.
+    get(x.args[0], 11);
+    get(x.args[1], ax);
+    get(x.args[2], cx);
+    bytes({0x49, 0x89, 0xda}); // mov r10,rbx
+    bytes({0x0f, 0xa2});       // cpuid
+    bytes({0x49, 0x87, 0xda}); // xchg r10,rbx
+    int offset = 0;
+    for (int reg : {ax, 10, cx, dx}) {
+      rex(false, reg, 11);
+      out.u8(0x89);
+      memory(reg, 11, offset);
+      offset += 4;
+    }
+  }
   void direct(const Inst &x, bool jump) {
     if (image.dll_imports.contains(x.symbol)) {
       bytes({0xff, jump ? 0x25u : 0x15u}); // jmp/call [rip + IAT slot]
@@ -587,6 +605,9 @@ struct X64 : Encoder {
       case Const:
         literal(normalize(x.imm, x.type));
         save(x.dst);
+        break;
+      case X86Cpuid:
+        cpuid(x);
         break;
       case FrameAddress:
         bytes({0x48, 0x89, 0xe8}); // mov rax,rbp

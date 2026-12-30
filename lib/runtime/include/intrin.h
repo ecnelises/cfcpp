@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __x86_64__
+#include <__cf/cpuid>
+#endif
 extern "C++" {
 #include <__cf/wide_product>
 #include <atomic>
