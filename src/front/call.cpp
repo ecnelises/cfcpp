@@ -1037,9 +1037,15 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       }
       bool ok = true;
       for (size_t i = 0; i < args.size(); ++i) {
-        int r = i < params.size()
-                    ? conversion_rank(args[i], params[i]->type, use)
-                    : 8;
+        int r = 8;
+        if (i < params.size()) {
+          auto param = params[i]->type;
+          bool copy = !i && f->ctor && f->owner && !args[i]->type &&
+                      args[i]->kind == N::Init && param->ref() &&
+                      param->elem->plain == f->owner->type;
+          r = conversion_rank(args[i], param,
+                              copy ? RankUse::CopyArgument : use);
+        }
         if (r >= 99) {
           reject("argument-conversion", int(i));
           ok = false;
@@ -1696,18 +1702,8 @@ Expr Parser::construct(Ty t, Args args, Loc loc, Conversion mode) {
         }
         if (match.error().kind != OverloadFailure::NoMatch)
           resolve(candidates.all(), args, nullptr, loc, name);
-      } else if (mode == Conversion::DirectList) {
-        // [over.best.ics] During phase two of list-initialization a nested
-        // list cannot itself use a user-defined conversion to this class
-        // to supply the first parameter of a constructor.
-        std::erase_if(set, [&](Function *candidate) {
-          if (candidate->params.empty())
-            return false;
-          auto first = candidate->params.front()->type;
-          auto dest = first->ref() ? first->elem : first;
-          return dest->plain == t->plain && rank(args[0], first) == 4;
-        });
-      }
+      } else if (mode == Conversion::DirectList)
+        restrict_nested_list(t, args, set);
     }
     if (args.size() == 1 && args.front()->type &&
         args.front()->type->plain == t->plain) {

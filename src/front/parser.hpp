@@ -718,7 +718,8 @@ class Parser {
   Function *direct_conversion(Ty target, const Args &args,
                               const Overloads &constructors);
   Overloads initializer_list_candidates(const string &name, Expr list);
-  enum class RankUse { Conversion, Candidate, ContextualBool };
+  void restrict_nested_list(Ty type, const Args &items, Overloads &candidates);
+  enum class RankUse { Conversion, Candidate, ContextualBool, CopyArgument };
   int rank(Expr arg, Ty to, bool user_conversion = true,
            RankUse use = RankUse::Conversion);
   std::partial_ordering compare_conversions(Expr operand, Ty first, int a,

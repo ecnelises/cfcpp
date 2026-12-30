@@ -195,6 +195,22 @@ Overloads Parser::initializer_list_candidates(const string &name, Expr list) {
   return set;
 }
 
+// [over.best.ics] In phase two, a single nested initializer list may
+// not use a user-defined conversion to supply the constructor's first
+// parameter of the same class. Apply this while ranking an outer call
+// as well as when constructing its selected argument.
+void Parser::restrict_nested_list(Ty type, const Args &items, Overloads &set) {
+  if (items.size() != 1 || items[0]->type || items[0]->kind != N::Init)
+    return;
+  std::erase_if(set, [&](Function *ctor) {
+    if (ctor->params.empty())
+      return false;
+    auto first = ctor->params.front()->type;
+    auto dest = first->ref() ? first->elem : first;
+    return dest->plain == type->plain && rank(items[0], first) == 4;
+  });
+}
+
 // [dcl.init.aggr] An expression that can initialize the whole element
 // appertains to it. Otherwise, recurse into a nonempty aggregate before
 // consuming a clause. Use the same grouping during overload resolution.

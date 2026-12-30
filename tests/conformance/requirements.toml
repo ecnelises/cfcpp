@@ -9257,3 +9257,19 @@ support = "partial"
 positive = ["modules/module-fragment-api", "modules/module-fragment-aliases", "modules/module-fragment-inline", "modules/module-fragment-nested", "modules/module-fragment-qualified", "modules/module-fragment-unqualified"]
 negative = ["modules/module-fragment-hidden"]
 boundary = ["modules/module-fragment-overload", "modules/module-fragment-enumerator", "modules/module-fragment-directive"]
+
+[parenthesized-braced-copy-source]
+clause = "over.match.list"
+claim = "Resolve a parenthesized braced argument against a constructor and the copy or move of the destination, including conditional explicit specifiers."
+support = "partial"
+positive = ["language/braced-source-conditional", "language/braced-source-deleted-copy", "language/braced-source-trailing-default", "language/braced-source-aggregate", "language/braced-source-files"]
+negative = ["diagnostics/braced-source-conditional-implicit", "diagnostics/braced-source-implicit", "diagnostics/braced-source-explicit-only"]
+boundary = ["language/braced-source-deleted-explicit", "language/braced-source-existing"]
+
+[nested-list-ranking-copy]
+clause = "over.best.ics"
+claim = "Reject a second user-defined conversion from a single nested list to the same class during ranking as well as initialization."
+support = "partial"
+positive = ["language/braced-source-wrapper"]
+negative = ["diagnostics/braced-source-unavailable"]
+boundary = ["language/braced-source-array", "language/braced-source-derived"]

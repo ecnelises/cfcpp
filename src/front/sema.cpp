@@ -509,16 +509,32 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     // [over.ics.list] An initializer-list constructor is preferred even
     // for a single element of the same class. In phase two the implicit
     // copy and move operations participate for a related source.
-    if ((!items.empty() || record.default_form == DefaultConstructor::None) &&
-        !initializer_list_candidates(name, e).empty())
+    auto sequence = [&](const Overloads &set, const Args &args) {
+      auto best = best_overload(set, args, nullptr);
+      // An ambiguous conversion sequence or a deleted constructor stays
+      // in the outer set. Diagnose it only if that candidate wins.
+      if (!best && best.error().kind == OverloadFailure::NoMatch)
+        return 99;
+      // [over.match.list] A braced argument in parentheses can also
+      // name the source of a copy or move. An explicit constructor can
+      // initialize the destination directly, but cannot supply that
+      // copy-list-initialized temporary. Check the selected constructor,
+      // including a deleted one, without instantiating its body.
+      auto selected = best ? *best : best.error().deleted;
+      if (use == RankUse::CopyArgument && selected && selected->explicit_ctor)
+        return 99;
       return 4;
+    };
+    if (!items.empty() || record.default_form == DefaultConstructor::None) {
+      auto set = initializer_list_candidates(name, e);
+      if (!set.empty())
+        return use == RankUse::CopyArgument ? sequence(set, {e}) : 4;
+    }
     if (related())
       return rank(single, to, user_conversion, use);
     auto set = functions(name, items, e->loc);
-    auto best = best_overload(set, items, nullptr);
-    // An ambiguous conversion sequence or a deleted constructor stays
-    // in the outer set. Diagnose it only if that candidate wins.
-    return !best && best.error().kind == OverloadFailure::NoMatch ? 99 : 4;
+    restrict_nested_list(target, items, set);
+    return sequence(set, items);
   }
   Ty from = e->type;
   bool reference = to->ref();
