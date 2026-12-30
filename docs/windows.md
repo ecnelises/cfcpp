@@ -90,6 +90,12 @@ cfcpp link still selects its own runtime unless `-nostdlib` is requested.
 GNU Windows, freestanding objects and raw CFIR code generation receive
 no automatic MSVC library directives.
 
+With either x64 profile, `-Ldir` adds a library search directory. For a
+stem such as `-lexample`, the MSVC profile requests `example.lib` and
+the GNU profile requests `libexample.a`. Both preserve explicit archive
+names such as `-lshlwapi.lib`, `-lfoo.a` and the exact-file spelling
+`-l:example.lib`. Pass paths containing directories as ordinary inputs.
+
 On Windows, `-fms-extensions` permits explicit pointer casts to narrower
 non-boolean integers, including the conversions in SDK `basetsd.h`.
 The ordinary driver rejects those conversions by default. The extension
@@ -123,8 +129,11 @@ at two optimization levels. These clients exercise macro-safe declarations,
 pack expansion, tuple construction, comparisons, reference updates and
 `apply`. The compiler supports Microsoft `__assume` in these declarations.
 Runtime code discards the operand's side effects. A constant evaluation
-checks it. A wider header sweep still encounters `__declspec(intrin_type)`
-through `mmintrin.h` in `<memory>` and `<vector>`.
+checks it. The [intrinsic header client](../tests/abi/msvc_intrin.cpp)
+also uses the installed `<intrin.h>` and `<immintrin.h>`. It checks sizes
+and alignments from 64 through 512 bits, calls functions returning vectors
+and exercises CPU feature and timestamp queries. Both compilers ran all six
+edition and optimization combinations successfully.
 
 For `std::make_index_sequence<8192>`, the median of three C++20 syntax-only
 trials with the same recursive header went from 25.494 s to 0.868 s after
@@ -232,6 +241,24 @@ cfcpp at both optimization levels and in both link orders. With
 `-include cpuid.h`, cfcpp also compiled LLVM's original
 `lib/TargetParser/Host.cpp` without defining a foreign compiler's
 identity macros. LLVM retains its own fallback for XGETBV.
+
+The driver also accepts direct calls to the Microsoft declarations of
+`__rdtsc` and `__rdtscp`. The [mixed test](../tests/abi/msvc_timestamp.cpp)
+passed eight executions. It checks CPU support before using RDTSCP and
+guards the 32-bit auxiliary output with adjacent sentinels. In Microsoft
+extension mode a matching C declaration can come from the installed
+headers. Ordinary overloads and functions defined in the translation
+unit still use normal calls.
+
+On x86-64, `__builtin_readcyclecounter`, `__builtin_ia32_rdtsc` and
+`__builtin_ia32_rdtscp` lower to [CFIR operations](../src/ir/ir.hpp).
+The optimizer keeps discarded reads. The [statement parser](../src/front/stmt.cpp)
+also supports a limited GNU asm form with a single `rdtsc` or `rdtscp`,
+32- or 64-bit integer outputs in `=a`, `=d` and (for RDTSCP) `=c`,
+optional `memory` and `cc` clobbers, an empty barrier, `nop`, `pause`
+and the three memory fences. Output places are evaluated once. Other
+instructions, inputs and unsupported constraints are diagnosed. This
+does not provide a general assembler, MS-style asm blocks or VM emulation.
 
 ## Bootstrap audit
 
@@ -807,6 +834,28 @@ program returned 42 with both callers and both assemblers. These results
 cover selected LLVM tools with the documented build configuration.
 Building all of LLVM and running its lit suite remain open.
 
+The expanded run at `292efd14` used the same cfcpp executable throughout
+on LLVM `f26360f2`, with the native PDB reader and DIA disabled. For each
+toolchain the report records 786 additional compilations beyond Support
+and Demangle, 36 archives and 17 linked programs. It completed all 73
+generator commands, all five basic client suites and all four combinations
+of assembler and caller for the generated COFF program. Each program
+returned 42. The five Support C sources and the shared C and MASM inputs
+described above still came from the host toolchain.
+
+| Additional comparison | Observations | Raw differences |
+|---|---:|---:|
+| Bitcode reader | 345 | 0 |
+| Object and resource tools | 165 | 0 |
+| Symbols, disassembly and source lookup | 159 | 0 |
+| IR and profiles | 106 | 0 |
+| Assembler directory, including successful disassembly | 734 | 1 |
+| Bitcode directory, including successful disassembly | 508 | 0 |
+| Bitcode analyzer | 115 | 0 |
+
+The raw difference was the variable metadata address described below.
+The report records the differing bytes, repeat runs and classification.
+
 * [llvm-mc](../tests/llvm_mc.py) assembles x86-64 source with a
   call, stack allocation and unwind directives into a COFF object. At
   `4ccd4960`, both builds matched on 32 minimal and 41 full generator commands, including nine
@@ -831,13 +880,13 @@ Building all of LLVM and running its lit suite remain open.
   needed libraries remain in the comparison.
 * [Additional clients](../tests/llvm_clients.py) exercise llvm-nm,
   llvm-objdump, llvm-symbolizer, llvm-as, llvm-cat, llvm-bcanalyzer,
-  llvm-profdata and llvm-cxxmap. Development builds from **multiple
-  compiler revisions** matched 159 symbol and disassembly checks, 106 IR
+  llvm-profdata and llvm-cxxmap. The single-revision build reproduced
+  the earlier development comparisons of 159 symbol and disassembly checks, 106 IR
   and profile checks and 115 bitcode analyzer checks. The llvm-as link
   exposed a missing out-of-class defaulted constructor for an explicitly
   instantiated AnalysisManager. Recompiling the provider with the fix
   in `a978303b` resolved the external reference.
-* The same development builds passed 776 top-level Assembler and Bitcode
+* Both builds of the 17 tools passed 776 top-level Assembler and Bitcode
   `.ll` files to llvm-as on stdin. Both accepted 466, emitted identical
   bitcode and agreed on llvm-dis output. Both rejected 310. One verifier
   diagnostic in `autoupgrade-invalid-name-mangling.ll` included an address
@@ -1186,8 +1235,25 @@ argument. The encoder transfers the members through XMM0 to XMM3.
 A larger result uses an actual return buffer. The verifier checks each
 layout against the fixed signature and the result type. The two test
 files together passed 16 mixed executions with cl. Variadic vectorcall
-is rejected. SIMD vector types, over-aligned payloads and full agreement
-with other compilers on nontrivial classes remain open.
+is rejected.
+
+### Microsoft intrinsic vectors
+
+The [128-bit](../tests/abi/msvc_simd.cpp) and [wide-vector](../tests/abi/msvc_simd_wide.cpp)
+clients exercise the Microsoft `intrin_type` declarations, ordinary
+returns, member functions, vectorcall arguments, homogeneous vector
+aggregates, register exhaustion and stack alignment. A direct register
+result uses XMM0, YMM0 or ZMM0 according to the declared width. A normal
+member call can instead need an actual return buffer after `this`.
+Module images preserve the intrinsic type and CFIR describes the vector
+width and register convention.
+
+At `681154ee` the two clients passed 16 mixed executions with cl and
+another 16 caller/provider executions with cfcpp alone across both x64
+profiles. This host ran the 128- and 256-bit paths. It lacks AVX-512.
+The 512-bit paths compiled and linked, and COFF disassembly contained
+ZMM loads and stores. Their execution, arbitrary intrinsic functions and
+the full ABI for nontrivial aggregates remain open.
 
 The supported [`__declspec`](https://learn.microsoft.com/en-us/cpp/cpp/declspec)
 attributes include `thread`, `noreturn`, `noinline` and `align(n)`. Use a

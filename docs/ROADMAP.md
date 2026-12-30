@@ -55,15 +55,23 @@ library requirement with a reproducible example.
 * [x] Repeat the object and resource tool comparisons from one frozen
   compiler. The [nine-tool run](windows.md#assembling-and-inspecting-llvm-outputs)
   includes all 165 object and resource comparisons.
-* [ ] Repeat the symbol, disassembly, IR and profile checks from the same
-  build. Track the DIA and structured exception handling dependency separately.
+* [x] Repeat symbol, disassembly, IR and profile checks from the same
+  [17-tool build](windows.md#assembling-and-inspecting-llvm-outputs). Record
+  variable diagnostics and keep the C and MASM inputs separate.
+* [ ] Support the DIA configuration and its structured exception handling
+  dependencies. Verify the additional Windows debug information path.
 * [x] Build and run [installed Microsoft header clients](windows.md#driver-options)
   for `<cstddef>`, `<type_traits>`, `<concepts>`, `<utility>`, `<compare>` and
   `<tuple>` with cl and cfcpp. Exchange vectorcall arguments, homogeneous
   aggregates and long decorated names with real cl objects.
-* [ ] Support Microsoft intrinsic vector declarations and their layout,
-  passing and return conventions. Exercise `<memory>` and `<vector>` with
-  the original include paths and runtime.
+* [x] Preserve [intrinsic vector layouts and calling conventions](windows.md#microsoft-intrinsic-vectors).
+  Check 128- and 256-bit execution and inspect 512-bit code generation.
+* [ ] Run the 512-bit paths on a capable host and extend intrinsic operations.
+  Exercise `<memory>` and `<vector>` with the original Microsoft headers.
+* [x] Build and relink a [static CMake library](windows.md#building-a-cmake-project)
+  and its executable with Windows response files. Verify selective rebuilds.
+* [x] Execute x86-64 timestamps and fixed-register outputs with supported
+  [CPU instructions](windows.md#querying-x86-64-cpu-features).
 * [ ] Repeat [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
   checks alongside a complete build of the LLVM consumers.
 * [ ] Test whole projects with generated sources, response files and

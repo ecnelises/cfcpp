@@ -154,6 +154,20 @@ Subsequent focused runs checked the fixes to `linalg-bad-dot` and
 `adaptor-not-closure` in `718c908d`. The frozen result above retains the
 original failures.
 
+The native run from the same revision finished all 168,828 observations
+across two profiles from 18,497 sources. It reproduced the same six
+C++26 failures per profile. On the Microsoft ABI, Windows also blocked
+21 executions with WinError 225, seven per edition. These involved
+`catch-copy-uncaught`, `unwind-ctorfail`, `adaptor-not-throw`,
+`barrier-completion` and `exception-wrap-scalar`. They remain execution
+errors and are included in the totals.
+
+| Frozen target at `4ccd4960` | Passed | Failed | Error | Total |
+|---|---:|---:|---:|---:|
+| VM | 87,346 | 6 | 0 | 87,352 |
+| x86_64-windows-gnu | 84,408 | 6 | 0 | 84,414 |
+| x86_64-windows-msvc | 84,387 | 6 | 21 | 84,414 |
+
 The separate cl reference run for that revision covered 18,497 cases.
 It used the host runner, which labels the target with cfcpp's host
 default. The actual reference compiler was cl. Fourteen of the 167

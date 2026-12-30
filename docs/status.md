@@ -207,15 +207,19 @@ The driver records preprocessing inputs for Ninja and Make, including
 successful header and embed probes and imported interfaces. It handles
 ordinary and CL response files separately. The [MSVC tests](../tests/msvc.py)
 exchange objects and library archives in both directions with the same
-CL options. The [CMake test](../tests/driver_cmake.py) exercises transitive
-header invalidation. Project-specific compiler checks, debug runtime
-selection and arbitrary build flags remain open.
+CL options. The [CMake test](../tests/driver_cmake.py) uses a static
+archive and checks transitive header invalidation on both sides of the
+link. Project-specific compiler checks, debug runtime selection and
+arbitrary build flags remain open.
 
 On x64 Windows the compiler and cl exchange scalar and homogeneous
 aggregate [vectorcall arguments](../tests/abi/msvc_vectorcall_aggregate.cpp).
 Microsoft C++ decoration preserves short names and encodes
 [long functions and objects](../tests/abi/msvc_long_name.cpp) at the
-4,096-byte threshold. The general intrinsic SIMD type ABI remains open.
+4,096-byte threshold. [Microsoft intrinsic vectors](windows.md#microsoft-intrinsic-vectors)
+now preserve register widths and calling conventions across object files.
+The host executed the 128- and 256-bit paths. The 512-bit path has only
+been compiled, linked and disassembled.
 
 For hosted MSVC objects the driver supplies shared CRT default libraries
 in `.drectve`. The CL-style `/Zl` option omits them. The
@@ -328,8 +332,10 @@ link against a complete MSVC archive. The [full archive
 check](windows.md#complete-support-and-demangle-archives) now compiles
 all 171 Support and Demangle C++ files with cfcpp, using cl for five
 C files. The [LLVM tools](windows.md#assembling-and-inspecting-llvm-outputs)
-also exercise assembly, bitcode and object file handling. The project
-lists, SDK, linker and C compilation still depend on the host toolchain.
+cover 17 executables and 36 archives built from one cfcpp revision,
+including LLVM's bitcode writer, disassembler and profile utilities.
+The project lists, SDK, linker, C compilation and MASM objects still
+depend on the host toolchain. The run used the native PDB reader without DIA.
 
 ## Constructors and separate definitions
 
