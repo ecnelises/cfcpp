@@ -529,9 +529,7 @@ Vars Parser::parameters(bool &variadic) {
           std::exchange(annotations, {});
     v->object_parameter = object;
     if (definition_epoch() && !owner && !friend_class)
-      v->nondependent_parameter =
-          std::none_of(tokens.begin() + first, tokens.begin() + pos,
-                       [](const Token &t) { return t.dependent_component(); });
+      v->nondependent_type = fixed_type_tokens(first, pos);
     declare(v);
     params.push_back(v);
     if (v->type->placeholder()) {

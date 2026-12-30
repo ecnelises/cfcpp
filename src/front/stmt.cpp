@@ -546,8 +546,10 @@ Parser::RangeLoop Parser::range_loop(Expr source, Expr init, const Loc &loc) {
   Args declarations;
   if (init)
     declarations.push_back(init);
+  bool fixed = definition_epoch() && fixed_argument(source);
   auto local = [&](const string &name, Ty t, Expr value) {
     auto *var = ctx.variable(name, t, loc, Storage::Local);
+    var->nondependent_type = fixed;
     var->init = copy_initialize(t, value);
     auto decl = ctx.make(N::Decl, loc, nullptr, {var->init});
     decl->var = var;

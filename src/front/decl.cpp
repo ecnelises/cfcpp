@@ -333,6 +333,9 @@ void Parser::using_decl() {
         auto start = pos;
         auto t = type_id(true, SpecifierUse::Alias);
         declare_alias(name, t, loc, values);
+        if (block_scope() && definition_epoch() &&
+            !fixed_type_tokens(start, pos))
+          scopes.back().dependent_aliases.push_back(name);
         if (member && template_depth) {
           auto pattern = member_pattern(start, pos);
           ctx.declarations.member_patterns[owner].push_back(
@@ -1037,6 +1040,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     };
     if (typedef_decl) {
       declare_alias(d.name, d.type, d.loc, values);
+      if (block_scope() && definition_epoch() &&
+          (!fixed_type_tokens(type_start, first_declarator) ||
+           !fixed_type_tokens(declarator_start, pos)))
+        scopes.back().dependent_aliases.push_back(d.name);
       remember_member(nullptr, pos);
       continue;
     }
@@ -1201,6 +1208,12 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       }
     }
     auto v = ctx.variable(name, d.type, d.loc, storage);
+    bool fixed_local = !global && !field && !owner && definition_epoch() &&
+                       fixed_type_tokens(type_start, first_declarator,
+                                         d.type->placeholder()) &&
+                       fixed_type_tokens(declarator_start, pos);
+    v->nondependent_type =
+        fixed_local && !d.type->placeholder() && d.type->k != K::Deduced;
     v->specialized_static = data_specialization;
     v->indeterminate = spec.attrs.indeterminate || d.attrs.indeterminate;
     v->no_unique_address =
@@ -1488,6 +1501,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     namespace_initializer = previous_initializer;
     if (v->block_static)
       --static_init_depth;
+    if (fixed_local && d.type->placeholder() && fixed_argument(init))
+      v->nondependent_type = true;
     type = type->k == K::Deduced
                ? deduce_class(type, init, d.loc, equal)
                : deduce_variable(type, init, !equal, replacement, d.loc);

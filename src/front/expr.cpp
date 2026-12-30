@@ -20,14 +20,9 @@ Expr independent(Expr value) {
 // dependence. Converting an operand to its own type can return it unchanged.
 struct CastTarget {
   TypeDependence dependence;
-  CastTarget(const Tokens &tokens, size_t begin, size_t end)
-      : dependence(TypeDependence::Independent) {
-    for (size_t i = begin; i < end; ++i)
-      if (tokens[i].dependent_component()) {
-        dependence = TypeDependence::Dependent;
-        break;
-      }
-  }
+  explicit CastTarget(bool fixed)
+      : dependence(fixed ? TypeDependence::Independent
+                         : TypeDependence::Dependent) {}
   Expr mark(Expr value) const {
     value->type_dependence = dependence;
     return value;
@@ -371,7 +366,7 @@ Expr Parser::prefix() {
     need("<");
     auto begin = pos;
     Ty target = type_id();
-    CastTarget cast(tokens, begin, pos);
+    CastTarget cast(fixed_type_tokens(begin, pos));
     need(">");
     need("(");
     auto e = expression();
@@ -384,7 +379,7 @@ Expr Parser::prefix() {
     ++pos;
     auto begin = pos;
     if (auto type = enclosed_type()) {
-      CastTarget cast(tokens, begin, pos);
+      CastTarget cast(fixed_type_tokens(begin, pos));
       need(")");
       require_destructor(type, t.loc);
       if (type->object())
@@ -789,7 +784,7 @@ Expr Parser::primary() {
     auto begin = pos;
     Spec spec;
     auto type = specifiers(spec);
-    CastTarget cast(tokens, begin, pos);
+    CastTarget cast(fixed_type_tokens(begin, pos));
     if (type->k == K::Auto) {
       // [dcl.type.auto.deduct] Both forms deduce from one expression.
       // Braces affect constructor selection after deduction.

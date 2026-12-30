@@ -1462,9 +1462,16 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
       }
     }
     auto chosen = resolve(set, args, object, loc, name, block, probe);
+    // Test the written arguments before conversions and default
+    // arguments replace them. A containing call can itself need ADL.
+    bool fixed = limit && !object && !chosen->owner && !spliced && !resolved &&
+                 callee->type_dependence != TypeDependence::Dependent &&
+                 fixed_call(args, explicit_list);
     spliced_access = spliced;
     auto result = invoke(chosen, std::move(args), object, loc, block, nullptr,
                          callee->access_through);
+    if (fixed && result->kind == N::Call)
+      result->type_dependence = TypeDependence::Independent;
     if (defaults && result->fn == chosen) {
       auto it = used.find(chosen);
       if (it != used.end())

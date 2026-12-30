@@ -4115,6 +4115,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       auto e = ctx.literal(node.loc, ctx.types.size_type(),
                            method_pack_bindings->size());
       e->integer_literal = false;
+      e->type_dependence = TypeDependence::Independent;
       return e;
     }
     if (node.pack_size_param) {
@@ -4127,6 +4128,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       auto e =
           ctx.literal(node.loc, ctx.types.size_type(), it->second.names.size());
       e->integer_literal = false;
+      e->type_dependence = TypeDependence::Independent;
       return e;
     }
     if ((node.op == "sizeof" || node.op == "alignof") && node.cast_kind) {
@@ -4134,6 +4136,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       auto e = ctx.literal(node.loc, ctx.types.size_type(),
                            node.op == "sizeof" ? t->size() : t->align());
       e->integer_literal = false;
+      e->type_dependence = TypeDependence::Independent;
       return e;
     }
     if (node.op == "sizeof-expr" && node.left) {
@@ -4156,6 +4159,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                        node.loc);
       auto e = ctx.literal(node.loc, ctx.types.size_type(), t->size());
       e->integer_literal = false;
+      e->type_dependence = TypeDependence::Independent;
       return e;
     }
     if ((node.type_query_param || node.type_query) && node.op != "cast") {
@@ -4180,6 +4184,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       auto e = ctx.literal(node.loc, ctx.types.size_type(),
                            node.op == "sizeof" ? t->size() : t->align());
       e->integer_literal = false;
+      e->type_dependence = TypeDependence::Independent;
       return e;
     }
     if (node.method_param) {
@@ -4220,6 +4225,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                          "E.template", node.loc);
         auto e = ctx.literal(node.loc, node.enum_type, node.literal);
         e->integer_literal = false;
+        e->type_dependence = TypeDependence::Independent;
         return e;
       }
       auto e =
@@ -4227,6 +4233,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       e->integer_literal = node.literal_kind != K::Bool &&
                            node.literal_kind != K::Null &&
                            !DependentValue::real_kind(node.literal_kind);
+      // Literal type and null pointer constant status are independent.
+      e->type_dependence = TypeDependence::Independent;
       return e;
     }
     if (node.op == "decay_copy" && node.left) {
@@ -4276,14 +4284,27 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         auto inner = self_fn(self_fn, *node.left);
         if (!inner)
           return inner;
-        if (node.functional_cast) {
-          p.require_destructor(target, node.loc);
-          if (target->object())
-            return p.construct(target, {*inner}, node.loc);
-          return p.convert(*inner, target, Parser::Conversion::Explicit);
-        }
-        return p.named_cast(Token{Kind::Id, "static_cast", node.loc}, *inner,
-                            target);
+        auto convert = [&] {
+          if (node.functional_cast) {
+            p.require_destructor(target, node.loc);
+            if (target->object())
+              return p.construct(target, {*inner}, node.loc);
+            return p.convert(*inner, target, Parser::Conversion::Explicit);
+          }
+          return p.named_cast(Token{Kind::Id, "static_cast", node.loc}, *inner,
+                              target);
+        };
+        auto result = convert();
+        // A no-op cast can share the node of an argument used again
+        // elsewhere in the body. Only the cast has the target dependence.
+        if (result == *inner)
+          result = &ctx.nodes.emplace_back(*result);
+        result->type_dependence =
+            node.cast_param || (node.type_query &&
+                                pattern_type(node.type_query).dependent(def))
+                ? TypeDependence::Dependent
+                : TypeDependence::Independent;
+        return result;
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.cast.static" : e.code,
                        node.loc);

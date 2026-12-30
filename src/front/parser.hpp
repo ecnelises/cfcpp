@@ -376,6 +376,9 @@ class Parser {
                       OverloadProbe *probe = nullptr,
                       TemplateLookup lookup = TemplateLookup::Ordinary,
                       CandidateDefaults *defaults = nullptr);
+  bool fixed_type_tokens(size_t first, size_t last, bool deduced = false) const;
+  bool fixed_argument(Expr e) const;
+  bool fixed_call(const Args &args, TemplateArguments explicit_list) const;
   Overloads argument_lookup(const string &name, const Args &args, Loc loc,
                             TemplateArguments explicit_list = {},
                             Overloads initial = {},

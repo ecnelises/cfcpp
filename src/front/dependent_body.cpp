@@ -26,7 +26,7 @@ void Parser::instantiate_parameters(
       auto *param =
           ctx.variable(std::move(name), pt, tp.loc, Storage::Parameter);
       param->object_parameter = tp.is_object_param;
-      param->nondependent_parameter =
+      param->nondependent_type =
           !f.owner && tp.expansion.empty() && !tp.type.dependent(def);
       if (tp.default_value)
         defaults.emplace_back(param, tp.default_value);
@@ -90,6 +90,10 @@ const vector<Expr> *FunctionBindings::expansion(size_t slot) const {
 void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
   complete_signature(&f);
   const auto &def = *saved.semantic_def;
+  // Implicit calls from a statement (e.g. range access) use this
+  // parser, not the one created by expression substitution.
+  if (!def.body.empty())
+    semantic_epoch = def.body.front().lookup_epoch;
   FunctionBindings arguments(ctx, f, def, scopes.back());
   auto &parameters = arguments.parameters;
   // A structured binding can push a scope and invalidate scopes.back().
@@ -207,6 +211,7 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
     if (!type->ref())
       complete_class(type, node.loc);
     auto *v = ctx.variable(node.field_name, type, node.loc, Storage::Local);
+    v->nondependent_type = node.cast_kind || (is_auto && fixed_argument(value));
     v->constant = is_ce;
     v->init = node.left->direct_init ? direct_list(type, value)
                                      : copy_initialize(type, value);

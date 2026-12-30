@@ -482,7 +482,12 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
     if (n) {
       if (trace)
         trace.row()["folded"] = true;
-      return ctx.literal(loc, to->plain, *n);
+      // Folding must preserve type dependence, but the converted
+      // value is no longer a written integer literal.
+      auto folded = ctx.literal(loc, to->plain, *n);
+      folded->type_dependence =
+          fixed_argument(e) ? TypeDependence::Independent : e->type_dependence;
+      return folded;
     }
   }
   return ctx.make(N::Cast, loc, to->plain, {e},

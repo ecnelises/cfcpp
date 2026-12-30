@@ -321,9 +321,9 @@ struct Variable {
   bool specialized_static = false;
   size_t declared_at = 0;
   bool object_parameter = false, requirement_parameter = false;
-  // A concrete parameter can have the same substituted type as a dependent
-  // one. Only the latter may introduce associated functions at instantiation.
-  bool nondependent_parameter = false;
+  // A fixed parameter or local can have the same substituted type as
+  // a dependent one. Only the latter reopens ADL at instantiation.
+  bool nondependent_type = false;
   bool indeterminate = false, no_unique_address = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
@@ -626,6 +626,9 @@ struct Scope {
   // An elaborated type may name a class via a using-declaration but
   // cannot name a typedef, even when its spelling matches the class.
   vector<string> type_aliases;
+  // A block alias can refer to a type parameter even after substitution
+  // has replaced its target by a concrete type.
+  vector<string> dependent_aliases;
   std::unordered_set<string> using_names;
   vector<string> using_ns;
   Map<string> namespace_alias;

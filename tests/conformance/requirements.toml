@@ -8518,3 +8518,27 @@ support = "partial"
 positive = ["language/range-loop-elements", "language/range-loop-matrix", "language/range-loop-copy", "language/range-loop-const-copy"]
 negative = ["diagnostics/range-loop-bound", "diagnostics/range-loop-element", "diagnostics/range-loop-reference", "diagnostics/range-loop-copy-deleted"]
 boundary = ["language/range-loop-elision", "language/range-loop-direct"]
+
+[lookup-dependence-local-bindings]
+clause = "temp.dep.expr"
+claim = "Use the written type of a local binding, including its visible block aliases, to determine whether an argument is type-dependent before overload selection."
+support = "partial"
+positive = ["templates/lookup-fixed-local", "templates/lookup-fixed-direct", "templates/lookup-fixed-reference", "templates/lookup-fixed-fixed-alias", "templates/lookup-fixed-namespace-alias", "templates/lookup-fixed-initialized", "templates/lookup-fixed-global", "templates/lookup-fixed-qualified", "templates/lookup-fixed-static", "templates/lookup-fixed-later-delete", "templates/lookup-fixed-fixed-typedef", "templates/lookup-fixed-later-declarator", "templates/lookup-fixed-deduced", "templates/lookup-fixed-deduced-reference", "templates/lookup-fixed-hidden-alias"]
+negative = ["diagnostics/lookup-fixed-dependent-delete", "diagnostics/lookup-fixed-auto-delete", "diagnostics/lookup-fixed-alias-delete", "diagnostics/lookup-fixed-alias-address"]
+boundary = ["templates/lookup-fixed-dependent", "templates/lookup-fixed-deduced-dependent", "templates/lookup-fixed-chain", "templates/lookup-fixed-typedef", "templates/lookup-fixed-dependent-comma"]
+
+[lookup-dependence-nested-calls]
+clause = "temp.dep.candidate"
+claim = "Preserve the dependence of nested calls, casts and built-in expressions through substitution, conversions and constant folding."
+support = "partial"
+positive = ["templates/lookup-fixed-inner", "templates/lookup-fixed-nested", "templates/lookup-fixed-no-args", "templates/lookup-fixed-fixed-argument", "templates/lookup-fixed-deduced-call", "templates/lookup-fixed-cast-inner", "templates/lookup-fixed-qualified-inner", "templates/lookup-fixed-address", "templates/lookup-fixed-empty-list", "templates/lookup-fixed-size", "templates/lookup-fixed-align", "templates/lookup-fixed-size-expression", "templates/lookup-fixed-bool", "templates/lookup-fixed-character", "templates/lookup-fixed-null", "templates/lookup-fixed-float", "templates/lookup-fixed-reused-fixed"]
+negative = ["diagnostics/lookup-fixed-deleted-cast", "diagnostics/lookup-fixed-deleted-explicit", "diagnostics/lookup-fixed-deleted-inner", "diagnostics/lookup-fixed-deleted-chain", "diagnostics/lookup-fixed-deleted-reuse", "diagnostics/lookup-fixed-bool-zero", "diagnostics/lookup-fixed-conditional-zero"]
+boundary = ["templates/lookup-fixed-reused-dependent", "templates/lookup-fixed-inner-dependent", "templates/lookup-fixed-explicit-dependent", "templates/lookup-fixed-explicit-alias", "templates/lookup-fixed-cast-alias", "templates/lookup-fixed-zero"]
+
+[lookup-dependence-range-access]
+clause = "stmt.ranged"
+claim = "Apply the definition epoch of a template to the implicit range access calls when the range type is fixed. Repeat lookup for a type-dependent range."
+support = "partial"
+positive = ["templates/lookup-fixed-range", "templates/lookup-fixed-range-cast", "templates/lookup-fixed-range-condition", "templates/lookup-fixed-range-global", "templates/lookup-fixed-range-local", "templates/lookup-fixed-range-call", "templates/lookup-fixed-range-address", "templates/lookup-fixed-range-coincidence", "templates/lookup-fixed-range-deleted", "templates/lookup-fixed-expansion", "templates/lookup-fixed-expansion-deleted"]
+negative = ["diagnostics/lookup-fixed-range-dependent-delete", "diagnostics/lookup-fixed-expansion-dependent-delete"]
+boundary = ["templates/lookup-fixed-range-dependent", "templates/lookup-fixed-range-dependent-cast", "templates/lookup-fixed-expansion-dependent"]

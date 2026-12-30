@@ -804,6 +804,74 @@ struct Associations {
 };
 } // namespace
 
+namespace {
+// [temp.dep.expr] A block alias can name an earlier alias of a
+// parameter. Consult the nearest binding for a written unqualified name.
+bool fixed_components(std::span<const Token> tokens,
+                      const vector<Scope> &scopes, bool deduced = false) {
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &token = tokens[i];
+    if (token.dependent_component() && !(deduced && token.is("auto")))
+      return false;
+    if (!token.id() || (i && tokens[i - 1].is("::")))
+      continue;
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+      if (!it->names.contains(token.text))
+        continue;
+      if (std::ranges::find(it->dependent_aliases, token.text) !=
+          it->dependent_aliases.end())
+        return false;
+      break;
+    }
+  }
+  return true;
+}
+} // namespace
+
+bool Parser::fixed_type_tokens(size_t first, size_t last, bool deduced) const {
+  return fixed_components(std::span(tokens).subspan(first, last - first),
+                          scopes, deduced);
+}
+
+bool Parser::fixed_argument(Expr e) const {
+  if (!e)
+    return false;
+  if (e->type_dependence != TypeDependence::Infer)
+    return e->type_dependence == TypeDependence::Independent;
+  // A folded template argument is not necessarily a written literal.
+  if (e->integer_literal || e->kind == N::String)
+    return true;
+  if (e->kind == N::Name) {
+    auto *v = e->var;
+    if (!v)
+      return false;
+    if (v->nondependent_type)
+      return true;
+    if (v->storage != Storage::Global || v->owner || v->block_static)
+      return false;
+    auto it = ctx.declarations.objects.find(v->name);
+    return it != ctx.declarations.objects.end() &&
+           it->second.epoch <= definition_epoch();
+  }
+  // Follow built-in operations and implicit conversions. A written
+  // cast has its own dependence, determined by the target type.
+  if (e->kind != N::Unary && e->kind != N::Binary &&
+      e->kind != N::Conditional && e->kind != N::Cast &&
+      e->kind != N::Address && e->kind != N::Deref &&
+      !(e->kind == N::Init && !e->type))
+    return false;
+  return std::ranges::all_of(e->children,
+                             [&](Expr arg) { return fixed_argument(arg); });
+}
+
+bool Parser::fixed_call(const Args &args,
+                        TemplateArguments explicit_list) const {
+  for (auto &part : explicit_list.syntax)
+    if (!fixed_components(part, scopes))
+      return false;
+  return std::ranges::all_of(args, [&](Expr e) { return fixed_argument(e); });
+}
+
 Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
                                   TemplateArguments explicit_list,
                                   Overloads initial, OverloadProbe *probe,
@@ -812,31 +880,7 @@ Overloads Parser::argument_lookup(const string &name, const Args &args, Loc loc,
   // [temp.dep.candidate] A concrete parameter stays non-dependent even
   // when a dependent parameter has the same type after substitution.
   unsigned limit = definition_epoch();
-  auto fixed = [](auto &&visit, Expr e) -> bool {
-    if (e->type_dependence != TypeDependence::Infer)
-      return e->type_dependence == TypeDependence::Independent;
-    // A folded template argument is not necessarily a written literal.
-    if (e->integer_literal || e->kind == N::String)
-      return true;
-    if (e->kind == N::Name)
-      return e->var && e->var->nondependent_parameter;
-    // Follow implicit conversions inserted for built-in operators. A
-    // written cast has its own dependence, determined by its type-id.
-    if (e->kind != N::Unary && e->kind != N::Binary &&
-        e->kind != N::Conditional && e->kind != N::Cast &&
-        !(e->kind == N::Init && !e->type))
-      return false;
-    return std::ranges::all_of(
-        e->children, [&](Expr arg) { return arg && visit(visit, arg); });
-  };
-  auto dependent_id = [&] {
-    return std::ranges::any_of(explicit_list.syntax, [](auto &part) {
-      return std::ranges::any_of(part, &Token::dependent_component);
-    });
-  };
-  if (limit &&
-      (expanded_pack || dependent_id() ||
-       !std::ranges::all_of(args, [&](Expr e) { return fixed(fixed, e); })))
+  if (limit && (expanded_pack || !fixed_call(args, explicit_list)))
     limit = 0;
   Associations associated{ctx, [&](Ty t) { complete_class(t, loc); }};
   for (auto e : args)
