@@ -943,11 +943,13 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     bool repeated_default = false;
   };
   vector<Match> viable;
+  bool explicit_copy = false;
   // [over.ics.rank] Direct binding with added top-level cv is still
   // an exact match. Compare cv only when both sequences bind references.
   auto conversion_rank = [&](Expr argument, Ty parameter,
-                             RankUse use = RankUse::Candidate) {
-    int cost = rank(argument, parameter, user_conversion, use);
+                             RankUse use = RankUse::Candidate,
+                             bool *copy = nullptr) {
+    int cost = rank(argument, parameter, user_conversion, use, copy);
     return standard_rank(cost, argument, parameter);
   };
   // [over.match.oper], [over.match.copy] Align a non-member operator's
@@ -1043,8 +1045,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
           bool copy = !i && f->ctor && f->owner && !args[i]->type &&
                       args[i]->kind == N::Init && param->ref() &&
                       param->elem->plain == f->owner->type;
-          r = conversion_rank(args[i], param,
-                              copy ? RankUse::CopyArgument : use);
+          r = conversion_rank(args[i], param, use,
+                              copy ? &explicit_copy : nullptr);
         }
         if (r >= 99) {
           reject("argument-conversion", int(i));
@@ -1098,7 +1100,8 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   if (viable.empty()) {
     if (probe)
       probe->finish("no-match");
-    return std::unexpected(Rejection{OverloadFailure::NoMatch});
+    return std::unexpected(
+        Rejection{OverloadFailure::NoMatch, nullptr, explicit_copy});
   }
   auto parameter = [&](const Match &m, size_t i) -> Ty {
     if (m.reversed)
@@ -1702,6 +1705,10 @@ Expr Parser::construct(Ty t, Args args, Loc loc, Conversion mode) {
         }
         if (match.error().kind != OverloadFailure::NoMatch)
           resolve(candidates.all(), args, nullptr, loc, name);
+        if (match.error().explicit_copy)
+          diagnostic(args[0]->loc,
+                     "explicit constructor in copy-list-initialization",
+                     "E.init.explicit");
       } else if (mode == Conversion::DirectList)
         restrict_nested_list(t, args, set);
     }

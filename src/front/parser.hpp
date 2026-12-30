@@ -719,9 +719,11 @@ class Parser {
                               const Overloads &constructors);
   Overloads initializer_list_candidates(const string &name, Expr list);
   void restrict_nested_list(Ty type, const Args &items, Overloads &candidates);
-  enum class RankUse { Conversion, Candidate, ContextualBool, CopyArgument };
+  enum class RankUse { Conversion, Candidate, ContextualBool };
+  // For a copy or move parameter, remember when its temporary would
+  // require an explicit constructor. Only diagnose this after ranking.
   int rank(Expr arg, Ty to, bool user_conversion = true,
-           RankUse use = RankUse::Conversion);
+           RankUse use = RankUse::Conversion, bool *explicit_copy = nullptr);
   std::partial_ordering compare_conversions(Expr operand, Ty first, int a,
                                             Ty second, int b,
                                             bool compare_category = true,
@@ -731,6 +733,7 @@ class Parser {
   struct Rejection {
     OverloadFailure kind;
     Function *deleted = nullptr;
+    bool explicit_copy = false;
   };
   using Selection = std::expected<Function *, Rejection>;
   Overloads conversion_candidates(Expr object, Ty target, bool explicit_cast,

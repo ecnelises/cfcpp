@@ -375,7 +375,8 @@ bool Parser::better_standard_conversion(Expr arg, Ty first, Ty second) const {
   return false;
 }
 
-int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
+int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use,
+                 bool *explicit_copy) {
   // [over.best.ics] Keep ambiguous and deleted conversions in the outer
   // candidate set. Type traits still need a usable conversion.
   auto viable = [&](const Selection &s) {
@@ -521,14 +522,16 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
       // copy-list-initialized temporary. Check the selected constructor,
       // including a deleted one, without instantiating its body.
       auto selected = best ? *best : best.error().deleted;
-      if (use == RankUse::CopyArgument && selected && selected->explicit_ctor)
+      if (explicit_copy && selected && selected->explicit_ctor) {
+        *explicit_copy = true;
         return 99;
+      }
       return 4;
     };
     if (!items.empty() || record.default_form == DefaultConstructor::None) {
       auto set = initializer_list_candidates(name, e);
       if (!set.empty())
-        return use == RankUse::CopyArgument ? sequence(set, {e}) : 4;
+        return explicit_copy ? sequence(set, {e}) : 4;
     }
     if (related())
       return rank(single, to, user_conversion, use);

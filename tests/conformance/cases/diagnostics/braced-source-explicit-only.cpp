@@ -1,10 +1,10 @@
 /* cf-test
-purpose = "Reject a temporary copy source that requires an explicit constructor with two arguments."
+purpose = "Reject an explicit copy source selected with a default argument."
 clauses = ["over.match.list", "over.match.ctor"]
 mode = "diagnose"
-code = "E.overload.none"
+code = "E.init.explicit"
 */
-struct Pair {
-  explicit Pair(int, int);
+template<bool direct> struct Pair {
+  explicit(direct) Pair(int, int, int = 0);
 };
-Pair item({6, 7}); // cf-fail
+Pair<true> item({6, 7}); // cf-fail
