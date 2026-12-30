@@ -5,6 +5,68 @@
 namespace cf::backend {
 using namespace ir;
 
+// A block-local value need not have a stack slot. Walk intervals backwards
+// so the next use of a scratch register and the next clobber are both
+// known when selecting a home. Reads precede the destination write, so
+// an interval may end at the instruction starting the next one.
+void Frame::assign_x64(const vector<int> &last, const vector<bool> &permanent) {
+  const auto &code = fn.code;
+  registers.assign(types.size(), -1);
+  int fence = int(code.size());
+  int next[] = {fence, fence, fence, fence};
+  for (int i = fence - 1; i >= 0; --i) {
+    const auto &x = code[i];
+    int v = x.dst;
+    if (v && !permanent[v] && last[v] > i && last[v] <= fence &&
+        !floating(x.type) && x.op != FenvGet && x.op != SaveContext) {
+      int end = last[v];
+      const auto &use = code[end];
+      // Most integer operations consume their first input in RAX.
+      // Their predecessor has already produced the desired value there.
+      if (end == i + 1 && use.args[0] == v &&
+          (use.op == Load || use.op == AtomicLoad || use.op == Store ||
+           use.op == Ret || use.op == Branch || use.op == BitCast ||
+           (use.op >= Cast && use.op <= Ge)))
+        registers[v] = 0;
+      else {
+        // Calls fill R8 and R9 before consuming all operands. R10 and
+        // R11 remain available up to the call (including the indirect
+        // target loaded last), except that a vector result needs its
+        // destination pointer again after the call.
+        int first = 8;
+        if (end == fence) {
+          bool call = use.op == Call || use.op == Indirect;
+          first = call && !use.vector_call.register_result() ? 10 : 12;
+        }
+        for (int reg = first; reg < 12; ++reg)
+          if (end <= next[reg - 8]) {
+            registers[v] = int8_t(reg);
+            next[reg - 8] = i;
+            break;
+          }
+      }
+    }
+    // These sequences use the scratch registers, rely on a memory
+    // operand, or allow control to return from a different frame.
+    switch (x.op) {
+    case Call:
+    case Indirect:
+    case Copy:
+    case Fill:
+    case VaCopy:
+    case SaveContext:
+    case RestoreContext:
+    case X86Cpuid:
+    case X86Timestamp:
+    case FenvSet:
+      fence = i;
+      break;
+    default:
+      break;
+    }
+  }
+}
+
 namespace {
 struct X64 : Encoder {
   using Encoder::Encoder;
@@ -66,8 +128,25 @@ struct X64 : Encoder {
       offset += p.element_size();
     }
   }
-  void get(int v, int reg = ax) { stack(true, reg, frame.value[v]); }
-  void save(int v) { stack(false, ax, frame.value[v]); }
+  void move_gp(int to, int from) {
+    if (to == from)
+      return;
+    rex(true, from, to);
+    out.u8(0x89);
+    modrm(3, from, to);
+  }
+  void get(int v, int reg = ax) {
+    if (frame.registers[v] >= 0)
+      move_gp(reg, frame.registers[v]);
+    else
+      stack(true, reg, frame.value[v]);
+  }
+  void save(int v) {
+    if (frame.registers[v] >= 0)
+      move_gp(frame.registers[v], ax);
+    else
+      stack(false, ax, frame.value[v]);
+  }
   void literal(uint64_t v, int reg = ax) {
     if (v <= UINT32_MAX) {
       rex(false, 0, reg);

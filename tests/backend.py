@@ -278,22 +278,33 @@ def make_suite(tool, loop):
         def test_coff_definition_sections(self):
             # Number of contributions, COFF selection policy and unwind associations.
             code = [dict(op="const", type="i32", id=1, imm=42), dict(op="ret", args=[1])]
-            fn = {"return": "i32", "params": [], "code": code}
-            functions = [dict(fn, name="exported"), dict(fn, name="internal", local=True),
-                         dict(fn, name="shared", weak=True)]
+            # A returned literal needs no stack on x64. Repeat every section
+            # combination with a real, volatile local and a 16-byte frame.
+            local = [dict(op="alloc", type="ptr", id=1, imm=4, extra=4),
+                     dict(op="const", type="i32", id=2, imm=42),
+                     dict(op="store", args=[1, 2], volatile=True),
+                     dict(op="load", type="i32", id=3, args=[1], volatile=True),
+                     dict(op="ret", args=[3])]
             data = [dict(name="global", bytes="01", align=1),
                     dict(name="private", bytes="02", align=1, readonly=True, local=True),
                     dict(name="common", bytes="03", align=1, weak=True)]
             f, d = "-ffunction-sections", "-fdata-sections"
             with tempfile.TemporaryDirectory() as tmp:
                 obj = Path(tmp) / "group.obj"
-                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc", "aarch64-windows"):
+                for target, body, size in (("x86_64-windows-gnu", code, 0),
+                                           ("x86_64-windows-msvc", code, 0),
+                                           ("x86_64-windows-gnu", local, 16),
+                                           ("x86_64-windows-msvc", local, 16),
+                                           ("aarch64-windows", code, 0)):
+                    fn = {"return": "i32", "params": [], "code": body}
+                    functions = [dict(fn, name="exported"), dict(fn, name="internal", local=True),
+                                 dict(fn, name="shared", weak=True)]
                     module = json.dumps(dict(format="cfcpp.ir/1", target=target,
                                              functions=functions, data=data))
                     for flags, text, globals_ in (([f], 2, 0), ([d], 0, 2), ([d, f], 2, 2),
                                                   ([f, d, "-fno-function-sections",
                                                     "-fno-data-sections"], 0, 0)):
-                        with self.subTest(target=target, flags=flags):
+                        with self.subTest(target=target, flags=flags, frame=size):
                             tool("codegen", *flags, "-o", obj, input=module)
                             image = obj.read_bytes()
                             start, count = struct.unpack_from("<II", image, 8)
@@ -313,7 +324,7 @@ def make_suite(tool, loop):
                             self.assertCountEqual([n for n, _, s in selections.values() if s == 2],
                                                   [b".text", b".data"])
                             if target.startswith("x86_64"):
-                                self.check_unwind(image, [16, 16, 16])
+                                self.check_unwind(image, [size] * 3)
                                 for number, (name, _, policy) in selections.items():
                                     if name == b".text" and policy in (1, 2):
                                         linked = [n for n, parent, sel in selections.values()
@@ -751,6 +762,34 @@ int apply(Owner *object, int (Owner::*member)() const) {
                 with self.subTest(change=change):
                     error = tool("opt", "--verify", "-", input=json.dumps(m | change), ok=False)
                     self.assertIn("invalid static lifetime routine", error)
+
+        def test_x64_register_homes(self):
+            # Verify the actual prologue and the unwind records, including
+            # the Windows home area for calls. A value crossing a label,
+            # a call or a context save must not depend on a scratch register.
+            value = dict(op="const", type="i32", id=1, imm=21)
+            result = dict(op="ret", args=[1])
+            examples = {
+                "product": [value, dict(op="const", type="i32", id=2, imm=2),
+                            dict(op="mul", type="i32", id=3, args=[1, 2]),
+                            dict(op="ret", args=[3])],
+                "double_value": [value, dict(op="add", type="i32", id=2, args=[1, 1]),
+                                 dict(op="ret", args=[2])],
+                "across": [value, dict(op="jump", imm=1), dict(op="label", imm=1), result],
+                "restore_env": [dict(op="fenv_get", id=2, type="u64"),
+                                dict(op="fenv_set", args=[2]), value, result],
+                "after_call": [value, dict(op="call", symbol="effect"), result],
+                "after_save": [value, dict(op="addr", id=2, type="ptr", symbol="area"),
+                               dict(op="save_context", id=3, type="i32", args=[2]), result],
+            }
+            functions = [dict(name=name, params=[], code=code, **{"return": "i32"})
+                         for name, code in examples.items()]
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "homes.obj"
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+                    source = json.dumps(dict(format="cfcpp.ir/1", target=target, functions=functions))
+                    tool("codegen", "-o", obj, input=source)
+                    self.check_unwind(obj.read_bytes(), [0, 0, 16, 16, 16, 48])
 
         def test_windows_x64_unwind(self):
             # Cover a saved RBP alone, both sides of the 128 and 512K

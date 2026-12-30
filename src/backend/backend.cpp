@@ -208,6 +208,11 @@ Frame::Frame(const Function &f, Target t)
       if (home[a] != g.which[i])
         permanent[a] = true;
   }
+  if (t.arch == Target::X64)
+    assign_x64(last, permanent);
+  auto stack_home = [&](int v) {
+    return registers.empty() || registers[v] < 0;
+  };
   auto reserve = [&]() {
     int n = bytes;
     bytes += 8;
@@ -220,11 +225,11 @@ Frame::Frame(const Function &f, Target t)
   for (int i = 0; i < int(f.code.size()); ++i) {
     auto &x = f.code[i];
     for (auto a : x.args)
-      if (last[a] == i && !permanent[a]) {
+      if (last[a] == i && !permanent[a] && stack_home(a)) {
         pool.push_back(value[a]);
         last[a] = -1;
       }
-    if (x.dst && !permanent[x.dst]) {
+    if (x.dst && !permanent[x.dst] && stack_home(x.dst)) {
       if (pool.empty())
         value[x.dst] = reserve();
       else {

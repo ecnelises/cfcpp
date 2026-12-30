@@ -162,11 +162,14 @@ struct Frame {
   Signature incoming;
   vector<Type> types;
   vector<int> value, object;
+  // Scratch GP homes for local x64 values. A negative entry uses value.
+  vector<int8_t> registers;
   int bytes = 0;
   int register_save = -1;
   int incoming_save = 0;
   Frame(const Function &f, Target t);
   Signature call(const Inst &x) const;
+  void assign_x64(const vector<int> &last, const vector<bool> &permanent);
 };
 struct Encoder {
   Image &image;

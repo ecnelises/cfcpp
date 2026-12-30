@@ -844,6 +844,45 @@ int main() {
         assert payload.read_bytes() == b"42"
 
 
+def check_x64_scratch_registers(driver, exe, target):
+    # Reuse arguments across an indirect call with register and stack
+    # operands, then keep values live across a block copy and loop edges.
+    program = b"""
+using Word = unsigned long long;
+using Fn = Word(*)(Word, Word, Word, Word, Word, Word, Word, Word);
+Word weigh(Word a, Word b, Word c, Word d, Word e, Word f, Word g, Word h) {
+  return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8;
+}
+Fn volatile target = weigh;
+Word across(Word x) {
+  Word a = x + 1, b = x + 2, c = x + 3, d = x + 4;
+  Word saved = a * b + c * d;
+  Word y = target(d, c, b, a, d, c, b, a);
+  return saved + y + weigh(a, b, c, d, a, b, c, d);
+}
+struct Block { Word data[8]; };
+volatile int input = 3;
+int main() {
+  Word x = input;
+  if (across(x) != 458) return 1;
+  Block a{{x, 4, 5, 6, 7, 8, 9, 10}}, b{};
+  Word before = a.data[0] * a.data[4];
+  b = a;
+  a.data[0] = 0;
+  if (b.data[0] + b.data[7] + before != 34) return 2;
+  int y = input;
+  if ((y + y) * (y + y) + (y * 2) != 42) return 3;
+  Word result = x;
+  for (int i = 0; i != 3; ++i)
+    result = result * 2 + (i == 1 ? 1 : 3);
+  return result == 41 ? 42 : 4;
+}
+"""
+    for level in ("-O0", "-O2"):
+        run(driver, target, "-std=c++20", level, "-o", exe, "-", data=program)
+        run(exe, expected=42)
+
+
 def check(binary):
     driver = binary / "cfcpp.exe"
     host = json.loads(run(driver, "--version", "--json"))["host"]
@@ -895,6 +934,7 @@ int main(int argc, char **argv) {
         if host == "x86_64-windows-gnu":
             check_startup(driver, exe, "--target=x86_64-windows-msvc")
             for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+                check_x64_scratch_registers(driver, exe, "--target=" + target)
                 check_executable_options(driver, exe, "--target=" + target)
                 check_ucrt_string_compare(driver, exe, "--target=" + target)
                 check_ucrt_bounded_strings(driver, exe, "--target=" + target)
