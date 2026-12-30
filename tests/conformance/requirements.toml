@@ -8071,3 +8071,19 @@ support = "partial"
 positive = ["language/anonymous-access-public-using", "language/anonymous-access-private-base-using", "language/anonymous-access-using-pointer", "language/anonymous-access-using-chain"]
 negative = ["diagnostics/anonymous-access-private-using", "diagnostics/anonymous-access-hidden-using", "diagnostics/anonymous-access-protected-decltype", "diagnostics/anonymous-access-protected-sizeof"]
 boundary = ["language/anonymous-access-requires", "language/anonymous-access-decltype"]
+
+[dependent-field-qualified-lookup]
+clause = "temp.dep"
+claim = "Use the substituted naming class for an unevaluated non-static field named by a dependent qualifier, including classes declared later."
+support = "partial"
+positive = ["language/late-qualified-field-requirement", "language/late-qualified-field-union", "language/late-qualified-field-using", "language/late-qualified-field-inherited", "language/late-qualified-field-virtual-base", "language/late-qualified-field-shadow", "language/late-qualified-field-bit-field", "language/late-qualified-field-variable-template", "language/late-qualified-field-overload", "language/late-qualified-field-namespace"]
+negative = ["diagnostics/late-qualified-field-private-decltype"]
+boundary = ["language/late-qualified-field-local-class", "language/late-qualified-field-nested-class", "language/late-qualified-field-template", "language/late-qualified-field-static", "language/late-qualified-field-private", "language/late-qualified-field-protected", "language/late-qualified-field-hidden-base", "language/late-qualified-field-repeated-base", "language/late-qualified-field-absent", "language/late-qualified-field-distinct", "language/late-qualified-field-inherited-union"]
+
+[dependent-field-unevaluated-type]
+clause = "expr.prim.id"
+claim = "Preserve the declared type of the selected field in unevaluated template operands without constructing an object."
+support = "partial"
+positive = ["language/late-qualified-field-decltype", "language/late-qualified-field-sizeof", "language/late-qualified-field-union-decltype", "language/late-qualified-field-using-sizeof", "language/late-qualified-field-virtual-decltype", "language/late-qualified-field-shadow-sizeof", "language/late-qualified-field-body", "language/late-qualified-field-alias", "language/late-qualified-field-local-alias", "language/late-qualified-field-using-alias"]
+negative = ["diagnostics/late-qualified-field-denied-sizeof"]
+boundary = ["language/late-qualified-field-trailing-return", "language/late-qualified-field-address", "language/late-qualified-field-using-address"]

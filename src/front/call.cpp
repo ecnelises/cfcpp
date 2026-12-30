@@ -220,15 +220,22 @@ Expr Parser::named(string name, Loc loc, Record *naming) {
   // member without an object. Preserve the declared type for decltype.
   if (name.contains("::") && (unevaluated || self)) {
     auto id = unqualified(name);
-    auto scope =
-        lookup_type(scope_of(name), false, nullptr, LookupKind::TypeOnly);
+    // A substituted qualifier may name a class declared after the
+    // template definition. Reuse the class resolved by qualified_id.
+    auto scope = naming ? naming->type
+                        : lookup_type(scope_of(name), false, nullptr,
+                                      LookupKind::TypeOnly);
     if (scope && scope->object())
       if (auto base = member_owner(scope->record, id, loc))
         if (auto field = lookup_field(base, id, loc)) {
           if (self && owner && owner->offset_to(scope->record, false) >= 0) {
             auto object = id_expression(self, loc);
-            return member(object, name, loc, true);
+            return member(object, name, loc, true, true, nullptr, scope);
           }
+          if (base != scope->record &&
+              member_offset(scope->record, base, id) < 0)
+            diagnostic(loc, "ambiguous or inaccessible base member",
+                       "E.class.conversion");
           require_access(*field, loc, scope->record);
           if (unevaluated)
             return id_expression(field, loc);
