@@ -8859,3 +8859,25 @@ support = "partial"
 positive = ["language/comparison-result-partial", "language/comparison-result-default", "language/comparison-result-template", "language/comparison-result-nothrow"]
 negative = ["diagnostics/comparison-result-deleted"]
 boundary = ["language/comparison-result-stop"]
+
+[member-parameter-type-enclosing-pack]
+clause = "temp.variadic"
+claim = "Expand packs in the declared types of constant template parameters using the enclosing class bindings and the parameters of the member itself."
+support = "partial"
+positive = ["templates/member-pack-parameter-class", "templates/member-pack-parameter-prefix", "templates/member-pack-parameter-method", "templates/member-pack-parameter-outer", "templates/member-pack-parameter-typename", "templates/member-pack-parameter-trait", "templates/member-pack-parameter-explicit", "templates/member-pack-parameter-alias", "templates/member-pack-parameter-nested", "templates/member-pack-parameter-values", "templates/member-pack-parameter-deep", "templates/member-pack-parameter-external", "templates/member-pack-parameter-twice"]
+boundary = ["templates/member-pack-parameter-empty", "templates/member-pack-parameter-fixed"]
+
+[member-parameter-type-pack-fold]
+clause = "expr.prim.fold"
+claim = "Form unary and binary folds over enclosing packs while substituting the declared type of a constant member template parameter."
+support = "partial"
+positive = ["templates/member-pack-parameter-right", "templates/member-pack-parameter-mixed", "templates/member-pack-parameter-function", "templates/member-pack-parameter-left", "templates/member-pack-parameter-and", "templates/member-pack-parameter-or", "templates/member-pack-parameter-sum"]
+boundary = ["templates/member-pack-parameter-sizeof", "templates/member-pack-parameter-short"]
+
+[member-pack-type-substitution]
+clause = "temp.deduct"
+claim = "Failure to form the constant parameter type through an enclosing pack removes the candidate without changing a viable fallback."
+support = "partial"
+positive = ["templates/member-pack-parameter-viable", "templates/member-pack-parameter-condition", "templates/member-pack-parameter-identity"]
+negative = ["diagnostics/member-pack-parameter-none"]
+boundary = ["templates/member-pack-parameter-fallback", "templates/member-pack-parameter-head", "templates/member-pack-parameter-vacuous"]

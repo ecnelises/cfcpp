@@ -3138,9 +3138,10 @@ Ty TemplateMatch::declared_type(Parser &type, const TemplateParam &param,
     return require_input(param.value_pattern->substitute(
         parser.ctx, head, binding, nullptr, &type));
   }
-  // The type of a parameter following a deduced pack can expand it
-  // independently of any expansion in the function signature.
-  if (!binding.packs.empty())
+  // The declared type may expand a pack from any enclosing header,
+  // even if the current member template has no pack of its own.
+  if (std::ranges::any_of(type.scopes,
+                          [](const Scope &s) { return !s.packs.empty(); }))
     type.expand_packs();
   return type.type_id();
 }
