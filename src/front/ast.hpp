@@ -1115,7 +1115,11 @@ struct Constant {
   int64_t offset = 0;
   uint8_t packing = 0;
 };
-void static_initialize(Context &ctx, Variable &var, bool required);
+// A value produced by immediate invocation need not be the final
+// object of a constexpr definition.
+enum class ConstantPurpose { Definition, Value };
+void static_initialize(Context &ctx, Variable &var, bool required,
+                       ConstantPurpose purpose = ConstantPurpose::Definition);
 std::optional<Constant> try_constant(Context &ctx, Expr expr,
                                      bool required = false);
 uint64_t constant(Context &ctx, Expr expr, std::span<const Expr> setup = {});

@@ -9193,3 +9193,35 @@ support = "partial"
 positive = ["language/literal-object-reference", "language/literal-object-constant-init", "language/literal-object-constant-array"]
 negative = ["diagnostics/literal-object-local", "diagnostics/literal-object-deduced", "diagnostics/literal-object-class-template", "diagnostics/literal-object-member-template", "diagnostics/literal-object-static-member", "diagnostics/literal-object-default-template"]
 boundary = ["language/literal-object-constant-template"]
+
+[constant-destruction-value]
+clause = "dcl.constexpr"
+claim = "Check the destructor selected for each constexpr object against the value that was actually initialized."
+support = "partial"
+positive = ["language/constant-destruction-good", "language/constant-destruction-constructor", "language/constant-destruction-assign", "language/constant-destruction-increment", "language/constant-destruction-automatic"]
+negative = ["diagnostics/constant-destruction-branch", "diagnostics/constant-destruction-zero", "diagnostics/constant-destruction-user-constructor", "diagnostics/constant-destruction-nested-call", "diagnostics/constant-destruction-division", "diagnostics/constant-destruction-overflow", "diagnostics/constant-destruction-bounds", "diagnostics/constant-destruction-throw"]
+boundary = ["language/constant-destruction-constinit", "language/constant-destruction-const", "language/constant-destruction-immediate-value"]
+
+[constant-destruction-storage]
+clause = "dcl.constexpr"
+claim = "Apply the constant destruction requirement across storage durations, references and template instantiations."
+support = "partial"
+positive = ["language/constant-destruction-local", "language/constant-destruction-static", "language/constant-destruction-thread", "language/constant-destruction-temporary", "language/constant-destruction-variable-template", "language/constant-destruction-argument", "language/constant-destruction-immediate-definition"]
+negative = ["diagnostics/constant-destruction-local-variable", "diagnostics/constant-destruction-uncalled", "diagnostics/constant-destruction-block-static", "diagnostics/constant-destruction-thread-local", "diagnostics/constant-destruction-reference-temporary", "diagnostics/constant-destruction-specialization", "diagnostics/constant-destruction-class-template", "diagnostics/constant-destruction-static-member", "diagnostics/constant-destruction-parameter", "diagnostics/constant-destruction-immediate-result"]
+boundary = ["language/constant-destruction-existing-reference", "language/constant-destruction-dependent"]
+
+[constant-destruction-subobjects]
+clause = "dcl.constexpr"
+claim = "Evaluate base, member, union and array destruction in order and retain the original object representation."
+support = "partial"
+positive = ["language/constant-destruction-array", "language/constant-destruction-large-array", "language/constant-destruction-grid", "language/constant-destruction-enclosing", "language/constant-destruction-reverse", "language/constant-destruction-virtual", "language/constant-destruction-active", "language/constant-destruction-union-array"]
+negative = ["diagnostics/constant-destruction-array-element", "diagnostics/constant-destruction-grid-element", "diagnostics/constant-destruction-large-element", "diagnostics/constant-destruction-member", "diagnostics/constant-destruction-base", "diagnostics/constant-destruction-defaulted", "diagnostics/constant-destruction-member-array", "diagnostics/constant-destruction-enclosing-write", "diagnostics/constant-destruction-virtual-write", "diagnostics/constant-destruction-inactive"]
+boundary = ["language/constant-destruction-internal-array"]
+
+[constant-destruction-lifetime]
+clause = "expr.const"
+claim = "Give the object and its non-mutable subobjects lifetimes within hypothetical destruction, preserving pointer identity and checking allocations."
+support = "partial"
+positive = ["language/constant-destruction-self-pointer", "language/constant-destruction-member-pointer", "language/constant-destruction-static-pointer", "language/constant-destruction-scalar-reference", "language/constant-destruction-allocation", "language/constant-destruction-bit-read", "language/constant-destruction-bit-write"]
+negative = ["diagnostics/constant-destruction-leaked", "diagnostics/constant-destruction-mutable-read", "diagnostics/constant-destruction-mutable-write", "diagnostics/constant-destruction-mutable-bit-read", "diagnostics/constant-destruction-mutable-bit-write", "diagnostics/constant-destruction-mutable-array", "diagnostics/constant-destruction-mutable-object", "diagnostics/constant-destruction-nested-mutable", "diagnostics/constant-destruction-mutable-owner", "diagnostics/constant-destruction-mutable-base", "diagnostics/constant-destruction-mutable-variant", "diagnostics/constant-destruction-global-write", "diagnostics/constant-destruction-global-read", "diagnostics/constant-destruction-reference-read"]
+boundary = ["language/constant-destruction-untaken", "language/constant-destruction-address"]

@@ -61,7 +61,7 @@ bool zero_member_pointers(Ty type, bool as_base, int at, const Fill &fill,
   return found;
 }
 bool has_mutable(Ty type);
-string mutable_mask(Ty type);
+string mutable_mask(Ty type, const ir::Data *image = nullptr);
 bool discarded_read(Expr e);
 bool transfer_byte(Ty type);
 struct Lower {

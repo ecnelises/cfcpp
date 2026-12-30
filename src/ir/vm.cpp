@@ -366,7 +366,10 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
     ub("alignment", "misaligned object access");
   // [dcl.type.cv] A bit-field write can share a storage unit with
   // immutable bits. Limit the check to the bits this operation touches.
-  if (!r.writable && (writing || (strict && r.storage == Static))) {
+  bool excluded = r.constant_destruction && !r.mutable_bits.empty() &&
+                  (!storage_only || writing);
+  if (excluded ||
+      (!r.writable && (writing || (strict && r.storage == Static)))) {
     if (r.mutable_bits.empty()) {
       if (writing)
         ub("const", "modification of a read-only object");
@@ -379,7 +382,9 @@ std::pair<VM::Region *, size_t> VM::resolve(Value p, size_t n, bool writing,
         if (i == end / 8)
           accessed &= (1U << (end % 8)) - 1;
         unsigned allowed = uint8_t(r.mutable_bits[off + i]);
-        if (writing && (accessed & ~allowed))
+        if (excluded && (accessed & allowed))
+          error("access to a mutable subobject during constant destruction");
+        if (!r.writable && writing && (accessed & ~allowed))
           ub("const", "modification of a read-only subobject");
         if (strict && r.storage == Static && (accessed & allowed))
           error("access to a mutable static subobject in constant evaluation");
@@ -661,15 +666,18 @@ uint64_t VM::run(const string &name, const vector<uint64_t> &args) try {
           invoke(it->name, {});
   }
   if (strict)
-    for (auto &[p, r] : memory)
-      if (r.storage >= Heap)
-        error("allocation was not released in constant evaluation");
+    check_allocations();
   return status;
 } catch (const ImmediateExit &stop) {
   // _Exit leaves automatic and static objects untouched.
   return stop.status;
 } catch (const RequestedExit &) {
   ub("termination", "recursive program termination");
+}
+void VM::check_allocations() const {
+  for (auto &[p, r] : memory)
+    if (r.storage >= Heap)
+      error("allocation was not released in constant evaluation");
 }
 // The synthesized initializer constructs the result in a caller-owned
 // region. Pointers must survive this evaluation. Export symbol + offset
@@ -678,6 +686,7 @@ string VM::materialize(const string &initializer, Data &dest, string type,
                        size_t stride) {
   if (!strict)
     error("constant evaluator required");
+  materialized = {};
   auto out = alloc(dest.bytes.size(), Automatic);
   out.type = Ptr;
   // This argument has no Alloc instruction of its own. Give the result
@@ -695,10 +704,23 @@ string VM::materialize(const string &initializer, Data &dest, string type,
     }
   }
   invoke(initializer, {out});
-  for (auto &[p, r] : memory)
-    if (r.storage >= Heap)
-      error("allocation was not released in constant evaluation");
-  return export_object(out, dest);
+  check_allocations();
+  auto mask = export_object(out, dest);
+  materialized = out;
+  return mask;
+}
+void VM::destroy_materialized(const string &destructor, string mutable_bits) {
+  if (!strict || !materialized.bits)
+    error("constant destruction requires a materialized object");
+  auto out = materialized;
+  materialized = {};
+  auto &r = memory.at(out.bits);
+  if (!mutable_bits.empty() && mutable_bits.size() != r.bytes.size())
+    error("invalid mutable subobject mask");
+  r.constant_destruction = true;
+  r.mutable_bits = std::move(mutable_bits);
+  invoke(destructor, {out});
+  check_allocations();
 }
 uint64_t VM::local_address(uint64_t id) const {
   for (auto &frame : current->calls | std::views::reverse)

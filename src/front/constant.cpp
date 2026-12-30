@@ -639,7 +639,8 @@ void local_identity(Context &ctx, Variable &var) {
   }
 }
 } // namespace
-void static_initialize(Context &ctx, Variable &var, bool required) {
+void static_initialize(Context &ctx, Variable &var, bool required,
+                       ConstantPurpose purpose) {
   auto init = var.folded ? var.folded : var.init;
   if (!init || var.external)
     return;
@@ -652,8 +653,15 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
     event.row()["method"] = "data";
   }
   auto d = static_storage(var);
+  // [dcl.constexpr], [expr.const] A constexpr destructor declaration
+  // alone cannot establish constant destruction for this particular
+  // object. Even a simple aggregate image may select a failing path.
+  bool check_destruction = required && var.constant &&
+                           purpose == ConstantPurpose::Definition &&
+                           needs_destruction(var.type);
+  bool destroying = false;
   try {
-    if (!data_init(ctx, d, 0, var.type, init)) {
+    if (check_destruction || !data_init(ctx, d, 0, var.type, init)) {
       if (event)
         event.row()["method"] = "vm";
       auto m = evaluation_context(ctx);
@@ -674,21 +682,40 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       evaluator.init(dest, var.type, init);
       evaluator.finish_temps();
       evaluator.b.emit(ir::Ret);
+      if (check_destruction) {
+        Lower cleanup(ctx, m, true);
+        cleanup.out.name = ".Lcf.destroy";
+        cleanup.out.constant = true;
+        cleanup.out.params.push_back(ir::Ptr);
+        cleanup.b.loc = var.loc;
+        cleanup.destroy(cleanup.b.emit(ir::Arg, ir::Ptr), var.type);
+        cleanup.b.emit(ir::Ret);
+        if (event)
+          event.row()["constant_destruction"] = true;
+      }
       complete_evaluation(ctx, m);
       ir::VM vm(m, true);
       vm.cancel = ctx.opt.cancel;
       EvaluationContext evaluation(required);
       evaluation.install(ctx, vm);
-      auto mask = execute(ctx, event, vm, [&] {
-        return vm.materialize(".Lcf.initialize", d, std::move(id), stride);
+      execute(ctx, event, vm, [&] {
+        auto mask = vm.materialize(".Lcf.initialize", d, std::move(id), stride);
+        // Trial evaluation also needs a complete value. The evaluator
+        // masks unknown bits to zero on export, which need not be the
+        // zero-initialized value (e.g. a Microsoft data member pointer).
+        // Leave such objects for static zeroing and dynamic initialization.
+        if (!initialized(var.type, mask, d))
+          fail(var.loc, "uninitialized subobject in constant initializer",
+               "E.constexpr");
+        if (check_destruction) {
+          // Keep the object's identity and the active union members, but
+          // export its initial bytes before running the destructor.
+          destroying = true;
+          vm.destroy_materialized(".Lcf.destroy", mutable_mask(var.type, &d));
+          destroying = false;
+        }
+        return true;
       });
-      // Trial evaluation also needs a complete value. The evaluator
-      // masks unknown bits to zero on export, which need not be the
-      // zero-initialized value (e.g. a Microsoft data member pointer).
-      // Leave such objects for static zeroing and dynamic initialization.
-      if (!initialized(var.type, mask, d))
-        fail(var.loc, "uninitialized subobject in constant initializer",
-             "E.constexpr");
     }
     // A COFF address relocation can name an import slot but cannot
     // dereference it. Leave the initializer for startup in that case.
@@ -715,6 +742,9 @@ void static_initialize(Context &ctx, Variable &var, bool required) {
       }
     }
     event.reject(ex, required ? "failed" : "not-constant");
+    if (destroying)
+      constant_failure(ex, var.loc,
+                       "constant destruction of '" + var.name + "' failed: ");
     if (required)
       constant_failure(ex, var.loc,
                        "constant initialization of '" + var.name +

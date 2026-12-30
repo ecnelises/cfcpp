@@ -92,7 +92,7 @@ Expr evaluate(Context &ctx, Expr e) {
     value.symbol = ".Lcf.immediate." + to_string(ctx.unique++);
     value.constant = value.is_static = true;
     value.init = source;
-    static_initialize(ctx, value, true);
+    static_initialize(ctx, value, true, ConstantPurpose::Value);
     if (stored->ptr() && value.image->fixups.empty()) {
       if (glvalue)
         fail(loc, "invalid constant reference", "E.constexpr");

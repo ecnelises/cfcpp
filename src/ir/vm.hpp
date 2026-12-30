@@ -101,6 +101,9 @@ class VM {
     ByteState initial = Uninitialized;
     uint64_t last_write = 0;
     string mutable_bits;
+    // During hypothetical destruction, only non-mutable subobjects have
+    // lifetimes starting within the evaluation.
+    bool constant_destruction = false;
     size_t new_alignment = 0;
     struct NewObject {
       size_t size;
@@ -271,6 +274,8 @@ class VM {
   vector<const Function *> exit_handlers, quick_exit_handlers;
   uint64_t bind_function(const Function &function);
   std::map<uint64_t, Region> memory;
+  Value materialized{};
+  void check_allocations() const;
   uint32_t rand_state = 1;
   uint64_t next = 0x10000, used = 0, registers = 0;
   size_t library_caller(const Thread &thread) const;
@@ -462,6 +467,9 @@ public:
   uint8_t result_packing = 0;
   string materialize(const string &initializer, Data &dest, string type = {},
                      size_t stride = 0);
+  // Consume the result of the last successful materialization. The
+  // exported image is independent of the storage the destructor sees.
+  void destroy_materialized(const string &destructor, string mutable_bits);
   // Only the compiler's constant evaluator installs this service. No
   // frontend declaration or host address is represented in CFIR.
   std::function<uint64_t(string_view, std::span<const uint64_t>, const Loc &,

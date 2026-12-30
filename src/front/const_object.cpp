@@ -20,19 +20,33 @@ bool has_mutable(Ty t) {
   return false;
 }
 namespace {
-void mark_bits(string &mask, Ty type, size_t at, bool as_base = false) {
+void mark_bits(string &mask, Ty type, size_t at, const ir::Data *image,
+               bool as_base = false) {
   if (type->array()) {
     if (!has_mutable(type->elem))
       return;
     for (int i = 0; i < type->count; ++i)
-      mark_bits(mask, type->elem, at + i * type->elem->size());
+      mark_bits(mask, type->elem, at + i * type->elem->size(), image);
   } else if (type->object()) {
+    // Overlapping union variants can disagree on mutability. Only the
+    // active one has a lifetime in a materialized constant image.
+    Variable *variant = nullptr;
+    if (image && type->record->is_union) {
+      auto active = std::ranges::find_if(image->active, [&](const auto &state) {
+        return state.offset == int(at) && state.type == type->record->name;
+      });
+      if (active == image->active.end() || active->index < 0)
+        return;
+      variant = type->record->fields.at(active->index);
+    }
     for (auto f : type->record->fields) {
+      if (variant && f != variant)
+        continue;
       if (as_base && f->is_virtual_base)
         continue;
       size_t start = at + f->offset;
       if (!f->mutable_field)
-        mark_bits(mask, f->type, start, f->is_base);
+        mark_bits(mask, f->type, start, image, f->is_base);
       else if (f->is_bit_field()) {
         for (int bit = f->bit_shift; bit < f->bit_shift + f->value_bits();
              ++bit)
@@ -43,11 +57,11 @@ void mark_bits(string &mask, Ty type, size_t at, bool as_base = false) {
   }
 }
 } // namespace
-string mutable_mask(Ty type) {
+string mutable_mask(Ty type, const ir::Data *image) {
   if (!has_mutable(type))
     return {};
   string mask(type->size(), '\0');
-  mark_bits(mask, type, 0);
+  mark_bits(mask, type, 0, image);
   return mask;
 }
 void Lower::protect(int p, Ty type) {
