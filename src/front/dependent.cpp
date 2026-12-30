@@ -737,22 +737,16 @@ Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
       acc_declaring = it->second.first;
       member_acc = it->second.second;
     }
-    if (owner->record != declaring) {
-      Record *target_base = declaring;
-      if (auto entry = member_introduction(owner->record, declaring, name)) {
-        target_base = entry->scope;
-        acc_declaring = entry->scope;
-        member_acc = entry->access;
-      }
-      if (!checker.accessible_base(owner->record, target_base))
-        return failure("'" + full + "' is inaccessible through '" +
-                           owner->record->name + "'",
-                       "E.member.access", loc);
+    // Resolve using-declarations and protected friendship in the same
+    // naming class as non-dependent lookup. Keep failures substitutable.
+    try {
+      checker.require_access(acc_declaring, member_acc, full, loc, nullptr,
+                             owner->record);
+    } catch (const Error &error) {
+      if (error.code == "E.member.access")
+        return std::unexpected(error);
+      throw;
     }
-    if (acc_declaring && !checker.accessible(acc_declaring, member_acc))
-      return failure("'" + full + "' is a " + string(access_name(member_acc)) +
-                         " member of '" + acc_declaring->name + "'",
-                     "E.member.access", loc);
   }
   return found;
 }

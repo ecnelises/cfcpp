@@ -789,16 +789,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     Parser probe(ctx, {});
     probe.owner = context;
     probe.fn = function;
-    for (auto &use : accesses) {
-      if (use.lookup && use.declaring && use.lookup != use.declaring &&
-          !probe.accessible_base(use.lookup, use.declaring))
-        diagnostic(use.loc,
-                   "'" + use.name + "' is inaccessible through '" +
-                       use.lookup->name + "'",
-                   "E.member.access");
-      if (use.declaring && !use.declaring->permits(use.access, context, function))
-        require_access(use.declaring, use.access, use.name, use.loc);
-    }
+    for (auto &use : accesses)
+      probe.require_access(use.declaring, use.access, use.name, use.loc,
+                           nullptr, use.lookup);
   };
   if (spec.friend_decl) {
     if (!global || !friend_class)

@@ -212,6 +212,12 @@ void Parser::require_access(Record *declaring, Access access, string_view name,
                      lookup->name + "'",
                  "E.member.access");
   }
+  // [class.access.base] A friend of the naming class (or of an
+  // accessible base on its path to the declaration) can use inherited
+  // protected types and static members. These have no object expression.
+  if (!through && lookup && access == Access::Protected &&
+      accessible(declaring, access, lookup))
+    return;
   if (!accessible(declaring, access, through))
     diagnostic(where,
                "'" + string(name) + "' is a " + string(access_name(access)) +
@@ -310,33 +316,17 @@ void Parser::require_type_access(const string &name, const Loc &loc,
         lookup_record = nullptr;
       }
     }
-    if (lookup_record && declaring && lookup_record != declaring) {
-      Record *target_base = declaring;
-      if (auto entry =
-              member_introduction(lookup_record, declaring, unqualified(path))) {
-        target_base = entry->scope;
-        declaring = entry->scope;
-        access = entry->access;
-      }
-      if (!accessible_base(lookup_record, target_base)) {
-        if (specifier_access && !owner && !fn && !friend_class)
-          specifier_access->push_back(
-              {declaring, access, path, loc, lookup_record});
-        else
-          diagnostic(loc,
-                     "'" + path + "' is inaccessible through '" +
-                         lookup_record->name + "'",
-                     "E.member.access");
-        break;
-      }
-    }
     if (declaring) {
+      // A public name may still traverse a non-public base. Defer that
+      // path with the access specifier until the declarator supplies
+      // the member or friend context.
       if (specifier_access && !owner && !fn && !friend_class &&
-          access != Access::Public)
+          (access != Access::Public ||
+           (lookup_record && lookup_record != declaring)))
         specifier_access->push_back(
             {declaring, access, path, loc, lookup_record});
       else
-        require_access(declaring, access, path, loc);
+        require_access(declaring, access, path, loc, nullptr, lookup_record);
     }
     break;
   }

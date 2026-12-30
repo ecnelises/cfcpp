@@ -8087,3 +8087,19 @@ support = "partial"
 positive = ["language/late-qualified-field-decltype", "language/late-qualified-field-sizeof", "language/late-qualified-field-union-decltype", "language/late-qualified-field-using-sizeof", "language/late-qualified-field-virtual-decltype", "language/late-qualified-field-shadow-sizeof", "language/late-qualified-field-body", "language/late-qualified-field-alias", "language/late-qualified-field-local-alias", "language/late-qualified-field-using-alias"]
 negative = ["diagnostics/late-qualified-field-denied-sizeof"]
 boundary = ["language/late-qualified-field-trailing-return", "language/late-qualified-field-address", "language/late-qualified-field-using-address"]
+
+[friend-inherited-protected-name]
+clause = "class.access.base"
+claim = "Use the naming class and its accessible base paths when a friend names a protected type or static member without an object."
+support = "partial"
+positive = ["language/friend-protected-name-type", "language/friend-protected-name-nested", "language/friend-protected-name-data", "language/friend-protected-name-function", "language/friend-protected-name-enum", "language/friend-protected-name-private-base", "language/friend-protected-name-private-using", "language/friend-protected-name-alias", "language/friend-protected-name-field-type", "language/friend-protected-name-further", "language/friend-protected-name-friend-function", "language/friend-protected-name-function-pointer", "language/friend-protected-name-data-pointer"]
+negative = ["diagnostics/friend-protected-name-base-pointer", "diagnostics/friend-protected-name-base-object", "diagnostics/friend-protected-name-sibling", "diagnostics/friend-protected-name-private-type", "diagnostics/friend-protected-name-private-function", "diagnostics/friend-protected-name-unrelated", "diagnostics/friend-protected-name-private-derived", "diagnostics/friend-protected-name-private-middle"]
+boundary = ["language/friend-protected-name-repeated", "language/friend-protected-name-nested-friend", "language/friend-protected-name-qualified-object", "language/friend-protected-name-pointer"]
+
+[friend-dependent-protected-type]
+clause = "class.friend"
+claim = "Retain the effective class or function friendship when a dependent name is substituted or checked after the declarator."
+support = "partial"
+positive = ["language/friend-protected-name-leading-return", "language/friend-protected-name-leading-nested", "language/friend-protected-name-out-of-line-object", "language/friend-protected-name-leading-friend", "language/friend-protected-name-primary", "language/friend-protected-name-specialization", "language/friend-protected-name-nested-specialization", "language/friend-protected-name-function-template"]
+negative = ["diagnostics/friend-protected-name-leading-ordinary", "diagnostics/friend-protected-name-leading-nonfriend", "diagnostics/friend-protected-name-nonfriend-object", "diagnostics/friend-protected-name-other-qualifier", "diagnostics/friend-protected-name-other-specialization"]
+boundary = ["language/friend-protected-name-type-requirement", "language/friend-protected-name-selected"]
