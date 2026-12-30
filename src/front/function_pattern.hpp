@@ -2,6 +2,7 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+struct TemplateMatch;
 bool pack_query(std::span<const Token> pattern, size_t index);
 bool expands_parameter(const Tokens &parameter);
 inline bool expands_parameter_list(const vector<Tokens> &parameters) {
@@ -25,5 +26,6 @@ struct FunctionPattern {
   FunctionQualifiers qualifiers;
   vector<Tokens> parameters;
   static std::optional<FunctionPattern> parse(const Tokens &form);
+  bool has_deducible_parameter(const TemplateMatch &match) const;
 };
 } // namespace cf::front

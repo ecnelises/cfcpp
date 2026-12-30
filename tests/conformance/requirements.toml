@@ -7742,3 +7742,19 @@ support = "partial"
 positive = ["templates/dependent-enum-scope-imported", "templates/dependent-enum-scope-namespace-call", "templates/dependent-enum-scope-constraint", "templates/dependent-enum-scope-decltype-default", "templates/dependent-enum-scope-absolute-using", "templates/dependent-enum-scope-unscoped-overload", "templates/dependent-enum-scope-unscoped-type", "templates/dependent-enum-scope-and", "templates/dependent-enum-scope-explicit-template", "templates/dependent-enum-scope-fully-qualified", "templates/dependent-enum-scope-defined-after"]
 negative = ["diagnostics/dependent-enum-scope-removed"]
 boundary = ["templates/dependent-enum-scope-unavailable-trait", "templates/dependent-enum-scope-unconstrained"]
+
+[function-pointer-nondeduced-components]
+clause = "temp.deduct.type"
+claim = "Treat a function parameter as non-deduced when every template parameter in its function type occurs in a non-deduced context, and check conversion after substitution."
+support = "partial"
+positive = ["templates/nondeduced-callback-nested-type", "templates/nondeduced-callback-stored", "templates/nondeduced-callback-generic", "templates/nondeduced-callback-partial-owner", "templates/nondeduced-callback-alias", "templates/nondeduced-callback-alias-generic", "templates/nondeduced-callback-traits", "templates/nondeduced-callback-traits-variable", "templates/nondeduced-callback-comparator", "templates/nondeduced-callback-return-type", "templates/nondeduced-callback-nonthrowing", "templates/nondeduced-callback-decltype", "templates/nondeduced-callback-nested-pointer", "templates/nondeduced-callback-generic-both", "templates/nondeduced-callback-constrained-lambda"]
+negative = ["diagnostics/nondeduced-callback-missing-source", "diagnostics/nondeduced-callback-stateful", "diagnostics/nondeduced-callback-incompatible", "diagnostics/nondeduced-callback-function-reference", "diagnostics/nondeduced-callback-wrong-return", "diagnostics/nondeduced-callback-throwing", "diagnostics/nondeduced-callback-generic-result"]
+boundary = ["templates/nondeduced-callback-already-function", "templates/nondeduced-callback-explicit", "templates/nondeduced-callback-default"]
+
+[function-pointer-nondeduced-conversions]
+clause = "temp.deduct.call"
+claim = "Allow ordinary conversions to a substituted function pointer regardless of argument order, while retaining deductions from other components of the same function type."
+support = "partial"
+positive = ["templates/nondeduced-callback-conversion", "templates/nondeduced-callback-later-deduction", "templates/nondeduced-callback-null-pointer", "templates/nondeduced-callback-pointer-alias", "templates/nondeduced-callback-dependent-result", "templates/nondeduced-callback-const-reference", "templates/nondeduced-callback-rvalue-reference", "templates/nondeduced-callback-noexcept"]
+negative = ["diagnostics/nondeduced-callback-direct-type", "diagnostics/nondeduced-callback-direct-generic", "diagnostics/nondeduced-callback-deduced-conversion", "diagnostics/nondeduced-callback-deducible-parameter", "diagnostics/nondeduced-callback-deducible-result", "diagnostics/nondeduced-callback-mixed-parameters", "diagnostics/nondeduced-callback-exception-component", "diagnostics/nondeduced-callback-ellipsis", "diagnostics/nondeduced-callback-explicit-conversion", "diagnostics/nondeduced-callback-deleted-conversion"]
+boundary = ["templates/nondeduced-callback-decayed-lambda", "templates/nondeduced-callback-fixed-argument", "templates/nondeduced-callback-exception-deduction", "templates/nondeduced-callback-member-owner"]

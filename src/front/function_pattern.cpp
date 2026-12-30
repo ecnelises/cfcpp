@@ -455,6 +455,10 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
   auto fn = FunctionPattern::parse(form);
   if (!fn)
     return {};
+  // When every occurrence is non-deduced, a conversion to the
+  // substituted function pointer is considered by overload resolution.
+  if (use == Use::Call && !fn->has_deducible_parameter(*this))
+    return true;
   if (!fn->qualifiers.variadic && fn->parameters.size() == 1 &&
       void_parameter(parser.ctx, def, fn->parameters.front()))
     fn->parameters.clear();

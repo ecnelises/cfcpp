@@ -573,6 +573,28 @@ struct Correspondence {
 };
 } // namespace
 
+// [temp.deduct.type] If a function type mentions template parameters
+// only in non-deduced contexts, the call supplies no deductions from
+// this argument. Use the same decomposition as partial ordering so that
+// aliases, member classes and exception specifications agree.
+bool FunctionPattern::has_deducible_parameter(
+    const TemplateMatch &match) const {
+  auto type = function_type(match, *this, 0, true, 0);
+  if (!type)
+    return true; // Let structural deduction handle unsupported patterns.
+  auto deducible = [](auto &&visit, const Pattern &p) -> bool {
+    if (p.nondeduced)
+      return false;
+    if (p.parameter)
+      return true;
+    for (auto &arg : p.arguments)
+      if (visit(visit, arg))
+        return true;
+    return false;
+  };
+  return deducible(deducible, *type);
+}
+
 bool constraint_parameters(Parser &parser, const Template &first,
                            const Template &second, vector<size_t> *reorder) {
   size_t n = first.params.size();
