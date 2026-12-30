@@ -681,11 +681,11 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
 namespace {
 // Imports translate recursively in the same context. Each unit owns its
 // requests and finishes them before publishing its declaration image.
-struct UnitMembers {
-  Context::DeferredMembers members;
-  Context::DeferredMembers *&active;
-  Context::DeferredMembers *parent = std::exchange(active, &members);
-  ~UnitMembers() { active = parent; }
+struct UnitInstantiations {
+  Context::DeferredInstantiations bodies;
+  Context::DeferredInstantiations *&active;
+  Context::DeferredInstantiations *parent = std::exchange(active, &bodies);
+  ~UnitInstantiations() { active = parent; }
 };
 } // namespace
 
@@ -693,22 +693,26 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
                             bool semantic) {
   observed_exports.clear();
   boundary.reset();
-  auto finish_members = [&](Parser &parser, UnitMembers &pending) {
+  auto instantiate = [&](Parser &parser, UnitInstantiations &pending) {
     // At the final point, nested requests must be checked immediately,
     // including a use whose argument never became complete.
-    ctx.deferred_members = nullptr;
-    for (auto &[method, loc] : pending.members)
-      parser.require_body(method, loc);
-    pending.members.clear();
-    ctx.deferred_members = &pending.members;
+    ctx.deferred_instantiations = nullptr;
+    for (auto &[function, loc, cause] : pending.bodies.requests) {
+      ScopedSemanticCause resume{ctx.observations.cause};
+      ctx.observations.cause = cause;
+      parser.require_body(function, loc);
+    }
+    pending.bodies.requests.clear();
+    pending.bodies.queued.clear();
+    ctx.deferred_instantiations = &pending.bodies;
   };
   if (root.directives.empty()) {
-    UnitMembers pending{{}, ctx.deferred_members};
+    UnitInstantiations pending{{}, ctx.deferred_instantiations};
     Parser parser(ctx, root.tokens);
     if (opt.track_definitions())
       parser.definitions = &definitions;
     parser.translation_unit();
-    finish_members(parser, pending);
+    instantiate(parser, pending);
     finish_immediate_signatures(ctx);
     if (parser.definitions)
       definitions.finish_unit(ctx);
@@ -722,7 +726,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
                    const ModuleUnit &unit) -> const PublicNames & {
     if (auto it = views.find(&unit); it != views.end())
       return it->second;
-    UnitMembers pending{{}, ctx.deferred_members};
+    UnitInstantiations pending{{}, ctx.deferred_instantiations};
     ModuleScope scope;
     Parser parser(ctx, {});
     bool imported = &unit != &root;
@@ -828,7 +832,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
         // Later definitions in the private fragment must not update the
         // recorded layout or declarations observed by an importer.
         access.current = scope.prefix;
-        finish_members(parser, pending);
+        instantiate(parser, pending);
         snapshot();
         scope.private_fragment = true;
         for (auto &f : ctx.functions)
@@ -861,7 +865,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     access.current = scope.prefix;
     if (unit.declarations)
       unit.declarations->restore(ctx, scope);
-    finish_members(parser, pending);
+    instantiate(parser, pending);
     if (!scope.private_fragment)
       snapshot();
     return views.emplace(&unit, std::move(scope.published)).first->second;

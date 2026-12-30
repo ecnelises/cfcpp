@@ -2605,35 +2605,6 @@ void Parser::skip_ctor_initializers() {
   }
 }
 namespace {
-// A class with a reachable definition may merely be waiting for layout.
-// Only defer for a genuine forward declaration, such as a container
-// element type defined after a non-template inline member function.
-bool incomplete_argument(const Context &ctx, const Record *owner,
-                         const DelayedBody &body) {
-  auto incomplete = [&](Ty type) {
-    return type && type->object() && !type->record->complete &&
-           !ctx.pending_classes.contains(type->plain) &&
-           !ctx.pending_member_classes.contains(type->plain);
-  };
-  for (auto r = owner; r; r = r->enclosing) {
-    auto specialization = ctx.instances.find(r->type);
-    if (specialization != ctx.instances.end())
-      for (auto &arg : specialization->second.args)
-        if (incomplete(arg.type))
-          return true;
-  }
-  // A partial specialization can bind the incomplete element itself,
-  // even though the primary argument is a complete pointer type.
-  for (auto &scope : body.scopes)
-    if (auto head = scope.parameter_head)
-      for (auto &param : head->params)
-        if (param.type)
-          if (auto it = scope.names.find(param.name);
-              it != scope.names.end() && incomplete(it->second))
-            return true;
-  return false;
-}
-
 // A first-declaration defaulted constructor can be constexpr even when
 // its implicit base or member initialization cannot be constant-evaluated.
 // In a discarded statement the latter needs no constructor definition.
@@ -2719,17 +2690,19 @@ void Parser::require_body(Function *f, const Loc &use) {
     return;
   }
   const auto &pending = ctx.delayed.at(f);
-  // [temp.point, temp.inst] A non-constexpr member specialization with
-  // a known return type need not have its body instantiated at the call.
-  // Record the use now, so a later explicit specialization is still late.
-  if (ctx.deferred_members && f->instantiated && f->owner && !f->constant &&
+  // [temp.point, temp.inst] The signature and overload choice are fixed
+  // at the call. An implicitly instantiated runtime definition can use
+  // the final instantiation point in this unit. A dependent call can
+  // require a specialization that is incomplete even when every argument
+  // of the outer function and enclosing class is already complete.
+  // Record the use now so a later explicit specialization is still late.
+  if (ctx.deferred_instantiations && f->instantiated && !f->constant &&
       !f->immediate && !f->is_virtual && !f->explicit_specialization &&
       f->instantiation == Instantiation::Implicit &&
       !f->result->placeholder() &&
-      (pending.semantic_def || !pending.tokens.empty()) &&
-      incomplete_argument(ctx, f->owner, pending)) {
+      (pending.semantic_def || !pending.tokens.empty())) {
     request();
-    ctx.deferred_members->emplace_back(f, use);
+    ctx.deferred_instantiations->request(f, use, ctx.observations.cause);
     return;
   }
   SemanticEvent demand(ctx, f->instantiated ? "template.body" : "", "temp.inst",

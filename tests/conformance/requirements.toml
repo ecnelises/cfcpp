@@ -8454,3 +8454,27 @@ claim = "Complete selected constructor and assignment argument conversions in th
 support = "partial"
 positive = ["language/rank-base-trait-copy", "language/rank-base-trait-move", "language/rank-base-trait-nothrow", "language/rank-base-trait-diamond", "language/rank-base-trait-diamond-move", "language/rank-base-trait-assign-ref", "language/rank-base-trait-assign-ptr", "language/rank-base-trait-assign-value", "language/rank-base-trait-assign-member", "language/rank-base-trait-assign-ambiguous", "language/rank-base-trait-virtual-member", "language/rank-base-trait-written-copy"]
 boundary = ["language/rank-base-trait-user-ctor", "language/rank-base-trait-template-ctor", "language/rank-base-trait-direct-assignment", "language/rank-base-trait-mixed", "language/rank-base-trait-mixed-ref", "language/rank-base-trait-valid-member"]
+
+[final-instantiation-function-uses]
+clause = "temp.point"
+claim = "Finish implicit runtime function specializations in their translation unit, keeping the original uses, overload selection and declared result types."
+support = "partial"
+positive = ["language/final-point-static-field", "language/final-point-self", "language/final-point-pointer", "language/final-point-pointer-self", "language/final-point-nested-demand", "language/final-point-nested-self", "language/final-point-address", "language/final-point-target", "language/final-point-pack", "language/final-point-alias", "language/final-point-layout", "language/final-point-repeated", "language/final-point-forward", "language/final-point-declared", "language/final-point-pack-definition"]
+negative = ["diagnostics/final-point-missing", "diagnostics/final-point-address-missing", "diagnostics/final-point-alias-missing", "diagnostics/final-point-size-missing", "diagnostics/final-point-indirect-missing", "diagnostics/final-point-repeated-missing"]
+boundary = ["language/final-point-unused", "language/final-point-ordinary-body", "language/final-point-fallback"]
+
+[final-instantiation-member-uses]
+clause = "temp.inst"
+claim = "Handle member and constructor specialization requests through the enclosing unit while preserving declaration-time requirements."
+support = "partial"
+positive = ["language/final-point-static-member", "language/final-point-member-template", "language/final-point-nested-template", "language/final-point-constructor", "language/final-point-constructor-self", "language/final-point-out-of-line", "language/final-point-constructor-specialization", "language/final-point-member-initializer", "language/final-point-default"]
+negative = ["diagnostics/final-point-member-missing", "diagnostics/final-point-nested-missing", "diagnostics/final-point-constructor-missing", "diagnostics/final-point-deduced-result", "diagnostics/final-point-noexcept-use", "diagnostics/final-point-constexpr-use", "diagnostics/final-point-assertion", "diagnostics/final-point-lambda"]
+boundary = ["language/final-point-return-ready", "language/final-point-noexcept-ready", "language/final-point-constexpr-ready"]
+
+[final-instantiation-lookup]
+clause = "temp.dep.candidate"
+claim = "Preserve the definition-time ordinary candidates and original overload selection while considering associated declarations at instantiation."
+support = "partial"
+positive = ["language/final-point-adl", "language/final-point-friend", "language/final-point-adl-better", "language/final-point-friend-better", "language/final-point-ordinary", "language/final-point-early-choice"]
+negative = ["diagnostics/final-point-nondependent", "diagnostics/final-point-no-adl", "diagnostics/final-point-friend-missing", "diagnostics/final-point-late", "diagnostics/final-point-late-member", "diagnostics/final-point-late-static"]
+boundary = ["language/final-point-default-specialization", "language/final-point-initializer-specialization"]

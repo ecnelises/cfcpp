@@ -983,10 +983,24 @@ struct Context {
   vector<ActiveConstraint> active_constraints;
   std::unordered_map<Function *, DelayedBody> delayed;
   Overloads *pending_bodies = nullptr;
-  // Member bodies whose enclosing template has incomplete arguments can
-  // use the final point of instantiation in this translation unit.
-  using DeferredMembers = vector<std::pair<Function *, Loc>>;
-  DeferredMembers *deferred_members = nullptr;
+  // Each translation unit owns the implicit definitions requested at
+  // its final instantiation point. Preserve the first use for diagnostics
+  // and demand order, even for repeated calls in a single expression.
+  struct DeferredInstantiations {
+    struct Request {
+      Function *function;
+      Loc use;
+      SemanticCause cause;
+    };
+    vector<Request> requests;
+    std::unordered_set<Function *> queued;
+
+    void request(Function *f, const Loc &use, SemanticCause cause) {
+      if (queued.insert(f).second)
+        requests.push_back({f, use, cause});
+    }
+  };
+  DeferredInstantiations *deferred_instantiations = nullptr;
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;

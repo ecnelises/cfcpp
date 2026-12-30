@@ -1480,6 +1480,26 @@ int main(){ int32_t n = -42; assert(++n); if(true and n < 0) printf("%d", abs(n)
                     self.assertEqual(Path(note["location"]["file"]).name, header)
                     self.assertGreater(note["location"]["line"], 0)
 
+        def test_final_instantiation_diagnostics(self):
+            source = """template<class T> int inner() { return T::value; }
+template<class T> int read() { return inner<T>(); }
+struct Use {
+  struct Key;
+  inline static int a = read<Key>();
+  inline static int b = read<Key>();
+};
+"""
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = [f"-std=c++{year}", "--json", "-"]
+                    problem = json.loads(tool("check", *flags, ok=False, input=source))
+                    self.assertEqual(problem["code"], "E.lookup.name")
+                    uses = [(note["location"]["line"], note["message"])
+                            for note in problem["notes"] if "instantiation of" in note["message"]]
+                    self.assertEqual([line for line, _ in uses], [2, 5])
+                    self.assertIn("inner", uses[0][1])
+                    self.assertIn("read", uses[1][1])
+
         def test_virtual_owner_requires_complete_delete(self):
             source = """#include <memory>
 struct Resource;

@@ -9,8 +9,7 @@ SemanticEvent::SemanticEvent(Context &ctx, string_view kind, string_view rule,
   if (!ctx.opt.semantics || kind.empty() || ctx.opt.semantics->full())
     return;
   log = ctx.opt.semantics;
-  parent = state.parent;
-  tentative = state.tentative;
+  auto [parent, tentative] = state.cause;
   Json info{{"phase", "frontend"},
             {"unit", state.unit},
             {"kind", kind},
@@ -34,15 +33,8 @@ SemanticEvent::SemanticEvent(Context &ctx, string_view kind, string_view rule,
         info["definition"] = token.loc.json();
     }
   }
-  state.parent = id = log->record(std::move(info));
-  state.tentative = tentative || trial;
-}
-
-SemanticEvent::~SemanticEvent() {
-  if (log) {
-    state.parent = parent;
-    state.tentative = tentative;
-  }
+  id = log->record(std::move(info));
+  state.cause = {id, tentative || trial};
 }
 
 void SemanticEvent::identify(unsigned &identity) {

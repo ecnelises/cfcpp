@@ -174,6 +174,62 @@ int read_key(View<Key>& view) { return view.read(); }
                                complete)
                     self.check_result(*flags, "handles.cppm", "use.cpp")
 
+        def test_function_instantiation_boundaries(self):
+            prefix = """export module fields;
+struct Key {};
+template<class T> struct Traits;
+template<class T> int read() { return Traits<T>::value; }
+"""
+            use = "int answer() { return read<Key>(); }\n"
+            complete = "template<> struct Traits<Key> { static constexpr int value = 42; };\n"
+            private = "module :private;\n"
+            self.write("use.cpp", "import fields;\nint main(){return answer();}")
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = ("--target=vm", f"-std=c++{year}")
+                    interface = prefix + "export " + use
+                    self.write("fields.cppm", interface + complete + private)
+                    self.check_result(*flags, "fields.cppm", "use.cpp")
+                    self.write("fields.cppm", interface + private + complete)
+                    error = self.diagnostic("E.lookup.name", *flags, "--precompile", "fields.cppm")
+                    self.assertIn("complete class", error["message"])
+                    self.assertEqual(error["location"]["line"], 4)
+                    self.assertEqual(error["notes"][0]["location"]["line"], 5)
+                    self.write("fields.cppm", interface)
+                    error = self.diagnostic("E.lookup.name", *flags, "-fsyntax-only",
+                                            "fields.cppm", "use.cpp")
+                    self.assertIn("complete class", error["message"])
+                    self.write("fields.cppm", prefix + "export int answer();\n" +
+                               private + use + complete)
+                    self.check_result(*flags, "fields.cppm", "use.cpp")
+
+        def test_imported_function_instantiation(self):
+            source = """export module fields;
+export template<class T> int read(T*) { return T::value; }
+"""
+            consumer = """import fields;
+struct Use {
+  struct Key;
+  inline static int value = read((Key*)0);
+  struct Key { static constexpr int value = 42; };
+};
+int main() { return Use::value; }
+"""
+            self.write("use.cpp", consumer)
+            self.write("bad.cpp", consumer.replace(
+                "struct Key { static constexpr int value = 42; };", ""))
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = ("--target=vm", f"-std=c++{year}")
+                    self.write("fields.cppm", source)
+                    self.check_result(*flags, "fields.cppm", "use.cpp")
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                "fields.cppm", "-o", "fields.cfmi")
+                    (self.path / "fields.cppm").unlink()
+                    imported = (*flags, "--module-file=fields.cfmi")
+                    self.check_result(*imported, "use.cpp")
+                    self.diagnostic("E.lookup.name", *imported, "-fsyntax-only", "bad.cpp")
+
         def test_packed_layout(self):
             self.write("packed.cppm", """export module packed;
 #pragma pack(push, 1)
