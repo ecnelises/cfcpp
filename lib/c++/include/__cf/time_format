@@ -67,6 +67,12 @@ template <class Char> struct CalendarWriter {
       put(digits[--i]);
   }
   void zone(const tm &t, bool name) {
+#if defined(_WIN32) && !__STDC_HOSTED__
+    // A Windows tm has no offset or zone name of its own. Without the
+    // CRT both fields are indeterminate, so %z and %Z write no characters.
+    (void)t;
+    (void)name;
+#else
     if (t.tm_isdst < 0)
       return;
 #if defined(_WIN32)
@@ -94,6 +100,7 @@ template <class Char> struct CalendarWriter {
       offset = -offset;
     number(offset / 3600);
     number(offset / 60 % 60);
+#endif
   }
   template <class C> void format(const C *s, const tm &t) {
     while (*s && used < size) {

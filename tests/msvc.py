@@ -502,6 +502,8 @@ if __name__ == "__main__":
     print("8 mixed x64 CPUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_specialization.cpp")
     print("8 mixed x64 member specialization executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_time.cpp")
+    print("8 mixed x64 C time structure executions passed")
     check(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed x64 C++ executions passed")
     check_module_linkage(args.compiler.resolve(), args.reference)

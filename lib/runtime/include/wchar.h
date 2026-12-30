@@ -5,7 +5,6 @@ using std::size_t;
 using std::mbstate_t;
 using std::wint_t;
 using std::FILE;
-using std::tm;
 using std::wcslen;
 using std::wmemset;
 using std::wmemcpy;

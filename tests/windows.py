@@ -331,6 +331,43 @@ int main() {
             run(driver, target, opt, flag, "-o", exe, "-", data=source)
             run(exe, expected=42)
 
+    calendar = br"""
+#include <cwchar>
+#include <ctime>
+int main() {
+  tm date{};
+  date.tm_year = 124;
+  date.tm_mon = 1;
+  date.tm_mday = 29;
+  wchar_t wide[32];
+  char text[32];
+  date.tm_isdst = -1;
+  if (std::wcsftime(wide, 32, L"%F[%z%Z]", &date) != 12 ||
+      std::wcscmp(wide, L"2024-02-29[]"))
+    return 1;
+  date.tm_isdst = 0;
+  auto n = std::strftime(text, 32, "[%z]", &date);
+#if __STDC_HOSTED__
+  if (n != 7 || (text[1] != '+' && text[1] != '-') || text[6] != ']')
+    return 2;
+  if (std::wcsftime(wide, 32, L"[%z]", &date) != n)
+    return 3;
+  for (unsigned i = 0; i < n; ++i)
+    if (wide[i] != text[i]) return 4;
+#else
+  if (n != 2 || text[0] != '[' || text[1] != ']' ||
+      std::wcsftime(wide, 32, L"%Y[%z%Z]", &date) != 6 ||
+      std::wcscmp(wide, L"2024[]"))
+    return 5;
+#endif
+  return 42;
+}
+"""
+    for level in ("-O0", "-O2"):
+        for profile in ([], ["-ffreestanding"]):
+            run(driver, target, level, *profile, "-o", exe, "-", data=calendar)
+            run(exe, expected=42)
+
 
 def check_ucrt_descriptors(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi" / "windows_descriptors.cpp"

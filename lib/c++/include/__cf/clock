@@ -19,10 +19,19 @@ using clock_t = unsigned long;
 using time_t = long;
 using clock_t = long;
 #endif
+} // namespace std
+
+// The CRT declares these tags at global scope. Preserve that identity in
+// C++ signatures, including when another header has already declared them.
+struct tm;
 struct timespec {
-  time_t tv_sec;
+  std::time_t tv_sec;
   long tv_nsec;
 };
+
+namespace std {
+using ::timespec;
+using ::tm;
 
 namespace __cf {
 #if defined(_WIN32)

@@ -17,7 +17,6 @@
 #define TIME_MONOTONIC 2
 #endif
 
-namespace std {
 struct tm {
   int tm_sec;
   int tm_min;
@@ -34,6 +33,7 @@ struct tm {
 #endif
 };
 
+namespace std {
 extern "C" clock_t clock();
 namespace __cf {
 inline bool write_utc(time_t seconds, tm *out) {

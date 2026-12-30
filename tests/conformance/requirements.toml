@@ -8279,3 +8279,11 @@ support = "partial"
 positive = ["library/virtual-owner-resource", "library/virtual-owner-resources", "library/virtual-owner-resource-base", "library/virtual-owner-custom-resource"]
 negative = ["diagnostics/virtual-owner-incomplete-resource"]
 boundary = ["library/virtual-owner-explicit-destructor", "library/virtual-owner-defaulted-resource", "library/virtual-owner-opaque-deleter"]
+
+[time-header-type-identity]
+clause = "ctime.syn"
+claim = "Preserve one tm and timespec type across the C and C++ time headers and use each type in declarations, calls and overload resolution."
+support = "partial"
+positive = ["library/ctime-tag-tm-c-first", "library/ctime-tag-tm-cpp-first", "library/ctime-tag-timespec-c-first", "library/ctime-tag-timespec-cpp-first", "library/ctime-tag-array", "library/ctime-tag-function-pointer", "library/ctime-tag-struct-return", "library/ctime-tag-overload"]
+negative = ["diagnostics/ctime-tag-duplicate-tm", "diagnostics/ctime-tag-duplicate-timespec", "diagnostics/ctime-tag-unrelated", "diagnostics/ctime-tag-duplicate-tag"]
+boundary = ["library/ctime-tag-redeclare-tm", "library/ctime-tag-redeclare-timespec", "library/ctime-tag-wide-c-first", "library/ctime-tag-field-types", "library/ctime-tag-shadow", "library/ctime-tag-wide-format"]
