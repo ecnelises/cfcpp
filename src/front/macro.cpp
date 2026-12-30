@@ -1,3 +1,4 @@
+#include "front/floating_builtin.hpp"
 #include "front/pp.hpp"
 #include "front/predefined.hpp"
 #include "front/type_intrinsic.hpp"
@@ -41,7 +42,8 @@ bool builtin_expression(string_view name, Target target) {
                                    "__builtin_offsetof",
                                    "__builtin_trap",
                                    "__builtin_unreachable"};
-  return sync_builtin(name) || builtin_type_template(name) ||
+  return floating_builtin(name) || sync_builtin(name) ||
+         builtin_type_template(name) ||
          type_intrinsic(name) != IntrinsicForm::None ||
          std::ranges::find(names, name) != std::end(names);
 }

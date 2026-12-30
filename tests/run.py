@@ -594,6 +594,56 @@ int f(unsigned *p, int *q) { __cpuid(p, 1); __cpuidex(q, 0, 1); return __rdtsc()
         self.assertEqual(instructions(declarations, "-fms-extensions"),
                          ["x86_cpuid", "x86_cpuid", "x86_timestamp", "x86_timestamp"])
 
+    def test_floating_builtins(self):
+        source = r"""
+#if !__has_builtin(__builtin_nan) || !__has_builtin(__builtin_nansf) || !__has_builtin(__builtin_huge_vall)
+#error missing floating point constant
+#endif
+static_assert(__is_same(decltype(__builtin_nanf("")), float));
+static_assert(__is_same(decltype(__builtin_nan("")), double));
+static_assert(__is_same(decltype(__builtin_nanl("")), long double));
+static_assert(__is_same(decltype(__builtin_nansl("")), long double));
+using U = unsigned long long;
+static_assert(__builtin_bit_cast(unsigned, __builtin_inff()) == 0x7f800000u);
+static_assert(__builtin_inf() == __builtin_huge_val());
+static_assert(__builtin_infl() == __builtin_huge_vall());
+static_assert(__builtin_huge_valf() == __builtin_inff());
+static_assert(__builtin_bit_cast(unsigned, __builtin_nanf("0")) == 0x7fc00000u);
+static_assert(__builtin_bit_cast(unsigned, __builtin_nansf("1")) == 0x7f800001u);
+static_assert(__builtin_bit_cast(U, __builtin_nan("05" "2")) == 0x7ff800000000002aULL);
+static_assert(__builtin_bit_cast(U, __builtin_nans("42")) == 0x7ff000000000002aULL);
+#if __SIZEOF_LONG_DOUBLE__ == 8
+static_assert(__builtin_bit_cast(U, __builtin_nanl("0X2A")) == 0x7ff800000000002aULL);
+static_assert(__builtin_bit_cast(U, __builtin_nansl("")) == 0x7ff4000000000000ULL);
+#endif
+static_assert(__builtin_nanl("42") != __builtin_nanl("42"));
+static_assert(__builtin_bit_cast(U, __builtin_nan("18446744073709551615")) ==
+              0x7fffffffffffffffULL);
+float signal_value() { return __builtin_nansf("0x400001"); }
+int main() {
+  auto d = __builtin_nans("");
+  auto zero = __builtin_nansf("0");
+  return __builtin_bit_cast(unsigned, signal_value()) == 0x7f800001 &&
+                 __builtin_bit_cast(unsigned, zero) == 0x7fa00000 &&
+                 __builtin_bit_cast(U, d) == 0x7ff4000000000000ULL
+             ? 42
+             : 1;
+}
+"""
+        for abi in ("gnu", "msvc"):
+            tool("", "--target=x86_64-windows-" + abi, "-fsyntax-only", "-", input=source)
+        for year in (20, 23, 26):
+            for opt in ("-O0", "-O2"):
+                result = tool("", "--run", "--json", "--target=vm", f"-std=c++{year}",
+                              opt, "-", input=source)
+                self.assertEqual(json.loads(result)["result"], 42)
+        for payload in ('1', 's', 'L"0"', 'u8"0"', '"0"_x', '"0x"', '"09"', '"-1"',
+                        '"18446744073709551616"'):
+            text = f'const char *s = ""; auto v = __builtin_nan({payload});'
+            self.assertIn("E.builtin.nan", tool("", "-fsyntax-only", "-", input=text, ok=False))
+        for expr in ("__builtin_inf(1)", "__builtin_nansf()", '__builtin_nanl("", 1)'):
+            tool("", "-fsyntax-only", "-", input=f"auto v = {expr};", ok=False)
+
     def test_ms_integer_suffixes(self):
         source = ROOT / "tests/abi/msvc_literal_width.cpp"
         for abi in ("gnu", "msvc"):

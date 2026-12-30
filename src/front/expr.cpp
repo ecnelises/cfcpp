@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/floating_builtin.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include "front/predefined.hpp"
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -454,6 +456,55 @@ Expr Parser::primary() {
   }
   if (t.kind == Kind::String)
     return string_value();
+  if (auto op = floating_builtin(t.text)) {
+    pop();
+    need("(");
+    using B = FloatingBuiltin;
+    auto kind = op->format == B::Float        ? K::Float
+                : op->format == B::LongDouble ? K::LongDouble
+                                              : K::Double;
+    // Construct target bits directly. Converting a signaling NaN
+    // through the host's floating-point registers can quiet it.
+    bool single = kind == K::Float;
+    uint64_t bits = single ? 0x7f800000ull : 0x7ff0000000000000ull;
+    if (op->value != B::Infinity) {
+      auto loc = peek().loc;
+      if (peek().kind != Kind::String)
+        diagnostic(loc, "NaN payload requires a string literal",
+                   "E.builtin.nan");
+      string payload;
+      do {
+        auto q = decode(pop(), ctx.opt.dialect);
+        if (!q.prefix.empty() || !q.suffix.empty())
+          diagnostic(loc, "expected an ordinary NaN payload string",
+                     "E.builtin.nan");
+        payload += q.bytes;
+      } while (peek().kind == Kind::String);
+      uint64_t value = 0;
+      if (!payload.empty()) {
+        string_view digits = payload;
+        int base = 10;
+        if (digits.starts_with("0x") || digits.starts_with("0X")) {
+          digits.remove_prefix(2);
+          base = 16;
+        } else if (digits.starts_with('0'))
+          base = 8;
+        auto end = digits.data() + digits.size();
+        auto result = std::from_chars(digits.data(), end, value, base);
+        if (result.ec != std::errc{} || result.ptr != end)
+          diagnostic(loc, "invalid numeric NaN payload", "E.builtin.nan");
+      }
+      uint64_t quiet = uint64_t(1) << (single ? 22 : 51);
+      value &= quiet - 1;
+      if (op->value == B::Quiet)
+        value |= quiet;
+      else if (!value)
+        value = quiet >> 1;
+      bits |= value;
+    }
+    need(")");
+    return independent(literal(t.loc, bits, kind));
+  }
   if (take("true") || take("false"))
     return independent(literal(t.loc, t.is("true"), K::Bool));
   if (take("nullptr"))

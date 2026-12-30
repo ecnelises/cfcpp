@@ -19,6 +19,11 @@ ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof",
 # Check these entry points separately, requiring a real source use and a
 # successful translation in every mode. Keep their counts out of the VM.
 SUPPLEMENTAL = {
+    **{name: ("vm", "public extension",
+              f'auto value() {{ return {name}(' + ('"1"' if "nan" in name else "") + '); }\n')
+       for name in ("__builtin_" + operation + suffix
+                    for operation in ("huge_val", "inf", "nan", "nans")
+                    for suffix in ("", "f", "l"))},
     "__builtin_cfcpp_x86_cpuid": ("x86_64-windows-msvc", "target header",
                                   "#include <cpuid.h>\nvoid leaf(int *p) { __cpuid(p, 0); }\n"),
     "__builtin_ia32_rdtsc": ("x86_64-windows-msvc", "target header",
