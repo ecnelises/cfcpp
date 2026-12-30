@@ -489,7 +489,7 @@ void Parser::introduce_template_tags(Template &def, size_t body) {
           declaration.scopes = scopes;
           declaration.module_scope = module_scope;
           declaration.linkage_spec = linkage_spec;
-          auto type = declaration.record(false);
+          auto type = declaration.record(SpecifierUse::Type);
           if (def.record && here.kind == Region::Members && !here.assigned &&
               !type->record->complete && next.id() && i + 2 < text.size() &&
               text[i + 2].is("(")) {

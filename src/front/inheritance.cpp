@@ -42,7 +42,7 @@ void Parser::base_clause(Record *r) {
     Spec spec;
     // [class.derived] The class name in a base-specifier uses
     // type-only lookup, including the name of a simple-template-id.
-    Ty t = specifiers(spec, false, false, LookupKind::TypeOnly);
+    Ty t = specifiers(spec, SpecifierUse::Type, false, LookupKind::TypeOnly);
     auto base = add_base(r, t, loc, access, is_virtual);
     base->dependent_base =
         std::ranges::any_of(std::span(tokens).subspan(first, pos - first),

@@ -179,7 +179,7 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
   }
 }
 
-Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
+Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
                       LookupKind kind) {
   Depth guard(*this);
   bool c = false, v = false, u = false, sg = false, us = false;
@@ -190,7 +190,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
   for (;;) {
     attributes();
     if (is("__declspec") && ctx.opt.target.windows_x64()) {
-      if (!allow_definition)
+      if (use != SpecifierUse::Declaration)
         diagnostic(peek().loc, "__declspec requires a declaration",
                    "E.windows.declspec");
       windows_declspec(spec);
@@ -208,6 +208,13 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
       u = true;
       continue;
     }
+    if (use == SpecifierUse::Alias &&
+        (is("constexpr") || is("consteval") || is("constinit") ||
+         is("extern") || is("inline") || is("virtual") || is("static") ||
+         is("friend") || is("explicit")))
+      diagnostic(peek().loc,
+                 "expected a type specifier in an alias-declaration",
+                 "E.alias.specifier");
     if (take("constexpr")) {
       spec.constant = true;
       continue;
@@ -221,7 +228,7 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
       continue;
     }
     if (is("thread_local")) {
-      if (!allow_definition || spec.thread_storage)
+      if (use != SpecifierUse::Declaration || spec.thread_storage)
         diagnostic(peek().loc, "invalid thread_local specifier",
                    "E.decl.thread");
       pop();
@@ -306,11 +313,11 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
     if (sg || us || longs || shorts)
       break;
     if (is("struct") || is("class") || is("union")) {
-      t = record(allow_definition);
+      t = record(use);
       continue;
     }
     if (is("enum")) {
-      t = enumeration(allow_definition);
+      t = enumeration(use);
       continue;
     }
     if (is("__builtin_cfcpp_type")) {
@@ -378,6 +385,9 @@ Ty Parser::specifiers(Spec &spec, bool allow_definition, bool name_only,
   }
   if (!t)
     t = ty[K::Int];
+  if (use == SpecifierUse::Alias && t->k == K::Deduced)
+    diagnostic(loc, "an alias needs a template argument list",
+               "E.alias.placeholder");
   if ((us && sg) || longs > 2 || shorts > 1 || (longs && shorts) ||
       (sized && (longs || shorts)))
     diagnostic(loc, "conflicting type specifiers");
@@ -436,14 +446,18 @@ Ty Parser::pointer_ops(Ty t) {
   }
   return t;
 }
-Ty Parser::type_id(bool name_only) {
+Ty Parser::type_id(bool name_only, SpecifierUse use) {
   Spec spec;
   auto loc = peek().loc;
-  auto type = declarator(specifiers(spec, false, true), false, true).type;
+  auto type = declarator(specifiers(spec, use, true), false, true).type;
   if (spec.aligned)
     diagnostic(loc, "alignas cannot apply to a type-id", "E.align.target");
   if (spec.mutable_field)
     diagnostic(loc, "mutable in a type-id", "E.decl.mutable");
+  // A trailing return type may have resolved the leading auto.
+  if (use == SpecifierUse::Alias && type->placeholder())
+    diagnostic(loc, "an alias cannot have a deduced type",
+               "E.alias.placeholder");
   if (!name_only)
     complete_class(type, loc);
   return type;
@@ -476,7 +490,7 @@ Vars Parser::parameters(bool &variadic) {
         diagnostic(start, "an explicit object parameter must be first",
                    "E.object.position");
     }
-    Ty base = specifiers(spec, false, true);
+    Ty base = specifiers(spec, SpecifierUse::Type, true);
     if (base->plain == ty.decltype_auto)
       diagnostic(start, "decltype(auto) cannot declare a function parameter",
                  "E.template.placeholder");

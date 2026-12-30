@@ -13,7 +13,7 @@ Record &Context::new_record(const string &name, const Loc &loc) {
   record.type->record = &record;
   return record;
 }
-Ty Parser::record(bool define) {
+Ty Parser::record(SpecifierUse use) {
   auto first_token = pos;
   auto key = pop();
   attributes();
@@ -50,6 +50,11 @@ Ty Parser::record(bool define) {
     attach_annotations(values, nullptr, nullptr, t);
     return t;
   }
+  // [dcl.typedef] An alias has a defining-type-id. A tag followed by
+  // a semicolon here is an elaborated type, not a forward declaration.
+  bool define =
+      use == SpecifierUse::Declaration ||
+      (use == SpecifierUse::Alias && (is("{") || is("final") || is(":")));
   // The definition of a global-module template can have a different
   // lexical prefix from its first declaration. Complete the type already
   // formed for this specialization, including in a replayed class body.
@@ -228,7 +233,9 @@ Ty Parser::record(bool define) {
       return t;
     }
   }
-  finish_record(t, key.loc, unnamed, define, alignment);
+  // An unnamed type in the alias has no implicit anonymous object.
+  finish_record(t, key.loc, unnamed && use != SpecifierUse::Alias, define,
+                alignment);
   if (definitions && define && !unnamed && !fn && !owner &&
       t->record->complete) {
     auto source = std::span(tokens).subspan(first_token, pos - first_token);
@@ -652,7 +659,7 @@ bool fits_enumerator(Ty type, uint64_t n, bool negative) {
          (ir::sign(kind) && int64_t(n) < 0) == negative;
 }
 } // namespace
-Ty Parser::enumeration(bool define) {
+Ty Parser::enumeration(SpecifierUse use) {
   auto first_token = pos;
   auto loc = need("enum").loc;
   bool scoped = take("class") || take("struct");
@@ -681,6 +688,8 @@ Ty Parser::enumeration(bool define) {
       diagnostic(loc, "underlying enum type must be integral", "E.enum.base");
   }
   bool fixed = scoped || explicit_base;
+  bool define = use == SpecifierUse::Declaration ||
+                (use == SpecifierUse::Alias && is("{"));
   bool body = define && is("{");
   if (owner && owner->anonymous_union && define && (body || is(";")))
     diagnostic(loc, "nested enum declaration in an anonymous union",

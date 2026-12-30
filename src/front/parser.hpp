@@ -6,6 +6,7 @@ namespace cf::front {
 // Attributes on a simple-declaration apply to each declarator. Keep
 // their sites until the declaration kind and storage are known.
 enum class DeclTarget { Other, Function, Field, Automatic, Global };
+enum class SpecifierUse { Type, Declaration, Alias };
 struct DeclarationAttributes {
   Loc indeterminate, no_return, no_unique_address, no_inline, allocator,
       select_any;
@@ -375,9 +376,9 @@ class Parser {
   Expr empty(Loc loc) { return ctx.make(N::Empty, loc); }
   bool type_start() const;
   bool decl_start() const;
-  Ty specifiers(Spec &spec, bool allow_definition = false,
+  Ty specifiers(Spec &spec, SpecifierUse use = SpecifierUse::Type,
                 bool name_only = false, LookupKind kind = LookupKind::Ordinary);
-  Ty type_id(bool name_only = false);
+  Ty type_id(bool name_only = false, SpecifierUse use = SpecifierUse::Type);
   Ty enclosed_type();
   int alignment_specifier(const Loc &loc);
   void windows_declspec(Spec &spec, bool class_head = false,
@@ -410,13 +411,13 @@ class Parser {
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false,
                         DeclaratorUse use = DeclaratorUse::Ordinary);
   Vars parameters(bool &variadic);
-  Ty record(bool define);
+  Ty record(SpecifierUse use);
   Spec member_specifiers();
   void conversion_declaration(Spec spec, size_t start);
   bool abbreviated_declaration(const Declarator &d, const Spec &spec,
                                size_t start);
   void skip_ctor_initializers();
-  Ty enumeration(bool define);
+  Ty enumeration(SpecifierUse use);
   // Completing a field or base can schedule virtual bodies in another
   // parser. They require the completed enclosing class in both the
   // semantic and the source paths.

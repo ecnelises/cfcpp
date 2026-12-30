@@ -369,7 +369,7 @@ bool Parser::friend_type(Record &record, Template *pattern) {
       if (!first && !type_start() && !is("[:"))
         diagnostic(loc, "expected a friend type", "E.friend.type");
       Spec spec;
-      type = specifiers(spec, false, true);
+      type = specifiers(spec, SpecifierUse::Type, true);
     }
     if (is("..."))
       diagnostic(peek().loc, "friend expansion requires a parameter pack",

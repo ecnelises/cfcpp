@@ -585,7 +585,7 @@ bool TemplateMatch::convertible(const Tokens &form, Expr argument) const {
   p.owner = def.friend_class ? def.friend_class : def.owner;
   p.template_depth = parser.template_depth;
   Spec spec;
-  auto base = p.specifiers(spec, false, true);
+  auto base = p.specifiers(spec, SpecifierUse::Type, true);
   auto target = p.declarator(base, true).type;
   if (!p.done() && !p.is("="))
     return true;

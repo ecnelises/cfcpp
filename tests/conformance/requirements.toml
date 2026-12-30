@@ -8111,3 +8111,43 @@ support = "partial"
 positive = ["language/default-qualifier-constructor", "language/default-qualifier-parenthesized", "language/default-qualifier-conditional", "language/default-qualifier-following", "language/default-qualifier-method", "language/default-qualifier-unscoped", "language/default-qualifier-member-type", "language/default-qualifier-static-call", "language/default-qualifier-later-member", "language/default-qualifier-alias", "language/default-qualifier-tag", "language/default-qualifier-member-template", "language/default-qualifier-template-constructor", "language/default-qualifier-template-outer", "language/default-qualifier-namespace"]
 negative = ["diagnostics/default-qualifier-self", "diagnostics/default-qualifier-parenthesized-self", "diagnostics/default-qualifier-earlier", "diagnostics/default-qualifier-unused", "diagnostics/default-qualifier-mixed", "diagnostics/default-qualifier-missing", "diagnostics/default-qualifier-unknown"]
 boundary = ["language/default-qualifier-elaborated", "language/default-qualifier-free-function", "language/default-qualifier-sizeof", "language/default-qualifier-decltype", "language/default-qualifier-cast"]
+
+[alias-defining-record]
+clause = "dcl.typedef"
+claim = "Parse defining-type-ids of ordinary alias declarations, including class members, local declarations, abstract declarators and definitions within templates."
+support = "partial"
+positive = ["language/alias-definition-unnamed", "language/alias-definition-named", "language/alias-definition-class", "language/alias-definition-recursive", "language/alias-definition-forward", "language/alias-definition-nested", "language/alias-definition-local", "language/alias-definition-namespace", "language/alias-definition-member-template", "language/alias-definition-member-tag", "language/alias-definition-local-template", "language/alias-definition-derived", "language/alias-definition-final"]
+negative = ["diagnostics/alias-definition-distinct", "diagnostics/alias-definition-private", "diagnostics/alias-definition-redefinition", "diagnostics/alias-definition-extra-declarator", "diagnostics/alias-definition-storage", "diagnostics/alias-definition-constexpr"]
+boundary = ["language/alias-definition-aligned", "language/alias-definition-const", "language/alias-definition-pointer", "language/alias-definition-reference", "language/alias-definition-elaborated", "language/alias-definition-elaborated-forward"]
+
+[alias-unnamed-union-scope]
+clause = "class.union.anon"
+claim = "Keep the fields of unnamed aggregate types defined in aliases separate from the enclosing object and its layout."
+support = "partial"
+positive = ["language/alias-definition-union", "language/alias-definition-union-tag", "language/alias-definition-member-union", "language/alias-definition-same-name", "language/alias-definition-private-union", "language/alias-definition-pointer-padding", "language/alias-definition-local-union", "language/alias-definition-dependent-union"]
+negative = ["diagnostics/alias-definition-union-injection", "diagnostics/alias-definition-struct-injection"]
+boundary = ["language/alias-definition-anonymous-object", "language/alias-definition-size"]
+
+[alias-defining-enum]
+clause = "dcl.enum"
+claim = "Accept ordinary alias declarations defining scoped and unscoped enumerations with the usual name and enumerator scope."
+support = "partial"
+positive = ["language/alias-definition-unnamed-enum", "language/alias-definition-enum-tag"]
+negative = ["diagnostics/alias-definition-unnamed-scoped"]
+boundary = ["language/alias-definition-scoped-enum"]
+
+[alias-template-defining-type]
+clause = "dcl.typedef"
+claim = "Reject a class or enumeration definition by an alias template at declaration, with ordinary type-id contexts kept separate."
+support = "partial"
+positive = ["language/alias-definition-template-elaborated"]
+negative = ["diagnostics/alias-definition-template-unnamed", "diagnostics/alias-definition-template-union", "diagnostics/alias-definition-template-named", "diagnostics/alias-definition-template-enum", "diagnostics/alias-definition-template-pointer", "diagnostics/alias-definition-template-member", "diagnostics/alias-definition-ordinary-type", "diagnostics/alias-definition-parameter", "diagnostics/alias-definition-premature"]
+boundary = ["language/alias-definition-template-lambda", "language/alias-definition-template-brace"]
+
+[alias-specifier-placeholders]
+clause = "dcl.typedef"
+claim = "Distinguish an unresolved deduced type in an alias from a function type with a completed trailing return type."
+support = "partial"
+positive = ["language/alias-definition-trailing-return", "language/alias-definition-trailing-pointer"]
+negative = ["diagnostics/alias-definition-auto", "diagnostics/alias-definition-auto-reference", "diagnostics/alias-definition-auto-pointer", "diagnostics/alias-definition-decltype-auto", "diagnostics/alias-definition-auto-function", "diagnostics/alias-definition-bare-template", "diagnostics/alias-definition-auto-member", "diagnostics/alias-definition-extern", "diagnostics/alias-definition-inline", "diagnostics/alias-definition-friend", "diagnostics/alias-definition-mutable"]
+boundary = ["language/alias-definition-generic-lambda", "language/alias-definition-specialization"]

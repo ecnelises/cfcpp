@@ -529,7 +529,7 @@ void Parser::template_parameters(Template &def,
       declaration.scopes = scopes;
       declaration.module_scope = module_scope;
       declaration.linkage_spec = linkage_spec;
-      declaration.record(false);
+      declaration.record(SpecifierUse::Type);
     };
     if (!param.type) {
       param.declared = Tokens(part.begin(), part.begin() + end);
@@ -2259,6 +2259,36 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
       omitted = pos - start - omit;
     }
     def.forward = def.record && is(";");
+    if (def.alias) {
+      // [dcl.typedef] Reject a defining tag on the right of an alias
+      // template before delaying its dependent operands. Only inspect
+      // the leading specifiers: braces in template arguments, decltype
+      // and lambda bodies do not define the aliased type.
+      auto saved = pos;
+      skip_attributes();
+      if (take("=")) {
+        skip_attributes();
+        while (take("const") || take("volatile"))
+          skip_attributes();
+        if (is("class") || is("struct") || is("union") || is("enum")) {
+          auto key = pop();
+          if (key.is("enum") && (is("class") || is("struct")))
+            pop();
+          skip_attributes();
+          while (take("alignas") ||
+                 (ctx.opt.target.windows_x64() && take("__declspec"))) {
+            group("(", ")");
+            skip_attributes();
+          }
+          if (peek().id())
+            pop();
+          if (is("{") || is(":") || is("final"))
+            diagnostic(key.loc, "an alias template cannot define a type",
+                       "E.alias.definition");
+        }
+      }
+      pos = saved;
+    }
     while (!is(";")) {
       if (is("{")) {
         body_start = pos - start - omitted - qualifier_size;

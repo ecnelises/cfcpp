@@ -389,7 +389,7 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
       p.member_access = it->second.second;
     if (expand)
       p.expand_packs();
-    p.record(true);
+    p.record(SpecifierUse::Declaration);
     p.need(";");
   } else if (def.templated) {
     p.owner = type->record;

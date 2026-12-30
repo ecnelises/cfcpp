@@ -45,7 +45,7 @@ Expr Parser::allocation(Loc loc, bool construct_at, bool global) {
       need(")");
     } else {
       Spec spec;
-      type = pointer_ops(specifiers(spec, false, true));
+      type = pointer_ops(specifiers(spec, SpecifierUse::Type, true));
     }
   }
   complete_class(type, loc);

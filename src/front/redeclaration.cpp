@@ -1592,7 +1592,7 @@ Parser::normalize_template_type(const Template &def, Tokens tokens,
       // including cv-qualifiers interleaved with the integer specifiers.
       auto loc = lexical.peek().loc;
       Spec spec;
-      auto type = lexical.specifiers(spec, false, true);
+      auto type = lexical.specifiers(spec, SpecifierUse::Type, true);
       auto canonical = apply_cv(type_to_tokens(type, loc), pending_c, pending_v,
                                 pending_u, loc);
       out.insert(out.end(), canonical.begin(), canonical.end());

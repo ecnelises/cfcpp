@@ -323,7 +323,7 @@ void Parser::using_decl() {
       if (first && take("=")) {
         auto values = std::exchange(annotations, {});
         auto start = pos;
-        auto t = type_id(true);
+        auto t = type_id(true, SpecifierUse::Alias);
         declare_alias(name, t, loc, values);
         if (member && template_depth) {
           auto pattern = member_pattern(start, pos);
@@ -764,7 +764,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     specifier_access = global && !owner && !fn && !friend_class && !typedef_decl
                            ? &accesses
                            : nullptr;
-    return specifiers(spec, true, true);
+    return specifiers(spec, SpecifierUse::Declaration, true);
   }();
   // [dcl.link] Only the single-declaration form supplies an implicit
   // extern. The declarations in braces keep their own storage classes.
@@ -1814,7 +1814,8 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     // Merely declaring the result type does not require its definition.
     // Complete it at a call or when demanding the actual body.
     current.result =
-        declarator(specifiers(trailing, false, true), false, true).type;
+        declarator(specifiers(trailing, SpecifierUse::Type, true), false, true)
+            .type;
     current.return_constraint = std::move(trailing.type_constraint);
   }
   std::optional<MemberConstraint> pending;
