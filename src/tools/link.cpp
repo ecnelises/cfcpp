@@ -434,6 +434,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     bool sdk = opt.uses_windows_sdk(t);
     args = {pe_linker,
             "/nologo",
+            "/incremental:no",
             "/opt:noicf",
             opt.shared ? "/dll" : "/subsystem:console",
             fs::path(pe_linker).stem() == "link" ? "/Brepro" : "/timestamp:0",

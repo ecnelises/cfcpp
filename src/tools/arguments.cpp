@@ -59,6 +59,8 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
         out.push_back("--implib=" + value);
       else if (key == "STACK")
         out.push_back("--stack-reserve=" + value);
+      else if (key == "INCREMENTAL")
+        out.push_back("/incremental:" + value);
       else if (key != "MACHINE" || (value != "x64" && value != "X64"))
         return failure("unsupported linker option '" + arg + "'",
                        "E.driver.cl");

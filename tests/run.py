@@ -38,6 +38,25 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_windows_link_machine(self):
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            for flag in ("/machine:arm64", "/machine:", "/MACHINE:X86", "/Machine:x64,bad",
+                         "/INCREMENTAL:", "/incremental:yes", "/INCREMENTAL:NO,extra"):
+                error = tool("", flag, "--target=" + target, "missing.obj", ok=False)
+                self.assertIn("E.driver.pe", error)
+            error = tool("", "--target=" + target, "/MACHINE:X64", "-c", "-", ok=False)
+            self.assertIn("E.driver.pe", error)
+        for flags in (("/MaChInE:x64", "--target=x86_64-linux"),
+                      ("--target=vm", "/machine:x64"),
+                      ("/Incremental:No", "--target=x86_64-linux")):
+            self.assertIn("E.driver.pe", tool("", *flags, "missing.obj", ok=False))
+        self.assertIn("E.driver.target.abi",
+                      tool("", "/machine:x64", "--target=x86_64-windows", ok=False))
+        error = tool("", "-c", "--", "/machine:x64", ok=False)
+        self.assertNotIn("E.driver.pe", error)
+        self.assertIn("E.driver.pe", tool("", "--driver-mode=cl", "a.obj", "/link",
+                                          "/INCREMENTAL:YES", ok=False))
+
     def test_explicit_windows_target(self):
         old = "x86_64-windows"
         gnu = old + "-gnu"

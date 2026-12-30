@@ -2,12 +2,13 @@
 """Build and incrementally relink a C++ program and static library with Ninja."""
 import argparse
 import os
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 
 
-def check(compiler, cmake, edition, target):
+def check(compiler, cmake, edition, target, mixed=False):
     toolchain = Path(__file__).resolve().parents[1] / "cmake/cfcpp.cmake"
     with tempfile.TemporaryDirectory(prefix="cfcpp ninja ") as tmp:
         root = Path(tmp)
@@ -16,9 +17,13 @@ def check(compiler, cmake, edition, target):
         headers.mkdir()
         source = root / "answer file.cpp"
         client = root / "client.cpp"
+        if mixed:
+            (root / "increment.c").write_text("int increment(int n) { return n + 1; }\n")
         (root / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.28)\n"
-            "project(Answer LANGUAGES CXX)\n"
+            f"project(Answer LANGUAGES {'C CXX' if mixed else 'CXX'})\n"
+            'file(WRITE "${CMAKE_BINARY_DIR}/compiler-info.txt" '
+            '"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")\n'
             f"set(CMAKE_CXX_STANDARD {edition})\n"
             "set(CMAKE_CXX_STANDARD_REQUIRED YES)\n"
             "set(CMAKE_CXX_EXTENSIONS OFF)\n"
@@ -27,7 +32,7 @@ def check(compiler, cmake, edition, target):
             'target_include_directories(offset PRIVATE "include dir")\n'
             'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/archive-path.txt" '
             'CONTENT "$<TARGET_FILE:offset>")\n'
-            'add_executable(answer client.cpp "answer file.cpp")\n'
+            f'add_executable(answer client.cpp "answer file.cpp" {"increment.c" if mixed else ""})\n'
             'target_link_libraries(answer PRIVATE offset)\n'
             'target_include_directories(answer PRIVATE "include dir")\n'
             'target_compile_definitions(answer PRIVATE BONUS=2)\n')
@@ -49,15 +54,24 @@ def check(compiler, cmake, edition, target):
         client.write_text(
             f'static_assert({requirement});\n'
             'int answer();\nint adjustment();\n'
-            'int main() { return answer() + adjustment(); }\n')
+            + ('extern "C" int increment(int);\n'
+               'int main() { return increment(answer()) + adjustment() - 1; }\n' if mixed else
+               'int main() { return answer() + adjustment(); }\n'))
         configure = [cmake, "-S", root, "-B", out, "-G", "Ninja",
                      "--toolchain", toolchain,
                      "-DCMAKE_CXX_COMPILER=" + compiler.as_posix()]
         if os.name == "nt":
             configure.append("-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON")
+            if mixed:
+                configure.extend(["-DCMAKE_C_COMPILER=cl", "-DCMAKE_BUILD_TYPE=Release",
+                                  "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release"])
         if target:
             configure.append("-DCMAKE_CXX_FLAGS=--target=" + target)
         subprocess.run(configure, check=True, timeout=120)
+        info = json.loads(subprocess.check_output([compiler, "--version", "--json"], timeout=15))
+        detected = (out / "compiler-info.txt").read_text(encoding="utf-8")
+        if detected != f"{info['name']} {info['version']}":
+            raise RuntimeError(f"wrong CMake compiler identity: {detected!r}")
         archive = Path((out / "archive-path.txt").read_text(encoding="utf-8"))
 
         def build(expected):
@@ -73,7 +87,7 @@ def check(compiler, cmake, edition, target):
             return objects, archive.stat().st_mtime_ns
 
         before, library = build(42)
-        if len(before) != 3 or build(42) != (before, library):
+        if len(before) != (4 if mixed else 3) or build(42) != (before, library):
             raise RuntimeError(f"unexpected object set or redundant rebuild: {before}")
         header.write_text("constexpr int value = 21;\n")
         after, unchanged = build(44)
@@ -87,7 +101,8 @@ def check(compiler, cmake, edition, target):
             raise RuntimeError(f"library rebuild failed: {changed}")
         if build(46) != (final, updated):
             raise RuntimeError("repeated build changed the final objects or library")
-        print(f"C++{edition} {target or 'host'}: 42, 42, 44, 46, 46 with selective rebuilds")
+        mode = "C + C++" if mixed else "C++"
+        print(f"{mode}{edition} {target or 'host'}: 42, 42, 44, 46, 46 with selective rebuilds")
 
 
 if __name__ == "__main__":
@@ -96,5 +111,6 @@ if __name__ == "__main__":
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--edition", type=int, choices=(20, 23, 26), default=20)
     parser.add_argument("--target")
+    parser.add_argument("--mixed", action="store_true", help="also compile a C object")
     args = parser.parse_args()
-    check(args.compiler.resolve(), args.cmake, args.edition, args.target)
+    check(args.compiler.resolve(), args.cmake, args.edition, args.target, args.mixed)

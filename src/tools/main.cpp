@@ -22,6 +22,23 @@
 
 namespace cf {
 namespace {
+// In a mixed C/C++ build CMake propagates the C linker's target and
+// incremental linking settings to the C++ driver. Do not infer an ABI or
+// enable CL argument parsing. Paths containing a directory remain inputs.
+bool pe_option(string_view arg, string_view key) {
+  if (arg.size() < key.size() || arg[0] != '/' ||
+      arg.find_first_of("/\\", 1) != string_view::npos)
+    return false;
+  for (size_t i = 1; i < key.size(); ++i) {
+    char c = arg[i];
+    if (c >= 'A' && c <= 'Z')
+      c += 'a' - 'A';
+    if (c != key[i])
+      return false;
+  }
+  return true;
+}
+
 string usage() {
   return R"(cfcpp 0.1 (experimental)
   cfcpp [options] source.cpp... [-o file]
@@ -62,6 +79,8 @@ string usage() {
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
   -shared [--implib=path]  build a Windows x64 DLL and import library
   --windows-manifest=path  --stack-reserve=bytes  Windows executable options
+  /machine:x64  require an x64 Windows link (both Windows ABIs)
+  /incremental:no  link the complete Windows image
   --list-proposals  --proposal=PnnnnRn  --resolution=CWGnnnn-YYYYMMDD
                     (selections require -std=future)
   --list-targets  --version  --json  --pretty  --help
@@ -70,6 +89,7 @@ string usage() {
 } // namespace
 Result<void> Options::parse(int count, char **raw) {
   vector<string> requested, resolutions;
+  bool pe_link = false;
   tool = fs::path(raw[0]).filename().string();
 #ifdef _WIN32
   for (char &c : tool)
@@ -364,7 +384,18 @@ Result<void> Options::parse(int count, char **raw) {
       defines.emplace_back(a[1], a.substr(2));
     else if (a.starts_with("-l") || a.starts_with("-L"))
       link.push_back(a);
-    else if (a != "-" && a.starts_with('-'))
+    else if (pe_option(a, "/machine:")) {
+      auto arch = a.substr(string_view("/machine:").size());
+      if (arch != "x64" && arch != "X64")
+        return failure("unsupported Windows link machine '" + arch + "'",
+                       "E.driver.pe");
+      pe_link = true;
+    } else if (pe_option(a, "/incremental:")) {
+      if (a.size() != string_view("/incremental:no").size() ||
+          !pe_option(a, "/incremental:no"))
+        return failure("only /incremental:no is supported", "E.driver.pe");
+      pe_link = true;
+    } else if (a != "-" && a.starts_with('-'))
       return failure("unknown option '" + a + "'");
     else
       inputs.push_back(std::move(a));
@@ -388,6 +419,9 @@ Result<void> Options::parse(int count, char **raw) {
   if (import_only && action != Action::EmitBMI && module_output.empty())
     return failure(
         "--module-import-only requires --precompile or --module-output");
+  if (pe_link && (action != Action::Link || !target.windows_x64()))
+    return failure("PE linker options require a Windows x64 link",
+                   "E.driver.pe");
   if (ms_extensions && !target.windows_x64())
     return failure("-fms-extensions requires Windows x64", "E.driver.windows");
   if (!gc_ir && !keep_symbols.empty())

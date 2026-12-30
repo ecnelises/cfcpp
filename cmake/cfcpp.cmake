@@ -4,6 +4,26 @@
 if(NOT CMAKE_CXX_COMPILER)
   set(CMAKE_CXX_COMPILER cfcpp)
 endif()
+# CMake's built-in compiler ID source does not know cfcpp. Use the
+# selected driver's own identity, leaving CMake's compile, link and ABI
+# probes enabled. A project using C and C++ may have a different C driver.
+if(NOT CMAKE_CXX_COMPILER_ID)
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version --json
+                  OUTPUT_VARIABLE _cfcpp_info RESULT_VARIABLE _cfcpp_status
+                  TIMEOUT 15 ERROR_QUIET)
+  if(_cfcpp_status STREQUAL "0")
+    string(JSON _cfcpp_id ERROR_VARIABLE _cfcpp_error GET "${_cfcpp_info}" name)
+    if(_cfcpp_id STREQUAL "cfcpp")
+      string(JSON CMAKE_CXX_COMPILER_VERSION GET "${_cfcpp_info}" version)
+      set(CMAKE_CXX_COMPILER_ID "${_cfcpp_id}")
+      set(CMAKE_CXX_COMPILER_ID_RUN TRUE)
+    endif()
+    unset(_cfcpp_error)
+    unset(_cfcpp_id)
+  endif()
+  unset(_cfcpp_info)
+  unset(_cfcpp_status)
+endif()
 set(CMAKE_DEPFILE_FLAGS_CXX "-MD -MT <DEP_TARGET> -MF <DEP_FILE>")
 set(CMAKE_CXX_DEPFILE_FORMAT gcc)
 set(CMAKE_CXX_STANDARD_DEFAULT 23)
