@@ -9,6 +9,7 @@
 #include <charconv>
 #include <chrono>
 #include <compare>
+#include <intrin.h>
 #include <random>
 #include <thread>
 #ifndef SDK_FIRST
@@ -16,6 +17,12 @@
 #endif
 int main() {
   using namespace std::chrono;
+  int leaf[4], counted[4];
+  __cpuid(leaf, 0);
+  __cpuidex(counted, 0, 0);
+  for (int i = 0; i < 4; ++i)
+    if (leaf[i] != counted[i])
+      return 6;
   LARGE_INTEGER freq{}, before{}, after{};
   FILETIME now{};
   if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0 ||
