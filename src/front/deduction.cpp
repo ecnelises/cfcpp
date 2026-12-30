@@ -164,6 +164,8 @@ struct ClassCompletion {
 } // namespace
 
 void Parser::complete_class(Ty type, const Loc &loc) const {
+  while (type && type->array())
+    type = type->elem;
   if (!type || !type->object() || type->record->complete)
     return;
   type = type->plain;

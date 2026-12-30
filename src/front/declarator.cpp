@@ -706,8 +706,6 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
     }
     attributes();
   }
-  if (!bounds.empty())
-    complete_class(d.type, d.loc);
   for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
     d.type = ty.array(d.type, *it, d.loc);
   if (is("(")) {

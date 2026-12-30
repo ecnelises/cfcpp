@@ -8360,3 +8360,27 @@ support = "partial"
 positive = ["language/explicit-pointer-null-wide", "language/explicit-pointer-null-bool", "language/explicit-pointer-zero-literal", "language/explicit-pointer-zero-constant", "language/explicit-pointer-same-constant", "language/explicit-pointer-to-void-constant"]
 negative = ["diagnostics/explicit-pointer-nonzero-constant", "diagnostics/explicit-pointer-unrelated-constant", "diagnostics/explicit-pointer-null-nonzero", "diagnostics/explicit-pointer-null-enumerator", "diagnostics/explicit-pointer-null-variable", "diagnostics/explicit-pointer-null-negated", "diagnostics/explicit-pointer-null-object", "diagnostics/explicit-pointer-null-function", "diagnostics/explicit-pointer-null-truncate", "diagnostics/explicit-pointer-null-floating", "diagnostics/explicit-pointer-null-decltype", "diagnostics/explicit-pointer-null-named"]
 boundary = ["language/explicit-pointer-remove-const", "language/explicit-pointer-nested-cv", "language/explicit-pointer-null-identity"]
+
+[array-formation-incomplete]
+clause = "dcl.array"
+claim = "Form bounded and unknown-bound arrays of an incomplete class where no element layout or object definition is required."
+support = "partial"
+positive = ["language/array-element-unknown", "language/array-element-bound", "language/array-element-alias", "language/array-element-unsized", "language/array-element-pointer", "language/array-element-typedef", "language/array-element-multidimensional", "language/array-element-parameter", "language/array-element-parameter-unsized", "language/array-element-reference", "language/array-element-return", "language/array-element-decltype", "language/array-element-address", "language/array-element-static", "language/array-element-self-alias", "language/array-element-pointer-member"]
+negative = ["diagnostics/array-element-inner", "diagnostics/array-element-inner-alias", "diagnostics/array-element-zero", "diagnostics/array-element-member", "diagnostics/array-element-recursive", "diagnostics/array-element-definition", "diagnostics/array-element-const-definition", "diagnostics/array-element-inline", "diagnostics/array-element-union"]
+boundary = ["language/array-element-block", "language/array-element-self", "language/array-element-static-unsized"]
+
+[array-late-element-layout]
+clause = "basic.types"
+claim = "Use the completed element layout for previously formed array types, including over-aligned, nested and cv-qualified arrays."
+support = "partial"
+positive = ["language/array-element-storage", "language/array-element-inferred", "language/array-element-size", "language/array-element-qualified", "language/array-element-alignment", "language/array-element-nested", "language/array-element-address-stride", "language/array-element-field", "language/array-element-static-definition", "language/array-element-adjusted", "language/array-element-increment", "language/array-element-self-definition", "language/array-element-unbounded-ref", "language/array-element-const-storage", "language/array-element-destruction", "language/array-element-construction"]
+negative = ["diagnostics/array-element-incomplete-size", "diagnostics/array-element-incomplete-align", "diagnostics/array-element-extern-incomplete", "diagnostics/array-element-indirect-incomplete", "diagnostics/array-element-index", "diagnostics/array-element-element-address", "diagnostics/array-element-add", "diagnostics/array-element-add-array", "diagnostics/array-element-new", "diagnostics/array-element-mismatch"]
+boundary = ["language/array-element-cycle", "language/array-element-extern-size", "language/array-element-indirect-size"]
+
+[array-dependent-completion]
+clause = "temp.inst"
+claim = "Delay class template instantiation during dependent array formation and require it for layout and definitions."
+support = "partial"
+positive = ["templates/array-element-alias-template", "templates/array-element-deferred", "templates/array-element-pointer-size", "templates/array-element-deferred-parameter", "templates/array-element-deferred-ref", "templates/array-element-deferred-static", "templates/array-element-deferred-cv", "templates/array-element-argument", "templates/array-element-specialization-size", "templates/array-element-specialization-align", "templates/array-element-specialization-nested"]
+negative = ["diagnostics/array-element-demand-size", "diagnostics/array-element-demand-align", "diagnostics/array-element-demand-member", "diagnostics/array-element-demand-object", "diagnostics/array-element-demand-indirect", "diagnostics/array-element-still-unbounded", "diagnostics/array-element-still-unknown"]
+boundary = ["templates/array-element-specialization-inferred", "templates/array-element-specialization-static", "templates/array-element-template-completion"]

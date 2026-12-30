@@ -751,9 +751,9 @@ Result<Ty> TemplateMatch::member_type(Context &ctx, Ty owner,
   return found;
 }
 
-// [dcl.array] Only a complete object type can supply the element layout.
-// Completion errors in a class definition remain hard errors. An invalid
-// bound or element type can fail in the immediate substitution context.
+// [dcl.array] Forming the type in a dependent alias does not require
+// a complete element. Check the bound and invalid element categories
+// here, leaving layout and class instantiation to the point of use.
 Result<Ty> TemplateMatch::form_array(Context &ctx, Ty element, Expr bound,
                                      const Loc &loc, bool field) {
   int count = 0;
@@ -766,7 +766,6 @@ Result<Ty> TemplateMatch::form_array(Context &ctx, Ty element, Expr bound,
                      "E.type.array", loc);
     count = int(value->bits);
   }
-  Parser(ctx, {}).complete_class(element, loc);
   try {
     return ctx.types.array(element, count, loc);
   } catch (const Error &e) {

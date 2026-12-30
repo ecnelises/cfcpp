@@ -15,12 +15,27 @@ int Type::size() const {
     return record->size;
   if (ref())
     return elem->size();
+  // [basic.types.general] Completing a class also completes an array
+  // of known bound of that class. A structural type interned before
+  // completion has no cached layout. Recheck the implementation bound
+  // before using the newly known stride, including for nested arrays.
+  if (array() && count && !bytes) {
+    auto total = int64_t(count) * elem->size();
+    if (total > INT_MAX / 2) {
+      auto base = elem;
+      while (base->array())
+        base = base->elem;
+      fail(base->record ? base->record->loc : Loc{}, "invalid array bound",
+           "E.type.array");
+    }
+    return int(total);
+  }
   return bytes;
 }
 int Type::align() const {
   if (object())
     return record->align;
-  if (ref())
+  if (ref() || array())
     return elem->align();
   return alignment;
 }
@@ -308,15 +323,17 @@ Ty TypeSystem::array(Ty t, int n, Loc loc) {
   if (t->is_const || t->is_volatile || t->is_unaligned)
     return qualify(array(t->plain, n, loc), t->is_const, t->is_volatile,
                    t->is_unaligned);
-  // An array bound can be part of a pointer or reference declarator
-  // containing auto. Its size becomes known when the element is deduced.
-  if (t->ref() || (t->incomplete() && t->k != K::Auto &&
-                   !(t->array() && t->count && t->placeholder())))
+  // [dcl.array] A class element may be incomplete when forming the
+  // type. An inner array must still specify its bound. Object definitions
+  // and operations requiring a layout check completeness separately.
+  if (t->ref() || t->k == K::Void || t->k == K::Fn || t->k == K::Deduced ||
+      (t->array() && !t->count))
     fail(loc, "invalid array element type '" + t->name + "'", "E.type.array");
-  if (n < 0 || int64_t(n) * t->size() > INT_MAX / 2)
+  int stride = t->incomplete() ? 0 : t->size();
+  if (n < 0 || int64_t(n) * stride > INT_MAX / 2)
     fail(loc, "invalid array bound", "E.type.array");
   Type result{K::Array, t->name + "[" + (n ? to_string(n) : "") + "]",
-              n * t->size(), t->align()};
+              n * stride, t->align()};
   result.elem = t;
   result.count = n;
   return intern(std::move(result));
