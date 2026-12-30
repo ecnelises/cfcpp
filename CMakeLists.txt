@@ -16,29 +16,7 @@ option(CFCPP_BUILD_MODULES "Build C++23 named module wrappers (requires module d
 find_package(Threads REQUIRED)
 find_package(Python3 3.11 COMPONENTS Interpreter)
 
-# Refresh generated/revision.hpp only when HEAD changes to preserve incremental builds.
-set(CFCPP_REVISION_HEADER "${CMAKE_BINARY_DIR}/generated/revision.hpp")
-execute_process(
-  COMMAND git rev-parse --verify HEAD
-  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-  OUTPUT_VARIABLE CFCPP_GIT_REVISION
-  OUTPUT_STRIP_TRAILING_WHITESPACE
-  ERROR_QUIET
-  RESULT_VARIABLE CFCPP_GIT_RESULT
-)
-if(NOT CFCPP_GIT_RESULT EQUAL 0 OR "${CFCPP_GIT_REVISION}" STREQUAL "")
-  set(CFCPP_GIT_REVISION "unknown")
-endif()
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
-set(_revision_content "#define CFCPP_REVISION \"${CFCPP_GIT_REVISION}\"\n")
-if(EXISTS "${CFCPP_REVISION_HEADER}")
-  file(READ "${CFCPP_REVISION_HEADER}" _existing_revision)
-else()
-  set(_existing_revision "")
-endif()
-if(NOT "${_existing_revision}" STREQUAL "${_revision_content}")
-  file(WRITE "${CFCPP_REVISION_HEADER}" "${_revision_content}")
-endif()
+include(cmake/revision.cmake)
 
 file(GLOB CFCPP_BASE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/base/*.cpp")
 file(GLOB CFCPP_FRONT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/front/*.cpp")
@@ -120,6 +98,7 @@ cfcpp_layer(cfcpp_front)
 
 add_library(cfcpp_engine OBJECT ${CFCPP_ENGINE_SOURCES})
 cfcpp_layer(cfcpp_engine)
+add_dependencies(cfcpp_engine cfcpp_revision)
 set_source_files_properties("${CMAKE_SOURCE_DIR}/src/engine/protocol.cpp"
   PROPERTIES COMPILE_OPTIONS "${CFCPP_REVISION_OPTION}"
 )
@@ -373,6 +352,14 @@ if(CFCPP_BUILD_MODULES)
 endif()
 if(Python3_Interpreter_FOUND)
   if(CMAKE_GENERATOR STREQUAL "Ninja")
+    find_package(Git QUIET)
+    if(Git_FOUND)
+      add_test(
+        NAME build_revision
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/build_revision.py"
+          --cmake "${CMAKE_COMMAND}" --git "${GIT_EXECUTABLE}"
+      )
+    endif()
     add_test(
       NAME driver_cmake
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/driver_cmake.py"

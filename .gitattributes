@@ -1,2 +1,3 @@
 # #embed observes all eight bytes of this resource, including the final LF.
 tests/conformance/cases/preprocessor/embed.txt -text
+cmake/archive-revision.txt export-subst
