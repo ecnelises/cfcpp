@@ -8,7 +8,51 @@ char *_strdup(const char *);
 std::size_t strnlen(const char *, std::size_t);
 int _stricmp(const char *, const char *);
 int _strnicmp(const char *, const char *, std::size_t);
+char *_strset(char *, int);
+char *_strnset(char *, int, std::size_t);
+errno_t _strset_s(char *, std::size_t, int);
+errno_t _strnset_s(char *, std::size_t, int, std::size_t);
 }
+#if !defined(__STDC_WANT_SECURE_LIB__) || __STDC_WANT_SECURE_LIB__
+extern "C" {
+errno_t memcpy_s(void *, std::size_t, const void *, std::size_t);
+errno_t memmove_s(void *, std::size_t, const void *, std::size_t);
+errno_t strcpy_s(char *, std::size_t, const char *);
+errno_t strcat_s(char *, std::size_t, const char *);
+errno_t strncpy_s(char *, std::size_t, const char *, std::size_t);
+errno_t strncat_s(char *, std::size_t, const char *, std::size_t);
+char *strtok_s(char *, const char *, char **);
+inline std::size_t strnlen_s(const char *s, std::size_t n) {
+  return s ? ::strnlen(s, n) : 0;
+}
+}
+#if !defined(_CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES) ||                         \
+    _CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES
+template <std::size_t N> inline errno_t _strset_s(char (&dest)[N], int c) {
+  return ::_strset_s(dest, N, c);
+}
+template <std::size_t N>
+inline errno_t _strnset_s(char (&dest)[N], int c, std::size_t n) {
+  return ::_strnset_s(dest, N, c, n);
+}
+template <std::size_t N>
+inline errno_t strcpy_s(char (&dest)[N], const char *src) {
+  return ::strcpy_s(dest, N, src);
+}
+template <std::size_t N>
+inline errno_t strcat_s(char (&dest)[N], const char *src) {
+  return ::strcat_s(dest, N, src);
+}
+template <std::size_t N>
+inline errno_t strncpy_s(char (&dest)[N], const char *src, std::size_t count) {
+  return ::strncpy_s(dest, N, src, count);
+}
+template <std::size_t N>
+inline errno_t strncat_s(char (&dest)[N], const char *src, std::size_t count) {
+  return ::strncat_s(dest, N, src, count);
+}
+#endif
+#endif
 #if __cplusplus < 202603L && (!defined(_CRT_DECLARE_NONSTDC_NAMES) || _CRT_DECLARE_NONSTDC_NAMES)
 // The legacy CRT spelling predates the C++26 std::strdup binding.
 extern "C" inline char *strdup(const char *s) { return ::_strdup(s); }

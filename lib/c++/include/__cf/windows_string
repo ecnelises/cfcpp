@@ -1,6 +1,11 @@
 #pragma once
+#include <__cf/errno_t>
 #include <__cf/wide_string>
 #include <cstddef>
+
+#ifndef _TRUNCATE
+#define _TRUNCATE ((size_t)-1)
+#endif
 
 using std::wcslen;
 using std::wmemset;
@@ -29,7 +34,55 @@ wchar_t *_wcsdup(const wchar_t *);
 std::size_t wcsnlen(const wchar_t *, std::size_t);
 int _wcsicmp(const wchar_t *, const wchar_t *);
 int _wcsnicmp(const wchar_t *, const wchar_t *, std::size_t);
+wchar_t *_wcsset(wchar_t *, wchar_t);
+wchar_t *_wcsnset(wchar_t *, wchar_t, std::size_t);
+errno_t _wcsset_s(wchar_t *, std::size_t, wchar_t);
+errno_t _wcsnset_s(wchar_t *, std::size_t, wchar_t, std::size_t);
 }
+#if !defined(__STDC_WANT_SECURE_LIB__) || __STDC_WANT_SECURE_LIB__
+typedef std::size_t rsize_t;
+extern "C" {
+errno_t wmemcpy_s(wchar_t *, std::size_t, const wchar_t *, std::size_t);
+errno_t wmemmove_s(wchar_t *, std::size_t, const wchar_t *, std::size_t);
+errno_t wcscpy_s(wchar_t *, std::size_t, const wchar_t *);
+errno_t wcscat_s(wchar_t *, std::size_t, const wchar_t *);
+errno_t wcsncpy_s(wchar_t *, std::size_t, const wchar_t *, std::size_t);
+errno_t wcsncat_s(wchar_t *, std::size_t, const wchar_t *, std::size_t);
+wchar_t *wcstok_s(wchar_t *, const wchar_t *, wchar_t **);
+inline std::size_t wcsnlen_s(const wchar_t *s, std::size_t n) {
+  return s ? ::wcsnlen(s, n) : 0;
+}
+}
+#if !defined(_CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES) ||                         \
+    _CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES
+template <std::size_t N>
+inline errno_t _wcsset_s(wchar_t (&dest)[N], wchar_t c) {
+  return ::_wcsset_s(dest, N, c);
+}
+template <std::size_t N>
+inline errno_t _wcsnset_s(wchar_t (&dest)[N], wchar_t c, std::size_t n) {
+  return ::_wcsnset_s(dest, N, c, n);
+}
+template <std::size_t N>
+inline errno_t wcscpy_s(wchar_t (&dest)[N], const wchar_t *src) {
+  return ::wcscpy_s(dest, N, src);
+}
+template <std::size_t N>
+inline errno_t wcscat_s(wchar_t (&dest)[N], const wchar_t *src) {
+  return ::wcscat_s(dest, N, src);
+}
+template <std::size_t N>
+inline errno_t wcsncpy_s(wchar_t (&dest)[N], const wchar_t *src,
+                         std::size_t count) {
+  return ::wcsncpy_s(dest, N, src, count);
+}
+template <std::size_t N>
+inline errno_t wcsncat_s(wchar_t (&dest)[N], const wchar_t *src,
+                         std::size_t count) {
+  return ::wcsncat_s(dest, N, src, count);
+}
+#endif
+#endif
 #if !defined(_CRT_DECLARE_NONSTDC_NAMES) || _CRT_DECLARE_NONSTDC_NAMES
 extern "C" inline wchar_t *wcsdup(const wchar_t *s) { return ::_wcsdup(s); }
 #endif

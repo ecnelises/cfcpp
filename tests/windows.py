@@ -510,6 +510,76 @@ int main(int argc, char **argv) {
     assert manifest.read_bytes() == original
 
 
+def check_ucrt_bounded_strings(driver, exe, target):
+    source = br"""
+#include <cerrno>
+#include <cstring>
+#include <cwchar>
+int main() {
+  char s[6]{};
+  wchar_t w[6]{};
+  if (strcpy_s(s, "ab") || wcscpy_s(w, L"ab") ||
+      strcat_s(s, "c") || wcscat_s(w, L"c") ||
+      strncat_s(s, "def", 2) || wcsncat_s(w, L"def", 2))
+    return 1;
+  if (strnlen_s(s, 6) != 5 || wcsnlen_s(w, 6) != 5 ||
+      strnlen_s(nullptr, 9) || wcsnlen_s(nullptr, 9))
+    return 2;
+  if (strncpy_s(s, "123456", _TRUNCATE) != STRUNCATE ||
+      wcsncpy_s(w, L"123456", _TRUNCATE) != STRUNCATE ||
+      std::strcmp(s, "12345") || std::wcscmp(w, L"12345"))
+    return 3;
+  if (memmove_s(s + 1, 5, s, 4) || wmemmove_s(w + 1, 5, w, 4))
+    return 4;
+  char copy[6];
+  wchar_t wcopy[6];
+  if (memcpy_s(copy, 6, s, 6) || wmemcpy_s(wcopy, 6, w, 6))
+    return 5;
+  char *p = nullptr;
+  wchar_t *wp = nullptr;
+  auto a = strtok_s(copy, "3", &p);
+  auto b = wcstok_s(wcopy, L"3", &wp);
+  if (!a || !b || std::strcmp(a, "112") || std::wcscmp(b, L"112"))
+    return 6;
+  a = strtok_s(nullptr, "3", &p);
+  b = wcstok_s(nullptr, L"3", &wp);
+  if (_strset(s, 'X') != s || _wcsset(w, L'X') != w ||
+      _strnset(s, 'Y', 2) != s || _wcsnset(w, L'Y', 2) != w ||
+      std::strcmp(s, "YYXXX") || std::wcscmp(w, L"YYXXX"))
+    return 7;
+  if (_strset_s(s, 'x') || _wcsset_s(w, L'x') ||
+      _strnset_s(s, 'y', 3) || _wcsnset_s(w, L'y', 3) ||
+      std::strcmp(s, "yyyxx") || std::wcscmp(w, L"yyyxx"))
+    return 8;
+  return a && b && a[0] == '4' && b[0] == L'4' ? 42 : 9;
+}
+"""
+    explicit = br"""
+#define _CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES 0
+#include <string.h>
+#include <wchar.h>
+int main() {
+  char s[4];
+  wchar_t w[4];
+  rsize_t size = 4;
+  return !strcpy_s(s, size, "42") && !wcscpy_s(w, size, L"42") &&
+         strnlen_s(s, 1) == 1 && wcsnlen_s(w, 1) == 1 ? 42 : 1;
+}
+"""
+    for data in (source, explicit):
+        for level in ("-O0", "-O2"):
+            run(driver, target, level, "-o", exe, "-", data=data)
+            run(exe, expected=42)
+    for macro, call, error in (
+            ("__STDC_WANT_SECURE_LIB__", 'strcpy_s(s, 4, "42")', b"E.lookup.name"),
+            ("_CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES", 'wcscpy_s(w, L"42")', b"E.overload.none")):
+        bad = (f"#define {macro} 0\n#include <string.h>\n"
+               f"int f() {{ char s[4]; wchar_t w[4]; return {call}; }}")
+        diagnostic = run(driver, target, "-fsyntax-only", "-", data=bad.encode(),
+                         expected=1, stderr=True)
+        assert error in diagnostic and call.split("(")[0].encode() in diagnostic, diagnostic
+
+
 def check_ucrt_string_compare(driver, exe, target):
     for source in (br"""
 #include <string.h>
@@ -783,6 +853,7 @@ int main(int argc, char **argv) {
             for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 check_executable_options(driver, exe, "--target=" + target)
                 check_ucrt_string_compare(driver, exe, "--target=" + target)
+                check_ucrt_bounded_strings(driver, exe, "--target=" + target)
                 check_ucrt_string_duplication(driver, exe, "--target=" + target)
                 check_ucrt_environment(driver, exe, "--target=" + target)
                 check_service_headers(driver, exe, "--target=" + target)

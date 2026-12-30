@@ -19,6 +19,28 @@ EXPORTS
     _setmode
     _strdup
     strnlen
+    memcpy_s
+    memmove_s
+    strcpy_s
+    strcat_s
+    strncpy_s
+    strncat_s
+    strtok_s
+    _strset
+    _strnset
+    _strset_s
+    _strnset_s
+    wmemcpy_s
+    wmemmove_s
+    wcscpy_s
+    wcscat_s
+    wcsncpy_s
+    wcsncat_s
+    wcstok_s
+    _wcsset
+    _wcsnset
+    _wcsset_s
+    _wcsnset_s
     _stricmp
     _strnicmp
     _wcsdup

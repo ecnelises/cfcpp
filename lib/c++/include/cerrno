@@ -33,6 +33,7 @@
 #define ESRCH 3
 #define EXDEV 18
 #if defined(_WIN32)
+#define STRUNCATE 80
 #define EADDRINUSE 100
 #define EADDRNOTAVAIL 101
 #define EAFNOSUPPORT 102
