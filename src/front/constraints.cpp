@@ -2,6 +2,7 @@
 #include "front/dependent.hpp"
 #include "front/diagnostic.hpp"
 #include "front/parser.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -261,7 +262,13 @@ Tokens Parser::requires_clause() {
   do {
     if (is("("))
       group("(", ")");
-    else if (take("requires")) {
+    else if ((type_predicate(peek().text) || is("__builtin_cfcpp_trait")) &&
+             is("(", 1)) {
+      // This primary expression has type-id operands. Save the entire
+      // query without resolving a dependent type before substitution.
+      pop();
+      group("(", ")");
+    } else if (take("requires")) {
       if (is("("))
         group("(", ")");
       group("{", "}");

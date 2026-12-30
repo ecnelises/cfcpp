@@ -12,7 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 FAMILIES = {"__builtin_cfcpp_type": "type", "__builtin_cfcpp_trait": "trait"}
 # Public and library spellings share one semantic operation. Verify both
 # frontend locations and exercise the aliases in each dialect below.
-ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof"}
+ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof",
+           "__builtin_is_implicit_lifetime": "trait.is_implicit_lifetime"}
+# The portable draft headers cannot exercise target-only instructions.
+# Check these entry points separately, requiring a real source use and a
+# successful translation in every mode. Keep their counts out of the VM.
+SUPPLEMENTAL = {
+    "__builtin_cfcpp_x86_cpuid": ("x86_64-windows-msvc", "target header",
+                                  "#include <cpuid.h>\nvoid leaf(int *p) { __cpuid(p, 0); }\n"),
+    "__builtin_frame_address": ("vm", "public extension",
+                                "void *frame() { return __builtin_frame_address(0); }\n"),
+}
 NAME = r"__builtin_\w+"
 USE = re.compile(rf"\b{NAME}\b")
 SELECTOR = re.compile(r"\s*\(\s*(\w+)")
@@ -92,12 +102,29 @@ def library(compiler, standard, headers, portable=False):
 
 def check_aliases(compiler, standard):
     source = "struct Item { char tag; int data[2]; };\n"
-    for alias, canonical in ALIASES.items():
-        source += (f"static_assert(__has_builtin({alias}));\n"
-                   f"static_assert({alias}(Item, data[1]) == 8);\n"
-                   f"static_assert({alias}(Item, data[0]) == {canonical}(Item, data[0]));\n")
+    for alias in ALIASES:
+        source += f"static_assert(__has_builtin({alias}));\n"
+    source += """
+static_assert(__builtin_offsetof(Item, data[1]) == 8);
+static_assert(__builtin_offsetof(Item, data[0]) == __builtin_cfcpp_offsetof(Item, data[0]));
+static_assert(__builtin_is_implicit_lifetime(Item));
+static_assert(!__builtin_is_implicit_lifetime(int&));
+static_assert(__builtin_is_implicit_lifetime(int[]) ==
+              __builtin_cfcpp_trait(is_implicit_lifetime, int[]));
+"""
     subprocess.run([compiler, "--target=vm", f"-std={standard}", "-fsyntax-only", "-"],
                    input=source, text=True, check=True, timeout=60)
+
+
+def check_supplemental(compiler, standard, supplemental):
+    for name, (target, _, source) in SUPPLEMENTAL.items():
+        args = [compiler, f"--target={target}", f"-std={standard}", f"--resource-dir={ROOT / 'lib'}"]
+        expanded = subprocess.check_output([*args, "-E", "-"], input=source, text=True, timeout=60)
+        uses = Counter(operations(expanded))[name]
+        if not uses:
+            raise ValueError(f"missing {name} in {standard} probe for {target}")
+        subprocess.run([*args, "-fsyntax-only", "-"], input=source, text=True, check=True, timeout=60)
+        supplemental[name]["expanded_uses"][standard] = uses
 
 
 def check(compiler):
@@ -107,7 +134,12 @@ def check(compiler):
         raise ValueError("missing or multiply classified builtin alias")
     aliases = {key: {"operation": value, "frontend": locations[key]}
                for key, value in ALIASES.items()}
-    names = locations.keys() - ALIASES.keys()
+    if SUPPLEMENTAL.keys() & (kinds.keys() | ALIASES.keys()) or not SUPPLEMENTAL.keys() <= locations.keys():
+        raise ValueError("missing or multiply classified target or extension builtin")
+    supplemental = {key: {"target": target, "category": category, "frontend": locations[key],
+                          "expanded_uses": {}}
+                    for key, (target, category, _) in SUPPLEMENTAL.items()}
+    names = locations.keys() - ALIASES.keys() - SUPPLEMENTAL.keys()
     if not set(ALIASES.values()) <= names:
         raise ValueError("missing canonical builtin spelling")
     if names != kinds.keys():
@@ -116,6 +148,7 @@ def check(compiler):
     bits = {"__builtin_cfcpp_" + op for op in ("popcount", "clz", "ctz")}
     for standard, headers in json.loads((ROOT / "lib/drafts.json").read_text()).items():
         check_aliases(compiler, standard)
+        check_supplemental(compiler, standard, supplemental)
         default = library(compiler, standard, headers)
         portable = library(compiler, standard, headers, portable=True)
         if not bits <= default.keys() or portable != {k: v for k, v in default.items() if k not in bits}:
@@ -129,7 +162,8 @@ def check(compiler):
             for key in sorted(names)}
     by_standard = {s: Counter(kinds[name] for name in uses) for s, uses in counts.items()}
     return {"format": "cfcpp.builtins/1", "target": "vm", "counts": Counter(kinds.values()),
-            "by_standard": by_standard, "operations": rows, "aliases": aliases}
+            "by_standard": by_standard, "operations": rows, "aliases": aliases,
+            "supplemental": supplemental}
 
 
 if __name__ == "__main__":

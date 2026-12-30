@@ -2,6 +2,7 @@
 """Link and execute mixed x64 C++ objects and libraries with the MSVC CRT."""
 import argparse
 import json
+import os
 from contextlib import chdir
 from itertools import count, product
 from pathlib import Path
@@ -49,6 +50,28 @@ def check_sdk_headers(compiler, reference):
                 exe = executable("headers")
                 run(driver, "/nologo", "/std:c++20", "/MD", "/EHsc", "/O2",
                     *flags, source, "synchronization.lib", "/Fe" + str(exe))
+                run(exe, expected=42)
+
+
+def check_type_headers(compiler, reference):
+    # For cstddef use the real MSVC and UCRT include paths, excluding
+    # cfcpp's target headers. Keep the other fixture header-independent.
+    directory = Path(__file__).resolve().parent / "abi"
+    includes = [item for item in os.environ["INCLUDE"].split(os.pathsep) if item]
+    sdk = ["-fms-extensions", "-nostdinc"]
+    for path in includes:
+        sdk.extend(["-isystem", path])
+    with tempfile.TemporaryDirectory(prefix="cfcpp type headers ") as tmp, chdir(tmp):
+        for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk)):
+            source = directory / name
+            exe = executable("reference")
+            run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
+                source, "/Fe" + str(exe))
+            run(exe, expected=42)
+            for level in ("-O0", "-O2"):
+                exe = executable("native")
+                run(compiler, "--target=x86_64-windows-msvc", "-std=c++20", level,
+                    *extra, source, "-o", exe)
                 run(exe, expected=42)
 
 
@@ -529,6 +552,8 @@ if __name__ == "__main__":
     print("2 forced include executions passed")
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
+    check_type_headers(args.compiler.resolve(), args.reference)
+    print("6 compiler type query and Microsoft cstddef executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_specialization.cpp")

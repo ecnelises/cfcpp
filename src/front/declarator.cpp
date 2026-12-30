@@ -2,6 +2,7 @@
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include "front/reflection.hpp"
+#include "front/type_intrinsic.hpp"
 #include "front/uuid.hpp"
 #include <algorithm>
 #include <bit>
@@ -324,7 +325,7 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
       t = enumeration(use);
       continue;
     }
-    if (is("__builtin_cfcpp_type")) {
+    if (type_transform(peek()) && is("(", 1)) {
       t = transform();
       continue;
     }
@@ -760,7 +761,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
             conversion =
                 !angles && !brackets && i && !peek(i - 1).is("decltype") &&
                 !peek(i - 1).is("alignas") && !peek(i - 1).is("noexcept") &&
-                !peek(i - 1).is("__builtin_cfcpp_type");
+                !type_transform(peek(i - 1));
           if (!nested && conversion) {
             const auto &next = peek(i + 1);
             // T(a,b) can declare a parameter of function type only

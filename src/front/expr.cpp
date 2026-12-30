@@ -2,6 +2,7 @@
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include "front/predefined.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -658,7 +659,7 @@ Expr Parser::primary() {
   }
   if (take("__builtin_cfcpp_bit_cast"))
     return parse_bit_cast(t.loc);
-  if (is("__builtin_cfcpp_trait"))
+  if (is("__builtin_cfcpp_trait") || (is("(", 1) && type_predicate(t.text)))
     return trait();
   if (take("__builtin_cfcpp_constexpr_error")) {
     need("(");

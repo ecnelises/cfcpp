@@ -1,5 +1,6 @@
 #include "front/pp.hpp"
 #include "front/predefined.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 #include <array>
 #include <deque>
@@ -32,7 +33,7 @@ bool builtin_expression(string_view name) {
       "__builtin_frame_address", "__builtin_launder",
       "__builtin_offsetof",      "__builtin_trap",
       "__builtin_unreachable"};
-  return sync_builtin(name) ||
+  return sync_builtin(name) || type_intrinsic(name) != IntrinsicForm::None ||
          std::ranges::find(names, name) != std::end(names);
 }
 // Compatibility with feature probes used by portable C++ headers.

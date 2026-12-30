@@ -1,6 +1,7 @@
 #include "front/partial.hpp"
 #include "front/function_pattern.hpp"
 #include "front/match.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -103,7 +104,7 @@ size_t dependent_type(const TemplateMatch &match, const Tokens &form,
   if (at(i, "typename"))
     ++i;
   size_t prefix = start;
-  if (at(i, "decltype") || at(i, "__builtin_cfcpp_type")) {
+  if (at(i, "decltype") || (i < form.size() && type_transform(form[i]))) {
     if (!at(++i, "("))
       return start;
     int level = 1;

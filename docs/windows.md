@@ -95,6 +95,23 @@ non-boolean integers, including the conversions in SDK `basetsd.h`.
 The ordinary driver rejects those conversions by default. The extension
 does not implement cl's truncation warnings.
 
+Windows x64 also accepts the native `__nullptr` keyword. The frontend
+shares its type model and overload checks with the public type intrinsics
+listed in [type_intrinsic.hpp](../src/front/type_intrinsic.hpp), including
+`__is_constructible`, `__is_convertible_to` and `__underlying_type`. The
+parser recognizes these predicates in requires-clauses, and
+`__has_builtin` uses the same list. Support varies by spelling across
+compilers. Do not infer the presence of a vendor's entire intrinsic set.
+
+[The interoperability test](../tests/msvc.py) compiles one file of
+type and constraint queries and a separate [cstddef client](../tests/abi/msvc_cstddef.cpp)
+with both compilers. For the second client, `-nostdinc` followed by
+`-isystem` for each developer-shell `INCLUDE` directory selects Microsoft's
+headers. Both compilers ran the program using `std::byte`, `offsetof`
+and native null pointer overloads. This check covers the installed MSVC
+14.52 headers and UCRT, with no vendor compiler identity macros supplied.
+Broader use of the Microsoft C++ library remains open.
+
 Both modes expand `@file` before `--`. Use UTF-8 text with an optional
 BOM. Ordinary mode accepts single or double quotes, escapes and nested
 response files. CL mode uses Windows double quotes and backslashes and

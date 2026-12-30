@@ -2,6 +2,7 @@
 #include "front/layout.hpp"
 #include "front/parser.hpp"
 #include "front/reference.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 #include <tuple>
 
@@ -191,14 +192,88 @@ std::strong_ordering compare_types(Context &ctx, Ty a, Ty b) {
   }
   return std::strong_ordering::equal;
 }
+
+// The standard library implements these category tests with ordinary
+// specializations. Compiler spellings query the same type model directly.
+// In particular, an incomplete type must not force a class instantiation.
+std::optional<bool> type_category(string_view name, Ty t) {
+  if (name == "is_void")
+    return t->k == K::Void;
+  if (name == "is_nullptr")
+    return t->k == K::Null;
+  if (name == "is_array")
+    return t->array();
+  if (name == "is_bounded_array")
+    return t->array() && t->count;
+  if (name == "is_unbounded_array")
+    return t->array() && !t->count;
+  if (name == "is_pointer")
+    return t->ptr();
+  if (name == "is_reference")
+    return t->ref();
+  if (name == "is_lvalue_reference")
+    return t->k == K::Ref;
+  if (name == "is_rvalue_reference")
+    return t->k == K::RRef;
+  if (name == "is_member_pointer")
+    return t->member();
+  if (name == "is_member_function_pointer")
+    return t->member_function();
+  if (name == "is_member_object_pointer")
+    return t->member() && !t->member_function();
+  if (name == "is_const")
+    return t->is_const;
+  if (name == "is_volatile")
+    return t->is_volatile;
+  if (name == "is_function")
+    return t->k == K::Fn;
+  if (name == "is_object")
+    return !t->ref() && t->k != K::Fn && t->k != K::Void;
+  return {};
+}
+
+Ty transform_type(TypeSystem &ty, string_view name, Ty t) {
+  if (name == "remove_const" || name == "remove_volatile" ||
+      name == "remove_cv" || name == "remove_cvref") {
+    if (name == "remove_cvref" && t->ref())
+      t = t->elem;
+    return ty.qualify(t->plain, name == "remove_volatile" && t->is_const,
+                      name == "remove_const" && t->is_volatile,
+                      t->is_unaligned);
+  }
+  if (name == "remove_reference_t" || name == "remove_reference")
+    return t->ref() ? t->elem : t;
+  if (name == "remove_pointer")
+    return t->ptr() ? t->elem : t;
+  if (name == "remove_extent")
+    return t->array() ? t->elem : t;
+  if (name == "remove_all_extents")
+    return scalar_base(t);
+  if (name == "add_lvalue_reference" || name == "add_rvalue_reference")
+    return t->k == K::Void || t->qualified_function()
+               ? t
+               : ty.ref(t, name == "add_rvalue_reference");
+  if (name == "add_pointer")
+    return t->qualified_function() ? t : ty.ptr(t->ref() ? t->elem : t);
+  if (name == "decay")
+    return t->qualified_function() ? t : ty.decay(t);
+  return nullptr;
+}
 } // namespace
 // Type transformations and compiler queries used by the library. The public
 // names and overload sets live in the headers, not in the name resolver.
 Ty Parser::transform() {
-  auto loc = need("__builtin_cfcpp_type").loc;
+  auto spelling = pop();
+  auto loc = spelling.loc;
   need("(");
-  auto op = identifier().text;
-  need(",");
+  bool intrinsic = !spelling.is("__builtin_cfcpp_type");
+  string op;
+  if (intrinsic)
+    op = spelling.text.substr(2);
+  else {
+    op = identifier().text;
+    need(",");
+  }
   Ty t = type_id(true);
   if (op == "binding_element") {
     need(",");
@@ -232,6 +307,9 @@ Ty Parser::transform() {
     return elements[index]->type;
   }
   need(")");
+  if (intrinsic)
+    if (auto result = transform_type(ty, op, t))
+      return result;
   if (op == "underlying_type" && t->k == K::Enum)
     return t->elem;
   if (op == "make_signed" || op == "make_unsigned") {
@@ -256,10 +334,20 @@ Ty Parser::transform() {
       "E.trait");
 }
 Expr Parser::trait() {
-  auto loc = need("__builtin_cfcpp_trait").loc;
+  auto spelling = pop();
+  auto loc = spelling.loc;
   need("(");
-  auto op = identifier().text;
-  need(",");
+  string op;
+  bool intrinsic = !spelling.is("__builtin_cfcpp_trait");
+  if (!intrinsic) {
+    op = identifier().text;
+    need(",");
+  } else if (spelling.is("__builtin_is_implicit_lifetime"))
+    op = "is_implicit_lifetime";
+  else if (spelling.is("__is_convertible_to"))
+    op = "is_convertible";
+  else
+    op = spelling.text.substr(2);
   Ty t = type_id(true);
   Types rest;
   while (take(","))
@@ -270,6 +358,17 @@ Expr Parser::trait() {
       diagnostic(loc, "trait '" + op + "' requires two types", "E.trait");
     return rest.front();
   };
+  if (intrinsic) {
+    auto form = type_intrinsic(spelling.text);
+    if (form == IntrinsicForm::Unary && !rest.empty())
+      diagnostic(loc, "trait '" + op + "' requires one type", "E.trait");
+    if (form == IntrinsicForm::Binary)
+      other();
+    if (spelling.is("__is_same") || spelling.is("__is_same_as"))
+      return literal(loc, t == rest.front(), K::Bool);
+    if (auto result = type_category(op, t))
+      return literal(loc, *result, K::Bool);
+  }
   if (op == "type_order") {
     auto order = compare_types(ctx, t, other());
     return literal(loc, order < 0 ? -1 : order > 0 ? 1 : 0, K::Int);
@@ -411,6 +510,12 @@ Expr Parser::trait() {
       return false;
     }
   };
+  auto require_class = [&](Ty type) {
+    complete_class(type, loc);
+    if (intrinsic && type->object() && type->incomplete())
+      diagnostic(loc, "trait '" + op + "' requires a complete class type",
+                 "E.trait.incomplete");
+  };
   auto test = [&]() -> bool {
     if (op == "is_from_primary") {
       // [iterator.assoc.types] Selecting an iterator_traits specialization
@@ -471,26 +576,43 @@ Expr Parser::trait() {
       complete_class(derived, loc);
       return derived->record->virtual_base(t->record) != nullptr;
     }
-    if (op == "is_base_of") {
+    if (op == "is_base_of" || op == "is_pointer_interconvertible_base_of") {
       auto u = other();
-      if (u->object() && t->object() && u->plain != t->plain)
-        complete_class(u, loc);
-      return t->object() && !t->record->is_union && u->object() &&
-             u->record->offset_to(t->record, false) != -1;
+      if (!t->object() || !u->object() || t->record->is_union ||
+          u->record->is_union)
+        return false;
+      if (u->plain == t->plain)
+        return true;
+      require_class(u);
+      if (op == "is_base_of")
+        return u->record->offset_to(t->record, false) != -1;
+      return standard_layout(u) && u->record->offset_to(t->record, false) >= 0;
     }
-    // The primary type categories and cv queries only examine
-    // the type itself. Later traits can inspect the class definition.
-    complete_class(t, loc);
-    for (auto type : rest)
-      complete_class(type, loc);
+    // Category queries can test a forward declaration. Properties of a
+    // class or the layout of an array require the corresponding definition.
+    // Unknown-bound arrays are still valid operands of the construction
+    // and destruction predicates.
+    if (t->array() && (op == "is_trivial" || op == "is_trivially_copyable" ||
+                       op == "has_unique_object_representations" ||
+                       op == "is_standard_layout" || spelling.is("__is_pod")))
+      require_class(scalar_base(t));
+    else if (op == "is_convertible" || op == "is_nothrow_convertible") {
+      complete_class(t, loc);
+      complete_class(other(), loc);
+    } else {
+      require_class(t);
+      for (auto type : rest)
+        require_class(type);
+    }
     if (op == "is_structural")
       return !t->array() && structural(t);
     if (op == "can_default_initialize")
       return !t->is_const ||
              const_default_constructible(t, ctx.opt.dialect.year);
-    if (op == "is_trivial") {
+    if (op == "is_trivial" || spelling.is("__is_pod")) {
       auto ctor = default_construction_of(scalar_base(t));
-      return !ctor.deleted && ctor.trivial && trivially_copyable(t);
+      return !ctor.deleted && ctor.trivial && trivially_copyable(t) &&
+             (!spelling.is("__is_pod") || standard_layout(t));
     }
     if (op == "is_trivially_copyable")
       return trivially_copyable(t);
@@ -536,13 +658,6 @@ Expr Parser::trait() {
       return standard_layout(t);
     if (op == "is_layout_compatible")
       return layout_compatible(t, other(), ctx.opt.dialect);
-    if (op == "is_pointer_interconvertible_base_of") {
-      auto u = other();
-      return t->object() && u->object() && !t->record->is_union &&
-             (t->plain == u->plain ||
-              (standard_layout(u) &&
-               u->record->offset_to(t->record, false) >= 0));
-    }
     if (op == "is_empty")
       return empty_class(t);
     if (op == "is_aggregate")

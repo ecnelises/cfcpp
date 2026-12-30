@@ -1,6 +1,7 @@
 #include "front/function_pattern.hpp"
 #include "front/match.hpp"
 #include "front/precedence.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -405,7 +406,7 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
       nested -= 2;
     else if (!nested) {
       if (token.is("[") || token.is("=") || token.is("decltype") ||
-          token.is("__builtin_cfcpp_type"))
+          type_transform(token))
         return {};
       if (token.is("("))
         break;

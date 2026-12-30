@@ -5,8 +5,11 @@ Run `make builtin-audit` to produce `build/builtins.json`. The
 operation. The [audit](../tests/builtin_audit.py) runs with
 `make regression` and records the first frontend source location and the
 number of expanded uses per edition. It fails on new unclassified entries,
-duplicate classifications, missing dispatch or entries with no observed
-header use in any edition.
+duplicate classifications, missing dispatch or library entries with
+no observed header use in any edition. Two additional probes translate
+the x86-64 `<cpuid.h>` wrapper and the public `__builtin_frame_address`
+extension in each edition. The JSON lists their targets and uses separately
+under `supplemental`.
 
 ## Current boundary
 
@@ -17,10 +20,11 @@ header use in any edition.
 | Convenience | 18 | 19 | 19 | 19 |
 | Total | 67 | 72 | 81 | 81 |
 
-There are 34 builtin spellings. The public `__builtin_offsetof` and the
-library spelling `__builtin_cfcpp_offsetof` share one layout operation.
-The audit checks both frontend entries and verifies array member offsets
-in all three editions. Two spellings dispatch on a name. Counting each
+The public `__builtin_offsetof` and the library spelling
+`__builtin_cfcpp_offsetof` share one layout operation.
+`__builtin_is_implicit_lifetime` shares the library's type query. The
+audit checks both public spellings and their canonical operations in all
+three editions. Two spellings dispatch on a name. Counting each
 selector of `__builtin_cfcpp_type` (4) and `__builtin_cfcpp_trait` (46)
 separately gives 31 + 4 + 46 operations. Atomic, exception and variadic
 operations each count as one interface.

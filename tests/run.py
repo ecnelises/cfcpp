@@ -440,6 +440,85 @@ int main() {
                         p = subprocess.run([exe], capture_output=True, timeout=TOOL_TIMEOUT)
                         self.assertEqual(p.returncode, 42, p.stderr)
 
+    def test_type_intrinsics(self):
+        names = """
+is_integral is_floating_point is_enum is_scoped_enum is_union is_class is_arithmetic
+is_fundamental is_scalar is_compound is_signed is_unsigned is_trivial
+is_trivially_copyable has_unique_object_representations is_destructible
+is_nothrow_destructible is_trivially_destructible is_polymorphic is_abstract is_final
+has_virtual_destructor is_standard_layout is_empty is_aggregate is_void is_nullptr
+is_array is_bounded_array is_unbounded_array is_pointer is_reference is_lvalue_reference
+is_rvalue_reference is_member_pointer is_member_function_pointer
+is_member_object_pointer is_const is_volatile is_function is_object is_pod is_same
+is_same_as is_base_of is_layout_compatible is_pointer_interconvertible_base_of
+is_convertible is_convertible_to is_nothrow_convertible
+reference_constructs_from_temporary reference_converts_from_temporary is_assignable
+is_trivially_assignable is_nothrow_assignable is_constructible
+is_trivially_constructible is_nothrow_constructible underlying_type make_signed
+make_unsigned add_pointer add_lvalue_reference add_rvalue_reference decay remove_const
+remove_volatile remove_cv remove_cvref remove_pointer remove_reference_t remove_extent
+remove_all_extents remove_reference builtin_is_implicit_lifetime
+""".split()
+        probes = "".join(f"static_assert(__has_builtin(__{name}));\n" for name in names)
+        source = probes + """
+static_assert(!__has_builtin(__is_constructible_extra));
+static_assert(!__has_builtin(__remove_extent_extra));
+struct A { int n; };
+struct Incomplete;
+template<class T> struct Deferred { using X = typename T::missing; };
+enum class Enum : unsigned short {};
+static_assert(__is_same(__underlying_type(Enum), unsigned short));
+static_assert(__is_same_as(A, A) && !__is_same(const A, A));
+static_assert(__is_scoped_enum(Enum) && !__is_member_pointer(int *));
+static_assert(__is_member_object_pointer(int A::*) && __is_member_function_pointer(int(A::*)() const));
+static_assert(__is_function(int() const) && !__is_object(int()) && __is_object(Incomplete));
+static_assert(__is_const(const int[2]) && !__is_volatile(volatile int *));
+static_assert(__is_pointer(A*) && __is_nullptr(decltype(nullptr)));
+static_assert(__is_reference(int&&) && __is_rvalue_reference(int&&) && __is_lvalue_reference(int&));
+static_assert(__is_void(const void) && __is_bounded_array(A[2]) && __is_unbounded_array(A[]));
+static_assert(__is_class(Deferred<int>) && __is_same(Deferred<int>, Deferred<int>));
+static_assert(__is_base_of(Incomplete, Incomplete) && !__is_constructible(Incomplete[]));
+static_assert(__is_same(__remove_cvref(const int &), int));
+static_assert(__is_same(__remove_cv(const volatile int[]), int[]));
+static_assert(__is_same(__remove_const(const volatile int), volatile int));
+static_assert(__is_same(__remove_volatile(const volatile int), const int));
+static_assert(__is_same(__remove_reference_t(int&&), __remove_reference(int&)));
+static_assert(__is_same(__remove_pointer(int *const), int));
+static_assert(__is_same(__remove_extent(const int[][2]), const int[2]));
+static_assert(__is_same(__remove_all_extents(const int[][2]), const int));
+static_assert(__is_same(__add_pointer(int&), int*));
+static_assert(__is_same(__add_lvalue_reference(int&&), int&));
+static_assert(__is_same(__add_lvalue_reference(const void), const void));
+static_assert(__is_same(__add_rvalue_reference(A&), A&));
+static_assert(__is_same(__decay(int(&)[4]), int*));
+static_assert(__is_same(__decay(int(double)), int(*)(double)));
+static_assert(__is_same(__make_signed(const unsigned int), const int));
+static_assert(__is_same(__make_unsigned(short), unsigned short));
+template<class T> using Underlying = __underlying_type(T);
+template<class T> concept EnumLike = requires { typename Underlying<T>; };
+static_assert(EnumLike<Enum> && !EnumLike<A>);
+template<class T, class... Args>
+    requires __is_constructible(T, Args...) && __is_same(T, int)
+int make(Args... args) { return T(args...); }
+template<class T> int make(...) { return 1; }
+int main() { return make<int>(41) + make<A>(7); }
+"""
+        for year in ("20", "23", "26"):
+            with self.subTest(year=year):
+                result = tool("", "--target=vm", "-std=c++" + year, "--run", "--json", "-",
+                              input=source)
+                self.assertEqual(json.loads(result)["result"], 42)
+        for operand in ("__is_class(int, float)", "__is_same(int)", "__is_same(int, int, int)"):
+            error = tool("", "-fsyntax-only", "-", input=f"static_assert({operand});", ok=False)
+            self.assertIn("E.trait", error)
+        for operand in ("__is_trivially_copyable(A)", "__is_base_of(B, A)",
+                        "__has_unique_object_representations(A[])"):
+            source = f"struct A; struct B {{}}; bool test = {operand};"
+            error = tool("", "-fsyntax-only", "-", input=source, ok=False)
+            self.assertIn("E.trait.incomplete", error)
+        self.assertIn("E.trait", tool("", "-fsyntax-only", "-", ok=False,
+                                      input="using T = __underlying_type(int);"))
+
     def test_current_frame_address(self):
         source = """
 #if !__has_builtin(__builtin_frame_address)

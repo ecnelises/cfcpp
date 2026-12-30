@@ -596,6 +596,8 @@ Tokens Preprocessed::parser_tokens() const {
           t.text = "alignof";
         if (t.is("_declspec"))
           t.text = "__declspec";
+        if (t.is("__nullptr"))
+          t.text = "nullptr";
       }
       if (t.kind == Kind::Id || t.kind == Kind::Punct) {
         auto alt = alternative(t.text);

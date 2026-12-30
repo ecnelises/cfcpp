@@ -1,6 +1,7 @@
 #include "front/match.hpp"
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -994,7 +995,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
       i += operand.pos;
       continue;
     }
-    if (form[i].is("decltype") || form[i].is("__builtin_cfcpp_type")) {
+    if (form[i].is("decltype") || type_transform(form[i])) {
       deferred_element = true;
       Parser operand(parser.ctx, Tokens(form.begin() + i + 1, form.end()));
       operand.group("(", ")");
