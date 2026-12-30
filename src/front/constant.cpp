@@ -4,6 +4,7 @@
 #include "front/lower.hpp"
 #include "front/msvc.hpp"
 #include "front/parser.hpp"
+#include "front/partial.hpp"
 #include "front/pp.hpp"
 #include "front/reflection.hpp"
 #include "front/temporary.hpp"
@@ -1179,30 +1180,40 @@ ir::Module lower_unit(Context &ctx) {
     // the destination object participates in destruction.
     if (needs_destruction(v.type) && (!v.image || v.init))
       schedule(v);
-    if (v.type->ref() && v.init && !v.image) {
+    if ((v.type->ref() || v.type->aggregate()) && v.init && !v.image) {
       // A conditional may select a different member, a different complete
       // type, or a preexisting object. Do not evaluate either arm here.
       vector<Variable> objects;
-      binding_sources(v.init, [&](Expr source) {
-        if (source->kind != N::Construct && source->kind != N::Init &&
-            !((source->kind == N::Call || source->kind == N::Indirect ||
-               source->kind == N::Conditional) &&
-              !source->lvalue && !source->xvalue && source->type &&
-              source->type->indirect_value()))
-          return;
-        auto &object = objects.emplace_back();
-        object.type = source->type;
-        object.init = source;
-        object.loc = source->loc;
-        object.storage = Storage::Global;
-        object.is_static = !v.inline_storage;
-        object.inline_storage = v.inline_storage;
-        object.thread_storage = v.thread_storage;
-        object.symbol = v.inline_storage
-                            ? "__cf_binding_" + hex_bytes(v.symbol) + "_" +
-                                  to_string(objects.size())
-                            : ".Lcf.binding." + to_string(next_owner++);
-      });
+      binding_sources(
+          v.init,
+          [&](Expr source) {
+            if (source->kind != N::Construct && source->kind != N::Init &&
+                !((source->kind == N::Call || source->kind == N::Indirect ||
+                   source->kind == N::Conditional) &&
+                  !source->lvalue && !source->xvalue && source->type &&
+                  source->type->indirect_value()))
+              return;
+            Ty type = source->type;
+            if (source->kind == N::Init && source->text == "initializer_list") {
+              if (source->children.empty())
+                return;
+              type = ctx.types.array(initializer_list_element(type),
+                                     int(source->children.size()), source->loc);
+            }
+            auto &object = objects.emplace_back();
+            object.type = type;
+            object.init = source;
+            object.loc = source->loc;
+            object.storage = Storage::Global;
+            object.is_static = !v.inline_storage;
+            object.inline_storage = v.inline_storage;
+            object.thread_storage = v.thread_storage;
+            object.symbol = v.inline_storage
+                                ? "__cf_binding_" + hex_bytes(v.symbol) + "_" +
+                                      to_string(objects.size())
+                                : ".Lcf.binding." + to_string(next_owner++);
+          },
+          v.type->ref());
       if (!objects.empty()) {
         auto &slots = owners.emplace(&v, std::move(objects)).first->second;
         for (auto &object : slots) {

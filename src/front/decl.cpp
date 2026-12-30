@@ -99,6 +99,52 @@ StaticTemporary static_temporary(Context &ctx, Expr e, bool required) {
   return result;
 }
 
+// Materialize permanent objects before exporting a constant aggregate
+// image. Its reference fields and initializer_list pointers must refer
+// to symbols, never to allocations in the trial evaluator. Rebuild only
+// the changed path because default member initializers can be shared.
+template <class Store>
+Expr prepare_static(Context &ctx, Expr e, bool bound, bool required,
+                    const Store &save) {
+  if (!e)
+    return e;
+  if (bound) {
+    auto object = static_temporary(ctx, e, required);
+    if (!object.init)
+      return e;
+    auto init = required ? prepare_static(ctx, object.init, false, true, save)
+                         : object.init;
+    return object.bind(ctx, save(init, nullptr));
+  }
+  bool list = e->kind == N::Init && e->text == "initializer_list" &&
+              !e->children.empty();
+  if (!list && (!required || !e->type || !e->type->aggregate()))
+    return e;
+  auto result = e;
+  if (required) {
+    auto child = [&](size_t index, bool ref) {
+      auto init = prepare_static(ctx, e->arg(index), ref, true, save);
+      if (init == e->arg(index))
+        return;
+      if (result == e)
+        result = &ctx.nodes.emplace_back(*e);
+      result->children[index] = init;
+    };
+    if (e->kind == N::Conditional && !e->lvalue && !e->xvalue) {
+      if (auto c = try_constant(ctx, e->arg(), false); c && c->address.empty())
+        child(c->bits ? 1 : 2, false);
+    } else if (e->kind == N::Binary && e->text == ",")
+      child(1, false);
+    else
+      binding_elements(e, child);
+  }
+  if (!list)
+    return result;
+  auto array = ctx.types.array(initializer_list_element(e->type),
+                               int(e->children.size()), e->loc);
+  return save(ctx.make(N::Init, e->loc, array, result->children), e->type);
+}
+
 DllStorage member_dll(Record *owner, DllStorage dll, const Loc &loc) {
   if (!owner || owner->dll == DllStorage::None)
     return dll;
@@ -1741,68 +1787,46 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     if (spec.init && storage != Storage::Global)
       diagnostic(d.loc, "constinit requires static or thread storage duration",
                  "E.init.constinit");
-    if (storage == Storage::Global && v->init && v->init->kind == N::Init &&
-        v->init->text == "initializer_list" && !v->init->children.empty()) {
-      // The backing array has the lifetime of the list, including for a
-      // block static first initialized on the way through a function.
-      auto list = v->init;
-      auto element = initializer_list_element(list->type);
-      auto count = int(list->children.size());
-      auto array = ty.array(element, count, list->loc);
-      auto symbol = v->inline_storage ? "__cf_list_" + hex_bytes(v->symbol)
-                                      : ".Lcf.list." + to_string(ctx.unique++);
-      auto backing = ctx.variable(symbol, array, list->loc, Storage::Global);
-      backing->symbol = symbol;
-      backing->is_static = !v->inline_storage;
-      backing->block_static = v->block_static;
-      backing->inline_storage = v->inline_storage;
-      backing->thread_storage = v->thread_storage;
-      backing->constant = spec.constant;
-      backing->init = ctx.make(N::Init, list->loc, array, list->children);
-      static_initialize(ctx, *backing, spec.constant || spec.init);
-      if (backing->image)
-        check_immediate_result(ctx, *backing);
-      else
-        resolve_immediate(ctx, backing->init);
-      if (backing->block_static) {
-        auto node = ctx.make(N::Decl, list->loc, nullptr, {backing->init});
-        node->var = backing;
-        declarations.push_back(node);
-      }
-      auto data = decay(ctx.use(backing, list->loc));
-      auto size = ctx.literal(list->loc, ty.size_type(), count);
-      auto tail = list->type->record->fields.back()->type->ptr()
-                      ? binary("+", data, size, list->loc)
-                      : size;
-      v->init = ctx.make(N::Init, list->loc, list->type, {data, tail});
-    }
-    StaticTemporary temporary;
-    if (storage == Storage::Global && type->ref())
-      temporary = static_temporary(ctx, v->init, spec.constant || spec.init);
-    if (temporary.init) {
-      auto name = v->inline_storage
-                      ? "__cf_temporary_" + hex_bytes(v->symbol)
-                      : ".Lcf.temporary." + to_string(ctx.unique++);
-      auto tmp =
-          ctx.variable(name, temporary.init->type, d.loc, Storage::Global);
-      tmp->symbol = name;
-      tmp->is_static = !v->inline_storage;
-      tmp->inline_storage = v->inline_storage;
-      tmp->block_static = v->block_static;
-      tmp->thread_storage = v->thread_storage;
-      tmp->constant = spec.constant;
-      tmp->init = temporary.init;
-      static_initialize(ctx, *tmp, spec.constant || spec.init);
-      if (tmp->image)
-        check_immediate_result(ctx, *tmp);
-      else
-        resolve_immediate(ctx, tmp->init);
-      if (tmp->block_static) {
-        auto node = ctx.make(N::Decl, d.loc, nullptr, {tmp->init});
-        node->var = tmp;
-        declarations.push_back(node);
-      }
-      v->init = temporary.bind(ctx, ctx.use(tmp, d.loc));
+    if (storage == Storage::Global && v->init &&
+        (type->ref() || type->aggregate())) {
+      bool required = spec.constant || spec.init;
+      unsigned index = 0;
+      auto save = [&](Expr init, Ty list) -> Expr {
+        string kind = list ? "list" : "temporary";
+        auto name = v->inline_storage
+                        ? "__cf_" + kind + "_" + hex_bytes(v->symbol)
+                        : ".Lcf." + kind + "." + to_string(ctx.unique++);
+        if (v->inline_storage && ++index > 1)
+          name += "_" + to_string(index);
+        auto tmp = ctx.variable(name, init->type, init->loc, Storage::Global);
+        tmp->symbol = name;
+        tmp->is_static = !v->inline_storage;
+        tmp->inline_storage = v->inline_storage;
+        tmp->block_static = v->block_static;
+        tmp->thread_storage = v->thread_storage;
+        tmp->constant = spec.constant;
+        tmp->init = init;
+        static_initialize(ctx, *tmp, required);
+        if (tmp->image)
+          check_immediate_result(ctx, *tmp);
+        else
+          resolve_immediate(ctx, tmp->init);
+        if (tmp->block_static) {
+          auto node = ctx.make(N::Decl, init->loc, nullptr, {tmp->init});
+          node->var = tmp;
+          declarations.push_back(node);
+        }
+        auto object = ctx.use(tmp, init->loc);
+        if (!list)
+          return object;
+        auto data = decay(object);
+        auto size = ctx.literal(init->loc, ty.size_type(), init->type->count);
+        auto tail = list->record->fields.back()->type->ptr()
+                        ? binary("+", data, size, init->loc)
+                        : size;
+        return ctx.make(N::Init, init->loc, list, {data, tail});
+      };
+      v->init = prepare_static(ctx, v->init, type->ref(), required, save);
     }
     if (storage == Storage::Global ||
         (spec.constant &&

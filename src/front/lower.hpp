@@ -73,7 +73,7 @@ struct Lower {
   vector<Variable> *binding_owners = nullptr;
   Variable *static_owner(Expr e) const;
   void commit_binding(size_t start);
-  void extend_source(Expr e, size_t start);
+  int owner_address(const Variable &owner);
   void register_finalizer(Variable &v);
   Context &ctx;
   ir::Module &module;
@@ -136,7 +136,7 @@ struct Lower {
   void terminate_exception(int frame);
   void end_lifetime(Lifetime lifetime);
   void finish_temps(size_t keep = 0);
-  void extend(Expr expr, size_t start);
+  void extend(Expr expr, size_t start, bool bind = true);
   int full_expression(Expr expr);
   struct Destination {
     int label;

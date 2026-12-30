@@ -9339,3 +9339,48 @@ claim = "Retain a single owner for an inline reference or a local static in an i
 support = "partial"
 positive = ["language/binding-path-inline-function", "language/binding-path-cross"]
 boundary = ["language/binding-path-inline-variable"]
+
+[aggregate-permanent-references]
+clause = "dcl.init.aggr"
+claim = "Retain list-bound temporaries for reference elements of aggregates, including nested aggregates and arrays."
+support = "partial"
+positive = ["language/aggregate-binding-member", "language/aggregate-binding-nested", "language/aggregate-binding-bound-owner", "language/aggregate-binding-class", "language/aggregate-binding-array", "language/aggregate-binding-choice", "language/aggregate-binding-result", "language/aggregate-binding-projected", "language/aggregate-binding-base", "language/aggregate-binding-designated", "language/aggregate-binding-distinct"]
+boundary = ["language/aggregate-binding-automatic", "language/aggregate-binding-parenthesized", "language/aggregate-binding-move", "language/aggregate-binding-call"]
+
+[aggregate-storage-cleanup]
+clause = "class.temporary"
+claim = "Preserve completion order, identity and storage duration for nested reference initializers."
+support = "partial"
+positive = ["language/aggregate-binding-thread", "language/aggregate-binding-once", "language/aggregate-binding-call-result", "language/aggregate-binding-order"]
+boundary = ["language/aggregate-binding-writable", "language/aggregate-binding-automatic-choice"]
+
+[aggregate-reference-unwind]
+clause = "except.ctor"
+claim = "End reference member lifetimes when aggregate construction exits by exception before all elements complete."
+support = "partial"
+positive = ["language/aggregate-binding-retry"]
+boundary = ["language/aggregate-binding-throwing-member"]
+
+[aggregate-reference-constant]
+clause = "expr.const"
+claim = "Export a constant aggregate's nested references to distinct permanent objects and enforce constant access rules."
+support = "partial"
+positive = ["language/aggregate-binding-scalar", "language/aggregate-binding-outer", "language/aggregate-binding-nested-constant", "language/aggregate-binding-array-constant", "language/aggregate-binding-disjoint", "language/aggregate-binding-designated-constant", "language/aggregate-binding-base-constant", "language/aggregate-binding-block-constant", "language/aggregate-binding-conditional-constant"]
+negative = ["diagnostics/aggregate-binding-projected-mutable", "diagnostics/aggregate-binding-mutable", "diagnostics/aggregate-binding-paren-constant"]
+boundary = ["language/aggregate-binding-unused", "language/aggregate-binding-explicit", "language/aggregate-binding-existing"]
+
+[aggregate-reference-constinit]
+clause = "dcl.constinit"
+claim = "Permit constant initialization of nested references independently of the mutability of their referents."
+support = "partial"
+positive = ["language/aggregate-binding-constinit"]
+negative = ["diagnostics/aggregate-binding-constinit-call"]
+boundary = ["language/aggregate-binding-constinit-write"]
+
+[aggregate-list-backing]
+clause = "dcl.init.list"
+claim = "Retain initializer_list backing arrays inside static, thread-local and constant aggregates."
+support = "partial"
+positive = ["language/aggregate-binding-list", "language/aggregate-binding-list-ref", "language/aggregate-binding-list-thread", "language/aggregate-binding-list-constant", "language/aggregate-binding-list-nested", "language/aggregate-binding-list-class", "language/aggregate-binding-list-elements"]
+negative = ["diagnostics/aggregate-binding-list-runtime"]
+boundary = ["language/aggregate-binding-local-list", "language/aggregate-binding-list-constant-ref"]

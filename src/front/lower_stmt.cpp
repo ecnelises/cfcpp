@@ -98,8 +98,10 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     auto type_of = initializer_list_element(type);
     auto &fields = type->record->fields;
     int n = int(e->children.size());
-    auto data = n ? b.alloc(n * type_of->size(), type_of->align())
-                  : b.literal(0, ir::Ptr);
+    auto owner = static_owner(e);
+    auto data = owner ? owner_address(*owner)
+                : n   ? b.alloc(n * type_of->size(), type_of->align())
+                      : b.literal(0, ir::Ptr);
     auto start = rollback.size();
     for (int i = 0; i < n; ++i) {
       auto part = offset(data, i * type_of->size());
@@ -109,6 +111,7 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     rollback.resize(start);
     if (n) {
       temps.push_back({data, ctx.types.array(type_of, n, e->loc), e});
+      temps.back().static_object = owner;
       if (checked)
         protect(data, temps.back().type);
     }
@@ -336,11 +339,15 @@ void Lower::publish_guard(bool complete) {
     external("__cf_wake_word", ir::Void, {initializing_guard});
 }
 Variable *Lower::static_owner(Expr e) const {
-  if (e)
+  if (binding_owners && e)
     for (auto &owner : *binding_owners)
       if (owner.init == e)
         return &owner;
   return nullptr;
+}
+int Lower::owner_address(const Variable &owner) {
+  return b.emit(owner.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {},
+                0, 0, owner.symbol);
 }
 
 void Lower::commit_binding(size_t start) {
@@ -422,7 +429,7 @@ void Lower::global(Variable &v) {
     int p = b.emit(v.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {}, 0,
                    0, v.symbol);
     auto start = temps.size();
-    if (static_temporaries && v.type->ref()) {
+    if (static_temporaries) {
       auto it = static_temporaries->find(&v);
       if (it != static_temporaries->end())
         binding_owners = &it->second;
@@ -542,8 +549,8 @@ void Lower::declare(Variable *v) {
     external("__cf_indeterminate", ir::Void, {p});
   if (v->init) {
     init(p, v->type, v->init);
-    if (v->init->kind == N::Init)
-      extend(v->init, start);
+    if (v->type->aggregate())
+      extend(v->init, start, false);
   } else
     track_object(p, v->type);
   if (checked && const_object(v->type))
@@ -629,41 +636,19 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
 // A reference can extend a temporary through a subobject, a cast, a
 // conditional glvalue or the right operand of the built-in comma operator.
 // In particular, do not follow a reference returned from a function.
-void Lower::extend(Expr e, size_t start) {
-  binding_sources(e, [&](Expr root) { extend_source(root, start); });
-}
-void Lower::extend_source(Expr e, size_t start) {
-  if (e->kind == N::Construct && !e->fn && e->text == "temporary")
-    extend(e->arg(), start);
-  if (e->kind == N::Init && e->type->aggregate() &&
-      e->text != "initializer_list") {
-    // [class.temporary] Follow nested aggregate elements, including
-    // arrays. A reference element bound by parentheses ends its
-    // temporary's lifetime at the full-expression. [dcl.init.list]
-    // gives the backing array the same lifetime as a bound temporary.
-    for (size_t i = 0; i < e->children.size(); ++i) {
-      auto child = e->arg(i);
-      if (!child)
-        continue;
-      auto type = e->type->array() ? e->type->elem
-                  : e->var         ? e->var->type
-                                   : e->type->record->fields.at(i)->type;
-      bool backing =
-          child->kind == N::Init && child->text == "initializer_list";
-      if (type->ref() || backing) {
-        if (e->text != "direct")
-          extend(child, start);
-      } else if (type->aggregate() && child->kind == N::Init)
-        extend(child, start);
-    }
-  }
-  for (auto it = temps.begin() + start; it != temps.end();) {
-    if (it->origin == e) {
-      live.push_back(*it);
-      it = temps.erase(it);
-    } else
-      ++it;
-  }
+void Lower::extend(Expr e, size_t start, bool bind) {
+  binding_sources(
+      e,
+      [&](Expr root) {
+        for (auto it = temps.begin() + start; it != temps.end();) {
+          if (it->origin == root) {
+            live.push_back(*it);
+            it = temps.erase(it);
+          } else
+            ++it;
+        }
+      },
+      bind);
 }
 void Lower::end_lifetime(Lifetime life) {
   if (life.members) {

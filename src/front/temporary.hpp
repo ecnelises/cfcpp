@@ -45,20 +45,59 @@ inline Expr projected_object(Expr e, ProjectionPath *path = nullptr) {
   return nullptr;
 }
 
-// The lifetime of a glvalue conditional follows only the selected arm.
-// Keep both paths in the plan. Lowering records which one materialized.
-template <class F> void binding_sources(Expr e, const F &visit) {
-  while (auto source = projected_object(e))
-    e = source;
+// Direct list initialization of an aggregate extends its reference
+// elements. Parenthesized reference elements expire at the end of the
+// full-expression. Only descend into the aggregate's own subobjects.
+template <class F> void binding_elements(Expr e, const F &visit) {
+  if (e->kind == N::Construct && !e->fn && e->text == "temporary") {
+    visit(0, false);
+    return;
+  }
+  if (e->kind != N::Init || !e->type || !e->type->aggregate())
+    return;
+  for (size_t i = 0; i < e->children.size(); ++i) {
+    if (!e->arg(i))
+      continue;
+    if (e->text == "initializer_list") {
+      visit(i, false);
+      continue;
+    }
+    auto type = e->type->array() ? e->type->elem
+                : e->var         ? e->var->type
+                                 : e->type->record->fields.at(i)->type;
+    if (type->ref() ? e->text != "direct" : type->aggregate())
+      visit(i, type->ref());
+  }
+}
+
+// [class.temporary] Follow a binding through projections of its complete
+// object and recursively through list-initialized reference elements.
+// Visit in completion order. Each conditional arm can own different
+// temporaries, but only the evaluated arm will materialize them.
+template <class F>
+void binding_sources(Expr e, const F &visit, bool bound = true) {
+  if (bound)
+    while (auto source = projected_object(e))
+      e = source;
   if (!e)
     return;
-  if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
-    binding_sources(e->arg(1), visit);
-    binding_sources(e->arg(2), visit);
+  if (e->kind == N::Conditional) {
+    bool glvalue = e->xvalue || e->lvalue;
+    if (bound || !glvalue) {
+      binding_sources(e->arg(1), visit, glvalue);
+      binding_sources(e->arg(2), visit, glvalue);
+    }
+    if (glvalue)
+      return;
   } else if (e->kind == N::Binary && e->text == ",") {
-    binding_sources(e->arg(1), visit);
+    binding_sources(e->arg(1), visit, bound);
+    return;
   } else {
-    visit(e);
+    binding_elements(
+        e, [&](size_t i, bool ref) { binding_sources(e->arg(i), visit, ref); });
   }
+  // [dcl.init.list] The backing array survives along with its list.
+  if (bound || (e->kind == N::Init && e->text == "initializer_list"))
+    visit(e);
 }
 } // namespace cf::front
