@@ -13,6 +13,7 @@ struct FunctionQualifiers {
   unsigned cv = 0;
   K reference = K::Void;
   bool variadic = false;
+  bool vector_call = false;
   bool operator==(const FunctionQualifiers &) const = default;
 };
 

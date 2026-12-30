@@ -101,6 +101,7 @@ bool valid_string_slot(const Context &ctx, Ty slot, int align,
 bool fn_matches_slot(const Function &fn, Ty expected) {
   if (!expected || expected->k != K::Fn || fn.result != expected->elem ||
       fn.variadic != expected->variadic || fn.no_throw != expected->no_throw ||
+      fn.vector_call != expected->vector_call ||
       expected->qualified_function() ||
       fn.params.size() != expected->params.size())
     return false;

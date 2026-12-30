@@ -122,8 +122,8 @@ Ty Function::type(TypeSystem &ts) const {
   Types types;
   for (auto v : params)
     types.push_back(v->type->plain);
-  return ts.signature(ts.function(result, types, variadic), false, false,
-                      K::Void, no_throw);
+  return ts.signature(ts.function(result, types, variadic, vector_call), false,
+                      false, K::Void, no_throw);
 }
 void Context::dll_linkage(const string &symbol, DllStorage kind,
                           const Loc &where, bool defined, bool internal,
@@ -438,6 +438,14 @@ string Context::mangle(const Function &f, string_view specialization,
     if (auto symbol = msvc_symbol(*this, f, pattern, binding, global))
       return *symbol;
   auto symbol = f.overload_name(this, global);
+  // On Windows, C linkage and Itanium C++ decoration use the size
+  // of the original argument list, rounded separately to x64 slots.
+  if (f.vector_call) {
+    int64_t bytes = f.implicit_object() ? 8 : 0;
+    for (auto v : f.params)
+      bytes += v->type->ref() ? 8 : align_up(std::max(v->type->size(), 1), 8);
+    symbol += "@@" + to_string(bytes);
+  }
   if (!specialization.empty())
     symbol +=
         "$I" + hex_bytes(global ? ModuleVisibility::relative(specialization)

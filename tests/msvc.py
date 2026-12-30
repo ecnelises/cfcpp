@@ -556,6 +556,8 @@ if __name__ == "__main__":
     print("6 compiler type query and Microsoft cstddef executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall.cpp")
+    print("8 mixed x64 vectorcall executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_specialization.cpp")
     print("8 mixed x64 member specialization executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_parameter_cleanup.cpp")

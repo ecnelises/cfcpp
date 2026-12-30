@@ -292,8 +292,9 @@ bool same_parameters(const Function &a, const Function &b) {
          });
 }
 bool same_signature(const Function &a, const Function &b) {
-  return a.result == b.result && a.is_const == b.is_const &&
-         a.is_volatile == b.is_volatile && a.ref_qualifier == b.ref_qualifier &&
+  return a.vector_call == b.vector_call && a.result == b.result &&
+         a.is_const == b.is_const && a.is_volatile == b.is_volatile &&
+         a.ref_qualifier == b.ref_qualifier &&
          a.explicit_object() == b.explicit_object() && same_parameters(a, b);
 }
 } // namespace

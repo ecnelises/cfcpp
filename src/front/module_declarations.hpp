@@ -64,6 +64,7 @@ struct ModuleDeclarations {
     bool complete = false;
     bool is_function = false;
     bool fn_variadic = false;
+    bool fn_vector_call = false;
     bool fn_noexcept = false;
     bool fn_const = false;
     bool fn_volatile = false;
@@ -128,6 +129,7 @@ struct ModuleDeclarations {
     Type result;
     vector<Parameter> parameters;
     bool exported, defined, variadic, no_throw, explicit_noexcept, no_return;
+    bool vector_call = false;
     bool c_link = false;
     bool is_deleted = false;
     string deletion_message;
@@ -191,6 +193,7 @@ struct ModuleDeclarations {
     string deletion_message;
     bool is_conversion = false;
     bool variadic = false;
+    bool vector_call = false;
     bool no_throw = false;
     bool explicit_noexcept = false;
     bool no_return = false;
@@ -227,6 +230,7 @@ struct ModuleDeclarations {
       string name;
       vector<Type> parameters;
       bool variadic = false;
+      bool vector_call = false;
     };
     struct MemberUsing {
       string name;

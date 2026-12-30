@@ -2642,7 +2642,7 @@ int main() {
             text = tool("", "--target=" + target, "-E", "-", input="int __stdcall f(int);")
             self.assertIn("__stdcall", text)
             for bad, code in (
-                ("int __vectorcall f(int);", "E.windows.vectorcall"),
+                ("int __vectorcall f(int, ...);", "E.windows.vectorcall"),
                 ("__declspec(align(0)) int n;", "E.windows.declspec"),
                 ("__declspec(thread) void f();", "E.decl.thread"),
                 ("__declspec(noinline) int n;", "E.windows.declspec"),
@@ -2654,6 +2654,113 @@ int main() {
         for target in ("vm", "x86_64-linux", "aarch64-windows"):
             for code in ("__int64 x;", "int __stdcall f(int);", "__declspec(thread) int n;"):
                 tool("", "--target=" + target, "-fsyntax-only", "-", input=code, ok=False)
+
+    def test_windows_vectorcall(self):
+        source = """
+#include <type_traits>
+#define CALL(name) __##name
+using Callback = int (CALL(vectorcall) *)(int);
+using Ordinary = int (*)(int);
+typedef int _vectorcall Function(int);
+int __vectorcall f(int);
+int __vectorcall f(int x) { return x + 1; }
+int __vectorcall exact(int x) noexcept { return x + 2; }
+static_assert(std::is_same_v<Function*, Callback>);
+static_assert(std::is_same_v<decltype(&f), Callback>);
+static_assert(!std::is_same_v<Ordinary, Callback>);
+static_assert(!std::is_convertible_v<decltype(&exact), Ordinary>);
+static_assert(std::is_convertible_v<decltype(&exact), Callback>);
+template<class> struct Kind { static constexpr int n = 0; };
+template<class R, class... Args> struct Kind<R (__vectorcall *)(Args...)> {
+  static constexpr int n = 1;
+};
+static_assert(Kind<Callback>::n == 1 && Kind<Ordinary>::n == 0);
+template<class T> int invoke(T (__vectorcall *fn)(T), T x) { return fn(x); }
+struct Box {
+  int n;
+  int __vectorcall add(int, int, double, float, float, int) const;
+};
+int Box::add(int a, int b, double c, float d, float e, int f) const {
+  return n+a+b+int(c+d+e)+f;
+}
+using Member = int (__vectorcall Box::*)(int, int, double, float, float, int) const;
+static_assert(std::is_same_v<Member, decltype(&Box::add)>);
+extern "C" double __vectorcall mixed(int a, int b, int c, double d,
+                                    float e, double f, int g) {
+  return a+b+c+d+e+f+g;
+}
+struct Large { int fields[8]; };
+extern "C" int __vectorcall read(const Large& obj) { return obj.fields[0]; }
+struct Map { template<class T> int __vectorcall apply(T); };
+template<class U> int Map::apply(U x) { return x; }
+struct First { virtual int key() { return 1; } int n = 2; };
+struct Base {
+  virtual Base * __vectorcall update(int,float,int,float,float,int) { return this; }
+  int count = 0;
+};
+struct Derived : First, Base {
+  Derived * __vectorcall update(int a,float b,int c,float d,float e,int f) override {
+    count = n+a+int(b)+c+int(d+e)+f;
+    return this;
+  }
+};
+int call(Base& b) { return b.update(1,2,3,4,5,25)->count; }
+int main() {
+  Derived obj;
+  Large data{{42}};
+  if (call(obj) != 42 || Map{}.apply(read(data)) != 42)
+    return 2;
+  Member p = &Box::add;
+  Box b{10};
+  Callback fn = &exact;
+  if (mixed(1, 2, 3, 4, 5, 6, 7) != 28 || (b.*p)(1,2,3,4,5,6) != 31)
+    return 1;
+  return invoke(&f, fn(39));
+}
+"""
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            for year in (20, 23, 26):
+                with self.subTest(target=target, year=year):
+                    flags = ("--target=" + target, f"-std=c++{year}")
+                    ir = tool("fe", *flags, "-", input=source)
+                    functions = json.loads(ir)["functions"]
+                    names = {f["name"] for f in functions if f.get("vectorcall")}
+                    self.assertIn("mixed@@56", names)
+                    self.assertIn("read@@8", names)
+                    self.assertIn("?f@@YQHH@Z" if target.endswith("msvc") else "_Z1fi@@8", names)
+                    for level in ("-O0", "-O2"):
+                        self.assertEqual(json.loads(tool("vm", level, input=ir))["result"], 42)
+            if target.endswith("msvc"):
+                overloaded = """
+int use(int (__vectorcall *fn)(int)) { return fn(39); }
+int use(int (*fn)(int)) { return fn(1); }
+int __vectorcall f(int n) { return n+1; }
+int g(int n) { return n+1; }
+int main() { return use(f)+use(g); }
+"""
+                ir = tool("fe", "--target=" + target, "-", input=overloaded)
+                self.assertEqual(json.loads(tool("vm", input=ir))["result"], 42)
+            for bad in (
+                "int f(int); int __vectorcall f(int);",
+                "int __vectorcall f(int); int f(int);",
+                "using P = int (__vectorcall *)(int, ...);",
+                "int __vectorcall x;",
+                "template<class T> int f(T); template<class T> int __vectorcall f(T);",
+                "int f(int); int (__vectorcall *p)(int) = &f;",
+                "int __vectorcall f(int) noexcept; int (*p)(int) = &f;",
+                "struct B {virtual int __vectorcall f(int);}; struct D : B {int f(int) override;};",
+                "struct A {int __vectorcall f(int);}; int (A::*p)(int) = &A::f;",
+                "int __vectorcall main(){return 0;}",
+                "template<class R> void f(R (__vectorcall *)(int)); int g(int); void h(){f(g);}",
+            ):
+                with self.subTest(target=target, bad=bad):
+                    tool("", "--target=" + target, "-fsyntax-only", "-", input=bad, ok=False)
+            error = tool("fe", "--target=" + target, "-",
+                         input="struct P{float x,y;};float __vectorcall f(P p){return p.x;}", ok=False)
+            self.assertIn("E.windows.vectorcall", error)
+        for target in ("vm", "x86_64-linux", "aarch64-windows"):
+            tool("", "--target=" + target, "-fsyntax-only", "-",
+                 input="int __vectorcall f(int);", ok=False)
 
     def test_windows_selectany(self):
         header = """

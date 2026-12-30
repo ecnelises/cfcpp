@@ -957,6 +957,10 @@ void Lower::function(Function &f, bool as_base) {
                     : f.symbol + (as_base ? ".base" : "");
   out.result = CallingConvention{module.target}.result(f).type;
   out.variadic = f.variadic;
+  out.vector_call = f.vector_call && module.target.windows_x64();
+  if (out.vector_call)
+    CallingConvention{module.target}.check_vector_call(f.type(ctx.types),
+                                                       f.loc);
   out.local = f.local;
   out.weak = f.weak;
   out.constant = f.constant;

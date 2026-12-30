@@ -416,6 +416,10 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
     return {};
   FunctionPattern fn;
   fn.result.assign(form.begin(), form.begin() + i);
+  if (fn.result.back().is("__vectorcall")) {
+    fn.result.pop_back();
+    fn.qualifiers.vector_call = true;
+  }
   auto at = [&](string_view token) {
     return i < form.size() && form[i].is(token);
   };
@@ -424,6 +428,10 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
     return {};
   if (at("(")) {
     // The group before the parameter list is (*p), (&f) or (C::*m).
+    if (!args.empty() && args.front().is("__vectorcall")) {
+      fn.qualifiers.vector_call = true;
+      args.erase(args.begin());
+    }
     if (args.empty())
       return {};
     size_t j = 1;
@@ -614,8 +622,9 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
     return false;
   unsigned cv = unsigned(actual->function_const) |
                 (unsigned(actual->function_volatile) << 1);
-  if (fn->qualifiers !=
-      FunctionQualifiers{cv, actual->function_ref, actual->variadic})
+  if (fn->qualifiers != FunctionQualifiers{cv, actual->function_ref,
+                                           actual->variadic,
+                                           actual->vector_call})
     return false;
   if (fn->no_throw) {
     if (!fn->exception.empty()) {

@@ -585,9 +585,8 @@ Tokens Preprocessed::parser_tokens() const {
             t.is("__thiscall") || t.is("_cdecl") || t.is("_stdcall") ||
             t.is("_fastcall") || t.is("_thiscall"))
           continue;
-        if (t.is("__vectorcall") || t.is("_vectorcall"))
-          fail(t.loc, "unsupported x64 vector calling convention",
-               "E.windows.vectorcall");
+        if (t.is("_vectorcall"))
+          t.text = "__vectorcall";
         if (t.is("__forceinline") || t.is("__inline") || t.is("_inline"))
           t.text = "inline";
         if (t.is("_unaligned"))

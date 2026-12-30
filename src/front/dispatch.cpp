@@ -293,6 +293,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       thunk.out.constant = eval;
       thunk.out.local = true;
       thunk.out.result = ir::Ptr;
+      thunk.out.vector_call = f->vector_call && module.target.windows_x64();
       thunk.b.loc = f->loc;
       thunk.out.params.push_back(ir::Ptr);
       vector<int> args;
@@ -305,6 +306,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       }
       int ret =
           thunk.b.emit(ir::Call, ir::Ptr, std::move(args), 0, 0, f->symbol);
+      thunk.out.code.back().vector_call = thunk.out.vector_call;
       if (ctx.exceptions && !f->no_throw && f->can_propagate)
         thunk.check_exception();
       if (f->result->k == K::Ptr)
@@ -337,6 +339,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     thunk.name = name;
     thunk.local = true;
     thunk.variadic = f->variadic;
+    thunk.vector_call = f->vector_call && module.target.windows_x64();
     CallingConvention convention{module.target};
     auto result = convention.result(*f);
     thunk.result = result.type;

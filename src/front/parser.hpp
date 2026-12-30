@@ -36,6 +36,7 @@ struct Declarator {
   Loc loc;
   Vars params;
   bool function = false, variadic = false;
+  bool vector_call = false;
   DeclarationAttributes attrs;
   std::optional<vector<Tokens>> friend_args;
   // Non-null when a typedef-name supplies the entire function type.

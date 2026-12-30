@@ -149,6 +149,8 @@ Json describe(const Description &type) {
     result["parameters"] = std::move(params);
     result["variadic"] = type.fn_variadic;
     result["noexcept"] = type.fn_noexcept;
+    if (type.fn_vector_call)
+      result["vectorcall"] = true;
     if (type.fn_const)
       result["fn_const"] = true;
     if (type.fn_volatile)
@@ -167,6 +169,14 @@ Json describe(const Description &type) {
 void require(bool valid) {
   if (!valid)
     throw std::runtime_error("invalid module declaration");
+}
+
+bool read_vector_call(const Json &row, bool variadic) {
+  if (row.get("vectorcall").null())
+    return false;
+  bool value = row.at("vectorcall").boolean();
+  require(!value || !variadic);
+  return value;
 }
 
 uint8_t read_packing(const Json &row, string_view key = "packing") {
@@ -435,6 +445,7 @@ Description type(const Json &row, unsigned depth) {
     for (auto &p : params)
       result.fn_params.push_back(type(p, depth + 1));
     result.fn_variadic = row.at("variadic").boolean();
+    result.fn_vector_call = read_vector_call(row, result.fn_variadic);
     result.fn_noexcept = row.at("noexcept").boolean();
     if (!row.get("fn_const").null())
       result.fn_const = row.at("fn_const").boolean();
@@ -2249,6 +2260,8 @@ Json ModuleDeclarations::json() const {
                 {"noexcept", m.no_throw},
                 {"explicit_noexcept", m.explicit_noexcept},
                 {"noreturn", m.no_return}};
+      if (m.vector_call)
+        mrow["vectorcall"] = true;
       if (m.dll_import)
         mrow["dllimport"] = true;
       if (m.access != Access::Public)
@@ -2350,6 +2363,8 @@ Json ModuleDeclarations::json() const {
         ffs.emplace_back(Json{{"name", ff.name},
                               {"parameters", std::move(params)},
                               {"variadic", ff.variadic}});
+        if (ff.vector_call)
+          ffs.back()["vectorcall"] = true;
       }
       rec["friend_functions"] = std::move(ffs);
     }
@@ -2458,6 +2473,8 @@ Json ModuleDeclarations::json() const {
               {"noexcept", f.no_throw},
               {"explicit_noexcept", f.explicit_noexcept},
               {"noreturn", f.no_return}};
+    if (f.vector_call)
+      frow["vectorcall"] = true;
     if (f.order)
       frow["order"] = f.order;
     if (f.c_link)
@@ -3290,6 +3307,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                   (m.is_constexpr || m.is_deleted) && !m.is_virtual &&
                   !m.is_static && !m.variadic && !m.is_conversion);
         m.variadic = mrow.at("variadic").boolean();
+        m.vector_call = read_vector_call(mrow, m.variadic);
         m.no_throw = mrow.at("noexcept").boolean();
         m.explicit_noexcept = mrow.at("explicit_noexcept").boolean();
         m.no_return = mrow.at("noreturn").boolean();
@@ -3459,6 +3477,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         for (auto &p : ff.at("parameters").array())
           entry.parameters.push_back(type(p));
         entry.variadic = ff.at("variadic").boolean();
+        entry.vector_call = read_vector_call(ff, entry.variadic);
         record.friend_functions.push_back(std::move(entry));
       }
     }
@@ -4316,6 +4335,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                 row.at("noexcept").boolean(),
                 row.at("explicit_noexcept").boolean(),
                 row.at("noreturn").boolean(),
+                read_vector_call(row, row.at("variadic").boolean()),
                 c_link,
                 is_deleted,
                 std::move(deletion_message),

@@ -687,6 +687,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
                  : indirect ? e->arg()->type->elem
                             : e->fn->type(ctx.types);
   Ty ret = signature->elem;
+  if (signature->vector_call)
+    CallingConvention{module.target}.check_vector_call(signature, e->loc);
   bool constructor = e->kind == N::Construct;
   auto result = CallingConvention{module.target}.result(
       ret, member || (!indirect && e->fn->implicit_object()), constructor);
@@ -763,6 +765,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   auto id =
       b.emit(indirect ? ir::Indirect : ir::Call, result.type, std::move(args),
              0, signature->variadic ? int(fixed + 1) : 0, symbol);
+  out.code.back().vector_call =
+      signature->vector_call && module.target.windows_x64();
   out.code.back().excluded_call = excluded;
   if (signature->variadic)
     for (size_t i = first + signature->params.size(); i < e->children.size();

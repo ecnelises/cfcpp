@@ -18,6 +18,7 @@ struct CallingConvention {
   bool microsoft_vbases(const Record &r) const;
   // Index of the hidden complete-object flag, counting 'this' at zero.
   std::optional<size_t> vbase_flag(const Function &f) const;
+  void check_vector_call(Ty signature, const Loc &loc) const;
   ir::Type parameter(Ty type) const;
   CallResult result(Ty type, bool member, bool constructor) const;
   CallResult result(const Function &f) const {

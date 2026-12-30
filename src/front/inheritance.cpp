@@ -441,7 +441,7 @@ void Record::layout_dispatch(Target target) {
         auto expected_ret =
             slot.return_type ? slot.return_type : parent->result;
         bool parent_adj = false, slot_adj = false;
-        if (f->is_static ||
+        if (f->is_static || f->vector_call != parent->vector_call ||
             !covariant_return(this, parent->result, f->result, parent_adj) ||
             !covariant_return(this, expected_ret, f->result, slot_adj) ||
             (slot_adj && f->variadic) ||

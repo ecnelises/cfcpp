@@ -289,6 +289,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                               {"consteval", f->immediate},
                               {"noexcept", f->no_throw},
                               {"noreturn", f->no_return}});
+        if (f->vector_call)
+          signatures.back()["vectorcall"] = true;
       }
       item["functions"] = std::move(symbols);
       item["signatures"] = std::move(signatures);

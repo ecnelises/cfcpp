@@ -84,6 +84,7 @@ struct Type {
   int count = 0;
   Types params;
   bool variadic = false, scoped = false, fixed_base = false;
+  bool vector_call = false;
   Record *record = nullptr;
   Template *deduction = nullptr;
   bool needs_info = false;
@@ -165,7 +166,8 @@ struct TypeSystem {
                bool no_throw);
   Ty ref(Ty type, bool rvalue = false);
   Ty array(Ty elem, int count, Loc loc);
-  Ty function(Ty result, const Types &params, bool variadic = false);
+  Ty function(Ty result, const Types &params, bool variadic = false,
+              bool vector_call = false);
   Ty decay(Ty t);
   Ty promote(Ty type);
   Ty promote(Expr e);
@@ -385,6 +387,7 @@ struct Function {
   Variable *self = nullptr;
   bool variadic = false, constant = false, immediate = false, local = false,
        weak = false;
+  bool vector_call = false;
   bool is_const = false, is_volatile = false, is_static = false, c_link = false,
        is_deleted = false, ctor = false, dtor = false;
   bool instantiated = false, defined = false, defaulted = false;

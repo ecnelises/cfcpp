@@ -969,6 +969,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       d.named_signature = d.type;
       d.function = true;
       d.variadic = d.type->variadic;
+      d.vector_call = d.type->vector_call;
       for (auto type : d.type->params)
         d.params.push_back(ctx.variable("", type, d.loc, Storage::Parameter));
       d.type = d.type->elem;
@@ -1717,6 +1718,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   current.result = d.type;
   current.return_constraint = spec.type_constraint;
   current.variadic = d.variadic;
+  current.vector_call = d.vector_call;
   current.constant = spec.constant || spec.immediate;
   current.template_order = template_order;
   current.immediate = spec.immediate;
@@ -1981,6 +1983,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   self = enclosing_self;
   leave();
   if (current.name == "main") {
+    if (current.vector_call)
+      diagnostic(d.loc, "main cannot have a vector calling convention",
+                 "E.windows.vectorcall");
     if (current.result != ty[K::Int] || current.constant || current.local ||
         current.weak)
       diagnostic(d.loc, "invalid declaration of main");
@@ -2243,6 +2248,17 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     if (exporting && !owner && !friend_class && !prev->exported)
       diagnostic(d.loc, "export follows non-exported function declaration",
                  "E.module.redeclaration");
+    if (prev->vector_call != current.vector_call) {
+      // The declaration supplies the convention on an out-of-line
+      // member definition that omits the modifier.
+      if (current.owner && current.owner->complete && d.name.contains("::") &&
+          prev->vector_call && !d.named_signature) {
+        current.vector_call = true;
+      } else
+        diagnostic(d.loc,
+                   "conflicting calling convention for '" + current.name + "'",
+                   "E.windows.vectorcall");
+    }
     if (prev->result != current.result || prev->constant != current.constant ||
         prev->immediate != current.immediate)
       diagnostic(d.loc, "conflicting declaration of '" + current.name + "'");

@@ -143,7 +143,7 @@ std::strong_ordering compare_types(Context &ctx, Ty a, Ty b) {
   auto properties = [](Ty t) {
     return std::tuple(t->k, t->is_const, t->is_volatile, t->function_const,
                       t->function_volatile, t->function_ref, t->no_throw,
-                      t->variadic, t->count);
+                      t->variadic, t->vector_call, t->count);
   };
   if (auto order = properties(a) <=> properties(b); order != 0)
     return order;

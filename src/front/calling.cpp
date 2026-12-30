@@ -59,6 +59,17 @@ std::optional<size_t> CallingConvention::vbase_flag(const Function &f) const {
   return f.variadic ? 1 : 1 + f.params.size();
 }
 
+void CallingConvention::check_vector_call(Ty signature, const Loc &loc) const {
+  // Do not expose ordinary integer or hidden-pointer lowering for a
+  // potential homogeneous floating-point aggregate at an ABI boundary.
+  if (target.windows_x64() && (signature->elem->indirect_value() ||
+                               std::ranges::any_of(signature->params, [](Ty p) {
+                                 return p->indirect_value();
+                               })))
+    fail(loc, "unsupported __vectorcall aggregate signature",
+         "E.windows.vectorcall");
+}
+
 ir::Type CallingConvention::parameter(Ty type) const {
   if (microsoft() && type->object())
     return record_parameter(type);

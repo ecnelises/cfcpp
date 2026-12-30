@@ -286,6 +286,8 @@ struct Signature {
   bool is_const = false, is_volatile = false;
   string ref_qual;
   Tokens member_specifiers;
+  bool vector_call = false;
+  size_t name_at = 0;
   vector<size_t> starts;
   vector<Loc> indeterminate;
   vector<size_t> ends;
@@ -393,6 +395,9 @@ std::optional<Signature> signature(const Template &def, Names mapping,
     auto next = specifier_end(body, i);
     if (t.is("constexpr") || t.is("consteval"))
       result.constant = t.text;
+    else if (t.is("__vectorcall") && i + 1 + width < body.size() &&
+             body[i + 1].is(name) && body[i + 1 + width].is("("))
+      result.vector_call = true;
     else if (def.owner && (t.is("static") || t.is("explicit")))
       result.member_specifiers.insert(result.member_specifiers.end(),
                                       body.begin() + i, body.begin() + next);
@@ -402,6 +407,7 @@ std::optional<Signature> signature(const Template &def, Names mapping,
                           body.begin() + next);
     i = next;
   }
+  result.name_at = i;
   auto result_type = key(leading_type, names);
   result.result_tokens = leading_type;
   auto open = i + width;
@@ -667,6 +673,8 @@ Tokens type_to_tokens(Ty type, const Loc &loc) {
             {Kind::Punct, type->function_ref == K::Ref ? "&" : "&&", loc});
       if (type->no_throw)
         part.push_back({Kind::Id, "noexcept", loc});
+      if (type->vector_call)
+        part.insert(part.begin(), Token{Kind::Id, "__vectorcall", loc});
     } else if (type->ref()) {
       part.push_back({Kind::Punct, type->k == K::RRef ? "&&" : "&", loc});
     } else {
@@ -2128,6 +2136,10 @@ bool merge_function_template(Context &ctx, Template &previous, Template &def,
        left->value != right->value) &&
       !matching_declaration_types(ctx, kept, *left, other, *right))
     return false;
+  if (left->vector_call != right->vector_call &&
+      !(def.owner && !def.forward && right->vector_call))
+    fail(loc, "conflicting calling convention for '" + def.name + "'",
+         "E.windows.vectorcall");
   if (friend_defaults(kept, *left) || friend_defaults(other, *right))
     fail(loc, "a friend template with defaults cannot be redeclared",
          "E.template.redecl");
@@ -2220,6 +2232,9 @@ bool merge_function_template(Context &ctx, Template &previous, Template &def,
     }
   }
   if (def.owner && !def.forward) {
+    if (right->vector_call && !left->vector_call)
+      kept.body.insert(kept.body.begin() + left->name_at,
+                       Token{Kind::Id, "__vectorcall", loc});
     // An out-of-class definition omits static and explicit. Restore
     // the original condition using the definition's template names.
     auto &specs = right->member_specifiers;

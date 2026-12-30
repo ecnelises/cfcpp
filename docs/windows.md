@@ -1064,9 +1064,27 @@ representation at an object boundary.
 The [x64 convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
 applies to `__cdecl`, `__stdcall`, `__fastcall` and `__thiscall`, including
 callback types. Preprocessing preserves these spellings. The compiler
-diagnoses `__vectorcall` because it needs a different register assignment.
-It accepts `__inline` and `__forceinline` as `inline` and accepts
+accepts `__inline` and `__forceinline` as `inline` and accepts
 `__restrict` on pointers without assuming that they do not alias.
+
+The [vector calling convention](https://learn.microsoft.com/en-us/cpp/cpp/vectorcall)
+is distinct in both x64 Windows profiles. The frontend preserves
+`__vectorcall` and `_vectorcall` in function types, member pointers,
+template deduction and semantic module interfaces. CFIR checks direct
+calls and carries the convention on indirect calls. The first six
+argument positions can use XMM0 through XMM5 for scalar floating-point
+arguments. Later stack arguments keep their original positions.
+The [mixed object check](../tests/abi/msvc_vectorcall.cpp) calls both
+ways at two optimization levels and in both link orders, including
+callbacks and non-static and static members.
+
+Microsoft C++ names encode the calling convention. C linkage and Windows
+GNU use the `@@` suffix with the argument byte count rounded separately
+to x64 slots. As with Clang 19 targeting Windows GNU, two C++ functions
+that differ only in the calling convention of a nested callback type
+can produce the same Itanium name. Avoid that overload set on this
+profile. Variadic vectorcall functions, by-value aggregates and SIMD
+vector types remain outside this execution check.
 
 The supported [`__declspec`](https://learn.microsoft.com/en-us/cpp/cpp/declspec)
 attributes include `thread`, `noreturn`, `noinline` and `align(n)`. Use a

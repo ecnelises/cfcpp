@@ -72,6 +72,7 @@ ModuleDeclarations::Type::capture_arguments(
             auto expected = value_type->elem;
             bool same_sig = fn.result == expected->elem &&
                             fn.variadic == expected->variadic &&
+                            fn.vector_call == expected->vector_call &&
                             fn.no_throw == expected->no_throw &&
                             !expected->function_const &&
                             !expected->function_volatile &&
@@ -254,6 +255,7 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
   } else if (type->k == K::Fn) {
     result.is_function = true;
     result.fn_variadic = type->variadic;
+    result.fn_vector_call = type->vector_call;
     result.fn_noexcept = type->no_throw;
     result.fn_const = type->function_const;
     result.fn_volatile = type->function_volatile;
@@ -599,6 +601,7 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                         f.no_throw,
                         f.explicit_noexcept,
                         f.no_return,
+                        f.vector_call,
                         f.c_link,
                         f.is_deleted,
                         f.deletion_message,
@@ -1176,7 +1179,8 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
       fail(loc, formed.error().what(), "E.module.image");
     target = *formed;
   } else if (is_function) {
-    if (!fn_result || constant || vol || unaligned)
+    if (!fn_result || constant || vol || unaligned ||
+        (fn_vector_call && (fn_variadic || !ctx.opt.target.windows_x64())))
       fail(loc, "invalid function type in module interface", "E.module.image");
     auto res = fn_result->intern(ctx, scope, loc, depth + 1);
     if (res->array() || res->k == K::Fn)
@@ -1191,7 +1195,7 @@ Ty ModuleDeclarations::Type::intern(Context &ctx, const ModuleScope &scope,
              "E.module.image");
       params.push_back(pt);
     }
-    target = types.function(res, params, fn_variadic);
+    target = types.function(res, params, fn_variadic, fn_vector_call);
     if (fn_const || fn_volatile || fn_ref != K::Void || fn_noexcept)
       target =
           types.signature(target, fn_const, fn_volatile, fn_ref, fn_noexcept);
@@ -1512,6 +1516,10 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     f.defined = signature.defined;
     f.imported = true;
     f.variadic = signature.variadic;
+    f.vector_call = signature.vector_call;
+    if (f.vector_call && (f.variadic || !ctx.opt.target.windows_x64()))
+      fail(loc, "invalid calling convention in module interface",
+           "E.module.image");
     f.no_throw = signature.no_throw;
     f.explicit_noexcept = signature.explicit_noexcept;
     f.no_return = signature.no_return;

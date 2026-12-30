@@ -184,7 +184,7 @@ struct Decoration {
       out += '8';
       scope(t->record->name);
       this_type(fn->function_const, fn->function_volatile, fn->function_ref);
-      out += 'A';
+      out += fn->vector_call ? 'Q' : 'A';
       result(fn->elem);
       arguments(fn->params, fn->variadic, fn->no_throw);
       return;
@@ -197,7 +197,7 @@ struct Decoration {
       else
         out += t->k == K::Ref ? "A" : "$$Q";
       if (auto fn = t->elem; fn->k == K::Fn) {
-        out += "6A";
+        out += fn->vector_call ? "6Q" : "6A";
         result(fn->elem);
         arguments(fn->params, fn->variadic, fn->no_throw);
       } else {
@@ -282,7 +282,7 @@ struct Decoration {
         valid = false;
         return;
       }
-      out += "$$A6A";
+      out += t->vector_call ? "$$A6Q" : "$$A6A";
       result(t->elem);
       arguments(t->params, t->variadic, t->no_throw);
       return;
@@ -740,7 +740,7 @@ struct Decoration {
       if (f.implicit_object())
         this_type(f.is_const, f.is_volatile, f.ref_qualifier);
     }
-    out += 'A';
+    out += f.vector_call ? 'Q' : 'A';
     // Only a function template spells a deduced return pattern in the
     // name. An ordinary member of a class template omits it too.
     auto return_type = f.return_pattern ? f.return_pattern : f.result;

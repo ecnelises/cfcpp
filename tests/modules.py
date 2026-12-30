@@ -8016,6 +8016,44 @@ export int ok() { return 42; }""")
                     self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                     "--module-file=bad.cfmi", "use.cpp")
 
+        def test_semantic_vectorcall(self):
+            self.write("use.cpp", """import api;
+static_assert(__is_same(Callback, decltype(&twice)));
+static_assert(!__is_same(Callback, int (*)(int)));
+int use(Box const &object, Callback f) {
+  return twice(10) + object.add(11) + f(1);
+}
+""")
+            for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+                flags = ("--target=" + target, "-std=c++20")
+                self.write("api.cppm", """export module api;
+export using Callback = int (__vectorcall *)(int);
+export extern "C" int __vectorcall twice(int);
+export struct Box { int __vectorcall add(int) const; };
+""")
+                self.invoke("", *flags, "--precompile", "api.cppm",
+                            "--module-semantic-only", "-o", "api.cfmi")
+                (self.path / "api.cppm").unlink()
+                self.invoke("", *flags, "--emit-ir", "--module-file=api.cfmi",
+                            "use.cpp", "-o", "use.cfir")
+                module = json.loads((self.path / "use.cfir").read_text())
+                calls = [op for f in module["functions"] for op in f["code"]
+                         if op.get("vectorcall")]
+                self.assertCountEqual([op["op"] for op in calls], ["call", "call", "indirect"])
+                self.assertIn("twice@@8", {op.get("symbol") for op in calls})
+                saved = json.loads((self.path / "api.cfmi").read_text())
+                unit = saved["units"][0]
+                self.assertNotIn("tokens", unit)
+                self.assertTrue(unit["declarations"]["aliases"][0]["target"]["vectorcall"])
+                for update in ({"variadic": True}, {"vectorcall": "yes"}):
+                    image = copy.deepcopy(saved)
+                    decl = image["units"][0]["declarations"]["functions"][0]
+                    self.assertTrue(decl["vectorcall"])
+                    decl.update(update)
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
         def test_semantic_dll(self):
             self.write("use.cpp", """
 import api;

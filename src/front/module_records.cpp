@@ -1081,6 +1081,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     entry.is_deleted = m->is_deleted;
     entry.deletion_message = m->deletion_message;
     entry.variadic = m->variadic;
+    entry.vector_call = m->vector_call;
     entry.no_throw = m->no_throw;
     entry.explicit_noexcept = m->explicit_noexcept;
     entry.no_return = m->no_return;
@@ -1199,15 +1200,16 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
     if (!ff || ff->owner || ff->local || (ff->is_deleted && !ff->defaulted) ||
         !hidden_ok || !ff->name.starts_with(prefix))
       unsupported(r.loc, "an unsupported friend function");
-    FriendFunction entry{ff->name.substr(prefix.size()), {}, ff->variadic};
+    FriendFunction entry{
+        ff->name.substr(prefix.size()), {}, ff->variadic, ff->vector_call};
     for (auto *p : ff->params)
       entry.parameters.push_back(
           Type::capture(ctx, scope, p->type->plain, ff->loc));
     result.friend_functions.push_back(std::move(entry));
   }
   std::ranges::sort(result.friend_functions, [](const auto &a, const auto &b) {
-    return std::tuple(a.name, a.parameters.size(), a.variadic) <
-           std::tuple(b.name, b.parameters.size(), b.variadic);
+    return std::tuple(a.name, a.parameters.size(), a.variadic, a.vector_call) <
+           std::tuple(b.name, b.parameters.size(), b.variadic, b.vector_call);
   });
   return result;
 }
@@ -1718,6 +1720,9 @@ void ModuleDeclarations::define_records(
       f.is_deleted = m.is_deleted;
       f.deletion_message = m.deletion_message;
       f.variadic = m.variadic;
+      f.vector_call = m.vector_call;
+      if (f.vector_call && (f.variadic || !ctx.opt.target.windows_x64()))
+        invalid(m.location, "invalid member calling convention");
       f.no_throw = m.no_throw;
       f.explicit_noexcept = m.explicit_noexcept;
       f.no_return = m.no_return;
@@ -2023,6 +2028,7 @@ void ModuleDeclarations::restore_friends(
       Function *matched = nullptr;
       for (auto *cand : ov->second) {
         if (cand->owner || cand->variadic != ff.variadic ||
+            cand->vector_call != ff.vector_call ||
             cand->params.size() != params.size())
           continue;
         bool ok = true;
@@ -2202,7 +2208,7 @@ void ModuleDeclarations::restore_record_initializers(
     auto overloads =
         ModuleVisibility::local_functions(ctx, scope.prefix + "::" + sig.name);
     for (auto *f : overloads) {
-      if (f->variadic != sig.variadic ||
+      if (f->variadic != sig.variadic || f->vector_call != sig.vector_call ||
           f->params.size() != sig.parameters.size())
         continue;
       bool match = true;

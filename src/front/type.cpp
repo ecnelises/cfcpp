@@ -199,7 +199,8 @@ Ty TypeSystem::intern(Type t) {
     key += ":" + to_string(uintptr_t(t.record));
   if (t.k == K::Fn)
     key += ":" + to_string(t.function_const) + to_string(t.function_volatile) +
-           to_string(t.no_throw) + ":" + to_string(int(t.function_ref));
+           to_string(t.no_throw) + to_string(t.vector_call) + ":" +
+           to_string(int(t.function_ref));
   for (auto p : t.params)
     key += ":" + to_string(uintptr_t(p));
   auto &slot = structural[key];
@@ -290,8 +291,8 @@ Ty TypeSystem::signature(Ty function, bool c, bool v, K ref, bool no_throw) {
     return function;
   if (function->function_const || function->function_volatile ||
       function->function_ref != K::Void || function->no_throw)
-    function =
-        this->function(function->elem, function->params, function->variadic);
+    function = this->function(function->elem, function->params,
+                              function->variadic, function->vector_call);
   Type result = *function;
   result.plain = nullptr;
   result.function_const = c;
@@ -338,8 +339,9 @@ Ty TypeSystem::array(Ty t, int n, Loc loc) {
   result.count = n;
   return intern(std::move(result));
 }
-Ty TypeSystem::function(Ty ret, const Types &params, bool var) {
-  string name = ret->name + " (";
+Ty TypeSystem::function(Ty ret, const Types &params, bool var,
+                        bool vector_call) {
+  string name = ret->name + (vector_call ? " __vectorcall (" : " (");
   for (size_t i = 0; i < params.size(); ++i) {
     if (i)
       name += ", ";
@@ -351,6 +353,7 @@ Ty TypeSystem::function(Ty ret, const Types &params, bool var) {
   result.elem = ret;
   result.params = params;
   result.variadic = var;
+  result.vector_call = vector_call;
   return intern(std::move(result));
 }
 Ty TypeSystem::decay(Ty t) {

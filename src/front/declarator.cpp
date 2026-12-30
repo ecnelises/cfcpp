@@ -614,6 +614,10 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   Declarator d;
   d.loc = peek().loc;
   d.type = pointer_ops(base);
+  bool windows = ctx.opt.target.windows_x64();
+  bool vector_call = false;
+  while (windows && take("__vectorcall"))
+    vector_call = true;
   if (parameter && d.type->placeholder())
     take("...");
   // Parentheses around just the identifier do not change how a
@@ -629,7 +633,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
         ++next;
       while (peek(next).id() && is("::", next + 1))
         next += 2;
-      if (!peek(next).id())
+      if (!peek(next).id() || (windows && is("__vectorcall", next)))
         wrappers = 0;
       for (size_t i = 0; i < wrappers; ++i)
         if (!is(")", next + 1 + i))
@@ -639,19 +643,27 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   bool paren =
       !wrappers && is("(") &&
       (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||
+       (windows && is("__vectorcall", 1)) ||
        (!abstract && !parameter && is("(", 1)));
   // A parameter can have a parenthesized name. Prefer a parameter
   // type-list if the identifier is itself a type ([dcl.ambig.res]).
-  if (parameter && !abstract && is("(") && peek(1).id() && is(")", 2)) {
+  if (!paren && parameter && !abstract && is("(") && peek(1).id() &&
+      is(")", 2)) {
     ++pos;
     paren = !type_start();
     --pos;
   }
   size_t open = pos;
   pos += wrappers;
-  if (paren)
+  if (paren) {
+    // In R (__vectorcall *p)(T) the convention qualifies the function
+    // formed here, before the inner pointer declarator is replayed.
+    if (windows && is("__vectorcall", 1)) {
+      vector_call = true;
+      ++open;
+    }
     group("(", ")");
-  else if (!abstract && (peek().id() || is("::"))) {
+  } else if (!abstract && (peek().id() || is("::"))) {
     d.loc = peek().loc;
     Qualifier qualifier;
     d.name = qualified_id(true, nullptr, nullptr, &qualifier, 0, {},
@@ -768,6 +780,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
             // when a itself starts a parameter declaration. T(a)
             // remains ambiguous and must keep its declaration reading.
             size_t name = i + 1;
+            if (windows && peek(name).is("__vectorcall"))
+              ++name;
             while (peek(name).is("*") || peek(name).is("&"))
               ++name;
             if (peek(name).id() &&
@@ -821,6 +835,10 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
         is("...") || parameter_clause()) {
       d.function = true;
       d.params = parameters(d.variadic);
+      d.vector_call = std::exchange(vector_call, false);
+      if (d.vector_call && d.variadic)
+        diagnostic(d.loc, "__vectorcall requires a fixed parameter list",
+                   "E.windows.vectorcall");
       // A typedef declares the function type, not the function. Form its
       // signature as for a type-id, including noexcept and cv/ref qualifiers.
       if (abstract || parameter || paren || typedef_decl) {
@@ -874,12 +892,24 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
         if (typedef_decl && d.type->placeholder())
           diagnostic(d.loc, "a function type cannot have a deduced return type",
                      "E.template.placeholder");
-        d.type = ty.signature(ty.function(d.type, params, d.variadic), c, v,
-                              ref, no_throw);
+        d.type =
+            ty.signature(ty.function(d.type, params, d.variadic, d.vector_call),
+                         c, v, ref, no_throw);
         d.function = false;
+        d.vector_call = false;
       }
     } else
       --pos;
+  }
+  if (vector_call) {
+    if (d.type->k != K::Fn || d.type->variadic)
+      diagnostic(d.loc, "__vectorcall requires a function declarator",
+                 "E.windows.vectorcall");
+    auto fn_type = d.type;
+    d.type =
+        ty.signature(ty.function(fn_type->elem, fn_type->params, false, true),
+                     fn_type->function_const, fn_type->function_volatile,
+                     fn_type->function_ref, fn_type->no_throw);
   }
   owner = previous;
   if (paren) {
@@ -980,15 +1010,17 @@ Ty Parser::deduce(Ty pattern, Expr init, const Loc &loc) {
       return ty.array(element, p->count, loc);
     if (p->k == K::Fn) {
       if (p->params != a->params || p->variadic != a->variadic ||
+          p->vector_call != a->vector_call ||
           p->function_const != a->function_const ||
           p->function_volatile != a->function_volatile ||
           p->function_ref != a->function_ref || (p->no_throw && !a->no_throw))
         diagnostic(loc,
                    "incompatible function type for '" + pattern->name + "'",
                    "E.deduction.pattern");
-      return ty.signature(ty.function(element, p->params, p->variadic),
-                          p->function_const, p->function_volatile,
-                          p->function_ref, p->no_throw);
+      return ty.signature(
+          ty.function(element, p->params, p->variadic, p->vector_call),
+          p->function_const, p->function_volatile, p->function_ref,
+          p->no_throw);
     }
     if (p->ref())
       return ty.ref(element, p->k == K::RRef);
