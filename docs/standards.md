@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `26bee246` has 1,151 entries, 140 implemented and
-1,011 partial. This is a selected subset. The totals apply edition
+test inventory at `75c81d9e` has 1,173 entries, 140 implemented and
+1,033 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 15,954 | 1,572 / 2,464 | 92 | 865 |
-| C++23 | 17,240 | 1,795 / 3,003 | 123 | 904 |
-| C++26 | 19,865 | 2,153 / 3,460 | 137 | 1,011 |
+| C++20 | 16,179 | 1,572 / 2,464 | 92 | 887 |
+| C++23 | 17,465 | 1,795 / 3,003 | 123 | 926 |
+| C++26 | 20,090 | 2,153 / 3,460 | 137 | 1,033 |
 
-There are 19,971 distinct files. A clause label can cover many rules,
+There are 20,196 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,33 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Variable templates and separate compilation on Windows
+
+Between `26bee246` and `75c81d9e` the inventory gained 225 distinct
+sources, including 76 diagnostic cases. The counts below combine only
+the new sources at their respective revisions. The harness ran each
+executable case at both optimization levels and checked each diagnostic
+once per edition. MSVC used one reference configuration per edition.
+
+| Revision | New sources | VM | Windows GNU | Windows MSVC | cl pass / fail / error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `4428b3c8` | 112 | 537 / 537 | 537 / 537 | 537 / 537 | 294 / 42 / 0 |
+| `75c81d9e` | 113 | 585 / 585 | 585 / 585 | 585 / 585 | 240 / 93 / 6 |
+
+The six reference errors came from two provider units in all three
+editions. MSVC 19.52 rejected the [deduced type](../tests/conformance/cases/templates/units/variable-instantiation-units-deduced.cc)
+with C3410 and the [member template](../tests/conformance/cases/templates/units/variable-instantiation-units-memberdef.cc)
+with C2945. Clang 19 built and ran all 18 two-unit examples in C++20.
+GCC 14 differed on constexpr address identity, a later definition, a
+deduced type and thread-local storage. See the [mixed object checks](windows.md#variable-templates-across-objects)
+for the ABI evidence.
+
+A separate broader run at `4428b3c8` passed 13,128 observations from 962
+sources. It overlaps the table. In the earlier full VM snapshot at
+`292efd14`, 90,674 of 90,675 observations passed. The C++26
+[indeterminate attribute diagnostic](../tests/conformance/cases/diagnostics/indeterminate-class-name.cpp)
+was subsequently fixed at `601ff051`. That snapshot predates both rows.
 
 ## Template arguments, member layout and comparison results on Windows
 

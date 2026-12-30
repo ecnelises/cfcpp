@@ -178,6 +178,11 @@ library requirement with a reproducible example.
 * [x] Match dependent constant parameter packs, expand enclosing packs
   in member parameter types and check the conversions on application.
   Exercise these paths with [integer sequences](status.md#template-bodies-and-deduction).
+* [x] Merge namespace and static member variable templates, retain pending
+  uses, and link [explicit definitions across objects](windows.md#variable-templates-across-objects).
+  Check identity and dynamic initialization with independently compiled clients.
+* [ ] Extend these checks to exported templates with private declarations,
+  module partitions and mixed-toolchain TLS initializers.
 * [ ] Reconcile remaining template template argument differences for
   fixed constant types, constrained packs and nested defaults. Test
   redeclarations before and after exporting a specialization.

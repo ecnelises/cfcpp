@@ -88,6 +88,23 @@ lowering can reuse stack slots on backward edges. See the
 
 ## Template bodies and deduction
 
+The [redeclaration checker](../src/front/redeclaration.cpp) merges
+namespace and static member variable templates. It retains defaults,
+compares dependent object types and array bounds, and binds a prior use
+to a later definition with the original arguments. A partial specialization
+has its own pending uses. The [instantiation code](../src/front/specialization.cpp)
+checks explicit requests against the selected declaration. An extern
+instantiation can leave the initializer unevaluated while still supporting
+deduction and constant evaluation when needed. An explicit definition
+keeps its symbol available for [independent consumers](windows.md#variable-templates-across-objects).
+
+The [variable template checks](standards.md#variable-templates-and-separate-compilation-on-windows)
+cover both Windows targets and the VM. Cross-module instantiation
+ownership, all dependent declarator forms and interchange with other
+compilers' TLS initialization protocols remain open. The Windows builds at
+`4428b3c8` and `75c81d9e` passed all 15 CTest entries. A separate Linux Clang 19 Release build of
+`26bee246` passed all 13 entries, including modules.
+
 The [template binder](../src/front/template.cpp) forms integer sequences
 and selects pack elements with the same converted constant arguments and
 substitution rules used for aliases. It publishes all elements of a

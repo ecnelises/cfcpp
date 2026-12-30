@@ -161,6 +161,31 @@ rejects nesting. An explicit dependency output covers one input.
 imports and physical paths. A newly created file at a previously missing
 path can still require a clean rebuild.
 
+### Variable templates across objects
+
+At `75c81d9e` an explicit instantiation definition survives object
+generation even when its provider has no local reference. The Microsoft
+encoder uses the primary's bound arguments, including packs, to decorate
+the variable. Implicit definitions with external linkage coalesce across
+objects. An internal-linkage template keeps independent storage.
+The declaration and definition checks follow
+[`temp.explicit`](https://timsong-cpp.github.io/cppwp/n4950/temp.explicit)
+and [`dcl.stc`](https://timsong-cpp.github.io/cppwp/n4950/dcl.stc).
+
+The [mixed client](../tests/abi/msvc_variable_template.cpp) sees only
+declarations for the scalar, array and pack instances supplied by the
+other object. Both objects also instantiate a writable variable and a
+static member. The test compares addresses and observes writes. MSVC
+19.52 and cfcpp each supplied the provider in both link orders at
+`-O0` and `-O2`. All eight executions returned 42. In a separate C++20
+check, all 18 two-unit examples passed in both orders at `-O0` on the
+VM and both Windows targets. Only cfcpp compiled those units.
+
+The [edition results](standards.md#variable-templates-and-separate-compilation-on-windows)
+count the overlapping configurations once. Self-compiling the seven
+changed frontend translation units produced 14 AMD64 objects with the
+two Windows targets. This check did not link a new compiler.
+
 ### Building a CMake project
 
 For a native C++ project using Ninja, use the [toolchain file](../cmake/cfcpp.cmake)
