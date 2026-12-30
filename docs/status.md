@@ -58,6 +58,34 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Range access, specialization and lifetime
+
+The parser and module reader share the range-for binding rules. Ordinary
+arrays need a known bound. For a class, finding both member names selects
+the member path even if one declaration is unsuitable. Otherwise
+argument-dependent lookup supplies the endpoints. Iteration copies
+lvalue iterator results. Lookup in templates tracks local declarations,
+aliases, defaults, nested calls and the implicit endpoint expressions.
+A consumer can use the exported range after removal of the interface
+source in both module image modes.
+
+The frontend queues virtual definitions needed for runtime dispatch and
+keeps constexpr bodies available to constant evaluation. Deferred
+requests retain the instantiation chain for diagnostics. In explicit
+specializations, an operator name such as `operator[]` can stand alone
+or carry an argument list. A written `<>` still selects a template.
+For a reference downcast, a viable conversion from the derived object's
+base subobject retains object identity, even when a constructor would
+accept that base. This matters when returning references from iterators.
+
+[Jump analysis](../src/front/jump.cpp) compares the automatic objects
+active at each end of a goto or switch edge. It schedules destruction
+when leaving a scope, supports vacuous initialization on entry and
+rejects bypassed non-vacuous initialization and invalid handler entry.
+The VM creates checked allocations for the active lifetimes. Native
+lowering can reuse stack slots on backward edges. See the
+[focused checks and open questions](standards.md#range-lookup-specialization-and-control-flow-on-windows).
+
 ## Template bodies and deduction
 
 For implicit runtime function specializations with an available

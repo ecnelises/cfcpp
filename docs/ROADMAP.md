@@ -46,9 +46,15 @@ library requirement with a reproducible example.
 * [x] Build the full TableGen executable, compare the
   [tool option tables](windows.md#checking-generated-llvm-headers) and
   execute llvm-cxxfilt. Keep target generator differences visible.
-* [ ] Repeat the X86 llvm-mc link and [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
-  checks with all objects built by one compiler revision. Exercise the
-  Core and BitReader libraries through an unmodified llvm-dis consumer.
+* [x] Repeat the [X86 llvm-mc link](windows.md#assembling-and-inspecting-llvm-outputs)
+  with one cfcpp snapshot and verify generated COFF with both callers.
+* [x] Exercise LLVM Core and BitReader with the upstream llvm-dis client.
+  Compare the complete output streams for valid and rejected inputs.
+* [ ] Repeat the full object and resource tool comparison with one frozen
+  build. Extend it to symbolization, disassembly and bitcode writing.
+  Track the DIA and structured exception handling dependency separately.
+* [ ] Repeat [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
+  checks alongside a complete build of the LLVM consumers.
 * [ ] Test whole projects with generated sources, response files and
   named modules. Verify that changing an imported interface rebuilds
   its consumers and leaves unrelated units alone.
@@ -155,6 +161,12 @@ library requirement with a reproducible example.
 
 ## P0 · Improve frontend analysis
 
+* [x] Share range-for binding across parsing and module replay. Track
+  dependent endpoint calls and active objects across jumps. Check
+  [reference downcasts and operator specialization](status.md#range-access-specialization-and-lifetime).
+* [ ] Compare discarded statement diagnostics, lifetime changes on jumps
+  over arrays and the interaction of late specializations with virtual
+  dispatch and constant evaluation in each edition.
 * [x] Check [overloaded arguments and class scope](status.md#overloaded-arguments-and-class-scope)
   in converting constructors, callback deduction, friend templates,
   unevaluated field references and delayed default arguments.

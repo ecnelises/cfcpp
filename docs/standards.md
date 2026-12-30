@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory has 1,102 entries, 140 implemented and 962 partial. This is a selected
-subset. The totals below apply edition overrides and count a shared
-requirement once in every applicable edition.
+test inventory at `d8d98343` has 1,123 entries, 140 implemented and
+983 partial. This is a selected subset. The totals apply edition
+overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 15,068 | 1,566 / 2,464 | 92 | 817 |
-| C++23 | 16,354 | 1,789 / 3,003 | 123 | 856 |
-| C++26 | 18,968 | 2,147 / 3,460 | 137 | 962 |
+| C++20 | 15,472 | 1,570 / 2,464 | 92 | 838 |
+| C++23 | 16,758 | 1,793 / 3,003 | 123 | 877 |
+| C++26 | 19,372 | 2,151 / 3,460 | 137 | 983 |
 
-There are 19,074 distinct files. A clause label can cover many rules,
+There are 19,478 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,42 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Range lookup, specialization and control flow on Windows
+
+The 404 new files between `4ccd4960` and `d8d98343` passed 2,112
+observations on **each** of the VM, Windows GNU and Windows MSVC
+profiles. Each edition contributed 704 per profile. This combines
+focused runs at the listed changes, one result per case and configuration.
+It excludes older cases rerun alongside them. The last column is a
+separate cl comparison. The module case used cfcpp's own semantic image.
+
+| Change | New files | Passes per cfcpp profile | cl matches / checks |
+| --- | ---: | ---: | ---: |
+| Range-for binding and semantic module replay, `b6dd2d3f` | 52 | 264 | 153 / 153 |
+| Lookup in dependent expressions and range-for, `bc2aee09` | 70 | 381 | 171 / 210 |
+| Lambda bodies in template defaults, `718c908d` | 18 | 93 | 42 / 54 |
+| Virtual template instantiation, `69749d74` | 65 | 348 | 180 / 195 |
+| Reference downcasts, `6273fd86` | 58 | 300 | 165 / 174 |
+| Jumps and automatic lifetimes, `4d1d6d9a` | 92 | 468 | 216 / 276 |
+| Multibyte state, `a7e96e1f` | 9 | 54 | 21 / 27 |
+| Operator specializations, `d8d98343` | 40 | 204 | 120 / 120 |
+
+cl matched 1,068 of 1,209 checks. Differences include the location
+of a jump diagnostic (51 checks), lookup in implicit range calls,
+discarded statements and selection of a converting constructor for
+some reference casts. The reference library lacked the tested
+`mbrtoc8` and `c8rtomb` interfaces. Retain the differences for review.
+In particular, the point of instantiation for a virtual member used only
+by a dispatch table can vary. Destructor specializations after an object
+definition and jumps over arrays with nontrivial destruction still need
+review against each edition.
+
+A separate check of the Windows Release build at `4d1d6d9a` passed
+15 CTest entries. The same build passed 3,580 VM observations around
+jumps and lifetimes. Expanded VM checks of the earlier range, lookup and
+virtual dispatch changes passed 6,468, 23,793 and 9,712 observations
+respectively. Those larger runs overlap this table and one another.
 
 ## Windows template instantiation and object lifetime
 

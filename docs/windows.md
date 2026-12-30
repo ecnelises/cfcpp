@@ -374,6 +374,12 @@ leaves other library editions and optimization levels unmeasured by
 that compiler. These builds still rely on the Windows SDK and host
 linker.
 
+A later Windows MSVC ABI build of `4ccd4960` compiled all 166 translation
+units of the bootstrap, linked the first-stage executable and ran both
+the C++23 VM and native smoke programs. Both returned 42. The executable
+SHA-256 was `53a425b623a4d714e37a17f6c6d1d8d318daa65c90f66f1819287864a2a0e7a5`.
+This check stopped at the first stage.
+
 For Windows executables, `--stack-reserve=bytes` passes a positive decimal
 size to [LINK /STACK](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations).
 `--windows-manifest=path` embeds an application manifest using
@@ -782,6 +788,43 @@ ABIs and O0 and O2. Each executable produced 592 lines and 24,466 bytes
 with SHA-256 `308b7a098a78b41318e1eeb45a78c2b9797ec8776776b779dcb1d038194ccead`.
 The test uses `--gc-ir` and checks a linked subset of Support. Linking
 the complete archive remains open.
+
+## Windows library and layout checks
+
+Hosted Windows headers provide UCRT-backed bounded string and memory
+operations, with wide versions and optional C++ array extent deduction.
+`_CRT_SECURE_CPP_OVERLOAD_SECURE_NAMES=0` disables those overloads.
+The [native tests](../tests/windows.py) cover overlapping moves, null
+length probes, tokenization, truncation and explicit sizes. Bound checks
+and invalid parameter handling belong to the active CRT. The
+[environment test](../tests/abi/msvc_environment.cpp) covers the ownership
+of narrow and wide environment copies when the process updates or deletes
+a variable.
+
+The bundled headers and SDK agree on the UCRT `_Mbstatet` definition.
+[Mixed objects](../tests/abi/msvc_mbstate.cpp) pass and return the state
+by value and reference. This checks field layout and ABI spelling.
+Resuming an incomplete multibyte sequence with a different converter
+remains unverified. The [stream test](../tests/abi/msvc_file.cpp)
+passes `_iobuf*` between translation units using the shared CRT. It
+writes a byte, seeks and reads it under both provider choices. Both
+mixed tests passed 48 executions each, covering three standards,
+two optimization levels, two link orders and both choices for the SDK
+include paths on the cfcpp side.
+
+With Microsoft extensions, `__declspec(noalias)` is accepted on functions
+without using it for optimization. Standalone GNU `packed` attributes
+on records and data members affect layout, including class template
+instantiation and semantic image imports. A nested type's internal
+layout and base class alignment remain independent. Combinations with
+other GNU attributes, target-specific bit-field packing and unaligned
+access on other machines need more work. Nine LLVM ProfileData files
+that used the packed spelling compiled after `64be950e`.
+
+The configured LLVM DIA reader includes ATL headers that still require
+`__try` and Windows structured exception handling. Disabling DIA in a
+separate LLVM configuration changes the set of translation units and
+cannot demonstrate DIA support.
 
 ## System headers and layout
 
