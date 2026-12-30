@@ -297,8 +297,10 @@ bool Parser::foreign_module(const string &path) const {
   return ctx.modules && semantic_context().foreign_module(path);
 }
 bool SemanticContext::foreign_module(const string &path) const {
-  return modules && path.starts_with("__cf_module_") &&
-         path.substr(0, path.find("::")) != module;
+  if (!modules || !path.starts_with("__cf_module_"))
+    return false;
+  auto prefix = path.substr(0, path.find("::"));
+  return prefix != module && !(dependent_adl && prefix == modules->current);
 }
 
 void ModuleVisibility::Origins::add(const string &file, unsigned entity) {
@@ -361,15 +363,20 @@ bool SemanticContext::hidden_header_name(const string &path,
       return false;
     from = &binding->second;
   }
-  auto files = modules->visible.find(module);
-  if (files == modules->visible.end())
-    return true;
-  return std::ranges::none_of(*from, [&](auto &file) {
-    return files->second.contains(file) ||
-           ((path.starts_with("std::") || path.starts_with("operator new") ||
-             path.starts_with("operator delete")) &&
-            files->second.contains("std:" + file));
-  });
+  auto visible_from = [&](const string &domain) {
+    auto files = modules->visible.find(domain);
+    if (files == modules->visible.end())
+      return false;
+    return std::ranges::any_of(*from, [&](auto &file) {
+      return files->second.contains(file) ||
+             ((path.starts_with("std::") || path.starts_with("operator new") ||
+               path.starts_with("operator delete")) &&
+              files->second.contains("std:" + file));
+    });
+  };
+  return !visible_from(module) &&
+         !(dependent_adl && module != modules->current &&
+           visible_from(modules->current));
 }
 
 void Parser::check_exposure(const Loc &loc, Ty type, bool is_alias,

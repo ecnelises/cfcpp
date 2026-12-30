@@ -558,10 +558,11 @@ Overloads Parser::functions(const string &name, const Args &args, Loc loc,
   // 'name' is the canonical spelling selected during lookup. Looking up
   // that spelling again from the call site could find an unrelated member.
   bool generic = ctx.generic.contains(name);
-  bool foreign =
-      associated && (foreign_module(name) || hidden_header_name(name));
-  Overloads result;
   auto context = semantic_context();
+  context.dependent_adl = associated && !limit;
+  bool foreign = associated && (context.foreign_module(name) ||
+                                context.hidden_header_name(name));
+  Overloads result;
   LookupBuffer excluded{probe && associated && limit ? probe->log.remaining()
                                                      : 0};
   if (auto it = ctx.overloads.find(name); it != ctx.overloads.end()) {

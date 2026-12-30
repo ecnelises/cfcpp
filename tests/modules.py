@@ -4133,6 +4133,83 @@ int main() {
                 self.invoke("", *flags, "-fsyntax-only", image, "use.cpp")
                 self.diagnostic("E.lookup.name", *flags, "-fsyntax-only", image, "hidden.cpp")
 
+        def test_dependent_adl_header_contexts(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.cppm", """export module api;
+export template<class T> int run(T value) { return select(value); }""")
+            self.write("other.hpp", """namespace plugin {
+  template<class T> int select(T) { return 1; }
+}""")
+            self.write("other.cppm", """module;
+#include "other.hpp"
+export module other;
+export int unrelated() { return 0; }""")
+            self.write("client.hpp", """namespace plugin {
+  struct Item { operator long() const { return 42; } };
+  inline int select(long x) { return int(x); }
+}""")
+            self.write("use.cpp", """import other;
+import api;
+#include "client.hpp"
+int main() { return run(plugin::Item{}); }""")
+            # The private template would be an exact match. Only the
+            # converting overload is visible from the instantiation.
+            self.check_result(*flags, "other.cppm", "api.cppm", "use.cpp")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            self.check_result(*flags, "--module-file=api.cfmi", "other.cppm", "use.cpp")
+            self.write("bad.cpp", """import other;
+import api;
+namespace plugin { struct Item {}; }
+int main() { return run(plugin::Item{}); }""")
+            self.diagnostic("E.lookup.name", *flags, "-fsyntax-only",
+                            "--module-file=api.cfmi", "other.cppm", "bad.cpp")
+
+        def test_dependent_adl_private_importer(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.cppm", """export module api;
+export template<class T> int run(T value) { return select(value); }""")
+            self.write("client.cppm", """export module client;
+import api;
+namespace app {
+  struct Item {};
+  int select(Item) { return 20; }
+  struct Other {};
+  template<class T> int select(T) { return 22; }
+}
+export int result() { return run(app::Item{}) + run(app::Other{}); }""")
+            self.write("use.cpp", "import client;\nint main() { return result(); }")
+            self.check_result(*flags, "api.cppm", "client.cppm", "use.cpp")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            self.check_result(*flags, "--module-file=api.cfmi", "client.cppm", "use.cpp")
+            self.write("hidden.cpp", "import client;\napp::Item x;")
+            self.diagnostic("E.lookup.type", *flags, "-fsyntax-only", "--module-file=api.cfmi",
+                            "client.cppm", "hidden.cpp")
+
+        def test_header_adl_nondependent(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("fallback.hpp", """namespace client {
+  struct X { constexpr operator long() const { return 1; } };
+  inline int pick(long) { return 20; }
+}""")
+            self.write("api.cppm", """module;
+#include "fallback.hpp"
+export module api;
+export template<class T> int run(T x) {
+  return pick(client::X{}) + pick(x);
+}""")
+            self.write("use.cpp", """#include "fallback.hpp"
+import api;
+namespace client { int pick(X) { return 22; } }
+int main() { return run(client::X{}); }""")
+            self.check_result(*flags, "api.cppm", "use.cpp")
+            self.invoke("", *flags, "--precompile", "api.cppm", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            self.check_result(*flags, "--module-file=api.cfmi", "use.cpp")
+
         def test_import_preserves_header_lookup(self):
             flags = ("--target=vm", "-std=c++20")
             self.write("api.hpp", """template<class T, class E> struct Box { T item; };

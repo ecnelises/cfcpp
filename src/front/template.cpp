@@ -4164,12 +4164,13 @@ Overloads Parser::specialize(const string &name,
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   Overloads result;
-  bool foreign =
-      associated && (foreign_module(name) || hidden_header_name(name));
+  auto context = semantic_context();
+  context.dependent_adl = associated && !limit;
+  bool foreign = associated && (context.foreign_module(name) ||
+                                context.hidden_header_name(name));
   auto patterns = lookup == TemplateLookup::Declarator
                       ? declarator_templates(name, loc)
                       : ctx.generic.at(name);
-  auto context = semantic_context();
   LookupBuffer excluded{probe && associated && limit ? probe->log.remaining()
                                                      : 0};
   for (size_t i = 0; i < patterns.size(); ++i) {

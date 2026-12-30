@@ -34,6 +34,9 @@ struct SemanticContext {
   const ModuleVisibility *modules;
   string module;
   const string &file;
+  // Only dependent ADL merges the template's context with that of
+  // the instantiating translation unit ([temp.dep.candidate]).
+  bool dependent_adl = false;
   bool hidden_header_name(const string &path, unsigned entity = 0) const;
   bool hidden_directive(const string &scope, const string &target) const;
   bool foreign_module(const string &path) const;
