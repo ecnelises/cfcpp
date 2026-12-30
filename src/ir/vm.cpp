@@ -1127,7 +1127,14 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
         error("invalid embedded base stride");
       // [expr.add] A base is a single subobject even when the derived
       // object is an array element. Keep its union and lifetime identity.
-      resolve(p, args[1].bits, false, 1, true);
+      // [conv.ptr] Adjusting to a non-virtual base forms an address and
+      // does not read the object or any mutable members within it.
+      if (!checked && !p.origin.owner)
+        p = pointer(p.bits);
+      auto [region, offset] = resolve(p, 0, false, 1, true);
+      if (args[1].bits > p.origin.hi - p.bits ||
+          args[1].bits > region->bytes.size() - offset)
+        ub("bounds", "base subobject extends past its enclosing object");
       p.origin.lo = p.bits;
       p.origin.hi = p.bits + args[1].bits;
       p.origin.base_stride = args.size() == 3 ? int(args[2].bits) : 0;

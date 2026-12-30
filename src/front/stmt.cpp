@@ -1,5 +1,6 @@
 #include "front/immediate.hpp"
 #include "front/parser.hpp"
+#include "front/temporary.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -51,6 +52,8 @@ void check_fallthrough(Expr node, bool next_case = false) {
 bool binds_to_temporary(Expr e) {
   if (!e)
     return false;
+  if (auto source = projected_object(e))
+    return binds_to_temporary(source);
   switch (e->kind) {
   case N::Construct:
     return (!e->fn && e->text == "temporary") || !e->lvalue;
@@ -59,30 +62,6 @@ bool binds_to_temporary(Expr e) {
   case N::Call:
   case N::Indirect:
     return !e->lvalue && !e->xvalue;
-  case N::Field:
-    return e->var && !e->var->type->ref() && binds_to_temporary(e->arg());
-  case N::MemberAccess:
-    return e->text == ".*" && e->type && e->type->k != K::Fn &&
-           !e->type->ref() && binds_to_temporary(e->arg());
-  case N::Cast:
-    return binds_to_temporary(e->arg());
-  case N::Deref: {
-    auto ptr = e->arg();
-    if (ptr && ptr->kind == N::Binary && ptr->text == "+") {
-      for (auto op : ptr->children) {
-        if (!op)
-          continue;
-        if ((op->kind == N::Cast ||
-             (op->kind == N::Address && op->text == "decay")) &&
-            op->arg() && op->arg()->type && op->arg()->type->array() &&
-            binds_to_temporary(op->arg()))
-          return true;
-        if (op->type && op->type->array() && binds_to_temporary(op))
-          return true;
-      }
-    }
-    return false;
-  }
   case N::Conditional:
     return (e->lvalue || e->xvalue) &&
            (binds_to_temporary(e->arg(1)) || binds_to_temporary(e->arg(2)));

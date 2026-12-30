@@ -5,6 +5,7 @@
 #include "front/msvc.hpp"
 #include "front/partial.hpp"
 #include "front/reflection.hpp"
+#include "front/temporary.hpp"
 #include "front/union.hpp"
 #include <algorithm>
 #include <functional>
@@ -573,8 +574,8 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
 void Lower::extend(Expr e, size_t start) {
   if (!e)
     return;
-  if ((e->kind == N::Field && !e->var->type->ref()) || e->kind == N::Cast)
-    return extend(e->arg(), start);
+  if (auto source = projected_object(e))
+    return extend(source, start);
   if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
     extend(e->arg(1), start);
     extend(e->arg(2), start);

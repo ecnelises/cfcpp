@@ -8,11 +8,80 @@
 #include "front/parser.hpp"
 #include "front/partial.hpp"
 #include "front/reflection.hpp"
+#include "front/temporary.hpp"
 #include <algorithm>
 #include <climits>
 
 namespace cf::front {
 namespace {
+// Preserve the complete object of a subobject binding, including its
+// destructor. The reference itself still addresses the selected part.
+struct StaticTemporary {
+  Expr init = nullptr;
+  ProjectionPath projection;
+
+  Expr bind(Context &ctx, Expr object) const {
+    for (auto it = projection.rbegin(); it != projection.rend(); ++it) {
+      auto copy = &ctx.nodes.emplace_back(*it->first);
+      copy->children[it->second] = object;
+      object = copy;
+    }
+    return object;
+  }
+
+  bool same_projection(const StaticTemporary &other) const {
+    if (!init || !other.init || init->type != other.init->type ||
+        projection.size() != other.projection.size())
+      return false;
+    // Only factor projections whose evaluation has no other operands.
+    // In particular each arm can have its own subscript side effects.
+    for (size_t i = 0; i < projection.size(); ++i) {
+      auto a = projection[i].first, b = other.projection[i].first;
+      if ((a->kind != N::Field && a->kind != N::Cast) || a->kind != b->kind ||
+          a->type != b->type || a->var != b->var || a->bits != b->bits ||
+          a->text != b->text)
+        return false;
+    }
+    return true;
+  }
+};
+
+StaticTemporary static_temporary(Context &ctx, Expr e) {
+  StaticTemporary result;
+  while (auto source = projected_object(e, &result.projection))
+    e = source;
+  if (!e)
+    return {};
+  if (e->kind == N::Construct || e->kind == N::Init ||
+      ((e->kind == N::Call || e->kind == N::Indirect) && !e->lvalue &&
+       !e->xvalue && e->type->object())) {
+    result.init = e;
+    return result;
+  }
+  StaticTemporary part;
+  if (e->kind == N::Binary && e->text == ",") {
+    part = static_temporary(ctx, e->arg(1));
+    if (!part.init || !part.init->type->indirect_value())
+      return {};
+    // Sequence the left operand before constructing the owner.
+    part.init = ctx.make(N::Binary, e->loc, part.init->type,
+                         {e->arg(), part.init}, ",");
+  } else if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
+    part = static_temporary(ctx, e->arg(1));
+    auto other = static_temporary(ctx, e->arg(2));
+    if (!part.same_projection(other) || !part.init->type->indirect_value())
+      return {};
+    part.init = ctx.make(N::Conditional, e->loc, part.init->type,
+                         {e->arg(), part.init, other.init});
+  } else {
+    return {};
+  }
+  result.init = part.init;
+  result.projection.insert(result.projection.end(), part.projection.begin(),
+                           part.projection.end());
+  return result;
+}
+
 DllStorage member_dll(Record *owner, DllStorage dll, const Loc &loc) {
   if (!owner || owner->dll == DllStorage::None)
     return dll;
@@ -1668,21 +1737,22 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                       : size;
       v->init = ctx.make(N::Init, list->loc, list->type, {data, tail});
     }
-    if (storage == Storage::Global && type->ref() && v->init &&
-        (v->init->kind == N::Construct || v->init->kind == N::Init)) {
-      // Materialized temporaries bound to static references have static
-      // duration.
+    StaticTemporary temporary;
+    if (storage == Storage::Global && type->ref())
+      temporary = static_temporary(ctx, v->init);
+    if (temporary.init) {
       auto name = v->inline_storage
                       ? "__cf_temporary_" + hex_bytes(v->symbol)
                       : ".Lcf.temporary." + to_string(ctx.unique++);
-      auto tmp = ctx.variable(name, v->init->type, d.loc, Storage::Global);
+      auto tmp =
+          ctx.variable(name, temporary.init->type, d.loc, Storage::Global);
       tmp->symbol = name;
       tmp->is_static = !v->inline_storage;
       tmp->inline_storage = v->inline_storage;
       tmp->block_static = v->block_static;
       tmp->thread_storage = v->thread_storage;
       tmp->constant = spec.constant;
-      tmp->init = v->init;
+      tmp->init = temporary.init;
       static_initialize(ctx, *tmp, spec.constant || spec.init);
       if (tmp->image)
         check_immediate_result(ctx, *tmp);
@@ -1693,7 +1763,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         node->var = tmp;
         declarations.push_back(node);
       }
-      v->init = ctx.use(tmp, d.loc);
+      v->init = temporary.bind(ctx, ctx.use(tmp, d.loc));
     }
     if (storage == Storage::Global ||
         (spec.constant &&

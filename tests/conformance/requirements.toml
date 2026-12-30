@@ -9225,3 +9225,27 @@ support = "partial"
 positive = ["language/constant-destruction-self-pointer", "language/constant-destruction-member-pointer", "language/constant-destruction-static-pointer", "language/constant-destruction-scalar-reference", "language/constant-destruction-allocation", "language/constant-destruction-bit-read", "language/constant-destruction-bit-write"]
 negative = ["diagnostics/constant-destruction-leaked", "diagnostics/constant-destruction-mutable-read", "diagnostics/constant-destruction-mutable-write", "diagnostics/constant-destruction-mutable-bit-read", "diagnostics/constant-destruction-mutable-bit-write", "diagnostics/constant-destruction-mutable-array", "diagnostics/constant-destruction-mutable-object", "diagnostics/constant-destruction-nested-mutable", "diagnostics/constant-destruction-mutable-owner", "diagnostics/constant-destruction-mutable-base", "diagnostics/constant-destruction-mutable-variant", "diagnostics/constant-destruction-global-write", "diagnostics/constant-destruction-global-read", "diagnostics/constant-destruction-reference-read"]
 boundary = ["language/constant-destruction-untaken", "language/constant-destruction-address"]
+
+[temporary-subobject-static]
+clause = "class.temporary"
+claim = "Keep the complete temporary alive for a static reference to a non-reference member, base or array element."
+support = "partial"
+positive = ["language/bound-subobject-member", "language/bound-subobject-nested", "language/bound-subobject-rvalue", "language/bound-subobject-inherited", "language/bound-subobject-base", "language/bound-subobject-cast", "language/bound-subobject-member-pointer", "language/bound-subobject-array", "language/bound-subobject-reversed", "language/bound-subobject-array-reference", "language/bound-subobject-array-member", "language/bound-subobject-function", "language/bound-subobject-indirect", "language/bound-subobject-comma", "language/bound-subobject-static-local", "language/bound-subobject-inline", "language/bound-subobject-thread", "language/bound-subobject-index-once", "language/bound-subobject-then", "language/bound-subobject-else"]
+negative = ["diagnostics/bound-subobject-returned-reference"]
+boundary = ["language/bound-subobject-whole", "language/bound-subobject-reference-member", "language/bound-subobject-returned-xvalue", "language/bound-subobject-returned-lvalue", "language/bound-subobject-existing", "language/bound-subobject-arrow", "language/bound-subobject-pointer-arithmetic"]
+
+[temporary-subobject-binding]
+clause = "class.temporary"
+claim = "Follow the designating expression for local and constant subobject bindings while preserving boundaries at function calls and explicit dereferences."
+support = "partial"
+positive = ["language/bound-subobject-local", "language/bound-subobject-local-member-pointer", "language/bound-subobject-local-subscript", "language/bound-subobject-local-reversed", "language/bound-subobject-local-array-member", "language/bound-subobject-local-function", "language/bound-subobject-scalar", "language/bound-subobject-constant-call", "language/bound-subobject-constant-array", "language/bound-subobject-constant-member-pointer", "language/bound-subobject-constant-base", "language/bound-subobject-constant-cast"]
+negative = ["diagnostics/bound-subobject-escaped-member", "diagnostics/bound-subobject-dereference", "diagnostics/bound-subobject-overloaded"]
+boundary = ["language/bound-subobject-nontrivial", "language/bound-subobject-nontrivial-call", "language/bound-subobject-nontrivial-nested", "language/bound-subobject-nontrivial-base"]
+
+[constant-base-address]
+clause = "expr.const"
+claim = "Form a base-subobject address without reading mutable storage and check actual reads and writes through that address."
+support = "partial"
+positive = ["language/bound-subobject-pointer", "language/bound-subobject-reference", "language/bound-subobject-inherited-member", "language/bound-subobject-const-member", "language/bound-subobject-member-designator", "language/bound-subobject-secondary", "language/bound-subobject-element", "language/bound-subobject-sibling", "language/bound-subobject-sibling-reference", "language/bound-subobject-mutable-pointer"]
+negative = ["diagnostics/bound-subobject-read-static", "diagnostics/bound-subobject-read-static-member", "diagnostics/bound-subobject-read-mutable", "diagnostics/bound-subobject-read-mutable-reference", "diagnostics/bound-subobject-modify-mutable", "diagnostics/bound-subobject-destruction-mutable"]
+boundary = ["language/bound-subobject-null", "language/bound-subobject-destruction"]
