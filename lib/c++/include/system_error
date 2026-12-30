@@ -190,10 +190,18 @@ class GenericCategory final : public error_category {
 public:
   const char *name() const noexcept override { return "generic"; }
   string message(int ev) const override {
+#ifdef _WIN32
+    string result(windows_generic_name(ev));
+    for (char &c : result)
+      if (c == '_')
+        c = ' ';
+    return result;
+#else
     const char *text = std::strerror(ev);
     if (text)
       return string(text);
     return string("Unknown error ") + to_string(ev);
+#endif
   }
 };
 class SystemCategory final : public error_category {

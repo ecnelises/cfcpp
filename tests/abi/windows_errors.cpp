@@ -15,5 +15,13 @@ int main() {
     if (!(code == condition) || !(condition == code))
       return 2;
   }
+  // Include every UCRT errc, success, gaps and unknown codes.
+  for (int i = -1; i <= 155; ++i) {
+    std::error_condition condition(i, std::generic_category());
+    auto text = condition.message();
+    if (text.empty() || text != std::generic_category().message(i))
+      return 3;
+    std::printf("generic.%d=%s\n", i, text.c_str());
+  }
   return 42;
 }

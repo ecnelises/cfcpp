@@ -113,6 +113,23 @@ inline int windows_condition(unsigned long code) noexcept {
   return -1;
 }
 
+// The Windows generic category describes portable conditions by their
+// errc names. It has a different vocabulary from the C runtime's strerror.
+// UCRT assigns a distinct value to each enumerator.
+inline const char *windows_generic_name(int value) noexcept {
+  switch (value) {
+  case 0:
+    return "success";
+#define __CF_ERRC(name, code)                                                  \
+  case code:                                                                   \
+    return #name;
+#include <__cf/errc_values>
+#undef __CF_ERRC
+  default:
+    return "unknown error";
+  }
+}
+
 #if __STDC_HOSTED__
 extern "C" {
 unsigned long GetLastError();
