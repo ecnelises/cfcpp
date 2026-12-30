@@ -145,6 +145,18 @@ string Parser::module_prefix() const {
     return {};
   return where.substr(0, where.find("::"));
 }
+// A named module's prefix separates declarations by attachment. It
+// does not make a namespace distinct from its global-module extensions.
+// Each lookup must still check the origin of the individual binding.
+std::optional<string> Parser::header_namespace(const string &scope) const {
+  if (!ctx.modules || !scope.starts_with("__cf_module_") ||
+      foreign_module(scope))
+    return {};
+  string path(ModuleVisibility::relative(scope));
+  if (!path.empty() && !ctx.namespaces.contains(path))
+    return {};
+  return path;
+}
 
 // [basic.lookup.argdep] A function attached to the module of an associated
 // class can be found even through an indirect import when it is exported.

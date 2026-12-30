@@ -4027,6 +4027,69 @@ export template<class... Ts>
                  "link-late", "link-ordinary", "link-shownmix", "link-shownself"),
                 lambda name, items: [])
 
+        def test_global_fragment_namespace_lookup(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.hpp", """namespace empty {}
+namespace api {
+  using Index = int;
+  struct Key { Index value; };
+  template<class T> struct Box { T item; };
+  enum class Mode { one = 1 };
+  inline int offset = 2;
+  inline constexpr int eval(Index i) { return i; }
+  inline constexpr int eval(Key k) { return k.value; }
+  inline namespace v1 {
+    template<class T> constexpr T get(Box<T> b) { return b.item; }
+  }
+  int hidden();
+}""")
+            self.write("api.cppm", """module;
+#include "api.hpp"
+export module facade;
+using namespace empty;
+export namespace api {
+  using ::api::Index, ::api::Key, ::api::Box;
+  using ::api::Mode, ::api::offset, ::api::eval;
+  using ::api::get;
+}""")
+            self.write("use.cpp", """import facade;
+int main() {
+  api::Box<api::Index> b{20};
+  return api::eval(api::Key{api::get(b)}) + api::eval(19)
+       + api::offset + int(api::Mode::one);
+}""")
+            self.write("hidden.cpp", "import facade;\nint main() {return api::hidden();}")
+            self.check_result(*flags, "api.cppm", "use.cpp")
+            for name, mode in (("full", ()), ("import", ("--module-import-only",))):
+                self.invoke("", *flags, "--precompile", *mode, "api.cppm", "-o", name + ".cfmi")
+            (self.path / "api.cppm").unlink()
+            (self.path / "api.hpp").unlink()
+            self.check_result(*flags, "--module-file=facade=full.cfmi", "use.cpp")
+            for name in ("full", "import"):
+                image = "--module-file=facade=" + name + ".cfmi"
+                self.invoke("", *flags, "-fsyntax-only", image, "use.cpp")
+                self.diagnostic("E.lookup.name", *flags, "-fsyntax-only", image, "hidden.cpp")
+
+        def test_global_fragment_overload_sets(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("ops.hpp", """namespace api {
+  constexpr int choose(int) {return 20;}
+  constexpr int other(int) {return 21;}
+}""")
+            self.write("api.cppm", """module;
+#include "ops.hpp"
+export module ops;
+export namespace api {
+  constexpr int choose(long) {return 1;}
+  constexpr int other(double) {return 2;}
+  constexpr int sum() {return choose(0) + ::api::other(0);}
+}""")
+            self.write("use.cpp", """import ops;
+int main() {return api::sum()+api::choose(0);}""")
+            self.check_result(*flags, "api.cppm", "use.cpp")
+            self.invoke("", *flags, "--precompile", "api.cppm", "-o", "ops.cfmi")
+            self.check_result(*flags, "--module-file=ops.cfmi", "use.cpp")
+
         def test_global_fragment_redeclaration(self):
             flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
             cases = (

@@ -930,6 +930,23 @@ declarations of variable templates still need source replay. Merging
 declarations across independent providers and out-of-class definitions
 needs more work.
 
+A namespace extension in the module and its declaration in a visible
+header participate in the same qualified and unqualified lookup.
+[Using-declarations](../tests/conformance/cases/modules/module-fragment-api.cpp)
+can export individual header bindings. The provider can call an
+[overload](../tests/conformance/cases/modules/module-fragment-overload.cpp)
+that is hidden from the importer. In this example the provider chooses
+two exact matches and computes 41. The importer can only call the
+exported overload, which adds 1. The replay test removes both the
+original header and interface before compiling its consumer.
+
+The ten namespace examples passed 171 checks across the VM and both
+Windows x64 targets at the applicable optimization levels. In the cl
+comparison the overload case returned 61 in all three editions. Clang
+19 and GCC 14 returned 42 for the C++20 case. These checks cover
+replayed and import-only interfaces. Independently serializing all
+global fragment declarations for a semantic image remains open.
+
 When both declarations belong to the global module, the lookup prefix
 can differ between the importer and the provider. The first declaration
 supplies the key for [existing specializations](../tests/conformance/cases/modules/attach-global-several.cpp).

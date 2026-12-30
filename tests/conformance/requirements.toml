@@ -9249,3 +9249,11 @@ support = "partial"
 positive = ["language/bound-subobject-pointer", "language/bound-subobject-reference", "language/bound-subobject-inherited-member", "language/bound-subobject-const-member", "language/bound-subobject-member-designator", "language/bound-subobject-secondary", "language/bound-subobject-element", "language/bound-subobject-sibling", "language/bound-subobject-sibling-reference", "language/bound-subobject-mutable-pointer"]
 negative = ["diagnostics/bound-subobject-read-static", "diagnostics/bound-subobject-read-static-member", "diagnostics/bound-subobject-read-mutable", "diagnostics/bound-subobject-read-mutable-reference", "diagnostics/bound-subobject-modify-mutable", "diagnostics/bound-subobject-destruction-mutable"]
 boundary = ["language/bound-subobject-null", "language/bound-subobject-destruction"]
+
+[module-fragment-namespace]
+clause = "module.reach"
+claim = "Look up visible global fragment declarations in a namespace extended by the named module, and expose only exported bindings at the import point."
+support = "partial"
+positive = ["modules/module-fragment-api", "modules/module-fragment-aliases", "modules/module-fragment-inline", "modules/module-fragment-nested", "modules/module-fragment-qualified", "modules/module-fragment-unqualified"]
+negative = ["modules/module-fragment-hidden"]
+boundary = ["modules/module-fragment-overload", "modules/module-fragment-enumerator", "modules/module-fragment-directive"]

@@ -238,7 +238,7 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
     else
       ctx.declarations.type_aliases.insert(qualify(name));
   }
-  if (!local && !owner && module_scope)
+  if (!local && !owner && ctx.modules)
     ctx.modules->type_aliases.insert(qualify(name));
   if (ctx.opt.dialect.year < 26 || (!local && values.empty()))
     return;

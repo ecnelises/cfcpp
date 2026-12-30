@@ -178,7 +178,9 @@ vector<string> Parser::function_paths(const string &name, bool nonmember,
   // until reaching the first namespace in the scope chain.
   string start;
   bool expand = local_directives || !ctx.namespace_uses.empty() ||
-                !ctx.inline_namespaces.empty();
+                !ctx.inline_namespaces.empty() ||
+                (ctx.modules && !ctx.modules->headers.empty() &&
+                 !module_prefix().empty());
   for (auto &path : paths(name)) {
     auto scope = scope_of(path);
     if (expand && (scope.empty() || ctx.namespaces.contains(scope))) {
@@ -360,6 +362,9 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
     vector<string> pending{start};
     for (size_t i = 0; i < pending.size(); ++i) {
       auto direct = inline_namespace_set(pending[i]);
+      if (auto global = header_namespace(pending[i]))
+        for (auto &other : inline_namespace_set(*global))
+          include(direct, other);
       bool found = false;
       for (auto &scope : direct) {
         auto path = scope.empty() ? id : scope + "::" + id;
@@ -388,16 +393,27 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
       include(active, target);
   size_t expanded = 0;
   for (auto scope = start;; scope = scope_of(scope)) {
+    auto global = header_namespace(scope);
     nominate(active, scope);
     extend(active, ctx.inline_namespaces, scope);
+    if (global) {
+      nominate(active, *global);
+      extend(active, ctx.inline_namespaces, *global);
+    }
     while (expanded < active.size()) {
       auto target = active[expanded++];
       nominate(active, target);
       extend(active, ctx.inline_namespaces, target);
     }
     collect(scope);
+    if (global)
+      collect(*global);
+    auto enclosed = [](const string &where, const string &target) {
+      return where.empty() || target == where ||
+             target.starts_with(where + "::");
+    };
     for (auto &target : active)
-      if (scope.empty() || target == scope || target.starts_with(scope + "::"))
+      if (enclosed(scope, target) || (global && enclosed(*global, target)))
         collect(target);
     if (!result.empty() || scope.empty())
       return result;
@@ -430,6 +446,10 @@ std::optional<string> Parser::namespace_target(const string &name,
     for (auto &key : group) {
       auto it = ctx.namespace_alias.find(key);
       auto &target = it == ctx.namespace_alias.end() ? key : it->second;
+      if (result && header_namespace(*result) == target)
+        continue;
+      if (result && header_namespace(target) == *result)
+        result = target;
       if (result && *result != target) {
         if (!use)
           return {};

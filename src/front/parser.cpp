@@ -460,11 +460,21 @@ vector<string> Parser::paths(const string &name, bool as_template,
         expand(ctx.namespace_uses);
     }
   };
+  auto append_at = [&](const string &scope, const string &id) {
+    append(scope + "::" + id);
+    if (auto global = header_namespace(scope))
+      append(global->empty() ? id : *global + "::" + id);
+  };
   if (name.starts_with("::")) {
     auto prefix = module_prefix();
     if (!prefix.empty() && !name.starts_with("::__cf_module_"))
       append(prefix + name);
-    append(name.substr(2));
+    auto path = name.substr(2);
+    if (ctx.modules && path.starts_with("__cf_module_") &&
+        ctx.namespaces.contains(scope_of(path)))
+      append_at(scope_of(path), unqualified(path));
+    else
+      append(std::move(path));
     return result;
   }
   if (!name.contains("::"))
@@ -477,7 +487,10 @@ vector<string> Parser::paths(const string &name, bool as_template,
       }
   string base = friend_class ? friend_class->name : scope_name();
   while (!base.empty()) {
-    append(base + "::" + name);
+    if (ctx.modules && ctx.namespaces.contains(base))
+      append_at(base, name);
+    else
+      append(base + "::" + name);
     base = scope_of(base);
   }
   append(name);

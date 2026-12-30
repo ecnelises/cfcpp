@@ -121,6 +121,7 @@ class Parser {
   DefinitionIndex *definitions = nullptr;
   bool exporting = false;
   string module_prefix() const;
+  std::optional<string> header_namespace(const string &scope) const;
   bool hidden_header_name(const string &path) const;
   string prior_header_name(const string &name) const;
   void check_header_tag(const string &name, const Loc &loc) const;
