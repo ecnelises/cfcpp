@@ -7758,3 +7758,18 @@ support = "partial"
 positive = ["templates/nondeduced-callback-conversion", "templates/nondeduced-callback-later-deduction", "templates/nondeduced-callback-null-pointer", "templates/nondeduced-callback-pointer-alias", "templates/nondeduced-callback-dependent-result", "templates/nondeduced-callback-const-reference", "templates/nondeduced-callback-rvalue-reference", "templates/nondeduced-callback-noexcept"]
 negative = ["diagnostics/nondeduced-callback-direct-type", "diagnostics/nondeduced-callback-direct-generic", "diagnostics/nondeduced-callback-deduced-conversion", "diagnostics/nondeduced-callback-deducible-parameter", "diagnostics/nondeduced-callback-deducible-result", "diagnostics/nondeduced-callback-mixed-parameters", "diagnostics/nondeduced-callback-exception-component", "diagnostics/nondeduced-callback-ellipsis", "diagnostics/nondeduced-callback-explicit-conversion", "diagnostics/nondeduced-callback-deleted-conversion"]
 boundary = ["templates/nondeduced-callback-decayed-lambda", "templates/nondeduced-callback-fixed-argument", "templates/nondeduced-callback-exception-deduction", "templates/nondeduced-callback-member-owner"]
+
+[thread-job-ownership]
+clause = "thread.thread.constr"
+claim = "Transfer ownership of materialized callables and arguments at thread start, and destroy the stored state once through handle moves, swaps and joins."
+support = "partial"
+positive = ["library/thread-start-callable", "library/thread-start-move-handle", "library/thread-start-swap-handles", "library/thread-start-parallel", "library/thread-start-argument", "library/thread-start-capture", "library/thread-start-argument-reference", "library/thread-start-two-owners", "library/thread-start-member-function", "library/thread-start-function-pointer"]
+negative = ["diagnostics/thread-start-noncopyable", "diagnostics/thread-start-missing-argument", "diagnostics/thread-start-noncopyable-argument"]
+boundary = ["library/thread-start-repeated", "library/thread-start-joining-destructor", "library/thread-start-caller"]
+
+[thread-job-materialization-failure]
+clause = "thread.thread.constr"
+claim = "Propagate exceptions from materializing the callable or an argument in the creating thread without starting the invocation."
+support = "partial"
+positive = ["library/thread-start-throwing-callable", "library/thread-start-throwing-argument", "library/thread-start-throwing-move"]
+boundary = ["library/thread-start-rollback"]
