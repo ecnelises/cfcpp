@@ -124,8 +124,7 @@ Maybe quick(Expr e) {
   case N::Cast:
   case N::Unary: {
     if (e->text == "member-adjust" || e->text == "reinterpret" ||
-        ((e->text == "member-bool" || e->text == "member-encoding") &&
-         e->arg()->type->ms_data_member()) ||
+        (e->text == "member-bool" && e->arg()->type->ms_data_member()) ||
         (e->kind == N::Cast && e->type->ptr() && !e->type->void_pointer() &&
          e->arg()->type->void_pointer()))
       return {};

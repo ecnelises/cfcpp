@@ -67,8 +67,9 @@ string_view node_name(N n) {
                                           "contract",
                                           "trap",
                                           "frame_address",
-                                          "x86_cpuid"};
-  static_assert(std::size(table) == int(N::X86Cpuid) + 1);
+                                          "x86_cpuid",
+                                          "member_relation"};
+  static_assert(std::size(table) == int(N::MemberRelation) + 1);
   return table[int(n)];
 }
 static size_t last_scope(string_view name) {

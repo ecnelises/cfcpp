@@ -8,6 +8,8 @@ int base_extent(Ty type, const Target &target);
 bool standard_layout(Ty type);
 bool layout_compatible(Ty a, Ty b, const Dialect &dialect);
 int64_t common_bits(Ty a, Ty b, const Dialect &dialect);
+vector<int> member_relation_offsets(Ty first, Ty second,
+                                    const Dialect &dialect);
 // [intro.memory] Maximal run of adjacent nonzero-width bit-fields.
 struct BitGroup {
   Variable *first, *last;

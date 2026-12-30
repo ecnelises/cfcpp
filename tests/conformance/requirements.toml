@@ -8758,3 +8758,26 @@ support = "partial"
 positive = ["language/class-attribute-automatic", "language/class-attribute-declarator"]
 negative = ["diagnostics/class-attribute-indeterminate-forward", "diagnostics/class-attribute-indeterminate-align", "diagnostics/class-attribute-indeterminate-anonymous", "diagnostics/class-attribute-indeterminate-packed", "diagnostics/class-attribute-indeterminate-template", "diagnostics/class-attribute-indeterminate-dependent", "diagnostics/class-attribute-indeterminate-local", "diagnostics/class-attribute-indeterminate-prefix"]
 boundary = ["language/class-attribute-vendor-indeterminate"]
+
+[interconvertible-overlap]
+clause = "meta.member"
+claim = "Identify the first declared non-static member even when an empty subobject, array or later member shares its address. Preserve the declaring class through bases."
+support = "partial"
+positive = ["library/member-relation-first-empty", "library/member-relation-last-empty", "library/member-relation-base-empty", "library/member-relation-inherited", "library/member-relation-array-qualification", "library/member-relation-array", "library/member-relation-enum"]
+negative = ["diagnostics/member-relation-static"]
+boundary = ["library/member-relation-runtime-later", "library/member-relation-second-tag", "library/member-relation-derived-tag", "library/member-relation-three-overlap", "library/member-relation-pointer", "library/member-relation-array-later", "library/member-relation-same-empty", "library/member-relation-bit-field", "library/member-relation-first-union", "library/member-relation-nonstandard"]
+
+[corresponding-runtime-members]
+clause = "meta.member"
+claim = "Match data member pointers against actual pairs in the common initial sequence, including overlapping offsets and repeated types, and evaluate function arguments once."
+support = "partial"
+positive = ["library/member-relation-runtime", "library/member-relation-repeated", "library/member-relation-inherited-pair", "library/member-relation-qualified", "library/member-relation-prefix", "library/member-relation-parameter", "library/member-relation-side-effect", "library/member-relation-rejected-effect", "library/member-relation-null-effect"]
+negative = ["diagnostics/member-relation-untyped-null"]
+boundary = ["library/member-relation-alignment", "library/member-relation-overlap-alignment", "library/member-relation-overlap-tail", "library/member-relation-reused-zero", "library/member-relation-runtime-zero", "library/member-relation-different-type", "library/member-relation-null", "library/member-relation-union", "library/member-relation-function"]
+
+[corresponding-injected-members]
+clause = "meta.member"
+claim = "Compare the declared alternatives of anonymous unions within a common initial sequence and retain declared types through qualification conversions."
+support = "partial"
+positive = ["library/member-relation-alt-injected", "library/member-relation-alt-reordered", "library/member-relation-alt-nested-cv", "library/member-relation-alt-array-pair"]
+boundary = ["library/member-relation-alt-distinct", "library/member-relation-alt-same-union", "library/member-relation-alt-empty-tail"]

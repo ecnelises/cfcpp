@@ -1,4 +1,5 @@
 #include "front/dispatch.hpp"
+#include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/union.hpp"
 #include <algorithm>
@@ -83,6 +84,42 @@ int Lower::member_encoding(int p, Ty type) {
       b.emit(ir::Add, ir::I64, {delta, b.literal(member_bias, ir::I64)});
   auto present = cast(member_present(p, type), ir::Bool, ir::I64);
   return b.emit(ir::Mul, ir::I64, {present, biased});
+}
+
+int Lower::member_relation(Expr e) {
+  Ty first = e->arg()->type;
+  Ty second = e->children.size() == 2 ? e->arg(1)->type : nullptr;
+  int left = value(e->arg());
+  int right = second ? value(e->arg(1)) : 0;
+  b.loc = e->loc;
+  // The checked representation carries an ordinal for union lifetime
+  // diagnostics. Every non-null data member of a standard-layout union
+  // is pointer-interconvertible, independent of that ordinal.
+  if (!second && first->record->is_union && !first->member_function() &&
+      standard_layout(first->record->type))
+    return member_present(left, first);
+  auto offsets = member_relation_offsets(first, second, ctx.opt.dialect);
+  if (offsets.empty())
+    return b.literal(0, ir::Bool);
+
+  auto word = [&](int id, Ty type) {
+    int bits = member_encoding(id, type);
+    return b.emit(ir::BitAnd, ir::I64,
+                  {bits, b.literal(displacement_mask, ir::I64)});
+  };
+  int lhs = word(left, first);
+  // Only actual data members produce a biased displacement. Zero
+  // denotes the null member pointer in this common representation.
+  int match = 0;
+  for (int offset : offsets) {
+    int pos = b.literal(member_bias + offset, ir::I64);
+    int equal = b.emit(ir::Eq, ir::Bool, {lhs, pos});
+    match = match ? b.emit(ir::BitOr, ir::Bool, {match, equal}) : equal;
+  }
+  if (!second)
+    return match;
+  int same = b.emit(ir::Eq, ir::Bool, {lhs, word(right, second)});
+  return b.emit(ir::BitAnd, ir::Bool, {match, same});
 }
 
 int Lower::member_adjust(int p, Ty from, Ty type, int64_t delta) {

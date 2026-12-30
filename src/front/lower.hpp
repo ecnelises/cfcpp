@@ -215,6 +215,7 @@ struct Lower {
   int member_adjust(int value, Ty from, Ty type, int64_t delta);
   int member_present(int value, Ty type);
   int member_encoding(int value, Ty type);
+  int member_relation(Expr e);
   int member_equal(int lhs, int rhs, Ty type, bool negate);
   int member_place(Expr e);
   std::pair<int, int> member_callee(Expr e);

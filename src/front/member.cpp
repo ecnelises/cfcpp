@@ -97,9 +97,8 @@ Ty Parser::member_address_type(const Function &function) const {
   return ty.member(function.owner, signature);
 }
 
-// [meta.member] The library supplies its by-value parameters here.
-// Derive the admissible range from the class layout at instantiation.
-// The actual pointers may still be chosen at run time.
+// [meta.member] Keep both operands until lowering. The member pointer can
+// be a run-time choice and each operand must be evaluated exactly once.
 Expr Parser::member_relationship(Loc loc, bool pair, bool explicit_classes) {
   need("(");
   // The Microsoft spellings take the class arguments before the member
@@ -129,31 +128,8 @@ Expr Parser::member_relationship(Loc loc, bool pair, bool explicit_classes) {
       (second && second->plain != y->type))
     diagnostic(loc, "class argument does not match the member pointer",
                "E.member.trait");
-  auto no = [&] { return ctx.literal(loc, ty[K::Bool], 0); };
-  if (a->type->member_function() || (b && b->type->member_function()) ||
-      !standard_layout(x->type))
-    return no();
-  auto word = ty[K::ULLong];
-  auto encoded = [&](Expr p) {
-    auto value = ctx.make(N::Cast, loc, word, {p}, "member-encoding");
-    return binary("&", value, ctx.literal(loc, word, displacement_mask), loc);
-  };
-  auto number = [&](uint64_t n) { return ctx.literal(loc, word, n); };
-  if (!pair) {
-    if (x->is_union)
-      return binary("!=", encoded(a), number(0), loc);
-    return binary("==", encoded(a), number(member_bias), loc);
-  }
-  auto limit = common_bits(x->type, y->type, ctx.opt.dialect) / 8;
-  if (!limit ||
-      !layout_compatible(a->type->elem, b->type->elem, ctx.opt.dialect))
-    return no();
-  // A null member pointer is zero. Unsigned subtraction also excludes
-  // adjustments that would point before the common sequence.
-  auto delta = binary("-", encoded(a), number(member_bias), loc);
-  auto within = binary("<", delta, number(limit), loc);
-  auto same = binary("==", encoded(a), encoded(b), loc);
-  return binary("&&", within, same, loc);
+  return ctx.make(N::MemberRelation, loc, ty[K::Bool],
+                  b ? Args{a, b} : Args{a});
 }
 
 // [support.types.layout] Walk the actual target layout without forming a

@@ -1,4 +1,5 @@
 #include "front/layout.hpp"
+#include "front/reference.hpp"
 #include <algorithm>
 #include <climits>
 #include <map>
@@ -204,6 +205,62 @@ int64_t common_bits(Ty a, Ty b, const Dialect &dialect) {
     }
   }
   return end;
+}
+
+// [meta.member] A byte in the common initial sequence can also be the
+// address of an unrelated potentially-overlapping member. Determine the
+// admissible member offsets from the declarations, independently of the
+// byte extent used by union lifetime checks.
+vector<int> member_relation_offsets(Ty first, Ty second,
+                                    const Dialect &dialect) {
+  Layout layout{dialect.year >= 26};
+  auto a = first->record;
+  if (first->member_function() || !layout.standard(a->type))
+    return {};
+  if (a->is_union)
+    return {};
+  auto member_type = [](auto &&self, Variable *field, Ty element) -> Ty {
+    if (field->is_bit_field())
+      return nullptr;
+    if (similar_types(field->type, element))
+      return field->type;
+    // The enclosing anonymous union can be layout-compatible even if
+    // the two selected alternatives are not. Use their declared types,
+    // before qualification conversions on the member pointers.
+    if (field->injects_members())
+      for (auto nested : field->type->record->fields)
+        if (!nested->offset)
+          if (auto type = self(self, nested, element))
+            return type;
+    return nullptr;
+  };
+  auto x = data_members(a);
+  if (!second) {
+    for (auto field : x) {
+      if (field->is_bit_field() && field->name.empty())
+        continue;
+      if (!field->offset && member_type(member_type, field, first->elem))
+        return {0};
+      break;
+    }
+    return {};
+  }
+
+  auto b = second->record;
+  if (second->member_function() || b->is_union || !layout.standard(b->type))
+    return {};
+  auto y = data_members(b);
+  auto count = layout.prefix(x, y);
+  vector<int> result;
+  for (size_t i = 0; i < count; ++i) {
+    if (x[i]->offset != y[i]->offset || x[i]->bit_shift != y[i]->bit_shift)
+      break;
+    Ty lhs = member_type(member_type, x[i], first->elem);
+    Ty rhs = member_type(member_type, y[i], second->elem);
+    if (lhs && rhs && layout.compatible(lhs, rhs))
+      result.push_back(x[i]->offset);
+  }
+  return result;
 }
 
 BitGroup bit_group(Variable *field) {

@@ -2862,11 +2862,22 @@ __declspec(restrict noalias) int *allocate();
 __declspec(restrict) auto other() -> int *;
 struct Hash { static int operator()(int x) { return x+2; } };
 struct Table { static int operator[](int x) { return x*2; } };
+int left_calls, right_calls;
+int A::*left(bool valid) { ++left_calls; return valid ? &A::a : nullptr; }
+int B::*right() { ++right_calls; return &B::n; }
 int main() {
   int A::*p = &A::a;
   if (!__is_pointer_interconvertible_with_class(A, p) ||
       !__is_corresponding_member(A, B, p, &B::n))
     return 1;
+  if (!__is_corresponding_member(A, B, left(true), right()) ||
+      left_calls != 1 || right_calls != 1)
+    return 2;
+  if (__is_corresponding_member(A, B, left(false), right()) ||
+      left_calls != 2 || right_calls != 2)
+    return 3;
+  if (__is_corresponding_member(A, B, left(true), &B::f) || left_calls != 3)
+    return 4;
   return Hash{}(Table{}[20]);
 }
 """

@@ -820,6 +820,8 @@ int Lower::value(Expr e) {
     return await_expression(e, false);
   case N::MemberAddress:
     return member_value(e);
+  case N::MemberRelation:
+    return member_relation(e);
   case N::Literal:
     if (e->type->member_function())
       return member_value(e);
@@ -945,8 +947,6 @@ int Lower::value(Expr e) {
       return member_adjust(v, e->arg()->type, e->type, int64_t(e->bits));
     if (e->text == "member-bool")
       return member_present(v, e->arg()->type);
-    if (e->text == "member-encoding")
-      return cast(member_encoding(v, e->arg()->type), ir::I64, t);
     if (e->text == "base")
       return base_conversion(e, v);
     if (checked && t == ir::U8 && !transfer_byte(e->type) &&
