@@ -731,6 +731,7 @@ class Parser {
   }
   const Template *written_specialization = nullptr;
   unsigned specialization_heads = 0;
+  void specialize_static(const string &name, const Loc &loc);
   Function *friend_target(const Function &current, const Declarator &d);
   Function *specialization_target(const Function &current,
                                   const Template &declaration);

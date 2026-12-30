@@ -667,8 +667,9 @@ void Parser::item(bool direct_linkage) {
       bool conversion =
           is("operator", sep + 1) &&
           (peek(sep + 2).id() || is("::", sep + 2) || is("[:", sep + 2));
-      if (!conversion && !(is("(", sep + 2 + dtor) &&
-                           peek(i).text == peek(sep + 1 + dtor).text)) {
+      const auto qualifier_begin = pos;
+      if (!conversion &&
+          !(is("(", sep + 2 + dtor) && peek(sep + 1 + dtor).id())) {
         i = sep + 1;
         continue;
       }
@@ -677,6 +678,22 @@ void Parser::item(bool direct_linkage) {
           qualified_id(false, nullptr, nullptr, nullptr, pos + sep);
       need("::");
       auto scope = lookup_type(qualifier, false, nullptr, LookupKind::TypeOnly);
+      // A typedef-name can qualify a constructor, but the final name
+      // must be the injected class name. A different terminal identifier
+      // can also start a parenthesized declarator after a return type.
+      if (!conversion && !dtor) {
+        if (!scope || !scope->object())
+          break;
+        auto injected = unqualified(scope->plain->name);
+        if (!is(injected.substr(0, injected.find('<'))) && !is(injected)) {
+          if (is(tokens[qualifier_begin + i].text))
+            diagnostic(peek().loc, "expected the injected class name",
+                       "E.member.definition");
+          break;
+        }
+      }
+      if (scope && scope->object())
+        complete_class(scope, loc);
       if (!scope || !scope->object() || !scope->record->complete)
         diagnostic(loc, "expected a complete class", "E.member.definition");
       if (specialization.empty() && !encloses_namespace(scope->plain->name))
@@ -686,8 +703,14 @@ void Parser::item(bool direct_linkage) {
       if (conversion)
         conversion_declaration(spec, start);
       else {
-        if (dtor)
+        if (dtor) {
           need("~");
+          auto name = unqualified(scope->plain->name);
+          if (!is(name.substr(0, name.find('<'))) && !is(name) &&
+              !is(tokens[qualifier_begin + i].text))
+            diagnostic(peek().loc, "destructor name does not match the class",
+                       "E.member.definition");
+        }
         pop();
         need("(");
         auto name =
@@ -912,6 +935,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
   };
   Ty replacement = nullptr;
   auto first_declarator = pos;
+  bool data_specialization =
+      written_specialization && written_specialization->variable;
   do {
     auto declarator_start = pos;
     auto use = typedef_decl               ? DeclaratorUse::Typedef
@@ -926,6 +951,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         : field && is(":") ? Declarator{base, {}, peek().loc}
                            : declarator(base, false, false, use);
     d.after_comma = declarator_start != first_declarator;
+    if (data_specialization &&
+        (d.after_comma || spec.is_static || spec.external))
+      diagnostic(d.loc, "invalid static data member specialization",
+                 "E.template.specialization");
     // F f; declares a function when F denotes a function type. Reuse the
     // normal declaration path so overloads, block scope, members, default
     // arguments and module publication all see the same signature.
@@ -1105,6 +1134,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // arguments. Only a scope operator outside those arguments qualifies
     // the declarator itself.
     bool qualified = global && !scope_of(d.name).empty();
+    if (data_specialization)
+      specialize_static(name, d.loc);
     if (global && !field && spec.is_static) {
       auto it = ctx.globals.find(name);
       if (it != ctx.globals.end() && !it->second->is_static)
@@ -1126,7 +1157,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // [class.static.data] An in-class integral constant keeps its
     // initializer when a definition supplies storage. The deprecated
     // constexpr redeclaration similarly introduces no new object.
-    if (qualified && !field && !spec.is_static && is(";")) {
+    if (qualified && !field && !data_specialization && !spec.is_static &&
+        is(";")) {
       if (auto it = ctx.globals.find(name); it != ctx.globals.end()) {
         auto prev = it->second;
         if (prev->owner && ((prev->constant && spec.constant) ||
@@ -1165,6 +1197,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       }
     }
     auto v = ctx.variable(name, d.type, d.loc, storage);
+    v->specialized_static = data_specialization;
     v->indeterminate = spec.attrs.indeterminate || d.attrs.indeterminate;
     v->no_unique_address =
         spec.attrs.no_unique_address || d.attrs.no_unique_address;
@@ -1285,8 +1318,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  "E.member.initializer");
     // An in-class, non-inline static member declaration may name the
     // still incomplete enclosing type. Its definition follows the class.
+    // [temp.expl.spec] Only a specialization with an initializer
+    // defines the member. A bare declaration never emits storage.
     v->external =
-        (spec.external || (!field && spec.dll == DllStorage::Import) ||
+        (data_specialization || spec.external ||
+         (!field && spec.dll == DllStorage::Import) ||
          (field && spec.is_static && !spec.inline_decl && !spec.constant)) &&
         !equal && !direct;
     // [temp.inst] The declaration of an inline static member is needed
@@ -2017,6 +2053,17 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         (spec.inline_decl || spec.constant || spec.immediate || !is(";")))
       diagnostic(d.loc, "invalid explicit instantiation of a function",
                  "E.template.instantiation");
+    // [except.spec] A destructor specialization with no written
+    // exception specification gets the one implied by its subobjects.
+    // The primary might instead have an explicit noexcept condition.
+    if (dtor && !current.explicit_noexcept)
+      current.no_throw =
+          std::ranges::all_of(current.owner->fields, [&](auto field) {
+            if (field->is_virtual_base && current.owner->abstract &&
+                !current.owner->virtual_destructor)
+              return true;
+            return destruction_of(field->type).no_throw;
+          });
     target = specialization_target(current, *written);
     specialization_declarator = false;
     if (action != Instantiation::Implicit) {

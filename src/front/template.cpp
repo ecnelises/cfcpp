@@ -2563,9 +2563,19 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         tokens[match - 1].is("::")) {
       auto saved = pos;
       pos = qualifier_start;
-      auto name = qualified_id();
+      Qualifier target;
+      auto name = qualified_id(false, nullptr, nullptr, &target);
       pos = saved;
-      qualified_specialization(qualifier_start, match, name);
+      // A typedef-name may denote a class specialization or one of its
+      // ordinary nested classes. Retain the full declarator just as for
+      // a written template-id. Signature matching also checks the number
+      // of template heads and the enclosing namespace.
+      if (!def.variable && def.params.empty() && target.type &&
+          target.type->object()) {
+        qualified_member = true;
+        def.partial = omitted != 0;
+      } else
+        qualified_specialization(qualifier_start, match, name);
     }
     bool deleted_constructor = false;
     if (qualified_member && !def.variable && is("(")) {
@@ -2623,7 +2633,9 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     introduce_template_tags(def, body_start);
     def.capture_lookup(ctx.declarations.epoch);
   }
-  if (heads > 1 && (def.alias || def.variable))
+  bool static_specialization = qualified_member && def.variable &&
+                               !def.partial && def.params.empty() && heads;
+  if (heads > 1 && (def.alias || (def.variable && !static_specialization)))
     diagnostic(loc, "unexpected extra template<> head",
                "E.template.specialization");
   if (!owner && def.record && def.partial && !def.params.empty() &&
@@ -2643,14 +2655,14 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   // ordinary member. Bind it now, before the generic out-of-class
   // definition path tries to match an enclosing template-head.
   if (!owner && !abbreviated && def.params.empty() && !def.record &&
-      !def.alias && !def.variable) {
+      !def.alias && (!def.variable || static_specialization)) {
     if (exporting && action == Instantiation::Implicit)
       diagnostic(loc, "an explicit specialization cannot be exported",
                  "E.module.export");
     Parser declaration(ctx, def.body);
     declaration.ns = def.scope;
     declaration.scopes = scopes;
-    declaration.external_member = qualified_member;
+    declaration.external_member = qualified_member && !def.variable;
     declaration.written_specialization = &def;
     declaration.specialization_heads = heads;
     declaration.specialization_declarator = true;
@@ -2658,7 +2670,9 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     declaration.written_qualified = qualified_member || qualifier_size != 0;
     declaration.translation_unit();
     if (declaration.written_specialization)
-      diagnostic(loc, "expected a function specialization",
+      diagnostic(loc,
+                 def.variable ? "expected a static data member specialization"
+                              : "expected a function specialization",
                  "E.template.specialization");
     return;
   }

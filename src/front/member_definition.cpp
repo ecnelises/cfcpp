@@ -334,6 +334,8 @@ void Parser::define_member(const MemberDefinition &def, Ty type,
                      type->name + "'",
                  "E.member.definition");
     auto data = it->second;
+    if (data->specialized_static)
+      return;
     if (def.tokens[def.member + 1].is(";") &&
         (data->constant ||
          (data->is_static && !data->inline_storage && data->init))) {

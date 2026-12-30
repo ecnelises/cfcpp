@@ -362,6 +362,31 @@ Function *Parser::friend_target(const Function &current, const Declarator &d) {
              "E.friend.function");
 }
 
+void Parser::specialize_static(const string &name, const Loc &loc) {
+  auto found = ctx.globals.find(name);
+  auto prior = found == ctx.globals.end() ? nullptr : found->second;
+  if (!prior || !prior->owner || prior->storage != Storage::Global ||
+      prior->name != name ||
+      specialization_heads != enclosing_template_heads(prior->owner))
+    diagnostic(loc,
+               "no matching static member specialization for '" + name + "'",
+               "E.template.specialization");
+  if (!encloses_namespace(prior->owner->name))
+    diagnostic(loc, "specialization outside an enclosing namespace",
+               "E.template.scope");
+  if (!prior->specialized_static &&
+      (prior->definition_requested || !prior->external))
+    diagnostic(loc,
+               "explicit specialization of '" + name + "' after instantiation",
+               "E.template.specialization");
+  // Replace the pending definition without instantiating it. An
+  // uninitialized declaration keeps the original variable binding.
+  ctx.static_definitions.erase(prior);
+  prior->specialized_static = true;
+  written_specialization = nullptr;
+  specialization_declarator = false;
+}
+
 Function *Parser::specialization_target(const Function &current,
                                         const Template &declaration) {
   auto &loc = current.loc;

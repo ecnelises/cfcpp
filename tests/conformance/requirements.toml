@@ -8199,3 +8199,43 @@ support = "partial"
 positive = ["templates/nested-resume-separate", "templates/nested-resume-simultaneous", "templates/nested-resume-simultaneous-single", "templates/nested-resume-signature", "templates/nested-resume-constraint", "templates/nested-resume-exact"]
 negative = ["diagnostics/nested-resume-unequal-empty", "diagnostics/nested-resume-unequal-single", "diagnostics/nested-resume-unequal-multiple"]
 boundary = ["templates/nested-resume-exact-empty", "templates/nested-resume-conversion", "templates/nested-resume-simultaneous-empty", "templates/nested-resume-constraint-empty", "templates/nested-resume-signature-empty"]
+
+[member-specialization-alias-qualifier]
+clause = "temp.expl.spec"
+claim = "Resolve an ordinary or templated member specialization through the class denoted by a type alias, matching the original signature and enclosing template heads."
+support = "partial"
+positive = ["templates/member-specialized-member", "templates/member-specialized-declared", "templates/member-specialized-static", "templates/member-specialized-typedef", "templates/member-specialized-static-typedef", "templates/member-specialized-nested-alias", "templates/member-specialized-nested-static-declared", "templates/member-specialized-qualified-nested", "templates/member-specialized-qualified-static", "templates/member-specialized-double-alias", "templates/member-specialized-extern-proxy", "templates/member-specialized-value-argument", "templates/member-specialized-namespace-qualifier", "templates/member-specialized-namespace-member", "templates/member-specialized-parameter", "templates/member-specialized-overload", "templates/member-specialized-cv", "templates/member-specialized-private", "templates/member-specialized-undefined", "templates/member-specialized-member-template", "templates/member-specialized-deduced-template"]
+negative = ["diagnostics/member-specialized-too-late", "diagnostics/member-specialized-wrong-parameter", "diagnostics/member-specialized-missing", "diagnostics/member-specialized-duplicate", "diagnostics/member-specialized-excess-head", "diagnostics/member-specialized-non-template", "diagnostics/member-specialized-full-class", "diagnostics/member-specialized-unrelated-namespace", "diagnostics/member-specialized-wrong-result", "diagnostics/member-specialized-wrong-cv"]
+boundary = ["templates/member-specialized-direct-nested", "templates/member-specialized-direct-static"]
+
+[special-member-definition-alias]
+clause = "class.qual"
+claim = "Resolve a constructor or destructor declarator through a class alias and complete a pending nested class before matching its special members."
+support = "partial"
+positive = ["language/member-specialized-constructor", "language/member-specialized-destructor", "language/member-specialized-namespace-constructor", "language/member-specialized-inline-constructor", "language/member-specialized-member-constructor", "language/member-specialized-specialized-constructor", "language/member-specialized-specialized-parameter", "language/member-specialized-declared-constructor", "language/member-specialized-nested-constructor", "language/member-specialized-direct-parameter", "language/member-specialized-nested-parameter", "language/member-specialized-specialized-destructor", "language/member-specialized-direct-destructor", "language/member-specialized-nested-destructor", "language/member-specialized-aliased-destructor"]
+negative = ["diagnostics/member-specialized-repeated-alias", "diagnostics/member-specialized-specialized-alias", "diagnostics/member-specialized-wrong-constructor", "diagnostics/member-specialized-duplicate-constructor", "diagnostics/member-specialized-wrong-nested", "diagnostics/member-specialized-unnecessary-head"]
+boundary = ["language/member-specialized-parenthesized-type", "language/member-specialized-parenthesized-alias", "language/member-specialized-return-object", "language/member-specialized-nested-return"]
+
+[specialized-destructor-exception-spec]
+clause = "except.spec"
+claim = "Compute an implicit destructor exception specification from the subobjects of the specialization before checking compatibility with the primary."
+support = "partial"
+positive = ["templates/member-specialized-implicit-nothrow", "templates/member-specialized-implicit-throwing", "templates/member-specialized-explicit-nothrow", "templates/member-specialized-explicit-throwing"]
+negative = ["diagnostics/member-specialized-tightened", "diagnostics/member-specialized-loosened", "diagnostics/member-specialized-member-risk", "diagnostics/member-specialized-no-member-risk", "diagnostics/member-specialized-changed-throwing", "diagnostics/member-specialized-changed-nothrow"]
+boundary = ["templates/member-specialized-override-risk", "templates/member-specialized-matching-risk"]
+
+[static-member-explicit-binding]
+clause = "temp.expl.spec"
+claim = "Match a qualified static data member specialization to the correct class, type and template heads before processing its initializer."
+support = "partial"
+positive = ["templates/static-specialized-direct", "templates/static-specialized-alias", "templates/static-specialized-nested", "templates/static-specialized-nested-alias", "templates/static-specialized-nested-direct", "templates/static-specialized-two-heads", "templates/static-specialized-namespace", "templates/static-specialized-partial", "templates/static-specialized-thread", "templates/static-specialized-pointer", "templates/static-specialized-reference", "templates/static-specialized-class-value", "templates/static-specialized-private", "templates/static-specialized-private-constant", "templates/static-specialized-private-enumerator", "templates/static-specialized-sibling"]
+negative = ["diagnostics/static-specialized-unknown", "diagnostics/static-specialized-field", "diagnostics/static-specialized-type", "diagnostics/static-specialized-function", "diagnostics/static-specialized-enumerator", "diagnostics/static-specialized-ordinary", "diagnostics/static-specialized-specialized-class", "diagnostics/static-specialized-too-many", "diagnostics/static-specialized-nested-heads", "diagnostics/static-specialized-missing-nested", "diagnostics/static-specialized-nested-field", "diagnostics/static-specialized-nested-type", "diagnostics/static-specialized-wrong-type", "diagnostics/static-specialized-wrong-bound", "diagnostics/static-specialized-missing-thread", "diagnostics/static-specialized-added-thread", "diagnostics/static-specialized-storage", "diagnostics/static-specialized-multiple"]
+boundary = ["templates/static-specialized-empty-list", "templates/static-specialized-incomplete-array", "templates/static-specialized-nested-array", "templates/static-specialized-nested-const"]
+
+[static-member-specialization-lifetime]
+clause = "temp.expl.spec"
+claim = "Keep uninitialized explicit specializations as declarations, suppress the primary initializer, and preserve the specialized entity across translation units."
+support = "partial"
+positive = ["templates/static-specialized-forward", "templates/static-specialized-repeated", "templates/static-specialized-prior-reference", "templates/static-specialized-prior-primary", "templates/static-specialized-later-primary", "templates/static-specialized-late-between", "templates/static-specialized-separate-instances", "templates/static-specialized-suppressed", "templates/static-specialized-inline", "templates/static-specialized-link-address", "templates/static-specialized-link-nested", "templates/static-specialized-link-late"]
+negative = ["diagnostics/static-specialized-duplicate", "diagnostics/static-specialized-prior-initializer"]
+boundary = ["templates/static-specialized-unevaluated", "templates/static-specialized-declaration-only"]

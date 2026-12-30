@@ -316,6 +316,9 @@ struct Variable {
   bool c_link = false;
   string thread_init;
   bool definition_requested = false;
+  // [temp.expl.spec] A declaration alone suppresses instantiation of
+  // the primary's initializer, including a later out-of-class one.
+  bool specialized_static = false;
   size_t declared_at = 0;
   bool object_parameter = false, requirement_parameter = false;
   // A concrete parameter can have the same substituted type as a dependent
