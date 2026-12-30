@@ -316,7 +316,9 @@ Overloads Parser::conversion_candidates(Expr object, Ty target,
           ((target->k == K::Ref) != (result->k == K::Ref)))
         continue;
     }
-    if (!target && !type->scalar())
+    // Array and function references can supply a pointer operand after
+    // the standard conversions performed by a built-in operator.
+    if (!target && !ty.decay(type)->scalar())
       continue;
     if (integral != IntegralContext::None) {
       // [conv.general] The permitted non-explicit conversion functions
@@ -377,7 +379,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   // [over.best.ics] Keep ambiguous and deleted conversions in the outer
   // candidate set. Type traits still need a usable conversion.
   auto viable = [&](const Selection &s) {
-    return s || (use == RankUse::Candidate &&
+    return s || (use != RankUse::Conversion &&
                  s.error().kind != OverloadFailure::NoMatch);
   };
   if (!e->type) {
@@ -536,6 +538,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     return 0;
   // [conv.bool] The nullptr_t case is confined to direct-initialization.
   // It cannot make an overload viable or initialize a return value.
+  if (use == RankUse::ContextualBool && from->k == K::Null)
+    return 3;
   if (to->k == K::Bool && (from->ptr() || from->member()))
     return 3;
   if (to->member() && from->member() && member_delta(from, to))
@@ -590,12 +594,15 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
   // The reference candidate set was already tested with its actual
   // binding category. Retrying after stripping the reference would let
   // operator T&() bind to T&& via an invented copy ([dcl.init.ref]).
+  if (!reference && to->k == K::Bool && lambda_pointer_type(from))
+    return 4;
   complete_class(to, e->loc);
   if (to->object() && !to->incomplete()) {
     if (reference && from->object())
       return 99;
     return viable(select_initialization(e, to)) ? 4 : 99;
-  } else if (!reference && from->object() && viable(select_conversion(e, to)))
+  } else if (!reference && from->object() &&
+             viable(select_conversion(e, to, use == RankUse::ContextualBool)))
     return 4;
   return 99;
 }
@@ -613,11 +620,13 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
     if (auto result =
             overload_operator(op, e, post ? literal(loc, 0) : nullptr, loc))
       return result;
-  if (op == "+" && e->type->object() && e->type->record->captureless &&
-      !ctx.generic.contains(e->type->record->name + "::operator()") &&
-      e->type->record->methods.size() == 1)
-    return lambda_pointer(e,
-                          ty.ptr(e->type->record->methods.front()->type(ty)));
+  return builtin_unary(op, e, loc, post);
+}
+
+Expr Parser::builtin_unary(const string &op, Expr e, Loc loc, bool post) {
+  if (op == "+" || op == "*")
+    if (auto pointer = lambda_pointer_type(e->type))
+      e = lambda_pointer(e, pointer);
   if (op == "&")
     return address(e, loc);
   if (op == "*")
@@ -627,9 +636,10 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
       complete_class(e->type->elem, loc);
     modifiable(e, loc);
     if ((!e->type->number() && !e->type->ptr()) || e->type->k == K::Bool ||
+        e->type->k == K::Enum ||
         (e->type->ptr() && e->type->elem->incomplete()))
       diagnostic(loc, "invalid increment or decrement");
-    auto n = ctx.make(N::Update, loc, e->type, {e}, op);
+    auto n = ctx.make(N::Update, loc, post ? e->type->plain : e->type, {e}, op);
     n->bits = post;
     n->lvalue = !post;
     return n;
@@ -638,7 +648,7 @@ Expr Parser::unary(string op, Expr e, Loc loc, bool post) {
   if (op == "!")
     return ctx.make(N::Unary, loc, ty[K::Bool], {boolean(e)}, op);
   if (op == "+" && e->type->ptr())
-    return e;
+    return ctx.make(N::Cast, loc, e->type->plain, {e}, "value");
   if (!e->type->number() || (op == "~" && e->type->real()))
     diagnostic(loc, "invalid operand to '" + op + "'");
   auto t = ty.promote(e);

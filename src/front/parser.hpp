@@ -567,6 +567,7 @@ class Parser {
   Expr lambda_host(const Loc &loc, bool copy);
   void finish_closure(Record &closure);
   Expr lambda();
+  Ty lambda_pointer_type(Ty type);
   Expr lambda_pointer(Expr e, Ty dest);
   void template_parameters(Template &def,
                            std::span<const TemplateParam> outer = {});
@@ -613,6 +614,7 @@ class Parser {
   void prepare_transfer(Ty type, bool assignment, bool rvalue,
                         bool const_source, const Loc &loc, Expr use = nullptr);
   Expr unary(string op, Expr value, Loc loc, bool postfix = false);
+  Expr builtin_unary(const string &op, Expr value, Loc loc, bool postfix);
   Expr binary(string op, Expr a, Expr b, Loc loc);
   Expr conditional(Expr cond, Expr yes, Expr no, Loc loc);
   Expr assign(string op, Expr dest, Expr src, Loc loc);
@@ -659,7 +661,7 @@ class Parser {
   Function *direct_conversion(Ty target, const Args &args,
                               const Overloads &constructors);
   Overloads initializer_list_candidates(const string &name, Expr list);
-  enum class RankUse { Conversion, Candidate };
+  enum class RankUse { Conversion, Candidate, ContextualBool };
   int rank(Expr arg, Ty to, bool user_conversion = true,
            RankUse use = RankUse::Conversion);
   std::partial_ordering compare_conversions(Expr operand, Ty first, int a,
@@ -681,13 +683,14 @@ class Parser {
   Selection select_initialization(Expr source, Ty target, bool direct = false,
                                   bool *has_constructors = nullptr);
   string unevaluated_string();
-  struct Rewrites {
+  struct OperatorCandidates {
     Overloads forward, reverse;
-    bool selected = false, reversed = false;
+    Function *logical = nullptr;
+    bool rewritten = false, reversed = false;
   };
   Selection best_overload(const Overloads &set, const Args &args, Expr object,
                           bool user_conversion = true,
-                          Rewrites *rewrites = nullptr,
+                          OperatorCandidates *operators = nullptr,
                           Ty conversion_target = nullptr,
                           const BlockFunctions *block = nullptr,
                           OverloadProbe *probe = nullptr);

@@ -7576,3 +7576,51 @@ support = "partial"
 positive = ["templates/template-empty-void-ignored", "templates/template-empty-void-nested-alias", "templates/template-empty-void-library", "templates/template-empty-void-constant", "templates/template-empty-void-scoped", "templates/template-empty-void-chain"]
 negative = ["diagnostics/template-empty-void-dependent", "diagnostics/template-empty-void-dependent-member", "diagnostics/template-empty-void-dependent-chain", "diagnostics/template-empty-void-dependent-type", "diagnostics/template-empty-void-dependent-typedef", "diagnostics/template-empty-void-dependent-decltype"]
 boundary = ["templates/template-empty-void-fixed", "templates/template-empty-void-global", "templates/template-empty-void-typedef"]
+
+[builtin-unary-value-conversions]
+clause = "over.built"
+claim = "Rank built-in unary plus, minus and complement alongside user-defined operators and perform integral promotion on the conversion result."
+support = "partial"
+positive = ["language/builtin-operand-plus", "language/builtin-operand-minus", "language/builtin-operand-complement", "language/builtin-operand-promotion", "language/builtin-operand-short", "language/builtin-operand-enum", "language/builtin-operand-wide-enum", "language/builtin-operand-floating", "language/builtin-operand-once", "language/builtin-operand-constant"]
+negative = ["diagnostics/builtin-operand-scoped", "diagnostics/builtin-operand-explicit", "diagnostics/builtin-operand-real-bits", "diagnostics/builtin-operand-ambiguous", "diagnostics/builtin-operand-double-conversion", "diagnostics/builtin-operand-deleted", "diagnostics/builtin-operand-private", "diagnostics/builtin-operand-hidden-explicit"]
+boundary = ["language/builtin-operand-ref-qualified", "language/builtin-operand-object-cv", "language/builtin-operand-base", "language/builtin-operand-virtual-base", "language/builtin-operand-hiding", "language/builtin-operand-enum-lookup", "language/builtin-operand-constraint", "language/builtin-operand-dependent"]
+
+[builtin-unary-overload-choice]
+clause = "over.match.oper"
+claim = "Include viable built-in unary candidates when a class operand also has user-written operator candidates."
+support = "partial"
+positive = ["language/builtin-operand-member", "language/builtin-operand-friend", "language/builtin-operand-standard", "language/builtin-operand-unrelated"]
+negative = ["diagnostics/builtin-operand-competing", "diagnostics/builtin-operand-deleted-competition", "diagnostics/builtin-operand-deleted-operator"]
+boundary = ["language/builtin-operand-losing-deleted", "language/builtin-operand-pointer-alternative"]
+
+[builtin-unary-indirection]
+clause = "over.built"
+claim = "Use pointer results and array reference decay for unary plus and indirection, with the correct value categories."
+support = "partial"
+positive = ["language/builtin-operand-dereference", "language/builtin-operand-write", "language/builtin-operand-pointer-plus", "language/builtin-operand-function", "language/builtin-operand-array", "language/builtin-operand-array-plus", "language/builtin-operand-pointer-category"]
+negative = ["diagnostics/builtin-operand-pointer-tie", "diagnostics/builtin-operand-array-tie", "diagnostics/builtin-operand-void-pointer", "diagnostics/builtin-operand-pointer-minus", "diagnostics/builtin-operand-assign-pointer", "diagnostics/builtin-operand-bind-pointer"]
+boundary = ["language/builtin-operand-pointer-choice", "language/builtin-operand-void-choice", "language/builtin-operand-noexcept", "language/builtin-operand-throwing"]
+
+[builtin-unary-update]
+clause = "over.built"
+claim = "A built-in increment or decrement of a class operand must bind to a modifiable arithmetic or object pointer lvalue through a conversion function."
+support = "partial"
+positive = ["language/builtin-operand-increment", "language/builtin-operand-postfix", "language/builtin-operand-decrement", "language/builtin-operand-floating-post", "language/builtin-operand-pointer-update", "language/builtin-operand-pointer-post", "language/builtin-operand-prefix-lvalue", "language/builtin-operand-update-once"]
+negative = ["diagnostics/builtin-operand-value", "diagnostics/builtin-operand-const", "diagnostics/builtin-operand-bool", "diagnostics/builtin-operand-rvalue", "diagnostics/builtin-operand-update-tie", "diagnostics/builtin-operand-user-tie", "diagnostics/builtin-operand-const-pointer", "diagnostics/builtin-operand-void-update", "diagnostics/builtin-operand-function-update", "diagnostics/builtin-operand-enum-update", "diagnostics/builtin-operand-raw-enum", "diagnostics/builtin-operand-raw-enum-post"]
+boundary = ["language/builtin-operand-volatile-result", "language/builtin-operand-const-wrapper", "language/builtin-operand-temporary", "language/builtin-operand-member-update", "language/builtin-operand-overloaded-enum", "language/builtin-operand-update-requires"]
+
+[builtin-logical-candidates]
+clause = "over.match.oper"
+claim = "Consider contextual bool conversions for built-in logical operator candidates and preserve short-circuit evaluation after overload resolution."
+support = "partial"
+positive = ["language/builtin-operand-and-rank", "language/builtin-operand-or-rank", "language/builtin-operand-and-short", "language/builtin-operand-or-short", "language/builtin-operand-not"]
+negative = ["diagnostics/builtin-operand-not-tie", "diagnostics/builtin-operand-explicit-tie", "diagnostics/builtin-operand-and-left", "diagnostics/builtin-operand-or-right", "diagnostics/builtin-operand-ordinary"]
+boundary = ["language/builtin-operand-and-friend", "language/builtin-operand-or-friend", "language/builtin-operand-explicit-int", "language/builtin-operand-not-deleted"]
+
+[builtin-lambda-pointer-operands]
+clause = "expr.prim.lambda.closure"
+claim = "A non-generic captureless lambda supplies a function pointer for built-in indirection and conversion to bool."
+support = "partial"
+positive = ["language/builtin-operand-lambda-deref", "language/builtin-operand-lambda-param", "language/builtin-operand-lambda-bool", "language/builtin-operand-lambda-argument", "language/builtin-operand-lambda-and"]
+negative = ["diagnostics/builtin-operand-lambda-capture", "diagnostics/builtin-operand-lambda-generic", "diagnostics/builtin-operand-lambda-captured-bool"]
+boundary = ["language/builtin-operand-lambda-once", "language/builtin-operand-lambda-plus"]

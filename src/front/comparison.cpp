@@ -123,7 +123,7 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
   bool equality = op == "==" || op == "!=";
   bool ordering =
       op == "<" || op == ">" || op == "<=" || op == ">=" || op == "<=>";
-  Rewrites rewrites;
+  OperatorCandidates operators;
   if (second && (equality || ordering)) {
     auto collect = [&](Expr a, Expr b) {
       auto more = candidates(equality ? "operator==" : "operator<=>", a, b);
@@ -132,15 +132,20 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
       return more;
     };
     if (op != "==" && op != "<=>")
-      rewrites.forward = collect(first, second);
-    rewrites.reverse = collect(second, first);
+      operators.forward = collect(first, second);
+    operators.reverse = collect(second, first);
   }
-  bool rewritten = !rewrites.forward.empty() || !rewrites.reverse.empty();
-  if (set.empty() && !rewritten)
+  bool rewritten = !operators.forward.empty() || !operators.reverse.empty();
+  const bool update = op == "++" || op == "--";
+  const bool unary_builtin =
+      first->type && first->type->object() &&
+      (update ||
+       (!second && (op == "+" || op == "-" || op == "~" || op == "*")));
+  if (set.empty() && !rewritten && !unary_builtin)
     return nullptr;
-  // [over.built] Built-in comparison candidates compete with user-defined
-  // and rewritten operators. A non-template declaration with the same
-  // parameter list suppresses the exact (E, E) enum candidate.
+  // [over.built] Synthesized parameters participate in the same ranking
+  // as member, non-member and rewritten candidates. The selected built-in
+  // operator still has to apply its own operand and value category rules.
   std::deque<Function> builtins;
   std::deque<Variable> builtin_vars;
   vector<std::pair<Ty, Ty>> added_pairs;
@@ -149,14 +154,40 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
       if (l == left && r == right)
         return;
     added_pairs.emplace_back(left, right);
-    auto &lv = builtin_vars.emplace_back();
-    auto &rv = builtin_vars.emplace_back();
-    lv.type = left;
-    rv.type = right;
     auto &fn = builtins.emplace_back();
-    fn.params = {&lv, &rv};
+    for (auto t : {left, right})
+      if (t) {
+        auto &param = builtin_vars.emplace_back();
+        param.type = t;
+        fn.params.push_back(&param);
+      }
     set.push_back(&fn);
   };
+  if (op == "!" || op == "&&" || op == "||") {
+    add_builtin(ty[K::Bool], second ? ty[K::Bool] : nullptr);
+    operators.logical = &builtins.back();
+  } else if (unary_builtin) {
+    // Use the reachable conversion types to enumerate candidate signatures.
+    // Postfix operators have a second, dummy int parameter. An increment
+    // must bind to the actual modifiable lvalue, without promotion.
+    for (auto method :
+         conversion_candidates(first, nullptr, false, IntegralContext::None)) {
+      auto result = method->result;
+      auto t = result->ref() ? result->elem : result;
+      if (update) {
+        if (result->k == K::Ref && !t->is_const &&
+            ((t->integral() && t->k != K::Bool) || t->real() ||
+             (t->ptr() && !t->void_pointer() && t->elem->k != K::Fn)))
+          add_builtin(result, second ? ty[K::Int] : nullptr);
+      } else if (auto pointer = ty.decay(t); pointer->ptr()) {
+        if (op == "+" || (op == "*" && !pointer->void_pointer()))
+          add_builtin(pointer, nullptr);
+      } else if (t->number() && op != "*" && !(op == "~" && t->real()))
+        add_builtin(ty.promote(t), nullptr);
+    }
+    if (set.empty())
+      return nullptr;
+  }
   if (second && (equality || ordering)) {
     auto replaces_enum = [](Function *f, Ty type) {
       return !f->owner && !f->function_template && f->params.size() == 2 &&
@@ -167,9 +198,9 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
       return std::ranges::any_of(
                  set, [&](auto f) { return replaces_enum(f, type); }) ||
              std::ranges::any_of(
-                 rewrites.forward,
+                 operators.forward,
                  [&](auto f) { return replaces_enum(f, type); }) ||
-             std::ranges::any_of(rewrites.reverse, [&](auto f) {
+             std::ranges::any_of(operators.reverse, [&](auto f) {
                return replaces_enum(f, type);
              });
     };
@@ -269,8 +300,7 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
   Args rest;
   if (second)
     rest.push_back(second);
-  auto selected =
-      best_overload(set, rest, first, true, rewritten ? &rewrites : nullptr);
+  auto selected = best_overload(set, rest, first, true, &operators);
   if (!selected) {
     auto failure = selected.error();
     if (failure.kind == OverloadFailure::NoMatch)
@@ -282,9 +312,25 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
                "E.overload.deleted");
   }
   if (std::ranges::any_of(builtins,
-                          [&](const Function &b) { return *selected == &b; }))
-    return nullptr;
-  if (rewrites.reversed)
+                          [&](const Function &b) { return *selected == &b; })) {
+    if (!unary_builtin)
+      return nullptr;
+    auto target = (*selected)->params.front()->type;
+    // [over.match.oper] Apply only the chosen user-defined conversion.
+    // A final standard conversion used to rank candidates does not change
+    // the operand before the built-in operator is interpreted.
+    auto conversion = target->ref() ? select_initialization(first, target)
+                                    : select_conversion(first, target);
+    if (!conversion) {
+      if (auto f = conversion.error().deleted)
+        diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
+      diagnostic(loc, "ambiguous conversion to '" + target->name + "'",
+                 "E.overload.ambiguous");
+    }
+    auto value = invoke(*conversion, {}, first, loc);
+    return builtin_unary(op, value, loc, second != nullptr);
+  }
+  if (operators.reversed)
     std::swap(first, second);
   auto f = *selected;
   Args arguments;
@@ -294,7 +340,7 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     arguments.push_back(second);
   auto result =
       invoke(f, std::move(arguments), f->owner ? first : nullptr, loc);
-  if (!rewrites.selected)
+  if (!operators.rewritten)
     return result;
   if (equality) {
     if (f->result->k != K::Bool)
@@ -303,8 +349,8 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     return op == "==" ? result : unary("!", result, loc);
   }
   auto zero = literal(loc, 0);
-  return rewrites.reversed ? binary(op, zero, result, loc)
-                           : binary(op, result, zero, loc);
+  return operators.reversed ? binary(op, zero, result, loc)
+                            : binary(op, result, zero, loc);
 }
 
 void Parser::declare_comparison(Function *f) {

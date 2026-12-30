@@ -828,7 +828,7 @@ std::partial_ordering Parser::compare_conversions(Expr operand, Ty first, int a,
 
 Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
                                         Expr object, bool user_conversion,
-                                        Rewrites *rewrites,
+                                        OperatorCandidates *operators,
                                         Ty conversion_target,
                                         const BlockFunctions *block,
                                         OverloadProbe *probe) {
@@ -844,8 +844,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
   vector<Match> viable;
   // [over.ics.rank] Direct binding with added top-level cv is still
   // an exact match. Compare cv only when both sequences bind references.
-  auto conversion_rank = [&](Expr argument, Ty parameter) {
-    int cost = rank(argument, parameter, user_conversion, RankUse::Candidate);
+  auto conversion_rank = [&](Expr argument, Ty parameter,
+                             RankUse use = RankUse::Candidate) {
+    int cost = rank(argument, parameter, user_conversion, use);
     return standard_rank(cost, argument, parameter);
   };
   // [over.match.oper], [over.match.copy] Align a non-member operator's
@@ -901,13 +902,17 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       }
       vector<int> score;
       Ty receiver = nullptr;
+      // Only the built-in logical operators use contextual conversion.
+      // An ordinary bool parameter still needs an implicit conversion.
+      auto use = operators && operators->logical == f ? RankUse::ContextualBool
+                                                      : RankUse::Candidate;
       if (object) {
         int r = 0;
         if (f->ctor && f->params.empty()) {
           r = 8;
         } else if (f->explicit_object() || aligned(f)) {
           receiver = f->params.front()->type;
-          r = conversion_rank(object, receiver);
+          r = conversion_rank(object, receiver, use);
           if (r >= 99) {
             reject("object-conversion");
             continue;
@@ -931,8 +936,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       }
       bool ok = true;
       for (size_t i = 0; i < args.size(); ++i) {
-        int r =
-            i < params.size() ? conversion_rank(args[i], params[i]->type) : 8;
+        int r = i < params.size()
+                    ? conversion_rank(args[i], params[i]->type, use)
+                    : 8;
         if (r >= 99) {
           reject("argument-conversion", int(i));
           ok = false;
@@ -977,9 +983,10 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     }
   };
   collect(set, object, args, false, false);
-  if (rewrites) {
-    collect(rewrites->forward, object, args, true, false);
-    collect(rewrites->reverse, args.front(), {object}, true, true);
+  if (operators) {
+    collect(operators->forward, object, args, true, false);
+    if (!operators->reverse.empty())
+      collect(operators->reverse, args.front(), {object}, true, true);
   }
   if (viable.empty()) {
     if (probe)
@@ -1080,9 +1087,9 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
       if (a.repeated_default)
         break;
       best = a.fn;
-      if (rewrites) {
-        rewrites->selected = a.rewritten;
-        rewrites->reversed = a.reversed;
+      if (operators) {
+        operators->rewritten = a.rewritten;
+        operators->reversed = a.reversed;
       }
       break;
     }

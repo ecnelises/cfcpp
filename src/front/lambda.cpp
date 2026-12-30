@@ -478,6 +478,18 @@ Expr Parser::lambda() {
   e->bits = has_capture;
   return e;
 }
+// Without a target signature only a non-generic closure supplies a
+// concrete function pointer. Explicit object members have no conversion.
+Ty Parser::lambda_pointer_type(Ty type) {
+  if (!type->object() || !type->record->captureless)
+    return nullptr;
+  auto r = type->record;
+  if (ctx.generic.contains(r->name + "::operator()") ||
+      r->methods.size() != 1 || r->methods.front()->explicit_object())
+    return nullptr;
+  return ty.ptr(r->methods.front()->type(ty));
+}
+
 Expr Parser::lambda_pointer(Expr e, Ty dest) {
   auto rec = e->type->record;
   auto name = rec->name + "::operator()";

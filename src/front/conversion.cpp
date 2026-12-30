@@ -366,6 +366,11 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   }
   if (to->object() && from->plain == to->plain)
     return e;
+  if (to->k == K::Bool)
+    if (auto pointer = lambda_pointer_type(from)) {
+      trace.step("lambda-to-pointer", "expr.prim.lambda.closure");
+      return convert(lambda_pointer(e, pointer), to);
+    }
   if (from->object() && from->record->captureless && to->ptr() &&
       to->elem->k == K::Fn) {
     trace.step("lambda-to-pointer", "expr.prim.lambda.closure");
