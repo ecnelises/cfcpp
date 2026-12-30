@@ -536,6 +536,7 @@ Expr Parser::member_default(Variable *field, const Loc &use) {
 // [except.spec] A query for the implicit exception specification can
 // require an initializer even in the absence of an object definition.
 void Parser::default_exceptions(Record &record) {
+  complete_default(record);
   std::unordered_set<Record *> seen;
   auto check = [&](auto &recurse, Record &r) -> void {
     auto &ctor = r.default_ctor;

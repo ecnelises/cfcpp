@@ -38,15 +38,18 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
     return zero ? ctx.literal(loc, type, type->zero_bits()) : nullptr;
   }
   auto &r = *type->record;
-  auto name = r.name + "::" + unqualified(r.name);
-  auto set = functions(name, {}, loc);
-  if ((!set.empty() || ctx.generic.contains(name)) &&
-      !r.implicit_default_constructor()) {
-    auto f = resolve(set, {}, nullptr, loc, name);
-    auto result = invoke(f, {}, nullptr, loc);
-    if (zero && f->defaulted_first())
-      result->bits = 1;
-    return result;
+  if (r.default_form != DefaultConstructor::Template)
+    complete_default(r);
+  if (r.default_form != DefaultConstructor::Implicit) {
+    auto name = r.name + "::" + unqualified(r.name);
+    auto set = functions(name, {}, loc);
+    if (!set.empty() || ctx.generic.contains(name)) {
+      auto f = resolve(set, {}, nullptr, loc, name);
+      auto result = invoke(f, {}, nullptr, loc);
+      if (zero && f->defaulted_first())
+        result->bits = 1;
+      return result;
+    }
   }
   if (r.default_ctor.deleted)
     diagnostic(loc,
@@ -179,11 +182,6 @@ Expr Parser::direct_list(Ty type, Expr value) {
 // whether to retry with the individual clauses. Do not instantiate a
 // constructor body to determine its viability.
 Overloads Parser::initializer_list_candidates(const string &name, Expr list) {
-  if (list->children.empty() &&
-      std::ranges::any_of(candidates(name), [](auto ctor) {
-        return ctor->params.empty() || ctor->params[0]->has_initializer();
-      }))
-    return {};
   auto set = functions(name, {list}, list->loc);
   std::erase_if(set, [&](auto ctor) {
     auto &params = ctor->params;
@@ -474,7 +472,7 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       auto constructors = candidates(name);
       if (!constructors.empty() || ctx.generic.contains(name) ||
           !r.inherited_bases.empty()) {
-        if (args.empty() && r.implicit_default_constructor())
+        if (args.empty() && r.default_form != DefaultConstructor::None)
           return default_initialize(type, loc, true);
         if (list_init) {
           auto set = initializer_list_candidates(name, value);

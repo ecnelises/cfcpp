@@ -620,8 +620,8 @@ Expr Parser::trait() {
         return false;
       auto elem = scalar_base(t);
       if (rest.empty() && elem->object() &&
-          (!elem->record->has_constructor_template ||
-           elem->record->default_ctor.method)) {
+          elem->record->default_form != DefaultConstructor::Template) {
+        complete_default(*elem->record);
         if (op == "is_nothrow_constructible")
           default_exceptions(*elem->record);
         auto plan = default_construction_of(t);

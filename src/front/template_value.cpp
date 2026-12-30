@@ -8,14 +8,12 @@ namespace {
 bool constexpr_constructor(const Record &r) {
   if (r.has_constexpr_constructor_template)
     return true;
-  bool implicit = !r.has_constructor_template;
   for (auto f : r.methods)
     if (f->ctor) {
-      implicit = false;
       if ((f->constant || f->defaulted_first()) && !transfer_member(*f))
         return true;
     }
-  if (implicit && !r.default_ctor.deleted)
+  if (r.default_form == DefaultConstructor::Implicit && !r.default_ctor.deleted)
     return true;
   for (auto base : r.inherited_bases)
     if (constexpr_constructor(*base->type->record))

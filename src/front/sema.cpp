@@ -497,7 +497,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     // [over.match.list] An empty list uses an implicit default constructor
     // before any inherited initializer-list constructor. Deletion is checked
     // after the outer overload wins.
-    if (items.empty() && record.implicit_default_constructor())
+    if (items.empty() && record.default_form == DefaultConstructor::Implicit)
       return 4;
     auto name = record.name + "::" + unqualified(record.name);
     if (candidates(name).empty() && !ctx.generic.contains(name) &&
@@ -509,7 +509,8 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     // [over.ics.list] An initializer-list constructor is preferred even
     // for a single element of the same class. In phase two the implicit
     // copy and move operations participate for a related source.
-    if (!initializer_list_candidates(name, e).empty())
+    if ((!items.empty() || record.default_form == DefaultConstructor::None) &&
+        !initializer_list_candidates(name, e).empty())
       return 4;
     if (related())
       return rank(single, to, user_conversion, use);

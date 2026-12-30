@@ -8701,3 +8701,27 @@ positive = ["language/empty-inherited-pair-overload", "language/empty-inherited-
 negative = ["diagnostics/empty-inherited-pair-explicit", "diagnostics/empty-inherited-pair-deleted"]
 difference = ["diagnostics/empty-inherited-pair-move-only"]
 boundary = ["language/empty-inherited-pair-nontrivial", "language/empty-inherited-pair-list-only", "language/empty-inherited-pair-vector"]
+
+[default-template-empty-list]
+clause = "over.match.list"
+claim = "Recognize zero-argument constructor templates and inherited defaults before trying initializer-list overloads, including derived overloads and copies."
+support = "partial"
+positive = ["language/default-template-plain", "language/default-template-value", "language/default-template-pack", "language/default-template-explicit", "language/default-template-constrained", "language/default-template-reference", "language/default-template-derived-default", "language/default-template-derived-other", "language/default-template-derived-return", "language/default-template-derived-template", "language/default-template-ordinary-wins", "language/default-template-template-wins", "language/default-template-derived-list", "language/default-template-deleted-copy", "language/default-template-nonempty"]
+negative = ["diagnostics/default-template-deleted", "diagnostics/default-template-private", "diagnostics/default-template-ambiguous", "diagnostics/default-template-unsatisfied", "diagnostics/default-template-inaccessible-base", "diagnostics/default-template-deleted-base", "diagnostics/default-template-missing"]
+boundary = ["language/default-template-no-base-default", "language/default-template-local-template", "language/default-template-pack-nonempty", "language/default-template-triviality"]
+
+[default-template-subobjects]
+clause = "class.default.ctor"
+claim = "Determine deletion, access and exception specifications for implicit or defaulted constructors when a potentially constructed subobject depends on constructor template deduction."
+support = "partial"
+positive = ["language/default-template-array", "language/default-template-reference-member", "language/default-template-const-member", "language/default-template-friend", "language/default-template-protected", "language/default-template-traits", "language/default-template-reuse", "language/default-template-conditional", "language/default-template-requires", "language/default-template-omitted", "language/default-template-protected-trait", "language/default-template-const-dmi"]
+negative = ["diagnostics/default-template-no-friend", "diagnostics/default-template-deleted-subobject", "diagnostics/default-template-substitution", "diagnostics/default-template-constraint-failure", "diagnostics/default-template-deduction", "diagnostics/default-template-ambiguous-member"]
+boundary = ["language/default-template-bypass", "language/default-template-array-deleted", "language/default-template-reuse-failure", "language/default-template-no-default", "language/default-template-undeduced", "language/default-template-conditional-throw", "language/default-template-constrained-noexcept", "language/default-template-throwing-argument", "language/default-template-const-scalar", "language/default-template-const-array"]
+
+[default-template-instantiation]
+clause = "temp.inst"
+claim = "Delay default template argument substitution for an implicit default constructor until its overload set is required, and check a defaulted declaration at class completion."
+support = "partial"
+positive = ["language/default-template-lazy-member", "language/default-template-lazy-nested", "language/default-template-lazy-base", "language/default-template-user-initializer", "language/default-template-signature-only", "language/default-template-layout"]
+negative = ["diagnostics/default-template-explicit-definition", "diagnostics/default-template-explicit-field", "diagnostics/default-template-dependent-base", "diagnostics/default-template-dependent-field", "diagnostics/default-template-copy-set", "diagnostics/default-template-paren-aggregate", "diagnostics/default-template-inherited-argument", "diagnostics/default-template-used-member"]
+boundary = ["language/default-template-dependent-decl", "language/default-template-explicit-dmi", "language/default-template-aggregate", "language/default-template-copy"]

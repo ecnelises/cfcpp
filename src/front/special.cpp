@@ -1,4 +1,6 @@
 #include "front/constraints.hpp"
+#include "front/function_pattern.hpp"
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -49,29 +51,96 @@ SpecialMember default_construction_of(Ty type) {
   return elem->object() ? elem->record->default_ctor : SpecialMember{};
 }
 
-// [class.default.ctor], [class.inhctor.init] A using-declaration does not
-// suppress the derived default constructor. Inheriting a default constructor
-// also provides default initialization alongside other derived constructors.
-// Keep a deleted implicit constructor in overload resolution.
-bool Record::implicit_default_constructor() const {
-  if (has_constructor_template || (lambda && !captureless) || anonymous_union)
+namespace {
+// [class.default.ctor] This is a question about the declaration. Deduction,
+// constraints, access, and deletion matter only when a call is considered.
+bool declares_default_template(Context &ctx, const Record &r) {
+  if (!r.has_constructor_template)
     return false;
-  bool declared = false;
-  for (auto method : methods) {
-    if (!method->ctor)
+  auto it = ctx.generic.find(r.name + "::" + unqualified(r.name));
+  if (it == ctx.generic.end())
+    return false;
+  for (auto def : it->second) {
+    if (!def->constructor)
       continue;
-    declared = true;
-    if (method->params.empty() || method->params.front()->has_initializer())
-      return false;
-  }
-  if (!declared)
-    return true;
-  for (auto edge : inherited_bases) {
-    auto &base = *edge->type->record;
-    if (base.default_ctor.method || base.implicit_default_constructor())
+    auto forms = parameter_forms(*def);
+    if (forms && std::ranges::all_of(*forms, [](Tokens &form) {
+          return (form.size() == 1 && form[0].is("void")) ||
+                 expands_parameter(form) ||
+                 parameter_default(form) != form.end();
+        }))
       return true;
   }
   return false;
+}
+
+DefaultConstructor default_form(Context &ctx, const Record &r, bool declared,
+                                bool ordinary_default) {
+  if ((r.lambda && !r.captureless) || r.anonymous_union)
+    return DefaultConstructor::None;
+  if (ordinary_default) {
+    if (!r.default_ctor.method && declares_default_template(ctx, r))
+      return DefaultConstructor::Template;
+    return DefaultConstructor::Declared;
+  }
+  if (!declared && !r.has_constructor_template)
+    return DefaultConstructor::Implicit;
+
+  // An inherited non-template default constructor provides an implicit
+  // derived default even alongside a derived constructor template. A
+  // derived template can hide an inherited template of the same form.
+  bool inherited_template = false;
+  for (auto edge : r.inherited_bases) {
+    auto kind = edge->type->record->default_form;
+    if (kind == DefaultConstructor::Template)
+      inherited_template = true;
+    else if (kind != DefaultConstructor::None)
+      return DefaultConstructor::Implicit;
+  }
+  if (declares_default_template(ctx, r))
+    return DefaultConstructor::Template;
+  return inherited_template ? DefaultConstructor::Implicit
+                            : DefaultConstructor::None;
+}
+} // namespace
+
+// A base or member can require deduction of a constructor template. Wait
+// for a use of the containing default constructor before substituting its
+// signature. A mere class definition must not instantiate a template
+// default argument or the selected constructor body.
+void Parser::complete_default(Record &r) {
+  if (!r.pending_default)
+    return;
+  auto &ctor = r.default_ctor;
+  if (r.default_form == DefaultConstructor::Template) {
+    Parser probe(ctx, {});
+    probe.template_depth = template_depth;
+    probe.unevaluated = 1;
+    auto name = r.name + "::" + unqualified(r.name);
+    auto set = probe.functions(name, {}, r.loc);
+    auto chosen = probe.best_overload(set, {}, nullptr);
+    ctor.method = chosen ? *chosen : nullptr;
+    ctor.deleted = !chosen;
+    ctor.no_throw = chosen && (*chosen)->no_throw;
+  } else if (!ctor.deleted) {
+    for (auto field : r.fields) {
+      if (field->has_initializer() || (r.abstract && field->is_virtual_base))
+        continue;
+      auto elem = element_type(field->type);
+      if (!elem->object())
+        continue;
+      complete_default(*elem->record);
+      auto &sub = elem->record->default_ctor;
+      auto method = sub.method;
+      ctor.deleted |=
+          sub.deleted || (method && !method->owner->permits(
+                                        method->access, &r, ctor.method,
+                                        field->is_base ? &r : method->owner));
+      ctor.no_throw &= sub.no_throw;
+    }
+    finish(ctor);
+  }
+  r.pending_default = false;
 }
 
 bool const_default_constructible(Ty type, int year) {
@@ -172,7 +241,7 @@ void Parser::export_special_members(Record &r) {
       if (f && !f->defaulted_first())
         continue;
       if (!f) {
-        if (ctor && r.has_constructor_template)
+        if (ctor && r.default_form == DefaultConstructor::Template)
           continue;
         f = make(ctor, !ctor, op.no_throw);
         Parser body(ctx, {});
@@ -265,7 +334,7 @@ void Parser::complete_special_members(Record &r) {
     dynamic |= f->is_virtual;
     if (f->dtor)
       dtors.push_back(f);
-    if (f->ctor) {
+    if (f->ctor && !f->function_template) {
       declared_ctor = true;
       provided_ctor |= !f->defaulted && !f->is_deleted;
       if (f->params.empty() || f->params.front()->has_initializer())
@@ -301,10 +370,12 @@ void Parser::complete_special_members(Record &r) {
     dynamic |= base->type->record->polymorphic();
     virtual_dtor |= base->type->record->virtual_destructor;
   }
+  r.default_form = default_form(ctx, r, declared_ctor, !defaults.empty());
+  r.pending_default = r.default_form == DefaultConstructor::Template;
   ctor.deleted |=
-      (declared_ctor && !ctor.method && !r.implicit_default_constructor()) ||
-      (r.lambda && !r.captureless);
-  ctor.trivial = !dynamic && (!r.has_constructor_template || ctor.method);
+      (r.default_form == DefaultConstructor::None && !r.anonymous_union) ||
+      (r.default_form == DefaultConstructor::Declared && !ctor.method);
+  ctor.trivial = !dynamic && !r.pending_default;
   dtor.trivial = !virtual_dtor;
   const bool relaxed_union = r.is_union && ctx.opt.dialect.year >= 26;
   const bool revised = ctx.opt.dialect.applies("CWG3189-20260519");
@@ -372,12 +443,19 @@ void Parser::complete_special_members(Record &r) {
     }
     if (r.is_union && (initialized_union || relaxed_union))
       continue;
-    auto sub_ctor = default_construction_of(t);
-    if (unavailable(sub_ctor.method, ctor.method))
-      sub_ctor.deleted = true;
-    ctor.trivial &= sub_ctor.trivial;
-    ctor.no_throw &= sub_ctor.no_throw;
-    ctor.deleted |= sub_ctor.deleted || (r.is_union && !sub_ctor.trivial);
+    if (!r.is_union && elem->object() && elem->record->pending_default &&
+        (r.default_form == DefaultConstructor::Implicit ||
+         (ctor.method && ctor.method->defaulted_first()))) {
+      r.pending_default = true;
+      ctor.trivial = false;
+    } else {
+      auto sub_ctor = default_construction_of(t);
+      if (unavailable(sub_ctor.method, ctor.method))
+        sub_ctor.deleted = true;
+      ctor.trivial &= sub_ctor.trivial;
+      ctor.no_throw &= sub_ctor.no_throw;
+      ctor.deleted |= sub_ctor.deleted || (r.is_union && !sub_ctor.trivial);
+    }
     if (!r.is_union && !const_default_constructible(t, ctx.opt.dialect.year)) {
       r.const_default = false;
       if (elem->is_const)
@@ -386,7 +464,12 @@ void Parser::complete_special_members(Record &r) {
   }
   ctor.deleted |= all_const && !relaxed_union;
   finish(ctor);
-  if (ctor.method && !ctor.method->defaulted && !ctor.method->is_deleted)
+  // An explicitly defaulted declaration needs its deletion status as
+  // soon as the class is complete, including in a class specialization.
+  if (ctor.method && ctor.method->defaulted_first())
+    complete_default(r);
+  if (r.default_form == DefaultConstructor::Template ||
+      (ctor.method && !ctor.method->defaulted && !ctor.method->is_deleted))
     r.const_default = true;
   // [class.default.ctor] Anonymous unions have no implicitly declared
   // default constructor. Their enclosing class initializes the variant

@@ -464,6 +464,7 @@ class Parser {
                      int alignment);
   void record_body(Record *r);
   void complete_special_members(Record &record);
+  void complete_default(Record &record);
   void export_special_members(Record &record);
   void add_field(Record &record, Variable &field);
   bool flexible_member(Ty type) const;

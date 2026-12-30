@@ -1671,6 +1671,11 @@ Expr Parser::construct(Ty t, Args args, Loc loc, Conversion mode) {
   if (t->object()) {
     if (args.empty())
       return default_initialize(t, loc, true);
+    // Form the complete constructor set before considering the fallback
+    // to parenthesized aggregate initialization. This can require the
+    // deletion status of an implicitly declared default constructor.
+    if (t->record->default_form == DefaultConstructor::Implicit)
+      complete_default(*t->record);
     string name = t->record->name + "::" + unqualified(t->record->name);
     auto set = implicit ? converting_constructors(name, args, loc)
                         : functions(name, args, loc);

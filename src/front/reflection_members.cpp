@@ -76,11 +76,10 @@ const Handles &ReflectionStore::implicit_members(Record *r) {
     return result;
   auto &ty = ctx.types;
   auto t = r->type;
-  bool ctor = r->has_constructor_template, dtor = false;
+  bool dtor = false;
   bool copy_ctor = false, move_ctor = false, copy_assign = false,
        move_assign = false;
   for (auto f : r->methods) {
-    ctor |= f->ctor;
     dtor |= f->dtor;
     if (transfer_member(*f)) {
       bool move = f->non_object_parameters().front()->type->k == K::RRef;
@@ -112,9 +111,14 @@ const Handles &ReflectionStore::implicit_members(Record *r) {
     implicit_set.insert(&f);
     result.push_back(function(&f));
   };
-  if (!ctor)
+  if (r->default_form == DefaultConstructor::Implicit) {
+    if (r->pending_default) {
+      Parser p(ctx, {});
+      p.complete_default(*r);
+    }
     add(true, false, nullptr, r->default_ctor.deleted,
         r->default_ctor.no_throw);
+  }
   bool allow_move =
       !(copy_ctor || move_ctor || copy_assign || move_assign || dtor);
   for (bool assign : {false, true}) {

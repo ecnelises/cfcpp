@@ -454,8 +454,10 @@ struct DispatchTable {
   string symbol;
   Variable *virtual_base = nullptr;
 };
-// The semantic properties of a parameterless special member are fixed at
-// class completion. Arrays inherit these properties from their elements.
+// A constructor template may require deduction when a containing class's
+// default constructor is needed. Keep the declaration separate from its
+// viability and exception specification.
+enum class DefaultConstructor { None, Implicit, Declared, Template };
 struct SpecialMember {
   Function *method = nullptr;
   bool deleted = false;
@@ -507,7 +509,8 @@ struct Record {
   Function *array_deallocation = nullptr;
   Function *global_array_deallocation = nullptr;
   SpecialMember default_ctor, destructor;
-  bool implicit_default_constructor() const;
+  DefaultConstructor default_form = DefaultConstructor::None;
+  bool pending_default = false;
   bool const_default = false;
   bool const_copy = true, const_assignment = true;
   bool accepts_const_copy(bool assignment) const {

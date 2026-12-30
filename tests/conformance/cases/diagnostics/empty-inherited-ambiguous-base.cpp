@@ -1,8 +1,8 @@
 /* cf-test
-purpose = "Reject ambiguous base default construction despite a using-declaration."
+purpose = "Ambiguous base initialization deletes the implicit derived default constructor despite a using-declaration."
 clauses = ["class.default.ctor", "class.inhctor.init"]
 mode = "diagnose"
-code = "E.overload.none"
+code = "E.ctor.deleted"
 */
 struct B {
   int n = 42;
