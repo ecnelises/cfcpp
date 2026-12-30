@@ -349,6 +349,30 @@ class Driver(unittest.TestCase):
                           tool("cl", "/c", "same.cpp", "sub/same.cpp", cwd=base, ok=False))
             self.assertFalse((base / "same.obj").exists())
 
+    def test_response_quoting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "source dir").mkdir()
+            (root / "headers").mkdir()
+            (root / "headers" / "value.hpp").write_text("constexpr int n = 42;\n")
+            (root / "source dir" / "test.cpp").write_text(
+                "#include <value.hpp>\nstatic_assert(n == 42);\n")
+            opts = root / "args.rsp"
+            (root / "nested.rsp").write_text("@args.rsp")
+            opts.write_text(r"-Iheaders source\ dir/tes\t.cpp")
+            tool("", "-fsyntax-only", "--rsp-quoting=posix", "@nested.rsp", cwd=root)
+            self.assertIn("E.driver.response", tool("", "--rsp-quoting=bad",
+                                                   "@nested.rsp", ok=False, cwd=root))
+            opts.write_text('-Iheaders "source dir/test.cpp"')
+            tool("", "-fsyntax-only", "--rsp-quoting=windows", "@nested.rsp", cwd=root)
+            if os.name == "nt":
+                (root / "other dir").mkdir()
+                args = [r"-I.\headers", "-Iother dir\\", r"source dir\test.cpp"]
+                opts.write_text(subprocess.list2cmdline(args))
+                tool("", "-fsyntax-only", "@nested.rsp", cwd=root)
+                tool("", "-fsyntax-only", "--rsp-quoting=windows", "@nested.rsp", cwd=root)
+                tool("cl", "/Zs", "@args.rsp", cwd=root)
+
     def test_records_example(self):
         source = ROOT / "examples/records.cpp"
         expected = "1 lime\n3 apple\n3 olive\n"

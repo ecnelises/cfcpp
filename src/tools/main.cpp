@@ -28,7 +28,8 @@ string usage() {
   cfcpp-cl or cfcpp --driver-mode=cl  Windows x64 /MD option subset
     /std:c++20|c++23preview|c++latest /Od /O1 /O2 /c /Fo /Fe /Zs /I /FI /D /U
     /Zl /showIncludes /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
-  @file  text response file (GNU quoting or CL quoting in CL mode)
+  @file  text response file (CL quoting in CL mode)
+  --rsp-quoting=posix|windows  override host quoting for following @files
   -M|-MM|-MD|-MMD [-MF file] [-MT target] [-MQ target] [-MP]
   cfcpp --request [job.json|-]  read one cfcpp.request/1, write cfcpp.result/1
   cfcpp --replay [result.json|-]  rerun and compare a saved check or run

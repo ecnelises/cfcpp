@@ -153,9 +153,13 @@ Other targets shorten cfcpp's private encodings only above the 65,535-byte
 CFIR symbol limit. This does not establish GNU C++ template ABI compatibility.
 
 Both modes expand `@file` before `--`. Use UTF-8 text with an optional
-BOM. Ordinary mode accepts single or double quotes, escapes and nested
-response files. CL mode uses Windows double quotes and backslashes and
-rejects nesting. An explicit dependency output covers one input.
+BOM. Ordinary mode accepts single or double quotes, escaped spaces and
+nested response files. On Windows it preserves path separators in
+`-I"C:\project files\include"` and `objects\main.obj`. Use
+`--rsp-quoting=posix` for backslash escapes or `--rsp-quoting=windows`
+for Windows double quotes and backslashes in subsequent files, on any
+host. CL mode always uses Windows quoting and rejects nesting.
+An explicit dependency output covers one input.
 `-MMD` omits headers found through system paths and their subtrees.
 `-MD` includes them. The files record successful header and embed probes,
 imports and physical paths. A newly created file at a previously missing
@@ -201,10 +205,14 @@ cmake --build build-win/app --parallel 2
 
 CMake can report an unknown compiler ID. Its compiler and ABI probes
 remain enabled. The toolchain supplies C++20, C++23 and C++26 standard
-flags and Make-style dependency files. The [Ninja test](../tests/driver_cmake.py)
-builds two sources, checks a no-op rebuild, changes a transitive header
-and checks that only the dependent object is rebuilt and the executable
-changes its result. All six edition and x64 ABI combinations passed here.
+flags and Make-style dependency files. On Windows it uses `lib.exe`
+or `llvm-lib.exe` to create COFF archives, respecting custom archive
+rules. The [Ninja test](../tests/driver_cmake.py) links a two-source
+executable against a static library with spaces in its name and forces
+response files on Windows. It edits headers of the executable and library
+separately and checks object and archive timestamps. All six edition and
+x64 ABI combinations returned 42, 42, 44, 46 and 46, including two
+no-op rebuilds.
 An arbitrary Visual Studio solution, a project dispatching on compiler ID,
 a CMake module build and the entire LLVM project require separate validation.
 

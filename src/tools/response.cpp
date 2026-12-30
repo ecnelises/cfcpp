@@ -7,17 +7,46 @@ bool blank(char c) {
          c == '\v';
 }
 
-// GNU response files use shell-like quoting (without expansion). In CL
-// mode only double quotes have special meaning, and a Windows directory
-// separator is literal unless a run of them precedes a quote.
+// Keep CL nesting restrictions separate from response file quoting.
+// Native Ninja on Windows passes backslashes even to GNU-style drivers.
 struct Response {
   Options &opt;
   bool cl;
   vector<string> words;
   bool literal = false;
   uint64_t remaining = 16 * 1024 * 1024;
+  enum class Quoting { Native, Posix, Windows };
+  Quoting quoting = Quoting::Native;
+
+  bool windows() const { return cl || quoting == Quoting::Windows; }
+
+  bool path_separator(char quote, string_view rest) const {
+    if (windows())
+      return true;
+#ifdef _WIN32
+    constexpr bool native_windows = true;
+#else
+    constexpr bool native_windows = false;
+#endif
+    // The native default also accepts single-quoted arguments and escaped
+    // spaces, for existing GNU-style response files.
+    if (native_windows && quoting == Quoting::Native)
+      return quote == '"' || (!quote && !rest.empty() && !blank(rest.front()) &&
+                              rest.front() != '\'');
+    return false;
+  }
 
   Result<void> expand(const string &word, unsigned depth) {
+    if (!literal && !cl && !depth && word.starts_with("--rsp-quoting=")) {
+      if (word == "--rsp-quoting=windows")
+        quoting = Quoting::Windows;
+      else if (word == "--rsp-quoting=posix")
+        quoting = Quoting::Posix;
+      else
+        return failure("expected --rsp-quoting=windows or --rsp-quoting=posix",
+                       "E.driver.response");
+      return {};
+    }
     if (literal || word.size() < 2 || word[0] != '@') {
       literal |= word == "--";
       if (words.size() >= 131072)
@@ -65,7 +94,7 @@ struct Response {
       char quote = 0;
       while (i < s.size() && (quote || !blank(s[i]))) {
         char c = s[i++];
-        if (c == '\\' && cl) {
+        if (c == '\\' && path_separator(quote, s.substr(i))) {
           auto start = i - 1;
           while (i < s.size() && s[i] == '\\')
             ++i;
@@ -79,17 +108,17 @@ struct Response {
             token += '"';
             ++i;
           }
-        } else if (c == '\\' && !cl && quote != '\'') {
+        } else if (c == '\\' && quote != '\'') {
           if (i == s.size())
             return failure("incomplete escape in " + path, "E.driver.response");
           token += s[i++];
         } else if (quote && c == quote) {
-          if (cl && i < s.size() && s[i] == '"') {
+          if (windows() && i < s.size() && s[i] == '"') {
             token += '"';
             ++i;
           } else
             quote = 0;
-        } else if (!quote && (c == '"' || (!cl && c == '\'')))
+        } else if (!quote && (c == '"' || (!windows() && c == '\'')))
           quote = c;
         else
           token += c;
