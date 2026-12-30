@@ -535,6 +535,35 @@ int main() {
             run(exe, expected=42)
 
 
+def check_ucrt_string_duplication(driver, exe, target):
+    source = br"""
+#include <string.h>
+#include <wchar.h>
+#include <stdlib.h>
+int main() {
+  char input[] = "ab\0cd";
+  wchar_t text[] = L"\u65e5\u672c\0x";
+  char *a = _strdup(input);
+  char *b = strdup("");
+  wchar_t *x = _wcsdup(L"");
+  wchar_t *y = wcsdup(text);
+  input[0] = 'c';
+  text[1] = L'x';
+  bool ok = a && b && x && y && !strcmp(a, "ab") && !*b &&
+            !*x && !wcscmp(y, L"\u65e5\u672c");
+  free(a);
+  free(b);
+  free(x);
+  free(y);
+  return ok ? 42 : 1;
+}
+"""
+    for year in (20, 23, 26):
+        for level in ("-O0", "-O2"):
+            run(driver, target, f"-std=c++{year}", level, "-o", exe, "-", data=source)
+            run(exe, expected=42)
+
+
 def check_ucrt_threads(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi/windows_ucrt_threads.cpp"
     for order in ((), ("-DLIBRARY_FIRST",)):
@@ -713,6 +742,7 @@ int main(int argc, char **argv) {
             for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
                 check_executable_options(driver, exe, "--target=" + target)
                 check_ucrt_string_compare(driver, exe, "--target=" + target)
+                check_ucrt_string_duplication(driver, exe, "--target=" + target)
                 check_service_headers(driver, exe, "--target=" + target)
                 check_ucrt_threads(driver, exe, "--target=" + target)
                 check_bootstrap_services(driver, exe, "--target=" + target)

@@ -17,8 +17,10 @@ EXPORTS
     _ftelli64
     _fileno
     _setmode
+    _strdup
     _stricmp
     _strnicmp
+    _wcsdup
     _wcsicmp
     _wcsnicmp
     _get_osfhandle

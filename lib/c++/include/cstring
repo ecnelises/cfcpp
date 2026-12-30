@@ -4,9 +4,14 @@
 #if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
 #include <__cf/windows_string>
 extern "C" {
+char *_strdup(const char *);
 int _stricmp(const char *, const char *);
 int _strnicmp(const char *, const char *, std::size_t);
 }
+#if __cplusplus < 202603L && (!defined(_CRT_DECLARE_NONSTDC_NAMES) || _CRT_DECLARE_NONSTDC_NAMES)
+// The legacy CRT spelling predates the C++26 std::strdup binding.
+extern "C" inline char *strdup(const char *s) { return ::_strdup(s); }
+#endif
 #endif
 #if __cplusplus >= 202603L
 #include <cstdlib>

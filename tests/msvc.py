@@ -504,6 +504,8 @@ if __name__ == "__main__":
     print("8 mixed x64 member specialization executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_parameter_cleanup.cpp")
     print("8 mixed x64 class parameter cleanup executions passed")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_string_alloc.cpp")
+    print("8 mixed x64 UCRT string allocation executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_time.cpp")
     print("8 mixed x64 C time structure executions passed")
     check(args.compiler.resolve(), args.reference, args.lib)

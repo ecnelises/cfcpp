@@ -25,6 +25,10 @@ using std::wcsstr;
 
 // Both <string.h> and <wchar.h> expose these UCRT functions on Windows.
 extern "C" {
+wchar_t *_wcsdup(const wchar_t *);
 int _wcsicmp(const wchar_t *, const wchar_t *);
 int _wcsnicmp(const wchar_t *, const wchar_t *, std::size_t);
 }
+#if !defined(_CRT_DECLARE_NONSTDC_NAMES) || _CRT_DECLARE_NONSTDC_NAMES
+extern "C" inline wchar_t *wcsdup(const wchar_t *s) { return ::_wcsdup(s); }
+#endif

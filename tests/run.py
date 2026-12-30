@@ -2154,6 +2154,31 @@ void pass() { take(Lock<int>{}); }
         error = tool("", *flags, input=private + "void bad() { take(Lock<int>{}); }", ok=False)
         self.assertIn("E.member.access", error)
 
+    def test_windows_ucrt_string_duplication(self):
+        headers = "#include <cstring>\n#include <cwchar>\n"
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            for year in (20, 23, 26):
+                flags = (f"--target={target}", f"-std=c++{year}", "-fsyntax-only", "-")
+                with self.subTest(target=target, year=year):
+                    names = 'void f(){ _strdup(""); _wcsdup(L""); }'
+                    aliases = 'void g(){ strdup(""); wcsdup(L""); }'
+                    tool("", *flags, input=headers + names + aliases)
+                    strict = "#define _CRT_DECLARE_NONSTDC_NAMES 0\n" + headers
+                    tool("", *flags, input=strict + names)
+                    for expr in ('wcsdup(L"")', 'strdup("")', 'std::strdup("")'):
+                        text = strict + "void f(){ " + expr + "; }"
+                        if year == 26 and not expr.startswith("wcsdup"):
+                            tool("", *flags, input=text)
+                        else:
+                            self.assertIn("E.lookup", tool("", *flags, input=text, ok=False))
+        for target in ("vm", "x86_64-linux", "aarch64-darwin",
+                       "x86_64-windows-gnu", "x86_64-windows-msvc"):
+            extra = ("-ffreestanding",) if "windows" in target else ()
+            for expr in ('_strdup("")', '_wcsdup(L"")'):
+                flags = (f"--target={target}", "-std=c++20", *extra, "-fsyntax-only", "-")
+                error = tool("", *flags, input=headers + "void f(){ " + expr + "; }", ok=False)
+                self.assertIn("E.lookup.name", error)
+
     def test_windows_ucrt_string_compare(self):
         narrow = "int f(){return _stricmp(\"a\", \"A\") + _strnicmp(\"ab\", \"AC\", 1);}"
         wide = "int g(){return _wcsicmp(L\"a\", L\"A\") + _wcsnicmp(L\"ab\", L\"AC\", 1);}"
