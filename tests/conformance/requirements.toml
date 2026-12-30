@@ -8582,3 +8582,27 @@ support = "partial"
 positive = ["templates/virtual-constant-reference", "templates/virtual-constant-pointer", "templates/virtual-constant-argument", "templates/virtual-constant-conditional", "templates/virtual-constant-const-reference", "templates/virtual-constant-element", "templates/virtual-constant-external", "templates/virtual-constant-inherited", "templates/virtual-constant-destructor"]
 negative = ["diagnostics/virtual-constant-nonconstant"]
 boundary = ["templates/virtual-constant-direct"]
+
+[reference-downcast-object]
+clause = "expr.static.cast"
+claim = "Recover the original derived object when a reference downcast competes with construction or a conversion function, including nonzero offsets, template instantiation and constant evaluation."
+support = "partial"
+positive = ["language/base-downcast-const", "language/base-downcast-qualified", "language/base-downcast-return", "language/base-downcast-member", "language/base-downcast-dereference", "language/base-downcast-deleted", "language/base-downcast-explicit", "language/base-downcast-hidden", "language/base-downcast-deleted-function", "language/base-downcast-undefined-function", "language/base-downcast-alias", "language/base-downcast-mutate", "language/base-downcast-dependent", "language/base-downcast-constant", "language/base-downcast-constant-dereference", "language/base-downcast-constant-template"]
+negative = ["diagnostics/base-downcast-virtual", "diagnostics/base-downcast-virtual-deleted"]
+boundary = ["language/base-downcast-no-conversion", "language/base-downcast-zero", "language/base-downcast-value", "language/base-downcast-implicit", "language/base-downcast-direct"]
+
+[reference-downcast-categories]
+clause = "expr.static.cast"
+claim = "Distinguish glvalue downcasts from reference initialization using the source value category, target reference kind and cv-qualification."
+support = "partial"
+positive = ["language/base-downcast-volatile", "language/base-downcast-keep-volatile", "language/base-downcast-add-volatile", "language/base-downcast-add-const", "language/base-downcast-rvalue", "language/base-downcast-xvalue", "language/base-downcast-const-rvalue", "language/base-downcast-const-xvalue", "language/base-downcast-qualified-xvalue", "language/base-downcast-constant-rvalue", "language/base-downcast-constant-xvalue"]
+negative = ["diagnostics/base-downcast-lvalue-from-xvalue", "diagnostics/base-downcast-drop-const", "diagnostics/base-downcast-drop-volatile", "diagnostics/base-downcast-replace-const", "diagnostics/base-downcast-replace-volatile", "diagnostics/base-downcast-volatile-temporary", "diagnostics/base-downcast-discard-volatile-xvalue"]
+boundary = ["language/base-downcast-xvalue-temporary", "language/base-downcast-const-xvalue-temporary", "language/base-downcast-prvalue"]
+
+[reference-downcast-path]
+clause = "expr.static.cast"
+claim = "Account for accessible, unique, nonvirtual base paths when reversing a base conversion and for the access exception of an explicit cast in cast notation."
+support = "partial"
+positive = ["language/base-downcast-friend", "language/base-downcast-static-member", "language/base-downcast-indirect", "language/base-downcast-subobject", "language/base-downcast-cast-notation"]
+negative = ["diagnostics/base-downcast-private", "diagnostics/base-downcast-protected", "diagnostics/base-downcast-inaccessible-path", "diagnostics/base-downcast-ambiguous-cast", "diagnostics/base-downcast-ambiguous", "diagnostics/base-downcast-indirect-virtual-cast", "diagnostics/base-downcast-indirect-virtual"]
+boundary = ["language/base-downcast-private-cast", "language/base-downcast-protected-cast"]

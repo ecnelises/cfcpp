@@ -236,6 +236,34 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
   auto loc = e->loc;
   if (to->k == K::Void && explicit_cast)
     return ctx.make(N::Cast, loc, to, {e});
+  // [expr.static.cast] A reference downcast precedes direct-initialization.
+  // A constructor accepting the base (even a deleted one) must not replace
+  // the derived object by a temporary. An xvalue permits only D&& here.
+  if (explicit_cast && to->ref() && e->type->object() && to->elem->object() &&
+      e->type->plain != to->elem->plain &&
+      (e->lvalue || (e->xvalue && to->k == K::RRef)) &&
+      (!named || includes_cv(to->elem, e->type))) {
+    auto dest = to->elem;
+    complete_class(dest, loc);
+    auto derived = dest->record;
+    auto base = e->type->record;
+    // [expr.cast] A C-style cast may reverse an inaccessible base
+    // conversion. Ambiguity and virtual inheritance still prevent it.
+    int down =
+        named ? base_offset(derived, base) : derived->offset_to(base, false);
+    if (down < -1)
+      diagnostic(loc, "ambiguous or inaccessible base in reference cast",
+                 named ? "E.cast.static" : "E.class.conversion");
+    if (down >= 0) {
+      if (derived->virtual_at(down, base))
+        diagnostic(loc, "static downcast through a virtual base",
+                   "E.cast.virtual-base");
+      auto n = base_cast(e, dest, -down);
+      n->lvalue = to->k == K::Ref;
+      n->xvalue = !n->lvalue;
+      return n;
+    }
+  }
   if (e->type->object() && (!to->object() || explicit_cast)) {
     auto result = to->ref() ? select_initialization(e, to, direct)
                             : select_conversion(e, to, direct);
