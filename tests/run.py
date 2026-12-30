@@ -519,6 +519,55 @@ int main() { return make<int>(41) + make<A>(7); }
         self.assertIn("E.trait", tool("", "-fsyntax-only", "-", ok=False,
                                       input="using T = __underlying_type(int);"))
 
+    def test_builtin_template_arguments(self):
+        head = """
+template<class T, T... I> struct Sequence {
+  static constexpr int count = sizeof...(I);
+  static constexpr T sum = (0 + ... + I);
+};
+"""
+        source = head + """
+#if !__has_builtin(__make_integer_seq) || !__has_builtin(__type_pack_element)
+#error missing builtin templates
+#endif
+template<class T, T N> using Make = __make_integer_seq<Sequence, T, N>;
+template<class T, T... I> using Shift = Sequence<T, (I + 1)...>;
+template<int I, class... T> using Pick = __type_pack_element<I, T...>;
+template<int N> concept Valid = requires { typename Make<int, N>; };
+template<int I, class... T> concept Index = requires {
+  typename __type_pack_element<I, T...>;
+};
+template<class T> auto test(T) -> __type_pack_element<1, T>;
+constexpr int test(...) { return 42; }
+
+static_assert(Valid<0> && !Valid<-1>);
+static_assert(Index<1, int, int> && !Index<1, int>);
+static_assert(__is_same(Make<long, 0>, Sequence<long>));
+static_assert(__is_same(Make<short, 3>, Sequence<short, 0, 1, 2>));
+using Entry = ::__make_integer_seq<Shift, int, 6>;
+static_assert(Entry::sum == 21);
+static_assert(__is_same(Pick<1, void, const int &>, const int &));
+static_assert(__is_same(Pick<0, int[4], char>, int[4]));
+static_assert(__is_same(Pick<1, char, int(int)>, int(int)));
+static_assert(test(1) == 42);
+int main() { return Make<unsigned, 42>::count; }
+"""
+        for year in ("20", "23", "26"):
+            with self.subTest(year=year):
+                output = tool("", "--target=vm", "-std=c++" + year, "--run", "--json", "-",
+                              input=source)
+                self.assertEqual(json.loads(output)["result"], 42)
+        for operand, code in (
+                ("__make_integer_seq<Sequence, int, -1>", "E.template.pack"),
+                ("__make_integer_seq<Sequence, int, 65537>", "E.template.limit"),
+                ("__make_integer_seq<Sequence, unsigned char, 256>", "E.init.narrowing"),
+                ("__make_integer_seq<int, int, 2>", "E.template"),
+                ("__make_integer_seq<Sequence, int>", "E.template"),
+                ("__type_pack_element<2, int, int>", "E.template.pack.index"),
+                ("__type_pack_element<0>", "E.template.pack.index")):
+            err = tool("", "-fsyntax-only", "-", input=head + f"using X = {operand};", ok=False)
+            self.assertIn(code, err)
+
     def test_current_frame_address(self):
         source = """
 #if !__has_builtin(__builtin_frame_address)

@@ -196,7 +196,7 @@ struct TemplateMatch {
                    const Scope &binding) const;
   bool capture(const TemplateParam &param, TemplateArgument arg);
   bool bind_value(const TemplateParam &param, const string &name, Expr expr,
-                  const Loc &loc, string &key) const;
+                  const Loc &loc, string &key, Vars *pending = nullptr) const;
   bool default_arguments(const Template &primary,
                          const vector<TemplateArgument> &args, size_t count);
   bool bind_partial(Scope &binding, const Loc &loc,

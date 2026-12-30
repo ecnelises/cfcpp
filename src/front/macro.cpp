@@ -25,8 +25,8 @@ bool special(string_view s) {
                                    "__has_extension"};
   return std::ranges::find(names, s) != std::end(names);
 }
-// Only advertise public spellings accepted as expressions in this
-// frontend. Keep identifiers literal as for __has_feature.
+// Only advertise public spellings accepted by the frontend.
+// Keep identifiers literal as for __has_feature.
 bool builtin_expression(string_view name) {
   constexpr string_view names[] = {"__builtin_addressof",
                                    "__builtin_is_constant_evaluated",
@@ -38,7 +38,8 @@ bool builtin_expression(string_view name) {
                                    "__builtin_offsetof",
                                    "__builtin_trap",
                                    "__builtin_unreachable"};
-  return sync_builtin(name) || type_intrinsic(name) != IntrinsicForm::None ||
+  return sync_builtin(name) || builtin_type_template(name) ||
+         type_intrinsic(name) != IntrinsicForm::None ||
          std::ranges::find(names, name) != std::end(names);
 }
 // Compatibility with feature probes used by portable C++ headers.

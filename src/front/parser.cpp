@@ -1151,6 +1151,8 @@ bool Parser::type_start() const {
     if (implicit_field(name, is("<", i)))
       return false;
   }
+  if (is("<", i) && builtin_type_template(name))
+    return true;
   if (is("...", i) && is("[", i + 1))
     if (auto items = pack(name))
       return items->empty() || lookup_type(items->front());

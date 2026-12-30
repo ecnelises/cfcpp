@@ -7,6 +7,7 @@
 #include "front/odr.hpp"
 #include "front/precedence.hpp"
 #include "front/reflection.hpp"
+#include "front/type_intrinsic.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -3147,7 +3148,8 @@ Ty TemplateMatch::declared_type(Parser &type, const TemplateParam &param,
 // [temp.arg.nontype] Use the same conversion and identity for ordinary
 // specializations and non-dependent arguments of a constraint mapping.
 bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
-                               Expr expr, const Loc &loc, string &key) const {
+                               Expr expr, const Loc &loc, string &key,
+                               Vars *pending) const {
   auto &ctx = parser.ctx;
   auto &ty = parser.ty;
   auto &scopes = parser.scopes;
@@ -3192,7 +3194,10 @@ bool TemplateMatch::bind_value(const TemplateParam &param, const string &name,
                                    ? TypeDependence::Independent
                                    : TypeDependence::Dependent;
   scopes.back().local_arguments |= v->type->unit_local || argument.unit_local;
-  scopes.back().vars[name] = v;
+  if (pending)
+    pending->push_back(v);
+  else
+    scopes.back().vars[name] = v;
   if (deduced_type)
     key += v->type->plain->name + "=";
   key += argument.key;
@@ -3432,13 +3437,19 @@ string Parser::bind(const Template &def, TemplateArguments args,
       const auto &elements = deduction.packs[param.name].elements;
       size_t supplied = i == pack_index ? args.size() - explicit_count : 0;
       size_t count = std::max(elements.size(), supplied);
-      auto &bound_pack = scopes.back().packs[param.name];
+      // A pack is one declaration. Its elements are not in scope when
+      // forming its own declared type. Publishing each partial result
+      // would copy an ever-growing binding for each constant argument.
+      Scope::Pack bound_pack;
       bound_pack.type = param.type;
-      auto &names = bound_pack.names;
+      bound_pack.names.reserve(count);
+      Vars pending;
+      if (!param.type)
+        pending.reserve(count);
       key += "...";
       for (size_t j = 0; j < count; ++j) {
         string name = "__cf_pack_" + param.name + "_" + to_string(j);
-        names.push_back(name);
+        bound_pack.names.push_back(name);
         if (j)
           key += ",";
         TemplateArgument argument;
@@ -3470,9 +3481,12 @@ string Parser::bind(const Template &def, TemplateArguments args,
         } else {
           if (!argument.value)
             return {};
-          deduction.bind_value(param, name, argument.value, loc, key);
+          deduction.bind_value(param, name, argument.value, loc, key, &pending);
         }
       }
+      for (auto value : pending)
+        scopes.back().vars[value->name] = value;
+      scopes.back().packs[param.name] = std::move(bound_pack);
       if (state && state->trace)
         state->trace->binding(param, i, "pack", {}, supplied, count);
       continue;
@@ -3812,6 +3826,44 @@ vector<Template *> Parser::type_templates(const string &name, const Loc &loc,
   return {};
 }
 
+namespace {
+// These builtins take template arguments, including dependent template
+// template and constant arguments. Bind a regular parameter list so that
+// substitution, access, converted constant expressions and pack binding
+// are the same as for a user-defined alias.
+Template builtin_head(string_view name, TypeSystem &types, const Loc &loc) {
+  Template head;
+  head.name = name;
+  head.loc = loc;
+  head.record = true;
+  if (name == "__type_pack_element") {
+    TemplateParam index, elements;
+    index.name = "__index";
+    index.type = false;
+    index.value_type = types.size_type();
+    elements.name = "__elements";
+    elements.pack = true;
+    head.params = {index, elements};
+  } else {
+    // template<template<class U, U...> class S, class T, T N>
+    TemplateParam sequence, element, length, inner, values;
+    sequence.name = "__sequence";
+    element.name = "__element";
+    inner.name = "__value_type";
+    values.name = "__values";
+    values.type = false;
+    values.pack = true;
+    values.declared = {Token{Kind::Id, inner.name, loc}};
+    sequence.template_params = vector<TemplateParam>{inner, values};
+    length.name = "__length";
+    length.type = false;
+    length.declared = {Token{Kind::Id, element.name, loc}};
+    head.params = {sequence, element, length};
+  }
+  return head;
+}
+} // namespace
+
 Ty Parser::template_type(string name, Loc loc, bool name_only,
                          LookupKind kind) {
   if (template_depth > 96)
@@ -3819,14 +3871,58 @@ Ty Parser::template_type(string name, Loc loc, bool name_only,
   auto site = peek().template_site;
   auto args = template_args();
   std::unique_ptr<Parser> use;
-  if (auto type = lookup_type(name, true, nullptr, kind);
-      type && type->k == K::Deduced) {
+  vector<TemplateArgument> resolved;
+  Template *sequence = nullptr;
+  if (builtin_type_template(name)) {
+    string_view id(name);
+    if (id.starts_with("::"))
+      id.remove_prefix(2);
+    auto head = builtin_head(id, ty, loc);
+    Parser binding(ctx, {});
+    binding.template_depth = template_depth + 1;
+    binding.push();
+    if (binding.bind(head, args, {}, loc, *this).empty())
+      diagnostic(loc, "invalid template arguments for '" + name + "'",
+                 "E.template");
+    auto &scope = binding.scopes.back();
+    if (id == "__type_pack_element") {
+      auto index = constant(ctx, scope.vars.at("__index")->folded);
+      auto &pack = scope.packs.at("__elements").names;
+      if (index >= pack.size())
+        diagnostic(loc, "type pack index out of range",
+                   "E.template.pack.index");
+      return scope.names.at(pack[index]);
+    }
+    sequence = scope.names.at("__sequence")->deduction;
+    Ty element = scope.names.at("__element");
+    if (!sequence || !element->integral())
+      diagnostic(loc, "integer sequence requires an integral element type",
+                 "E.template.pack");
+    auto count = constant(ctx, scope.vars.at("__length")->folded);
+    if (DependentValue::signed_kind(element->k) && int64_t(count) < 0)
+      diagnostic(loc, "integer sequence length must be non-negative",
+                 "E.template.pack");
+    if (count > 65536)
+      diagnostic(loc, "integer sequence exceeds 65536 elements",
+                 "E.template.limit");
+    // Apply the selected template directly. No generated source or
+    // recursive sequence-building specializations are needed.
+    resolved.reserve(count + 1);
+    resolved.push_back({element});
+    for (uint64_t i = 0; i < count; ++i)
+      resolved.push_back({nullptr, ctx.literal(loc, element, i)});
+  } else if (auto type = lookup_type(name, true, nullptr, kind);
+             type && type->k == K::Deduced) {
     if (type->deduction && type->deduction->variable)
       diagnostic(loc, "expected a type template", "E.template");
     use = parameter_arguments(name, args, loc);
     name = "::" + type->name;
   }
-  for (auto def : type_templates(name, loc, kind)) {
+  auto candidates =
+      sequence ? vector<Template *>{sequence} : type_templates(name, loc, kind);
+  auto supplied =
+      sequence ? TemplateArguments(resolved) : TemplateArguments(args);
+  for (auto def : candidates) {
     require_access(def->owner, def->access, def->name, loc);
     Parser p(ctx, def->record ? Tokens{} : def->body);
     p.template_depth = template_depth + 1;
@@ -3837,7 +3933,8 @@ Ty Parser::template_type(string name, Loc loc, bool name_only,
     FunctionDeduction state{false};
     if (site)
       state.defaults = &defaults;
-    auto key = p.bind(*def, args, {}, loc, use ? *use : *this, nullptr, &state);
+    auto key =
+        p.bind(*def, supplied, {}, loc, use ? *use : *this, nullptr, &state);
     if (key.empty())
       continue;
     auto type = def->record ? p.name_class(*def, key, loc)

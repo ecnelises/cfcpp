@@ -8829,3 +8829,17 @@ support = "partial"
 positive = ["templates/dependent-pack-head-qualified-same"]
 negative = ["diagnostics/dependent-pack-head-qualified-provided", "diagnostics/dependent-pack-head-qualified-expected"]
 boundary = ["templates/dependent-pack-head-qualified-inner"]
+
+[intseq-make-converted-length]
+clause = "intseq.make"
+claim = "Form integer and index sequences from converted integral constant expressions. Check the resulting element types, order and cardinality."
+support = "partial"
+positive = ["library/intseq-generate-short", "library/intseq-generate-call", "library/intseq-generate-enum", "library/intseq-generate-conversion", "library/intseq-generate-types"]
+negative = ["diagnostics/intseq-generate-narrowing", "diagnostics/intseq-generate-variable"]
+boundary = ["library/intseq-generate-large", "library/intseq-generate-empty", "library/intseq-generate-bool"]
+
+[intseq-dependent-use]
+clause = "intseq.intseq"
+claim = "Preserve the generated sequence across dependent aliases, deduction, partial specialization, array initialization and fold expressions."
+support = "partial"
+positive = ["library/intseq-generate-forward", "library/intseq-generate-fold", "library/intseq-generate-array", "library/intseq-generate-dependent", "library/intseq-generate-even", "library/intseq-generate-variable", "library/intseq-generate-partial"]

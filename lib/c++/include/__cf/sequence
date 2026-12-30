@@ -9,6 +9,10 @@ template <class T, T... I> struct integer_sequence {
 };
 template <size_t... I> using index_sequence = integer_sequence<size_t, I...>;
 
+#if __has_builtin(__make_integer_seq)
+template <class T, T N>
+using make_integer_sequence = __make_integer_seq<integer_sequence, T, N>;
+#else
 template <class T, size_t N, class Half> struct __join_seq;
 template <class T, size_t N, T... I>
 struct __join_seq<T, N, integer_sequence<T, I...>> {
@@ -31,6 +35,7 @@ template <class T, T N> struct __checked_seq {
 };
 template <class T, T N>
 using make_integer_sequence = typename __checked_seq<T, N>::type;
+#endif
 template <size_t N>
 using make_index_sequence = make_integer_sequence<size_t, N>;
 template <class... T>

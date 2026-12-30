@@ -102,6 +102,12 @@ inline IntrinsicForm type_intrinsic(string_view name) {
   return IntrinsicForm::None;
 }
 
+inline bool builtin_type_template(string_view name) {
+  if (name.starts_with("::"))
+    name.remove_prefix(2);
+  return name == "__make_integer_seq" || name == "__type_pack_element";
+}
+
 inline bool type_transform(const Token &t) {
   return t.is("__builtin_cfcpp_type") ||
          type_intrinsic(t.text) == IntrinsicForm::Transform;
