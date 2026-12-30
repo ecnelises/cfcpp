@@ -3740,16 +3740,22 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return std::unexpected(formed.error());
       auto t = *formed;
       try {
-        p.complete_class(t, id.loc);
-        if (!t->object() || t->incomplete())
-          return failure("qualified member requires a complete class type",
-                         "E.lookup.name", id.loc);
-        if (address)
+        // [basic.lookup.qual] A dependent type can name an enumeration.
+        // Its enumerators use ordinary qualified lookup, with no implicit
+        // object or pointer-to-member interpretation.
+        if (t->object())
+          p.complete_class(t, id.loc);
+        auto record = t->object() ? t->record : nullptr;
+        if ((!record && t->k != K::Enum) || t->incomplete())
+          return failure(
+              "qualified member requires a complete class or enum type",
+              "E.lookup.name", id.loc);
+        if (record && address)
           if (auto member = p.member_address(t, id.field_name, node.loc))
             return member;
-        auto name = "::" + t->record->name + "::" + id.field_name;
-        if (self && p.owner && p.owner->offset_to(t->record, false) >= 0)
-          if (auto parent = p.member_owner(t->record, id.field_name, id.loc);
+        auto name = "::" + t->plain->name + "::" + id.field_name;
+        if (record && self && p.owner && p.owner->offset_to(record, false) >= 0)
+          if (auto parent = p.member_owner(record, id.field_name, id.loc);
               parent && parent->field(id.field_name))
             return p.member(ctx.use(self, id.loc), name, id.loc, true, false,
                             nullptr, t);

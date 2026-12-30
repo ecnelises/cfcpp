@@ -7718,3 +7718,27 @@ support = "partial"
 positive = ["language/injected-qualifier-alias-exposes-private", "language/injected-qualifier-requirement", "language/injected-qualifier-member-return", "language/injected-qualifier-friend-return", "language/injected-qualifier-static-definition", "language/injected-qualifier-nested-constructor", "language/injected-qualifier-nested-destructor", "language/injected-qualifier-private-enclosing", "language/injected-qualifier-operator-definition"]
 negative = ["diagnostics/injected-qualifier-private-qualifier", "diagnostics/injected-qualifier-private-alias", "diagnostics/injected-qualifier-private-intermediate", "diagnostics/injected-qualifier-private-elaborated", "diagnostics/injected-qualifier-unrelated-return", "diagnostics/injected-qualifier-substituted-private", "diagnostics/injected-qualifier-private-template", "diagnostics/injected-qualifier-private-alias-template", "diagnostics/injected-qualifier-private-elaborated-qualifier", "diagnostics/injected-qualifier-base-intermediate", "diagnostics/injected-qualifier-typedef-intermediate", "diagnostics/injected-qualifier-private-terminal", "diagnostics/injected-qualifier-private-terminal-type"]
 boundary = ["language/injected-qualifier-elaborated-alias", "language/injected-qualifier-unnamed-private-type", "language/injected-qualifier-nested-owner", "language/injected-qualifier-nested-class-template"]
+
+[dependent-qualified-enumerators]
+clause = "basic.lookup.qual"
+claim = "Substitute enumeration types into a qualified expression, preserve the declared enum type and resolve the enumerator in that scope."
+support = "partial"
+positive = ["templates/dependent-enum-scope-scoped", "templates/dependent-enum-scope-unscoped", "templates/dependent-enum-scope-result-type", "templates/dependent-enum-scope-member-type", "templates/dependent-enum-scope-variable-template", "templates/dependent-enum-scope-constant", "templates/dependent-enum-scope-alias", "templates/dependent-enum-scope-late-definition", "templates/dependent-enum-scope-late-unscoped", "templates/dependent-enum-scope-local-enum", "templates/dependent-enum-scope-nested-enum", "templates/dependent-enum-scope-qualified-enum", "templates/dependent-enum-scope-negative-value", "templates/dependent-enum-scope-wide-value"]
+negative = ["diagnostics/dependent-enum-scope-missing", "diagnostics/dependent-enum-scope-unrelated", "diagnostics/dependent-enum-scope-address", "diagnostics/dependent-enum-scope-assign", "diagnostics/dependent-enum-scope-increment", "diagnostics/dependent-enum-scope-call", "diagnostics/dependent-enum-scope-opaque", "diagnostics/dependent-enum-scope-scalar", "diagnostics/dependent-enum-scope-reference", "diagnostics/dependent-enum-scope-pointer"]
+boundary = ["templates/dependent-enum-scope-hides-global", "templates/dependent-enum-scope-forward", "templates/dependent-enum-scope-hides-function", "templates/dependent-enum-scope-static-member"]
+
+[dependent-enumerator-substitution]
+clause = "temp.deduct"
+claim = "Substitute dependent enumerators in template defaults, trailing return types and partial specialization arguments while preserving substitution failure for missing names."
+support = "partial"
+positive = ["templates/dependent-enum-scope-default", "templates/dependent-enum-scope-unscoped-default", "templates/dependent-enum-scope-trailing", "templates/dependent-enum-scope-unscoped-trailing", "templates/dependent-enum-scope-viable", "templates/dependent-enum-scope-partial", "templates/dependent-enum-scope-unscoped-partial", "templates/dependent-enum-scope-qualified-partial", "templates/dependent-enum-scope-const-default", "templates/dependent-enum-scope-fallback"]
+negative = ["diagnostics/dependent-enum-scope-no-candidate"]
+boundary = ["templates/dependent-enum-scope-late-partial", "templates/dependent-enum-scope-negative-requirement", "templates/dependent-enum-scope-inherited"]
+
+[enumerator-constrained-operators]
+clause = "over.match.oper"
+claim = "Find and constrain operators using dependent enumeration members, including imported function templates and a built-in unscoped enum alternative."
+support = "partial"
+positive = ["templates/dependent-enum-scope-imported", "templates/dependent-enum-scope-namespace-call", "templates/dependent-enum-scope-constraint", "templates/dependent-enum-scope-decltype-default", "templates/dependent-enum-scope-absolute-using", "templates/dependent-enum-scope-unscoped-overload", "templates/dependent-enum-scope-unscoped-type", "templates/dependent-enum-scope-and", "templates/dependent-enum-scope-explicit-template", "templates/dependent-enum-scope-fully-qualified", "templates/dependent-enum-scope-defined-after"]
+negative = ["diagnostics/dependent-enum-scope-removed"]
+boundary = ["templates/dependent-enum-scope-unavailable-trait", "templates/dependent-enum-scope-unconstrained"]
