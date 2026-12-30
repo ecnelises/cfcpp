@@ -175,6 +175,10 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
       // Describes memory effects of a call, not the function type or
       // the aliasing of the returned pointer. No optimizer assumption yet.
       spec.attrs.no_alias = attr.loc;
+    else if (attr.is("restrict") && ctx.opt.ms_extensions)
+      // A promise about aliases of the returned object. Keep checking
+      // its target without using it to reorder loads or stores.
+      spec.attrs.restrict_result = attr.loc;
     else
       diagnostic(attr.loc, "unsupported __declspec '" + attr.text + "'",
                  "E.windows.declspec");

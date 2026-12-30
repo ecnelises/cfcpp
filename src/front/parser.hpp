@@ -12,7 +12,7 @@ enum class DeclTarget { Other, Record, Function, Field, Automatic, Global };
 enum class SpecifierUse { Type, Declaration, Alias };
 struct DeclarationAttributes {
   Loc indeterminate, no_return, no_unique_address, no_inline, allocator,
-      no_alias, select_any, packed;
+      no_alias, restrict_result, select_any, packed;
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };
@@ -423,7 +423,7 @@ class Parser {
   Expr member_address(Loc loc);
   Expr member_address(Ty type, const string &id, Loc loc);
   Expr parse_offsetof(Loc loc);
-  Expr member_relationship(Loc loc, bool pair);
+  Expr member_relationship(Loc loc, bool pair, bool explicit_classes = false);
   enum class FunctionOrder { Call, Reversed, Address };
   std::optional<bool> prefer_function(Function *a, Function *b, size_t count,
                                       FunctionOrder order, string_view &loss);

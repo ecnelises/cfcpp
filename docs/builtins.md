@@ -22,8 +22,10 @@ under `supplemental`.
 
 The public `__builtin_offsetof` and the library spelling
 `__builtin_cfcpp_offsetof` share one layout operation.
-`__builtin_is_implicit_lifetime` shares the library's type query. The
-audit checks both public spellings and their canonical operations in all
+The public `__builtin_bit_cast` and `__builtin_cfcpp_bit_cast` use the
+same object representation checks. `__builtin_is_implicit_lifetime`
+shares the library's type query. The audit checks the public spellings
+and their canonical operations in all
 three editions. Two spellings dispatch on a name. Counting each
 selector of `__builtin_cfcpp_type` (4) and `__builtin_cfcpp_trait` (46)
 separately gives 31 + 4 + 46 operations. Atomic, exception and variadic

@@ -1786,7 +1786,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     }
   }
   if (owner && (d.name == "operator[]" || d.name == "operator()")) {
-    if (current.is_static)
+    // The MSVC headers use static call operators in C++20. Accept this
+    // extension only when opted into the Windows compatibility mode.
+    if (current.is_static &&
+        !(ctx.opt.ms_extensions && ctx.opt.target.windows_x64()))
       since(23, d.loc, "this static operator");
     if (d.name == "operator[]" &&
         (current.params.size() != 1 || current.variadic))
@@ -1990,6 +1993,11 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
         current.weak)
       diagnostic(d.loc, "invalid declaration of main");
   }
+  if (spec.attrs.restrict_result && !current.result->ptr() &&
+      !current.result->placeholder())
+    diagnostic(spec.attrs.restrict_result,
+               "restrict requires a function returning a pointer",
+               "E.windows.declspec");
   if (current.result->array() || current.result->k == K::Fn)
     diagnostic(d.loc, "invalid function return type");
   bool another =

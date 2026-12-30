@@ -28,11 +28,16 @@ bool special(string_view s) {
 // Only advertise public spellings accepted as expressions in this
 // frontend. Keep identifiers literal as for __has_feature.
 bool builtin_expression(string_view name) {
-  constexpr string_view names[] = {
-      "__builtin_addressof",     "__builtin_is_constant_evaluated",
-      "__builtin_frame_address", "__builtin_launder",
-      "__builtin_offsetof",      "__builtin_trap",
-      "__builtin_unreachable"};
+  constexpr string_view names[] = {"__builtin_addressof",
+                                   "__builtin_is_constant_evaluated",
+                                   "__builtin_bit_cast",
+                                   "__is_pointer_interconvertible_with_class",
+                                   "__is_corresponding_member",
+                                   "__builtin_frame_address",
+                                   "__builtin_launder",
+                                   "__builtin_offsetof",
+                                   "__builtin_trap",
+                                   "__builtin_unreachable"};
   return sync_builtin(name) || type_intrinsic(name) != IntrinsicForm::None ||
          std::ranges::find(names, name) != std::end(names);
 }

@@ -13,6 +13,7 @@ FAMILIES = {"__builtin_cfcpp_type": "type", "__builtin_cfcpp_trait": "trait"}
 # Public and library spellings share one semantic operation. Verify both
 # frontend locations and exercise the aliases in each dialect below.
 ALIASES = {"__builtin_offsetof": "__builtin_cfcpp_offsetof",
+           "__builtin_bit_cast": "__builtin_cfcpp_bit_cast",
            "__builtin_is_implicit_lifetime": "trait.is_implicit_lifetime"}
 # The portable draft headers cannot exercise target-only instructions.
 # Check these entry points separately, requiring a real source use and a
@@ -107,6 +108,9 @@ def check_aliases(compiler, standard):
     source += """
 static_assert(__builtin_offsetof(Item, data[1]) == 8);
 static_assert(__builtin_offsetof(Item, data[0]) == __builtin_cfcpp_offsetof(Item, data[0]));
+static_assert(__builtin_bit_cast(unsigned, 1.0f) == 0x3f800000u);
+static_assert(__builtin_bit_cast(float, 0x40000000u) ==
+              __builtin_cfcpp_bit_cast(float, 0x40000000u));
 static_assert(__builtin_is_implicit_lifetime(Item));
 static_assert(!__builtin_is_implicit_lifetime(int&));
 static_assert(__builtin_is_implicit_lifetime(int[]) ==

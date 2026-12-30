@@ -2845,6 +2845,59 @@ int main() {
                     tool("", abi, "-fms-extensions", "-fsyntax-only", "-", ok=False,
                          input=f"int f(void *p) {{ return {expr}; }}")
 
+    def test_windows_vendor_queries(self):
+        source = """
+#if !__has_builtin(__builtin_bit_cast) || !__has_builtin(__is_corresponding_member)
+#error missing compiler type operations
+#endif
+struct A { int a, b; };
+struct B { int n; float f; };
+static_assert(__builtin_bit_cast(unsigned, 2.0f) == 0x40000000u);
+static_assert(__is_pointer_interconvertible_with_class(A, &A::a));
+static_assert(!__is_pointer_interconvertible_with_class(A, &A::b));
+static_assert(__is_corresponding_member(A, B, &A::a, &B::n));
+static_assert(!__is_corresponding_member(A, B, &A::b, &B::f));
+static_assert(!__is_pointer_interconvertible_with_class(A, static_cast<int A::*>(nullptr)));
+__declspec(restrict noalias) int *allocate();
+__declspec(restrict) auto other() -> int *;
+struct Hash { static int operator()(int x) { return x+2; } };
+struct Table { static int operator[](int x) { return x*2; } };
+int main() {
+  int A::*p = &A::a;
+  if (!__is_pointer_interconvertible_with_class(A, p) ||
+      !__is_corresponding_member(A, B, p, &B::n))
+    return 1;
+  return Hash{}(Table{}[20]);
+}
+"""
+        for profile in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            abi = "--target=" + profile
+            flags = (abi, "-std=c++20", "-fms-extensions")
+            ir = tool("fe", *flags, "-", input=source)
+            for level in ("-O0", "-O2"):
+                self.assertEqual(json.loads(tool("vm", level, input=ir))["result"], 42)
+            for invalid in ("__declspec(restrict) int n;", "__declspec(restrict) int *p;",
+                            "__declspec(restrict) int f();", "__declspec(restrict) int &f();",
+                            "__declspec(restrict) auto f() -> int;"):
+                err = tool("", *flags, "-fsyntax-only", "-", input=invalid, ok=False)
+                self.assertIn("E.windows.declspec", err)
+            for invalid in ("__is_pointer_interconvertible_with_class(B, &A::a)",
+                            "__is_corresponding_member(B, A, &A::a, &B::n)",
+                            "__is_corresponding_member(A, A, &A::a, &B::n)"):
+                err = tool("", *flags, "-fsyntax-only", "-", ok=False,
+                           input="struct A{int a;}; struct B{int n;}; bool v=" + invalid + ";")
+                self.assertIn("E.member.trait", err)
+            for op in ("()", "[]"):
+                code = "struct F { static int operator" + op + "(int); };"
+                err = tool("", abi, "-std=c++20", "-fsyntax-only", "-", input=code, ok=False)
+                self.assertIn("E.version", err)
+                tool("", abi, "-std=c++23", "-fsyntax-only", "-", input=code)
+            tool("", abi, "-std=c++20", "-fsyntax-only", "-",
+                 input="__declspec(restrict) int *f();", ok=False)
+        err = tool("", "--target=vm", "-std=c++20", "-fsyntax-only", "-",
+                   input="auto x = __builtin_bit_cast(int, 'a');", ok=False)
+        self.assertIn("E.bit_cast", err)
+
     def test_windows_noalias(self):
         source = """
 template<class T> __declspec(noalias) T *identity(T *value) { return value; }

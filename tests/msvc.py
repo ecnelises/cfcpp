@@ -54,15 +54,16 @@ def check_sdk_headers(compiler, reference):
 
 
 def check_type_headers(compiler, reference):
-    # For cstddef use the real MSVC and UCRT include paths, excluding
-    # cfcpp's target headers. Keep the other fixture header-independent.
+    # Select the installed Microsoft and UCRT headers with explicit include
+    # paths. Keep the separate compiler-query test header-independent.
     directory = Path(__file__).resolve().parent / "abi"
     includes = [item for item in os.environ["INCLUDE"].split(os.pathsep) if item]
     sdk = ["-fms-extensions", "-nostdinc"]
     for path in includes:
         sdk.extend(["-isystem", path])
     with tempfile.TemporaryDirectory(prefix="cfcpp type headers ") as tmp, chdir(tmp):
-        for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk)):
+        for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk),
+                            ("msvc_traits.cpp", sdk)):
             source = directory / name
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
@@ -73,6 +74,15 @@ def check_type_headers(compiler, reference):
                 run(compiler, "--target=x86_64-windows-msvc", "-std=c++20", level,
                     *extra, source, "-o", exe)
                 run(exe, expected=42)
+        # The ordinary cl comparison for this run-time query is recorded
+        # separately by the conformance runner. Keep the same source and
+        # the same expected result with Microsoft's headers under cfcpp.
+        query = directory.parent / "conformance/cases/library/member-relation-runtime.cpp"
+        for level in ("-O0", "-O2"):
+            exe = executable("native")
+            run(compiler, "--target=x86_64-windows-msvc", "-std=c++20", level,
+                *sdk, query, "-o", exe)
+            run(exe, expected=42)
 
 
 def check_driver_mode(compiler, reference, librarian):
@@ -553,7 +563,7 @@ if __name__ == "__main__":
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
     check_type_headers(args.compiler.resolve(), args.reference)
-    print("6 compiler type query and Microsoft cstddef executions passed")
+    print("11 compiler and Microsoft cstddef, type traits and concepts executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")
     print("8 mixed x64 CPUID executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_vectorcall.cpp")

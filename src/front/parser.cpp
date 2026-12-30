@@ -91,6 +91,8 @@ void DeclarationAttributes::check(DeclTarget target) const {
     fail(allocator, "allocator requires a function", "E.windows.declspec");
   if (no_alias && target != DeclTarget::Function)
     fail(no_alias, "noalias requires a function", "E.windows.declspec");
+  if (restrict_result && target != DeclTarget::Function)
+    fail(restrict_result, "restrict requires a function", "E.windows.declspec");
   if (no_return && target != DeclTarget::Function)
     fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
   if (packed && target != DeclTarget::Field && target != DeclTarget::Record)

@@ -100,8 +100,17 @@ Ty Parser::member_address_type(const Function &function) const {
 // [meta.member] The library supplies its by-value parameters here.
 // Derive the admissible range from the class layout at instantiation.
 // The actual pointers may still be chosen at run time.
-Expr Parser::member_relationship(Loc loc, bool pair) {
+Expr Parser::member_relationship(Loc loc, bool pair, bool explicit_classes) {
   need("(");
+  // The Microsoft spellings take the class arguments before the member
+  // pointers. Check their correspondence before computing the layout.
+  auto class_argument = [&] {
+    auto type = type_id();
+    need(",");
+    return type;
+  };
+  Ty first = explicit_classes ? class_argument() : nullptr;
+  Ty second = pair && explicit_classes ? class_argument() : nullptr;
   auto a = expression(2);
   Expr b = nullptr;
   if (pair) {
@@ -116,6 +125,10 @@ Expr Parser::member_relationship(Loc loc, bool pair) {
     return e->type->record;
   };
   auto x = owner(a), y = b ? owner(b) : nullptr;
+  if ((first && first->plain != x->type) ||
+      (second && second->plain != y->type))
+    diagnostic(loc, "class argument does not match the member pointer",
+               "E.member.trait");
   auto no = [&] { return ctx.literal(loc, ty[K::Bool], 0); };
   if (a->type->member_function() || (b && b->type->member_function()) ||
       !standard_layout(x->type))

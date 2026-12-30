@@ -108,9 +108,21 @@ type and constraint queries and a separate [cstddef client](../tests/abi/msvc_cs
 with both compilers. For the second client, `-nostdinc` followed by
 `-isystem` for each developer-shell `INCLUDE` directory selects Microsoft's
 headers. Both compilers ran the program using `std::byte`, `offsetof`
-and native null pointer overloads. This check covers the installed MSVC
-14.52 headers and UCRT, with no vendor compiler identity macros supplied.
-Broader use of the Microsoft C++ library remains open.
+and native null pointer overloads. A [type traits and concepts client](../tests/abi/msvc_traits.cpp)
+also exercises the installed MSVC 14.52 and UCRT headers without defining
+vendor identity macros. In Windows x64 extension mode the parser accepts
+static call and subscript operators in C++20, as used by this library.
+The public `__builtin_bit_cast` uses the same representation checks as
+the cfcpp library spelling. The Microsoft member relationship intrinsics
+take explicit class arguments, which must match their member pointers.
+
+The [run-time member check](../tests/conformance/cases/library/member-relation-runtime.cpp)
+is a separate comparison. With the installed Microsoft headers cfcpp
+returned 42 in C++20, C++23 and C++26 at both optimization levels.
+cl returned 1 in all three language modes at both /Od and /O2. cl accepted
+the corresponding constant assertion. Keep this discrepancy visible
+when comparing the two compilers. Broader use of the Microsoft C++
+library remains open.
 
 Both modes expand `@file` before `--`. Use UTF-8 text with an optional
 BOM. Ordinary mode accepts single or double quotes, escapes and nested
@@ -859,6 +871,10 @@ writes a byte, seeks and reads it under both provider choices. Both
 mixed tests passed 48 executions each, covering three standards,
 two optimization levels, two link orders and both choices for the SDK
 include paths on the cfcpp side.
+
+Microsoft extension mode accepts `__declspec(restrict)` on functions
+returning pointers. It checks the declaration but makes no aliasing
+assumption for optimization.
 
 With Microsoft extensions, `__declspec(noalias)` is accepted on functions
 without using it for optimization. Standalone GNU `packed` attributes

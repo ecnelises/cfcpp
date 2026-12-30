@@ -571,6 +571,10 @@ Expr Parser::primary() {
     return storage_operation(t.loc, false);
   if (take("__builtin_cfcpp_deallocate"))
     return storage_operation(t.loc, true);
+  if (take("__is_pointer_interconvertible_with_class"))
+    return member_relationship(t.loc, false, true);
+  if (take("__is_corresponding_member"))
+    return member_relationship(t.loc, true, true);
   if (take("__builtin_cfcpp_interconvertible"))
     return member_relationship(t.loc, false);
   if (take("__builtin_cfcpp_corresponding"))
@@ -657,7 +661,7 @@ Expr Parser::primary() {
     auto type = x->type->plain;
     return ctx.make(N::Unary, t.loc, type, {convert(x, type)}, "sqrt");
   }
-  if (take("__builtin_cfcpp_bit_cast"))
+  if (take("__builtin_cfcpp_bit_cast") || take("__builtin_bit_cast"))
     return parse_bit_cast(t.loc);
   if (is("__builtin_cfcpp_trait") || (is("(", 1) && type_predicate(t.text)))
     return trait();
