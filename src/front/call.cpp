@@ -54,9 +54,22 @@ bool evaluate_object(Expr object, const Variable *self) {
   // introduce a dependence on the runtime value of this.
   while (object && object->kind == N::Cast && object->text == "base")
     object = object->arg();
-  if (self && object && object->kind == N::Deref &&
-      object->arg()->kind == N::Name && object->arg()->var == self)
+  auto implicit = [&](Expr e) {
+    return self && e && e->kind == N::Deref && e->arg()->kind == N::Name &&
+           e->arg()->var == self;
+  };
+  if (implicit(object))
     return false;
+  // [expr.prim.lambda.capture] The receiver for a member found in a
+  // closure can be the captured object or a dereference of the captured
+  // pointer. Lookup alone does not read that capture for a static member.
+  // Only peel the closure's own host field, never an arbitrary expression.
+  auto host = object && object->kind == N::Deref ? object->arg() : object;
+  if (host && host->kind == N::Field && implicit(host->arg())) {
+    auto closure = host->arg()->type->record;
+    if (closure && closure->lambda && host->var == closure->field("__cf_host"))
+      return false;
+  }
   return object && (object->kind != N::Name || object->var->binding ||
                     object->var->type->ref());
 }

@@ -8239,3 +8239,19 @@ support = "partial"
 positive = ["templates/static-specialized-forward", "templates/static-specialized-repeated", "templates/static-specialized-prior-reference", "templates/static-specialized-prior-primary", "templates/static-specialized-later-primary", "templates/static-specialized-late-between", "templates/static-specialized-separate-instances", "templates/static-specialized-suppressed", "templates/static-specialized-inline", "templates/static-specialized-link-address", "templates/static-specialized-link-nested", "templates/static-specialized-link-late"]
 negative = ["diagnostics/static-specialized-duplicate", "diagnostics/static-specialized-prior-initializer"]
 boundary = ["templates/static-specialized-unevaluated", "templates/static-specialized-declaration-only"]
+
+[lambda-static-member-receiver]
+clause = "class.static.mfct"
+claim = "Resolve a static member in a closure without reading the captured object and preserve evaluation of an explicit object expression."
+support = "partial"
+positive = ["language/closure-static-captured-this", "language/closure-static-captured-object", "language/closure-static-default-reference", "language/closure-static-no-capture", "language/closure-static-runtime-field", "language/closure-static-nested", "language/closure-static-derived", "language/closure-static-dependent", "language/closure-static-enumerator"]
+negative = ["diagnostics/closure-static-missing-this", "diagnostics/closure-static-missing-field", "diagnostics/closure-static-runtime-argument", "diagnostics/closure-static-runtime-receiver", "diagnostics/closure-static-runtime-pointer", "diagnostics/closure-static-runtime-comma", "diagnostics/closure-static-runtime-base"]
+boundary = ["language/closure-static-explicit-dot", "language/closure-static-explicit-arrow", "language/closure-static-comma", "language/closure-static-explicit-base", "language/closure-static-factory"]
+
+[lambda-static-member-overloads]
+clause = "expr.prim.lambda.capture"
+claim = "Select static member overloads and member templates independently of the closure object while preserving non-static and deleted candidates."
+support = "partial"
+positive = ["language/closure-static-mixed", "language/closure-static-deduced", "language/closure-static-explicit-arguments", "language/closure-static-inherited-overload", "language/closure-static-generic", "language/closure-static-nested-copy"]
+negative = ["diagnostics/closure-static-ambiguous", "diagnostics/closure-static-deleted", "diagnostics/closure-static-non-static-constant", "diagnostics/closure-static-shadow-capture"]
+boundary = ["language/closure-static-address", "language/closure-static-decay", "language/closure-static-address-overload", "language/closure-static-shadow", "language/closure-static-non-static"]
