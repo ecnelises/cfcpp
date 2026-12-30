@@ -3076,9 +3076,9 @@ string Parser::bind(const Template &def, TemplateArguments args,
       }
     }
   }
-  if (deduce) {
+  auto deduce_call = [&] {
     if (!parsed)
-      return {};
+      return false;
     auto &forms = *parsed;
     if (match_result) {
       // A placeholder result is determined by instantiating its body.
@@ -3086,7 +3086,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
           result, [](const Token &t) { return t.is("auto"); });
       if (!placeholder && deduction.any(result) &&
           !deduction.argument(std::move(result), {address_target->elem}))
-        return {};
+        return false;
     }
     if (def.explicit_object && !forms.empty() && !forms.front().empty())
       forms.front().erase(forms.front().begin());
@@ -3095,6 +3095,9 @@ string Parser::bind(const Template &def, TemplateArguments args,
         return true;
       auto arg = call_args[i];
       if (!arg->type) {
+        if (arg->kind == N::Function || arg->kind == N::Address ||
+            arg->kind == N::MemberAddress)
+          return deduction.overload_argument(use, form, arg);
         // [temp.deduct.call] A non-empty braced list deduces from the
         // individual elements of initializer_list<P> or P[N], including
         // a non-type parameter that denotes the list length.
@@ -3139,7 +3142,7 @@ string Parser::bind(const Template &def, TemplateArguments args,
         auto width = nondeduced_width(deduction, form, *pack_begin,
                                       args.size() - explicit_count);
         if (width > call_args.size() - next && (call || address_target))
-          return {};
+          return false;
         next += std::min(width, call_args.size() - next);
         positions.push_back(call_args.size());
         continue;
@@ -3147,28 +3150,28 @@ string Parser::bind(const Template &def, TemplateArguments args,
       if (next == call_args.size()) {
         if (nonfinal && call && front::parameter_default(form) == form.end()) {
           state->rejection = "too-few-arguments";
-          return {};
+          return false;
         }
         break;
       }
       if (nonfinal)
         positions.push_back(next);
       if (!match_argument(form, next++))
-        return {};
+        return false;
     }
     if (expanding) {
       if (variadic &&
           !deduction.expansion(forms.back(), call_args.size() - next))
-        return {};
+        return false;
       for (size_t i = next; i < call_args.size(); ++i) {
         deduction.pack_position = i - next;
         if (!match_argument(forms.back(), i))
-          return {};
+          return false;
       }
     } else if (next < call_args.size()) {
       if (call)
         state->rejection = "too-many-arguments";
-      return {};
+      return false;
     }
     // Constructors and deduction guides check conversions after their
     // own substitutions. Projected guides can have newly named class
@@ -3180,13 +3183,14 @@ string Parser::bind(const Template &def, TemplateArguments args,
         auto index = nonfinal ? positions[i] : i;
         if (index < call_args.size() &&
             !deduction.convertible(forms[i], call_args[index]))
-          return {};
+          return false;
       }
     }
     // For equally specific parameter patterns a fixed argument list
     // wins over a trailing function parameter pack ([temp.deduct.partial]).
     template_order = 2 * deduction.order - int(expanding);
-  }
+    return true;
+  };
   // [temp.arg.explicit] A type-id cannot supply a constant parameter,
   // and a constant expression cannot supply a type. Test each explicit
   // argument, including elements of a pack, before committing to a
@@ -3210,6 +3214,11 @@ string Parser::bind(const Template &def, TemplateArguments args,
   };
   string key = def.name + "<";
   for (size_t i = 0; i < def.params.size(); ++i) {
+    // [temp.arg.explicit] Bind the explicit prefix before deduction.
+    // Trial deduction against an overload set can then check even a
+    // fixed result or parameter type supplied by that prefix.
+    if (deduce && i == explicit_count && !deduce_call())
+      return {};
     auto &param = def.params[i];
     if (param.pack) {
       const auto &elements = deduction.packs[param.name].elements;

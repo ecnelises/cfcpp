@@ -350,6 +350,46 @@ bool parentheses(const Tokens &form, size_t &pos, Tokens &body) {
   }
   return false;
 }
+
+// [dcl.fct] After array adjustment the function type drops only the
+// parameter's top-level cv. Retain qualifiers on pointees, references,
+// nested template arguments and member function types.
+void normalize_parameter_cv(Tokens &form) {
+  auto cv = [](const Token &t) { return t.is("const") || t.is("volatile"); };
+  if (std::ranges::none_of(form, cv))
+    return;
+  TemplateNesting nesting;
+  vector<size_t> discard;
+  for (size_t i = 0; i < form.size(); ++i) {
+    auto &t = form[i];
+    if (nesting.top_level()) {
+      if (t.is("&") || t.is("&&"))
+        return;
+      if (t.is("*"))
+        discard.clear();
+      if (cv(t))
+        discard.push_back(i);
+      if (t.is("(") && !(i && form[i - 1].is("decltype"))) {
+        // A pointer to a function or array has its outermost pointer
+        // operator inside the parenthesized declarator.
+        size_t end = i;
+        Tokens group;
+        if (parentheses(form, end, group) && end < form.size() &&
+            (form[end].is("(") || form[end].is("["))) {
+          size_t j = end - 1;
+          while (j > i + 1 && cv(form[j - 1]))
+            --j;
+          if (j > i + 1 && form[j - 1].is("*"))
+            form.erase(form.begin() + j, form.begin() + end - 1);
+        }
+        return;
+      }
+    }
+    nesting.advance(t, std::span(form).first(i));
+  }
+  for (auto i = discard.rbegin(); i != discard.rend(); ++i)
+    form.erase(form.begin() + *i);
+}
 } // namespace
 
 std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
@@ -442,16 +482,85 @@ std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
     adjust_array_parameter(param);
     if (auto id = parameter_id(param); id < param.size())
       param.erase(param.begin() + id);
+    normalize_parameter_cv(param);
     if (param.empty())
       return {};
   }
   return fn;
 }
 
+// [temp.deduct.call] Try each eligible non-template in isolation. A
+// missing or ambiguous result is a non-deduced context, so another
+// parameter or a default may still provide the target for [over.over].
+bool TemplateMatch::overload_argument(const Parser &use, Tokens form,
+                                      Expr arg) {
+  if (!any(form))
+    return true;
+  expand_alias(form);
+  auto pattern = FunctionPattern::parse(form);
+  if (!pattern || !pattern->has_deducible_parameter(*this))
+    return true;
+
+  auto expr = arg->kind == N::Address ? arg->arg() : arg;
+  if (use.explicit_template_args.contains(expr))
+    return true;
+  Overloads candidates;
+  auto append = [&](const string &path) {
+    auto limit = use.definition_epoch();
+    if (use.visible_template(path, limit))
+      return false;
+    auto set = use.visible_functions(path, limit);
+    candidates.insert(candidates.end(), set.begin(), set.end());
+    return true;
+  };
+  if (auto it = use.block_calls.find(expr); it != use.block_calls.end())
+    candidates = it->second.functions;
+  else if (!append(expr->text))
+    return true;
+  if (auto it = use.additional_sets.find(expr); it != use.additional_sets.end())
+    for (auto &path : it->second)
+      if (!append(path))
+        return true;
+
+  Ty selected = nullptr;
+  for (auto f : candidates) {
+    if (f->function_template)
+      return true;
+    if (f->ctor || f->dtor ||
+        (f->implicit_object() && arg->kind != N::MemberAddress) ||
+        !parser.eligible(f))
+      continue;
+    if (f->result->placeholder())
+      parser.require_body(f, expr->loc);
+    parser.is_noexcept(f);
+    auto actual = f->implicit_object() ? parser.member_address_type(*f)
+                                       : f->type(parser.ty);
+    if (!f->implicit_object() && arg->kind != N::Function)
+      actual = parser.ty.ptr(actual);
+    if (actual == selected)
+      continue;
+
+    // Fixed parts of the signature must also match here. Ordinary
+    // deduction can leave that comparison to later overload resolution.
+    TemplateMatch trial{parser, def, explicit_count};
+    if (!trial.function_pattern(form, actual, Use::Call, true)
+             .value_or(false) ||
+        !trial.check_arguments(parser.scopes.back()))
+      continue;
+    if (selected)
+      return true;
+    selected = actual;
+  }
+  return !selected || argument(std::move(form), {selected}, Use::Call,
+                               arg->kind == N::Function);
+}
+
 // [temp.deduct.type] Class, result, parameter types and exception
 // specification contribute distinct deductions to the same binding.
 std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
-                                                    Ty actual, Use use) {
+                                                    Ty actual, Use use,
+                                                    bool trial) {
+  auto part = trial ? Use::Exact : Use::Type;
   auto fn = FunctionPattern::parse(form);
   if (!fn)
     return {};
@@ -487,7 +596,7 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
     if (!call && cv != fn->pointer_cv)
       return false;
     if (actual->member() &&
-        !argument(std::move(fn->owner), {actual->record->type}))
+        !argument(std::move(fn->owner), {actual->record->type}, part))
       return false;
     actual = actual->elem;
     ++order;
@@ -521,11 +630,11 @@ std::optional<bool> TemplateMatch::function_pattern(const Tokens &form,
   } else if (actual->no_throw && !call)
     return false;
   ++order;
-  if (!argument(std::move(fn->result), {actual->elem}))
+  if (!argument(std::move(fn->result), {actual->elem}, part))
     return false;
   vector<TemplateArgument> parameters;
   for (auto type : actual->params)
     parameters.push_back({type});
-  return list(fn->parameters, parameters);
+  return list(fn->parameters, parameters, trial);
 }
 } // namespace cf::front

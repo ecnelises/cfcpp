@@ -180,7 +180,9 @@ struct TemplateMatch {
     Conversion,
     ReferenceConversion
   };
-  std::optional<bool> function_pattern(const Tokens &form, Ty actual, Use use);
+  bool overload_argument(const Parser &use, Tokens form, Expr arg);
+  std::optional<bool> function_pattern(const Tokens &form, Ty actual, Use use,
+                                       bool trial = false);
   bool argument(Tokens form, TemplateArgument arg, Use use = Use::Type,
                 bool lvalue = false, const TemplateParam *slot = nullptr);
   bool list(const vector<Tokens> &forms, std::span<const TemplateArgument> args,

@@ -7880,3 +7880,67 @@ support = "partial"
 positive = ["language/overload-callback-template", "language/overload-callback-template-address", "language/overload-callback-template-explicit", "language/overload-callback-template-set", "language/overload-callback-template-set-address", "language/overload-callback-template-constrained"]
 negative = ["diagnostics/overload-callback-template-nondeduced"]
 boundary = ["language/overload-callback-template-context", "language/overload-callback-requirement", "language/overload-callback-requirement-ambiguous"]
+
+[deduce-overload-signature]
+clause = "temp.deduct.call"
+claim = "Deduce a function parameter against each non-template function of an overload set and keep only a unique matching type."
+support = "partial"
+positive = ["templates/overload-deduction-same-type", "templates/overload-deduction-pointer-address", "templates/overload-deduction-reversed", "templates/overload-deduction-reference", "templates/overload-deduction-rvalue-reference", "templates/overload-deduction-adjusted-function", "templates/overload-deduction-trailing-result", "templates/overload-deduction-const-pointer", "templates/overload-deduction-pointer-reference", "templates/overload-deduction-pointer-rvalue", "templates/overload-deduction-nested-reference", "templates/overload-deduction-adjusted-array", "templates/overload-deduction-fixed-result", "templates/overload-deduction-fixed-argument", "templates/overload-deduction-separate", "templates/overload-deduction-ellipsis"]
+negative = ["diagnostics/overload-deduction-no-match", "diagnostics/overload-deduction-arity", "diagnostics/overload-deduction-ambiguous", "diagnostics/overload-deduction-addressed-reference", "diagnostics/overload-deduction-plain-value", "diagnostics/overload-deduction-plain-address"]
+boundary = ["templates/overload-deduction-competing", "templates/overload-deduction-redeclared"]
+
+[deduce-overload-context]
+clause = "temp.deduct.type"
+claim = "Retain a non-deduced context on ambiguity or the presence of a template and let the remaining call arguments or defaults determine the signature."
+support = "partial"
+positive = ["templates/overload-deduction-before", "templates/overload-deduction-after", "templates/overload-deduction-mixed-later", "templates/overload-deduction-fallback-default", "templates/overload-deduction-mixed-default", "templates/overload-deduction-override-default", "templates/overload-deduction-other-overload", "templates/overload-deduction-two-sets"]
+negative = ["diagnostics/overload-deduction-mixed-unspecified", "diagnostics/overload-deduction-mixed-constrained", "diagnostics/overload-deduction-conflict-first", "diagnostics/overload-deduction-conflict-last", "diagnostics/overload-deduction-conflict-sets"]
+boundary = ["templates/overload-deduction-ordinary-fallback", "templates/overload-deduction-ordinary-in-mixed"]
+
+[deduce-overload-explicit]
+clause = "temp.arg.explicit"
+claim = "Bind the explicitly supplied prefix in the calling scope before testing callback signatures against the remaining template parameters."
+support = "partial"
+positive = ["templates/overload-deduction-explicit-result", "templates/overload-deduction-explicit-parameter", "templates/overload-deduction-explicit-reference", "templates/overload-deduction-explicit-owner", "templates/overload-deduction-explicit-qualified", "templates/overload-deduction-explicit-local", "templates/overload-deduction-explicit-decltype", "templates/overload-deduction-explicit-prefix", "templates/overload-deduction-explicit-alias", "templates/overload-deduction-explicit-default", "templates/overload-deduction-explicit-agreement"]
+negative = ["diagnostics/overload-deduction-explicit-wrong", "diagnostics/overload-deduction-explicit-ambiguous", "diagnostics/overload-deduction-explicit-conflict", "diagnostics/overload-deduction-explicit-mixed"]
+boundary = ["templates/overload-deduction-explicit-all", "templates/overload-deduction-explicit-source"]
+
+[deduce-overload-member]
+clause = "over.over"
+claim = "Use the actual member pointer type or static function type while deducing a template argument from an overloaded class member."
+support = "partial"
+positive = ["templates/overload-deduction-member-owner", "templates/overload-deduction-fixed-owner", "templates/overload-deduction-qualified-owner", "templates/overload-deduction-member-cv", "templates/overload-deduction-member-ref", "templates/overload-deduction-member-mixed", "templates/overload-deduction-static-mixed", "templates/overload-deduction-static-name", "templates/overload-deduction-static-unaddressed", "templates/overload-deduction-inherited-member"]
+negative = ["diagnostics/overload-deduction-member-ineligible", "diagnostics/overload-deduction-member-private"]
+boundary = ["templates/overload-deduction-member-constraint"]
+
+[deduce-overload-lookup]
+clause = "temp.deduct.call"
+claim = "Preserve block scope and namespace lookup results while inspecting a callback overload set, without requiring an unselected function."
+support = "partial"
+positive = ["templates/overload-deduction-block", "templates/overload-deduction-using", "templates/overload-deduction-directives", "templates/overload-deduction-definition", "templates/overload-deduction-deleted-loser", "templates/overload-deduction-constraint"]
+negative = ["diagnostics/overload-deduction-directive-template", "diagnostics/overload-deduction-selected-deleted", "diagnostics/overload-deduction-constraint-false"]
+boundary = ["templates/overload-deduction-requires", "templates/overload-deduction-requires-ambiguous"]
+
+[deduce-overload-patterns]
+clause = "temp.deduct.type"
+claim = "Match callback aliases, inner parameter packs, array bounds and exception specifications during a trial deduction."
+support = "partial"
+positive = ["templates/overload-deduction-alias", "templates/overload-deduction-alias-reference", "templates/overload-deduction-alias-fixed", "templates/overload-deduction-array-bound", "templates/overload-deduction-inner-pack", "templates/overload-deduction-inner-pack-two", "templates/overload-deduction-void", "templates/overload-deduction-result-reference", "templates/overload-deduction-repeated", "templates/overload-deduction-pointer-layer", "templates/overload-deduction-exception-bool", "templates/overload-deduction-exception-only", "templates/overload-deduction-exception-fixed"]
+negative = ["diagnostics/overload-deduction-exception-mismatch", "diagnostics/overload-deduction-wrong-fixed", "diagnostics/overload-deduction-inner-pack-ambiguous"]
+boundary = ["templates/overload-deduction-exception-loss"]
+
+[deduce-overload-constructor]
+clause = "temp.deduct.call"
+claim = "Apply trial deduction to a converting constructor template whose sole argument is an unresolved overloaded function or member address."
+support = "partial"
+positive = ["templates/overload-deduction-constructor-pointer", "templates/overload-deduction-constructor-reference", "templates/overload-deduction-constructor-address", "templates/overload-deduction-constructor-result", "templates/overload-deduction-constructor-member"]
+negative = ["diagnostics/overload-deduction-constructor-ambiguous"]
+boundary = ["templates/overload-deduction-constructor-default", "templates/overload-deduction-constructor-preference"]
+
+[deduce-overload-parameter-cv]
+clause = "dcl.fct"
+claim = "Drop top-level cv-qualifiers from callback parameter types during deduction while retaining qualifiers on the referred-to or pointed-to type."
+support = "partial"
+positive = ["templates/overload-deduction-leading-const", "templates/overload-deduction-trailing-const", "templates/overload-deduction-leading-trailing", "templates/overload-deduction-const-pointer-parameter", "templates/overload-deduction-const-pointee", "templates/overload-deduction-two-level-cv", "templates/overload-deduction-const-reference", "templates/overload-deduction-fixed-const", "templates/overload-deduction-fixed-pointer"]
+negative = ["diagnostics/overload-deduction-missing-pointee", "diagnostics/overload-deduction-missing-ref"]
+boundary = ["templates/overload-deduction-fixed-const-ref", "templates/overload-deduction-nested-pointer"]
