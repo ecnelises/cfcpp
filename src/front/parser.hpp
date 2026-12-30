@@ -9,7 +9,7 @@ enum class DeclTarget { Other, Function, Field, Automatic, Global };
 enum class SpecifierUse { Type, Declaration, Alias };
 struct DeclarationAttributes {
   Loc indeterminate, no_return, no_unique_address, no_inline, allocator,
-      select_any;
+      no_alias, select_any;
   void check(DeclTarget target = DeclTarget::Other) const;
   void add(const Token &name, const Token &after, int year);
 };

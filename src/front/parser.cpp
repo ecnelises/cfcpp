@@ -73,6 +73,8 @@ void DeclarationAttributes::check(DeclTarget target) const {
     fail(no_inline, "noinline requires a function", "E.windows.declspec");
   if (allocator && target != DeclTarget::Function)
     fail(allocator, "allocator requires a function", "E.windows.declspec");
+  if (no_alias && target != DeclTarget::Function)
+    fail(no_alias, "noalias requires a function", "E.windows.declspec");
   if (no_return && target != DeclTarget::Function)
     fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
   if (no_unique_address && target != DeclTarget::Field)

@@ -2519,6 +2519,66 @@ int main() {
                     tool("", abi, "-fms-extensions", "-fsyntax-only", "-", ok=False,
                          input=f"int f(void *p) {{ return {expr}; }}")
 
+    def test_windows_noalias(self):
+        source = """
+template<class T> __declspec(noalias) T *identity(T *value) { return value; }
+using Fn = int *(int *);
+__declspec(noalias noinline) int *write(int *p) { *p = 42; return p; }
+int *write(int *);
+struct View {
+  __declspec(noalias) int *read(int *p) const { return p; }
+};
+int main() {
+  int n = 0;
+  Fn *f = write;
+  auto p = View{}.read(identity(&n));
+  return f(p) == &n ? n : 1;
+}
+"""
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            abi = "--target=" + target
+            with self.subTest(target=target):
+                module = tool("fe", abi, "-fms-extensions", "-", input=source)
+                for level in ("-O0", "-O2"):
+                    self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+                for flags in ([], ["-fms-extensions", "-fno-ms-extensions"]):
+                    error = tool("", abi, *flags, "-fsyntax-only", "-",
+                                 input="__declspec(noalias) int f(int *);", ok=False)
+                    self.assertIn("E.windows.declspec", error)
+                for bad in ("__declspec(noalias) int x;",
+                            "struct A { __declspec(noalias) int x; };",
+                            "struct __declspec(noalias) A {};",
+                            "void f() { __declspec(noalias) int n; }"):
+                    error = tool("", abi, "-fms-extensions", "-fsyntax-only", "-",
+                                 input=bad, ok=False)
+                    self.assertIn("E.windows.declspec", error)
+
+    def test_windows_sal_container_headers(self):
+        # Windows SAL can be active before the first standard header.
+        source = """
+#define __range(low, high) ((low) + (high))
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+static_assert(__range(1, 2) == 3);
+int main() {
+  int values[] = {4, 2};
+  std::vector<int> v(values, values + 2);
+  std::unordered_multiset<int> s(v.begin(), v.end());
+  std::unordered_map<int, int> m;
+  m[4] = 2;
+  const auto &ref = m;
+  auto a = s.equal_range(4);
+  auto b = ref.equal_range(4);
+  return a.first != a.second && b.first != b.second ? 10 * *a.first + b.first->second : 0;
+}
+"""
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                module = tool("fe", "--target=" + target, "-fms-extensions", "-", input=source)
+                for level in ("-O0", "-O2"):
+                    self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+
     def test_windows_sdk_member_extensions(self):
         source = """
 #include <cstddef>

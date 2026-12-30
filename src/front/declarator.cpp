@@ -170,6 +170,10 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
     else if (attr.is("allocator") && ctx.opt.ms_extensions)
       // An ETW profiling annotation. It does not change the function type.
       spec.attrs.allocator = attr.loc;
+    else if (attr.is("noalias") && ctx.opt.ms_extensions)
+      // Describes memory effects of a call, not the function type or
+      // the aliasing of the returned pointer. No optimizer assumption yet.
+      spec.attrs.no_alias = attr.loc;
     else
       diagnostic(attr.loc, "unsupported __declspec '" + attr.text + "'",
                  "E.windows.declspec");

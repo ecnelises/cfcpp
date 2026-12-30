@@ -225,7 +225,7 @@ public:
 
 private:
   template <class I, class K>
-  __CF_ASSOC_CX pair<I, I> __range(const K &k) const {
+  __CF_ASSOC_CX pair<I, I> __key_range(const K &k) const {
     auto r = __storage.range(k);
     return {I(r.first), I(r.second)};
   }
@@ -244,11 +244,11 @@ public:
     return __storage.find(k) != nullptr;
   }
   __CF_ASSOC_CX pair<iterator, iterator> equal_range(const key_type &k) {
-    return __range<iterator>(k);
+    return __key_range<iterator>(k);
   }
   __CF_ASSOC_CX pair<const_iterator, const_iterator>
   equal_range(const key_type &k) const {
-    return __range<const_iterator>(k);
+    return __key_range<const_iterator>(k);
   }
   template <class K>
     requires __cf::Transparent<Lookup>
@@ -273,13 +273,13 @@ public:
   template <class K>
     requires __cf::Transparent<Lookup>
   __CF_ASSOC_CX pair<iterator, iterator> equal_range(const K &k) {
-    return __range<iterator>(k);
+    return __key_range<iterator>(k);
   }
   template <class K>
     requires __cf::Transparent<Lookup>
   __CF_ASSOC_CX pair<const_iterator, const_iterator>
   equal_range(const K &k) const {
-    return __range<const_iterator>(k);
+    return __key_range<const_iterator>(k);
   }
 
   __CF_ASSOC_CX size_type bucket_count() const noexcept {

@@ -106,7 +106,7 @@ template <class T, class Alloc = allocator<T>> class vector {
   }
   template <class Input>
     requires(!is_integral_v<Input>)
-  constexpr void __range(Input first, Input last) {
+  constexpr void __construct_range(Input first, Input last) {
     try {
       if constexpr (forward_iterator<Input>) {
         if (first != last)
@@ -231,13 +231,13 @@ public:
   template <class Input>
     requires(!is_integral_v<Input>)
   constexpr vector(Input first, Input last) {
-    __range(first, last);
+    __construct_range(first, last);
   }
   template <class Input>
     requires(!is_integral_v<Input>)
   constexpr vector(Input first, Input last, const Alloc &alloc)
       : __alloc(alloc) {
-    __range(first, last);
+    __construct_range(first, last);
   }
 #if __cplusplus >= 202302L
   template <class R>
