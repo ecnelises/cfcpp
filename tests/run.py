@@ -1157,7 +1157,24 @@ int main() {
             self.assertEqual(json.loads(err)["code"], "E.atomic", bad)
         self.check_builtin_targets(source)
 
-    def check_builtin_targets(self, source):
+    def test_gnu_sync_updates(self):
+        source = (ROOT / "tests/programs/sync-updates.cpp").read_text(encoding="utf-8")
+        for edition in ("20", "23", "26"):
+            for level in ("-O0", "-O2"):
+                result = tool("", "--run", "--json", "-std=c++" + edition, level, "-",
+                              input=source)
+                self.assertEqual(json.loads(result)["result"], 42)
+        for bad in ("const int x = 1; __sync_add_and_fetch(&x, 1);",
+                    "bool x = true; __sync_fetch_and_nand(&x, false);",
+                    "float x = 1; __sync_fetch_and_add(&x, 1);",
+                    "int *p = nullptr; __sync_fetch_and_sub(&p, 1.5);",
+                    "__sync_fetch_and_or(1, 3);"):
+            err = tool("", "--json", "-fsyntax-only", "-", input="void f() {" + bad + "}",
+                       ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.atomic", bad)
+        self.check_builtin_targets(source, host_options=("-DTEST_THREADS=1",))
+
+    def check_builtin_targets(self, source, *, host_options=()):
         host = json.loads(tool("", "--version", "--json"))["host"]
         hosts = ("x86_64-windows-gnu", "x86_64-windows-msvc") if host in (
             "x86_64-windows-gnu", "x86_64-windows-msvc") else (host,)
@@ -1178,7 +1195,7 @@ int main() {
                         continue
                     for opt in ("-O0", "-O2"):
                         program = Path(tmp) / (target + opt + (".exe" if os.name == "nt" else ""))
-                        tool("", flag, opt, "-", "-o", program, input=source)
+                        tool("", flag, opt, *host_options, "-", "-o", program, input=source)
                         result = subprocess.run([program], capture_output=True, timeout=TOOL_TIMEOUT)
                         self.assertEqual(result.returncode, 42, result.stderr)
 

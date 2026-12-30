@@ -1,5 +1,6 @@
 #include "front/lower.hpp"
 #include "front/parser.hpp"
+#include "front/predefined.hpp"
 
 namespace cf::front {
 Expr Parser::parse_bit_cast(Loc loc) {
@@ -58,7 +59,8 @@ Expr Parser::atomic_expression(Loc loc) {
       diagnostic(loc, "atomic operation requires an address", "E.atomic");
     auto value = pointer->type->elem;
     auto raw = value->plain;
-    if (value->is_const ||
+    bool update = !sync_update(builtin.text).empty();
+    if (value->is_const || (update && raw->k == K::Bool) ||
         !(raw->integral() || raw->ptr() || raw->k == K::Enum) ||
         raw->size() != ir::size(raw->ir_type()))
       diagnostic(loc, "invalid atomic object type '" + value->name + "'",
@@ -67,14 +69,28 @@ Expr Parser::atomic_expression(Loc loc) {
     bool exchange = builtin.is("__sync_lock_test_and_set");
     bool success = builtin.is("__sync_bool_compare_and_swap");
     Args args{pointer};
-    for (int i = 0; i < (release ? 0 : exchange ? 1 : 2); ++i) {
+    for (int i = 0; i < (release ? 0 : exchange || update ? 1 : 2); ++i) {
       need(",");
-      args.push_back(convert(expression(2), raw));
+      auto operand = expression(2);
+      Ty to = raw;
+      if (update && raw->ptr()) {
+        operand = decay(operand);
+        if (!operand->type->ptr() && operand->type->k != K::Null) {
+          if (!operand->type->integral() && operand->type->k != K::Enum)
+            diagnostic(loc, "atomic pointer offset must be an integer",
+                       "E.atomic");
+          to = ty[K::ULLong];
+        }
+      } else if (update && raw->k == K::Enum && operand->type->plain != raw)
+        to = raw->elem;
+      args.push_back(convert(operand, to));
     }
     // The historical optional list of protected variables is ignored.
     while (take(","))
       expression(2);
     need(")");
+    if (update)
+      return ctx.make(N::Atomic, loc, raw, std::move(args), builtin.text);
     return ctx.make(N::Atomic, loc,
                     release   ? ty[K::Void]
                     : success ? ty[K::Bool]
@@ -232,6 +248,43 @@ struct Representation {
     }
   }
 };
+
+// Compute the desired value from the observed bits, retrying only this
+// computation on contention. Evaluate the address and operand exactly once.
+// Both Interlocked and __sync arithmetic wrap at the width of the object.
+int atomic_update(Lower &lower, int address, ir::Type t, int operand, ir::Op op,
+                  bool after, bool invert = false) {
+  auto &b = lower.b;
+  auto bits = ir::size(t) == 1   ? ir::U8
+              : ir::size(t) == 2 ? ir::U16
+              : ir::size(t) == 4 ? ir::U32
+                                 : ir::U64;
+  if (t != ir::Ptr)
+    operand = lower.cast(operand, t, bits);
+  bool offset = t == ir::Ptr && (op == ir::Add || op == ir::Sub);
+  if (offset) {
+    if (op == ir::Sub)
+      operand = b.emit(ir::Sub, bits, {b.literal(0, bits), operand});
+    operand = lower.cast(operand, bits, ir::I64);
+  }
+  auto retry = b.label(), done = b.label();
+  b.mark(retry);
+  int old = b.emit(ir::AtomicLoad, t, {address});
+  int next;
+  if (offset) {
+    // GNU atomics use byte offsets. Keep pointer provenance in the VM.
+    next = b.emit(ir::Add, ir::Ptr, {old, operand});
+  } else {
+    next = b.emit(op, bits, {lower.cast(old, t, bits), operand});
+    if (invert)
+      next = b.emit(ir::BitXor, bits, {next, b.literal(-1, bits)});
+    next = lower.cast(next, bits, t);
+  }
+  int observed = b.emit(ir::AtomicCompare, t, {address, old, next});
+  b.branch(b.emit(ir::Eq, ir::Bool, {observed, old}), done, retry);
+  b.mark(done);
+  return after ? next : old;
+}
 } // namespace
 
 int Lower::atomic_expression(Expr e) {
@@ -273,6 +326,19 @@ int Lower::atomic_expression(Expr e) {
     return emit(ir::AtomicExchange, t, {pointer, value(e->arg(1))});
   if (e->text == "release")
     return emit(ir::AtomicStore, ir::Void, {pointer, b.literal(0, t)});
+  if (auto name = sync_update(e->text); !name.empty()) {
+    auto op = name == "add"   ? ir::Add
+              : name == "sub" ? ir::Sub
+              : name == "or"  ? ir::BitOr
+              : name == "xor" ? ir::BitXor
+                              : ir::BitAnd;
+    int operand = value(e->arg(1));
+    if (t == ir::Ptr)
+      operand = cast(operand, e->arg(1)->type->ir_type(), ir::U64);
+    b.loc = e->loc;
+    return atomic_update(*this, pointer, t, operand, op,
+                         e->text.ends_with("_and_fetch"), name == "nand");
+  }
   int expected = value(e->arg(1)), desired = value(e->arg(2));
   // GNU compare-and-swap takes the expected value by value. It
   // returns the observed value or a success flag, with no writeback.
@@ -397,15 +463,6 @@ std::optional<int> Lower::windows_atomic(string_view symbol, Ty result,
     operand = args[1];
   } else
     return std::nullopt;
-  // The CAS loop recomputes only the new bit pattern after contention.
-  // Increment/decrement return that new value, fetch operations the old.
-  auto retry = b.label(), done = b.label();
-  b.mark(retry);
-  int old = b.emit(ir::AtomicLoad, t, {address});
-  int next = b.emit(op, t, {old, operand});
-  int observed = b.emit(ir::AtomicCompare, t, {address, old, next});
-  b.branch(b.emit(ir::Eq, ir::Bool, {observed, old}), done, retry);
-  b.mark(done);
-  return after ? next : old;
+  return atomic_update(*this, address, t, operand, op, after);
 }
 } // namespace cf::front

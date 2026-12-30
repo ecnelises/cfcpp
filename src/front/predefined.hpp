@@ -113,8 +113,25 @@ inline int attribute_version(string_view name, int year) {
 }
 // The parser and __has_builtin must recognize the same GNU atomic
 // spellings. Only advertise operations backed by the target-independent IR.
+inline string_view sync_update(string_view name) {
+  constexpr string_view prefix = "__sync_", before = "fetch_and_",
+                        after = "_and_fetch";
+  if (!name.starts_with(prefix))
+    return {};
+  name.remove_prefix(prefix.size());
+  if (name.starts_with(before))
+    name.remove_prefix(before.size());
+  else if (name.ends_with(after))
+    name.remove_suffix(after.size());
+  else
+    return {};
+  if (name == "add" || name == "sub" || name == "and" || name == "or" ||
+      name == "xor" || name == "nand")
+    return name;
+  return {};
+}
 inline bool sync_builtin(string_view name) {
-  return name == "__sync_synchronize" ||
+  return !sync_update(name).empty() || name == "__sync_synchronize" ||
          name == "__sync_val_compare_and_swap" ||
          name == "__sync_bool_compare_and_swap" ||
          name == "__sync_lock_test_and_set" || name == "__sync_lock_release";
