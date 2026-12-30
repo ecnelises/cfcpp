@@ -47,7 +47,16 @@ file(GLOB CFCPP_ENGINE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/engine
 file(GLOB CFCPP_BACKEND_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/backend/*.cpp")
 file(GLOB CFCPP_TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/tools/*.cpp")
 
-if(MSVC)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "cfcpp")
+  # The C compiler may be cl even when the C++ compiler is cfcpp.
+  set(CFCPP_WARNINGS "")
+  set(CFCPP_ROUNDING "")
+  set(CFCPP_REVISION_OPTION "-include;${CFCPP_REVISION_HEADER}")
+  if(WIN32)
+    include_directories("$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/lib/runtime/windows/bootstrap>")
+    add_link_options("$<$<LINK_LANGUAGE:CXX>:--stack-reserve=33554432>")
+  endif()
+elseif(MSVC)
   if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     # cl can write UTF-8 even when CMake decoded its probe using the ANSI
     # code page. Ninja must match the bytes of the localized prefix exactly.
@@ -68,10 +77,18 @@ if(MSVC)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
   # The recursive parser and VM need more than the default 1 MiB reserve.
   add_link_options(/STACK:33554432)
+else()
+  set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+  set(CFCPP_ROUNDING -frounding-math)
+  set(CFCPP_REVISION_OPTION "-include;${CFCPP_REVISION_HEADER}")
+endif()
+
+if(MSVC)
   # Retain the selected toolchain even outside a Developer Command Prompt.
   set_source_files_properties(src/tools/link.cpp PROPERTIES
     COMPILE_DEFINITIONS "CFCPP_WINDOWS_LINKER=\"${CMAKE_LINKER}\"")
-  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64" OR
+     (CMAKE_CXX_COMPILER_ID STREQUAL "cfcpp" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x86_64"))
     foreach(_lib msvcrt ucrt kernel32)
       string(TOUPPER "${_lib}" _upper)
       find_path(CFCPP_${_upper}_DIR "${_lib}.lib" PATHS ENV LIB NO_DEFAULT_PATH)
@@ -81,10 +98,6 @@ if(MSVC)
       endif()
     endforeach()
   endif()
-else()
-  set(CFCPP_WARNINGS -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
-  set(CFCPP_ROUNDING -frounding-math)
-  set(CFCPP_REVISION_OPTION "-include;${CFCPP_REVISION_HEADER}")
 endif()
 
 function(cfcpp_layer target)
@@ -137,8 +150,14 @@ target_compile_options(cfcpp PRIVATE ${CFCPP_WARNINGS})
 target_link_libraries(cfcpp PRIVATE cfcpp_backend cfcpp_core)
 if(WIN32)
   target_link_libraries(cfcpp PRIVATE bcrypt)
-  if(MSVC)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "cfcpp")
+    set(_manifest "${CMAKE_SOURCE_DIR}/src/tools/cfcpp.manifest")
+    target_link_options(cfcpp PRIVATE "--windows-manifest=${_manifest}")
+    set_property(TARGET cfcpp APPEND PROPERTY LINK_DEPENDS "${_manifest}")
+  elseif(MSVC)
     target_sources(cfcpp PRIVATE src/tools/cfcpp.manifest)
+  endif()
+  if(MSVC)
     # The no-sysroot driver can use these libraries directly. Keep the
     # original .def next to each library for checking relocated builds.
     foreach(_arch x64 arm64)
