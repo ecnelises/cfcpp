@@ -722,7 +722,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
         --pos;
         return type;
       }
-      if (!type_start())
+      if (!decl_start(true))
         return false;
       // A type-specifier at the start of a direct initializer can begin
       // a functional conversion. Look through qualified and template names
@@ -730,7 +730,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       auto parameter_start = [&](size_t offset) {
         auto saved = pos;
         pos += offset;
-        bool possible = type_start() || is("...") || is("this") ||
+        bool possible = decl_start(true) || is("...") || is("this") ||
                         is("alignas") || (is("[") && is("[", 1));
         pos = saved;
         return possible;

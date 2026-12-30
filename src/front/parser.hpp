@@ -407,7 +407,7 @@ class Parser {
   }
   Expr empty(Loc loc) { return ctx.make(N::Empty, loc); }
   bool type_start() const;
-  bool decl_start() const;
+  bool decl_start(bool parameter = false) const;
   Ty specifiers(Spec &spec, SpecifierUse use = SpecifierUse::Type,
                 bool name_only = false, LookupKind kind = LookupKind::Ordinary);
   Ty type_id(bool name_only = false, SpecifierUse use = SpecifierUse::Type);

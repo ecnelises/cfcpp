@@ -1173,7 +1173,7 @@ bool Parser::type_start() const {
   }
   return false;
 }
-bool Parser::decl_start() const {
+bool Parser::decl_start(bool parameter) const {
   if (is("__declspec") && ctx.opt.target.windows_x64())
     return true;
   if (is("[") && is("[", 1))
@@ -1192,7 +1192,15 @@ bool Parser::decl_start() const {
   size_t i = is("::") ? 1 : 0;
   bool template_scope = false;
   bool saw_splice = false;
-  if (is("template", i) && is("[:", i + 1)) {
+  if (is("decltype")) {
+    auto sep = following_scope(0);
+    if (!sep)
+      return true;
+    template_scope = true;
+    i = sep + 1;
+    if (is("template", i))
+      ++i;
+  } else if (is("template", i) && is("[:", i + 1)) {
     saw_splice = true;
     ++i;
     int depth = 1;
@@ -1302,9 +1310,12 @@ bool Parser::decl_start() const {
       if (is("template", i))
         ++i;
     }
-  if (is("{", i) || (is("(", i) && is(")", i + 1)))
+  // [dcl.ambig.res] T() can declare a function parameter even though
+  // T(); alone is an expression statement. For a qualified name the
+  // terminal lookup below still has to find a type.
+  if (!parameter && (is("{", i) || (is("(", i) && is(")", i + 1))))
     return false;
-  if (is("(", i) && !is("decltype") && !is("alignas")) {
+  if (!parameter && is("(", i) && !is("alignas")) {
     // [stmt.ambig] A parenthesized declarator takes precedence only if
     // the complete statement can be a declaration. For example, T(x);
     // declares x while T(x).swap(y); begins with a conversion.
@@ -1375,14 +1386,17 @@ bool Parser::decl_start() const {
     Parser probe(ctx, Tokens(tokens.begin() + pos, tokens.begin() + pos + i));
     probe.scopes = scopes;
     probe.owner = owner;
+    probe.fn = fn;
     probe.ns = ns;
     probe.template_depth = template_depth;
+    probe.static_initializer = static_initializer;
     auto member = probe.qualified_id(true);
-    auto bare = member.starts_with("::") ? member.substr(2) : member;
+    // A class or alias template may itself start the parameter type.
+    // Function lookup includes inherited members and function templates.
     if (!probe.lookup_type(member) &&
-        (probe.lookup(member) ||
-         (is("(", i) &&
-          (!probe.candidates(member).empty() || ctx.generic.contains(bare)))))
+        probe.type_templates(member, peek().loc, LookupKind::Ordinary)
+            .empty() &&
+        (probe.lookup(member) || !probe.function_paths(member).empty()))
       return false;
   }
   return true;
