@@ -810,6 +810,11 @@ Ty Parser::enumeration(SpecifierUse use) {
     if (module_scope && linkage_spec && !fn && !owner)
       ctx.modules->global_names.insert(full);
     alias(id, t, loc);
+  } else if (ctx.modules && !module_scope && !fn && !owner &&
+             (body || opaque)) {
+    // An opaque declaration and a definition can arrive from different
+    // headers. Both make the same enumeration name visible in their unit.
+    publish(full, t);
   }
   if (t->k != K::Enum)
     diagnostic(loc, "name is not an enumeration");

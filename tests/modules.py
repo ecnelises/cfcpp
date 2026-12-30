@@ -4270,6 +4270,34 @@ export constexpr int b() {return First{20}.read() + Second{5}.read();}""")
                     self.check_result(*flags, *images, "use.cpp")
                     self.check_result(*flags, "A.cppm", "B.cppm", "use.cpp")
 
+        def test_header_enum_redeclarations(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("first.cppm", """module;
+#include "a.hpp"
+export module first;
+export namespace N { using ::N::Code; }""")
+            self.write("second.cppm", """module;
+#include "b.hpp"
+export module second;
+export import first;
+export int value() {return int(N::Code::answer);}""")
+            self.write("use.cpp", "import second;\nint main() {return value();}")
+            for head in ("enum class Code", "enum Code : int"):
+                opaque, definition = head + ";", head + " { answer = 42 };"
+                for a, b in ((opaque, definition), (definition, opaque)):
+                    with self.subTest(a=a, b=b):
+                        self.write("a.hpp", "namespace N {" + a + "}")
+                        self.write("b.hpp", "namespace N {" + b + "}")
+                        self.invoke("", *flags, "--precompile", "first.cppm", "-o", "first.cfmi")
+                        self.invoke("", *flags, "--module-file=first=first.cfmi", "--precompile",
+                                    "second.cppm", "-o", "second.cfmi")
+                        self.check_result(*flags, "--module-file=second=second.cfmi", "use.cpp")
+            self.write("a.hpp", "namespace N {enum class Code {answer = 42};}")
+            self.write("b.hpp", "namespace N {enum class Code : unsigned;}")
+            self.invoke("", *flags, "--precompile", "first.cppm", "-o", "first.cfmi")
+            self.diagnostic("E.enum.base", *flags, "--module-file=first=first.cfmi",
+                            "-fsyntax-only", "second.cppm")
+
         def test_global_fragment_redeclaration(self):
             flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
             cases = (
