@@ -2155,14 +2155,15 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
             primary->record != def.record)
           continue;
         if (primary->owner && !def.record &&
-            (def.variable || !def.params.empty()))
+            ((def.variable && action == Instantiation::Implicit) ||
+             !def.params.empty()))
           continue;
         if (!encloses_namespace(primary->scope))
           diagnostic(loc, "specialization outside an enclosing namespace",
                      "E.template.scope");
         def.name = path;
         if (primary->owner) {
-          if (def.record) {
+          if (def.record || def.variable) {
             def.scope = primary->scope;
             def.owner = primary->owner;
             def.access = primary->access;
@@ -2395,6 +2396,17 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     size_t before_attributes = 0, after_attributes = 0;
     size_t last_open = 0, last_end = 0;
     vector<Tokens> last_args;
+    auto variable_name = [&](size_t end) {
+      def.variable = true;
+      match = end - 1;
+      if (last_end == end && last_open > start) {
+        match = last_open - 1;
+        def.partial = true;
+        omit = last_open - start;
+        def.pattern = std::move(last_args);
+        omitted = last_end - last_open;
+      }
+    };
     vector<std::pair<size_t, size_t>> qualifier_ids;
     while (!is(";") && !is("{") && !is("=")) {
       if (parens.depth && pos == parens.close) {
@@ -2475,15 +2487,22 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         last_open = pos;
         last_args = template_args();
         last_end = pos;
-        if (owner && is("::"))
+        // A grouped pointer or reference declarator, e.g. (*p<int>)(T)
+        // or (&a<int>)[N], ends its template-id inside the parentheses.
+        if (match > start && match + 1 == last_open && is(")")) {
+          variable_name(pos);
+          break;
+        }
+        if ((owner || action != Instantiation::Implicit) && is("::"))
           qualifier_ids.emplace_back(last_open - 1, last_end);
         continue;
       }
-      if (is("[") && pos > start && tokens[parens.before(pos) - 1].id() &&
-          !is("[", 1)) {
-        // Array bounds belong to the declarator, not the template name.
-        match = parens.before(pos) - 1;
-        def.variable = true;
+      if (is("[") && pos > start && !is("[", 1) &&
+          (tokens[parens.before(pos) - 1].id() ||
+           (last_end == parens.before(pos) && last_open > start))) {
+        // The template-id precedes the array bounds in both a
+        // specialization and an explicit instantiation.
+        variable_name(parens.before(pos));
         while (is("["))
           group("[", "]");
         break;
@@ -2596,17 +2615,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         error("expected template name");
       auto end =
           parens.before(pos == after_attributes ? before_attributes : pos);
-      match = end - 1;
-      def.variable = true;
-      // A specialized variable has a template-id immediately before
-      // its initializer. Keep the primary argument list for matching.
-      if (last_end == end && last_open > start) {
-        match = last_open - 1;
-        def.partial = true;
-        omit = last_open - start;
-        def.pattern = std::move(last_args);
-        omitted = last_end - last_open;
-      }
+      variable_name(end);
     }
     if (!tokens.at(match).id())
       error("expected template name");
@@ -2624,6 +2633,13 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     if (!owner && def.partial)
       while (qualifier_start > start && tokens[qualifier_start - 1].is("::")) {
         --qualifier_start;
+        if (def.variable && action != Instantiation::Implicit &&
+            !qualifier_ids.empty() &&
+            qualifier_ids.back().second == qualifier_start) {
+          qualifier_start = qualifier_ids.back().first;
+          qualifier_ids.pop_back();
+          continue;
+        }
         if (qualifier_start == start || !tokens[qualifier_start - 1].id() ||
             keyword(tokens[qualifier_start - 1].text))
           break;
@@ -2818,7 +2834,11 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
                                    member_qual_size);
     return;
   }
-  if (action != Instantiation::Implicit && (def.alias || def.variable))
+  if (action != Instantiation::Implicit && def.variable) {
+    instantiate_variable(def, action);
+    return;
+  }
+  if (action != Instantiation::Implicit && def.alias)
     diagnostic(loc, "unsupported explicit instantiation",
                "E.template.instantiation");
   // A concrete class specialization supplies the declaration of an
@@ -3644,7 +3664,7 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
 Expr Parser::apply_variable(const Template &def, Loc loc,
                             TemplateArguments args, const Parser &use,
                             unsigned site, TemplateInstance *instance,
-                            bool completing) {
+                            bool completing, Instantiation kind) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   SemanticEvent query(
@@ -3703,18 +3723,36 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     return literal(loc, query.satisfied(value), K::Bool);
   }
   auto existing = ctx.globals.find(key);
+  auto &binding_info = ctx.variable_instances[key];
+  auto &actual = binding_info.instance;
+  if (!binding_info.primary) {
+    binding_info.primary = &def;
+    actual = template_instance(def, p.scopes.back());
+  }
+  if (kind != Instantiation::Implicit && !actual.explicit_specialization) {
+    check_instantiation(actual.instantiation, kind, loc);
+    actual.instantiation = kind;
+  }
+  // A prior extern template suppresses implicit emission even when a
+  // definition subsequently completes the primary in this translation unit.
+  bool complete =
+      kind == Instantiation::Definition ||
+      (completing && actual.instantiation != Instantiation::Declaration);
   bool cached = existing != ctx.globals.end() &&
-                !(completing && existing->second->external);
-  TemplateInstance local;
-  if (!cached || instance)
-    (instance ? *instance : local) = template_instance(def, p.scopes.back());
+                !(complete && existing->second->external);
+  if (instance)
+    *instance = actual;
   if (query)
     query.row()["instance"] = key;
   if (!cached) {
     p.local_specialization = p.scopes.back().local_arguments;
-    auto choice =
-        p.select_specialization(def, instance ? *instance : local, key, loc);
+    auto choice = p.select_specialization(def, actual, key, loc);
     auto &selected = choice ? *choice->first : def;
+    actual.from_primary = !choice;
+    actual.explicit_specialization = selected.explicit_specialization;
+    if (actual.explicit_specialization)
+      actual.instantiation = Instantiation::Implicit;
+    p.local_specialization |= def.unit_local || selected.unit_local;
     if (query) {
       query.row()["selected"] = selected.loc.json();
       query.row()["selection"] = !choice                   ? "primary"
@@ -3744,8 +3782,9 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         bool unit_local =
             selected.scope.contains("__anonymous") || p.local_specialization;
         v->constant = true;
-        v->inline_storage = vp.is_inline && !unit_local;
-        v->is_static = !v->inline_storage;
+        v->inline_storage =
+            !unit_local && (!actual.explicit_specialization || vp.is_inline);
+        v->is_static = unit_local;
         v->symbol = v->object_symbol(ctx);
         p.initialize_constant(*v, init,
                               vp.value->direct_init && !vp.type.deduced());
@@ -3769,10 +3808,10 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         throw;
       }
     }
-    if (selected.forward && ctx.globals.contains(key) &&
-        ctx.globals.at(key)->external)
-      ctx.waiting.variables[&selected].push_back(
-          {&def, instance ? *instance : std::move(local), loc});
+    if (selected.forward &&
+        actual.instantiation != Instantiation::Declaration &&
+        ctx.globals.contains(key) && ctx.globals.at(key)->external)
+      ctx.waiting.variables[&selected].push_back({&def, actual, loc});
   }
   if (!ctx.globals.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
@@ -3780,11 +3819,6 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
   remember();
   query.entity(v);
   query.finish(cached ? "cached" : "instantiated");
-  if (!v->external && !v->inline_storage) {
-    v->is_static = true;
-    if (v->image)
-      v->image->local = true;
-  }
   return ctx.use(v, loc);
 }
 // Expansion can move the declarator. A name in an attribute or an

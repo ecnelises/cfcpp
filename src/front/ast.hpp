@@ -725,6 +725,12 @@ struct TemplateInstance {
   // Full class specializations bind to the primary's canonical type.
   Template *explicit_class = nullptr;
 };
+// Storage and decoration share the same binding, including the primary's
+// default arguments when a partial specialization supplies the initializer.
+struct VariableInstance {
+  const Template *primary = nullptr;
+  TemplateInstance instance;
+};
 enum class TemplateKind { Type, Variable, Concept, Function };
 struct TemplateParam {
   string name;
@@ -1064,6 +1070,7 @@ struct Context {
   std::unordered_map<Ty, PendingMemberClass> pending_member_classes;
   std::unordered_map<const Template *, ClassMembers> class_members;
   std::unordered_map<Ty, TemplateInstance> instances;
+  Map<VariableInstance> variable_instances;
   Map<string> namespace_alias;
   std::unordered_set<string> namespaces;
   Map<vector<string>> inline_namespaces;

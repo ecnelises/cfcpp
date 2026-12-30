@@ -288,6 +288,15 @@ ir::Data static_storage(const Variable &v) {
 }
 
 namespace {
+// An extern instantiation may still have a definition available for
+// deduction and constant evaluation. Only its provider emits storage,
+// initialization and destruction.
+bool extern_instantiation(const Context &ctx, const Variable &v) {
+  auto it = ctx.variable_instances.find(v.name);
+  return it != ctx.variable_instances.end() &&
+         it->second.instance.instantiation == Instantiation::Declaration;
+}
+
 void add_globals(Context &ctx, ir::Module &module, bool complete) {
   module.data = ctx.strings;
   emit_exceptions(ctx, module, !complete);
@@ -341,7 +350,8 @@ void add_globals(Context &ctx, ir::Module &module, bool complete) {
   };
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding ||
-        (complete && (v.imported || ctx.dll_imports.contains(v.symbol))))
+        (complete && (v.imported || ctx.dll_imports.contains(v.symbol) ||
+                      extern_instantiation(ctx, v))))
       continue;
     if (complete && ctx.reflections && ctx.reflections->active &&
         consteval_only(v.type))
@@ -1123,7 +1133,7 @@ ir::Module lower_unit(Context &ctx) {
   Vars begin, end, thread_begin, thread_end;
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding || v.imported ||
-        ctx.dll_imports.contains(v.symbol))
+        ctx.dll_imports.contains(v.symbol) || extern_instantiation(ctx, v))
       continue;
     if (ctx.reflections && ctx.reflections->active && consteval_only(v.type))
       continue;
@@ -1220,6 +1230,10 @@ ir::Module lower(Context &ctx) {
   for (auto &f : ctx.functions)
     if (f.instantiation == Instantiation::Definition && !f.immediate)
       roots.push_back(f.symbol);
+  for (const auto &[key, binding] : ctx.variable_instances)
+    if (binding.instance.instantiation == Instantiation::Definition)
+      if (auto it = ctx.globals.find(key); it != ctx.globals.end())
+        roots.push_back(it->second->symbol);
   auto used = ir::select_definitions(module, ir::DefinitionScope::Unit, roots);
   bool storage = std::ranges::any_of(ctx.functions, [&](const Function &f) {
     return f.loc.file == "<implicit>" && used.contains(f.symbol);

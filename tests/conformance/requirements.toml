@@ -8955,3 +8955,97 @@ claim = "Match a static member variable template of a class template through its
 support = "partial"
 positive = ["templates/variable-template-merge-nested", "templates/variable-template-merge-nested-type", "templates/variable-template-merge-nested-both"]
 boundary = ["templates/variable-template-merge-nested-use"]
+
+[variable-instantiation-state]
+clause = "temp.explicit"
+claim = "Match a variable template-id, keep repeated declarations separate from the one explicit definition and reject conflicting requests."
+support = "partial"
+positive = ["templates/variable-instantiation-definition", "templates/variable-instantiation-extern-first", "templates/variable-instantiation-repeated-declaration"]
+negative = ["diagnostics/variable-instantiation-repeated-definition", "diagnostics/variable-instantiation-extern-after-definition", "diagnostics/variable-instantiation-object", "diagnostics/variable-instantiation-absent", "diagnostics/variable-instantiation-template-id"]
+boundary = ["templates/variable-instantiation-no-use", "templates/variable-instantiation-declaration", "templates/variable-instantiation-after-use", "templates/variable-instantiation-independent"]
+
+[variable-instantiation-declarator]
+clause = "temp.explicit"
+claim = "Compare the explicit declaration against the substituted object type and reject initializers, multiple declarators and disallowed specifiers."
+support = "partial"
+positive = ["templates/variable-instantiation-alias", "templates/variable-instantiation-inline-primary", "templates/variable-instantiation-static-primary"]
+negative = ["diagnostics/variable-instantiation-initializer", "diagnostics/variable-instantiation-type", "diagnostics/variable-instantiation-inline", "diagnostics/variable-instantiation-static", "diagnostics/variable-instantiation-constexpr", "diagnostics/variable-instantiation-storage", "diagnostics/variable-instantiation-multiple", "diagnostics/variable-instantiation-block"]
+boundary = ["templates/variable-instantiation-zero", "templates/variable-instantiation-constinit"]
+
+[variable-instantiation-forward]
+clause = "temp.explicit"
+claim = "Track outstanding explicit definitions independently of extern instantiations and check for a missing definition at the end of the unit."
+support = "partial"
+positive = ["templates/variable-instantiation-forward-extern", "templates/variable-instantiation-forward-definition"]
+negative = ["diagnostics/variable-instantiation-undefined", "diagnostics/variable-instantiation-internal", "diagnostics/variable-instantiation-conflicting-declaration"]
+boundary = ["templates/variable-instantiation-declaration-only", "templates/variable-instantiation-address"]
+
+[variable-instantiation-arguments]
+clause = "temp.explicit"
+claim = "Bind explicit and defaulted type arguments, constant arguments and packs before checking constraints and selecting variable template specializations."
+support = "partial"
+positive = ["templates/variable-instantiation-default", "templates/variable-instantiation-value", "templates/variable-instantiation-pack", "templates/variable-instantiation-partial", "templates/variable-instantiation-constrained"]
+negative = ["diagnostics/variable-instantiation-primary-type", "diagnostics/variable-instantiation-constraint", "diagnostics/variable-instantiation-arity"]
+boundary = ["templates/variable-instantiation-partial-type"]
+
+[variable-instantiation-specialization]
+clause = "temp.expl.spec"
+claim = "Keep a preceding explicit variable specialization effective and diagnose a specialization that arrives after an instantiation."
+support = "partial"
+positive = ["templates/variable-instantiation-specialized", "templates/variable-instantiation-specialized-extern"]
+negative = ["diagnostics/variable-instantiation-after-declaration", "diagnostics/variable-instantiation-after-definition"]
+boundary = ["templates/variable-instantiation-specialized-repeat"]
+
+[variable-instantiation-deferred]
+clause = "temp.inst"
+claim = "Skip nonessential initializers under extern template, while retaining the deductions and constant evaluations needed to declare and use the variable."
+support = "partial"
+positive = ["templates/variable-instantiation-deferred", "templates/variable-instantiation-deferred-pointer", "templates/variable-instantiation-deferred-partial", "templates/variable-instantiation-deleted-default"]
+negative = ["diagnostics/variable-instantiation-definition-initializer", "diagnostics/variable-instantiation-deduction-initializer"]
+boundary = ["templates/variable-instantiation-deferred-array", "templates/variable-instantiation-constant-extern", "templates/variable-instantiation-constant-class"]
+
+[variable-instantiation-type]
+clause = "temp.explicit"
+claim = "Substitute references, deduced and dependent types and retain cv-qualification on explicit instantiations."
+support = "partial"
+positive = ["templates/variable-instantiation-reference", "templates/variable-instantiation-pointer", "templates/variable-instantiation-constant", "templates/variable-instantiation-deduced", "templates/variable-instantiation-dependent", "templates/variable-instantiation-deduced-pointer", "templates/variable-instantiation-aggregate", "templates/variable-instantiation-array-reference", "templates/variable-instantiation-function-pointer"]
+negative = ["diagnostics/variable-instantiation-cv", "diagnostics/variable-instantiation-undeduced", "diagnostics/variable-instantiation-missing-thread-local", "diagnostics/variable-instantiation-added-thread-local"]
+boundary = ["templates/variable-instantiation-deduced-pointer-extern", "templates/variable-instantiation-inline-constant", "templates/variable-instantiation-thread-local"]
+
+[variable-instantiation-array]
+clause = "temp.explicit"
+claim = "Retain array dimensions after the template-id and allow the written declaration to omit only the outermost bound."
+support = "partial"
+positive = ["templates/variable-instantiation-array", "templates/variable-instantiation-array-dependent", "templates/variable-instantiation-array-default", "templates/variable-instantiation-array-partial"]
+negative = ["diagnostics/variable-instantiation-array-conflict"]
+boundary = ["templates/variable-instantiation-array-unbounded", "templates/variable-instantiation-array-argument", "templates/variable-instantiation-array-multidimensional"]
+
+[variable-instantiation-scope]
+clause = "temp.explicit"
+claim = "Resolve namespace and alias qualifiers of explicitly instantiated variable templates and check the enclosing namespace."
+support = "partial"
+positive = ["templates/variable-instantiation-namespace", "templates/variable-instantiation-within", "templates/variable-instantiation-namespace-alias", "templates/variable-instantiation-nested"]
+negative = ["diagnostics/variable-instantiation-unrelated"]
+boundary = ["templates/variable-instantiation-inline-namespace"]
+
+[variable-instantiation-member]
+clause = "temp.explicit"
+claim = "Resolve explicit instantiations of static member variable templates, preserving the owner, access and out-of-class definition."
+support = "partial"
+positive = ["templates/variable-instantiation-member", "templates/variable-instantiation-member-definition", "templates/variable-instantiation-member-constant", "templates/variable-instantiation-member-extern", "templates/variable-instantiation-member-namespace"]
+negative = ["diagnostics/variable-instantiation-member-type", "diagnostics/variable-instantiation-member-missing"]
+boundary = ["templates/variable-instantiation-member-private", "templates/variable-instantiation-member-alias", "templates/variable-instantiation-member-class-template"]
+
+[variable-instantiation-odr]
+clause = "basic.def.odr"
+claim = "Preserve a single address and initializer for externally linked variable template instances, with separate storage for internal linkage."
+support = "partial"
+positive = ["templates/variable-instantiation-units-shared", "templates/variable-instantiation-units-partial", "templates/variable-instantiation-units-init", "templates/variable-instantiation-units-member"]
+boundary = ["templates/variable-instantiation-units-constant", "templates/variable-instantiation-units-local", "templates/variable-instantiation-units-tls"]
+
+[variable-instantiation-units]
+clause = "temp.explicit"
+claim = "Emit a requested definition even without a local use and bind independently compiled uses to the provider."
+support = "partial"
+positive = ["templates/variable-instantiation-units-explicit", "templates/variable-instantiation-units-decl", "templates/variable-instantiation-units-qualified", "templates/variable-instantiation-units-args", "templates/variable-instantiation-units-array", "templates/variable-instantiation-units-ref", "templates/variable-instantiation-units-memberdef"]
+boundary = ["templates/variable-instantiation-units-before", "templates/variable-instantiation-units-tlsdef", "templates/variable-instantiation-units-deduced", "templates/variable-instantiation-units-delayed"]

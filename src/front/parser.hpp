@@ -759,6 +759,7 @@ class Parser {
   bool encloses_namespace(string_view target_scope) const;
   unsigned enclosing_template_heads(const Record *record) const;
   void instantiate_record(Instantiation kind, Loc loc);
+  void instantiate_variable(const Template &written, Instantiation kind);
   void instantiate_definition(Function &target, Instantiation kind, Loc loc);
   Instantiation written_instantiation = Instantiation::Implicit;
   bool written_qualified = false;
@@ -862,7 +863,8 @@ class Parser {
   Expr apply_variable(const Template &def, Loc loc, TemplateArguments args,
                       const Parser &use, unsigned site,
                       TemplateInstance *instance = nullptr,
-                      bool completing = false);
+                      bool completing = false,
+                      Instantiation kind = Instantiation::Implicit);
   Ty decltype_specifier();
   size_t following_scope(size_t first) const;
   bool followed_by_scope() const { return following_scope(0) != 0; }

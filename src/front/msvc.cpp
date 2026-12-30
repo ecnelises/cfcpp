@@ -838,7 +838,18 @@ struct Decoration {
   }
 
   void data_name(const Variable &v) {
-    scope(v.name);
+    if (auto it = ctx.variable_instances.find(v.name);
+        it != ctx.variable_instances.end()) {
+      const auto &binding = it->second;
+      Decoration inner{ctx, "?$"};
+      inner.home = home;
+      inner.identifier(unqualified(binding.primary->name));
+      inner.template_arguments(*binding.primary, binding.instance);
+      valid &= inner.valid;
+      component(inner.out);
+      scope(scope_of(v.name));
+    } else
+      scope(v.name);
     out += !v.owner                        ? '3'
            : v.access == Access::Public    ? '2'
            : v.access == Access::Protected ? '1'

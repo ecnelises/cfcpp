@@ -1148,7 +1148,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     bool qualified = global && !scope_of(d.name).empty();
     if (data_specialization)
       specialize_static(name, d.loc);
-    if (global && !field && spec.is_static) {
+    if (global && !field && spec.is_static &&
+        !(owner && specialization == name)) {
       auto it = ctx.globals.find(name);
       if (it != ctx.globals.end() && !it->second->is_static)
         diagnostic(d.loc,
@@ -1160,6 +1161,11 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       check_access(qualified && data != ctx.globals.end() ? data->second->owner
                                                           : nullptr);
     }
+    const TemplateInstance *variable_instance = nullptr;
+    if (global && specialization == name)
+      if (auto it = ctx.variable_instances.find(name);
+          it != ctx.variable_instances.end())
+        variable_instance = &it->second.instance;
     bool member_template = global && owner && specialization == name;
     bool unit_local =
         global && (ns.contains("__anonymous") || local_specialization ||
@@ -1282,6 +1288,13 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                           (v->block_static && fn && fn->weak);
       if (global && !field && v->owner && external_member)
         v->inline_storage = true;
+      // Implicit and explicit instantiations have one shared definition
+      // across translation units. An explicit specialization follows
+      // ordinary object rules, including its own inline specifier.
+      if (variable_instance) {
+        v->is_static = false;
+        v->inline_storage |= !variable_instance->explicit_specialization;
+      }
       if (unit_local) {
         v->inline_storage = false;
         v->is_static = true;
@@ -1351,7 +1364,15 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                       !specialization.empty() && !v->type->placeholder() &&
                       v->type->k != K::Deduced &&
                       (!v->type->ref() || !v->type->elem->placeholder());
-    v->external |= delay_data;
+    // An explicit instantiation declaration need not instantiate the
+    // initializer. Retain it for deduction and constant evaluation.
+    bool extern_instance =
+        variable_instance &&
+        variable_instance->instantiation == Instantiation::Declaration &&
+        !spec.constant && !d.type->placeholder() && d.type->k != K::Deduced &&
+        !(d.type->ptr() && d.type->elem->placeholder()) && !d.type->ref() &&
+        !(d.type->is_const && (d.type->integral() || d.type->k == K::Enum));
+    v->external |= delay_data || extern_instance;
     if (!v->external)
       complete_class(d.type, d.loc);
     if (!member) {
@@ -1420,6 +1441,12 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                       unit_local || (v->is_static && !v->owner),
                       v->thread_storage);
     };
+    if (extern_instance) {
+      check_dll();
+      if (equal || direct)
+        capture_initializer(v->loc, false, equal);
+      continue;
+    }
     if (delay_data) {
       check_dll();
       Tokens source(tokens.begin() + declaration_start,

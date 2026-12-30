@@ -164,6 +164,12 @@ void Parser::register_explicit_specialization(Template &def, unsigned heads) {
         Template::VariableSpecialization{std::move(key), std::move(args.args)});
     declarations.push_back(&def);
     publish(def.name, nullptr, nullptr, nullptr, &def);
+    // A specialization is an ordinary definition in its own translation
+    // unit. It may have no users here and still supply another object's
+    // reference to this specialization.
+    apply_variable(*primary, def.loc,
+                   TemplateArguments(def.explicit_variable->arguments), *this,
+                   0);
     return;
   }
   auto type = binding.name_class(*primary, key, def.loc);
@@ -465,7 +471,6 @@ Function *Parser::specialization_target(const Function &current,
                "E.except.spec");
   return target;
 }
-namespace {
 void check_instantiation(Instantiation previous, Instantiation next, Loc loc) {
   if (previous == Instantiation::Definition)
     fail(loc,
@@ -474,7 +479,56 @@ void check_instantiation(Instantiation previous, Instantiation next, Loc loc) {
              : "extern template follows an explicit instantiation definition",
          "E.template.instantiation");
 }
-} // namespace
+
+void Parser::instantiate_variable(const Template &written, Instantiation kind) {
+  auto loc = written.loc;
+  auto invalid = [&](const string &why) {
+    diagnostic(loc, why + " '" + written.name + "'",
+               "E.template.instantiation");
+  };
+  if (!written.partial)
+    invalid("explicit instantiation requires a variable template-id for");
+  const Template *primary = nullptr;
+  for (auto candidate : nominable_templates(written.name)) {
+    if (candidate->kind() != TemplateKind::Variable || candidate->partial ||
+        candidate->owner != written.owner)
+      continue;
+    if (primary)
+      invalid("ambiguous variable template");
+    primary = candidate;
+  }
+  if (!primary)
+    invalid("no matching variable template");
+  if (!encloses_namespace(primary->scope))
+    invalid("explicit instantiation outside the enclosing namespace of");
+  if (kind == Instantiation::Declaration && primary->unit_local)
+    invalid("extern template names an internal linkage variable");
+
+  // Parse the written type at the point of instantiation. Substitution
+  // below instead uses the primary's lookup context and the selected
+  // specialization's declaration.
+  SpecializationDeclarator access{specialization_declarator};
+  Parser form(ctx, written.body);
+  form.ns = scope_name();
+  form.scopes = scopes;
+  form.specialization_declarator = true;
+  Spec spec;
+  auto type = form.specifiers(spec, SpecifierUse::Declaration, true);
+  auto d = form.declarator(type);
+  if (spec.external || spec.is_static || spec.inline_decl || spec.constant ||
+      spec.immediate || spec.friend_decl || spec.mutable_field || d.function ||
+      !form.take(";") || !form.done())
+    invalid("invalid explicit instantiation of");
+  auto v = apply_variable(*primary, loc, written.pattern, *this, 0, nullptr,
+                          false, kind)
+               ->var;
+  bool incomplete_array = d.type->array() && !d.type->count &&
+                          v->type->array() && d.type->elem == v->type->elem;
+  if (d.type != v->type && !incomplete_array)
+    invalid("type does not match variable template");
+  if (spec.thread_storage != v->thread_storage)
+    invalid("thread_local does not match variable template");
+}
 
 void Parser::instantiate_definition(Function &target, Instantiation kind,
                                     Loc loc) {

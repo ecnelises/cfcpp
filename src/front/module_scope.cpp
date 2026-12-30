@@ -720,6 +720,19 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     pending.bodies.queued.clear();
     ctx.deferred_instantiations = &pending.bodies;
   };
+  auto finish = [&] {
+    // [temp.explicit] A variable template definition may follow the
+    // explicit instantiation. Only a still pending definition request
+    // needs a diagnostic at the end of the translation unit.
+    for (const auto &[pattern, uses] : ctx.waiting.variables)
+      for (const auto &use : uses)
+        if (use.instance.instantiation == Instantiation::Definition)
+          fail(use.loc,
+               "explicit instantiation requires a definition of '" +
+                   pattern->name + "'",
+               "E.template.instantiation");
+    finish_immediate_signatures(ctx);
+  };
   if (root.directives.empty()) {
     UnitInstantiations pending{{}, ctx.deferred_instantiations};
     Parser parser(ctx, root.tokens);
@@ -727,7 +740,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       parser.definitions = &definitions;
     parser.translation_unit();
     instantiate(parser, pending);
-    finish_immediate_signatures(ctx);
+    finish();
     if (parser.definitions)
       definitions.finish_unit(ctx);
     return;
@@ -885,7 +898,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     return views.emplace(&unit, std::move(scope.published)).first->second;
   };
   parse(parse, root);
-  finish_immediate_signatures(ctx);
+  finish();
   if (opt.track_definitions())
     definitions.finish_unit(ctx);
 }

@@ -796,6 +796,10 @@ int Lower::value(Expr e) {
   // An identity use still goes through place() and needs a binding.
   if (e->kind == N::Name && e->var->folded &&
       (eval || e->var->storage == Storage::Enumerator ||
+       // A non-odr-use of a usable constant does not need the object
+       // provided by another translation unit under extern template.
+       (e->var->storage == Storage::Global && e->var->constant &&
+        ctx.variable_instances.contains(e->var->name)) ||
        (e->var->storage == Storage::Local && !e->var->binding &&
         !locals.contains(e->var)) ||
        (e->var->owner && e->var->storage == Storage::Global &&

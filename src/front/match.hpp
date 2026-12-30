@@ -212,6 +212,7 @@ vector<std::span<const Token>>
 split_argument_views(std::span<const Token> tokens);
 vector<Tokens> split_arguments(const Tokens &tokens);
 TemplateInstance template_instance(const Template &def, const Scope &binding);
+void check_instantiation(Instantiation previous, Instantiation next, Loc loc);
 Template &declare_specialization(Context &ctx, Ty type, const Loc &loc,
                                  bool forward);
 } // namespace cf::front
