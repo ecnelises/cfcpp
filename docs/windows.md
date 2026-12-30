@@ -871,6 +871,46 @@ positions and the 7,126,520 output bytes. The normal test keeps the
 upstream source and strict byte comparison. These runs cover selected
 tools and generators. A complete LLVM build remains open.
 
+## Configuring LLVM with CMake and Ninja
+
+[llvm_cmake.py](../tests/llvm_cmake.py) configures the unmodified LLVM
+source tree in a fresh build directory. It uses the
+[cfcpp toolchain](../cmake/cfcpp.cmake) for C++ and cl for C. The second
+configuration uses cl for both languages. Run in an x64 Developer
+PowerShell with the Windows SDK, CMake and Ninja on the path. Both
+builds must use the same checkout.
+
+```powershell
+$tree = "../llvm/llvm-project"
+$tools = "llvm-min-tblgen", "llvm-tblgen", "llvm-cxxfilt", "llvm-undname"
+python -B tests/llvm_cmake.py --source $tree --build build-win/llvm-cf --bin build-win/bin
+python -B tests/llvm_cmake.py --source $tree --build build-win/llvm-cl --reference
+cmake --build build-win/llvm-cf --parallel 2 --target $tools
+cmake --build build-win/llvm-cl --parallel 2 --target $tools
+python -B tests/llvm_cmake_check.py --build build-win/llvm-cf --reference build-win/llvm-cl --suite base --json build-win/llvm-base.json
+```
+
+The profile targets X86 on Windows x64 with the Microsoft ABI, C++20,
+RTTI and exceptions. Both trees use Release with assertions off. The
+cfcpp build uses `-O0 -DNDEBUG` by default. The reference uses the
+project's cl optimization flags. The profile disables DIA, compression
+libraries, the LTO and remarks shared libraries, benchmarks and the LLVM
+test suite. The [project include](../tests/llvm_project.cmake) separates
+cl C flags from C++ flags and supplies `cpuid.h` to `Host.cpp` only.
+LLVM's configuration probe detected the atomic builtins. The C++ flags
+select the GNU atomic interface and append the installed SDK search
+paths after cfcpp's own headers.
+
+On LLVM `f26360f2` with driver SHA-256 prefix `d725eea7acc5`, all 39 command comparisons
+matched cl. The two TableGen tools accounted for four each, llvm-cxxfilt
+for 15 and llvm-undname for 16, including 1,296 names in seven modes.
+Each TableGen tool also reproduced 32 generated files. A separate
+X86 generator run using a Debug build with assertions off still differed on GlobalISel as described above.
+The original C build warned about GNU section flags. The project
+include now translates those switches to `/Gy` and `/Gw` for cl.
+A fresh configuration with driver `fd4947c034a8` rebuilt the five C objects,
+`Atomic.cpp` and `SmallVector.cpp` with this adjustment.
+
 ## Assembling and inspecting LLVM outputs
 
 For the additional consumers use an X86-only Release x64 configuration.

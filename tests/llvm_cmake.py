@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Configure upstream LLVM with cl for C and either cfcpp or cl for C++."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+from llvm_objects import sdk_flags
+from llvm_windows import checksum
+
+
+def configure(source, build, compiler, standard, opt):
+    root = Path(__file__).resolve().parents[1]
+    command = [
+        "cmake", "-S", source / "llvm", "-B", build, "-G", "Ninja",
+        "-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_STANDARD=" + str(standard),
+        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
+        "-DLLVM_HOST_TRIPLE=x86_64-pc-windows-msvc", "-DLLVM_TARGETS_TO_BUILD=X86",
+        "-DLLVM_ENABLE_RTTI=ON", "-DLLVM_ENABLE_EH=ON", "-DLLVM_ENABLE_ASSERTIONS=OFF",
+        "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
+        "-DLLVM_ENABLE_WARNINGS=OFF", "-DLLVM_ENABLE_DIA_SDK=OFF",
+        "-DLLVM_ENABLE_ZLIB=OFF", "-DLLVM_ENABLE_ZSTD=OFF",
+        # These DLLs require a linker export file and a Windows driver
+        # classification outside the supported static tool configuration.
+        "-DLLVM_TOOL_LTO_BUILD=OFF", "-DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF",
+    ]
+    if compiler is None:
+        command.append("-DCMAKE_CXX_COMPILER=cl")
+    else:
+        target = "x86_64-windows-msvc"
+        flags = ["--target=" + target, "-O" + str(opt), "-DGNU_ATOMICS=1", *sdk_flags(target)]
+        command.extend([
+            "--toolchain", root / "cmake/cfcpp.cmake",
+            "-DCMAKE_PROJECT_LLVM_INCLUDE=" + (root / "tests/llvm_project.cmake").as_posix(),
+            "-DCMAKE_CXX_COMPILER=" + compiler.as_posix(),
+            "-DCMAKE_CXX_FLAGS=" + subprocess.list2cmdline(flags),
+            "-DCMAKE_CXX_FLAGS_RELEASE=-DNDEBUG",
+        ])
+        print(compiler, checksum(compiler), flush=True)
+    env = dict(os.environ, CMAKE_NINJA_FORCE_RESPONSE_FILE="ON")
+    subprocess.run(command, check=True, timeout=1200, env=env)
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+    if "LLVM_HAS_ATOMICS:INTERNAL=1" not in cache:
+        raise RuntimeError("LLVM did not detect working atomic builtins")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True, help="llvm-project checkout")
+    parser.add_argument("--build", type=Path, required=True, help="separate Ninja build directory")
+    parser.add_argument("--bin", type=Path, default=Path("build-win/bin"))
+    parser.add_argument("--reference", action="store_true", help="configure a separate cl build")
+    parser.add_argument("--standard", type=int, choices=(20, 23, 26), default=20)
+    parser.add_argument("--opt", type=int, choices=(0, 2), default=0)
+    args = parser.parse_args()
+    if os.name != "nt":
+        parser.error("use an x64 Visual Studio developer shell on Windows")
+    compiler = None if args.reference else (args.bin / "cfcpp.exe").resolve(strict=True)
+    configure(args.source.resolve(strict=True), args.build.resolve(), compiler, args.standard, args.opt)

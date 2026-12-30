@@ -275,6 +275,10 @@ def exercise_filecheck(args, builds):
     for build in builds:
         lib = build.library("FileCheck", build.compile_component("FileCheck"))
         checks.append(build.program("FileCheck", component="utils/FileCheck", libraries=[lib]))
+    return check_filecheck(args, checks)
+
+
+def check_filecheck(args, checks):
     records = []
     files = set()
     for path, number, status, flags, merge, prefix in check_directives(args.source):

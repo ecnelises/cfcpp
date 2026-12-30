@@ -174,7 +174,7 @@ def compare_tools(builds, report, program, cases):
     print(program, len(observations), "invocations matched", flush=True)
 
 
-def check_tablegen(args, builds, report, program):
+def exercise_tablegen(builds, report, program):
     record = b"class Base<int N> { int V = !add(N, 2); } def Answer : Base<40>;\n"
     compare_tools(builds, report, program, [
         (["--help"], None, 0),
@@ -182,6 +182,10 @@ def check_tablegen(args, builds, report, program):
         (["-dump-json"], record, 0),
         (["-print-records"], b"def D; def D;\n", 1),
     ])
+
+
+def check_tablegen(args, builds, report, program):
+    exercise_tablegen(builds, report, program)
     check_generators(args, builds, report, program)
 
 
@@ -220,6 +224,10 @@ def check_cxxfilt(builds, report):
         flags = [] if build.driver else ["/Zc:preprocessor"]
         main = build.compile_component("llvm-cxxfilt", prepend=[tool, *headers], extra=flags)
         build.link("llvm-cxxfilt", main, libraries=[options, target])
+    exercise_cxxfilt(builds, report)
+
+
+def exercise_cxxfilt(builds, report):
     corpus = b"_Z3fooi plain _ZN3Box3getEv\n\n__Z4workv\n_ZN1AplEi, _ZN1AD1Ev\n"
     cases = [([flag], corpus, 0) for flag in
              ("--quote", "--types", "--strip-underscore", "--no-strip-underscore",
