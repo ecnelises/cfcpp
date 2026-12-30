@@ -3200,6 +3200,7 @@ void Parser::function_body(Function *f) {
                              : member_default(field, loc);
             if (!value)
               value = default_initialize(field->type, loc);
+            check_member_binding(field, value, loc);
             args.push_back(value);
           }
           auto inner =

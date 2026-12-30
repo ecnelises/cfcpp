@@ -1,6 +1,7 @@
 #include "front/character.hpp"
 #include "front/parser.hpp"
 #include "front/partial.hpp"
+#include "front/temporary.hpp"
 #include <algorithm>
 #include <bit>
 #include <climits>
@@ -76,6 +77,8 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
     auto init = f->has_initializer()
                     ? body.default_at(body.member_default(f), r.loc, r.name)
                     : body.default_initialize(f->type, loc);
+    if (!unevaluated && !discarded_use)
+      check_member_binding(f, init, loc);
     if (r.is_union)
       result->var = f;
     result->children.push_back(init);

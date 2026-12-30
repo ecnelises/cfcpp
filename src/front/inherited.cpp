@@ -1,4 +1,5 @@
 #include "front/parser.hpp"
+#include "front/temporary.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -122,6 +123,8 @@ Expr Parser::invoke_constructor(Record &target, Function *ctor, Args args,
         part = p.default_at(p.member_default(field), r.loc, r.name);
       else
         part = p.default_initialize(field->type, loc);
+      if (!unevaluated && !discarded_use)
+        check_member_binding(field, part, loc);
       init->children.push_back(part);
     }
     return init;

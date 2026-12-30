@@ -46,31 +46,6 @@ void check_fallthrough(Expr node, bool next_case = false) {
   for (auto child : node->children)
     check_fallthrough(child, next_case);
 }
-
-// [stmt.return]/6 (P2748R5): Detect when a return expression binds a
-// returned reference directly to a temporary object or its subobject.
-bool binds_to_temporary(Expr e) {
-  if (!e)
-    return false;
-  if (auto source = projected_object(e))
-    return binds_to_temporary(source);
-  switch (e->kind) {
-  case N::Construct:
-    return (!e->fn && e->text == "temporary") || !e->lvalue;
-  case N::Init:
-    return !e->lvalue;
-  case N::Call:
-  case N::Indirect:
-    return !e->lvalue && !e->xvalue;
-  case N::Conditional:
-    return (e->lvalue || e->xvalue) &&
-           (binds_to_temporary(e->arg(1)) || binds_to_temporary(e->arg(2)));
-  case N::Binary:
-    return e->text == "," && binds_to_temporary(e->arg(1));
-  default:
-    return false;
-  }
-}
 } // namespace
 
 // [expr.prim.id.unqual] Only the complete operand can be move-eligible.

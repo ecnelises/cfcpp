@@ -9384,3 +9384,19 @@ support = "partial"
 positive = ["language/aggregate-binding-list", "language/aggregate-binding-list-ref", "language/aggregate-binding-list-thread", "language/aggregate-binding-list-constant", "language/aggregate-binding-list-nested", "language/aggregate-binding-list-class", "language/aggregate-binding-list-elements"]
 negative = ["diagnostics/aggregate-binding-list-runtime"]
 boundary = ["language/aggregate-binding-local-list", "language/aggregate-binding-list-constant-ref"]
+
+[reference-constructor-temporary]
+clause = "class.base.init"
+claim = "Reject a constructor's mem-initializer when a reference member would bind to a temporary or its subobject."
+support = "partial"
+positive = ["language/ctor-binding-lvalue", "language/ctor-binding-function"]
+negative = ["diagnostics/ctor-binding-parens", "diagnostics/ctor-binding-braces", "diagnostics/ctor-binding-member", "diagnostics/ctor-binding-conditional", "diagnostics/ctor-binding-cast", "diagnostics/ctor-binding-implicit", "diagnostics/ctor-binding-rvalue", "diagnostics/ctor-binding-base", "diagnostics/ctor-binding-bit-field", "diagnostics/ctor-binding-prvalue", "diagnostics/ctor-binding-array"]
+boundary = ["language/ctor-binding-conversion"]
+
+[reference-constructor-default]
+clause = "class.base.init"
+claim = "Check default member initializers only when selected by a constructor and instantiate the relevant constructor bodies lazily."
+support = "partial"
+positive = ["language/ctor-binding-override", "language/ctor-binding-default-lvalue"]
+negative = ["diagnostics/ctor-binding-implicit-default", "diagnostics/ctor-binding-defaulted", "diagnostics/ctor-binding-user-written", "diagnostics/ctor-binding-inherited", "diagnostics/ctor-binding-instantiated"]
+boundary = ["language/ctor-binding-aggregate", "language/ctor-binding-designated", "language/ctor-binding-unused", "language/ctor-binding-unselected"]

@@ -45,6 +45,41 @@ inline Expr projected_object(Expr e, ProjectionPath *path = nullptr) {
   return nullptr;
 }
 
+// [stmt.return], [class.base.init] A conversion can introduce the
+// temporary even if the written expression denotes an existing object.
+inline bool binds_to_temporary(Expr e) {
+  if (!e)
+    return false;
+  if (auto source = projected_object(e))
+    return binds_to_temporary(source);
+  switch (e->kind) {
+  case N::Construct:
+    return (!e->fn && e->text == "temporary") || !e->lvalue;
+  case N::Init:
+    return !e->lvalue;
+  case N::Call:
+  case N::Indirect:
+    return !e->lvalue && !e->xvalue;
+  case N::Conditional:
+    return (e->lvalue || e->xvalue) &&
+           (binds_to_temporary(e->arg(1)) || binds_to_temporary(e->arg(2)));
+  case N::Binary:
+    return e->text == "," && binds_to_temporary(e->arg(1));
+  default:
+    return false;
+  }
+}
+
+// Check the initializer actually selected by the constructor. A default
+// member initializer can be unused or used in a braced aggregate instead.
+inline void check_member_binding(Variable *field, Expr init, const Loc &loc) {
+  if (field->type->ref() && binds_to_temporary(init))
+    fail(loc,
+         "cannot bind reference member '" + field->name +
+             "' to a temporary in a constructor",
+         "E.ctor.temporary");
+}
+
 // Direct list initialization of an aggregate extends its reference
 // elements. Parenthesized reference elements expire at the end of the
 // full-expression. Only descend into the aggregate's own subobjects.

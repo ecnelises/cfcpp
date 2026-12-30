@@ -3,6 +3,7 @@
 #include "front/lower.hpp"
 #include "front/odr.hpp"
 #include "front/parser.hpp"
+#include "front/temporary.hpp"
 #include <algorithm>
 
 namespace cf::front {
@@ -82,6 +83,8 @@ Args Parser::member_prelude(Function *f, const Map<Expr> &init, Expr delegate,
         if (!value && field->type->ref())
           diagnostic(f->loc, "uninitialized reference member");
         if (value) {
+          check_member_binding(
+              field, value, init.contains(field->name) ? value->loc : f->loc);
           auto n = ctx.make(N::Decl, value->loc, nullptr, {value});
           n->var = field;
           prelude.push_back(n);
