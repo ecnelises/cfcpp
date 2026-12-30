@@ -104,9 +104,10 @@ Expr Parser::lambda() {
     auto host = lambda_host(t.loc, copy);
     capture(t, host->type->plain, host);
   };
+  auto enclosing = enclosing_locals();
   auto ordinary = [&](Token t, bool ref) {
     auto v = lookup(t.text);
-    if (!v ||
+    if (!v || enclosing.contains(v) ||
         (v->storage != Storage::Local && v->storage != Storage::Parameter &&
          !(owner && owner->lambda && owner->field(t.text) &&
            v->storage == Storage::Field)))
@@ -130,14 +131,19 @@ Expr Parser::lambda() {
     pop();
     mode = '&';
   }
-  if (mode && !fn)
-    diagnostic(start.loc, "nonlocal lambda cannot have a capture-default",
-               "E.lambda.capture");
+  auto require_capture_scope = [&](const Loc &loc) {
+    if (!fn && !in_default_member_initializer && !in_contract)
+      diagnostic(loc, "lambda capture outside a permitted scope",
+                 "E.lambda.capture");
+  };
+  if (mode)
+    require_capture_scope(start.loc);
   if (!is("]")) {
     if (mode)
       need(",");
     do {
       if (is("this") || (is("*") && is("this", 1))) {
+        require_capture_scope(peek().loc);
         bool copy = take("*");
         capture_this(pop(), copy);
         continue;
@@ -218,6 +224,7 @@ Expr Parser::lambda() {
           sub.template_depth = template_depth;
           sub.scopes = scopes;
           sub.in_contract = in_contract;
+          sub.in_default_member_initializer = in_default_member_initializer;
           sub.unevaluated = unevaluated;
           sub.specialization = specialization;
           sub.local_specialization = local_specialization;
@@ -260,6 +267,7 @@ Expr Parser::lambda() {
         auto type = ref ? ty.ref(init->type) : ty.decay(init->type);
         capture(name, type, initialize(type, init));
       } else {
+        require_capture_scope(name.loc);
         if (mode == (ref ? '&' : '='))
           diagnostic(name.loc, "redundant capture with this capture-default",
                      "E.lambda.capture");
@@ -394,18 +402,22 @@ Expr Parser::lambda() {
       if (v &&
           (v->storage == Storage::Local || v->storage == Storage::Parameter ||
            (owner && owner->lambda && owner->field(t.text) &&
-            v->storage == Storage::Field)))
-        ordinary(t, mode == '&');
-      else if (!closure.field("__cf_host") &&
-               (t.is("this") || (v && v->storage == Storage::Field) ||
-                (!v &&
-                 !std::ranges::any_of(
-                     scopes,
-                     [&](auto &scope) {
-                       return scope.using_functions.contains(t.text) ||
-                              scope.block_functions.contains(t.text);
-                     }) &&
-                 needs_object(t, host))))
+            v->storage == Storage::Field))) {
+        // An enclosing local class interrupts the reaching scope. Keep
+        // names for lookup below, but do not invent a capture just
+        // because a token might denote an automatic variable.
+        if (!enclosing.contains(v))
+          ordinary(t, mode == '&');
+      } else if (!closure.field("__cf_host") &&
+                 (t.is("this") || (v && v->storage == Storage::Field) ||
+                  (!v &&
+                   !std::ranges::any_of(
+                       scopes,
+                       [&](auto &scope) {
+                         return scope.using_functions.contains(t.text) ||
+                                scope.block_functions.contains(t.text);
+                       }) &&
+                   needs_object(t, host))))
         capture_this(t, false);
     }
   }
@@ -422,8 +434,11 @@ Expr Parser::lambda() {
       auto v = item.second;
       if (closure.field(item.first))
         return true;
-      if (v->storage == Storage::Local || v->storage == Storage::Parameter)
+      if (v->storage == Storage::Local || v->storage == Storage::Parameter) {
+        if (enclosing.contains(v) && !implicit_field(item.first))
+          return false;
         closure.lambda_bindings.try_emplace(item.first, v);
+      }
       return v->storage == Storage::Parameter || v->storage == Storage::Local ||
              v->storage == Storage::Field;
     });

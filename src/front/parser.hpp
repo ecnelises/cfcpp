@@ -156,6 +156,10 @@ class Parser {
   };
   vector<TypeAccess> *specifier_access = nullptr;
   Variable *self = nullptr;
+  // A member declaration can have a this parameter while parsing its
+  // trailing type or constraints. Only an initializer admits captures
+  // directly in class scope ([expr.prim.lambda.capture]).
+  bool in_default_member_initializer = false;
   bool c_link = false, linkage_spec = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
   string specialization;
@@ -455,6 +459,8 @@ class Parser {
   Expr source_location(Ty type, const Loc &loc, string function);
   Expr default_at(Expr init, const Loc &loc, string_view function);
   Expr default_initializer(Variable *v, const DelayedBody *saved = nullptr);
+  std::unordered_set<const Variable *> enclosing_locals() const;
+  void check_local_class_uses(Expr expr, Ty result, bool body);
   Expr instantiate_default(Variable *v, const Loc &use);
   Expr member_default(Variable *field, const Loc &use = {});
   Expr parameter_default(Variable *parameter, const Loc &use);

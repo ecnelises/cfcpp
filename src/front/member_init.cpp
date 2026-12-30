@@ -209,6 +209,7 @@ struct DefaultWalk {
   std::unordered_set<const Record *> visited_lambdas;
   std::unordered_set<const Variable *> inner_locals;
   Use return_use = Use::Value;
+  std::unordered_set<const Variable *> enclosing;
 };
 void check_default(DefaultWalk &walk, Expr e, Use use, bool allocation = false);
 void check_lambda(DefaultWalk &walk, const Record *record) {
@@ -241,11 +242,19 @@ void check_default(DefaultWalk &walk, Expr e, Use use, bool allocation) {
   case N::Name:
     if (walk.inner_locals.contains(e->var))
       return;
-    if (e->var->storage == Storage::Parameter)
+    if (!walk.enclosing.empty()) {
+      if (walk.enclosing.contains(e->var) &&
+          (e->var->storage == Storage::Parameter ||
+           local_use(ctx, e->var, use)))
+        fail(e->loc,
+             "odr-use of '" + e->var->name +
+                 "' from an enclosing function in a local class",
+             "E.class.local-use");
+    } else if (e->var->storage == Storage::Parameter)
       fail(e->loc,
            "parameter '" + e->var->name + "' used in a default argument",
            "E.param.default");
-    if (local_use(ctx, e->var, use))
+    else if (local_use(ctx, e->var, use))
       fail(e->loc,
            "local variable '" + e->var->name +
                "' odr-used in a default argument",
@@ -375,6 +384,33 @@ void check_default(DefaultWalk &walk, Expr e, Use use, bool allocation) {
 }
 } // namespace
 
+// [basic.def.odr] A local class can see automatic variables from the
+// enclosing function but cannot odr-use them. The same class boundary
+// cuts off the reaching scope for a lambda's simple captures.
+std::unordered_set<const Variable *> Parser::enclosing_locals() const {
+  if (!owner || owner->lambda || !owner->enclosing_function)
+    return {};
+  std::unordered_set<const Variable *> result;
+  for (const auto &scope : scopes) {
+    if (scope.class_scope == owner)
+      return result;
+    for (auto &[id, v] : scope.vars)
+      if (v->storage == Storage::Parameter ||
+          (v->storage == Storage::Local && !v->block_static))
+        result.insert(v);
+  }
+  return {};
+}
+
+void Parser::check_local_class_uses(Expr expr, Ty result, bool body) {
+  DefaultWalk walk{ctx};
+  walk.enclosing = enclosing_locals();
+  if (walk.enclosing.empty())
+    return;
+  walk.return_use = parameter_use(result);
+  check_default(walk, expr, body ? Use::Discard : walk.return_use);
+}
+
 // [dcl.fct.default], [class.mem.general] Both forms of a delayed
 // initializer use the same destination type and definition context. Only
 // the source of the expression differs between replay and substitution.
@@ -421,7 +457,8 @@ Expr Parser::default_initializer(Variable *v, const DelayedBody *saved) {
         DefinitionIndex::remember_default(
             ctx, value, std::span(tokens).subspan(start, pos - start));
     }
-  }
+  } else if (owner && owner->enclosing_function)
+    check_local_class_uses(value, v->type, false);
   return value;
 }
 
@@ -447,9 +484,11 @@ Expr Parser::instantiate_default(Variable *v, const Loc &use) {
   p.owner = saved.owner;
   p.scopes = saved.scopes;
   p.template_depth = std::max(saved.depth, template_depth);
-  if (!parameter)
+  if (!parameter) {
+    p.in_default_member_initializer = true;
     p.self =
         ctx.variable("this", ty.ptr(p.owner->type), v->loc, Storage::Parameter);
+  }
   saved.evaluating = true;
   try {
     v->init = p.default_initializer(v, &saved);

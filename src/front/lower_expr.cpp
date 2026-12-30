@@ -782,8 +782,13 @@ int Lower::value(Expr e) {
         it != initializer_objects.end())
       return it->second;
   }
+  // A nested function can read a constant from the enclosing block
+  // without odr-using it. There is no stack slot in this function.
+  // An identity use still goes through place() and needs a binding.
   if (e->kind == N::Name && e->var->folded &&
       (eval || e->var->storage == Storage::Enumerator ||
+       (e->var->storage == Storage::Local && !e->var->binding &&
+        !locals.contains(e->var)) ||
        (e->var->owner && e->var->storage == Storage::Global &&
         !e->var->inline_storage)) &&
       !e->type->is_volatile) {

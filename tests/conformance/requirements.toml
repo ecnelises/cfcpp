@@ -7624,3 +7624,42 @@ support = "partial"
 positive = ["language/builtin-operand-lambda-deref", "language/builtin-operand-lambda-param", "language/builtin-operand-lambda-bool", "language/builtin-operand-lambda-argument", "language/builtin-operand-lambda-and"]
 negative = ["diagnostics/builtin-operand-lambda-capture", "diagnostics/builtin-operand-lambda-generic", "diagnostics/builtin-operand-lambda-captured-bool"]
 boundary = ["language/builtin-operand-lambda-once", "language/builtin-operand-lambda-plus"]
+
+[lambda-capture-in-member-initializers]
+clause = "expr.prim.lambda.capture"
+claim = "Permit capture defaults in non-static data member initializers, and keep namespace, static member and default argument contexts separate."
+support = "partial"
+positive = ["language/lambda-class-scope-reference", "language/lambda-class-scope-copy", "language/lambda-class-scope-explicit-this", "language/lambda-class-scope-braced"]
+negative = ["diagnostics/lambda-class-scope-namespace-reference", "diagnostics/lambda-class-scope-namespace-copy", "diagnostics/lambda-class-scope-static-inline", "diagnostics/lambda-class-scope-static-definition", "diagnostics/lambda-class-scope-default-argument", "diagnostics/lambda-class-scope-member-default-argument", "diagnostics/lambda-class-scope-type-alias", "diagnostics/lambda-class-scope-template-static", "diagnostics/lambda-class-scope-namespace-simple", "diagnostics/lambda-class-scope-duplicate-this"]
+boundary = ["language/lambda-class-scope-unused-reference", "language/lambda-class-scope-unused-copy", "language/lambda-class-scope-this-only", "language/lambda-class-scope-local-class", "language/lambda-class-scope-namespace-init-capture", "language/lambda-class-scope-namespace-inner"]
+
+[lambda-member-object-lifetime]
+clause = "class.base.init"
+claim = "Bind a lambda in a default member initializer to the object under construction and evaluate the initializer only when selected."
+support = "partial"
+positive = ["language/lambda-class-scope-per-object", "language/lambda-class-scope-preceding", "language/lambda-class-scope-side-effect", "language/lambda-class-scope-init-capture", "language/lambda-class-scope-method", "language/lambda-class-scope-inherited", "language/lambda-class-scope-inherited-call", "language/lambda-class-scope-address", "language/lambda-class-scope-array", "language/lambda-class-scope-init-pointer", "language/lambda-class-scope-redundant-this"]
+negative = ["diagnostics/lambda-class-scope-missing-capture", "diagnostics/lambda-class-scope-field-capture", "diagnostics/lambda-class-scope-enclosing-local"]
+boundary = ["language/lambda-class-scope-overridden", "language/lambda-class-scope-shadow", "language/lambda-class-scope-static-call", "language/lambda-class-scope-constant"]
+
+[lambda-member-initializer-instantiation]
+clause = "expr.prim.lambda.capture"
+claim = "Preserve the member initializer's capture context across nested lambdas and instantiation of generic call operators and constructors."
+support = "partial"
+positive = ["language/lambda-class-scope-generic", "language/lambda-class-scope-explicit-template", "language/lambda-class-scope-class-template", "language/lambda-class-scope-nested-default", "language/lambda-class-scope-nested-explicit", "language/lambda-class-scope-function-template", "language/lambda-class-scope-constructor"]
+boundary = ["language/lambda-class-scope-constructor-argument", "language/lambda-class-scope-template-this", "language/lambda-class-scope-nested-init-capture", "language/lambda-class-scope-local-nested-reference", "language/lambda-class-scope-local-generic-shadow"]
+
+[lambda-local-class-reaching-scope]
+clause = "expr.prim.lambda.capture"
+claim = "Keep automatic variables in an enclosing function outside a local class initializer lambda's reaching scope while preserving constant reads and unevaluated uses."
+support = "partial"
+positive = ["language/lambda-class-scope-constant-local", "language/lambda-class-scope-constant-captureless", "language/lambda-class-scope-const-integral", "language/lambda-class-scope-const-floating", "language/lambda-class-scope-const-enum", "language/lambda-class-scope-static-update", "language/lambda-class-scope-unevaluated"]
+negative = ["diagnostics/lambda-class-scope-local-copy", "diagnostics/lambda-class-scope-local-reference", "diagnostics/lambda-class-scope-encloser-copy", "diagnostics/lambda-class-scope-init-enclosing", "diagnostics/lambda-class-scope-encloser-parameter", "diagnostics/lambda-class-scope-nested-outer", "diagnostics/lambda-class-scope-constant-address", "diagnostics/lambda-class-scope-constant-reference", "diagnostics/lambda-class-scope-volatile", "diagnostics/lambda-class-scope-generic-local"]
+boundary = ["language/lambda-class-scope-field-hides-local", "language/lambda-class-scope-body-hides-local", "language/lambda-class-scope-init-hides-local"]
+
+[local-class-automatic-access]
+clause = "basic.def.odr"
+claim = "Check odr-use of enclosing automatic variables and parameters in local class members while allowing each member's own parameters and locals."
+support = "partial"
+positive = ["language/lambda-class-scope-method-argument", "language/lambda-class-scope-method-local", "language/lambda-class-scope-method-constant", "language/lambda-class-scope-method-lambda-constant", "language/lambda-class-scope-method-static"]
+negative = ["diagnostics/lambda-class-scope-method-automatic", "diagnostics/lambda-class-scope-method-capture", "diagnostics/lambda-class-scope-method-explicit", "diagnostics/lambda-class-scope-method-init", "diagnostics/lambda-class-scope-method-nested-capture", "diagnostics/lambda-class-scope-method-reference", "diagnostics/lambda-class-scope-constructor-outer", "diagnostics/lambda-class-scope-method-parameter", "diagnostics/lambda-class-scope-method-binding"]
+boundary = ["language/lambda-class-scope-constructor-shadow", "language/lambda-class-scope-method-nested", "language/lambda-class-scope-method-sizeof"]

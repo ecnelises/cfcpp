@@ -2878,6 +2878,8 @@ void Parser::finish_function_body(Function *f, const Template *pattern) {
     constrain_deduction(f->return_constraint, f->return_pattern, f->result,
                         f->loc);
   }
+  if (f->owner && !f->owner->lambda && f->owner->enclosing_function)
+    check_local_class_uses(f->body, f->result, true);
   check_immediate_signature(ctx, *f);
   check_contracts(*f);
   resolve_immediate(ctx, f->body, f);
