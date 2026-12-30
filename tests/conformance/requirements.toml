@@ -8478,3 +8478,19 @@ support = "partial"
 positive = ["language/final-point-adl", "language/final-point-friend", "language/final-point-adl-better", "language/final-point-friend-better", "language/final-point-ordinary", "language/final-point-early-choice"]
 negative = ["diagnostics/final-point-nondependent", "diagnostics/final-point-no-adl", "diagnostics/final-point-friend-missing", "diagnostics/final-point-late", "diagnostics/final-point-late-member", "diagnostics/final-point-late-static"]
 boundary = ["language/final-point-default-specialization", "language/final-point-initializer-specialization"]
+
+[non-deduced-template-id-conversions]
+clause = "temp.deduct.call"
+claim = "Apply the argument conversion to the substituted type when the whole template-id has no deducible parameter, retaining deduction from independent positions."
+support = "partial"
+positive = ["language/non-deduced-id-comparison", "language/non-deduced-id-reverse", "language/non-deduced-id-type", "language/non-deduced-id-zero", "language/non-deduced-id-user-pointer", "language/non-deduced-id-user-value", "language/non-deduced-id-temporary", "language/non-deduced-id-nested", "language/non-deduced-id-qualifier", "language/non-deduced-id-namespace", "language/non-deduced-id-decltype", "language/non-deduced-id-decltype-static", "language/non-deduced-id-alias-conversion", "language/non-deduced-id-alias", "language/non-deduced-id-nested-qualifier", "language/non-deduced-id-independent", "language/non-deduced-id-default", "language/non-deduced-id-pointer-qualifiers", "language/non-deduced-id-unnamed", "language/non-deduced-id-dependent-call"]
+negative = ["diagnostics/non-deduced-id-unrelated", "diagnostics/non-deduced-id-specialization", "diagnostics/non-deduced-id-no-member", "diagnostics/non-deduced-id-opaque", "diagnostics/non-deduced-id-direct", "diagnostics/non-deduced-id-direct-zero", "diagnostics/non-deduced-id-direct-user", "diagnostics/non-deduced-id-direct-reference"]
+boundary = ["language/non-deduced-id-exact", "language/non-deduced-id-list", "language/non-deduced-id-requires", "language/non-deduced-id-fallback"]
+
+[non-deduced-constant-argument-conversions]
+clause = "temp.deduct.type"
+claim = "Distinguish a constant parameter named directly from a dependent expression using that parameter, including type operands and mixed template-ids."
+support = "partial"
+positive = ["language/non-deduced-id-value", "language/non-deduced-id-value-pointer", "language/non-deduced-id-value-conversion", "language/non-deduced-id-value-reference", "language/non-deduced-id-sum", "language/non-deduced-id-sizeof", "language/non-deduced-id-sizeof-zero", "language/non-deduced-id-sizeof-conversion", "language/non-deduced-id-sizeof-value", "language/non-deduced-id-sizeof-reference", "language/non-deduced-id-parentheses", "language/non-deduced-id-expression-reference", "language/non-deduced-id-deduced-value"]
+negative = ["diagnostics/non-deduced-id-direct-value", "diagnostics/non-deduced-id-direct-value-first", "diagnostics/non-deduced-id-arithmetic-only", "diagnostics/non-deduced-id-mixed-pointer", "diagnostics/non-deduced-id-mixed-conversion", "diagnostics/non-deduced-id-mixed-class", "diagnostics/non-deduced-id-mixed-reference"]
+boundary = ["language/non-deduced-id-remaining-type", "language/non-deduced-id-fixed-value"]

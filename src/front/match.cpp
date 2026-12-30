@@ -1017,6 +1017,12 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
     } else
       outer.push_back(form[i]);
   }
+  // [temp.deduct.call] When every parameter of a template-id occurs
+  // in a non-deduced context, its outer shape need not match either.
+  // Substitute after the other arguments have supplied the bindings,
+  // then let overload resolution check the actual conversion.
+  if (use == Use::Call && !name.empty() && !has_deducible_parameter(form))
+    return true;
   // [temp.deduct.type] A non-deduced element type such as
   // typename Id<T>::type still permits deduction of an array bound.
   if (deferred_element && left == form.size())

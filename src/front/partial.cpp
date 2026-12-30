@@ -57,7 +57,38 @@ struct Pattern {
   FunctionQualifiers function;
   bool trailing_pack = false;
   bool operator==(const Pattern &) const = default;
+
+  bool deducible() const {
+    if (nondeduced)
+      return false;
+    if (parameter)
+      return true;
+    for (auto &arg : arguments)
+      if (arg.deducible())
+        return true;
+    return false;
+  }
 };
+
+// Retain parameter identity under renaming, including parameters used
+// only in a non-deduced expression or nested-name-specifier.
+Pattern non_deduced_pattern(const TemplateMatch &match,
+                            std::span<const Token> tokens, size_t index) {
+  Pattern expression;
+  expression.nondeduced = true;
+  for (auto &token : tokens) {
+    if (auto p = match.parameter(token)) {
+      auto &part = expression.arguments.emplace_back();
+      part.parameter = true;
+      part.name = p->name;
+      if (p->pack)
+        part.name += "#" + to_string(index);
+      expression.name += "$ ";
+    } else
+      expression.name += token.text + " ";
+  }
+  return expression;
+}
 
 // [temp.deduct.type] A decltype operand or dependent qualifier does not
 // bind its parameters, but as a transformed argument it has a type of its
@@ -112,17 +143,10 @@ size_t dependent_type(const TemplateMatch &match, const Tokens &form,
   if (std::none_of(form.begin() + start, form.begin() + prefix,
                    [&](auto &token) { return match.parameter(token); }))
     return start;
-  for (size_t j = start; j < i; ++j) {
-    if (auto p = match.parameter(form[j])) {
-      auto &part = type.arguments.emplace_back();
-      part.parameter = true;
-      part.name = p->name;
-      if (p->pack)
-        part.name += "#" + to_string(index);
-      type.name += "$ ";
-    } else
-      type.name += form[j].text + " ";
-  }
+  auto pattern = non_deduced_pattern(
+      match, std::span(form).subspan(start, i - start), index);
+  type.arguments = std::move(pattern.arguments);
+  type.name = std::move(pattern.name);
   type.nondeduced = true;
   return i;
 }
@@ -298,37 +322,37 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
         type.trailing_pack = arg.back().is("...");
         if (type.trailing_pack)
           arg.pop_back();
-        auto item = read_type(match, arg, type.trailing_pack ? 0 : index, false,
-                              depth + 1);
+        size_t position = type.trailing_pack ? 0 : index;
+        // [temp.deduct.type] Only a parameter named directly as a
+        // constant template argument can be deduced from that argument.
+        // Use the declared slot to distinguish e.g. sizeof(T) + 1 from
+        // type declarators and template-ids, independent of the operators.
+        const TemplateParam *slot = nullptr;
+        if (primary && !primary->params.empty())
+          slot = &primary->params[std::min(type.arguments.size(),
+                                           primary->params.size() - 1)];
+        if (slot && !slot->type && !slot->template_params && arg.size() > 1) {
+          type.arguments.push_back(non_deduced_pattern(match, arg, position));
+          continue;
+        }
+        auto item = read_type(match, arg, position, false, depth + 1);
         if (!item) {
-          // Dependent non-type expressions such as `N + 1` or `2 * N`
-          // preserve operator tokens and positional parameter bindings.
+          // Without a known head, require an unambiguous arithmetic
+          // expression before falling back to a non-deduced argument.
           if (arg.size() < 2)
             return {};
-          Pattern expr;
-          expr.nondeduced = true;
           for (auto &tok : arg) {
             if (auto param = match.parameter(tok)) {
               if (param->type || param->template_params)
                 return {};
-              Pattern ref;
-              ref.parameter = true;
-              ref.name = tok.text;
-              if (param->pack)
-                ref.name += "#" + to_string(index);
-              expr.arguments.push_back(std::move(ref));
-              expr.name += "$ ";
-            } else if (tok.kind == Kind::Number || tok.text == "+" ||
-                       tok.text == "-" || tok.text == "*" || tok.text == "/" ||
-                       tok.text == "%" || tok.text == "&" || tok.text == "|" ||
-                       tok.text == "^" || tok.text == "<<" ||
-                       tok.text == ">>" || tok.text == "(" || tok.text == ")") {
-              expr.name += tok.text + " ";
-            } else {
+            } else if (tok.kind != Kind::Number && tok.text != "+" &&
+                       tok.text != "-" && tok.text != "*" && tok.text != "/" &&
+                       tok.text != "%" && tok.text != "&" && tok.text != "|" &&
+                       tok.text != "^" && tok.text != "<<" &&
+                       tok.text != ">>" && tok.text != "(" && tok.text != ")")
               return {};
-            }
           }
-          item = std::move(expr);
+          item = non_deduced_pattern(match, arg, position);
         }
         type.arguments.push_back(std::move(*item));
       }
@@ -580,19 +604,13 @@ struct Correspondence {
 bool FunctionPattern::has_deducible_parameter(
     const TemplateMatch &match) const {
   auto type = function_type(match, *this, 0, true, 0);
-  if (!type)
-    return true; // Let structural deduction handle unsupported patterns.
-  auto deducible = [](auto &&visit, const Pattern &p) -> bool {
-    if (p.nondeduced)
-      return false;
-    if (p.parameter)
-      return true;
-    for (auto &arg : p.arguments)
-      if (visit(visit, arg))
-        return true;
-    return false;
-  };
-  return deducible(deducible, *type);
+  return !type || type->deducible();
+}
+
+bool TemplateMatch::has_deducible_parameter(const Tokens &form) const {
+  // Unsupported patterns still go through structural deduction.
+  auto type = read_type(*this, form, pack_position, true);
+  return !type || type->deducible();
 }
 
 bool constraint_parameters(Parser &parser, const Template &first,

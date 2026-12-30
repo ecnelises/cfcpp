@@ -127,6 +127,7 @@ struct TemplateMatch {
 
   const TemplateParam *parameter(const Token &token) const;
   bool any(const Tokens &form) const;
+  bool has_deducible_parameter(const Tokens &form) const;
   static Result<Ty> form_array(Context &ctx, Ty element, Expr bound,
                                const Loc &loc, bool field = false);
   static Ty bound_type(Context &ctx, const Scope &scope, const string &name,
