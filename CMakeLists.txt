@@ -359,6 +359,11 @@ if(Python3_Interpreter_FOUND)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/driver_cmake.py"
         --compiler "$<TARGET_FILE:cfcpp>" --cmake "${CMAKE_COMMAND}"
     )
+    add_test(
+      NAME driver_cmake_modules
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/driver_cmake_modules.py"
+        --compiler "$<TARGET_FILE:cfcpp>" --cmake "${CMAKE_COMMAND}"
+    )
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
       add_test(
         NAME driver_cmake_mixed

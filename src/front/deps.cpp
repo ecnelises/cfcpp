@@ -97,19 +97,23 @@ struct Scan {
   }
 };
 } // namespace
-Json scan(const CompileRequest &opt, string_view format) {
+Json scan(const CompileRequest &opt, string_view format,
+          string_view primary_output) {
   if (format != "p1689" && format != "full")
     fail("dependency format must be p1689 or full");
   Scan context{opt, format == "full"};
   if (opt.inputs.empty())
     fail("dependency scan needs at least one source");
+  if (!primary_output.empty() && opt.inputs.size() != 1)
+    fail("an explicit scan object requires exactly one source");
   for (auto &path : opt.inputs) {
     auto name = fs::path(path).filename();
     name.replace_extension(opt.target.arch == Target::Wasm64  ? ".wasm"
                            : opt.target.arch == Target::VM    ? ".cfvm"
                            : opt.target.os == Target::Windows ? ".obj"
                                                               : ".o");
-    context.unit(path, name.string());
+    context.unit(path, primary_output.empty() ? name.string()
+                                              : string(primary_output));
   }
   Json report{
       {"version", 1}, {"revision", 0}, {"rules", std::move(context.rules)}};

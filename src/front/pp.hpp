@@ -118,6 +118,7 @@ public:
 };
 uint64_t pp_expression(const Tokens &tokens, const CompileRequest &options,
                        const Loc &loc, bool limit = false);
-Json scan(const CompileRequest &opt, string_view format);
+Json scan(const CompileRequest &opt, string_view format,
+          string_view primary_output = {});
 vector<fs::path> header_search(const CompileRequest &opt);
 } // namespace cf::front

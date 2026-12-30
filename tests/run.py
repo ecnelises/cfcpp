@@ -256,6 +256,41 @@ class Driver(unittest.TestCase):
             run = tool("", "--run", "--json", "-include", "config.hpp", "main.cpp", cwd=root)
             self.assertEqual(json.loads(run)["result"], 42)
 
+    def test_scan_object_and_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "nested.hpp").write_text("#define NEED_DETAIL 1\n")
+            (root / "config file.hpp").write_text('#include "nested.hpp"\n')
+            src = root / "a file.cppm"
+            src.write_text('module;\n#include "config file.hpp"\n'
+                           'export module Service;\n#if NEED_DETAIL\n'
+                           'export import :detail;\n#endif\n')
+            name = "dir with spaces/a file.cppm.obj"
+            for fmt in ("p1689", "full"):
+                tool("", "--scan-deps", "--scan-object", name, "--format=" + fmt,
+                     "-MD", "-MF", "scan.d", "-MQ", "out file.ddi", "-o", "out file.ddi",
+                     src.name, cwd=root)
+                rule, = json.loads((root / "out file.ddi").read_text())["rules"]
+                self.assertEqual(rule["primary-output"], name)
+                self.assertEqual(rule["provides"][0]["logical-name"], "Service")
+                self.assertEqual(rule["requires"][0]["logical-name"], "Service:detail")
+                text = (root / "scan.d").read_text()
+                self.assertTrue(text.startswith(r"out\ file.ddi: a\ file.cppm"), text)
+                self.assertIn(r"config\ file.hpp", text)
+                self.assertIn("nested.hpp", text)
+            rule, = json.loads(tool("scan-deps", "--scan-object=" + name, src.name,
+                                    cwd=root))["rules"]
+            self.assertEqual(rule["primary-output"], name)
+            for flags in (("--scan-object=",), ("--scan-object=a.obj", src.name),
+                          ("-M",), ("-MD", "-MF", "-"),
+                          ("-o", src.name), ("--scan-object=a.obj", "-o", "a.obj"),
+                          ("-MD", "-MF", "scan.ddi", "-o", "scan.ddi"),
+                          ("-MD", "-MF", "a.obj", "--scan-object=a.obj")):
+                err = tool("scan-deps", *flags, src.name, cwd=root, ok=False)
+                self.assertIn("E.driver.dependencies", err, flags)
+            err = tool("", "-c", "--scan-object=a.obj", src.name, cwd=root, ok=False)
+            self.assertIn("E.driver.dependencies", err)
+
     def test_header_unit_and_bmi_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

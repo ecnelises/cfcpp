@@ -72,6 +72,39 @@ build directory per configuration for reuse across switches. This
 builder handles a local source set with one flag set. It always runs a
 requested link because it does not track external linker inputs.
 
+## Named modules with CMake and Ninja
+
+Use the [native toolchain file](../cmake/cfcpp.cmake) with CMake 3.28
+or newer and Ninja. List interface units and interface partitions in a
+`CXX_MODULES` file set. Implementation units are ordinary sources.
+
+~~~cmake
+cmake_minimum_required(VERSION 3.28)
+project(Example LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED YES)
+add_library(calc STATIC)
+target_sources(calc PUBLIC FILE_SET CXX_MODULES FILES api.cppm detail.cppm)
+target_sources(calc PRIVATE compute.cpp)
+add_executable(answer main.cpp)
+target_link_libraries(answer PRIVATE calc)
+~~~
+
+CMake runs `--scan-deps --scan-object <object>` once per source.
+`-o` names the P1689 report. With `-MD` or `-MMD`, the same preprocessing
+pass writes header dependencies using `-MF` and `-MQ`. Ninja can then
+rescan a source when an included file changes the set of imports.
+CMake supplies `-x c++-module`, `-fmodule-output=` and `-fmodule-file=`
+in Clang-style response files. Files with the resulting `.pcm` suffix
+contain cfcpp interfaces and require a compatible cfcpp reader.
+
+The [incremental test](../tests/driver_cmake_modules.py) covers public
+file sets across targets, a re-exported partition, an implementation
+unit, conditional imports, a missing interface and a failing scan
+followed by a successful retry. It checks both program results and the
+exact set of rebuilt objects. CMake does not perform the independent
+definition comparison of the project builder.
+
 ## Compare independently compiled definitions
 
 `--odr-output=FILE.cfodr` records the source locations, token spellings,

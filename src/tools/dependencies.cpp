@@ -47,6 +47,14 @@ string dep_path(const Options &opt) {
 } // namespace
 
 Result<void> check_dependencies(Options &opt) {
+  if (opt.action == Action::Scan && !opt.output.empty() && opt.output != "-") {
+    auto same = [&](const string &p) {
+      return same_path(opt.project, opt.output, p);
+    };
+    if (same(opt.scan_object) || std::ranges::any_of(opt.inputs, same) ||
+        std::ranges::any_of(opt.response_files, same))
+      return bad("conflicting scan output '" + opt.output + "'");
+  }
   if (!opt.dep_generate &&
       (!opt.dep_file.empty() || !opt.dep_targets.empty() || opt.dep_phony))
     return bad("use -M, -MM, -MD or -MMD with dependency options");
@@ -58,10 +66,12 @@ Result<void> check_dependencies(Options &opt) {
       return bad("choose -o or -MF for dependency-only output");
   }
   if (opt.action != Object && opt.action != Assembly && opt.action != Link &&
-      opt.action != Check && opt.action != EmitBMI && opt.action != Preprocess)
+      opt.action != Check && opt.action != EmitBMI &&
+      opt.action != Preprocess && opt.action != Scan)
     return bad("dependency reporting requires a source compilation");
-  if (opt.show_includes && (opt.json || opt.action == Preprocess ||
-                            opt.action == EmitBMI || opt.output == "-"))
+  if (opt.show_includes &&
+      (opt.json || opt.action == Scan || opt.action == Preprocess ||
+       opt.action == EmitBMI || opt.output == "-"))
     return bad("/showIncludes requires a separate output stream");
   if (!opt.dep_generate)
     return {};
@@ -75,7 +85,8 @@ Result<void> check_dependencies(Options &opt) {
       ((opt.action == Preprocess && opt.dep_file.empty()) ||
        (opt.dep_file == "-" &&
         (opt.action == Preprocess || opt.output == "-" ||
-         opt.action == EmitBMI || opt.json || opt.show_includes))))
+         (opt.action == Scan && opt.output.empty()) || opt.action == EmitBMI ||
+         opt.json || opt.show_includes))))
     return bad("use a separate -MF file for dependency output");
   for (auto &src : opt.inputs) {
     if (src == "-" || src.ends_with(".obj") || src.ends_with(".o") ||
@@ -93,8 +104,9 @@ Result<void> check_dependencies(Options &opt) {
         opt.action == Object || opt.action == Assembly || opt.action == Link;
     if ((!opt.dep_only &&
          same(native ? native_output(unit, unit.target) : opt.output)) ||
-        same(opt.module_output) || same(opt.implib) || same(opt.odr_output) ||
-        same(opt.windows_manifest) || std::ranges::any_of(opt.inputs, same) ||
+        same(opt.scan_object) || same(opt.module_output) || same(opt.implib) ||
+        same(opt.odr_output) || same(opt.windows_manifest) ||
+        std::ranges::any_of(opt.inputs, same) ||
         std::ranges::any_of(opt.response_files, same))
       return bad("conflicting dependency output '" + path + "'");
   }

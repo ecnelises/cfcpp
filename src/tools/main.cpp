@@ -58,6 +58,7 @@ string usage() {
   --stdin=file|-  --input=text  --argv0=name  --steps=n  --memory=bytes  --depth=n
   --trace-lifetime  observe range temporaries with --run --json
   cfcpp-scan-deps [--format=p1689|full] source...
+  --scan-object path  set the primary object for a single dependency scan
   cfcpp-check [-std=c++23] source...
   cfcpp-check --matrix [--trace-specializations] [--trace-semantics] source...
   cfcpp-check --headers [-std=c++23]
@@ -142,7 +143,7 @@ Result<void> Options::parse(int count, char **raw) {
         a == "--entry" || a == "--proposal" || a == "--resolution" ||
         a == "--target" || a == "--module-file" || a == "--module-path" ||
         a == "--module-output" || a == "--odr-output" || a == "--implib" ||
-        a == "-target") {
+        a == "--scan-object" || a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
@@ -205,8 +206,8 @@ Result<void> Options::parse(int count, char **raw) {
         dep_file = a.substr(3);
       else
         dep_targets.emplace_back(a.substr(3), a[2] == 'Q');
-    } else if (a == "-xc++" || a == "-xnone")
-      force_cpp = a == "-xc++";
+    } else if (a == "-xc++" || a == "-xc++-module" || a == "-xnone")
+      force_cpp = a != "-xnone";
     else if (a.starts_with("-o"))
       output = a.substr(2);
     else if (a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3")
@@ -337,7 +338,12 @@ Result<void> Options::parse(int count, char **raw) {
       linker = value();
     else if (a.starts_with("--format="))
       scan_format = value();
-    else if (a.starts_with("--entry="))
+    else if (a.starts_with("--scan-object=")) {
+      if (value().empty() || value() == "-" || !scan_object.empty())
+        return failure("expected one scan object path",
+                       "E.driver.dependencies");
+      scan_object = value();
+    } else if (a.starts_with("--entry="))
       entry = value();
     else if (a == "--batch")
       vm_batch = true;
@@ -408,6 +414,12 @@ Result<void> Options::parse(int count, char **raw) {
     else
       inputs.push_back(std::move(a));
   }
+  if (!scan_object.empty() && (action != Action::Scan || inputs.size() != 1))
+    return failure("--scan-object requires a single source dependency scan",
+                   "E.driver.dependencies");
+  if (dep_only && action == Action::Scan)
+    return failure("use -MD or -MMD to write dependencies alongside a scan",
+                   "E.driver.dependencies");
   if (dep_only)
     action = Action::Preprocess;
   for (auto &paper : requested)
@@ -674,7 +686,13 @@ Result<int> run(const Options &opt) {
   if (opt.action == Preprocess || opt.action == Tokens)
     return preprocess_command(opt);
   if (opt.action == Scan) {
-    return opt.send_json(front::scan(opt, opt.scan_format));
+    CompileRequest request = opt;
+    DependencyOutput deps(opt);
+    deps.observe(request);
+    auto report = front::scan(request, opt.scan_format, opt.scan_object);
+    if (auto status = deps.emit(); !status)
+      return std::unexpected(std::move(status).error());
+    return opt.send_json(report);
   }
   return compile(opt);
 }

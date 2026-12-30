@@ -74,6 +74,7 @@ struct Options : CompileRequest {
                             : t.abi == Target::MSVC);
   }
   string scan_format = "p1689";
+  string scan_object;
   Result<void> parse(int argc, char **argv);
   Result<int> send(string_view data) const;
   Result<int> send_json(const Json &v) const;

@@ -261,6 +261,12 @@ The ordinary driver accepts `/machine:x64` and `/incremental:no` for
 Windows x64 links. Neither option selects an ABI. Use `--` before an
 input with one of these spellings.
 
+The [named module test](../tests/driver_cmake_modules.py) uses the
+[same toolchain](modules.md#named-modules-with-cmake-and-ninja) with
+a public C++ module file set. Both x64 ABIs passed under C++20, C++23
+and C++26. The checks include paths with spaces, changes in conditional
+imports, rebuilding a deleted interface and recovery after a scan error.
+
 Use `-ffunction-sections` and `-fdata-sections` or
 [`/Gy`](https://learn.microsoft.com/en-us/cpp/build/reference/gy-enable-function-level-linking?view=msvc-170)
 and [`/Gw`](https://learn.microsoft.com/en-us/cpp/build/reference/gw-optimize-global-data?view=msvc-170)

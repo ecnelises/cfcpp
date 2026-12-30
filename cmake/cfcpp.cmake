@@ -33,6 +33,19 @@ foreach(edition IN ITEMS 20 23 26)
   set(CMAKE_CXX${edition}_EXTENSION_COMPILE_OPTION "-std=c++${edition}")
 endforeach()
 
+# Ninja consumes the P1689 report, then writes a Clang-style response
+# file to describe the module files. Their contents are cfcpp interfaces.
+if(CMAKE_GENERATOR MATCHES "^Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+  string(CONCAT CMAKE_CXX_SCANDEP_SOURCE
+    "<CMAKE_CXX_COMPILER> <DEFINES> <INCLUDES> <FLAGS>"
+    " --scan-deps --scan-object <OBJECT> -MD -MQ <DYNDEP_FILE> -MF <DEP_FILE>"
+    " -o <DYNDEP_FILE> <SOURCE>")
+  set(CMAKE_CXX_MODULE_MAP_FORMAT "clang")
+  set(CMAKE_CXX_MODULE_MAP_FLAG "@<MODULE_MAP_FILE>")
+  set(CMAKE_CXX_COMPILE_BMI
+      "<CMAKE_CXX_COMPILER> <DEFINES> <INCLUDES> <FLAGS> --precompile -o <OBJECT> <SOURCE>")
+endif()
+
 # CMake's fallback for an unknown compiler runs "ar qc". A Windows
 # developer shell supplies the COFF librarian, which has its own syntax.
 # Honor custom archive rules and use the caller's archiver if specified.

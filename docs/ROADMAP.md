@@ -83,9 +83,11 @@ library requirement with a reproducible example.
   [CPU instructions](windows.md#querying-x86-64-cpu-features).
 * [ ] Repeat [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
   checks alongside a complete build of the LLVM consumers.
-* [ ] Test whole projects with generated sources, response files and
-  named modules. Verify that changing an imported interface rebuilds
-  its consumers and leaves unrelated units alone.
+* [x] Scan [CMake module file sets](modules.md#named-modules-with-cmake-and-ninja)
+  with Ninja response files. Verify that interface edits rebuild their
+  consumers and leave unrelated units alone.
+* [ ] Build the compiler's own module interfaces with cfcpp and exercise
+  whole projects combining generated sources and named modules.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
