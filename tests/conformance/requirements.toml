@@ -7773,3 +7773,49 @@ claim = "Propagate exceptions from materializing the callable or an argument in 
 support = "partial"
 positive = ["library/thread-start-throwing-callable", "library/thread-start-throwing-argument", "library/thread-start-throwing-move"]
 boundary = ["library/thread-start-rollback"]
+
+[static-member-public-using]
+clause = "class.access"
+claim = "Apply the access of a public using-declaration to static data, function and template members named through the derived class."
+support = "partial"
+positive = ["language/static-introduction-reveal-call", "language/static-introduction-reveal-dependent-call", "language/static-introduction-reveal-data", "language/static-introduction-reveal-dependent-data", "language/static-introduction-reveal-deduced", "language/static-introduction-reveal-dependent-deduced", "language/static-introduction-reveal-explicit", "language/static-introduction-reveal-dependent-explicit", "language/static-introduction-reveal-variable", "language/static-introduction-reveal-dependent-variable", "language/static-introduction-reveal-address", "language/static-introduction-reveal-dependent-address"]
+boundary = ["language/static-introduction-reveal-pointer", "language/static-introduction-reveal-dependent-pointer", "language/static-introduction-reveal-decay", "language/static-introduction-reveal-object", "language/static-introduction-reveal-dependent-object", "language/static-introduction-reveal-object-data", "language/static-introduction-reveal-dependent-object-data"]
+
+[static-member-private-using]
+clause = "class.access.spec"
+claim = "Check a private using-declaration even when the original static member is public and the call requires no object adjustment."
+support = "partial"
+positive = ["language/static-introduction-direct-base"]
+negative = ["diagnostics/static-introduction-restrict-call", "diagnostics/static-introduction-restrict-dependent-call", "diagnostics/static-introduction-restrict-data", "diagnostics/static-introduction-restrict-dependent-data", "diagnostics/static-introduction-restrict-deduced", "diagnostics/static-introduction-restrict-dependent-deduced", "diagnostics/static-introduction-restrict-explicit", "diagnostics/static-introduction-restrict-dependent-explicit", "diagnostics/static-introduction-restrict-variable", "diagnostics/static-introduction-restrict-dependent-variable", "diagnostics/static-introduction-restrict-address", "diagnostics/static-introduction-restrict-dependent-address", "diagnostics/static-introduction-restrict-pointer", "diagnostics/static-introduction-restrict-dependent-pointer", "diagnostics/static-introduction-restrict-decay", "diagnostics/static-introduction-restrict-object", "diagnostics/static-introduction-restrict-dependent-object", "diagnostics/static-introduction-restrict-object-data", "diagnostics/static-introduction-restrict-dependent-object-data"]
+boundary = ["language/static-introduction-nested-access"]
+
+[static-member-base-path]
+clause = "class.access.base"
+claim = "Require an accessible path to an inherited static member, without imposing a unique base subobject on static access."
+support = "partial"
+positive = ["language/static-introduction-derived-call"]
+negative = ["diagnostics/static-introduction-further-derived", "diagnostics/static-introduction-diamond-hidden-function", "diagnostics/static-introduction-diamond-hidden-data", "diagnostics/static-introduction-inherit-call", "diagnostics/static-introduction-inherit-dependent-call", "diagnostics/static-introduction-inherit-data", "diagnostics/static-introduction-inherit-dependent-data", "diagnostics/static-introduction-inherit-deduced", "diagnostics/static-introduction-inherit-dependent-deduced", "diagnostics/static-introduction-inherit-explicit", "diagnostics/static-introduction-inherit-dependent-explicit", "diagnostics/static-introduction-inherit-variable", "diagnostics/static-introduction-inherit-dependent-variable", "diagnostics/static-introduction-inherit-address", "diagnostics/static-introduction-inherit-dependent-address", "diagnostics/static-introduction-inherit-pointer", "diagnostics/static-introduction-inherit-dependent-pointer", "diagnostics/static-introduction-inherit-decay", "diagnostics/static-introduction-inherit-object", "diagnostics/static-introduction-inherit-dependent-object", "diagnostics/static-introduction-inherit-object-data", "diagnostics/static-introduction-inherit-dependent-object-data"]
+boundary = ["language/static-introduction-diamond-function", "language/static-introduction-diamond-data"]
+
+[static-member-using-overloads]
+clause = "namespace.udecl"
+claim = "Check access on the selected static overload through successive using-declarations and aliases."
+support = "partial"
+positive = ["language/static-introduction-overload", "language/static-introduction-chain", "language/static-introduction-chain-overload"]
+negative = ["diagnostics/static-introduction-best-private", "diagnostics/static-introduction-chain-private"]
+boundary = ["language/static-introduction-alias", "language/static-introduction-decltype"]
+
+[static-member-using-friends]
+clause = "class.friend"
+claim = "Respect friendship at the class introducing a static overload across a recursively inherited set."
+support = "partial"
+positive = ["language/static-introduction-friend", "language/static-introduction-public-overload", "language/static-introduction-friend-template", "language/static-introduction-specialization", "language/static-introduction-public-template", "language/static-introduction-recursive", "language/static-introduction-recursive-public", "language/static-introduction-recursive-qualified"]
+negative = ["diagnostics/static-introduction-outsider", "diagnostics/static-introduction-outsider-template", "diagnostics/static-introduction-recursive-private", "diagnostics/static-introduction-recursive-outsider"]
+boundary = ["language/static-introduction-recursive-specializations", "language/static-introduction-recursive-pack"]
+
+[static-member-using-requirements]
+clause = "expr.prim.req.simple"
+claim = "Treat a dependent static member access failure in a simple requirement as an unsatisfied requirement."
+support = "partial"
+positive = ["language/static-introduction-requires-reveal-call", "language/static-introduction-requires-reveal-data", "language/static-introduction-requires-reveal-explicit", "language/static-introduction-requires-reveal-variable"]
+boundary = ["language/static-introduction-requires-restrict-call", "language/static-introduction-requires-inherit-call", "language/static-introduction-requires-restrict-data", "language/static-introduction-requires-inherit-data", "language/static-introduction-requires-restrict-explicit", "language/static-introduction-requires-inherit-explicit", "language/static-introduction-requires-restrict-variable", "language/static-introduction-requires-inherit-variable"]

@@ -3759,7 +3759,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
               parent && parent->field(id.field_name))
             return p.member(ctx.use(self, id.loc), name, id.loc, true, false,
                             nullptr, t);
-        auto value = p.named(name, id.loc);
+        auto value = p.named(name, id.loc, record);
         return address ? p.unary("&", value, node.loc) : value;
       } catch (const Error &e) {
         return std::unexpected(e);
@@ -3940,7 +3940,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       try {
         auto *f =
             p.resolve(cands, eval_args, nullptr, node.loc, node.callee_name);
-        return p.invoke(f, std::move(eval_args), nullptr, node.loc);
+        return p.invoke(f, std::move(eval_args), nullptr, node.loc, nullptr,
+                        nullptr, owner);
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
                        node.loc);

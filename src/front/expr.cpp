@@ -723,7 +723,10 @@ Expr Parser::primary() {
                           component.conversion, qualifier.type);
         }
       }
-      return named(name, t.loc);
+      return named(name, t.loc,
+                   qualifier.type && qualifier.type->object()
+                       ? qualifier.type->record
+                       : nullptr);
     };
     auto use = bind();
     if (component.template_keyword && pos == first)

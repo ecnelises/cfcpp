@@ -202,6 +202,15 @@ void Parser::require_access(Record *declaring, Access access, string_view name,
       declaring = entry->scope;
       access = entry->access;
     }
+    // Static members have no object conversion to check the inheritance
+    // path. A using-declaration has already checked its own base path.
+    if (!through && lookup != declaring &&
+        lookup->offset_to(declaring, false) != -1 &&
+        !accessible_base(lookup, declaring))
+      diagnostic(where,
+                 "'" + string(name) + "' is inaccessible through '" +
+                     lookup->name + "'",
+                 "E.member.access");
   }
   if (!accessible(declaring, access, through))
     diagnostic(where,

@@ -140,7 +140,18 @@ Record *Parser::member_owner(Record *r, const string &name, Loc loc,
   }
   return result;
 }
-Expr Parser::named(string name, Loc loc) {
+Expr Parser::named(string name, Loc loc, Record *naming) {
+  // Lookup can replace a qualified-id by a path to the original base
+  // declaration. Retain the naming class for access after selection,
+  // even when there is no object expression (e.g. a static member).
+  auto naming_class = [&](Record *declaring) -> Record * {
+    if (naming || !declaring || name.contains("::"))
+      return naming;
+    for (auto r = owner; r; r = r->enclosing)
+      if (r->offset_to(declaring, false) != -1)
+        return r;
+    return nullptr;
+  };
   if (is("<") && ctx.opt.dialect.year >= 26 && !name.contains("::")) {
     if (auto t = lookup_type(name, true);
         t && t->deduction && t->deduction->variable)
@@ -172,7 +183,7 @@ Expr Parser::named(string name, Loc loc) {
                    fn && fn->explicit_object() ? "E.object.field" : "E.sema");
       return member(id_expression(self, loc), name, loc, true);
     }
-    require_access(*v, loc);
+    require_access(*v, loc, nullptr, naming_class(v->owner));
     v = require_static(v, loc);
     if (v->binding && v->binding->kind == N::Field &&
         v->binding->arg()->kind == N::Name &&
@@ -304,10 +315,13 @@ Expr Parser::named(string name, Loc loc) {
     if (generic && is("<"))
       for (auto def : ctx.generic.at(path))
         if (def->variable && !later_member(def)) {
-          require_access(def->owner, def->access, def->name, loc);
+          require_access(def->owner, def->access, def->name, loc, nullptr,
+                         naming_class(def->owner));
           return template_variable(*def, loc);
         }
     if (generic || !set.empty()) {
+      naming = naming_class(!set.empty() ? set.front()->owner
+                                         : ctx.generic.at(path).front()->owner);
       name = path;
       break;
     }
@@ -319,6 +333,7 @@ Expr Parser::named(string name, Loc loc) {
   // have been parsed, even when it names a template-id ([temp.names]).
   if (generic || !set.empty() || (unqualified_id && (is("(") || is("<")))) {
     auto e = ctx.make(N::Function, loc, nullptr, {}, name);
+    e->access_through = naming;
     if (observed && !observed->excluded.empty())
       lookup_exclusions.emplace(e, std::move(observed->excluded));
     // A failed ordinary lookup only permits ADL. Do not reopen the

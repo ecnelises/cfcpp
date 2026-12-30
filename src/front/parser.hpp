@@ -596,7 +596,7 @@ class Parser {
   void expand_packs(unsigned depth = 0, const Template *pending = nullptr);
   string pack_index(const string &name, Loc loc);
   Expr postfix(Expr value);
-  Expr named(string name, Loc loc);
+  Expr named(string name, Loc loc, Record *naming = nullptr);
   Expr string_value();
   Expr number(const Token &token);
   Expr user_literal(const Token &token, const string &suffix, Args args);
