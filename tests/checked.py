@@ -177,6 +177,46 @@ int main() {
 """
             report = json.loads(tool("", "--run", "--json", "-", input=cycle, ok=False))
             self.assertEqual(report["code"], "E.vm.deadlock")
+            self.assertEqual(report["location"]["line"], 12)
+            self.assertIn((6, "thread 2 is joining thread 1"), [
+                (note["location"]["line"], note["message"]) for note in report["notes"]
+            ])
+
+        def test_deadlock_call_sites(self):
+            # Vary which user call blocks last, including the case in which
+            # the main thread is only waiting for a worker to finish.
+            source = """#include <atomic>
+#include <thread>
+std::atomic<int> a, b;
+int main() {
+  std::thread t([] {
+    WORKER_DELAY
+    b.wait(0);
+  });
+  MAIN_DELAY
+  MAIN_WAIT
+  t.join();
+}
+"""
+            delay = "for (int i = 0; i < 4; ++i) std::this_thread::yield();"
+            for worker, main, waits in [("", delay, True), (delay, "", True),
+                                        ("", "", False)]:
+                program = (source.replace("WORKER_DELAY", worker)
+                           .replace("MAIN_DELAY", main)
+                           .replace("MAIN_WAIT", "a.wait(0);" if waits else ""))
+                for level in ("-O0", "-O2"):
+                    with self.subTest(program=program, level=level):
+                        report = json.loads(tool("", "--run", "--json", level, "-",
+                                                 input=program, ok=False))
+                        self.assertEqual(report["code"], "E.vm.deadlock")
+                        self.assertEqual(report["location"]["file"], "-")
+                        self.assertEqual(report["location"]["line"], 10 if waits else 7)
+                        other = "thread 2 is waiting for notification" if waits else (
+                            "thread 1 is joining thread 2")
+                        self.assertIn(("-", 7 if waits else 11, other), [
+                            (n["location"]["file"], n["location"]["line"], n["message"])
+                            for n in report["notes"]
+                        ])
 
         def test_wait_without_notifier(self):
             for source in [

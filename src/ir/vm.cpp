@@ -220,10 +220,10 @@ bool VM::Region::end_object(size_t at, size_t n, string_view type) {
   active.erase(active.upper_bound(at), active.lower_bound(at + n));
   return true;
 }
-size_t VM::library_caller() const {
+size_t VM::library_caller(const Thread &thread) const {
   // Stop at a callback written by the user, even if another library
   // wrapper appears further up the stack.
-  const auto &trace = current->trace;
+  const auto &trace = thread.trace;
   auto library = [&](size_t i) { return fns.at(trace[i].second)->library; };
   size_t frames = trace.size();
   if (!frames || !trace.back().first || !library(frames - 1))
@@ -234,7 +234,7 @@ size_t VM::library_caller() const {
 }
 
 const Loc &VM::observation_location() const {
-  if (auto caller = library_caller())
+  if (auto caller = library_caller(*current))
     return current->trace[caller - 1].first;
   return loc;
 }
@@ -244,11 +244,12 @@ const Loc &VM::observation_location() const {
   // keep the failing instruction as a note.
   auto &trace = current->trace;
   bool precondition = code == "E.vm.ub.precondition";
-  bool checked = code.starts_with("E.vm.ub.") ||
+  bool deadlock = code == "E.vm.deadlock";
+  bool checked = deadlock || code.starts_with("E.vm.ub.") ||
                  code.starts_with("E.vm.erroneous.") ||
                  code == "E.vm.terminate" || code == "E.vm.breakpoint" ||
                  code == "E.vm.contract";
-  auto at_call = checked ? library_caller() : 0;
+  auto at_call = checked ? library_caller(*current) : 0;
   size_t frames = at_call ? at_call : trace.size();
   Error ex(at_call ? trace[frames - 1].first : loc, std::move(s),
            strict ? "E.constexpr" : std::move(code));
@@ -261,6 +262,21 @@ const Loc &VM::observation_location() const {
                             "called from within the library");
     --frames;
   }
+  if (deadlock)
+    for (auto &[id, thread] : threads) {
+      if (&thread == current || thread.finished || !thread.blocked_at ||
+          (!thread.wait_address && !thread.waiting_for))
+        continue;
+      if (ex.notes.size() >= 12)
+        break;
+      auto why = thread.waiting_for
+                     ? " is joining thread " + to_string(thread.waiting_for)
+                     : string(" is waiting for notification");
+      auto caller = library_caller(thread);
+      const auto &where =
+          caller ? thread.trace[caller - 1].first : thread.blocked_at;
+      ex.notes.emplace_back(where, "thread " + to_string(id) + why);
+    }
   for (size_t i = frames; i && ex.notes.size() < 16; --i) {
     auto &[where, function] = trace[i - 1];
     if (where)

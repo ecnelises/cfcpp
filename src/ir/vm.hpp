@@ -219,6 +219,7 @@ class VM {
     std::unordered_map<string, uint64_t> locals;
     Value result, exception_state, error_buffer, join_result;
     Service join_site;
+    Loc blocked_at;
     uint64_t waiting_for = 0, joined_by = 0, wake = 0, wait_address = 0;
     bool detached = false, finished = false, finalizing = false;
   };
@@ -272,7 +273,7 @@ class VM {
   std::map<uint64_t, Region> memory;
   uint32_t rand_state = 1;
   uint64_t next = 0x10000, used = 0, registers = 0;
-  size_t library_caller() const;
+  size_t library_caller(const Thread &thread) const;
   const Loc &observation_location() const;
   [[noreturn]] void error(string message, string code = "E.vm") const;
   [[noreturn]] void ub(string reason, string message) const;

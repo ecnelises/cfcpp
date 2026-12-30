@@ -159,6 +159,24 @@ void VM::schedule() {
     slice = threads.size() == 1 ? UINT64_MAX : steps + quantum;
     return;
   }
+  // Attribute a deadlock to the oldest thread still waiting for a
+  // notification, then to a joiner if only joins remain. The last
+  // thread to exhaust its quantum need not own the blocked operation.
+  Thread *blocked = nullptr;
+  for (auto &[id, thread] : threads) {
+    if (thread.finished)
+      continue;
+    if (thread.wait_address) {
+      blocked = &thread;
+      break;
+    }
+    if (!blocked && thread.waiting_for)
+      blocked = &thread;
+  }
+  if (blocked && blocked->blocked_at) {
+    current = blocked;
+    loc = current->blocked_at;
+  }
   error("all guest threads are blocked", "E.vm.deadlock");
 }
 
@@ -187,6 +205,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
       return 0;
     if (delay != UINT64_MAX && delay > uint64_t(INT64_MAX) - time_offset)
       error("timeout exceeds virtual clock range", "E.vm.limit");
+    current->blocked_at = loc;
     current->wait_address = args[0].bits;
     current->wake = delay == UINT64_MAX ? delay : time_offset + delay;
     pause_thread("wait");
@@ -276,6 +295,7 @@ std::optional<VM::Value> VM::thread_call(const string &name,
       threads.erase(id);
     } else {
       other.joined_by = current->id;
+      current->blocked_at = loc;
       current->waiting_for = id;
       pause_thread("join");
     }
