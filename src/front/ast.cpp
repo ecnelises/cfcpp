@@ -428,6 +428,15 @@ string type_code(Ty t, const Context *ctx) {
                   ? ModuleVisibility::relative(t->name)
                   : string_view(t->name));
 }
+// CFIR accepts symbols up to 65535 bytes. The private template encoding
+// can exceed that limit even for ordinary integer sequences. Shorten the
+// final encoding only, so overload resolution and ODR checking retain
+// the complete identities and separately compiled users agree.
+static string template_symbol(string name, bool object = false) {
+  if (name.size() > 65535 && (object || name.contains('$')))
+    return "_Z$cf$" + msvc_name_digest(name);
+  return name;
+}
 string Context::mangle(const Function &f, string_view specialization,
                        const Template *pattern, const Scope *binding,
                        bool in_linkage) const {
@@ -451,7 +460,9 @@ string Context::mangle(const Function &f, string_view specialization,
     symbol +=
         "$I" + hex_bytes(global ? ModuleVisibility::relative(specialization)
                                 : specialization);
-  return symbol;
+  if (f.c_link)
+    return symbol;
+  return template_symbol(std::move(symbol));
 }
 string Function::overload_name(const Context *ctx, bool global) const {
   if (c_link || name == "main") {
@@ -519,7 +530,8 @@ string Variable::object_symbol(const Context &ctx) const {
   auto path = ctx.global_attachment(*this) ? ModuleVisibility::relative(name)
                                            : string_view(name);
   if (path.contains("::") || path.contains("<"))
-    return "_ZN" + to_string(path.size()) + hex_bytes(path) + "E";
+    return template_symbol(
+        "_ZN" + to_string(path.size()) + hex_bytes(path) + "E", true);
   return string(path);
 }
 Json Variable::json() const {

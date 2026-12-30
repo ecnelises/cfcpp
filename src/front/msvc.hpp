@@ -2,6 +2,7 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+string msvc_name_digest(string_view name);
 std::optional<string> msvc_symbol(const Context &ctx, const Function &f,
                                   const Template *pattern, const Scope *binding,
                                   bool global);
