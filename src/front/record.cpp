@@ -196,6 +196,8 @@ Ty Parser::record(SpecifierUse use) {
   if (class_head) {
     bool defining = !is(";");
     auto r = t->record;
+    if (ctx.modules && !module_scope && !fn && !owner && !unnamed)
+      ctx.modules->record_class(*r, key, defining);
     if (spec.dll != DllStorage::None) {
       if (t->unit_local ||
           (r->dll != spec.dll && (r->complete || r->dll != DllStorage::None)))
@@ -217,6 +219,10 @@ Ty Parser::record(SpecifierUse use) {
     if (t->record->complete || ctx.pending_member_classes.contains(t))
       diagnostic(key.loc, "redefinition of class '" +
                               (fn ? name : t->record->name) + "'");
+    // The defining class-key determines the layout's source location.
+    // A forward declaration from an importing unit may have created the
+    // canonical type before we replay its owning header.
+    t->record->loc = key.loc;
     t->record->is_class = key.is("class");
     t->record->packing = key.packing;
     t->record->packed_members = bool(spec.attrs.packed);

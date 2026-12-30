@@ -1223,12 +1223,27 @@ can contain several file indices with the same diagnostic path. Older
 images with a single index per path retain their original grouping.
 
 Within a translation, [replay](../src/front/module_scope.cpp) compares
-the expanded token kind, spelling, spacing and packing for each inclusion.
-A previous match is reusable once in each segment. A distinct expansion
-gets its own visibility record, including the origin of each overload.
+the expanded token kind, spelling, spacing, source file and packing.
+An include inside braces, parentheses or brackets belongs to the
+expansion that opened the surrounding construct. This lets two classes
+include the same member fragment even if their aliases differ. Each
+previous expansion is reusable once per segment. Distinct expansions
+have separate visibility records for overloads and using-directives.
 The [tests](../tests/modules.py) import two providers in both orders,
 remove their input files, repeat the imports from images and verify that
 including one expansion cannot introduce a private sibling overload.
+
+Exporting a function leaves private namespace aliases and using-directives
+in its provider. An exported using-declaration can still refer to an alias
+introduced by a header. A consumer can introduce its own directive or
+include that header to recover the other names.
+
+The export index records a class definition at its defining class-key.
+When a provider includes only a forward declaration, its index keeps the
+type incomplete even if an importer has already completed the canonical
+class. An interface that re-exports the declaration and includes the
+definition has a complete layout. Replay validates both views independently,
+including their source locations.
 
 When directly importing a header unit, a separate preprocessing environment is used. After the import directive ends, the valid macro definitions from the header unit are visible. Repeated imports and diamond imports track the same identity and `#define` of `#undef`. Declarations imported via named modules do not carry these macros. Since C++23, `import std;` and `import std.compat;` provide the currently implemented standard library namespace interfaces and additional global C interfaces, respectively. Header and imported forms of interfaces share entities.
 

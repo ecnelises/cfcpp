@@ -198,16 +198,17 @@ Json type_pattern(const DependentType &type, const Map<string> &domains) {
   return result;
 }
 
-Json layout(const Record &r) {
-  Json info{{"location",
-             location(r.primary_template ? r.primary_template->loc : r.loc)},
-            {"complete", r.complete},
+Json layout(const Record &r, const Loc &forward) {
+  Loc loc = r.primary_template ? r.primary_template->loc : r.loc;
+  bool complete = r.complete && !forward;
+  Json info{{"location", location(forward ? forward : loc)},
+            {"complete", complete},
             {"union", r.is_union}};
   if (r.intrin_type)
     info["intrin_type"] = true;
   if (r.novtable)
     info["novtable"] = true;
-  if (r.complete) {
+  if (complete) {
     Json::Array fields;
     for (auto field : r.fields)
       fields.push_back(object(*field));
@@ -239,7 +240,8 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
       item["type"] = t->name;
       item["type_owner"] = owner(binding.type_domain);
       if (t->k == K::Record)
-        item["record"] = layout(*t->record);
+        item["record"] =
+            layout(*t->record, binding.header_class.value_or(Loc{}));
     }
     if (auto v = binding.value) {
       item["variable"] = v->type->name;

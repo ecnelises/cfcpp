@@ -52,6 +52,9 @@ struct ModuleBinding {
   bool is_inline = false;
   bool from_using = false;
   string namespace_alias, type_domain;
+  // A missing value denotes an ordinary class. Header-backed exports
+  // retain either a forward declaration or a reachable definition.
+  std::optional<Loc> header_class;
 };
 using PublicNames = std::map<string, ModuleBinding, std::less<>>;
 

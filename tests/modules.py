@@ -4195,6 +4195,81 @@ int main() {return value();}""")
                     self.diagnostic("E.namespace.conflict", "--target=vm", "-std=c++20",
                                     "-fsyntax-only", "bridge.cppm")
 
+        def test_header_class_boundaries(self):
+            flags = ("--target=vm", "-std=c++23")
+            self.write("A.cppm", """module;
+#include "a.hpp"
+export module A;
+export namespace N { using ::N::Item; }""")
+            self.write("use.cpp", "import B;\nint main() {return answer();}")
+
+            def layout(image):
+                return next(row["record"] for row in image["exports"]
+                            if row["name"] == "N::Item")
+
+            definition = "struct Item { int value; };"
+            forward = "struct Item;"
+            for a, b in ((definition, forward), (forward, definition), (forward, forward)):
+                with self.subTest(a=a, b=b):
+                    self.write("a.hpp", "namespace N {" + a + "}")
+                    self.write("b.hpp", "namespace N {" + b + "}")
+                    complete = definition in (a, b)
+                    value = "N::Item{42}.value" if complete else "sizeof(N::Item*) ? 42 : 0"
+                    self.write("B.cppm", """module;
+#include "b.hpp"
+export module B;
+export import A;
+export constexpr int answer() {return """ + value + ";}")
+                    self.invoke("", *flags, "--precompile", "A.cppm", "-o", "A.cfmi")
+                    self.invoke("", *flags, "--precompile", "B.cppm", "--module-file=A=A.cfmi",
+                                "-o", "B.cfmi")
+                    image = json.loads((self.path / "B.cfmi").read_bytes())
+                    original = layout(image["units"][0])
+                    self.assertEqual(original["location"]["file"], "a.hpp")
+                    self.assertEqual(original["complete"], a == definition)
+                    self.assertEqual(layout(image)["complete"], complete)
+                    if complete:
+                        owner = "a.hpp" if a == definition else "b.hpp"
+                        self.assertEqual(layout(image)["location"]["file"], owner)
+                    self.check_result(*flags, "--module-file=B=B.cfmi", "use.cpp")
+
+                    # The provider's independently captured index still has to
+                    # agree, including the class-key location and completeness.
+                    original["location"]["line"] += 1
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=B=bad.cfmi", "use.cpp")
+
+        def test_header_class_fragments(self):
+            flags = ("--target=vm", "-std=c++23")
+            self.write("member.inc", """Element n;
+constexpr int read() const { return n; }""")
+            for name, element in (("First", "int"), ("Second", "long")):
+                self.write(name + ".hpp", f"""struct {name} {{
+  using Element = {element};
+#include "member.inc"
+}};""")
+            self.write("A.cppm", """module;
+#include "Second.hpp"
+export module A;
+export constexpr int a() {return Second{17}.read();}""")
+            self.write("B.cppm", """module;
+#include "First.hpp"
+#include "Second.hpp"
+export module B;
+export constexpr int b() {return First{20}.read() + Second{5}.read();}""")
+            images = []
+            for name in ("A", "B"):
+                image = name + ".cfmi"
+                self.invoke("", *flags, "--precompile", name + ".cppm", "-o", image)
+                images.append("--module-file=" + name + "=" + image)
+            for direction in ("AB", "BA"):
+                with self.subTest(direction=direction):
+                    imports = "".join(f"import {name};\n" for name in direction)
+                    self.write("use.cpp", imports + "int main() {return a() + b();}")
+                    self.check_result(*flags, *images, "use.cpp")
+                    self.check_result(*flags, "A.cppm", "B.cppm", "use.cpp")
+
         def test_global_fragment_redeclaration(self):
             flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
             cases = (

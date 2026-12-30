@@ -16,10 +16,16 @@ template <class T> void extend(vector<T *> &dest, const vector<T *> &source) {
 
 // The same unguarded header can define several entities when included
 // under different macros. Reuse only a complete matching expansion from
-// a previous unit. Nested includes are independent of their caller.
+// a previous unit. An include in a braced or parenthesized construct
+// is part of that construct, not a free-standing declaration sequence.
 struct HeaderReplay {
   using Body = vector<const Token *>;
-  Map<vector<Body>> seen;
+  struct Known {
+    Body body;
+    unsigned variant;
+  };
+  Map<vector<Known>> seen;
+  unsigned serial = 0;
 
   static string origin(const string &file, unsigned variant) {
     return variant ? file + '\0' + to_string(variant) : file;
@@ -28,45 +34,64 @@ struct HeaderReplay {
   static bool same(const Body &a, const Body &b) {
     return std::ranges::equal(a, b, [](const Token *l, const Token *r) {
       return l->kind == r->kind && l->text == r->text && l->space == r->space &&
-             l->packing == r->packing;
+             l->packing == r->packing && l->loc.file == r->loc.file;
     });
   }
 
   Tokens collect(const ModuleUnit &unit, size_t begin, size_t end,
-                 FileSet &headers, FileSet &included) {
+                 FileSet &headers, vector<string> &included) {
     struct Expansion {
       Body body;
       unsigned variant = 0;
       bool skip = false;
+      FileSet members;
     };
     Map<std::map<unsigned, Expansion>> files;
     auto header = [&](const Token &t) {
       return unit.header || t.loc.file != unit.path;
     };
+    // Match nested fragments with the header that opened their enclosing
+    // scope. The same text can declare members of unrelated classes, or
+    // use a different alias in each. Skipping those tokens independently
+    // can even leave member declarations at namespace scope.
+    vector<Expansion *> owners(end - begin);
+    Expansion *enclosing = nullptr;
+    unsigned depth = 0;
     for (size_t i = begin; i < end; ++i) {
       auto &t = unit.tokens[i];
-      if (header(t))
-        files[t.loc.file][t.inclusion].body.push_back(&t);
+      bool from_header = header(t);
+      if (from_header)
+        headers.insert(t.loc.file);
+      auto expansion = depth         ? enclosing
+                       : from_header ? &files[t.loc.file][t.inclusion]
+                                     : nullptr;
+      if (t.is("{") || t.is("(") || t.is("[")) {
+        if (!depth++)
+          enclosing = expansion;
+      } else if (depth && (t.is("}") || t.is(")") || t.is("]")))
+        --depth;
+      if (expansion) {
+        owners[i - begin] = expansion;
+        expansion->body.push_back(&t);
+      }
     }
     for (auto &[path, entries] : files) {
-      headers.insert(path);
       auto &known = seen[path];
       // Consume previous matches at most once per inclusion. Two
       // definitions in this unit still reach redeclaration checking.
       vector<unsigned char> used(known.size());
       for (auto &[id, expansion] : entries) {
         for (unsigned n = 0; n < used.size(); ++n)
-          if (!used[n] && same(known[n], expansion.body)) {
+          if (!used[n] && same(known[n].body, expansion.body)) {
             used[n] = true;
-            expansion.variant = n;
+            expansion.variant = known[n].variant;
             expansion.skip = true;
             break;
           }
         if (!expansion.skip) {
-          expansion.variant = unsigned(known.size());
-          known.push_back(std::move(expansion.body));
+          expansion.variant = ++serial;
+          known.push_back({std::move(expansion.body), expansion.variant});
         }
-        included.insert(origin(path, expansion.variant));
       }
     }
     Tokens input;
@@ -74,16 +99,47 @@ struct HeaderReplay {
     for (size_t i = begin; i < end; ++i) {
       auto &t = unit.tokens[i];
       unsigned variant = 0;
-      if (header(t)) {
-        auto &expansion = files.at(t.loc.file).at(t.inclusion);
-        if (expansion.skip)
+      if (auto expansion = owners[i - begin]) {
+        if (expansion->members.insert(t.loc.file).second)
+          included.push_back(origin(t.loc.file, expansion->variant));
+        if (expansion->skip)
           continue;
-        variant = expansion.variant;
-      }
+        variant = expansion->variant;
+      } else if (header(t) && (!i || unit.tokens[i - 1].loc.file != t.loc.file))
+        included.push_back(t.loc.file);
       input.push_back(t);
       input.back().inclusion = variant;
     }
     return input;
+  }
+
+  // Form the provider's view from its own inclusions, even if some of
+  // them were coalesced with headers already parsed in the importer.
+  // A definition supersedes the first forward declaration in either order.
+  static void layouts(const ModuleVisibility &access, PublicNames &published,
+                      const vector<string> &included) {
+    if (included.empty() || published.empty())
+      return;
+    std::unordered_map<const Record *, const Loc *> seen;
+    for (auto &file : included) {
+      auto it = access.header_classes.find(file);
+      if (it == access.header_classes.end())
+        continue;
+      for (auto &tag : it->second) {
+        if (tag.forward)
+          seen.try_emplace(tag.record, &tag.forward);
+        else
+          seen[tag.record] = nullptr;
+      }
+    }
+    for (auto &[name, binding] : published) {
+      auto type = binding.type;
+      if (!type || !type->object() || type->record->primary_template)
+        continue;
+      auto it = seen.find(type->record);
+      if (it != seen.end() && (!binding.header_class || *binding.header_class))
+        binding.header_class = it->second ? *it->second : Loc{};
+    }
   }
 };
 } // namespace
@@ -256,6 +312,13 @@ void ModuleVisibility::record_origin(const string &name, const Token &token,
   auto &file = token.loc.file;
   if (headers.contains(file) || origins.contains(name))
     origins[name].add(HeaderReplay::origin(file, token.inclusion), entity);
+}
+
+void ModuleVisibility::record_class(const Record &record, const Token &key,
+                                    bool defining) {
+  if (headers.contains(key.loc.file))
+    header_classes[HeaderReplay::origin(key.loc.file, key.inclusion)].push_back(
+        {&record, defining ? Loc{} : key.loc});
 }
 
 bool SemanticContext::hidden_directive(const string &scope,
@@ -767,6 +830,8 @@ void ModuleScope::expose(Context &ctx, const PublicNames &names, bool reexport,
     if (reexport) {
       auto &dest = published[name];
       if (entry.type) {
+        if (!dest.header_class || *dest.header_class)
+          dest.header_class = entry.header_class;
         dest.type = entry.type;
         dest.type_domain = entry.type_domain;
       }
@@ -873,9 +938,11 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     if (!unit.header && domain.empty())
       access.visible[domain].insert(unit.path);
     auto &exported_headers = forwarded[&unit];
+    vector<string> own_headers;
     auto snapshot = [&] {
       if (!unit.provides() || unit.header)
         return;
+      HeaderReplay::layouts(access, scope.published, own_headers);
       auto stored = expected_exports.find(&unit);
       if (!capture && stored == expected_exports.end())
         return;
@@ -897,7 +964,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     auto segment = [&](size_t begin, size_t end) {
       if (begin == end)
         return;
-      FileSet included;
+      vector<string> included;
       auto input = replay.collect(unit, begin, end, access.headers, included);
       if (unit.header) {
         for (auto &file : included)
@@ -905,6 +972,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
       } else {
         auto &allowed = access.visible[domain];
         allowed.insert(included.begin(), included.end());
+        own_headers.insert(own_headers.end(), included.begin(), included.end());
       }
       if (input.empty())
         return;

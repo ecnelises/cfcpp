@@ -852,6 +852,14 @@ struct ModuleVisibility {
   Map<Origins> origins;
   void record_origin(const string &name, const Token &token,
                      unsigned entity = 0);
+  // A canonical class may already be complete in an importing unit.
+  // Keep each header's declaration separately for the interface boundary.
+  struct HeaderClass {
+    const Record *record;
+    Loc forward; // empty for a definition
+  };
+  Map<vector<HeaderClass>> header_classes;
+  void record_class(const Record &record, const Token &key, bool defining);
   // Imported names can denote aliases of the same canonical type. Keep
   // the owner's name for reflection independently of the spelling here.
   Map<string> type_declarations;
