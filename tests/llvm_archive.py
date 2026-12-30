@@ -7,6 +7,7 @@ direct C sources in the current LLVM tree use cl in the cfcpp build.
 The optional object readers also need LLVM's C and MASM object library.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir
 from hashlib import sha256
 import json
@@ -71,6 +72,7 @@ class Build:
         self.info = {"report": checksum(report), "year": self.year, "opt": self.opt,
                      "archives": {}, "executables": {}}
         self.libraries = []
+        self.jobs = getattr(args, "compile_jobs", 1)
 
     def command(self, includes, macros, path, obj, extra=()):
         argv, language = object_command(
@@ -146,8 +148,25 @@ class Build:
         proj, includes, macros, sources = project(self.source, self.build, component)
         self.info.setdefault("projects", {})[component] = checksum(proj)
         paths = [*prepend, *includes]
-        return [self.compile_unit(proj.stem + "-" + str(i), paths, macros, path, extra, **budget)
-                for i, path in enumerate(sources, 1)]
+
+        def compile_one(item):
+            i, path = item
+            return self.compile_unit(f"{proj.stem}-{i}", paths, macros, path, extra, **budget)
+
+        tasks = enumerate(sources, 1)
+        if self.jobs == 1 or len(sources) == 1:
+            return list(map(compile_one, tasks))
+        # The process budget applies to each compiler individually. Wait
+        # for a whole component before archiving, preserving project order.
+        # The generated X86 instruction tables need a larger memory job.
+        workers = 1 if budget.get("memory_mib", 0) > 4096 else self.jobs
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            jobs = [pool.submit(compile_one, task) for task in tasks]
+            try:
+                return [job.result() for job in jobs]
+            finally:
+                for job in jobs:
+                    job.cancel()
 
     def component_library(self, name, path, **options):
         # Several tools share an archive. Reuse it only if both the

@@ -15,6 +15,7 @@ import time
 from xml.etree import ElementTree
 
 import llvm_bitcode
+import llvm_clients
 import llvm_inspect
 import llvm_mc
 from llvm_archive import Build, run, run_tool
@@ -233,6 +234,10 @@ def check_cxxfilt(builds, report):
 
 
 def check(args, work):
+    if args.dump_tools:
+        args.object_tools = True
+    if args.ir_tools:
+        args.bitcode = True
     if args.object_tools:
         # These clients consume portions of both prior link closures
         # and inspect the objects and mixed PE programs built by llvm-mc.
@@ -244,7 +249,8 @@ def check(args, work):
     mc_projects = llvm_mc.projects(args) if args.mc_x86 else None
     bitcode_projects = llvm_bitcode.projects(args) if args.bitcode else None
     inspection = llvm_inspect.projects(args) if args.object_tools else None
-    support = llvm_inspect.support_inputs(args) if args.object_tools else []
+    clients = llvm_clients.projects(args) if args.dump_tools or args.ir_tools else {}
+    support = llvm_inspect.support_inputs(args) if args.object_tools or clients else []
     builds = [Build(args, work, ref) for ref in (True, False)]
     manifests = [build.validate() for build in builds]
     report = {"builds": {build.target: build.info for build in builds},
@@ -278,6 +284,13 @@ def check(args, work):
                 for build in builds:
                     llvm_inspect.compile_tools(build, inspection)
                 llvm_inspect.check_files(args, builds, report)
+            if clients:
+                for build in builds:
+                    llvm_clients.compile_tools(build, clients)
+                if args.dump_tools:
+                    llvm_clients.check_dump(args, builds, report)
+                if args.ir_tools:
+                    llvm_clients.check_ir(args, builds, report)
         report["complete"] = True
     finally:
         if args.json:
@@ -298,5 +311,13 @@ if __name__ == "__main__":
     parser.add_argument("--object-tools", action="store_true",
                         help="also build llvm-size, llvm-strings, llvm-rc and llvm-readobj "
                              "(implies --all-tools --mc-x86 --bitcode)")
+    parser.add_argument("--dump-tools", action="store_true",
+                        help="build llvm-nm, llvm-objdump and llvm-symbolizer "
+                             "(implies --object-tools, requires LLVM_ENABLE_DIA_SDK=OFF)")
+    parser.add_argument("--ir-tools", action="store_true",
+                        help="build llvm-as, llvm-cat, llvm-bcanalyzer, llvm-profdata and "
+                             "llvm-cxxmap (implies --bitcode, requires LLVM_ENABLE_DIA_SDK=OFF)")
+    parser.add_argument("--compile-jobs", type=int, default=1, choices=range(1, 5),
+                        help="concurrent C++ compiler jobs per component (default 1)")
     parser.add_argument("--timeout", type=int, default=1200, help="seconds per generator")
     run(parser, check)

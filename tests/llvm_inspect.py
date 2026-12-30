@@ -129,13 +129,10 @@ def fixtures(builds, test, report):
         report["fixtures"] = inputs
 
 
-def check_files(args, builds, report):
-    test = args.source / "llvm/test"
-    fixtures(builds, test, report)
-    rows = report["object_tools"] = []
-    images = ["frame.obj", "msvc.obj", "native.obj", "app.exe"]
-
-    def observe(tool, argv, expected=0, *, data=None, dest=None, repeat=False):
+def observer(builds, rows):
+    """Compare each exit, both streams and any requested output file."""
+    def observe(tool, argv, expected=0, *, data=None, dest=None, repeat=False, fixture=None,
+                diagnostic=None):
         def execute(build):
             path = build.work / dest if dest else None
             if path and path.exists():
@@ -154,13 +151,36 @@ def check_files(args, builds, report):
         row = {"tool": tool, "argv": argv, "expected": expected, "dest": dest,
                "stdin": sha256(data).hexdigest() if data is not None else None,
                "results": {build.target: record(r) for build, r in zip(builds, (a, b))},
-               "match": a == b and a[0] == expected and bool(a[1] or a[2] or a[3])}
+               "match": a == b and (expected is None or a[0] == expected)
+                        and bool(a[1] or a[2] or a[3])}
+        if fixture is not None:
+            row["fixture"] = fixture
+        # Keep the raw mismatch in the report. Classify variable diagnostic
+        # data only if it changes on another run of *each* executable.
+        if (diagnostic and a[0] == b[0] == 1 and expected is None and not dest
+                and not a[1] and not b[1] and diagnostic(a[2], b[2])):
+            again = [execute(build) for build in builds]
+            row["rerun"] = {build.target: record(item) for build, item in zip(builds, again)}
+            row["variable_diagnostic"] = all(
+                item[0] == 1 and not item[1] and diagnostic(item[2], ref[2])
+                for item, ref in zip(again, (a, b)))
         if dest and not expected and not a[3]:
             row["match"] = False
         if repeat:
             row["stable"] = all([execute(build) == ref for build, ref in zip(builds, (a, b))])
             row["match"] &= row["stable"]
         rows.append(row)
+        return a
+
+    return observe
+
+
+def check_files(args, builds, report):
+    test = args.source / "llvm/test"
+    fixtures(builds, test, report)
+    rows = report["object_tools"] = []
+    images = ["frame.obj", "msvc.obj", "native.obj", "app.exe"]
+    observe = observer(builds, rows)
 
     for tool in ("llvm-size", "llvm-strings", "llvm-readobj"):
         observe(tool, ["--version"])

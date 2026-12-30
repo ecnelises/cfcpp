@@ -675,17 +675,22 @@ new `$tree` before running the last command. Keep the source, configuration,
 SDK, compiler and project headers fixed for the whole run.
 
 ```powershell
-cmake -S ../llvm/llvm-project/llvm -B build-win/llvm-x86 -G "Visual Studio 18 2026" -A x64 -DLLVM_TARGETS_TO_BUILD=X86 -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF
+cmake -S ../llvm/llvm-project/llvm -B build-win/llvm-x86 -G "Visual Studio 18 2026" -A x64 -DLLVM_TARGETS_TO_BUILD=X86 -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_DIA_SDK=OFF
 cmake --build build-win/llvm-x86 --config Release --target llvm_vcsrevision_h LLVMSupportBlake3 --parallel 2
 $tree = @('--source','../llvm/llvm-project','--build','build-win/llvm-x86')
 python -B tests/llvm_objects.py @tree --target cl --objects build-win/x86-host --json build-win/x86-host.json
 python -B tests/llvm_objects.py @tree --bin build-win/bin --target x86_64-windows-msvc --windows-sdk --gnu-atomics --c-compiler cl --objects build-win/x86-cf --json build-win/x86-cf.json
-python -B tests/llvm_tablegen.py @tree --bin build-win/bin --objects build-win/x86-cf --report build-win/x86-cf.json --reference-objects build-win/x86-host --reference-report build-win/x86-host.json --output build-win/x86-tools --json build-win/x86-tools.json --object-tools
+python -B tests/llvm_tablegen.py @tree --bin build-win/bin --objects build-win/x86-cf --report build-win/x86-cf.json --reference-objects build-win/x86-host --reference-report build-win/x86-host.json --output build-win/x86-tools --json build-win/x86-tools.json --dump-tools --ir-tools --compile-jobs 2
 ```
 
-Use fresh directories for another configuration. `--object-tools` enables
-`--all-tools`, `--mc-x86` and `--bitcode`. Either of the latter two
-options can also run separately. The harness verifies project references,
+Use fresh directories for another configuration. `--dump-tools` enables
+`--object-tools`, which enables `--all-tools`, `--mc-x86` and `--bitcode`.
+`--ir-tools` can run separately and enables `--bitcode`. Both new options
+use LLVM's native PDB reader. Leave DIA off for these runs. The Microsoft
+ATL headers on this host require structured exception handling that
+cfcpp does not implement. Choose one to four compiler processes per
+component with `--compile-jobs` (default one). The largest memory budgets
+remain serial. The harness verifies project references,
 archives and generated inputs before use. Both sets of object readers
 consume the same eight Release objects from the separate C and MASM
 project, plus the revision header. The C++ compilers build their own
@@ -700,8 +705,8 @@ remain a separate dependency.
   llvm-mc comparisons matched. Both assemblers emitted the same COFF
   object and both C++ callers linked with each object and returned 42.
 * [llvm-dis](../tests/llvm_bitcode.py) uses Core and BitReader to process
-  every top-level upstream Bitcode fixture in three modes. The initial
-  client comparison covered 115 files. The two tools agreed on 324
+  every top-level upstream Bitcode fixture in three modes. At `4ccd4960`
+  the complete build covered 115 files. The tools agreed on 324
   successful reads and 21 rejections, including stdout and stderr.
 * [Object and resource tools](../tests/llvm_inspect.py) compare resource
   output, archives, objects, relocations, symbols and unwind information.
@@ -715,6 +720,22 @@ remain a separate dependency.
   exploratory invocations of that routine differed and are outside the
   165 comparisons. XCOFF headers, sections, symbols, relocations and
   needed libraries remain in the comparison.
+* [Additional clients](../tests/llvm_clients.py) exercise llvm-nm,
+  llvm-objdump, llvm-symbolizer, llvm-as, llvm-cat, llvm-bcanalyzer,
+  llvm-profdata and llvm-cxxmap. Development builds from **multiple
+  compiler revisions** matched 159 symbol and disassembly checks, 106 IR
+  and profile checks and 115 bitcode analyzer checks. The llvm-as link
+  exposed a missing out-of-class defaulted constructor for an explicitly
+  instantiated AnalysisManager. Recompiling the provider with the fix
+  in `a978303b` resolved the external reference.
+* The same development builds passed 776 top-level Assembler and Bitcode
+  `.ll` files to llvm-as on stdin. Both accepted 466, emitted identical
+  bitcode and agreed on llvm-dis output. Both rejected 310. One verifier
+  diagnostic in `autoupgrade-invalid-name-mangling.ll` included an address
+  of an unresolved metadata node. The report retains the raw difference
+  and the rerun hashes. It flags address variation only when each build
+  varies on repetition and the remaining bytes and repeated-node identities
+  agree. These whole-file probes do not execute the LLVM lit directives.
 
 A completed report has `complete` set to true. A client-only comparison
 or a partially written run cannot establish a full build from one revision.
