@@ -98,17 +98,21 @@ class Preprocessor {
     bool system;
     size_t count;
     bool system_path = false;
+    bool working_directory = false;
   };
   Header header(const Tokens &line, const Loc &loc);
   fs::path find(Header &h, bool opening = false);
   int resource(Tokens tokens, const Loc &loc, bool query, int depth);
   void include(Tokens tokens, const Loc &loc, bool embed);
+  void include_file(Header h, const Loc &loc);
   void warning(const Loc &loc, string message);
   bool defined(string_view name) const;
 
 public:
   explicit Preprocessor(const CompileRequest &opts,
                         HeaderCache *cache = nullptr);
+  Preprocessed primary(const fs::path &path,
+                       std::optional<string_view> source = {});
   Preprocessed run(const fs::path &path);
   Preprocessed run(const fs::path &path, string_view source);
 };

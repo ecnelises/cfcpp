@@ -23,6 +23,23 @@ def executable(stem):
     return Path(f"{stem}-{next(_image_ids)}.exe").resolve()
 
 
+def check_forced_includes(compiler, reference):
+    with tempfile.TemporaryDirectory(prefix="cfcpp FI ") as tmp, chdir(tmp):
+        Path("src").mkdir()
+        Path("inc").mkdir()
+        Path("common.hpp").write_text("#error wrong directory\n")
+        Path("src/common.hpp").write_text(
+            "#pragma once\n#if BASE != 40\n#error options\n#endif\n#define VALUE (BASE+1)\n")
+        Path("inc/add one.hpp").write_text(
+            "#if VALUE != 41\n#error order\n#endif\n#define ANSWER (VALUE+1)\n")
+        Path("src/main.cpp").write_text("int main() { return ANSWER; }\n")
+        for driver in (reference, compiler.with_name("cfcpp-cl.exe")):
+            exe = executable("force")
+            run(driver, "/nologo", "/MD", "/std:c++20", "/FIcommon.hpp", "/Iinc",
+                "/FI", "add one.hpp", "/DBASE=40", "src/main.cpp", "/Fe" + str(exe))
+            run(exe, expected=42)
+
+
 def check_sdk_headers(compiler, reference):
     # Read the real SDK from the developer environment's INCLUDE directories.
     source = Path(__file__).resolve().parent / "abi" / "windows_sdk.cpp"
@@ -477,6 +494,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check_driver_mode(args.compiler.resolve(), args.reference, args.lib)
     print("8 mixed and 2 cfcpp x64 executions using CL options passed")
+    check_forced_includes(args.compiler.resolve(), args.reference)
+    print("2 forced include executions passed")
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_cpuid.cpp")

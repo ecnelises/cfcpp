@@ -110,8 +110,8 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
     else if (name == "O1" || name == "O2")
       out.push_back("-" + name);
     else if (name.starts_with("Fo") || name.starts_with("Fe") ||
-             name.starts_with("external:I") || name[0] == 'D' ||
-             name[0] == 'U' || name[0] == 'I') {
+             name.starts_with("FI") || name.starts_with("external:I") ||
+             name[0] == 'D' || name[0] == 'U' || name[0] == 'I') {
       bool file = name[0] == 'F';
       auto value = name.substr(file ? 2 : name[0] == 'e' ? 10 : 1);
       if (file && value.starts_with(':'))
@@ -124,7 +124,9 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
       }
       if (value.empty())
         return failure("missing argument to '" + arg + "'", "E.driver.cl");
-      if (file)
+      if (name.starts_with("FI"))
+        out.push_back("-FI" + value);
+      else if (file)
         (name[1] == 'o' ? opt.cl_object : opt.cl_image) = std::move(value);
       else if (name[0] == 'e')
         out.push_back("-isystem" + value);

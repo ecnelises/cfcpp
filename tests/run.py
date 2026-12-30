@@ -152,6 +152,79 @@ class Driver(unittest.TestCase):
                           tool("", *flags, "-M", "-MFdata.bin", ok=False, cwd=base))
             self.assertEqual((base / "data.bin").read_bytes(), bytes([42, 0]))
 
+    def test_forced_includes(self):
+        with tempfile.TemporaryDirectory(prefix="cfcpp forced ") as tmp:
+            root = Path(tmp)
+            for folder in ("src", "inc", "sys"):
+                (root / folder).mkdir()
+            (root / "config.hpp").write_text(
+                '#pragma once\n#if !defined(BASE) || defined(OLD)\n#error macros\n#endif\n'
+                '#define VALUE (BASE + 1)\n')
+            (root / "src/config.hpp").write_text('#error source-relative lookup\n')
+            (root / "src/chosen.hpp").write_text('#error source-relative fallback\n')
+            (root / "inc/chosen.hpp").write_text(
+                '#if VALUE != 41\n#error order\n#endif\n#include "more.hpp"\n')
+            (root / "inc/more.hpp").write_text('#define ANSWER (VALUE + 1)\n')
+            (root / "sys/system forced.hpp").write_text('#define READY 1\n')
+            src = "src/test.cpp"
+            (root / src).write_text(
+                'static_assert(__LINE__ == 1 && READY && ANSWER == 42);\n'
+                'int main() { return ANSWER; }\n')
+            args = ["-include", "config.hpp", "-includechosen.hpp", "--include=config.hpp",
+                    "-include", "system forced.hpp", "-DBASE=40", "-DOLD", "-UOLD",
+                    "-Iinc", "-isystem", "sys"]
+            (root / "flags.rsp").write_text(subprocess.list2cmdline(args), encoding="utf-8-sig")
+            report = json.loads(tool("", "--run", "--json", "@flags.rsp", src, cwd=root))
+            self.assertEqual(report["result"], 42)
+            for option in ("-M", "-MM"):
+                deps = tool("", *args, option, src, cwd=root)
+                for file in (src, "config.hpp", "inc/chosen.hpp", "inc/more.hpp"):
+                    self.assertEqual(deps.count(file), 1)
+                self.assertEqual(r"sys/system\ forced.hpp" in deps, option == "-M")
+            rule = json.loads(tool("scan-deps", "--format=full", *args, src, cwd=root))["rules"][0]
+            self.assertEqual(rule["files"], [src, "config.hpp", "inc/chosen.hpp",
+                                             "inc/more.hpp", "sys/system forced.hpp"])
+            self.assertEqual(rule["includes"][0]["from"], src)
+            self.assertEqual(rule["includes"][2]["from"], "inc/chosen.hpp")
+            self.assertIn("main", tool("", *args, "-E", src, cwd=root))
+            tool("", "-include", str(root / "inc/more.hpp"), "-DVALUE=41", "-fsyntax-only",
+                 "-", input="static_assert(ANSWER == 42);", cwd=root)
+            for bad in (["-include"], ["--include="], ["-include", "missing.hpp", src]):
+                self.assertIn("error", tool("", "-E", *bad, cwd=root, ok=False))
+
+    def test_cl_forced_includes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("src", "inc"):
+                (root / folder).mkdir()
+            (root / "config.hpp").write_text("#error working directory\n")
+            (root / "src/config.hpp").write_text('#pragma once\n#include "nested.hpp"\n')
+            (root / "src/nested.hpp").write_text("#define BASE 40\n")
+            (root / "inc/other file.hpp").write_text(
+                '#if BASE != 40\n#error order\n#endif\n#define VALUE (BASE + 2)\n')
+            for file in ("one", "two"):
+                (root / f"src/{file}.cpp").write_text("static_assert(VALUE == 42);\n")
+            opts = ["/Iinc", "/FIconfig.hpp", "/FI", "other file.hpp", "/FIconfig.hpp"]
+            tool("", "--driver-mode=cl", *opts, "/Zs", "src/one.cpp", "src/two.cpp", cwd=root)
+            notes = tool("cl", *opts, "/showIncludes", "/c", "src/one.cpp", cwd=root)
+            self.assertEqual(notes.splitlines(), [
+                "Note: including file: " + str(root / "src/config.hpp"),
+                "Note: including file:  " + str(root / "src/nested.hpp"),
+                "Note: including file: " + str(root / "inc/other file.hpp")])
+            self.assertIn("missing argument", tool("cl", "/FI", cwd=root, ok=False))
+
+    def test_forced_include_header_unit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config.hpp").write_text("#define PRIMARY 42\n")
+            (root / "unit.hpp").write_text(
+                "#ifdef PRIMARY\n#error primary prefix inside header unit\n#endif\n"
+                "inline int get(int i) { return i; }\n")
+            (root / "main.cpp").write_text(
+                'import "unit.hpp";\nint main() { return get(PRIMARY); }\n')
+            run = tool("", "--run", "--json", "-include", "config.hpp", "main.cpp", cwd=root)
+            self.assertEqual(json.loads(run)["result"], 42)
+
     def test_header_unit_and_bmi_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

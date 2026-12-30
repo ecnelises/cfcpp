@@ -10,7 +10,7 @@ struct Scan {
   Json::Array rules;
   void unit(string path, string object) {
     HeaderCache headers;
-    auto pp = Preprocessor(opt, &headers).run(path);
+    auto pp = Preprocessor(opt, &headers).primary(path);
     auto ts = pp.parser_tokens();
     Json::Array supplies, needs, files, edges, queries;
     std::set<string> seen, imports;

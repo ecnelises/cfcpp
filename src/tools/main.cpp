@@ -26,7 +26,7 @@ string usage() {
   return R"(cfcpp 0.1 (experimental)
   cfcpp [options] source.cpp... [-o file]
   cfcpp-cl or cfcpp --driver-mode=cl  Windows x64 /MD option subset
-    /std:c++20|c++23preview|c++latest /Od /O1 /O2 /c /Fo /Fe /Zs /I /D /U
+    /std:c++20|c++23preview|c++latest /Od /O1 /O2 /c /Fo /Fe /Zs /I /FI /D /U
     /showIncludes /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
   @file  text response file (GNU quoting or CL quoting in CL mode)
   -M|-MM|-MD|-MMD [-MF file] [-MT target] [-MQ target] [-MP]
@@ -57,7 +57,7 @@ string usage() {
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   --gc-ir [--keep-symbol=name]  keep definitions reachable from the program entry
   -fsyntax-only  --tokens  --scan-deps  -D key=value  -U key
-  -I dir  -isystem dir  -idirafter dir  -nostdinc
+  -include file  -I dir  -isystem dir  -idirafter dir  -nostdinc
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
   -shared [--implib=path]  build a Windows x64 DLL and import library
   --windows-manifest=path  --stack-reserve=bytes  Windows executable options
@@ -114,16 +114,18 @@ Result<void> Options::parse(int count, char **raw) {
     // Normalize options taking a separate argument before dispatch. This
     // keeps a missing argument on the ordinary diagnostic path.
     if (a == "-MF" || a == "-MT" || a == "-MQ" || a == "-o" || a == "-x" ||
-        a == "-I" || a == "-isystem" || a == "-idirafter" || a == "-D" ||
-        a == "-U" || a == "-L" || a == "-l" || a == "--entry" ||
-        a == "--proposal" || a == "--resolution" || a == "--target" ||
-        a == "--module-file" || a == "--module-path" ||
+        a == "-include" || a == "--include" || a == "-I" || a == "-isystem" ||
+        a == "-idirafter" || a == "-D" || a == "-U" || a == "-L" || a == "-l" ||
+        a == "--entry" || a == "--proposal" || a == "--resolution" ||
+        a == "--target" || a == "--module-file" || a == "--module-path" ||
         a == "--module-output" || a == "--odr-output" || a == "--implib" ||
         a == "-target") {
       if (++i >= argc)
         return failure("missing argument to '" + a + "'");
       if (a == "-target")
         a = "--target";
+      if (a == "-include")
+        a = "--include";
       if (a.starts_with("--"))
         a += '=';
       a += argv[i];
@@ -340,6 +342,14 @@ Result<void> Options::parse(int count, char **raw) {
       if (r.ec != std::errc{} || r.ptr != text.data() + text.size())
         return failure("expected integer --arg");
       arguments.push_back(n);
+    } else if (a.starts_with("--include=") ||
+               (a.starts_with("-include") && !a.starts_with("-include-")) ||
+               (cl_mode && a.starts_with("-FI"))) {
+      bool from_source = a.starts_with("-FI");
+      auto path = a.starts_with("--") ? value() : a.substr(from_source ? 3 : 8);
+      if (path.empty())
+        return failure("missing forced include file name");
+      forced_includes.push_back({std::move(path), from_source});
     } else if (a.starts_with("-I"))
       include.emplace_back(a.substr(2));
     else if (a.starts_with("-isystem") || a.starts_with("-idirafter")) {
@@ -500,7 +510,7 @@ Result<int> preprocess_command(const Options &opt) {
   CompileRequest request = opt;
   DependencyOutput deps(opt);
   deps.observe(request);
-  auto unit = front::Preprocessor(request).run(opt.inputs.front());
+  auto unit = front::Preprocessor(request).primary(opt.inputs.front());
   if (auto status = deps.emit(); !status)
     return std::unexpected(std::move(status).error());
   if (opt.dep_only)

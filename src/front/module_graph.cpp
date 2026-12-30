@@ -292,8 +292,7 @@ ModuleUnit &ModuleGraph::add(string path, std::optional<string_view> source) {
   auto load = [&]() -> ModuleUnit & {
     if (!source && path.ends_with(".cfmi"))
       return read_interface(path, {}, true);
-    auto pp = source ? Preprocessor(opt, &headers).run(path, *source)
-                     : Preprocessor(opt, &headers).run(path);
+    auto pp = Preprocessor(opt, &headers).primary(path, source);
     return register_unit(source_unit(path, std::move(pp)));
   };
   auto &unit = load();

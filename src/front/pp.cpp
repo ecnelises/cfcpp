@@ -323,7 +323,8 @@ fs::path Preprocessor::find(Header &h, bool opening) {
     return result;
   };
   if (!h.system && !files.empty()) {
-    auto path = files.back().parent_path() / h.name;
+    auto path = h.working_directory ? fs::path(h.name)
+                                    : files.back().parent_path() / h.name;
     if (opt.project.contains(path))
       return found(path, false);
   }
@@ -345,6 +346,9 @@ void Preprocessor::include(Tokens tokens, const Loc &loc, bool embed) {
   auto h = header(tokens, loc);
   if (h.count != tokens.size())
     bad(loc, "trailing tokens in #include");
+  include_file(std::move(h), loc);
+}
+void Preprocessor::include_file(Header h, const Loc &loc) {
   auto path = find(h, true);
   if (path.empty())
     bad(loc, "cannot find '" + h.name + "'");
@@ -523,6 +527,20 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   if (!groups.empty())
     bad(groups.back().loc, "unterminated conditional group");
   files.pop_back();
+}
+Preprocessed Preprocessor::primary(const fs::path &path,
+                                   std::optional<string_view> source) {
+  // Perform these includes once per translation unit, after command-line
+  // macros and before lexing the input. Header units have their own
+  // preprocessing context and must not replay this prefix.
+  if (!opt.forced_includes.empty()) {
+    files.push_back(path);
+    for (const auto &header : opt.forced_includes)
+      include_file({header.name, false, 0, false, !header.source_relative},
+                   {"<command-line>", 1, 1});
+    files.pop_back();
+  }
+  return source ? run(path, *source) : run(path);
 }
 Preprocessed Preprocessor::run(const fs::path &path, string_view source) {
   file(path, source);

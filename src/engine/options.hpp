@@ -17,6 +17,13 @@ struct CompileRequest {
   vector<fs::path> include, system_include, after_include, module_paths;
   vector<string> module_files;
   vector<std::pair<char, string>> defines;
+  struct ForcedInclude {
+    string name;
+    // CL /FI follows quoted lookup from the primary source. GNU
+    // -include starts from the project's working directory.
+    bool source_relative = false;
+  };
+  vector<ForcedInclude> forced_includes;
   fs::path resources, sysroot;
   bool freestanding = false, nostdinc = false, nostdlib = false;
   bool eager_library = false, stacktrace = false, scanning = false;
