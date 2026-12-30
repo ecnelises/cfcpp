@@ -336,6 +336,12 @@ Expr Parser::trait() {
     if (!set.implicit(*match))
       return (!trivial || (*match)->defaulted_first()) &&
              constructor_viable(record, *match, {source}, loc, nonthrowing);
+    // The implicit copy or move binds its parameter to the base
+    // subobject. Ranking the constructor only establishes that a base
+    // exists. Check the actual binding after a better user-provided
+    // constructor has had its chance to win.
+    if (base_offset(source->type->record, &record) < 0)
+      return false;
     auto plan =
         transfer(dest, !source->lvalue, source->type->is_const, implicit);
     return !plan.deleted && available(plan.selected) &&
@@ -715,16 +721,25 @@ Expr Parser::trait() {
                 destroy.deleted || !available(destroy.method))
               return false;
           }
-          if (!nonthrowing && !trivial_only)
-            return true;
+          // [meta.unary.prop] Form the selected assignment, including
+          // the conversion of its argument. A viable overload can still
+          // require an inaccessible, ambiguous or virtual base adjustment.
           Parser probe(ctx, {});
           probe.unevaluated = 1;
+          probe.unrelated_access = true;
           probe.template_depth = template_depth;
-          auto expression = probe.invoke(*match, {source}, target, loc);
-          if (nonthrowing)
-            return !probe.can_throw(expression);
-          return rank(source, (*match)->non_object_parameters().front()->type,
-                      false) < 99;
+          if (nonthrowing && !probe.is_noexcept(*match))
+            return false;
+          try {
+            auto expression = probe.form_call(*match, {source}, target, loc);
+            if (nonthrowing)
+              return !probe.can_throw(expression);
+            return !trivial_only || probe.rank(source, parameter, false) < 99;
+          } catch (const Error &e) {
+            if (!e.notes.empty())
+              throw;
+            return false;
+          }
         }
         if (!match || dest->is_const)
           return false;

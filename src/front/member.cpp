@@ -281,16 +281,9 @@ Expr Parser::member_address(Ty type, const string &id, Loc loc) {
 
 std::optional<int> Parser::member_delta(Ty from, Ty to,
                                         bool explicit_cast) const {
-  if (!from->member() || !to->member())
+  if (!from->member() || !to->member() ||
+      !compatible_member_types(ty, from, to))
     return {};
-  auto source = from->elem, target = to->elem;
-  if (source != target) {
-    if (from->member_function() && to->member_function()) {
-      if (!function_compatible(ty, source, target))
-        return {};
-    } else if (!qualification_conversion(source, target))
-      return {};
-  }
   int delta = base_offset(to->record, from->record);
   if (delta >= 0 && !to->record->virtual_at(delta))
     return delta;

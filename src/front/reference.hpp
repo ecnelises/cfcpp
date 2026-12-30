@@ -48,6 +48,14 @@ inline bool function_compatible(TypeSystem &ty, Ty from, Ty to) {
                        from->function_ref, false) == to);
 }
 
+// [conv.mem] Compare the member types independently of the relationship
+// between the classes that contain the members.
+inline bool compatible_member_types(TypeSystem &ty, Ty from, Ty to) {
+  if (from->member_function() || to->member_function())
+    return function_compatible(ty, from->elem, to->elem);
+  return qualification_conversion(from->elem, to->elem);
+}
+
 // [conv.qual] Similar types have matching qualification decompositions.
 // An unknown array bound can match a known one at the same level.
 // Pointer-to-member components must name the same class.

@@ -382,6 +382,14 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     return s || (use != RankUse::Conversion &&
                  s.error().kind != OverloadFailure::NoMatch);
   };
+  // [over.best.ics, class.access] Rank the relationship before
+  // checking access and subobject identity. The selected conversion
+  // still needs an accessible, unambiguous base. A viability query
+  // outside overload resolution needs that check immediately.
+  auto base_conversion = [&](Record *derived, Record *base) {
+    return use == RankUse::Conversion ? base_offset(derived, base) >= 0
+                                      : derived->offset_to(base, false) != -1;
+  };
   if (!e->type) {
     if (e->kind == N::Function || e->kind == N::Address ||
         e->kind == N::MemberAddress) {
@@ -477,7 +485,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
         return false;
       complete_class(single->type, e->loc);
       return single->type->plain == target->plain ||
-             base_offset(single->type->record, &record) >= 0;
+             base_conversion(single->type->record, &record);
     };
     if (record.aggregate()) {
       if (related())
@@ -523,7 +531,7 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
       return int(from != t);
     bool same = similar_types(from, t);
     bool derived = from->object() && t->object() &&
-                   base_offset(from->record, t->record) >= 0;
+                   base_conversion(from->record, t->record);
     bool mutable_ref = to->k == K::Ref && (!t->is_const || t->is_volatile);
     if (same || derived) {
       if (to->k == K::RRef && e->lvalue && from->k != K::Fn)
@@ -552,8 +560,16 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     return 3;
   if (to->k == K::Bool && (from->ptr() || from->member()))
     return 3;
-  if (to->member() && from->member() && member_delta(from, to))
-    return from->record == to->record ? 1 : 2;
+  if (to->member() && from->member()) {
+    // [conv.mem] The class conversion runs in the opposite direction.
+    // A virtual, ambiguous or inaccessible base makes the selected
+    // conversion ill-formed even when an ellipsis overload also exists.
+    if (use == RankUse::Conversion
+            ? member_delta(from, to).has_value()
+            : compatible_member_types(ty, from, to) &&
+                  base_conversion(to->record, from->record))
+      return from->record == to->record ? 1 : 2;
+  }
   if ((to->ptr() || to->member() || to->k == K::Null) && e->null_constant())
     return 2;
   if (to->ptr() && to->elem->k == K::Fn && from->object() &&
@@ -576,11 +592,11 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
       from->elem->plain != to->elem->plain)
     complete_class(from->elem, e->loc);
   if (to->object() && from->object() &&
-      base_offset(from->record, to->record) >= 0)
+      base_conversion(from->record, to->record))
     return 2;
   if (from->ptr() && to->ptr() && from->elem->object() && to->elem->object() &&
       includes_cv(to->elem, from->elem) &&
-      base_offset(from->elem->record, to->elem->record) >= 0)
+      base_conversion(from->elem->record, to->elem->record))
     return 2;
   if (from->ptr() && to->ptr() && function_compatible(ty, from->elem, to->elem))
     return 1;

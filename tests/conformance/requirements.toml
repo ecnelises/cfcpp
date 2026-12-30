@@ -8431,3 +8431,26 @@ support = "partial"
 positive = ["language/enum-block-closure-labels", "language/enum-block-sibling-labels", "language/enum-block-alias-label", "language/enum-block-backward"]
 negative = ["diagnostics/enum-block-duplicate-label", "diagnostics/enum-block-sibling-label", "diagnostics/enum-block-missing-label", "diagnostics/enum-block-closure-target", "diagnostics/enum-block-closure-jump", "diagnostics/enum-block-unused-function", "diagnostics/enum-block-local-class-jump"]
 boundary = ["language/enum-block-distinct-functions", "language/enum-block-forward"]
+
+[inaccessible-base-overload-ranking]
+clause = "over.best.ics"
+claim = "Rank derived-to-base conversions before checking access and subobject identity, and still require a usable conversion outside candidate ranking."
+support = "partial"
+positive = ["language/rank-base-pointer", "language/rank-base-reference", "language/rank-base-value", "language/rank-base-shared-pointer", "language/rank-base-mixed-ref", "language/rank-base-mixed-void", "language/rank-base-braces", "language/rank-base-exact", "language/rank-base-exact-ref", "language/rank-base-unrelated"]
+negative = ["diagnostics/rank-base-private", "diagnostics/rank-base-qualified", "diagnostics/rank-base-private-ref", "diagnostics/rank-base-private-const-ref", "diagnostics/rank-base-private-rvalue", "diagnostics/rank-base-private-value", "diagnostics/rank-base-private-list", "diagnostics/rank-base-private-void", "diagnostics/rank-base-private-bool", "diagnostics/rank-base-protected", "diagnostics/rank-base-protected-ref", "diagnostics/rank-base-ambiguous", "diagnostics/rank-base-ambiguous-ref", "diagnostics/rank-base-ambiguous-value", "diagnostics/rank-base-ambiguous-void", "diagnostics/rank-base-deduction-ambiguous", "diagnostics/rank-base-deduction-private"]
+boundary = ["language/rank-base-requirement", "language/rank-base-requirement-ambiguous", "language/rank-base-private-trait", "language/rank-base-ambiguous-trait", "language/rank-base-mixed-trait"]
+
+[member-pointer-base-overload-ranking]
+clause = "conv.mem"
+claim = "Rank a member pointer conversion in the reverse class direction while deferring access, ambiguity and virtual base checks to the chosen conversion."
+support = "partial"
+positive = ["language/rank-base-data", "language/rank-base-method", "language/rank-base-unrelated-data"]
+negative = ["diagnostics/rank-base-private-data", "diagnostics/rank-base-private-method", "diagnostics/rank-base-protected-method", "diagnostics/rank-base-ambiguous-data", "diagnostics/rank-base-ambiguous-method", "diagnostics/rank-base-virtual-data", "diagnostics/rank-base-virtual-method", "diagnostics/rank-base-shared-method"]
+boundary = ["language/rank-base-private-exact", "language/rank-base-ambiguous-exact", "language/rank-base-virtual-exact"]
+
+[base-adjustment-trait-viability]
+clause = "meta.unary.prop"
+claim = "Complete selected constructor and assignment argument conversions in the unrelated access context of the type traits."
+support = "partial"
+positive = ["language/rank-base-trait-copy", "language/rank-base-trait-move", "language/rank-base-trait-nothrow", "language/rank-base-trait-diamond", "language/rank-base-trait-diamond-move", "language/rank-base-trait-assign-ref", "language/rank-base-trait-assign-ptr", "language/rank-base-trait-assign-value", "language/rank-base-trait-assign-member", "language/rank-base-trait-assign-ambiguous", "language/rank-base-trait-virtual-member", "language/rank-base-trait-written-copy"]
+boundary = ["language/rank-base-trait-user-ctor", "language/rank-base-trait-template-ctor", "language/rank-base-trait-direct-assignment", "language/rank-base-trait-mixed", "language/rank-base-trait-mixed-ref", "language/rank-base-trait-valid-member"]
