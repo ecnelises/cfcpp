@@ -6,6 +6,7 @@
 #include "front/layout.hpp"
 #include "front/modules.hpp"
 #include "front/parser.hpp"
+#include "front/partial.hpp"
 #include "front/reflection.hpp"
 #include <algorithm>
 #include <climits>
@@ -1637,7 +1638,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       // The backing array has the lifetime of the list, including for a
       // block static first initialized on the way through a function.
       auto list = v->init;
-      auto element = list->type->record->fields.front()->type->elem;
+      auto element = initializer_list_element(list->type);
       auto count = int(list->children.size());
       auto array = ty.array(element, count, list->loc);
       auto symbol = v->inline_storage ? "__cf_list_" + hex_bytes(v->symbol)
@@ -1662,7 +1663,10 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       }
       auto data = decay(ctx.use(backing, list->loc));
       auto size = ctx.literal(list->loc, ty.size_type(), count);
-      v->init = ctx.make(N::Init, list->loc, list->type, {data, size});
+      auto tail = list->type->record->fields.back()->type->ptr()
+                      ? binary("+", data, size, list->loc)
+                      : size;
+      v->init = ctx.make(N::Init, list->loc, list->type, {data, tail});
     }
     if (storage == Storage::Global && type->ref() && v->init &&
         (v->init->kind == N::Construct || v->init->kind == N::Init)) {

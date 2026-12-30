@@ -3,6 +3,7 @@
 #include "front/layout.hpp"
 #include "front/lower.hpp"
 #include "front/msvc.hpp"
+#include "front/partial.hpp"
 #include "front/reflection.hpp"
 #include "front/union.hpp"
 #include <algorithm>
@@ -93,7 +94,8 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
     return;
   }
   if (e->kind == N::Init && e->text == "initializer_list") {
-    auto type_of = type->record->fields[0]->type->elem;
+    auto type_of = initializer_list_element(type);
+    auto &fields = type->record->fields;
     int n = int(e->children.size());
     auto data = n ? b.alloc(n * type_of->size(), type_of->align())
                   : b.literal(0, ir::Ptr);
@@ -109,8 +111,11 @@ void Lower::init(int p, Ty type, Expr e, bool as_base) {
       if (checked)
         protect(data, temps.back().type);
     }
-    b.emit(ir::Store, ir::Void, {p, data});
-    b.emit(ir::Store, ir::Void, {offset(p, 8), b.literal(n, ir::U64)});
+    auto tail = fields.back();
+    auto last = tail->type->ptr() ? offset(data, n * type_of->size())
+                                  : b.literal(n, tail->type->ir_type());
+    b.emit(ir::Store, ir::Void, {offset(p, fields.front()->offset), data});
+    b.emit(ir::Store, ir::Void, {offset(p, tail->offset), last});
     return;
   }
   if (type->object() && e->kind != N::Construct && e->kind != N::Init &&

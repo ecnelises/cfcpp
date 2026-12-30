@@ -7,10 +7,16 @@ class Parser;
 inline Ty initializer_list_element(Ty target) {
   if (!target->object() ||
       !target->plain->name.starts_with("std::initializer_list<") ||
-      target->record->fields.empty())
+      target->record->fields.size() != 2)
     return nullptr;
   auto begin = target->record->fields.front()->type;
-  return begin->ptr() ? begin->elem : nullptr;
+  auto tail = target->record->fields.back()->type;
+  // Recognize both representations used by the target libraries. Check
+  // the actual definition, including when an alternate header is selected.
+  if (!begin->ptr() || (tail->plain != begin->plain &&
+                        !(tail->integral() && tail->ir_type() == ir::U64)))
+    return nullptr;
+  return begin->elem;
 }
 
 // [over.ics.rank] Binding a reference to a cv-qualified version of the
