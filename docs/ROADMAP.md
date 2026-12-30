@@ -52,13 +52,18 @@ library requirement with a reproducible example.
   Compare the complete output streams for valid and rejected inputs.
 * [x] Compare symbolization, disassembly and bitcode writing in development
   builds. Track the [raw diagnostic differences](windows.md#assembling-and-inspecting-llvm-outputs).
-* [ ] Repeat the object, resource, symbol and IR tool comparisons from
-  one frozen compiler. Track the DIA and structured exception handling
-  dependency separately.
-* [x] Compile and run a client of the installed Microsoft `<cstddef>`
-  using host include directories and both compilers.
-* [ ] Extend the Microsoft header tests to type traits, concepts and
-  containers. Check calling conventions against real mixed objects.
+* [x] Repeat the object and resource tool comparisons from one frozen
+  compiler. The [nine-tool run](windows.md#assembling-and-inspecting-llvm-outputs)
+  includes all 165 object and resource comparisons.
+* [ ] Repeat the symbol, disassembly, IR and profile checks from the same
+  build. Track the DIA and structured exception handling dependency separately.
+* [x] Build and run [installed Microsoft header clients](windows.md#driver-options)
+  for `<cstddef>`, `<type_traits>`, `<concepts>`, `<utility>`, `<compare>` and
+  `<tuple>` with cl and cfcpp. Exchange vectorcall arguments, homogeneous
+  aggregates and long decorated names with real cl objects.
+* [ ] Support Microsoft intrinsic vector declarations and their layout,
+  passing and return conventions. Exercise `<memory>` and `<vector>` with
+  the original include paths and runtime.
 * [ ] Repeat [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
   checks alongside a complete build of the LLVM consumers.
 * [ ] Test whole projects with generated sources, response files and
@@ -170,6 +175,14 @@ library requirement with a reproducible example.
 
 ## P0 · Improve frontend analysis
 
+* [x] Match dependent constant parameter packs, expand enclosing packs
+  in member parameter types and check the conversions on application.
+  Exercise these paths with [integer sequences](status.md#template-bodies-and-deduction).
+* [ ] Reconcile remaining template template argument differences for
+  fixed constant types, constrained packs and nested defaults. Test
+  redeclarations before and after exporting a specialization.
+* [x] Select the active library's comparison category constants and
+  evaluate immediate conversions in defaulted comparison bodies.
 * [x] Share range-for binding across parsing and module replay. Track
   dependent endpoint calls and active objects across jumps. Check
   [reference downcasts and operator specialization](status.md#range-access-specialization-and-lifetime).

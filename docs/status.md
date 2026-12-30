@@ -88,6 +88,21 @@ lowering can reuse stack slots on backward edges. See the
 
 ## Template bodies and deduction
 
+The [template binder](../src/front/template.cpp) forms integer sequences
+and selects pack elements with the same converted constant arguments and
+substitution rules used for aliases. It publishes all elements of a
+constant pack together. A later parameter can expand packs bound by an
+[enclosing class](../tests/conformance/cases/templates/member-pack-parameter-deep.cpp).
+A qualified name such as `V::T` remains distinct from a template parameter
+named `T`. Matching a dependent pack still requires valid conversions
+when the supplied template is used. The sequence builtin currently limits
+one request to 65,536 elements.
+
+Names in parentheses are recognized before classifying a following list
+as function parameters or direct initialization. The same declaration
+test is used for ordinary and templated declarations. The original
+spelling remains available to the ODR checks.
+
 For implicit runtime function specializations with an available
 definition, the [frontend](../src/front/decl.cpp) records the first
 body request and its semantic trace context. Each translation unit
@@ -179,6 +194,12 @@ CL options. The [CMake test](../tests/driver_cmake.py) exercises transitive
 header invalidation. Project-specific compiler checks, debug runtime
 selection and arbitrary build flags remain open.
 
+On x64 Windows the compiler and cl exchange scalar and homogeneous
+aggregate [vectorcall arguments](../tests/abi/msvc_vectorcall_aggregate.cpp).
+Microsoft C++ decoration preserves short names and encodes
+[long functions and objects](../tests/abi/msvc_long_name.cpp) at the
+4,096-byte threshold. The general intrinsic SIMD type ABI remains open.
+
 For hosted MSVC objects the driver supplies shared CRT default libraries
 in `.drectve`. The CL-style `/Zl` option omits them. The
 [Microsoft header check](windows.md#driver-options) uses the installed
@@ -203,6 +224,19 @@ Typed pointers with `__unaligned` convert to a suitably cv-qualified
 exercise the installed Windows SDK with the bundled C++ headers.
 
 ## Operator candidates, lookup and linkage
+
+Built-in three-way comparisons use the category's named constants. They
+evaluate each operand once, including when a floating-point comparison
+is unordered. Defaulted comparisons also evaluate immediate converting
+constructors needed for comparisons with zero. The
+[Microsoft comparison client](../tests/abi/msvc_compare.cpp) checks
+these operations against a different category representation.
+
+The pointer-to-member relationship queries examine declared fields and
+the common initial sequence. This preserves distinctions between union
+alternatives at the same offset. The run-time form evaluates each member
+pointer expression once. The [reference difference](windows.md#driver-options)
+remains visible.
 
 The [Windows reductions](standards.md#lookup-conversions-and-thread-ownership-on-windows)
 exercise built-in candidates for unary arithmetic, indirection, logical

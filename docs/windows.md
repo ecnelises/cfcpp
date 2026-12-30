@@ -116,6 +116,25 @@ The public `__builtin_bit_cast` uses the same representation checks as
 the cfcpp library spelling. The Microsoft member relationship intrinsics
 take explicit class arguments, which must match their member pointers.
 
+The [utility](../tests/abi/msvc_utility.cpp), [compare](../tests/abi/msvc_compare.cpp)
+and [tuple](../tests/abi/msvc_tuple.cpp) programs use those same installed
+headers. Each returned 42 under both compilers in three language modes and
+at two optimization levels. These clients exercise macro-safe declarations,
+pack expansion, tuple construction, comparisons, reference updates and
+`apply`. The compiler supports Microsoft `__assume` in these declarations.
+Runtime code discards the operand's side effects. A constant evaluation
+checks it. A wider header sweep still encounters `__declspec(intrin_type)`
+through `mmintrin.h` in `<memory>` and `<vector>`.
+
+For `std::make_index_sequence<8192>`, the median of three C++20 syntax-only
+trials with the same recursive header went from 25.494 s to 0.868 s after
+publishing a complete pack at once. With the new sequence builtin the
+corresponding medians were 10.037 s and 0.217 s. Median peak job commit
+with the revised binder was 76.9 MiB for the recursive form and 22.7 MiB
+for the builtin. These local trials ran alongside other builds. The
+[large sequence case](../tests/conformance/cases/library/intseq-generate-large.cpp)
+also checks execution and constant evaluation.
+
 The [run-time member check](../tests/conformance/cases/library/member-relation-runtime.cpp)
 is a separate comparison. With the installed Microsoft headers cfcpp
 returned 42 in C++20, C++23 and C++26 at both optimization levels.
@@ -123,6 +142,15 @@ cl returned 1 in all three language modes at both /Od and /O2. cl accepted
 the corresponding constant assertion. Keep this discrepancy visible
 when comparing the two compilers. Broader use of the Microsoft C++
 library remains open.
+
+The [long-name test](../tests/abi/msvc_long_name.cpp) crosses the Microsoft
+decoration threshold with functions whose full names occupy 4,095, 4,096
+and 4,097 bytes. The first remains literal. The others use `??@` followed
+by 32 lowercase hexadecimal MD5 digits and a final `@`. Hashing includes
+the full declaration and module suffix. The two compilers exchange both
+functions and data in each direction, link order and optimization mode.
+Other targets shorten cfcpp's private encodings only above the 65,535-byte
+CFIR symbol limit. This does not establish GNU C++ template ABI compatibility.
 
 Both modes expand `@file` before `--`. Use UTF-8 text with an optional
 BOM. Ordinary mode accepts single or double quotes, escapes and nested
@@ -736,6 +764,15 @@ project, plus the revision header. The C++ compilers build their own
 libraries, generators and tools. The five C source files compiled with
 cl in the [Support archive](#complete-support-and-demangle-archives)
 remain a separate dependency.
+
+A single-revision Windows run at `4d1d6d9a` used C++20 and O0. Each
+toolchain compiled 489 additional units beyond Support and Demangle,
+built 26 archives and linked nine tools. The two builds agreed on the 73
+generator commands, the five basic client suites, all 345 bitcode
+invocations and all 165 object and resource checks below. The X86 COFF
+program returned 42 with both callers and both assemblers. These results
+cover selected LLVM tools with the documented build configuration.
+Building all of LLVM and running its lit suite remain open.
 
 * [llvm-mc](../tests/llvm_mc.py) assembles x86-64 source with a
   call, stack allocation and unwind directives into a COFF object. At

@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `601ff051` has 1,135 entries, 140 implemented and
-995 partial. This is a selected subset. The totals apply edition
+test inventory at `26bee246` has 1,151 entries, 140 implemented and
+1,011 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 15,732 | 1,571 / 2,464 | 92 | 849 |
-| C++23 | 17,018 | 1,794 / 3,003 | 123 | 888 |
-| C++26 | 19,643 | 2,152 / 3,460 | 137 | 995 |
+| C++20 | 15,954 | 1,572 / 2,464 | 92 | 865 |
+| C++23 | 17,240 | 1,795 / 3,003 | 123 | 904 |
+| C++26 | 19,865 | 2,153 / 3,460 | 137 | 1,011 |
 
-There are 19,749 distinct files. A clause label can cover many rules,
+There are 19,971 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,37 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Template arguments, member layout and comparison results on Windows
+
+Between `601ff051` and `26bee246` the inventory gained 222 distinct files,
+including 28 diagnostic cases. These are focused runs at the corresponding
+changes. Each source digest and configuration contributes once. A diagnostic
+case runs once per edition and target. Execution cases run at O0 and O2.
+The three cfcpp profiles each passed 416 observations per edition. The
+independent cl comparison matched 193 of 222 per language mode.
+
+| Tests | Files | VM | Windows GNU | Windows MSVC | cl |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Member relationships | 44 | 258/258 | 258/258 | 258/258 | 90/132 |
+| Grouped template names and direct initialization | 81 | 453/453 | 453/453 | 453/453 | 231/243 |
+| Dependent constant parameter packs | 31 | 156/156 | 156/156 | 156/156 | 63/93 |
+| Integer sequences | 17 | 96/96 | 96/96 | 96/96 | 48/51 |
+| Comparison results | 18 | 102/102 | 102/102 | 102/102 | 54/54 |
+| Enclosing packs in member template parameter types | 31 | 183/183 | 183/183 | 183/183 | 93/93 |
+| Total | 222 | 1,248/1,248 | 1,248/1,248 | 1,248/1,248 | 579/666 |
+
+The reference differences include run-time member pointers, unnamed
+template parameters, narrowing after pack matching and an out-of-range
+signed character sequence length. The fixed `short` versus `int` pack
+tests also distinguish GCC 14 and Clang 19. See the
+[provided](../tests/conformance/cases/diagnostics/dependent-pack-head-qualified-provided.cpp)
+and [requested](../tests/conformance/cases/diagnostics/dependent-pack-head-qualified-expected.cpp)
+template heads. Keep those comparisons separate from a standards verdict.
+
+The broader 4,580-observation utility and pack run and the 1,647-observation
+comparison run are reported separately. The Windows Release CTest run at
+`ef7f63fd` passed 15/15. It predates the last two groups.
 
 ## Constructors, separate definitions and class attributes on Windows
 
