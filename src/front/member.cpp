@@ -170,7 +170,6 @@ Expr Parser::parse_offsetof(Loc loc) {
       diagnostic(id.loc, "ambiguous or inaccessible base member",
                  "E.class.conversion");
     while (auto holder = parent->anonymous_holder(id.text)) {
-      require_access(*holder, id.loc, record);
       offset += holder->offset;
       parent = holder->type->record;
     }
@@ -228,10 +227,6 @@ Expr Parser::member_address(Ty type, const string &id, Loc loc) {
     auto e = ctx.make(N::MemberAddress, loc, ty.member(parent, field->type), {},
                       key);
     e->var = field;
-    while (auto holder = parent->anonymous_holder(id)) {
-      require_access(*holder, loc, type->record);
-      parent = holder->type->record;
-    }
     e->bits = data_member_bits(e->type, field);
     return e;
   }

@@ -225,11 +225,11 @@ Expr Parser::named(string name, Loc loc, Record *naming) {
     if (scope && scope->object())
       if (auto base = member_owner(scope->record, id, loc))
         if (auto field = lookup_field(base, id, loc)) {
-          require_access(*field, loc, scope->record);
           if (self && owner && owner->offset_to(scope->record, false) >= 0) {
             auto object = id_expression(self, loc);
             return member(object, name, loc, true);
           }
+          require_access(*field, loc, scope->record);
           if (unevaluated)
             return id_expression(field, loc);
         }
@@ -415,7 +415,9 @@ Expr Parser::arrow_pointer(Expr object, Loc loc) {
 Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
                      Record *lookup) {
   auto record = object->type->record;
-  if (field->owner && record != field->owner) {
+  auto holder =
+      field->owner != record ? record->anonymous_holder(field->name) : nullptr;
+  if (!holder && field->owner && record != field->owner) {
     auto delta = member_offset(record, field->owner, field->name, lookup);
     if (delta < 0)
       diagnostic(loc, "ambiguous or inaccessible base member",
@@ -429,23 +431,33 @@ Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
     object->access_through = through;
   }
   require_access(*field, loc, through, lookup);
-  auto type = field->type;
-  if (type->ref())
-    type = type->elem;
-  else
-    type = ty.qualify(type, object->type->is_const && !field->mutable_field,
-                      object->type->is_volatile, object->type->is_unaligned);
-  if (in_contract && record->lambda && owner == record) {
-    if (field->name == "__cf_host" && type->ptr())
-      type = ty.ptr(ty.qualify(type->elem, true, false));
+  // Keep lookup and access on the original object. The intermediate
+  // anonymous objects below are layout projections, not new lookups.
+  auto select = [&](Expr base, Variable *part) {
+    auto type = part->type;
+    if (type->ref())
+      type = type->elem;
     else
-      type = ty.qualify(type, true, false);
+      type = ty.qualify(type, base->type->is_const && !part->mutable_field,
+                        base->type->is_volatile, base->type->is_unaligned);
+    if (in_contract && base->type->record->lambda &&
+        owner == base->type->record) {
+      if (part->name == "__cf_host" && type->ptr())
+        type = ty.ptr(ty.qualify(type->elem, true, false));
+      else
+        type = ty.qualify(type, true, false);
+    }
+    auto result = ctx.make(N::Field, loc, type, {base}, part->name);
+    result->var = part;
+    result->lvalue = base->lvalue || part->type->ref();
+    result->xvalue = !result->lvalue;
+    return result;
+  };
+  while (holder) {
+    object = select(object, holder);
+    holder = holder->type->record->anonymous_holder(field->name);
   }
-  auto result = ctx.make(N::Field, loc, type, {object}, field->name);
-  result->var = field;
-  result->lvalue = object->lvalue || field->type->ref();
-  result->xvalue = !result->lvalue;
-  return result;
+  return select(object, field);
 }
 // Only the selected address can require access, deletion checks or a
 // function body. Trying a conversion for a losing overload is harmless.
@@ -545,15 +557,8 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
       select_base(owner_type, delta);
     record = owner_type;
   }
-  if (auto field = lookup_field(record, name, loc)) {
-    if (field->owner != record)
-      if (auto holder = record->anonymous_holder(name)) {
-        require_access(holder->owner, holder->access, name, loc, through);
-        auto inner = member(object, holder->name, loc, false);
-        return member(inner, name, loc, false);
-      }
+  if (auto field = lookup_field(record, name, loc))
     return project(object, field, loc, through, naming);
-  }
   string qualified = record->name + "::" + name;
   if (read_arguments && is("<") && ctx.generic.contains(qualified)) {
     for (auto *def : ctx.generic.at(qualified)) {

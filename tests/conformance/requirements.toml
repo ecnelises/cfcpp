@@ -8055,3 +8055,19 @@ support = "partial"
 positive = ["library/array-zero-storage-pointer-pack", "library/array-zero-storage-member-pack", "library/array-zero-storage-constant-pack", "library/array-zero-storage-flat-pack"]
 negative = ["diagnostics/array-zero-storage-converting"]
 boundary = ["library/array-zero-storage-empty-apply", "library/array-zero-storage-nested-array"]
+
+[anonymous-union-inherited-access]
+clause = "class.union.anon"
+claim = "Preserve the enclosing protected or private access of an injected anonymous union member through object projection, inheritance and member pointers."
+support = "partial"
+positive = ["language/anonymous-access-implicit", "language/anonymous-access-this", "language/anonymous-access-qualified", "language/anonymous-access-this-qualified", "language/anonymous-access-peer", "language/anonymous-access-peer-qualified", "language/anonymous-access-address", "language/anonymous-access-temporary", "language/anonymous-access-hidden-friend", "language/anonymous-access-nested", "language/anonymous-access-pointer", "language/anonymous-access-const", "language/anonymous-access-indirect", "language/anonymous-access-member-pointer", "language/anonymous-access-dependent", "language/anonymous-access-private-friend"]
+negative = ["diagnostics/anonymous-access-friend-base-object", "diagnostics/anonymous-access-base-pointer", "diagnostics/anonymous-access-base-object", "diagnostics/anonymous-access-sibling-object", "diagnostics/anonymous-access-private", "diagnostics/anonymous-access-outside", "diagnostics/anonymous-access-inherited-outside"]
+boundary = ["language/anonymous-access-switch", "language/anonymous-access-virtual", "language/anonymous-access-public", "language/anonymous-access-reference"]
+
+[anonymous-union-member-introduction]
+clause = "namespace.udecl"
+claim = "Apply access to an injected field at its using-declaration and at each later use under the naming class."
+support = "partial"
+positive = ["language/anonymous-access-public-using", "language/anonymous-access-private-base-using", "language/anonymous-access-using-pointer", "language/anonymous-access-using-chain"]
+negative = ["diagnostics/anonymous-access-private-using", "diagnostics/anonymous-access-hidden-using", "diagnostics/anonymous-access-protected-decltype", "diagnostics/anonymous-access-protected-sizeof"]
+boundary = ["language/anonymous-access-requires", "language/anonymous-access-decltype"]

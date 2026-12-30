@@ -238,6 +238,20 @@ void Parser::require_access(const Variable &v, const Loc &loc, Record *through,
   require_access(v.owner, v.access, v.name, loc,
                  v.storage == Storage::Field ? through : nullptr,
                  lookup ? lookup : through);
+  // [class.union.anon] Injected names inhabit the enclosing scope.
+  // Access is governed by the declaration of each anonymous object,
+  // but a using-declaration introduces the name of the actual field.
+  if (v.storage != Storage::Field)
+    return;
+  for (auto r = v.owner;
+       r && (r->anonymous_union || r->anonymous_struct) && r->enclosing;
+       r = r->enclosing) {
+    auto enclosing = r->enclosing;
+    auto holder = enclosing->anonymous_holder(v.name);
+    if (!holder || holder->type->record != r)
+      break;
+    require_access(enclosing, holder->access, v.name, loc, through, lookup);
+  }
 }
 
 void Parser::require_type_access(const string &name, const Loc &loc,
