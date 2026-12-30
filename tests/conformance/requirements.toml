@@ -8287,3 +8287,52 @@ support = "partial"
 positive = ["library/ctime-tag-tm-c-first", "library/ctime-tag-tm-cpp-first", "library/ctime-tag-timespec-c-first", "library/ctime-tag-timespec-cpp-first", "library/ctime-tag-array", "library/ctime-tag-function-pointer", "library/ctime-tag-struct-return", "library/ctime-tag-overload"]
 negative = ["diagnostics/ctime-tag-duplicate-tm", "diagnostics/ctime-tag-duplicate-timespec", "diagnostics/ctime-tag-unrelated", "diagnostics/ctime-tag-duplicate-tag"]
 boundary = ["library/ctime-tag-redeclare-tm", "library/ctime-tag-redeclare-timespec", "library/ctime-tag-wide-c-first", "library/ctime-tag-field-types", "library/ctime-tag-shadow", "library/ctime-tag-wide-format"]
+
+[discarded-statement-checking]
+clause = "stmt.if"
+claim = "Check names, initialization, access and immediate calls in discarded statements outside template instantiation while omitting runtime effects."
+support = "partial"
+positive = ["language/constexpr-arm-declaration", "language/constexpr-arm-side-effects", "language/constexpr-arm-division", "language/constexpr-arm-nested-return", "language/constexpr-arm-captured-write", "language/constexpr-arm-initializer-scope", "language/constexpr-arm-immediate-call"]
+negative = ["diagnostics/constexpr-arm-unknown-variable", "diagnostics/constexpr-arm-unknown-call", "diagnostics/constexpr-arm-initialization", "diagnostics/constexpr-arm-assertion", "diagnostics/constexpr-arm-reference", "diagnostics/constexpr-arm-noncallable", "diagnostics/constexpr-arm-closure", "diagnostics/constexpr-arm-nested-selection", "diagnostics/constexpr-arm-local-method", "diagnostics/constexpr-arm-access", "diagnostics/constexpr-arm-deleted-constructor", "diagnostics/constexpr-arm-deleted-destructor", "diagnostics/constexpr-arm-deleted-copy", "diagnostics/constexpr-arm-constexpr-variable", "diagnostics/constexpr-arm-else-name", "diagnostics/constexpr-arm-else-redeclaration", "diagnostics/constexpr-arm-sibling-scope", "diagnostics/constexpr-arm-catch", "diagnostics/constexpr-arm-throw", "diagnostics/constexpr-arm-sizeof", "diagnostics/constexpr-arm-immediate-argument", "diagnostics/constexpr-arm-specialization", "diagnostics/constexpr-arm-member-specialization"]
+boundary = ["language/constexpr-arm-template", "language/constexpr-arm-template-closure", "language/constexpr-arm-generic-closure", "language/constexpr-arm-class-template", "language/constexpr-arm-local-template", "language/constexpr-arm-constexpr-function"]
+
+[discarded-return-deduction]
+clause = "dcl.spec.auto"
+claim = "Exclude discarded returns from placeholder deduction even after another return fixed the type and still check typed returns and the operands of discarded returns."
+support = "partial"
+positive = ["language/constexpr-arm-deduce-later", "language/constexpr-arm-deduce-earlier", "language/constexpr-arm-deduce-braces", "language/constexpr-arm-deduce-empty", "language/constexpr-arm-deduce-class", "language/constexpr-arm-deduce-void"]
+negative = ["diagnostics/constexpr-arm-no-reference", "diagnostics/constexpr-arm-operand", "diagnostics/constexpr-arm-operand-construction", "diagnostics/constexpr-arm-typed-conversion", "diagnostics/constexpr-arm-typed-empty", "diagnostics/constexpr-arm-typed-braces", "diagnostics/constexpr-arm-constructor", "diagnostics/constexpr-arm-destructor", "diagnostics/constexpr-arm-lambda-result", "diagnostics/constexpr-arm-local-result"]
+boundary = ["language/constexpr-arm-deduce-decltype", "language/constexpr-arm-deduce-reference", "language/constexpr-arm-deduce-no-value", "language/constexpr-arm-local-deduction"]
+
+[discarded-definition-requirements]
+clause = "basic.def.odr"
+claim = "Separate the type and overload checks of a discarded use from demands for a definition, retaining demands from deduction and constant evaluation."
+support = "partial"
+positive = ["language/constexpr-arm-undefined-function", "language/constexpr-arm-unused-template", "language/constexpr-arm-static-data", "language/constexpr-arm-static-specialization", "language/constexpr-arm-function-specialization", "language/constexpr-arm-undefined-members", "language/constexpr-arm-function-address", "language/constexpr-arm-static-write", "language/constexpr-arm-destructor-body", "language/constexpr-arm-constructor-body"]
+negative = ["diagnostics/constexpr-arm-placeholder-definition", "diagnostics/constexpr-arm-exception-specification", "diagnostics/constexpr-arm-default-argument", "diagnostics/constexpr-arm-wrong-arity", "diagnostics/constexpr-arm-deleted-address", "diagnostics/constexpr-arm-wrong-bound", "diagnostics/constexpr-arm-constant-member"]
+boundary = ["language/constexpr-arm-implicit-initializer", "language/constexpr-arm-implicit-base", "language/constexpr-arm-class-initializer", "language/constexpr-arm-discarded-new", "language/constexpr-arm-destructor-call", "language/constexpr-arm-local-static", "language/constexpr-arm-array-bound"]
+
+[conditional-control-flow-boundaries]
+clause = "stmt.label"
+claim = "Enforce function-wide label identity and prohibit entering substatements of if constexpr by goto or an outer switch."
+support = "partial"
+positive = ["language/constexpr-arm-jump-out", "language/constexpr-arm-jump-local", "language/constexpr-arm-inner-switch"]
+negative = ["diagnostics/constexpr-arm-unknown-label", "diagnostics/constexpr-arm-duplicate-label", "diagnostics/constexpr-arm-jump-in", "diagnostics/constexpr-arm-jump-to-discarded", "diagnostics/constexpr-arm-jump-to-selected", "diagnostics/constexpr-arm-nested-entry", "diagnostics/constexpr-arm-discarded-case", "diagnostics/constexpr-arm-selected-case", "diagnostics/constexpr-arm-misplaced-break", "diagnostics/constexpr-arm-misplaced-continue"]
+boundary = ["language/constexpr-arm-discarded-exit", "language/constexpr-arm-discarded-local", "language/constexpr-arm-nested-exit", "language/constexpr-arm-inner-break"]
+
+[consteval-control-flow-boundaries]
+clause = "stmt.label"
+claim = "Constrain jumps and switch labels in each substatement of if consteval and retain immediate context independently of discarded statements."
+years = [23, 26]
+support = "partial"
+positive = ["language/constexpr-arm-consteval-exit", "language/constexpr-arm-consteval-local", "language/constexpr-arm-consteval-switch"]
+negative = ["diagnostics/constexpr-arm-consteval-entry", "diagnostics/constexpr-arm-consteval-runtime-entry", "diagnostics/constexpr-arm-consteval-sibling", "diagnostics/constexpr-arm-consteval-duplicate", "diagnostics/constexpr-arm-consteval-case", "diagnostics/constexpr-arm-consteval-default", "diagnostics/constexpr-arm-consteval-lookup"]
+boundary = ["language/constexpr-arm-immediate-region", "language/constexpr-arm-negated-immediate", "language/constexpr-arm-immediate-nested"]
+
+[discarded-default-initialization]
+clause = "class.default.ctor"
+claim = "Distinguish unneeded runtime constructor bodies from constant evaluation and independent definitions when a defaulted constructor is named in a discarded statement."
+support = "partial"
+positive = ["language/constexpr-arm-default-member", "language/constexpr-arm-default-base", "language/constexpr-arm-default-array", "language/constexpr-arm-default-nested", "language/constexpr-arm-default-virtual", "language/constexpr-arm-default-explicit"]
+negative = ["diagnostics/constexpr-arm-default-assertion", "diagnostics/constexpr-arm-default-constexpr-assertion", "diagnostics/constexpr-arm-default-late", "diagnostics/constexpr-arm-default-initializer", "diagnostics/constexpr-arm-default-constant"]
+boundary = ["language/constexpr-arm-default-later-constant", "language/constexpr-arm-default-variable", "language/constexpr-arm-default-condition", "language/constexpr-arm-default-later-runtime", "language/constexpr-arm-default-constexpr-object"]

@@ -81,6 +81,16 @@ void Parser::require_destructor(Ty type, const Loc &loc) {
 void Parser::request_destruction(Record &r, const Loc &loc, bool include_self) {
   if (unevaluated)
     return;
+  // Virtual dispatch can require the final overrider independently of
+  // the call that first requested it. Its subobject cleanups belong to
+  // that definition, even if the initiating statement is discarded.
+  struct Restore {
+    bool &uses;
+    bool saved = uses;
+    ~Restore() { uses = saved; }
+  } restore{discarded_use};
+  if (include_self && r.virtual_destructor)
+    discarded_use = false;
   if (include_self) {
     if (auto method = r.destructor.method) {
       if (!method->defaulted_first() || method->contracts)

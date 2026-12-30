@@ -2630,6 +2630,37 @@ bool incomplete_argument(const Context &ctx, const Record *owner,
             return true;
   return false;
 }
+
+// A first-declaration defaulted constructor can be constexpr even when
+// its implicit base or member initialization cannot be constant-evaluated.
+// In a discarded statement the latter needs no constructor definition.
+// An explicit member initializer has its own definition and lookup rules.
+bool runtime_default_initializer(Record *record) {
+  vector<Record *> pending{record};
+  std::unordered_set<Record *> visited;
+  while (!pending.empty()) {
+    auto current = pending.back();
+    pending.pop_back();
+    if (current->is_union || !visited.insert(current).second)
+      continue;
+    for (auto field : current->fields) {
+      if (field->has_initializer() ||
+          (field->is_virtual_base && current->abstract))
+        continue;
+      auto t = field->type;
+      while (t->array())
+        t = t->elem;
+      if (!t->object())
+        continue;
+      auto ctor = t->record->default_ctor.method;
+      if (!ctor || ctor->defaulted_first())
+        pending.push_back(t->record);
+      else if (!ctor->constant)
+        return true;
+    }
+  }
+  return false;
+}
 } // namespace
 
 void Parser::require_body(Function *f, const Loc &use) {
@@ -2638,6 +2669,14 @@ void Parser::require_body(Function *f, const Loc &use) {
   is_noexcept(f);
   check_contracts(*f);
   if (f->body)
+    return;
+  // [basic.def.odr, temp.inst] A discarded use need not instantiate a
+  // definition. Still type-check ordinary definitions and retain demands
+  // from virtual dispatch, return type deduction and constant evaluation.
+  if (discarded_use && (f->instantiated || f->defaulted_first()) &&
+      !f->is_virtual && !f->result->placeholder() && !f->immediate &&
+      (!f->constant || (f->ctor && f->defaulted_first() &&
+                        runtime_default_initializer(f->owner))))
     return;
   // [temp.explicit] An extern declaration can still need the definition
   // of an inline function, or the deduction of its return type.
@@ -2709,6 +2748,8 @@ void Parser::require_body(Function *f, const Loc &use) {
   p.owner = saved.owner;
   p.scopes = std::move(saved.scopes);
   p.template_depth = std::max(saved.depth, template_depth);
+  p.discarded_use =
+      discarded_use && fn && f->owner && f->owner->enclosing_function == fn;
   if (!f->instantiated && module_scope && module_scope->interface &&
       !module_scope->private_fragment &&
       f->name.starts_with(module_scope->prefix + "::"))
@@ -2746,6 +2787,15 @@ void Parser::function_body(Function *f) {
   auto old_fn = fn;
   auto old_self = self;
   fn = f;
+  StatementContext body_context{statements};
+  // Local classes and non-generic closures can themselves be contained
+  // in the templated entity whose body is being instantiated.
+  for (auto host = f; host;
+       host = host->owner ? host->owner->enclosing_function : nullptr)
+    if (host->instantiated && !host->explicit_specialization) {
+      body_context.templated = true;
+      break;
+    }
   auto enclosing_ns = ns;
   if (!f->owner && !friend_class && f->name.contains("::")) {
     auto declared_in = scope_of(f->name);
@@ -2929,6 +2979,7 @@ void Parser::function_body(Function *f) {
     protected_body = attempt->arg();
   } else
     protected_body = f->body = compound(false);
+  body_context.check_labels();
   if (f->coroutine)
     complete_coroutine(f);
   // [except.pre] The ctor-initializer is protected by the same

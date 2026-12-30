@@ -164,6 +164,28 @@ class Parser {
   bool in_default_member_initializer = false;
   bool c_link = false, linkage_spec = false, constrained = false;
   int loops = 0, switches = 0, depth = 0, unevaluated = 0, template_depth = 0;
+  // [stmt.if, stmt.label] Discarded statements participate in semantic
+  // checking outside instantiation, but do not survive in the function AST.
+  // Keep the function-wide label scope independent of that AST.
+  struct StatementContext {
+    StatementContext *&active;
+    StatementContext *outer;
+    explicit StatementContext(StatementContext *&slot)
+        : active(slot), outer(std::exchange(active, this)) {}
+    bool templated = false;
+    bool discarded = false;
+    bool immediate = false;
+    int switch_limit = 0;
+    size_t region = 0;
+    vector<size_t> parent;
+    vector<std::pair<Expr, size_t>> jumps;
+    void check_labels() const;
+    ~StatementContext() { active = outer; }
+  };
+  StatementContext *statements = nullptr;
+  // A nested definition has its own return and label scope. A use in an
+  // implicit initializer or local declaration can still be discarded.
+  bool discarded_use = false;
   string specialization;
   bool local_specialization = false;
   const Template *instantiating_function = nullptr;

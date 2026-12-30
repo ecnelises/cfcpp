@@ -60,6 +60,7 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   body.ns = scope_of(r.name);
   body.template_depth = template_depth;
   body.unevaluated = unevaluated;
+  body.discarded_use = discarded_use;
   for (auto f : r.fields) {
     if (r.abstract && f->is_virtual_base) {
       result->children.push_back(nullptr);

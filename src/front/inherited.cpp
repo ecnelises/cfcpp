@@ -106,6 +106,7 @@ Expr Parser::invoke_constructor(Record &target, Function *ctor, Args args,
     p.ns = scope_of(r.name);
     p.template_depth = template_depth;
     p.unevaluated = unevaluated;
+    p.discarded_use = discarded_use;
     auto init = ctx.make(N::Init, loc, r.type, {}, "default");
     for (auto field : r.fields) {
       if (field->is_virtual_base && &r != &target) {

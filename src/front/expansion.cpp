@@ -78,6 +78,8 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
     p.friend_class = friend_class;
     p.loops = loops;
     p.switches = switches;
+    p.statements = statements;
+    p.discarded_use = discarded_use;
     p.handler_depth = handler_depth;
     p.constructor_handler = constructor_handler;
     p.local_static_index = local_static_index;
@@ -109,7 +111,11 @@ Expr Parser::expansion_statement(Loc loc, Expr init, const Spec &spec,
     }
     instance.push_back(binding);
     p.push(true);
+    // The body is instantiated per element but labels, including jumps
+    // out to an enclosing statement, still belong to the same function.
+    auto was_templated = std::exchange(statements->templated, true);
     auto statement = p.compound(false);
+    statements->templated = was_templated;
     local_labels(ctx, statement);
     instance.push_back(statement);
     local_static_index = p.local_static_index;

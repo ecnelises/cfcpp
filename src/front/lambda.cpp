@@ -226,6 +226,7 @@ Expr Parser::lambda() {
           sub.in_contract = in_contract;
           sub.in_default_member_initializer = in_default_member_initializer;
           sub.unevaluated = unevaluated;
+          sub.discarded_use = discarded_use;
           sub.specialization = specialization;
           sub.local_specialization = local_specialization;
           sub.member_access = member_access;

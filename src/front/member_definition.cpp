@@ -442,8 +442,10 @@ void Parser::initialize_constant(Variable &var, Expr init, bool direct) {
 }
 
 Variable *Parser::require_static(Variable *data, const Loc &use) {
+  bool declaration_only = unevaluated || (discarded_use && !data->constant &&
+                                          !data->type->is_const);
   if (!data->external || !data->owner ||
-      (unevaluated && !data->type->incomplete()))
+      (declaration_only && !data->type->incomplete()))
     return data;
   data->definition_requested = true;
   auto item = ctx.static_definitions.extract(data);

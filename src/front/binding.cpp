@@ -234,6 +234,7 @@ Expr Parser::decompose(const Tokens &names, Ty pattern, const Spec &spec,
     Parser accessor(ctx, {});
     accessor.template_depth = template_depth;
     accessor.unevaluated = unevaluated;
+    accessor.discarded_use = discarded_use;
     Expr target = nullptr;
     if (auto r = member_owner(t->record, "get", where)) {
       auto name = r->name + "::get";

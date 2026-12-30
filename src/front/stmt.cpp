@@ -1,3 +1,4 @@
+#include "front/immediate.hpp"
 #include "front/parser.hpp"
 #include <algorithm>
 
@@ -75,6 +76,28 @@ bool binds_to_temporary(Expr e) {
 }
 } // namespace
 
+void Parser::StatementContext::check_labels() const {
+  if (parent.empty() || jumps.empty())
+    return;
+  std::unordered_map<string, size_t> labels;
+  for (auto [node, scope] : jumps)
+    if (node->kind == N::Label && !labels.emplace(node->text, scope).second)
+      fail(node->loc, "duplicate label '" + node->text + "'", "E.jump");
+  for (auto [node, scope] : jumps) {
+    if (node->kind != N::Goto)
+      continue;
+    auto label = labels.find(node->text);
+    if (label == labels.end())
+      fail(node->loc, "undefined label '" + node->text + "'", "E.jump");
+    // A jump can leave a control-flow-limited statement, never enter one.
+    while (scope && scope != label->second)
+      scope = parent[scope - 1];
+    if (scope != label->second)
+      fail(node->loc, "jump enters a control-flow-limited statement",
+           "E.jump.enter");
+  }
+}
+
 // [expr.prim.id.unqual] Only the complete operand can be move-eligible.
 // Parentheses retain a name node. An access to a captured field or a
 // member of a local object does not name the variable itself.
@@ -134,6 +157,10 @@ Expr Parser::initialize_result(Ty type, Expr operand, bool throwing) {
 // The parser and semantic template instantiation arrive here with the
 // same operand, including an untyped list for a braced return.
 Expr Parser::return_statement(Expr e, const Loc &loc) {
+  // [dcl.spec.auto] Only non-discarded returns participate in deduction,
+  // even when an earlier return has already fixed the placeholder type.
+  if (statements && statements->discarded && fn->return_pattern)
+    return ctx.make(N::Return, loc, nullptr, e ? Args{e} : Args{});
   if (ctx.opt.dialect.year >= 23)
     e = move_operand(e);
   if (auto pattern = fn->return_pattern) {
@@ -340,29 +367,42 @@ Expr Parser::statement(bool scoped) {
       cond = selection(setup);
       need(")");
     }
-    Expr yes = nullptr, no = nullptr;
-    if (ce) {
-      bool choose = constant(ctx, cond) != 0;
-      cond = literal(loc, choose, K::Bool);
-      if (choose)
-        yes = substatement();
-      else {
+    auto arm = [&](bool keep, bool immediate_arm) {
+      if (!ce && !immediate)
+        return substatement();
+      auto &body = *statements;
+      if (!keep && body.templated) {
         skip_statement();
-        yes = empty(loc);
+        return empty(loc);
       }
-      if (take("else")) {
-        if (choose)
-          skip_statement();
-        else
-          no = substatement();
-      }
-    } else {
-      yes = substatement();
-      if (take("else")) {
-        if (immediate && !is("{"))
-          error("else of if consteval requires a compound statement");
-        no = substatement();
-      }
+      body.parent.push_back(body.region);
+      body.region = body.parent.size();
+      auto limit = std::exchange(body.switch_limit, switches);
+      auto discarded = std::exchange(body.discarded, body.discarded || !keep);
+      auto uses = std::exchange(discarded_use, discarded_use || !keep);
+      auto context =
+          std::exchange(body.immediate, body.immediate || immediate_arm);
+      auto branch = substatement();
+      // Immediate invocations normally get checked on the completed body.
+      // This subtree won't be there, so check it before dropping it.
+      if (!keep && !body.immediate)
+        resolve_immediate(ctx, branch, fn);
+      body.immediate = context;
+      discarded_use = uses;
+      body.discarded = discarded;
+      body.switch_limit = limit;
+      body.region = body.parent[body.region - 1];
+      return keep ? branch : empty(loc);
+    };
+    bool choose = !ce || constant(ctx, cond) != 0;
+    if (ce)
+      cond = literal(loc, choose, K::Bool);
+    auto yes = arm(choose, immediate && !reverse);
+    Expr no = nullptr;
+    if (take("else")) {
+      if (immediate && !is("{"))
+        error("else of if consteval requires a compound statement");
+      no = arm(!ce || !choose, immediate && reverse);
     }
     leave();
     auto if_node = ctx.make(N::If, loc, nullptr, {cond, yes, no});
@@ -426,6 +466,8 @@ Expr Parser::statement(bool scoped) {
     bool fallback = pop().is("default");
     if (!switches)
       diagnostic(loc, "case outside a switch");
+    if (statements && switches <= statements->switch_limit)
+      diagnostic(loc, "case label belongs to an outer switch", "E.jump.enter");
     uint64_t value = fallback ? 0 : constant(ctx, expression(2));
     need(":");
     auto child = is("}") ? empty(loc) : statement();
@@ -449,13 +491,19 @@ Expr Parser::statement(bool scoped) {
   if (take("goto")) {
     auto label = identifier();
     need(";");
-    return ctx.make(N::Goto, loc, nullptr, {}, label.text);
+    auto node = ctx.make(N::Goto, loc, nullptr, {}, label.text);
+    if (statements)
+      statements->jumps.emplace_back(node, statements->region);
+    return node;
   }
   if (peek().id() && is(":", 1)) {
     string label = identifier().text;
     need(":");
-    return ctx.make(N::Label, loc, nullptr,
-                    {is("}") ? empty(loc) : statement()}, label);
+    auto node = ctx.make(N::Label, loc, nullptr,
+                         {is("}") ? empty(loc) : statement()}, label);
+    if (statements)
+      statements->jumps.emplace_back(node, statements->region);
+    return node;
   }
   if (is("static_assert")) {
     parse_static_assert();
