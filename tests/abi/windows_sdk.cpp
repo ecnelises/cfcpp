@@ -6,6 +6,10 @@
 #include <corecrt.h>
 #include <mbstring.h>
 #include <windows.h>
+#include <winsock2.h>
+#endif
+#ifdef __CFCPP__
+#include <sys/time.h>
 #endif
 #include <atomic>
 #include <charconv>
@@ -21,8 +25,17 @@
 #include <corecrt.h>
 #include <mbstring.h>
 #include <windows.h>
+#include <winsock2.h>
 #endif
 int main() {
+  static_assert(sizeof(TIMEVAL) == 8 && sizeof(timeval::tv_sec) == 4);
+#ifdef __CFCPP__
+  TIMEVAL stamp{};
+  if (gettimeofday(&stamp, nullptr)
+          ? errno != EOVERFLOW
+          : stamp.tv_usec < 0 || stamp.tv_usec >= 1000000)
+    return 9;
+#endif
   static_assert(std::is_same_v<std::FILE, ::_iobuf>);
   static_assert(std::is_same_v<std::FILE, ::FILE>);
   static_assert(std::is_same_v<std::mbstate_t, ::mbstate_t>);

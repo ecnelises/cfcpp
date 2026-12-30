@@ -368,6 +368,39 @@ int main() {
             run(driver, target, level, *profile, "-o", exe, "-", data=calendar)
             run(exe, expected=42)
 
+    wall_clock = br"""
+extern "C" {
+#include <sys/time.h>
+}
+#include <sys/time.h>
+#include <cerrno>
+#include <ctime>
+static_assert(sizeof(timeval) == 8 && alignof(timeval) == 4);
+static_assert(__is_same(decltype(timeval::tv_sec), long));
+int main() {
+  timeval tv = {17, 19};
+  int zone = 0;
+  if (gettimeofday(nullptr, nullptr) != -1 || errno != EINVAL) return 1;
+  errno = 0;
+  if (gettimeofday(&tv, &zone) != -1 || errno != EINVAL ||
+      tv.tv_sec != 17 || tv.tv_usec != 19)
+    return 2;
+  auto before = time(nullptr);
+  auto rc = gettimeofday(&tv, nullptr);
+  if (before > LONG_MAX)
+    return rc == -1 && errno == EOVERFLOW && tv.tv_sec == 17 && tv.tv_usec == 19 ? 42 : 5;
+  if (rc) return 3;
+  auto after = time(nullptr);
+  if (tv.tv_sec < before || tv.tv_sec > after ||
+      tv.tv_usec < 0 || tv.tv_usec >= 1000000)
+    return 4;
+  return 42;
+}
+"""
+    for level in ("-O0", "-O2"):
+        run(driver, target, level, "-o", exe, "-", data=wall_clock)
+        run(exe, expected=42)
+
 
 def check_ucrt_descriptors(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi" / "windows_descriptors.cpp"
