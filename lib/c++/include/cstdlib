@@ -23,6 +23,15 @@
 extern "C" int _set_error_mode(int);
 extern "C" unsigned _set_abort_behavior(unsigned, unsigned);
 #endif
+#if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+#include <__cf/windows_environment>
+extern "C" {
+int _putenv(const char *);
+errno_t _putenv_s(const char *, const char *);
+errno_t getenv_s(std::size_t *, char *, std::size_t, const char *);
+errno_t _dupenv_s(char **, std::size_t *, const char *);
+}
+#endif
 namespace std {
 struct div_t {
   int quot;

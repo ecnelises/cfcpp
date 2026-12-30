@@ -7,6 +7,7 @@
 #include <__cf/wide_string>
 #include <cstdint>
 #if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+#include <__cf/windows_environment>
 #include <__cf/windows_string>
 #endif
 #if __cplusplus >= 202603L

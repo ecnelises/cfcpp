@@ -564,6 +564,47 @@ int main() {
             run(exe, expected=42)
 
 
+def check_ucrt_environment(driver, exe, target):
+    source = br"""
+#include <stdlib.h>
+#include <wchar.h>
+#include <string.h>
+int main() {
+  char raw[] = {'a', 'b'};
+  wchar_t wide[] = {L'x', L'y'};
+  if (strnlen(raw, 2) != 2 || wcsnlen(wide, 2) != 2 ||
+      strnlen(raw, 0) || wcsnlen(wide, 0) ||
+      strnlen("a\0b", 3) != 1 || wcsnlen(L"a\0b", 3) != 1)
+    return 1;
+  const char *key = "CFCPP_ENV_A";
+  const wchar_t *wkey = L"CFCPP_ENV_W";
+  if (_putenv_s(key, "env") || _wputenv_s(wkey, L"\u6D4B\u8BD5"))
+    return 2;
+  size_t n = 0, m = 0;
+  if (getenv_s(&n, nullptr, 0, key) || n != 4 ||
+      _wgetenv_s(&m, nullptr, 0, wkey) || m != 3)
+    return 3;
+  char a[4];
+  wchar_t b[3];
+  if (getenv_s(&n, a, 4, key) || n != 4 || strcmp(a, "env") ||
+      _wgetenv_s(&m, b, 3, wkey) || m != 3 || wcscmp(b, L"\u6D4B\u8BD5"))
+    return 4;
+  auto current = _wgetenv(wkey);
+  if (!current || wcscmp(current, b))
+    return 5;
+  if (_putenv("CFCPP_ENV_A=") || _wputenv(L"CFCPP_ENV_W=") ||
+      getenv_s(&n, a, 4, key) || _wgetenv_s(&m, b, 3, wkey) ||
+      n || m || *a || *b || _wgetenv(wkey) || getenv(key))
+    return 6;
+  return 42;
+}
+"""
+    for year in (20, 23, 26):
+        for level in ("-O0", "-O2"):
+            run(driver, target, f"-std=c++{year}", level, "-o", exe, "-", data=source)
+            run(exe, expected=42)
+
+
 def check_ucrt_threads(driver, exe, target):
     source = Path(__file__).resolve().parent / "abi/windows_ucrt_threads.cpp"
     for order in ((), ("-DLIBRARY_FIRST",)):
@@ -743,6 +784,7 @@ int main(int argc, char **argv) {
                 check_executable_options(driver, exe, "--target=" + target)
                 check_ucrt_string_compare(driver, exe, "--target=" + target)
                 check_ucrt_string_duplication(driver, exe, "--target=" + target)
+                check_ucrt_environment(driver, exe, "--target=" + target)
                 check_service_headers(driver, exe, "--target=" + target)
                 check_ucrt_threads(driver, exe, "--target=" + target)
                 check_bootstrap_services(driver, exe, "--target=" + target)

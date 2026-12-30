@@ -5,6 +5,7 @@
 #include <__cf/windows_string>
 extern "C" {
 char *_strdup(const char *);
+std::size_t strnlen(const char *, std::size_t);
 int _stricmp(const char *, const char *);
 int _strnicmp(const char *, const char *, std::size_t);
 }

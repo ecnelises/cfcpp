@@ -1,0 +1,12 @@
+#pragma once
+#include <__cf/errno_t>
+#include <cstddef>
+
+// UCRT wide environment access is shared by <stdlib.h> and <wchar.h>.
+extern "C" {
+wchar_t *_wgetenv(const wchar_t *);
+int _wputenv(const wchar_t *);
+errno_t _wputenv_s(const wchar_t *, const wchar_t *);
+errno_t _wgetenv_s(std::size_t *, wchar_t *, std::size_t, const wchar_t *);
+errno_t _wdupenv_s(wchar_t **, std::size_t *, const wchar_t *);
+}

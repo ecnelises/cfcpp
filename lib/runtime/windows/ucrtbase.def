@@ -18,9 +18,11 @@ EXPORTS
     _fileno
     _setmode
     _strdup
+    strnlen
     _stricmp
     _strnicmp
     _wcsdup
+    wcsnlen
     _wcsicmp
     _wcsnicmp
     _get_osfhandle
@@ -139,6 +141,15 @@ EXPORTS
     strtoul
     strtoull
     getenv
+    getenv_s
+    _dupenv_s
+    _putenv
+    _putenv_s
+    _wgetenv
+    _wgetenv_s
+    _wdupenv_s
+    _wputenv
+    _wputenv_s
     rand
     rand_s
     srand
