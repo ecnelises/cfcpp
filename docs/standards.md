@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `bf09fac3` has 1,198 entries, 140 implemented and
-1,058 partial. This is a selected subset. The totals apply edition
+test inventory at `ef28d929` has 1,203 entries, 140 implemented and
+1,063 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 16,521 | 1,572 / 2,464 | 92 | 912 |
-| C++23 | 17,807 | 1,795 / 3,003 | 123 | 951 |
-| C++26 | 20,432 | 2,153 / 3,460 | 137 | 1,058 |
+| C++20 | 16,566 | 1,572 / 2,464 | 92 | 917 |
+| C++23 | 17,852 | 1,795 / 3,003 | 123 | 956 |
+| C++26 | 20,477 | 2,153 / 3,460 | 137 | 1,063 |
 
-There are 20,538 distinct files. A clause label can cover many rules,
+There are 20,583 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,25 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Braced arguments and deduction on Windows
+
+The following runs cover the VM and both Windows targets at `-O0` and
+`-O2` for execution. Diagnostics count once per edition and target.
+The separate cl column measures agreement with the fixture expectations.
+
+| Change | Files | VM | Windows GNU | Windows MSVC | cl matched / attempted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Header namespace lookup, `88033ee7` | 10 | 57/57 | 57/57 | 57/57 | 27/30 |
+| Braced copy sources, `5e852583` | 14 | 72/72 | 72/72 | 72/72 | 42/42 |
+| Deducing braced sequences, `ef28d929` | 21 | 102/102 | 102/102 | 102/102 | 54/63 |
+
+For the last group, cl rejected three programs using overloaded
+function, member and function template names in each edition. The
+C++20 runs with GCC 14 and Clang 19 agreed with the cfcpp outcomes.
+The tests also require diagnostics for conflicting types, incompatible
+elements and narrowing after deduction. See the
+[implementation notes](status.md#braced-parameters-and-auto-lists).
 
 ## Constant objects, lifetime and template arguments
 

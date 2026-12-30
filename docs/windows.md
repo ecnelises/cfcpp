@@ -349,7 +349,7 @@ python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --boo
 python tests/conformance/upstream.py --suite bootstrap --bin build-win/bin --bootstrap-target x86_64-windows-gnu --memory-mib 2048 --timeout 180 --progress 1 --json build-win/bootstrap-windows.json
 ```
 
-Only these builds add [narrow host declarations](../lib/runtime/windows/bootstrap)
+The compiler builds add [narrow host declarations](../lib/runtime/windows/bootstrap)
 for process creation, clocks, random bytes and binary streams. The build
 links the SDK's `bcrypt.lib`. Ordinary target programs keep their original
 include paths. The runner checks AMD64 COFF objects, PE32+ console images,
@@ -363,6 +363,58 @@ name includes a space and characters outside the local ANSI code page.
 For a second stage add `--bootstrap-stages 2 --timeout 720 --memory-mib 3072`
 in place of the shorter limits above. Each invocation compiles one
 translation unit at a time and compares both objects and executables.
+
+### Building cfcpp with its own CMake toolchain
+
+Start in a clean build directory in an x64 Developer PowerShell.
+Use the executable from the MSVC Release build as the C++ compiler.
+
+```powershell
+$compiler = (Resolve-Path build-win/bin/cfcpp.exe).Path
+$toolchain = (Resolve-Path cmake/cfcpp.cmake).Path
+$env:CMAKE_NINJA_FORCE_RESPONSE_FILE = "ON"
+cmake -S . -B build-win/self -G Ninja --toolchain "$toolchain" -DCMAKE_C_COMPILER=cl "-DCMAKE_CXX_COMPILER=$compiler" "-DCMAKE_CXX_FLAGS=--target=x86_64-windows-msvc -O2" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release -DCMAKE_CXX_FLAGS_RELEASE=-DNDEBUG -DCFCPP_BUILD_MODULES=ON
+cmake --build build-win/self --parallel 2 --target cfcpp wire providers embedding
+cmake --build build-win/self --parallel 1
+ctest --test-dir build-win/self --output-on-failure -j 2
+```
+
+The C compiler still builds the wire client. C++ sources get the bootstrap
+headers, the generated revision header and the selected target. The driver
+link embeds the application manifest and sets a 32 MiB stack reserve.
+Ninja uses the host librarian and linker. Building the module interfaces
+one at a time limits the peak while reading transitive imports.
+
+The MSVC Release build with the changes through `1b068ad9` passed 17/17
+CTest entries. A separate development run of the CMake self-build at
+`26558381` used `-O0`. Its linked driver passed the three CMake tests
+and incremental compilation. Restoring the original test fixtures from
+that revision allowed the Windows and protocol checks to pass. The
+provider test exceeded its 90 second limit. In a separate timing run
+with a longer per-request limit, all 26 rows agreed across disk, memory,
+the driver and the C client. The module request and replay took 98 to
+105 seconds each on the loaded host. This remains a timing failure
+under the original test settings.
+
+For the module source snapshot at `6c4535ca`, successive development
+builds of cfcpp compiled the 25 interface units and seven test consumers
+to AMD64 objects. The last two consumers needed the
+[header lookup fix](modules.md#header-visibility) at `5bfb2003`. This
+counts translations across several runs. It does not establish a full
+link or a CTest result for a single self-built configuration.
+
+The following measurements used the same `cfcpp.front` source and
+24 prebuilt providers with C++23 and `x86_64-windows-msvc`.
+Peak committed memory came from the Windows job containing the driver.
+
+| Image creation | Peak MiB | Interface bytes |
+| --- | ---: | ---: |
+| Original | 4,337.6 | 86,426,908 |
+| Move token rows into reserved arrays | 3,951.3 | 86,426,908 |
+| Release the parsing context before encoding the graph | 2,865.6 | 86,426,908 |
+
+All three images had SHA-256
+`211c4a5171c009e6575605af2d133a360adf3f4f6aa3d95fc64619acd30376a5`.
 
 ### Three successive Windows builds
 

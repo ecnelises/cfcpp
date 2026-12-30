@@ -392,6 +392,11 @@ outcome separate from the C++26 total.
 
 ## Rebuild the compiler
 
+On Windows, the [CMake self-build](windows.md#building-cfcpp-with-its-own-cmake-toolchain)
+also exercises named module discovery, the C protocol client and
+the project test binaries. Report this separately from the translation,
+link and reproducibility checks below.
+
 ~~~sh
 make bootstrap-audit BOOTSTRAP_FLAGS='--progress 5 --timeout 120'
 make bootstrap-native BOOTSTRAP_SYSROOT=/ \

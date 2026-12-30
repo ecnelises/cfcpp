@@ -91,8 +91,11 @@ library requirement with a reproducible example.
 * [x] Scan [CMake module file sets](modules.md#named-modules-with-cmake-and-ninja)
   with Ninja response files. Verify that interface edits rebuild their
   consumers and leave unrelated units alone.
-* [ ] Build the compiler's own module interfaces with cfcpp and exercise
-  whole projects combining generated sources and named modules.
+* [x] Compile the [compiler's own 25 module interfaces](windows.md#building-cfcpp-with-its-own-cmake-toolchain)
+  and seven test consumers with cfcpp. Keep declaration points in the
+  original header when re-exporting the same alias or overload.
+* [ ] Link and execute all seven consumers in a single self-build.
+  Check whole projects combining generated sources and named modules.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
@@ -224,6 +227,9 @@ library requirement with a reproducible example.
 * [ ] Compare discarded statement diagnostics, lifetime changes on jumps
   over arrays and the interaction of late specializations with virtual
   dispatch and constant evaluation in each edition.
+* [x] Rank [braced copy sources](status.md#braced-parameters-and-auto-lists)
+  alongside direct constructor calls. Deduce auto lists and range-for
+  element types before resolving untyped clauses.
 * [x] Check [overloaded arguments and class scope](status.md#overloaded-arguments-and-class-scope)
   in converting constructors, callback deduction, friend templates,
   unevaluated field references and delayed default arguments.

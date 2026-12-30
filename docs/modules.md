@@ -1245,6 +1245,19 @@ class. An interface that re-exports the declaration and includes the
 definition has a complete layout. Replay validates both views independently,
 including their source locations.
 
+An import that re-exports an existing header declaration at the same
+qualified name preserves its original lookup point in the header.
+For example, a function template can still deduce through an alias
+template defined before it. The importing source also retains any
+overloads it already included. A later import cannot retroactively
+add an overload to ordinary lookup in an earlier template definition.
+The tests exercise the source, full replay and import-only views.
+
+When two branches of an import graph supply the same module, replay
+checks token inclusion identity and packing before sharing the provider.
+The [Windows self-build measurements](windows.md#building-cfcpp-with-its-own-cmake-toolchain)
+track the cost of encoding the complete graph.
+
 When directly importing a header unit, a separate preprocessing environment is used. After the import directive ends, the valid macro definitions from the header unit are visible. Repeated imports and diamond imports track the same identity and `#define` of `#undef`. Declarations imported via named modules do not carry these macros. Since C++23, `import std;` and `import std.compat;` provide the currently implemented standard library namespace interfaces and additional global C interfaces, respectively. Header and imported forms of interfaces share entities.
 
 ## Current limitations

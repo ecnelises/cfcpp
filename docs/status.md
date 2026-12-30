@@ -58,6 +58,25 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Braced parameters and auto lists
+
+An argument such as `T({a, b})` can supply a constructor parameter
+directly or initialize a temporary used by a copy or move constructor.
+The [overload resolver](../src/front/call.cpp) checks whether that
+temporary would need an explicit constructor. A nested list in the
+second phase of [list initialization](../src/front/init.cpp) also
+restricts conversions to the same class. These decisions matter when
+constructing the compiler's own in-memory file map.
+
+For `auto` lists and range-for initializers, the
+[deduction pass](../src/front/declarator.cpp) uses the typed clauses
+to infer a common element type. It can then check a nested list or
+resolve an overloaded function against that type. A list with no
+deducible clause still fails. The [Windows checks](standards.md#braced-arguments-and-deduction-on-windows)
+compare all three editions, including diagnoses after substitution.
+These tests do not settle every combination of user-defined conversions,
+default arguments and list initialization.
+
 ## Range access, specialization and lifetime
 
 The parser and module reader share the range-for binding rules. Ordinary
