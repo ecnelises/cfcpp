@@ -54,8 +54,9 @@ bool Parser::member_definition(const Template &head, size_t prefix,
     if (!head.record && !head.variable && head.conversion_type.empty() &&
         !body[i + 1].is("("))
       continue;
-    if (head.variable && !(body[i + 1].is("=") || body[i + 1].is(";") ||
-                           body[i + 1].is("[") || body[i + 1].is("{")))
+    if (head.variable &&
+        !(body[i + 1].is("=") || body[i + 1].is(";") || body[i + 1].is("[") ||
+          body[i + 1].is("{") || body[i + 1].is("(")))
       continue;
     size_t first = i - size_t(body[i - 1].is("~"));
     if (first >= 2 && body[first - 1].is("::")) {

@@ -2547,7 +2547,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         auto end =
             parens.before(pos == after_attributes ? before_attributes : pos);
         auto direct_initializer = [&] {
-          if (abbreviated || owner || is(")", 1) || is("...", 1))
+          if (abbreviated || (owner && !external_member) || is(")", 1) ||
+              is("...", 1))
             return false;
           ++pos;
           bool init = !parameter_clause(&def);
@@ -2712,6 +2713,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     def.name = def.friend_class
                    ? (ns.empty() ? "" : ns + "::") + tokens[match].text
                    : qualify(tokens[match].text);
+    if (def.variable)
+      def.variable_id = match - start;
     if (!owner && !qualified_member && def.partial && match > start &&
         tokens[match - 1].is("::")) {
       auto saved = pos;
@@ -2794,6 +2797,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     if (body_start)
       body_start -= 2 * parens.depth;
   }
+  if (def.variable && def.variable_id >= qualifier_size + parens.depth)
+    def.variable_id -= qualifier_size + parens.depth;
   if (!full_class) {
     introduce_template_tags(def, body_start);
     def.capture_lookup(ctx.declarations.epoch);
@@ -3638,7 +3643,8 @@ Expr Parser::template_variable(Template &def, Loc loc, const string &bound) {
 
 Expr Parser::apply_variable(const Template &def, Loc loc,
                             TemplateArguments args, const Parser &use,
-                            unsigned site, TemplateInstance *instance) {
+                            unsigned site, TemplateInstance *instance,
+                            bool completing) {
   if (template_depth > 96)
     diagnostic(loc, "template instantiation depth exceeded");
   SemanticEvent query(
@@ -3696,7 +3702,9 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
     remember();
     return literal(loc, query.satisfied(value), K::Bool);
   }
-  bool cached = ctx.globals.contains(key);
+  auto existing = ctx.globals.find(key);
+  bool cached = existing != ctx.globals.end() &&
+                !(completing && existing->second->external);
   TemplateInstance local;
   if (!cached || instance)
     (instance ? *instance : local) = template_instance(def, p.scopes.back());
@@ -3741,7 +3749,7 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         v->symbol = v->object_symbol(ctx);
         p.initialize_constant(*v, init,
                               vp.value->direct_init && !vp.type.deduced());
-        ctx.globals.emplace(key, v);
+        p.declare(v);
       } catch (Error &error) {
         query.reject(error);
         note_instantiation(error, ctx.opt, loc, key);
@@ -3761,6 +3769,10 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
         throw;
       }
     }
+    if (selected.forward && ctx.globals.contains(key) &&
+        ctx.globals.at(key)->external)
+      ctx.waiting.variables[&selected].push_back(
+          {&def, instance ? *instance : std::move(local), loc});
   }
   if (!ctx.globals.contains(key))
     diagnostic(loc, "failed to instantiate '" + key + "'", "E.template");
@@ -3768,7 +3780,7 @@ Expr Parser::apply_variable(const Template &def, Loc loc,
   remember();
   query.entity(v);
   query.finish(cached ? "cached" : "instantiated");
-  if (!v->inline_storage) {
+  if (!v->external && !v->inline_storage) {
     v->is_static = true;
     if (v->image)
       v->image->local = true;

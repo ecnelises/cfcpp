@@ -763,6 +763,10 @@ struct Template {
   Loc loc;
   vector<TemplateParam> params;
   Tokens body, constraint, trailing, conversion_type;
+  // Position of a variable template's declarator-id in the saved body,
+  // after removing qualifiers, grouping parentheses and specialization
+  // arguments. Replayed member declarations can still shift this index.
+  size_t variable_id = 0;
   ValuePattern constraint_expr;
   std::shared_ptr<const Template> constraint_context;
   // A declaration image supplies canonical tokens for ordering and linkage.
@@ -885,6 +889,12 @@ struct PendingMemberClass {
 struct DefinitionWaiters {
   std::unordered_map<const Template *, vector<Ty>> classes;
   std::unordered_map<const Template *, vector<string>> functions;
+  struct VariableUse {
+    const Template *primary;
+    TemplateInstance instance;
+    Loc loc;
+  };
+  std::unordered_map<const Template *, vector<VariableUse>> variables;
 };
 struct ActiveConstraint {
   std::pair<const Template *, string_view> identity;

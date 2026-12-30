@@ -8881,3 +8881,77 @@ support = "partial"
 positive = ["templates/member-pack-parameter-viable", "templates/member-pack-parameter-condition", "templates/member-pack-parameter-identity"]
 negative = ["diagnostics/member-pack-parameter-none"]
 boundary = ["templates/member-pack-parameter-fallback", "templates/member-pack-parameter-head", "templates/member-pack-parameter-vacuous"]
+
+[variable-template-single-definition]
+clause = "basic.def.odr"
+claim = "Track one primary variable template through extern declarations and definitions. Diagnose repeated definitions without waiting for a use."
+support = "partial"
+positive = ["templates/variable-template-merge-external", "templates/variable-template-merge-reverse", "templates/variable-template-merge-repeated", "templates/variable-template-merge-inline", "templates/variable-template-merge-initializer", "templates/variable-template-merge-list", "templates/variable-template-merge-attributes", "templates/variable-template-merge-grouped"]
+negative = ["diagnostics/variable-template-merge-constexpr-twice", "diagnostics/variable-template-merge-inline-twice", "diagnostics/variable-template-merge-uninitialized-twice", "diagnostics/variable-template-merge-extern-twice", "diagnostics/variable-template-merge-direct-twice", "diagnostics/variable-template-merge-list-twice"]
+boundary = ["templates/variable-template-merge-internal"]
+
+[variable-template-head-defaults]
+clause = "temp.param"
+claim = "Merge default template arguments and compare the kind, type and constraints of corresponding parameters before replacing a variable template declaration."
+support = "partial"
+positive = ["templates/variable-template-merge-default", "templates/variable-template-merge-late-default", "templates/variable-template-merge-split-defaults", "templates/variable-template-merge-renamed-default", "templates/variable-template-merge-value", "templates/variable-template-merge-constraint"]
+negative = ["diagnostics/variable-template-merge-kind", "diagnostics/variable-template-merge-arity", "diagnostics/variable-template-merge-value-type", "diagnostics/variable-template-merge-constraint-mismatch", "diagnostics/variable-template-merge-repeated-default"]
+
+[variable-template-declared-type]
+clause = "temp.decls"
+claim = "Compare declared object types after resolving aliases, parameter names and top-level qualification. Preserve reference and pointer layers."
+support = "partial"
+positive = ["templates/variable-template-merge-dependent-alias", "templates/variable-template-merge-ordinary-alias", "templates/variable-template-merge-integral", "templates/variable-template-merge-constant", "templates/variable-template-merge-cv-position", "templates/variable-template-merge-volatile", "templates/variable-template-merge-const-pointer", "templates/variable-template-merge-const-reference", "templates/variable-template-merge-reference", "templates/variable-template-merge-pointer"]
+negative = ["diagnostics/variable-template-merge-pointer-mismatch", "diagnostics/variable-template-merge-reverse-mismatch", "diagnostics/variable-template-merge-integral-mismatch", "diagnostics/variable-template-merge-declaration-mismatch", "diagnostics/variable-template-merge-pointer-cv", "diagnostics/variable-template-merge-added-const", "diagnostics/variable-template-merge-constexpr-extern"]
+
+[variable-template-array-redeclaration]
+clause = "dcl.array"
+claim = "Allow the first bound of a variable template array to be omitted while checking declared bounds and dependent element types."
+support = "partial"
+positive = ["templates/variable-template-merge-array", "templates/variable-template-merge-multidimensional", "templates/variable-template-merge-dependent-bound"]
+negative = ["diagnostics/variable-template-merge-bounds-mismatch"]
+boundary = ["templates/variable-template-merge-unknown-bound"]
+
+[variable-template-instantiation-rebind]
+clause = "temp.inst"
+claim = "Complete prior uses of a declared variable template when its definition is encountered. Keep specialization and namespace bindings distinct."
+support = "partial"
+positive = ["templates/variable-template-merge-use-before", "templates/variable-template-merge-two-types", "templates/variable-template-merge-address", "templates/variable-template-merge-prior-constant", "templates/variable-template-merge-using", "templates/variable-template-merge-thread"]
+negative = ["diagnostics/variable-template-merge-thread-mismatch", "diagnostics/variable-template-merge-storage-mismatch"]
+
+[variable-template-partial-definition]
+clause = "temp.spec"
+claim = "Distinguish partial specialization patterns and constraints when completing variable template declarations."
+support = "partial"
+positive = ["templates/variable-template-merge-partial", "templates/variable-template-merge-partial-constrained", "templates/variable-template-merge-partial-distinct", "templates/variable-template-merge-partial-use", "templates/variable-template-merge-partial-separate"]
+negative = ["diagnostics/variable-template-merge-partial-repeated", "diagnostics/variable-template-merge-explicit-repeated", "diagnostics/variable-template-merge-partial-type", "diagnostics/variable-template-merge-partial-extern"]
+
+[variable-template-name-conflicts]
+clause = "temp.decls"
+claim = "Diagnose a variable template conflicting with another entity in the same scope regardless of which is declared first."
+support = "partial"
+positive = ["templates/variable-template-merge-unevaluated"]
+negative = ["diagnostics/variable-template-merge-prior-alias", "diagnostics/variable-template-merge-prior-class", "diagnostics/variable-template-merge-prior-function", "diagnostics/variable-template-merge-later-function", "diagnostics/variable-template-merge-later-alias", "diagnostics/variable-template-merge-later-class", "diagnostics/variable-template-merge-later-concept", "diagnostics/variable-template-merge-prior-concept", "diagnostics/variable-template-merge-prior-object", "diagnostics/variable-template-merge-later-object"]
+
+[static-variable-template-definition]
+clause = "class.static.data"
+claim = "A static member variable template can be declared inside the class and defined in the enclosing namespace. Keep the original member, access and type when matching the out-of-class definition."
+support = "partial"
+positive = ["templates/variable-template-merge-class", "templates/variable-template-merge-class-brace", "templates/variable-template-merge-class-direct", "templates/variable-template-merge-class-group", "templates/variable-template-merge-class-use", "templates/variable-template-merge-class-object", "templates/variable-template-merge-class-reference", "templates/variable-template-merge-class-pointer", "templates/variable-template-merge-class-default", "templates/variable-template-merge-class-private", "templates/variable-template-merge-class-friend", "templates/variable-template-merge-class-pack", "templates/variable-template-merge-class-array", "templates/variable-template-merge-class-qualified", "templates/variable-template-merge-namespace-qualified"]
+negative = ["diagnostics/variable-template-merge-class-head", "diagnostics/variable-template-merge-class-type", "diagnostics/variable-template-merge-class-access", "diagnostics/variable-template-merge-class-twice", "diagnostics/variable-template-merge-class-missing", "diagnostics/variable-template-merge-class-static", "diagnostics/variable-template-merge-class-thread", "diagnostics/variable-template-merge-class-nonstatic"]
+boundary = ["templates/variable-template-merge-class-zero"]
+
+[static-variable-template-inline]
+clause = "class.static.data"
+claim = "Distinguish in-class definitions from declarations that still require storage. A redundant constexpr redeclaration retains the initialized value."
+support = "partial"
+positive = ["templates/variable-template-merge-class-const", "templates/variable-template-merge-class-constexpr", "templates/variable-template-merge-class-inline", "templates/variable-template-merge-class-add-inline", "templates/variable-template-merge-class-initializer"]
+negative = ["diagnostics/variable-template-merge-class-nonconst", "diagnostics/variable-template-merge-class-inline-twice"]
+boundary = ["templates/variable-template-merge-class-redundant"]
+
+[static-variable-template-enclosing]
+clause = "temp.mem"
+claim = "Match a static member variable template of a class template through its enclosing and inner template-heads."
+support = "partial"
+positive = ["templates/variable-template-merge-nested", "templates/variable-template-merge-nested-type", "templates/variable-template-merge-nested-both"]
+boundary = ["templates/variable-template-merge-nested-use"]

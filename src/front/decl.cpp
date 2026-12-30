@@ -1326,8 +1326,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                  "condition variable requires a brace-or-equal-initializer and "
                  "non-array type",
                  "E.condition.initializer");
-    bool in_class_constant = field && spec.is_static && !spec.inline_decl &&
-                             !spec.constant && (equal || direct);
+    bool member_declaration = (field || member_template) && spec.is_static &&
+                              !spec.inline_decl && !spec.constant;
+    bool in_class_constant = member_declaration && (equal || direct);
     if (in_class_constant && (!v->type->is_const || v->type->is_volatile ||
                               !(v->type->integral() || v->type->k == K::Enum)))
       diagnostic(d.loc,
@@ -1340,8 +1341,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     // defines the member. A bare declaration never emits storage.
     v->external =
         (data_specialization || spec.external ||
-         (!field && spec.dll == DllStorage::Import) ||
-         (field && spec.is_static && !spec.inline_decl && !spec.constant)) &&
+         (!field && spec.dll == DllStorage::Import) || member_declaration) &&
         !equal && !direct;
     // [temp.inst] The declaration of an inline static member is needed
     // before its initializer. A placeholder still needs its initializer

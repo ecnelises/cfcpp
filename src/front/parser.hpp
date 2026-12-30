@@ -861,7 +861,8 @@ class Parser {
   Expr template_variable(Template &def, Loc loc, const string &bound = {});
   Expr apply_variable(const Template &def, Loc loc, TemplateArguments args,
                       const Parser &use, unsigned site,
-                      TemplateInstance *instance = nullptr);
+                      TemplateInstance *instance = nullptr,
+                      bool completing = false);
   Ty decltype_specifier();
   size_t following_scope(size_t first) const;
   bool followed_by_scope() const { return following_scope(0) != 0; }

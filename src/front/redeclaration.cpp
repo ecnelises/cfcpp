@@ -2248,6 +2248,103 @@ bool merge_function_template(Context &ctx, Template &previous, Template &def,
   return true;
 }
 
+// The variable name was identified by the declarator parser. Keep the
+// declared type, including array bounds and pointer layers, independent
+// of storage specifiers and the initializer.
+struct VariableForm {
+  Tokens type;
+  bool external = false, is_static = false, thread_storage = false;
+  bool constant = false, is_inline = false, initialized = false;
+
+  explicit VariableForm(const Template &def) {
+    auto id = def.variable_id;
+    auto body = std::span(def.body);
+    if (!id || id >= body.size())
+      return;
+    TemplateNesting nesting;
+    for (size_t i = 0; i < body.size();) {
+      auto &t = body[i];
+      if (i == id) {
+        ++i;
+        continue;
+      }
+      if (nesting.top_level()) {
+        if (t.is(";"))
+          break;
+        if (t.is("[") && i + 1 < body.size() && body[i + 1].is("[")) {
+          i = specifier_end(body, i);
+          continue;
+        }
+        if (i < id) {
+          if ((t.is("alignas") || t.is("__declspec") || t.is("__attribute__") ||
+               t.is("__attribute")) &&
+              i + 1 < id && body[i + 1].is("(")) {
+            ++i;
+            do {
+              nesting.advance(body[i], body.first(i));
+              ++i;
+            } while (i < id && !nesting.top_level());
+            continue;
+          }
+          if (t.is("extern") || t.is("static") || t.is("thread_local") ||
+              t.is("constexpr") || t.is("inline") || t.is("constinit")) {
+            external |= t.is("extern");
+            is_static |= t.is("static");
+            is_inline |= t.is("inline");
+            thread_storage |= t.is("thread_local");
+            constant |= t.is("constexpr");
+            ++i;
+            continue;
+          }
+        } else if (t.is("=") || t.is("{") ||
+                   (t.is("(") && (type.empty() || !type.back().is(")")))) {
+          initialized = true;
+          break;
+        }
+      }
+      nesting.advance(t, body.first(i));
+      type.push_back(t);
+      ++i;
+    }
+  }
+
+  Tokens canonical_type(const Parser &parser, const Template &def) const {
+    auto normalized = parser.normalize_template_type(def, type);
+    return apply_cv(std::move(normalized), constant, false, false, def.loc);
+  }
+};
+
+bool matching_variable_types(const Parser &parser, const Template &a,
+                             const VariableForm &first, const Names &left,
+                             const Template &b, const VariableForm &second,
+                             const Names &right) {
+  if (first.type.empty() || second.type.empty())
+    return true;
+  auto x = first.canonical_type(parser, a);
+  auto y = second.canonical_type(parser, b);
+  if (key(x, left) == key(y, right))
+    return true;
+  // [dcl.array] An unknown outer bound can be completed by a later
+  // declaration. Inner extents and the element type must still agree.
+  auto outer = [](Tokens &type) {
+    auto pos = declarator_site(type).position;
+    if (pos == type.size() || !type[pos].is("["))
+      return false;
+    auto end = pos;
+    int depth = 0;
+    do {
+      depth += int(type[end].is("[")) - int(type[end].is("]"));
+      ++end;
+    } while (end < type.size() && depth);
+    if (depth)
+      return false;
+    type.erase(type.begin() + pos + 1, type.begin() + end - 1);
+    return end == pos + 2;
+  };
+  bool incomplete_x = outer(x), incomplete_y = outer(y);
+  return (incomplete_x || incomplete_y) && key(x, left) == key(y, right);
+}
+
 } // namespace
 
 bool Parser::merge_redeclaration(Template &def,
@@ -2291,9 +2388,85 @@ bool Parser::merge_redeclaration(Template &def,
            ModuleVisibility::relative(def.name) ==
                ModuleVisibility::relative(previous.name);
   };
-  if ((def.record || def.alias) && !def.partial) {
+  bool variable = def.kind() == TemplateKind::Variable;
+  if (!def.partial && !def.guide) {
+    for (auto previous : declarations)
+      if (!previous->partial && !previous->guide &&
+          previous->owner == def.owner &&
+          variable != (previous->kind() == TemplateKind::Variable))
+        diagnostic(loc,
+                   "variable template conflicts with another template '" +
+                       def.name + "'",
+                   "E.template.redecl");
+    if (variable && ctx.globals.contains(def.name))
+      diagnostic(loc,
+                 "variable template conflicts with object '" + def.name + "'",
+                 "E.template.redecl");
+  }
+  std::optional<VariableForm> current;
+  if (variable) {
+    current.emplace(def);
+    if (def.owner && !def.partial && !def.body.empty() &&
+        current->is_static == external_member)
+      diagnostic(loc,
+                 external_member
+                     ? "static cannot be repeated on a member definition"
+                     : "a member variable template must be static",
+                 "E.member.definition");
+    // [basic.def] A non-inline static data member declaration does
+    // not define the variable. A constexpr member is implicitly inline.
+    def.forward =
+        !current->initialized &&
+        (current->external || (def.owner && !external_member &&
+                               !current->is_inline && !current->constant));
+    if (current->constant && !current->initialized &&
+        !(def.owner && external_member))
+      diagnostic(loc, "constexpr variable template requires a definition",
+                 "E.template.redecl");
+  }
+  auto check_variable = [&](const Template &previous, const Names &left,
+                            const Names &right) {
+    VariableForm first(previous);
+    if (first.thread_storage != current->thread_storage)
+      diagnostic(loc,
+                 "inconsistent thread_local declaration of '" + def.name + "'",
+                 "E.decl.thread");
+    if ((!def.owner && !first.is_static && current->is_static) ||
+        !matching_variable_types(*this, previous, first, left, def, *current,
+                                 right))
+      diagnostic(loc,
+                 "conflicting declaration of variable template '" + def.name +
+                     "'",
+                 "E.template.redecl");
+    if (def.owner && !external_member && !def.partial)
+      diagnostic(loc, "duplicate member variable template '" + def.name + "'",
+                 "E.template.redecl");
+    // A redundant constexpr declaration and a definition supplying
+    // storage for a constant both retain the in-class initializer.
+    if (def.owner && external_member && !current->initialized &&
+        first.initialized &&
+        ((first.constant && current->constant) ||
+         (!first.is_inline && !first.constant && first.is_static)))
+      def.forward = true;
+    if (!previous.forward && !def.forward)
+      diagnostic(loc, "redefinition of variable template '" + def.name + "'",
+                 "E.template.redecl");
+  };
+  // A use of an extern variable template can precede its definition.
+  // Rebind the actual arguments, not the spelling of the old parameter
+  // names. A partial specialization waits on its own definition.
+  auto complete_variables = [&](Template *previous) {
+    if (auto pending = ctx.waiting.variables.extract(previous))
+      for (auto &use : pending.mapped())
+        apply_variable(*use.primary, use.loc,
+                       TemplateArguments(use.instance.args), *this, 0, nullptr,
+                       true);
+  };
+  if ((def.record || def.alias || variable) && !def.partial) {
     for (auto previous : declarations) {
-      if (previous->partial || (!previous->record && !previous->alias))
+      if (previous->partial || (!previous->record && !previous->alias &&
+                                !(variable && previous->owner == def.owner &&
+                                  previous->kind() == TemplateKind::Variable)))
         continue;
       if (previous->alias != def.alias ||
           (previous->name != def.name && !same_global_template(*previous)) ||
@@ -2301,7 +2474,15 @@ bool Parser::merge_redeclaration(Template &def,
         diagnostic(loc,
                    "conflicting declaration of template '" + def.name + "'",
                    "E.template.redecl");
-      if (def.alias) {
+      if (variable) {
+        auto left = enclosing_parameters(*previous),
+             right = enclosing_parameters(def);
+        if (!matching_heads(*previous, def, left, right, this))
+          diagnostic(
+              loc, "conflicting variable template head for '" + def.name + "'",
+              "E.template.redecl");
+        check_variable(*previous, left, right);
+      } else if (def.alias) {
         // Distinct dependent spellings can denote equivalent aliases.
         // Diagnose a type mismatch only when both have a semantic form.
         if (!equivalent_heads(*previous, def, this) ||
@@ -2356,25 +2537,28 @@ bool Parser::merge_redeclaration(Template &def,
         def.exported = previous->exported;
         def.interface_template |= previous->interface_template;
         *previous = std::move(def);
+        if (variable)
+          complete_variables(previous);
       }
       check_defaults(*previous, loc);
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;
     }
-    if (external_member && def.owner && def.owner->complete && def.record)
+    if (external_member &&
+        ((def.owner && def.owner->complete && def.record) || variable))
       diagnostic(loc, "no matching declaration for '" + def.name + "'",
                  "E.member.definition");
   }
   if (def.record || def.alias || (def.variable && !def.is_concept))
     check_defaults(def, loc);
-  if (def.record && def.partial) {
+  if ((def.record || variable) && def.partial) {
     for (auto previous : declarations) {
-      if (previous->record && !previous->partial &&
+      if (def.record && previous->record && !previous->partial &&
           (class_template_key(*previous) == "union") !=
               (class_template_key(def) == "union"))
         diagnostic(loc, "class key does not match primary template",
                    "E.template.specialization");
-      if (!previous->record || !previous->partial ||
+      if (previous->kind() != def.kind() || !previous->partial ||
           previous->pattern.size() != def.pattern.size())
         continue;
       auto left = enclosing_parameters(*previous),
@@ -2389,13 +2573,18 @@ bool Parser::merge_redeclaration(Template &def,
         }
       if (!same)
         continue;
-      if (!previous->forward && !def.forward)
+      if (variable)
+        check_variable(*previous, left, right);
+      else if (!previous->forward && !def.forward)
         diagnostic(loc,
                    "redefinition of class template specialization '" +
                        def.name + "'",
                    "E.template.redecl");
-      if (!def.forward)
+      if (!def.forward) {
         *previous = def;
+        if (variable)
+          complete_variables(previous);
+      }
       publish(previous->name, nullptr, nullptr, nullptr, previous);
       return true;
     }

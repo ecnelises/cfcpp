@@ -972,6 +972,15 @@ void Parser::check_redeclaration(const string &name, const Loc &loc) const {
 void Parser::declare(Variable *v, bool injected) {
   if (v->name.empty())
     return;
+  if (v->storage == Storage::Global && !v->owner && !injected)
+    if (auto declarations = ctx.generic.find(v->name);
+        declarations != ctx.generic.end() &&
+        std::ranges::any_of(declarations->second, [](auto t) {
+          return !t->owner && t->kind() == TemplateKind::Variable;
+        }))
+      diagnostic(v->loc,
+                 "object conflicts with variable template '" + v->name + "'",
+                 "E.template.redecl");
   auto &table =
       v->storage == Storage::Global ? ctx.globals : scopes.back().vars;
   auto it = table.find(v->name);
