@@ -325,6 +325,7 @@ struct Variable {
   // a dependent one. Only the latter reopens ADL at instantiation.
   bool nondependent_type = false;
   bool indeterminate = false, no_unique_address = false;
+  bool vacuous_initialization = false;
   bool imported = false;
   bool is_base = false, is_virtual_base = false;
   bool dependent_base = false;
@@ -358,6 +359,15 @@ enum class Instantiation { Implicit, Declaration, Definition };
 struct VirtualLocation {
   int index = -1, offset = 0;
 };
+// Non-sequential transfers that start or end automatic lifetimes.
+struct JumpPlan {
+  struct Edge {
+    Expr leave = nullptr;
+    Vars enter;
+  };
+  std::unordered_map<Expr, Edge> edges;
+  Vars shared;
+};
 struct Function {
   string name, symbol;
   unsigned first_declaration = 0;
@@ -369,6 +379,7 @@ struct Function {
   Tokens return_constraint;
   Vars params;
   Expr body = nullptr;
+  std::shared_ptr<const JumpPlan> jumps;
   Record *owner = nullptr;
   Access access = Access::Public;
   Variable *self = nullptr;

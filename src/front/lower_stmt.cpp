@@ -460,10 +460,15 @@ void Lower::declare(Variable *v) {
     }
     return;
   }
-  int p = allocate(v->type, v->alignment);
+  auto entry = jump_slots.find(v);
+  int p = entry != jump_slots.end() && !checked
+              ? entry->second
+              : allocate(v->type, v->alignment);
   locals[v] = p;
   if (checked && !v->type->array() && !v->type->ref())
     out.code.back().symbol = describe_type(module, v->type);
+  if (checked && entry != jump_slots.end())
+    b.emit(ir::Store, ir::Void, {entry->second, p});
   if (checked && v->type->array() &&
       (eval || ctx.opt.dialect.year >= 26 || v->type->elem->array()))
     external("__cf_array_object$" + similar_type_id(v->type->elem), ir::Void,
@@ -480,7 +485,10 @@ void Lower::declare(Variable *v) {
   if (checked && const_object(v->type))
     protect(p, v->type);
   bind_reflection(v);
-  live.push_back({p, v->type});
+  if (checked && entry != jump_slots.end())
+    live.push_back({entry->second, v->type, nullptr, true});
+  else
+    live.push_back({p, v->type});
 }
 void Lower::destroy(int p, Ty type, bool as_base) {
   int pending = begin_destruction(type);
@@ -709,16 +717,51 @@ void Lower::loop(Expr e) {
   cleanup(start);
   live.resize(start);
 }
+void Lower::prepare_jumps(Function &f) {
+  if (!f.jumps)
+    return;
+  for (auto v : f.jumps->shared)
+    jump_slots.emplace(v, checked ? b.alloc(8, 8)
+                                  : allocate(v->type, v->alignment));
+}
+
+void Lower::transfer_control(Expr e) {
+  if (!source || !source->jumps)
+    return;
+  auto &edges = source->jumps->edges;
+  auto it = edges.find(e);
+  if (it == edges.end())
+    return;
+  auto &edge = it->second;
+  if (edge.leave)
+    cleanup(jump_depth.at(edge.leave));
+  // Native storage already dominates both entries. A checked allocation
+  // must begin afresh on every incoming jump, including a backward one.
+  // The lexical declaration supplies the cleanup at the target.
+  if (checked && !edge.enter.empty()) {
+    auto start = live.size();
+    for (auto v : edge.enter)
+      declare(v);
+    live.resize(start);
+  }
+}
+
 void Lower::switch_statement(Expr e) {
   int end = b.label(), fallback = end;
   int v = full_expression(e->arg());
   auto t = e->arg()->type->ir_type();
   std::unordered_set<uint64_t> seen;
+  vector<std::pair<int, Expr>> entries;
   std::function<void(Expr)> gather = [&](Expr node) {
     if (!node || node->kind == N::Switch || node->type)
       return;
     if (node->kind == N::Case) {
       int label = cases[node] = b.label();
+      if (checked && source && source->jumps &&
+          source->jumps->edges.contains(node)) {
+        label = b.label();
+        entries.emplace_back(label, node);
+      }
       if (node->text == "default") {
         if (fallback != end)
           fail(node->loc, "multiple default labels");
@@ -737,6 +780,13 @@ void Lower::switch_statement(Expr e) {
   };
   gather(e->arg(1));
   b.jump(fallback);
+  // Fallthrough goes directly to the lexical label. Only dispatch from
+  // the switch condition starts the intervening lifetimes.
+  for (auto [entry, node] : entries) {
+    b.mark(entry);
+    transfer_control(node);
+    b.jump(cases.at(node));
+  }
   exits.push_back({end, live.size()});
   statement(e->arg(1));
   b.jump(end);
@@ -748,6 +798,8 @@ void Lower::statement(Expr e) {
   if (!e)
     return;
   b.loc = e->loc;
+  if (source && source->jumps && (e->kind == N::Decl || e->kind == N::Try))
+    jump_depth[e] = live.size();
   switch (e->kind) {
   case N::Empty:
     break;
@@ -867,8 +919,10 @@ void Lower::statement(Expr e) {
         fail(e->loc, "duplicate label '" + e->text + "'");
       b.mark(label);
       statement(e->arg());
-    } else
+    } else {
+      transfer_control(e);
       b.jump(label);
+    }
     break;
   }
   default:
@@ -943,6 +997,7 @@ void Lower::function(Function &f, bool as_base) {
 }
 
 void Lower::function_body(Function &f) {
+  prepare_jumps(f);
   if (f.dtor && !f.owner->is_union &&
       std::ranges::any_of(f.owner->fields, [](Variable *part) {
         return needs_destruction(part->type);

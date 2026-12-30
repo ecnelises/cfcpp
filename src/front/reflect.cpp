@@ -294,7 +294,7 @@ void Parser::immediate_block() {
   StatementContext block{p.statements};
   block.templated = statements ? statements->templated : template_depth != 0;
   function.body = p.compound();
-  block.check_labels();
+  block.check_labels(function);
   auto call = ctx.make(N::Call, loc, ty[K::Void], {}, function.name);
   call->fn = &function;
   evaluate_block(ctx, call, owner, fn, definitions != nullptr);

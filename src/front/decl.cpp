@@ -1548,6 +1548,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
         diagnostic(d.loc, "constexpr object requires an initializer",
                    "E.init.const");
       v->init = default_initialize(type, d.loc);
+      v->vacuous_initialization =
+          storage == Storage::Local && default_construction_of(type).trivial;
     }
     if (!values.empty()) {
       if (name.empty() || block_extern || d.name.contains("::"))
@@ -3015,7 +3017,7 @@ void Parser::function_body(Function *f) {
     protected_body = attempt->arg();
   } else
     protected_body = f->body = compound(false);
-  body_context.check_labels();
+  body_context.check_labels(*f);
   if (f->coroutine)
     complete_coroutine(f);
   // [except.pre] The ctor-initializer is protected by the same

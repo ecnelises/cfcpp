@@ -8606,3 +8606,34 @@ support = "partial"
 positive = ["language/base-downcast-friend", "language/base-downcast-static-member", "language/base-downcast-indirect", "language/base-downcast-subobject", "language/base-downcast-cast-notation"]
 negative = ["diagnostics/base-downcast-private", "diagnostics/base-downcast-protected", "diagnostics/base-downcast-inaccessible-path", "diagnostics/base-downcast-ambiguous-cast", "diagnostics/base-downcast-ambiguous", "diagnostics/base-downcast-indirect-virtual-cast", "diagnostics/base-downcast-indirect-virtual"]
 boundary = ["language/base-downcast-private-cast", "language/base-downcast-protected-cast"]
+
+[switch-vacuous-declarations]
+clause = "stmt.switch"
+claim = "Start intervening vacuously initialized local objects on switch dispatch, preserving their identities and values on fallthrough."
+support = "partial"
+positive = ["language/jump-lifetime-case", "language/jump-lifetime-case-reference", "language/jump-lifetime-case-array", "language/jump-lifetime-case-class", "language/jump-lifetime-case-defaulted", "language/jump-lifetime-case-pointer", "language/jump-lifetime-case-multiple", "language/jump-lifetime-case-aligned", "language/jump-lifetime-case-volatile", "language/jump-lifetime-case-address", "language/jump-lifetime-case-mixed", "language/jump-lifetime-case-if", "language/jump-lifetime-case-default", "language/jump-lifetime-case-nested", "language/jump-lifetime-case-loop", "language/jump-lifetime-case-for", "language/jump-lifetime-case-try"]
+negative = ["diagnostics/jump-lifetime-case-scalar-init", "diagnostics/jump-lifetime-case-list-init", "diagnostics/jump-lifetime-case-array-init", "diagnostics/jump-lifetime-case-ref-init", "diagnostics/jump-lifetime-case-member-init", "diagnostics/jump-lifetime-case-for-init"]
+boundary = ["language/jump-lifetime-fallthrough-address", "language/jump-lifetime-fallthrough-value", "language/jump-lifetime-goto-case"]
+
+[goto-vacuous-declarations]
+clause = "stmt.dcl"
+claim = "Check goto against the automatic declarations active at both endpoints and establish intervening object lifetimes in the destination scope."
+support = "partial"
+positive = ["language/jump-lifetime-goto", "language/jump-lifetime-goto-reference", "language/jump-lifetime-goto-array", "language/jump-lifetime-goto-class", "language/jump-lifetime-goto-multiple", "language/jump-lifetime-goto-aligned", "language/jump-lifetime-goto-volatile", "language/jump-lifetime-goto-defaulted", "language/jump-lifetime-goto-backward", "language/jump-lifetime-goto-repeat", "language/jump-lifetime-goto-progressive", "language/jump-lifetime-goto-if", "language/jump-lifetime-goto-while", "language/jump-lifetime-goto-for", "language/jump-lifetime-goto-switch", "language/jump-lifetime-goto-dependent", "language/jump-lifetime-goto-lambda", "language/jump-lifetime-goto-ctor", "language/jump-lifetime-goto-dtor"]
+negative = ["diagnostics/jump-lifetime-goto-scalar-init", "diagnostics/jump-lifetime-goto-list-init", "diagnostics/jump-lifetime-goto-array-init", "diagnostics/jump-lifetime-goto-ref-init", "diagnostics/jump-lifetime-goto-later-init", "diagnostics/jump-lifetime-goto-constructor", "diagnostics/jump-lifetime-goto-explicit", "diagnostics/jump-lifetime-goto-array-ctor", "diagnostics/jump-lifetime-goto-for-init", "diagnostics/jump-lifetime-goto-if-init", "diagnostics/jump-lifetime-goto-if-condition", "diagnostics/jump-lifetime-goto-while-condition", "diagnostics/jump-lifetime-goto-dependent-init", "diagnostics/jump-lifetime-goto-lambda-init", "diagnostics/jump-lifetime-discarded-branch", "diagnostics/jump-lifetime-discarded-exit", "diagnostics/jump-lifetime-discarded-switch"]
+boundary = ["language/jump-lifetime-skip-static", "language/jump-lifetime-read-static"]
+
+[goto-destruction-order]
+clause = "stmt.jump"
+claim = "End lifetimes left by a goto in reverse construction order, retaining common enclosing objects and correctly reentering scopes on backward transfers."
+support = "partial"
+positive = ["language/jump-lifetime-leave-blocks", "language/jump-lifetime-common-outer", "language/jump-lifetime-leave", "language/jump-lifetime-sibling", "language/jump-lifetime-temporary", "language/jump-lifetime-if-init", "language/jump-lifetime-for-init", "language/jump-lifetime-backward", "language/jump-lifetime-reenter", "language/jump-lifetime-array", "language/jump-lifetime-sibling-array", "language/jump-lifetime-for-multiple", "language/jump-lifetime-switch-init"]
+boundary = ["language/jump-lifetime-if-declaration", "language/jump-lifetime-while-declaration", "language/jump-lifetime-same-scope", "language/jump-lifetime-outer-scalar"]
+
+[jump-exception-boundaries]
+clause = "except.handle"
+claim = "Distinguish valid exits from try blocks and handlers from forbidden entry by goto and switch dispatch."
+support = "partial"
+positive = ["language/jump-lifetime-leave-try", "language/jump-lifetime-leave-handler", "language/jump-lifetime-exception-object", "language/jump-lifetime-nested-handler", "language/jump-lifetime-nested-try"]
+negative = ["diagnostics/jump-lifetime-enter-try", "diagnostics/jump-lifetime-enter-handler", "diagnostics/jump-lifetime-case-handler", "diagnostics/jump-lifetime-case-try-entry", "diagnostics/jump-lifetime-enter-nested-try"]
+boundary = ["language/jump-lifetime-within-try"]

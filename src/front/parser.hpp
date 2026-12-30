@@ -179,7 +179,8 @@ class Parser {
     size_t region = 0;
     vector<size_t> parent;
     vector<std::pair<Expr, size_t>> jumps;
-    void check_labels() const;
+    std::unordered_map<Expr, Expr> discarded_arms;
+    void check_labels(Function &f) const;
     ~StatementContext() { active = outer; }
   };
   StatementContext *statements = nullptr;

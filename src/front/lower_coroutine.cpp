@@ -295,6 +295,7 @@ void Lower::outline_coroutine(Function &f) {
     value(info.result);
   finish_temps();
 
+  prepare_jumps(f);
   auto fallthrough = info.fallthrough;
   Node missing{N::CoReturn, body->loc};
   if (fallthrough->kind == N::Empty)

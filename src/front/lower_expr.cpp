@@ -159,6 +159,9 @@ int Lower::base_conversion(Expr e, int address) {
 int Lower::variable(Variable *v) {
   if (v->binding)
     return place(v->binding);
+  if (checked && !jump_slots.empty())
+    if (auto it = jump_slots.find(v); it != jump_slots.end())
+      return b.emit(ir::Load, ir::Ptr, {it->second});
   if (auto it = locals.find(v); it != locals.end())
     return it->second;
   bool global = v->storage == Storage::Global;

@@ -94,28 +94,6 @@ bool binds_to_temporary(Expr e) {
 }
 } // namespace
 
-void Parser::StatementContext::check_labels() const {
-  if (jumps.empty())
-    return;
-  std::unordered_map<string, size_t> labels;
-  for (auto [node, scope] : jumps)
-    if (node->kind == N::Label && !labels.emplace(node->text, scope).second)
-      fail(node->loc, "duplicate label '" + node->text + "'", "E.jump");
-  for (auto [node, scope] : jumps) {
-    if (node->kind != N::Goto)
-      continue;
-    auto label = labels.find(node->text);
-    if (label == labels.end())
-      fail(node->loc, "undefined label '" + node->text + "'", "E.jump");
-    // A jump can leave a control-flow-limited statement, never enter one.
-    while (scope && scope != label->second)
-      scope = parent[scope - 1];
-    if (scope != label->second)
-      fail(node->loc, "jump enters a control-flow-limited statement",
-           "E.jump.enter");
-  }
-}
-
 // [expr.prim.id.unqual] Only the complete operand can be move-eligible.
 // Parentheses retain a name node. An access to a captured field or a
 // member of a local object does not name the variable itself.
@@ -351,7 +329,9 @@ Expr Parser::statement(bool scoped) {
     push(header);
     auto s = statement(true);
     leave();
-    return s->kind == N::Block ? s : ctx.make(N::Block, s->loc, nullptr, {s});
+    return s->kind == N::Block && s->text != "declarations"
+               ? s
+               : ctx.make(N::Block, s->loc, nullptr, {s});
   };
   if (take("if")) {
     bool ce = take("constexpr");
@@ -403,7 +383,13 @@ Expr Parser::statement(bool scoped) {
       body.discarded = discarded;
       body.switch_limit = limit;
       body.region = body.parent[body.region - 1];
-      return keep ? branch : empty(loc);
+      if (keep)
+        return branch;
+      // Check transfers in discarded non-template statements together
+      // with the surrounding declarations, then omit them from lowering.
+      auto placeholder = empty(loc);
+      body.discarded_arms.emplace(placeholder, branch);
+      return placeholder;
     };
     bool choose = !ce || constant(ctx, cond) != 0;
     if (ce)
@@ -485,6 +471,8 @@ Expr Parser::statement(bool scoped) {
     auto n =
         ctx.make(N::Case, loc, nullptr, {child}, fallback ? "default" : "case");
     n->bits = value;
+    if (statements)
+      statements->jumps.emplace_back(n, statements->region);
     return n;
   }
   if (take("break")) {

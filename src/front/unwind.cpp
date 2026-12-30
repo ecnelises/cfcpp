@@ -640,6 +640,8 @@ void Lower::try_block(Expr e) {
     exception_point(ExceptionAction::Handle, var ? var->type->name : "...",
                     handler->loc);
     adjust_count(*this, offset(state, uncaught), -1);
+    if (source && source->jumps)
+      jump_depth[handler] = start;
     live.push_back({frame, nullptr, nullptr, false, old});
     if (dest)
       live.push_back({dest, var->type});

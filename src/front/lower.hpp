@@ -179,6 +179,12 @@ struct Lower {
   void check_exception();
   void end_handler(int frame, int previous);
   void release_exception(int frame);
+  // Multiple entries share frame storage. On the checked VM the slot
+  // holds a pointer to the current incarnation of the object instead.
+  std::unordered_map<Variable *, int> jump_slots;
+  std::unordered_map<Expr, size_t> jump_depth;
+  void prepare_jumps(Function &f);
+  void transfer_control(Expr e);
   std::unordered_map<Expr, int> cases;
   Map<int> labels;
   std::unordered_set<string> defined;
