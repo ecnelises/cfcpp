@@ -32,7 +32,8 @@ bool builtin_expression(string_view name) {
       "__builtin_frame_address", "__builtin_launder",
       "__builtin_offsetof",      "__builtin_trap",
       "__builtin_unreachable"};
-  return std::ranges::find(names, name) != std::end(names);
+  return sync_builtin(name) ||
+         std::ranges::find(names, name) != std::end(names);
 }
 // Compatibility with feature probes used by portable C++ headers.
 // These C++11/14 facilities are enabled in every supported dialect.

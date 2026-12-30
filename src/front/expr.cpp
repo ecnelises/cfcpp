@@ -1,6 +1,7 @@
 #include "front/allocation.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
+#include "front/predefined.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -588,7 +589,7 @@ Expr Parser::primary() {
   }
   if (take("__builtin_cfcpp_varargs"))
     return variable_arguments(t.loc);
-  if (take("__builtin_cfcpp_atomic"))
+  if (is("__builtin_cfcpp_atomic") || sync_builtin(t.text))
     return atomic_expression(t.loc);
   if (take("__builtin_cfcpp_breakpoint")) {
     need("(");

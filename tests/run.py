@@ -302,6 +302,68 @@ int main() { return inspect(__builtin_frame_address(0), 4); }
                    input="constexpr void *p = __builtin_frame_address(0);")
         self.assertEqual(json.loads(err)["code"], "E.constexpr")
 
+        self.check_builtin_targets(source)
+
+    def test_gnu_sync_builtins(self):
+        source = """
+#if !__has_builtin(__sync_synchronize) || !__has_builtin(__sync_val_compare_and_swap)
+#error missing compare-and-swap or fence
+#endif
+#if !__has_builtin(__sync_bool_compare_and_swap) || !__has_builtin(__sync_lock_release)
+#error missing comparison or release
+#endif
+#if !__has_builtin(__sync_lock_test_and_set)
+#error missing exchange
+#endif
+template<class T> bool update(volatile T *p, T from, T to) {
+    T previous = __sync_val_compare_and_swap(p, from, to);
+    if (previous != from || *p != to) return false;
+    if (__sync_val_compare_and_swap(p, from, from) != to || *p != to) return false;
+    if (__sync_bool_compare_and_swap(p, from, from) || *p != to) return false;
+    return __sync_bool_compare_and_swap(p, to, from) && *p == from;
+}
+int main() {
+    volatile signed char a = -1;
+    volatile unsigned short b = 65534;
+    volatile unsigned c = 41;
+    volatile long long d = -10000000000LL;
+    if (!update<signed char>(&a, -1, -7) ||
+        !update<unsigned short>(&b, 65534, 1) ||
+        !update<unsigned>(&c, 41, 42) ||
+        !update<long long>(&d, -10000000000LL, 10000000000LL)) return 1;
+    int x = 1, y = 2;
+    int *volatile pointer = &x;
+    if (!update<int *>(&pointer, &x, &y)) return 2;
+    if (__sync_lock_test_and_set(&pointer, &y) != &x || pointer != &y) return 3;
+    __sync_lock_release(&pointer);
+    __sync_synchronize();
+    if (pointer != nullptr) return 4;
+    int values[2] = {3, 4};
+    int i = 0, j = 3, k = 7, unused = 0;
+    if (__sync_val_compare_and_swap(values + i++, j++, k++, unused++) != 3)
+        return 5;
+    if (i != 1 || j != 4 || k != 8 || unused != 0 || values[0] != 7) return 6;
+    return 42;
+}
+"""
+        module = tool("fe", "--target=vm", "-", input=source)
+        ops = {item["op"] for f in json.loads(module)["functions"] for item in f["code"]}
+        self.assertLessEqual({"atomic_fence", "atomic_compare", "atomic_store",
+                              "atomic_exchange"}, ops)
+        for level in ("-O0", "-O2"):
+            data = tool("opt", level, "-", input=module)
+            result = json.loads(tool("vm", "--json", "-", input=data))
+            self.assertEqual(result["result"], 42)
+        for bad in ("const int x = 1; __sync_val_compare_and_swap(&x, 1, 2);",
+                    "float x = 1; __sync_bool_compare_and_swap(&x, 1, 2);",
+                    "struct S { int x; }; S s{}; __sync_lock_release(&s);",
+                    "__sync_lock_test_and_set(0, 1);"):
+            err = tool("", "--json", "-fsyntax-only", "-", input="void f() {" + bad + "}",
+                       ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.atomic", bad)
+        self.check_builtin_targets(source)
+
+    def check_builtin_targets(self, source):
         host = json.loads(tool("", "--version", "--json"))["host"]
         hosts = ("x86_64-windows-gnu", "x86_64-windows-msvc") if host in (
             "x86_64-windows-gnu", "x86_64-windows-msvc") else (host,)
@@ -312,7 +374,7 @@ int main() { return inspect(__builtin_frame_address(0), 4); }
                 with self.subTest(target=target):
                     flag = "--target=" + target
                     if target == "wasm64":
-                        path = Path(tmp) / "frame.wasm"
+                        path = Path(tmp) / "builtin.wasm"
                         tool("", flag, "-O2", "-", "-o", path, input=source)
                         self.assertEqual(path.read_bytes()[:4], b"\0asm")
                         continue

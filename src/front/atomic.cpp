@@ -46,7 +46,45 @@ Expr Parser::parse_bit_cast(Loc loc) {
   return result;
 }
 Expr Parser::atomic_expression(Loc loc) {
+  auto builtin = pop();
   need("(");
+  if (!builtin.is("__builtin_cfcpp_atomic")) {
+    if (builtin.is("__sync_synchronize")) {
+      need(")");
+      return ctx.make(N::Atomic, loc, ty[K::Void], {}, "fence");
+    }
+    auto pointer = decay(expression(2));
+    if (!pointer->type->ptr())
+      diagnostic(loc, "atomic operation requires an address", "E.atomic");
+    auto value = pointer->type->elem;
+    auto raw = value->plain;
+    if (value->is_const ||
+        !(raw->integral() || raw->ptr() || raw->k == K::Enum) ||
+        raw->size() != ir::size(raw->ir_type()))
+      diagnostic(loc, "invalid atomic object type '" + value->name + "'",
+                 "E.atomic");
+    bool release = builtin.is("__sync_lock_release");
+    bool exchange = builtin.is("__sync_lock_test_and_set");
+    bool success = builtin.is("__sync_bool_compare_and_swap");
+    Args args{pointer};
+    for (int i = 0; i < (release ? 0 : exchange ? 1 : 2); ++i) {
+      need(",");
+      args.push_back(convert(expression(2), raw));
+    }
+    // The historical optional list of protected variables is ignored.
+    while (take(","))
+      expression(2);
+    need(")");
+    return ctx.make(N::Atomic, loc,
+                    release   ? ty[K::Void]
+                    : success ? ty[K::Bool]
+                              : raw,
+                    std::move(args),
+                    release    ? "release"
+                    : exchange ? "exchange"
+                    : success  ? "compare_bool"
+                               : "compare_value");
+  }
   auto op = identifier().text;
   auto orders = [&](Args &args) {
     if (take(",")) {
@@ -233,7 +271,17 @@ int Lower::atomic_expression(Expr e) {
     return emit(ir::AtomicStore, ir::Void, {pointer, value(e->arg(1))});
   if (e->text == "exchange")
     return emit(ir::AtomicExchange, t, {pointer, value(e->arg(1))});
+  if (e->text == "release")
+    return emit(ir::AtomicStore, ir::Void, {pointer, b.literal(0, t)});
   int expected = value(e->arg(1)), desired = value(e->arg(2));
+  // GNU compare-and-swap takes the expected value by value. It
+  // returns the observed value or a success flag, with no writeback.
+  if (e->text == "compare_value" || e->text == "compare_bool") {
+    int observed = emit(ir::AtomicCompare, t, {pointer, expected, desired});
+    return e->text == "compare_value"
+               ? observed
+               : b.emit(ir::Eq, ir::Bool, {observed, expected});
+  }
   int before = b.emit(ir::Load, t, {expected});
   int actual = emit(ir::AtomicCompare, t, {pointer, before, desired});
   // Compare value representations. IEEE zero signs and NaN payloads matter.

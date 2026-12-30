@@ -111,5 +111,13 @@ inline int attribute_version(string_view name, int year) {
       return a.value(year);
   return 0;
 }
+// The parser and __has_builtin must recognize the same GNU atomic
+// spellings. Only advertise operations backed by the target-independent IR.
+inline bool sync_builtin(string_view name) {
+  return name == "__sync_synchronize" ||
+         name == "__sync_val_compare_and_swap" ||
+         name == "__sync_bool_compare_and_swap" ||
+         name == "__sync_lock_test_and_set" || name == "__sync_lock_release";
+}
 void check_macro_name(const Token &origin, int year, bool object_like);
 } // namespace cf::front
