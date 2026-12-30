@@ -46,12 +46,19 @@ struct StaticTemporary {
   }
 };
 
-StaticTemporary static_temporary(Context &ctx, Expr e) {
+StaticTemporary static_temporary(Context &ctx, Expr e, bool required) {
   StaticTemporary result;
   while (auto source = projected_object(e, &result.projection))
     e = source;
   if (!e)
     return {};
+  // Do not give the owner a separate initialization guard when evaluating
+  // another operand of the projection can fail or have side effects.
+  for (auto [part, index] : result.projection)
+    if ((part->kind == N::Binary || part->kind == N::MemberAccess) &&
+        part->children.size() == 2 &&
+        !try_constant(ctx, part->arg(1 - index), false))
+      return {};
   if (e->kind == N::Construct || e->kind == N::Init ||
       ((e->kind == N::Call || e->kind == N::Indirect) && !e->lvalue &&
        !e->xvalue && e->type->object())) {
@@ -60,19 +67,29 @@ StaticTemporary static_temporary(Context &ctx, Expr e) {
   }
   StaticTemporary part;
   if (e->kind == N::Binary && e->text == ",") {
-    part = static_temporary(ctx, e->arg(1));
+    part = static_temporary(ctx, e->arg(1), required);
     if (!part.init || !part.init->type->indirect_value())
       return {};
     // Sequence the left operand before constructing the owner.
     part.init = ctx.make(N::Binary, e->loc, part.init->type,
                          {e->arg(), part.init}, ",");
   } else if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
-    part = static_temporary(ctx, e->arg(1));
-    auto other = static_temporary(ctx, e->arg(2));
-    if (!part.same_projection(other) || !part.init->type->indirect_value())
-      return {};
-    part.init = ctx.make(N::Conditional, e->loc, part.init->type,
-                         {e->arg(), part.init, other.init});
+    auto condition = e->arg();
+    auto selected = required || condition->kind == N::Literal
+                        ? try_constant(ctx, condition, false)
+                        : std::nullopt;
+    if (selected && selected->address.empty()) {
+      part = static_temporary(ctx, e->arg(selected->bits ? 1 : 2), required);
+      if (!part.init)
+        return {};
+    } else {
+      part = static_temporary(ctx, e->arg(1), required);
+      auto other = static_temporary(ctx, e->arg(2), required);
+      if (!part.same_projection(other) || !part.init->type->indirect_value())
+        return {};
+      part.init = ctx.make(N::Conditional, e->loc, part.init->type,
+                           {condition, part.init, other.init});
+    }
   } else {
     return {};
   }
@@ -1761,7 +1778,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     }
     StaticTemporary temporary;
     if (storage == Storage::Global && type->ref())
-      temporary = static_temporary(ctx, v->init);
+      temporary = static_temporary(ctx, v->init, spec.constant || spec.init);
     if (temporary.init) {
       auto name = v->inline_storage
                       ? "__cf_temporary_" + hex_bytes(v->symbol)

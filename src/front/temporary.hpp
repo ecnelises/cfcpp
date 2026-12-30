@@ -44,4 +44,21 @@ inline Expr projected_object(Expr e, ProjectionPath *path = nullptr) {
   }
   return nullptr;
 }
+
+// The lifetime of a glvalue conditional follows only the selected arm.
+// Keep both paths in the plan. Lowering records which one materialized.
+template <class F> void binding_sources(Expr e, const F &visit) {
+  while (auto source = projected_object(e))
+    e = source;
+  if (!e)
+    return;
+  if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
+    binding_sources(e->arg(1), visit);
+    binding_sources(e->arg(2), visit);
+  } else if (e->kind == N::Binary && e->text == ",") {
+    binding_sources(e->arg(1), visit);
+  } else {
+    visit(e);
+  }
+}
 } // namespace cf::front

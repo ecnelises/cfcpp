@@ -64,7 +64,17 @@ bool has_mutable(Ty type);
 string mutable_mask(Ty type, const ir::Data *image = nullptr);
 bool discarded_read(Expr e);
 bool transfer_byte(Ty type);
+// Each possible complete object has stable storage, but the reference
+// declaration owns initialization, guard publication and cleanup.
+using StaticTemporaries =
+    std::unordered_map<const Variable *, vector<Variable>>;
 struct Lower {
+  StaticTemporaries *static_temporaries = nullptr;
+  vector<Variable> *binding_owners = nullptr;
+  Variable *static_owner(Expr e) const;
+  void commit_binding(size_t start);
+  void extend_source(Expr e, size_t start);
+  void register_finalizer(Variable &v);
   Context &ctx;
   ir::Module &module;
   bool eval, checked;
@@ -109,6 +119,9 @@ struct Lower {
     int previous_handler = 0;
     uint32_t range_site = 0;
     bool members = false;
+    // Permanent backing storage survives a failed initialization. Only
+    // the constructed object in it is subject to exception cleanup.
+    Variable *static_object = nullptr;
   };
   vector<Lifetime> live, temps;
   // A cleanup can itself exit by throwing. On that edge, only the prefix
@@ -198,6 +211,9 @@ struct Lower {
   Lower(Context &c, ir::Module &m, bool evaluate = false)
       : ctx(c), module(m), eval(evaluate), checked(m.target.arch == Target::VM),
         out(m.functions.emplace_back()), b{out} {}
+  Lower(Context &c, ir::Module &m, StaticTemporaries &owners) : Lower(c, m) {
+    static_temporaries = &owners;
+  }
   void function(Function &f, bool as_base = false);
   struct Suspension {
     int resume, cancel;

@@ -335,6 +335,51 @@ void Lower::publish_guard(bool complete) {
   if (checked)
     external("__cf_wake_word", ir::Void, {initializing_guard});
 }
+Variable *Lower::static_owner(Expr e) const {
+  if (e)
+    for (auto &owner : *binding_owners)
+      if (owner.init == e)
+        return &owner;
+  return nullptr;
+}
+
+void Lower::commit_binding(size_t start) {
+  // Keep the complete objects available for unwinding while the other
+  // temporaries of this full-expression are destroyed. Conditional slots
+  // are null on paths that did not construct their object.
+  auto keep = live.size();
+  auto first = temps.begin() + start;
+  auto unbound =
+      std::stable_partition(first, temps.end(), [](const Lifetime &life) {
+        return !life.static_object;
+      });
+  live.insert(live.end(), unbound, temps.end());
+  temps.erase(unbound, temps.end());
+  finish_temps(start);
+  for (size_t i = keep; i < live.size() && !b.ended(); ++i) {
+    auto &life = live[i];
+    auto &owner = *life.static_object;
+    bool freeze = checked && const_object(owner.type);
+    if (owner.finalizer.empty() && !freeze)
+      continue;
+    int p = life.address, done = 0;
+    if (life.conditional) {
+      int active = b.label();
+      done = b.label();
+      p = b.emit(ir::Load, ir::Ptr, {p});
+      b.branch(cast(p, ir::Ptr, ir::Bool), active, done);
+      b.mark(active);
+    }
+    if (freeze)
+      protect(p, owner.type);
+    register_finalizer(owner);
+    if (done)
+      b.mark(done);
+  }
+  live.resize(keep);
+  binding_owners = nullptr;
+}
+
 void Lower::global(Variable &v) {
   b.loc = v.loc;
   int state = 0, done = 0;
@@ -376,11 +421,30 @@ void Lower::global(Variable &v) {
   if (v.init && !v.image) {
     int p = b.emit(v.thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr, {}, 0,
                    0, v.symbol);
+    auto start = temps.size();
+    if (static_temporaries && v.type->ref()) {
+      auto it = static_temporaries->find(&v);
+      if (it != static_temporaries->end())
+        binding_owners = &it->second;
+    }
     init(p, v.type, v.init);
-    finish_temps();
+    if (binding_owners)
+      commit_binding(start);
+    else
+      finish_temps(start);
     if (checked && (const_object(v.type) || v.type->ref()))
       protect(p, v.type);
   }
+  register_finalizer(v);
+  if (state) {
+    publish_guard(true);
+    initializing_guard = 0;
+  }
+  if (done)
+    b.mark(done);
+}
+
+void Lower::register_finalizer(Variable &v) {
   // Register only after construction completes. Local statics can initialize
   // in an order unrelated to their declarations, or never initialize at all.
   if (!v.finalizer.empty() && v.thread_storage)
@@ -410,12 +474,6 @@ void Lower::global(Variable &v) {
     b.emit(ir::Store, ir::Void,
            {slot, b.emit(ir::Addr, ir::Ptr, {}, 0, 0, v.finalizer)});
   }
-  if (state) {
-    publish_guard(true);
-    initializing_guard = 0;
-  }
-  if (done)
-    b.mark(done);
 }
 // [meta.reflection.extract] Only the evaluation that began the lifetime
 // can access an automatic object. Bind the declaration in the current
@@ -572,17 +630,9 @@ void Lower::destroy_parts(int p, Ty type, int pending, bool as_base) {
 // conditional glvalue or the right operand of the built-in comma operator.
 // In particular, do not follow a reference returned from a function.
 void Lower::extend(Expr e, size_t start) {
-  if (!e)
-    return;
-  if (auto source = projected_object(e))
-    return extend(source, start);
-  if (e->kind == N::Conditional && (e->xvalue || e->lvalue)) {
-    extend(e->arg(1), start);
-    extend(e->arg(2), start);
-    return;
-  }
-  if (e->kind == N::Binary && e->text == ",")
-    return extend(e->arg(1), start);
+  binding_sources(e, [&](Expr root) { extend_source(root, start); });
+}
+void Lower::extend_source(Expr e, size_t start) {
   if (e->kind == N::Construct && !e->fn && e->text == "temporary")
     extend(e->arg(), start);
   if (e->kind == N::Init && e->type->aggregate() &&
@@ -642,7 +692,7 @@ void Lower::end_lifetime(Lifetime life) {
   if (checked && const_object(life.type) && needs_destruction(life.type))
     b.emit(ir::Freeze, ir::Void, {p}, 1);
   destroy(p, life.type);
-  if (checked && p != coroutine.promise) {
+  if (checked && !life.static_object && p != coroutine.promise) {
     b.emit(ir::End, ir::Void, {p});
     out.code.back().range_site = life.range_site;
   }

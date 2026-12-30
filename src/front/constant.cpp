@@ -6,6 +6,7 @@
 #include "front/parser.hpp"
 #include "front/pp.hpp"
 #include "front/reflection.hpp"
+#include "front/temporary.hpp"
 #include "front/union.hpp"
 #include "ir/link.hpp"
 #include "ir/vm.hpp"
@@ -1060,7 +1061,7 @@ void windows_thread_exit(ir::Module &m) {
   b.emit(ir::Ret);
 }
 void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
-                   const Vars &end) {
+                   const Vars &end, StaticTemporaries &owners) {
   // The first odr-use in a thread can be in another translation unit.
   // A weak empty hook also permits a constant template from a C object.
   std::map<string, Variable *> symbols;
@@ -1099,7 +1100,7 @@ void lower_threads(Context &ctx, ir::Module &m, const Vars &begin,
   if (!begin.empty()) {
     m.data.push_back({".Lcf.thread.guard", string(1, 0), 1, true});
     m.data.back().thread_storage = true;
-    Lower(ctx, m).thread_init(begin);
+    Lower(ctx, m, owners).thread_init(begin);
   }
   if (!end.empty() || (m.target.os == Target::Windows &&
                        std::ranges::any_of(m.data, &ir::Data::thread_storage)))
@@ -1161,6 +1162,13 @@ ir::Module lower_unit(Context &ctx) {
     module.data.back().thread_storage = true;
   }
   Vars begin, end, thread_begin, thread_end;
+  StaticTemporaries owners;
+  size_t next_owner = 0;
+  auto schedule = [&](Variable &object) {
+    object.finalizer =
+        ".Lcf.destroy." + to_string(end.size() + thread_end.size());
+    (object.thread_storage ? thread_end : end).push_back(&object);
+  };
   for (auto &v : ctx.variables) {
     if (v.storage != Storage::Global || v.external || v.binding || v.imported ||
         ctx.dll_imports.contains(v.symbol) || extern_instantiation(ctx, v))
@@ -1169,9 +1177,40 @@ ir::Module lower_unit(Context &ctx) {
       continue;
     // An image with no declaration initializer backs a prvalue. Only
     // the destination object participates in destruction.
-    if (needs_destruction(v.type) && (!v.image || v.init)) {
-      v.finalizer = ".Lcf.destroy." + to_string(end.size() + thread_end.size());
-      (v.thread_storage ? thread_end : end).push_back(&v);
+    if (needs_destruction(v.type) && (!v.image || v.init))
+      schedule(v);
+    if (v.type->ref() && v.init && !v.image) {
+      // A conditional may select a different member, a different complete
+      // type, or a preexisting object. Do not evaluate either arm here.
+      vector<Variable> objects;
+      binding_sources(v.init, [&](Expr source) {
+        if (source->kind != N::Construct && source->kind != N::Init &&
+            !((source->kind == N::Call || source->kind == N::Indirect ||
+               source->kind == N::Conditional) &&
+              !source->lvalue && !source->xvalue && source->type &&
+              source->type->indirect_value()))
+          return;
+        auto &object = objects.emplace_back();
+        object.type = source->type;
+        object.init = source;
+        object.loc = source->loc;
+        object.storage = Storage::Global;
+        object.is_static = !v.inline_storage;
+        object.inline_storage = v.inline_storage;
+        object.thread_storage = v.thread_storage;
+        object.symbol = v.inline_storage
+                            ? "__cf_binding_" + hex_bytes(v.symbol) + "_" +
+                                  to_string(objects.size())
+                            : ".Lcf.binding." + to_string(next_owner++);
+      });
+      if (!objects.empty()) {
+        auto &slots = owners.emplace(&v, std::move(objects)).first->second;
+        for (auto &object : slots) {
+          module.data.emplace_back(static_storage(object)).readonly = false;
+          if (needs_destruction(object.type))
+            schedule(object);
+        }
+      }
     }
     if ((v.init && !v.image) || !v.finalizer.empty()) {
       if (v.block_static || v.inline_storage) {
@@ -1190,9 +1229,9 @@ ir::Module lower_unit(Context &ctx) {
         (v.thread_storage ? thread_begin : begin).push_back(&v);
     }
   }
-  lower_threads(ctx, module, thread_begin, thread_end);
+  lower_threads(ctx, module, thread_begin, thread_end, owners);
   if (!begin.empty())
-    Lower(ctx, module).globals(begin);
+    Lower(ctx, module, owners).globals(begin);
   if (!end.empty()) {
     for (auto v : end)
       Lower(ctx, module).finalizer(*v);
@@ -1225,9 +1264,9 @@ ir::Module lower_unit(Context &ctx) {
         module.dll_exports.insert(complete ? *complete : f.symbol + ".base");
     }
     if (definition) {
-      Lower(ctx, module).function(f);
+      Lower(ctx, module, owners).function(f);
       if (separate)
-        Lower(ctx, module).function(f, true);
+        Lower(ctx, module, owners).function(f, true);
     }
   }
   complete_destructors(ctx, module, completions);

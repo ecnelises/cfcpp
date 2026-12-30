@@ -309,6 +309,17 @@ int Lower::place(Expr e) {
   if (bound.contains(e))
     return bound.at(e);
   b.loc = e->loc;
+  if (binding_owners)
+    if (auto owner = static_owner(e)) {
+      // Construct directly into permanent storage, but keep the object
+      // on the unwind list until the entire reference binding succeeds.
+      int p = b.emit(owner->thread_storage ? ir::ThreadAddr : ir::Addr, ir::Ptr,
+                     {}, 0, 0, owner->symbol);
+      init(p, owner->type, e);
+      temps.push_back({p, owner->type, e});
+      temps.back().static_object = owner;
+      return p;
+    }
   switch (e->kind) {
   case N::Name:
     if (!e->children.empty())

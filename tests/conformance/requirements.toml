@@ -9288,3 +9288,54 @@ claim = "Support braced ranges that mix typed elements and non-deduced nested cl
 support = "partial"
 positive = ["language/clause-deduction-range", "language/clause-deduction-range-vectors"]
 boundary = ["language/clause-deduction-range-leading"]
+
+[temporary-static-member-paths]
+clause = "class.temporary"
+claim = "Retain the selected complete temporary for a static reference to an xvalue subobject."
+support = "partial"
+positive = ["language/binding-path-first-call", "language/binding-path-different-types", "language/binding-path-other-arm", "language/binding-path-nested", "language/binding-path-derived", "language/binding-path-result", "language/binding-path-outer-member", "language/binding-path-array-members"]
+boundary = ["language/binding-path-local", "language/binding-path-same-field", "language/binding-path-existing-xvalue", "language/binding-path-existing-only", "language/binding-path-through-call"]
+
+[temporary-return-conditional]
+clause = "class.temporary"
+years = [26]
+claim = "Distinguish a C++26 reference returned through an already bound static from a direct return of a selected temporary member."
+support = "partial"
+positive = ["language/binding-path-first-call"]
+negative = ["diagnostics/binding-path-return"]
+
+[static-binding-side-effects]
+clause = "stmt.dcl"
+claim = "Evaluate operands on the chosen path once under the local static guard and retry initialization after exceptions."
+support = "partial"
+positive = ["language/binding-path-index", "language/binding-path-member-pointer", "language/binding-path-sequencing", "language/binding-path-address", "language/binding-path-condition"]
+boundary = ["language/binding-path-retry", "language/binding-path-member-retry", "language/binding-path-throw-expression"]
+
+[static-binding-teardown]
+clause = "basic.start.term"
+claim = "Register exactly the constructed owners and preserve termination order for static and thread-local reference bindings."
+support = "partial"
+positive = ["language/binding-path-shutdown", "language/binding-path-namespace-block"]
+boundary = ["language/binding-path-thread-shutdown"]
+
+[thread-binding-paths]
+clause = "basic.stc.thread"
+claim = "Bind namespace and block thread-local references to selected subobjects in thread storage."
+support = "partial"
+positive = ["language/binding-path-thread"]
+boundary = ["language/binding-path-thread-once"]
+
+[static-binding-constant-selection]
+clause = "dcl.constinit"
+claim = "Distinguish a constant reference address from permission to read the referenced object in constant evaluation."
+support = "partial"
+positive = ["language/binding-path-constinit"]
+negative = ["diagnostics/binding-path-mutable-read", "diagnostics/binding-path-runtime-selector"]
+boundary = ["language/binding-path-constant-address"]
+
+[inline-binding-storage]
+clause = "basic.def.odr"
+claim = "Retain a single owner for an inline reference or a local static in an inline function."
+support = "partial"
+positive = ["language/binding-path-inline-function", "language/binding-path-cross"]
+boundary = ["language/binding-path-inline-variable"]
