@@ -514,38 +514,34 @@ void Parser::instantiate_record(Instantiation kind, Loc loc) {
   if (!encloses_namespace(type->record->name))
     diagnostic(loc, "explicit instantiation outside an enclosing namespace",
                "E.template.scope");
-  if (!ctx.instances.contains(type)) {
-    complete_class(type, loc);
-    if (!type->record->complete)
-      diagnostic(loc,
-                 "explicit instantiation requires a defined class template",
-                 "E.template.instantiation");
-    if (type->record->explicit_specialization)
+  auto &record = *type->record;
+  Instantiation *previous = &record.instantiation;
+  if (auto instance = ctx.instances.find(type);
+      instance != ctx.instances.end()) {
+    if (instance->second.explicit_specialization)
       return;
-    check_instantiation(type->record->instantiation, kind, loc);
-    type->record->instantiation = kind;
-    auto methods = type->record->methods;
-    for (auto f : methods)
-      if (!f->function_template && !f->is_deleted && !f->defaulted &&
-          !f->pure && (kind == Instantiation::Declaration || f->defined) &&
-          eligible(f))
-        instantiate_definition(*f, kind, loc);
-    return;
+    previous = &instance->second.instantiation;
+  } else {
+    complete_class(type, loc);
+    if (record.explicit_specialization)
+      return;
   }
-  if (!type->record->complete)
+  if (!record.complete)
     diagnostic(loc, "explicit instantiation requires a defined class template",
                "E.template.instantiation");
-  auto &instance = ctx.instances.at(type);
-  if (instance.explicit_specialization)
-    return;
-  check_instantiation(instance.instantiation, kind, loc);
-  instance.instantiation = kind;
-  // Member templates and members whose constraints are unsatisfied do
-  // not participate. A definition only covers members defined so far.
-  auto methods = type->record->methods;
+  check_instantiation(*previous, kind, loc);
+  *previous = kind;
+
+  // [temp.explicit] A class definition instantiates members defined so
+  // far, including user-provided definitions defaulted after the first
+  // declaration. Without a definition root the only out-of-line copy
+  // can disappear even when another unit relies on an extern template.
+  // First-declaration defaults still get implicit definitions on demand.
+  auto methods = record.methods;
   for (auto f : methods)
-    if (!f->function_template && !f->is_deleted && !f->defaulted && !f->pure &&
-        (kind == Instantiation::Declaration || f->defined) && eligible(f))
+    if (!f->function_template && !f->is_deleted && !f->defaulted_first() &&
+        !f->pure && (kind == Instantiation::Declaration || f->defined) &&
+        eligible(f))
       instantiate_definition(*f, kind, loc);
 }
 } // namespace cf::front

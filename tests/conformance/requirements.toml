@@ -8725,3 +8725,19 @@ support = "partial"
 positive = ["language/default-template-lazy-member", "language/default-template-lazy-nested", "language/default-template-lazy-base", "language/default-template-user-initializer", "language/default-template-signature-only", "language/default-template-layout"]
 negative = ["diagnostics/default-template-explicit-definition", "diagnostics/default-template-explicit-field", "diagnostics/default-template-dependent-base", "diagnostics/default-template-dependent-field", "diagnostics/default-template-copy-set", "diagnostics/default-template-paren-aggregate", "diagnostics/default-template-inherited-argument", "diagnostics/default-template-used-member"]
 boundary = ["language/default-template-dependent-decl", "language/default-template-explicit-dmi", "language/default-template-aggregate", "language/default-template-copy"]
+
+[explicit-default-instantiation]
+clause = "temp.explicit"
+claim = "Instantiate out-of-class defaulted constructors when their class definition is explicitly instantiated, including a preceding extern declaration, packs and independently compiled consumers."
+support = "partial"
+positive = ["templates/explicit-default-late", "templates/explicit-default-direct", "templates/explicit-default-defined-first", "templates/explicit-default-inline", "templates/explicit-default-inline-first", "templates/explicit-default-empty-pack", "templates/explicit-default-pack", "templates/explicit-default-private", "templates/explicit-default-namespace", "templates/explicit-default-nested", "templates/explicit-default-base", "templates/explicit-default-member", "templates/explicit-default-noexcept", "templates/explicit-default-member-only"]
+negative = ["diagnostics/explicit-default-duplicate-class", "diagnostics/explicit-default-duplicate-member", "diagnostics/explicit-default-duplicate-ctor", "diagnostics/explicit-default-missing-definition", "diagnostics/explicit-default-deleted-base", "diagnostics/explicit-default-inaccessible", "diagnostics/explicit-default-reference", "diagnostics/explicit-default-unrelated"]
+boundary = ["templates/explicit-default-inline-local", "templates/explicit-default-deleted-copy", "templates/explicit-default-constrained", "templates/explicit-default-specialization", "templates/explicit-default-body", "templates/explicit-default-first-declaration", "templates/explicit-default-later-member"]
+
+[explicit-default-special-members]
+clause = "dcl.fct.def.default"
+claim = "Keep explicitly instantiated defaulted transfers, destructors and comparisons callable across translation units and diagnose definitions that would be deleted."
+support = "partial"
+positive = ["templates/explicit-default-destructor", "templates/explicit-default-copy", "templates/explicit-default-assign", "templates/explicit-default-equality"]
+negative = ["diagnostics/explicit-default-deleted-member-copy", "diagnostics/explicit-default-const-assignment", "diagnostics/explicit-default-deleted-destructor"]
+boundary = ["templates/explicit-default-move", "templates/explicit-default-move-assign"]
