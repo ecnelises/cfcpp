@@ -1444,6 +1444,28 @@ int main() {
                 optimized = tool("opt", level, "-", input=json.dumps(module))
                 self.assertEqual(json.loads(tool("vm", "-", input=optimized))["result"], 42)
 
+    def test_cfenv_global_names(self):
+        source = """#include <cfenv>
+int check() {
+  ::fenv_t saved;
+  ::fexcept_t current;
+  if (::feholdexcept(&saved) || ::feclearexcept(FE_ALL_EXCEPT) ||
+      ::feraiseexcept(FE_INVALID) || ::fegetexceptflag(&current, FE_INVALID))
+    return 1;
+  bool raised = std::fetestexcept(FE_INVALID) && ::fetestexcept(FE_INVALID);
+  return !::fesetenv(&saved) && raised ? 42 : 2;
+}
+extern "C" {
+#include <fenv.h>
+}
+int main() { return check(); }"""
+        for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc",
+                       "x86_64-linux", "aarch64-darwin"):
+            with self.subTest(target=target):
+                ir = tool("fe", "--target=" + target, "-", input=source)
+                if target == "vm":
+                    self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+
     def test_fenv_ir(self):
         source = """int main() {
   auto saved = __builtin_cfcpp_fenv_get();
