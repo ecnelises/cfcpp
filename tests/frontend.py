@@ -1500,6 +1500,26 @@ struct Use {
                     self.assertIn("inner", uses[0][1])
                     self.assertIn("read", uses[1][1])
 
+        def test_delayed_body_keeps_enclosing_uses(self):
+            source = """template<class T> int leaf(T t) { return t.missing; }
+template<class T> auto inner(T t) { return leaf(t); }
+template<class T> auto outer(T t) { return inner(t); }
+struct X {};
+int first() { return outer(X{}); }
+int second() { return outer(X{}); }
+"""
+            for year in (20, 23, 26):
+                with self.subTest(year=year):
+                    flags = [f"-std=c++{year}", "--json", "-"]
+                    problem = json.loads(tool("check", *flags, ok=False, input=source))
+                    self.assertEqual(problem["code"], "E.lookup.member")
+                    self.assertEqual(problem["location"]["line"], 1)
+                    uses = [(note["location"]["line"], note["message"])
+                            for note in problem["notes"] if "instantiation of" in note["message"]]
+                    self.assertEqual([line for line, _ in uses], [2, 3, 5])
+                    for (_, message), name in zip(uses, ("leaf", "inner", "outer")):
+                        self.assertIn(name, message)
+
         def test_virtual_owner_requires_complete_delete(self):
             source = """#include <memory>
 struct Resource;

@@ -987,17 +987,21 @@ struct Context {
   // its final instantiation point. Preserve the first use for diagnostics
   // and demand order, even for repeated calls in a single expression.
   struct DeferredInstantiations {
+    using Callers = vector<std::pair<Function *, Loc>>;
+    Callers active;
+
     struct Request {
       Function *function;
       Loc use;
       SemanticCause cause;
+      Callers callers;
     };
     vector<Request> requests;
     std::unordered_set<Function *> queued;
 
     void request(Function *f, const Loc &use, SemanticCause cause) {
       if (queued.insert(f).second)
-        requests.push_back({f, use, cause});
+        requests.push_back({f, use, cause, active});
     }
   };
   DeferredInstantiations *deferred_instantiations = nullptr;

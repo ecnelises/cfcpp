@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/diagnostic.hpp"
 #include "front/immediate.hpp"
 #include "front/lexical.hpp"
 #include "front/modules.hpp"
@@ -697,10 +698,16 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     // At the final point, nested requests must be checked immediately,
     // including a use whose argument never became complete.
     ctx.deferred_instantiations = nullptr;
-    for (auto &[function, loc, cause] : pending.bodies.requests) {
+    for (auto &[function, loc, cause, callers] : pending.bodies.requests) {
       ScopedSemanticCause resume{ctx.observations.cause};
       ctx.observations.cause = cause;
-      parser.require_body(function, loc);
+      try {
+        parser.require_body(function, loc);
+      } catch (Error &error) {
+        for (auto it = callers.rbegin(); it != callers.rend(); ++it)
+          note_instantiation(error, ctx.opt, it->second, it->first->name);
+        throw;
+      }
     }
     pending.bodies.requests.clear();
     pending.bodies.queued.clear();

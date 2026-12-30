@@ -2731,6 +2731,19 @@ void Parser::require_body(Function *f, const Loc &use) {
       !module_scope->private_fragment &&
       f->name.starts_with(module_scope->prefix + "::"))
     p.module_scope = module_scope;
+  // An eagerly instantiated definition (e.g. for return type deduction)
+  // can request a runtime definition that outlives this call stack.
+  // Save the enclosing uses for diagnostics at the final point.
+  auto queue = f->instantiated ? ctx.deferred_instantiations : nullptr;
+  if (queue)
+    queue->active.emplace_back(f, use);
+  struct PopCaller {
+    Context::DeferredInstantiations *queue;
+    ~PopCaller() {
+      if (queue)
+        queue->active.pop_back();
+    }
+  } pop_caller{queue};
   try {
     if (saved.semantic_def) {
       p.instantiate_semantic_body(*f, saved);
