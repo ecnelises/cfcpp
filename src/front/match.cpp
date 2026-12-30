@@ -288,21 +288,37 @@ bool TemplateMatch::accepts(const TemplateParam &param, Ty argument,
   auto match_value = [&](const TemplateParam &slot, const TemplateParam &actual,
                          const Map<string> &left, const Map<string> &right) {
     auto provided = canonical_value_type(actual, &parser, &supplied, right);
-    bool bound = false, inner = false, qualified = false;
-    if (!slot.value_type)
-      for (auto &t : slot.declared) {
-        if (t.is("auto"))
-          return !provided;
-        if (!qualified && t.id()) {
-          if (left.contains(t.text))
-            inner = true;
-          else if (binding.names.contains(t.text) ||
-                   binding.vars.contains(t.text) ||
-                   binding.packs.contains(t.text))
-            bound = true;
+    // A nested-name-specifier can depend on a parameter. The member
+    // following it is never a reference to a same-spelled parameter.
+    auto dependencies = [&](const TemplateParam &p, const Map<string> &names) {
+      bool inner = false, bound = false, qualified = false;
+      if (!p.value_type)
+        for (auto &t : p.declared) {
+          if (!qualified && t.id()) {
+            if (names.contains(t.text))
+              inner = true;
+            else if (binding.names.contains(t.text) ||
+                     binding.vars.contains(t.text) ||
+                     binding.packs.contains(t.text))
+              bound = true;
+          }
+          qualified = t.is("::") || t.is(".") || t.is("->") ||
+                      (qualified && t.is("template"));
         }
-        qualified = t.is("::") || (qualified && t.is("template"));
-      }
+      return std::pair{inner, bound};
+    };
+    if (!slot.value_type &&
+        std::ranges::any_of(slot.declared,
+                            [](const Token &t) { return t.is("auto"); }))
+      return slot.pack || !provided;
+    auto [inner, bound] = dependencies(slot, left);
+    // [temp.arg.template] The rewrite can leave a constant pack's
+    // element type dependent on the preceding parameters of either
+    // inner head. Compare kinds here. parameter_arguments binds the
+    // requested head at the use site, then bind checks the actual
+    // converted arguments, including narrowing, on the supplied head.
+    if (slot.pack && (inner || dependencies(actual, right).first))
+      return true;
     if (!bound || inner) {
       if (!provided)
         return true;

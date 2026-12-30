@@ -8805,3 +8805,27 @@ support = "partial"
 positive = ["templates/template-direct-scalar", "templates/template-direct-grouped", "templates/template-direct-deduced", "templates/template-direct-parameter", "templates/template-direct-expression", "templates/template-direct-constructor", "templates/template-direct-explicit", "templates/template-direct-constant", "templates/template-direct-fold", "templates/template-direct-sizeof", "templates/template-direct-cardinality", "templates/template-direct-boolean", "templates/template-direct-unary", "templates/template-direct-array", "templates/template-direct-nested", "templates/template-direct-conversion", "templates/template-direct-list", "templates/template-direct-cast", "templates/template-direct-null", "templates/template-direct-character", "templates/template-direct-closure", "templates/template-direct-addition", "templates/template-direct-placeholder", "templates/template-direct-equal", "templates/template-direct-grouped-list", "templates/template-direct-grouped-array", "templates/template-direct-grouped-full"]
 negative = ["diagnostics/template-direct-excess", "diagnostics/template-direct-function", "diagnostics/template-direct-attribute"]
 boundary = ["templates/template-direct-callback", "templates/template-direct-empty", "templates/template-direct-default"]
+
+[dependent-pack-head-match]
+clause = "temp.arg.template"
+claim = "Match dependent and placeholder constant parameter packs against fixed or variadic template heads. Apply defaults and constraints after binding the template argument."
+support = "partial"
+positive = ["language/dependent-pack-head-fixed", "language/dependent-pack-head-short", "language/dependent-pack-head-auto", "language/dependent-pack-head-default", "language/dependent-pack-head-null", "language/dependent-pack-head-named", "language/dependent-pack-head-unnamed", "language/dependent-pack-head-one", "language/dependent-pack-head-provided", "language/dependent-pack-head-placeholder", "language/dependent-pack-head-nested", "language/dependent-pack-head-relay", "language/dependent-pack-head-mixed", "language/dependent-pack-head-deduce", "language/dependent-pack-head-constrained"]
+negative = ["diagnostics/dependent-pack-head-missing", "diagnostics/dependent-pack-head-excess", "diagnostics/dependent-pack-head-types", "diagnostics/dependent-pack-head-constants"]
+boundary = ["language/dependent-pack-head-zero"]
+
+[dependent-pack-head-conversion]
+clause = "temp.arg.nontype"
+claim = "Check converted constant expressions in the provided template after matching a dependent template template parameter pack."
+support = "partial"
+positive = ["language/dependent-pack-head-long", "language/dependent-pack-head-expand"]
+negative = ["diagnostics/dependent-pack-head-overflow", "diagnostics/dependent-pack-head-signed", "diagnostics/dependent-pack-head-pointer", "diagnostics/dependent-pack-head-boolean"]
+boundary = ["language/dependent-pack-head-empty"]
+
+[dependent-pack-head-qualified-type]
+clause = "temp.arg.template"
+claim = "Distinguish an inner type parameter from a qualified type with the same identifier on either side of a constant parameter pack match."
+support = "partial"
+positive = ["templates/dependent-pack-head-qualified-same"]
+negative = ["diagnostics/dependent-pack-head-qualified-provided", "diagnostics/dependent-pack-head-qualified-expected"]
+boundary = ["templates/dependent-pack-head-qualified-inner"]
