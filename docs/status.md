@@ -91,6 +91,32 @@ Typed pointers with `__unaligned` convert to a suitably cv-qualified
 `void *` without a new alignment requirement. The header-order tests
 exercise the installed Windows SDK with the bundled C++ headers.
 
+## Operator candidates, lookup and linkage
+
+The [Windows reductions](standards.md#lookup-conversions-and-thread-ownership-on-windows)
+exercise built-in candidates for unary arithmetic, indirection, logical
+operators and updates on class operands. Logical operands use contextual
+conversion to bool. A selected built-in logical operator preserves
+short-circuit evaluation. Overloaded operators still evaluate both arguments.
+
+The parser tracks the enclosing class while checking a base clause.
+Qualified type lookup checks access along the written path before replacing
+an injected class name with its canonical type. Dependent enumerators can
+participate in substitution and constrained calls. Function pointer
+deduction defers non-deduced components until the other arguments have
+fixed the template parameters. Nested defaults, access through dependent
+bases and arbitrary combinations of constraints still need wider review.
+
+A non-volatile namespace constant can have internal linkage. A class
+member first declared `static const` and later defined `constexpr` outside
+its class retains the class linkage. Reference variables and volatile
+constants also keep their ordinary linkage. Tests exchange these definitions
+across independent units, including MSVC objects.
+
+The thread constructor owns the materialized invocation state until
+ownership passes to the new thread. Tests cover destruction, moves, swaps,
+joins and exceptions while constructing the callable or its arguments.
+
 ## Function declarations
 
 A typedef with a function declarator now retains the return type,

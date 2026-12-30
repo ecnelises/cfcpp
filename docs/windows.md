@@ -656,6 +656,35 @@ The client uses `NOMINMAX` and `WIN32_LEAN_AND_MEAN`.
 
 ## Windows declarations
 
+For x64, [selectany](https://learn.microsoft.com/en-us/cpp/cpp/selectany)
+data definitions use a separate pick-any COMDAT. Under `-fms-extensions`
+the preprocessor supplies `DECLSPEC_SELECTANY` so the SDK's guarded
+definition can work without `_MSC_VER`. A prior extern declaration can
+carry the attribute. The definition survives unit-level elimination even
+when only another object refers to it. The [mixed test](../tests/abi/msvc_selectany.cpp)
+checks shared addresses, including an external constant and an out-of-class
+static member, with both compilers in both link orders. This leaves
+cross-runtime dynamic initialization and destruction open.
+
+`__builtin_frame_address(0)` returns the current frame address.
+Only a constant zero is supported. The VM assigns each invocation an
+opaque address and rejects evaluation in a constant expression. The
+[driver tests](../tests/run.py) exercise recursion, invalid operands,
+CFIR verification and native execution on both Windows ABIs.
+
+The front end exposes `__sync_synchronize`, `__sync_val_compare_and_swap`,
+`__sync_bool_compare_and_swap`, `__sync_lock_test_and_set` and
+`__sync_lock_release` via `__has_builtin`. The supported integer and
+pointer operations use the same CFIR atomics as the library. The
+[GNU interfaces](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fsync-Builtins.html)
+also include arithmetic operations outside this subset.
+
+Windows `generic_category().message()` derives portable descriptions
+from the [errc list](../lib/c++/include/__cf/errc_values). The
+[reference test](../tests/abi/windows_errors.cpp) compares values from
+−1 through 155 on both x64 targets in addition to checking the Win32 and
+Winsock mappings. The C runtime still supplies `strerror`.
+
 For Windows targets, an explicit SDK or user include directory takes
 precedence over the bundled [sys/types.h](../lib/runtime/windows/include/sys/types.h).
 The header supplies the UCRT spellings `_ino_t`, `_dev_t` and `_off_t`.

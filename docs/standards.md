@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory has 986 entries, 140 implemented and 846 partial. This is a selected
+test inventory has 1,011 entries, 140 implemented and 871 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 12,995 | 1,560 / 2,464 | 92 | 702 |
-| C++23 | 14,268 | 1,783 / 3,003 | 123 | 740 |
-| C++26 | 16,882 | 2,143 / 3,460 | 137 | 846 |
+| C++20 | 13,419 | 1,561 / 2,464 | 92 | 727 |
+| C++23 | 14,692 | 1,784 / 3,003 | 123 | 765 |
+| C++26 | 17,306 | 2,144 / 3,460 | 137 | 871 |
 
-There are 16,988 distinct files. A clause label can cover many rules,
+There are 17,412 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,35 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Lookup, conversions and thread ownership on Windows
+
+From `71533a83` through `ac555db4` the suite gained 424 files and 25
+partial reviews. Each row below used the build for that change. The
+middle column counts the same number of observations on **each** of
+the VM, Windows GNU and Windows MSVC targets. The cl column counts
+independent reference observations, including diagnostic matching.
+
+| Focus | Passed per cfcpp target | cl matched / attempted |
+| --- | ---: | ---: |
+| Built-in unary and logical operator candidates | 501 | 303 / 306 |
+| Default member initializers and local captures | 426 | 204 / 261 |
+| Base-clause access | 99 | 54 / 54 |
+| Injected names and qualified access | 462 | 279 / 285 |
+| Dependent enumerators | 300 | 168 / 168 |
+| Non-deduced function pointer components | 231 | 141 / 141 |
+| Thread state ownership and failed construction | 111 | 51 / 60 |
+| Total | 2,130 | 1,200 / 1,275 |
+
+The filters selected 425 sources, including a pre-existing injected-name
+case. GCC 14 and Clang 19 on Linux agreed on the new C++20 reductions.
+The cl differences include accepted negative capture cases and rejected
+valid conversions. Nine thread checks received the diagnostic in a library
+header instead of the expected source. No diagnostic location was relaxed.
+A broader thread run passed 504/504 VM and 468/468 GNU observations.
+The MSVC target passed 465/468. Windows blocked the three `-O2`
+`library/barrier-completion` executions with error 225. These are
+environment errors. The broader run overlaps the focused rows.
 
 ## Qualified declarations and function templates on Windows
 

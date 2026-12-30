@@ -132,7 +132,25 @@ library requirement with a reproducible example.
   polymorphic virtual bases. Check exception unwinding between runtimes
   separately from register and stack restoration.
 
+* [x] Check [external data linkage](../tests/abi/msvc_linkage.cpp)
+  and [selectany COMDATs](../tests/abi/msvc_selectany.cpp) in both MSVC
+  object orders, with each compiler supplying the definitions.
+* [ ] Test initialization and destruction of dynamically initialized
+  selectany objects across a static archive and a DLL.
+
 ## P0 · Improve frontend analysis
+
+* [x] Rank built-in unary, increment, decrement and short-circuit
+  operators against user-defined overloads. Check access to the selected
+  conversion and preserve the operand value category.
+* [x] Look up base names in the class under definition and check written
+  qualifiers before resolving injected class names. Track captures in
+  default member initializers and local classes.
+* [x] Resolve dependent enumerators during substitution and separate
+  deduction from conversion for function pointer parameters.
+* [ ] Extend the [focused tests](standards.md#lookup-conversions-and-thread-ownership-on-windows)
+  to compound constraints on overload sets across separately compiled
+  partitions, including default arguments declared in another unit.
 
 * [x] Preserve [function types in typedefs](status.md#function-declarations)
   through parameter adjustment, pointer and reference formation, member
