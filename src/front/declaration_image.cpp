@@ -1522,6 +1522,11 @@ std::shared_ptr<DependentValue> PatternReader::value(
       node->left = self(self, part.at("value"), depth + 1);
     } else if (kind == "cast") {
       node->op = "cast";
+      if (!part.get("functional").null()) {
+        require(part.at("functional").boolean() && part.get("target").null() &&
+                part.get("enum_type").null());
+        node->functional_cast = true;
+      }
       require(int(!part.get("target").null()) + int(!part.get("index").null()) +
                   int(!part.get("enum_type").null()) +
                   int(!part.get("type").null()) ==

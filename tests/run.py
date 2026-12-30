@@ -2403,6 +2403,35 @@ int plain = 2;
                                input=code, ok=False)
                     self.assertEqual(json.loads(err)["code"], "E.windows.declspec", code)
 
+    def test_windows_pointer_truncation(self):
+        source = """
+template<class To> To convert(void *p) { return To(p); }
+int main() {
+    int value = 0;
+    void *p = &value;
+    auto bits = reinterpret_cast<unsigned long long>(p);
+    return (unsigned long)p == (unsigned long)bits &&
+           convert<unsigned short>(p) == (unsigned short)bits &&
+           reinterpret_cast<unsigned char>(p) == (unsigned char)bits &&
+           (unsigned)nullptr == 0 ? 42 : 0;
+}
+"""
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                abi = "--target=" + target
+                module = tool("fe", abi, "-fms-extensions", "-", input=source)
+                for level in ("-O0", "-O2"):
+                    self.assertEqual(json.loads(tool("vm", level, input=module))["result"], 42)
+                for flags in ([], ["-fms-extensions", "-fno-ms-extensions"]):
+                    for expr in ("(long)p", "int(p)", "reinterpret_cast<short>(p)",
+                                 "(unsigned)nullptr"):
+                        err = tool("", abi, *flags, "-fsyntax-only", "-", ok=False,
+                                   input=f"int f(void *p) {{ return {expr}; }}")
+                        self.assertIn("E.cast.reinterpret", err)
+                for expr in ("p", "static_cast<int>(p)", "(float)p"):
+                    tool("", abi, "-fms-extensions", "-fsyntax-only", "-", ok=False,
+                         input=f"int f(void *p) {{ return {expr}; }}")
+
     def test_windows_sdk_member_extensions(self):
         source = """
 #include <cstddef>

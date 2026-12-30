@@ -3169,8 +3169,14 @@ void emit_canonical_value(Tokens &out, const Template &def,
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, ")", v.loc});
   } else if (v.op == "cast" && v.left) {
-    emit_canonical_id(out, "static_cast", v.loc);
-    out.push_back({Kind::Punct, "<", v.loc});
+    // Use the equivalent C-style spelling for a functional cast. A
+    // compact scalar alias can expand to several type specifiers here.
+    if (v.functional_cast)
+      out.push_back({Kind::Punct, "(", v.loc});
+    else {
+      emit_canonical_id(out, "static_cast", v.loc);
+      out.push_back({Kind::Punct, "<", v.loc});
+    }
     if (v.type_query)
       emit_pattern(v.type_query);
     else if (v.cast_param)
@@ -3182,7 +3188,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
     else if (v.cast_kind)
       emit_canonical_qualified(
           out, string(DependentValue::scalar_name(*v.cast_kind)), v.loc);
-    out.push_back({Kind::Punct, ">", v.loc});
+    out.push_back({Kind::Punct, v.functional_cast ? ")" : ">", v.loc});
     out.push_back({Kind::Punct, "(", v.loc});
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, ")", v.loc});

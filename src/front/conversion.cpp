@@ -444,10 +444,30 @@ Expr Parser::apply_conversion(Expr e, Ty to, Conversion mode,
                "invalid static_cast from '" + from->name + "' to '" + to->name +
                    "'",
                "E.cast.static");
+  // [expr.cast, expr.type.conv] Once ordinary conversions are exhausted,
+  // crossing between a pointer and a scalar needs a reinterpretation.
+  // Use the named rules for representability and preserve the operation
+  // for constant evaluation. Neither form can reinterpret to nullptr_t.
+  if (mode == Conversion::Explicit && cost >= 99 && !null_bool) {
+    if (pointer_pair) {
+      // A C-style cast can combine a pointer reinterpretation with
+      // removal of cv-qualifiers. Similar types and conversions through
+      // void* can instead use const_cast or static_cast.
+      bool through_void = (src->k == K::Void && dst->k != K::Fn) ||
+                          (dst->k == K::Void && src->k != K::Fn);
+      if (!through_void && !similar_types(from, to, false)) {
+        trace.step("reinterpretation", "expr.reinterpret.cast");
+        return ctx.make(N::Cast, loc, to->plain, {e}, "reinterpret");
+      }
+    } else if (from->ptr() || from->k == K::Null || to->ptr() ||
+               to->k == K::Null) {
+      trace.step("reinterpretation", "expr.reinterpret.cast");
+      return named_cast(Token{Kind::Id, "reinterpret_cast", loc}, e, to);
+    }
+  }
   if (cost >= 99 && !null_bool &&
       !(explicit_cast && from->scalar() && to->scalar() && from->k != K::Info &&
-        to->k != K::Info &&
-        !((from->real() && to->ptr()) || (from->ptr() && to->real()))))
+        to->k != K::Info))
     diagnostic(loc, "cannot convert '" + from->name + "' to '" + to->name + "'",
                "E.type.conversion");
   trace.scalar(e, to, cost);

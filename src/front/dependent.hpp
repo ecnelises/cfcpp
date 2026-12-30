@@ -414,6 +414,9 @@ struct DependentValue {
   bool pack_index_is_method = false;
   std::optional<K> cast_kind;
   std::optional<size_t> cast_param;
+  // A parenthesized single argument follows [expr.cast], including
+  // reinterpretation. A named static_cast never takes that fallback.
+  bool functional_cast = false;
   uint64_t literal = 0;
   K literal_kind = K::Int;
   Ty enum_type = nullptr;

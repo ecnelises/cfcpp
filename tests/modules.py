@@ -4456,6 +4456,31 @@ int main() { return run(N::X{}); }
                     self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
                                     "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
 
+        def test_semantic_functional_casts(self):
+            self.check_semantic_program("functional_casts", "semantic-functional-casts")
+            saved = (self.path / "api.cfmi").read_text()
+            unit = json.loads(saved)["units"][0]
+            self.assertNotIn("tokens", unit)
+            returns = {t["name"]: t["function"]["return_expr"]
+                       for t in unit["declarations"]["templates"]}
+            self.assertIs(returns["convert"]["functional"], True)
+            self.assertNotIn("functional", returns["checked"])
+            flags = ("--target=vm", "-std=c++26", "-fsyntax-only")
+            for expr, code in (("convert<int>(&n)", "E.cast.reinterpret"),
+                               ("checked<unsigned long long>(&n)", "E.sema")):
+                self.write("bad.cpp", "import functional_casts;\n"
+                           f"int f() {{ int n; return {expr}; }}")
+                self.diagnostic(code, *flags, "--module-file=api.cfmi", "bad.cpp")
+            for value in (False, "yes", None):
+                with self.subTest(functional=value):
+                    data = json.loads(saved)
+                    templates = data["units"][0]["declarations"]["templates"]
+                    item = next(t for t in templates if t["name"] == "convert")
+                    item["function"]["return_expr"]["functional"] = value
+                    self.write("bad.cfmi", json.dumps(data))
+                    self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi",
+                                    "semantic-functional-casts.cpp")
+
         def test_semantic_cast_target(self):
             for name in ("eval-move", "eval-values", "eval-castonly", "eval-voids", "eval-forward",
                          "eval-mutate", "eval-empty", "type-ptrbound", "type-alias", "type-decl"):

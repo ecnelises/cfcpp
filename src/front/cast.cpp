@@ -23,14 +23,16 @@ bool preserves_qualification(Ty from, Ty to) {
     to = to->elem;
   }
 }
-bool reinterpret_value(Ty from, Ty to) {
+bool reinterpret_value(Ty from, Ty to, bool ms_extensions) {
   if (from->ptr() && to->ptr())
     return preserves_qualification(from->elem, to->elem);
   if (from->member() && to->member())
     return from->member_function() == to->member_function() &&
            preserves_qualification(from->elem, to->elem);
   if ((from->ptr() || from->k == K::Null) && to->integral())
-    return to->size() >= from->size();
+    // Microsoft permits explicit pointer truncation (e.g. in BaseTsd.h).
+    // Keep the standard width check in the default language mode.
+    return to->size() >= from->size() || (ms_extensions && to->k != K::Bool);
   if (from->integral() || from->k == K::Enum)
     return to->ptr() || from->plain == to->plain;
   return false;
@@ -103,7 +105,7 @@ Expr Parser::named_cast(const Token &op, Expr value, Ty target) {
                (from->member() && !from->member_function())) &&
               similar_types(from, to, false);
     else
-      valid = reinterpret_value(from, to);
+      valid = reinterpret_value(from, to, ctx.opt.ms_extensions);
     // [expr.reinterpret.cast] requires a round trip. The Microsoft
     // single-inheritance representation cannot retain an adjustment
     // or a virtual slot. Diagnose both directions as cl does, before

@@ -639,6 +639,8 @@ Json DependentValue::json(bool field_initializer) const {
     result["value"] = left->json();
   } else if (op == "cast" && left) {
     result["kind"] = "cast";
+    if (functional_cast)
+      result["functional"] = true;
     if (type_query)
       result["target"] = type_image(type_query);
     else if (cast_param)
@@ -1953,6 +1955,7 @@ struct ValueReader : ValueScope {
           if (!node->left || input.empty() || !next().is(")"))
             return {};
           node->op = "cast";
+          node->functional_cast = true;
         }
       }
       if (!is_func_cast) {
@@ -4273,6 +4276,12 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         auto inner = self_fn(self_fn, *node.left);
         if (!inner)
           return inner;
+        if (node.functional_cast) {
+          p.require_destructor(target, node.loc);
+          if (target->object())
+            return p.construct(target, {*inner}, node.loc);
+          return p.convert(*inner, target, Parser::Conversion::Explicit);
+        }
         return p.named_cast(Token{Kind::Id, "static_cast", node.loc}, *inner,
                             target);
       } catch (const Error &e) {

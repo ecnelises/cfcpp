@@ -8336,3 +8336,27 @@ support = "partial"
 positive = ["language/constexpr-arm-default-member", "language/constexpr-arm-default-base", "language/constexpr-arm-default-array", "language/constexpr-arm-default-nested", "language/constexpr-arm-default-virtual", "language/constexpr-arm-default-explicit"]
 negative = ["diagnostics/constexpr-arm-default-assertion", "diagnostics/constexpr-arm-default-constexpr-assertion", "diagnostics/constexpr-arm-default-late", "diagnostics/constexpr-arm-default-initializer", "diagnostics/constexpr-arm-default-constant"]
 boundary = ["language/constexpr-arm-default-later-constant", "language/constexpr-arm-default-variable", "language/constexpr-arm-default-condition", "language/constexpr-arm-default-later-runtime", "language/constexpr-arm-default-constexpr-object"]
+
+[explicit-pointer-integer-width]
+clause = "expr.cast"
+claim = "Use the width and operand restrictions on reinterpretation when a C-style or single-argument functional cast crosses between pointer and arithmetic types."
+support = "partial"
+positive = ["language/explicit-pointer-round-trip", "language/explicit-pointer-function", "language/explicit-pointer-function-decay", "language/explicit-pointer-array", "language/explicit-pointer-void", "language/explicit-pointer-once", "language/explicit-pointer-unrelated"]
+negative = ["diagnostics/explicit-pointer-narrow", "diagnostics/explicit-pointer-narrow-function", "diagnostics/explicit-pointer-narrow-array", "diagnostics/explicit-pointer-narrow-void", "diagnostics/explicit-pointer-enum", "diagnostics/explicit-pointer-enum-function", "diagnostics/explicit-pointer-floating", "diagnostics/explicit-pointer-qualified", "diagnostics/explicit-pointer-array-address", "diagnostics/explicit-pointer-direct-initialization", "diagnostics/explicit-pointer-named-static", "diagnostics/explicit-pointer-unevaluated", "diagnostics/explicit-pointer-discarded"]
+boundary = ["language/explicit-pointer-boolean", "language/explicit-pointer-base", "language/explicit-pointer-reference", "language/explicit-pointer-from-enum", "language/explicit-pointer-later-narrowing"]
+
+[functional-cast-instantiation]
+clause = "expr.type.conv"
+claim = "Distinguish functional conversion from named static_cast during template substitution, requirements and instantiation."
+support = "partial"
+positive = ["language/explicit-pointer-dependent", "language/explicit-pointer-alias", "language/explicit-pointer-dependent-function", "language/explicit-pointer-dependent-null", "language/explicit-pointer-requires-pair", "language/explicit-pointer-requires-narrow"]
+negative = ["diagnostics/explicit-pointer-dependent-narrow", "diagnostics/explicit-pointer-dependent-source", "diagnostics/explicit-pointer-dependent-named", "diagnostics/explicit-pointer-dependent-null-narrow"]
+boundary = ["language/explicit-pointer-requires-static", "language/explicit-pointer-dependent-c-style", "language/explicit-pointer-aggregate", "language/explicit-pointer-constructor"]
+
+[explicit-null-pointer-casts]
+clause = "expr.reinterpret.cast"
+claim = "Preserve null pointer conversions and distinguish constant evaluation of reinterpretation from static and qualification conversions."
+support = "partial"
+positive = ["language/explicit-pointer-null-wide", "language/explicit-pointer-null-bool", "language/explicit-pointer-zero-literal", "language/explicit-pointer-zero-constant", "language/explicit-pointer-same-constant", "language/explicit-pointer-to-void-constant"]
+negative = ["diagnostics/explicit-pointer-nonzero-constant", "diagnostics/explicit-pointer-unrelated-constant", "diagnostics/explicit-pointer-null-nonzero", "diagnostics/explicit-pointer-null-enumerator", "diagnostics/explicit-pointer-null-variable", "diagnostics/explicit-pointer-null-negated", "diagnostics/explicit-pointer-null-object", "diagnostics/explicit-pointer-null-function", "diagnostics/explicit-pointer-null-truncate", "diagnostics/explicit-pointer-null-floating", "diagnostics/explicit-pointer-null-decltype", "diagnostics/explicit-pointer-null-named"]
+boundary = ["language/explicit-pointer-remove-const", "language/explicit-pointer-nested-cv", "language/explicit-pointer-null-identity"]
