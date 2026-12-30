@@ -9049,3 +9049,67 @@ claim = "Emit a requested definition even without a local use and bind independe
 support = "partial"
 positive = ["templates/variable-instantiation-units-explicit", "templates/variable-instantiation-units-decl", "templates/variable-instantiation-units-qualified", "templates/variable-instantiation-units-args", "templates/variable-instantiation-units-array", "templates/variable-instantiation-units-ref", "templates/variable-instantiation-units-memberdef"]
 boundary = ["templates/variable-instantiation-units-before", "templates/variable-instantiation-units-tlsdef", "templates/variable-instantiation-units-deduced", "templates/variable-instantiation-units-delayed"]
+
+[template-head-fixed-integrals]
+clause = "temp.arg.template"
+claim = "Match fixed integral parameters of a class template with different widths or signedness and check conversions in both parameter lists."
+support = "partial"
+positive = ["templates/head-convert-long", "templates/head-convert-unsigned", "templates/head-convert-slot-byte", "templates/head-convert-byte", "templates/head-convert-bool", "templates/head-convert-enum"]
+negative = ["diagnostics/head-convert-scoped", "diagnostics/head-convert-int-enum", "diagnostics/head-convert-bool-two", "diagnostics/head-convert-negative", "diagnostics/head-convert-reverse-negative", "diagnostics/head-convert-overflow", "diagnostics/head-convert-reverse-overflow", "diagnostics/head-convert-second-overflow"]
+boundary = ["templates/head-convert-pair"]
+
+[template-head-width-defaults]
+clause = "temp.arg.template"
+claim = "Bind omitted constant arguments and defaults of template template parameters before applying the supplied template."
+support = "partial"
+positive = ["templates/head-convert-default", "templates/head-convert-short-default", "templates/head-convert-placeholder-default", "templates/head-convert-both-defaults", "templates/head-convert-inner-default"]
+negative = ["diagnostics/head-convert-bad-default"]
+boundary = ["templates/head-convert-extra-default"]
+
+[template-head-value-substitution]
+clause = "temp.arg.template"
+claim = "Delay selection of a concrete integral type when it comes from an earlier type parameter or an enclosing member template."
+support = "partial"
+positive = ["templates/head-convert-placeholder-inner", "templates/head-convert-dependent-expected", "templates/head-convert-dependent-given", "templates/head-convert-outer-inner", "templates/head-convert-member", "templates/head-convert-nested"]
+negative = ["diagnostics/head-convert-dependent-negative", "diagnostics/head-convert-outer-negative"]
+boundary = ["templates/head-convert-renamed"]
+
+[template-head-placeholder-conversion]
+clause = "temp.arg.template"
+claim = "Bind placeholder constant parameters on either side of a template template argument and check the resulting value at the specialization."
+support = "partial"
+positive = ["templates/head-convert-placeholder", "templates/head-convert-placeholder-long", "templates/head-convert-decltype-auto", "templates/head-convert-null", "templates/head-convert-reference", "templates/head-convert-pointer", "templates/head-convert-reverse-pointer", "templates/head-convert-object-address"]
+negative = ["diagnostics/head-convert-pointer-zero", "diagnostics/head-convert-mutable-reference", "diagnostics/head-convert-pointer-int", "diagnostics/head-convert-negative-placeholder"]
+boundary = ["templates/head-convert-both-placeholders"]
+
+[template-head-function-adjustments]
+clause = "temp.param"
+claim = "Adjust constant parameters of function type to function pointers in each lexical scope, including aliases."
+support = "partial"
+positive = ["templates/head-convert-function", "templates/head-convert-reverse-function", "templates/head-convert-function-member", "templates/head-convert-function-alias"]
+negative = ["diagnostics/head-convert-function-param", "diagnostics/head-convert-function-result", "diagnostics/head-convert-function-alias-bad", "diagnostics/head-convert-function-value"]
+boundary = ["templates/head-convert-function-unused"]
+
+[template-head-qualification]
+clause = "temp.arg.template"
+claim = "Compare adjusted array and pointer parameters using qualification conversions in the direction of the supplied template."
+support = "partial"
+positive = ["templates/head-convert-qualify", "templates/head-convert-unknown-bound", "templates/head-convert-fixed-bound"]
+negative = ["diagnostics/head-convert-pointer-type", "diagnostics/head-convert-drop-const", "diagnostics/head-convert-array-element"]
+boundary = ["templates/head-convert-decay"]
+
+[template-head-constant-packs]
+clause = "temp.arg.template"
+claim = "Preserve strict constant pack matching where a fixed parameter list cannot be rewritten, and accept a compatible supplied pack."
+support = "partial"
+positive = ["templates/head-convert-supplied-pack", "templates/head-convert-expected-pack", "templates/head-convert-both-packs"]
+negative = ["diagnostics/head-convert-expected-pack-mismatch", "diagnostics/head-convert-mixed-pack", "diagnostics/head-convert-long-pack", "diagnostics/head-convert-unsigned-pack"]
+boundary = ["templates/head-convert-heterogeneous"]
+
+[template-head-application-contexts]
+clause = "temp.arg.template"
+claim = "Apply conversion-aware template template matching through aliases, requirements, deduction and dependent members."
+support = "partial"
+positive = ["templates/head-convert-alias", "templates/head-convert-auto-alias", "templates/head-convert-overload", "templates/head-convert-short-query", "templates/head-convert-negative-query", "templates/head-convert-constrained-expected", "templates/head-convert-constrained-given", "templates/head-convert-member-template", "templates/head-convert-deduced", "templates/head-convert-partial"]
+negative = ["diagnostics/head-convert-constraint-fails", "diagnostics/head-convert-deduction-type"]
+boundary = ["templates/head-convert-unused"]

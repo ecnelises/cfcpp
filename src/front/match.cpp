@@ -1,6 +1,7 @@
 #include "front/match.hpp"
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
+#include "front/reference.hpp"
 #include "front/type_intrinsic.hpp"
 #include <algorithm>
 
@@ -231,11 +232,15 @@ namespace {
 template <class Compare>
 bool accepts_parameters(const vector<TemplateParam> &expected,
                         const vector<TemplateParam> &provided,
-                        const Compare &match_value,
+                        const Compare &match_value, bool rewrite,
                         Map<string> expected_names = {},
                         Map<string> provided_names = {}) {
   size_t index = 0;
   size_t pos = expected_names.size();
+  // [temp.arg.template] The one-to-many pack match requires equivalent
+  // constant parameter types. A fixed list can instead be rewritten as
+  // arguments of the supplied class or alias template.
+  rewrite = rewrite && std::ranges::none_of(expected, &TemplateParam::pack);
   for (auto &param : expected) {
     do {
       if (index == provided.size())
@@ -245,10 +250,13 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
           bool(arg.template_params) != bool(param.template_params))
         return false;
       if (arg.template_params &&
-          !accepts_parameters(*param.template_params, *arg.template_params,
-                              match_value, expected_names, provided_names))
+          !accepts_parameters(
+              *param.template_params, *arg.template_params, match_value,
+              rewrite && param.template_kind == TemplateKind::Type,
+              expected_names, provided_names))
         return false;
-      if (!arg.type && !match_value(param, arg, expected_names, provided_names))
+      if (!arg.type &&
+          !match_value(param, arg, expected_names, provided_names, rewrite))
         return false;
       string slot = "$P" + to_string(pos++);
       if (!param.name.empty())
@@ -263,6 +271,20 @@ bool accepts_parameters(const vector<TemplateParam> &expected,
   return std::all_of(
       provided.begin() + index, provided.end(),
       [](const auto &param) { return param.pack || param.has_default(); });
+}
+
+// The parameter names in the rewrite denote dependent values. A
+// conversion between integral types need not be non-narrowing for every
+// possible value. bind_value checks the converted constant expression at
+// each actual use. Neither redeclaration equivalence nor template argument
+// identity is changed by this relation.
+bool constant_parameter_conversion(Ty from, Ty to) {
+  if (!from || !to)
+    return false;
+  if (to->integral() &&
+      (from->integral() || (from->k == K::Enum && !from->scoped)))
+    return true;
+  return qualification_value(from, to);
 }
 } // namespace
 
@@ -286,7 +308,8 @@ bool TemplateMatch::accepts(const TemplateParam &param, Ty argument,
   // are now bound. Inner parameters still correspond by position.
   const auto &supplied = *argument->deduction;
   auto match_value = [&](const TemplateParam &slot, const TemplateParam &actual,
-                         const Map<string> &left, const Map<string> &right) {
+                         const Map<string> &left, const Map<string> &right,
+                         bool rewrite) {
     auto provided = canonical_value_type(actual, &parser, &supplied, right);
     // A nested-name-specifier can depend on a parameter. The member
     // following it is never a reference to a same-spelled parameter.
@@ -310,14 +333,15 @@ bool TemplateMatch::accepts(const TemplateParam &param, Ty argument,
     if (!slot.value_type &&
         std::ranges::any_of(slot.declared,
                             [](const Token &t) { return t.is("auto"); }))
-      return slot.pack || !provided;
+      return rewrite || slot.pack || !provided;
     auto [inner, bound] = dependencies(slot, left);
+    bool supplied_inner = dependencies(actual, right).first;
     // [temp.arg.template] The rewrite can leave a constant pack's
     // element type dependent on the preceding parameters of either
     // inner head. Compare kinds here. parameter_arguments binds the
     // requested head at the use site, then bind checks the actual
     // converted arguments, including narrowing, on the supplied head.
-    if (slot.pack && (inner || dependencies(actual, right).first))
+    if (slot.pack && (inner || supplied_inner))
       return true;
     if (!bound || inner) {
       if (!provided)
@@ -327,31 +351,56 @@ bool TemplateMatch::accepts(const TemplateParam &param, Ty argument,
         for (auto &[name, type] : binding.names)
           if (!left.contains(name) && type && type->k != K::Deduced)
             mapped[name] = value_type_tokens(type, {});
-      return canonical_value_type(slot, &parser, &def, left,
-                                  mapped.empty() ? nullptr : &mapped) ==
-             provided;
+      if (canonical_value_type(slot, &parser, &def, left,
+                               mapped.empty() ? nullptr : &mapped) == provided)
+        return true;
     }
-    try {
-      Parser type(parser.ctx, slot.value_pattern ? Tokens{} : slot.declared);
-      auto formed = declared_type(type, slot, binding);
+
+    // [temp.param] Form each non-dependent type in its own lexical
+    // environment. The adjustments for arrays and functions also apply
+    // when the type comes through an alias.
+    auto adjusted = [&](const TemplateMatch &match, const TemplateParam &p,
+                        const Scope &scope) -> Ty {
+      if (p.value_type)
+        return p.value_type->k == K::Fn || p.value_type->array()
+                   ? parser.ty.decay(p.value_type)
+                   : p.value_type->plain;
+      Parser type(parser.ctx, p.value_pattern ? Tokens{} : p.declared);
+      auto t = match.declared_type(type, p, scope);
       if (!type.done())
+        return nullptr;
+      if (t->k == K::Fn || t->array())
+        t = type.ty.decay(t);
+      if (t->object())
+        type.complete_class(t, match.def.loc);
+      return structural(t) ? t->plain : nullptr;
+    };
+    // A bare earlier type parameter can become an integral type at
+    // application. A pointer or reference pattern has its own form.
+    auto variable_type = [](const TemplateParam &p, const Map<string> &names) {
+      return p.declared.size() == 1 && names.contains(p.declared[0].text);
+    };
+    try {
+      auto from = inner ? nullptr : adjusted(*this, slot, binding);
+      if (!inner && !from)
         return false;
-      if (formed->array() || formed->k == K::Fn)
-        formed = parser.ty.decay(formed);
-      if (formed->object())
-        type.complete_class(formed, def.loc);
-      if (!structural(formed))
+      if (!provided)
+        return true;
+      if (supplied_inner)
+        return rewrite && from && from->integral() &&
+               variable_type(actual, right);
+      auto to = adjusted(TemplateMatch{parser, supplied}, actual, {});
+      if (!to)
         return false;
-      TemplateParam resolved;
-      resolved.type = false;
-      resolved.value_type = formed->plain;
-      return !provided ||
-             canonical_value_type(resolved, &parser, &def, {}) == provided;
+      if (inner)
+        return rewrite && to->integral() && variable_type(slot, left);
+      return from == to || (rewrite && constant_parameter_conversion(from, to));
     } catch (const Error &) {
       return false;
     }
   };
-  if (!accepts_parameters(*param.template_params, supplied.params, match_value))
+  if (!accepts_parameters(*param.template_params, supplied.params, match_value,
+                          param.template_kind == TemplateKind::Type))
     return false;
   // [temp.arg.template] Ignore constraints on the argument if the
   // corresponding template template parameter is unconstrained.
