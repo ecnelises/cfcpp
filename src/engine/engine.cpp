@@ -80,15 +80,13 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
     vector<ir::Module> units;
     Json::Array checked;
     unsigned unit = 0;
-    for (auto source : graph.plan()) {
+    auto &plan = graph.plan();
+    bool capture = product == Product::Interface || emit_interface;
+    for (auto source : plan) {
       front::Context ctx(request);
       ctx.observations.unit = ++unit;
-      bool capture = product == Product::Interface || emit_interface;
       graph.translate(ctx, *source, capture, output == ModuleOutput::Semantic);
       poll(request.cancel, "parse");
-      if (capture)
-        result.interface_image =
-            graph.image(*source, output == ModuleOutput::ImportOnly);
       if (product == Product::Interface)
         continue;
       if (product == Product::IR) {
@@ -111,6 +109,12 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
       else
         checked.push_back(std::move(info));
     }
+    // An interface has one input root, last in dependency order. The
+    // graph owns its boundary and export indices. Release the parsing
+    // context before building the transitive JSON token tables.
+    if (capture && !plan.empty())
+      result.interface_image =
+          graph.image(*plan.back(), output == ModuleOutput::ImportOnly);
     if (product == Product::Check)
       result.report =
           request.dialect.describe({{"format", "cfcpp.check/1"},

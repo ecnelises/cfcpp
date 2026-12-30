@@ -25,6 +25,7 @@ Json imports(const ModuleUnit &unit, size_t limit) {
 // File indices preserve diagnostics without repeating the path per token.
 Json freeze(const ModuleUnit &unit, size_t limit) {
   Json::Array files, tokens;
+  tokens.reserve(limit);
   // Each expansion gets its own file index. Repeated paths are legal
   // and an older image simply has one group per source file.
   Map<std::unordered_map<unsigned, int>> ids;
@@ -39,17 +40,21 @@ Json freeze(const ModuleUnit &unit, size_t limit) {
       row.push_back(int(t.packing));
     tokens.push_back(std::move(row));
   }
-  return {{"name", unit.name},           {"path", unit.path},
-          {"header", unit.header},       {"files", std::move(files)},
-          {"tokens", std::move(tokens)}, {"imports", imports(unit, limit)}};
+  // An initializer_list has const elements. Putting the token table
+  // into one would deep-copy every row after the move.
+  Json stored{
+      {"name", unit.name}, {"path", unit.path}, {"header", unit.header}};
+  stored["files"] = std::move(files);
+  stored["tokens"] = std::move(tokens);
+  stored["imports"] = imports(unit, limit);
+  return stored;
 }
 
 Json freeze(const ModuleUnit &unit, const ModuleDeclarations &declarations) {
-  return {{"name", unit.name},
-          {"path", unit.path},
-          {"header", false},
-          {"imports", imports(unit, unit.import_limit())},
-          {"declarations", declarations.json()}};
+  Json stored{{"name", unit.name}, {"path", unit.path}, {"header", false}};
+  stored["imports"] = imports(unit, unit.import_limit());
+  stored["declarations"] = declarations.json();
+  return stored;
 }
 
 ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
@@ -82,7 +87,9 @@ ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
     unit.name = name;
   }
   auto &files = stored.at("files").array();
-  for (auto &entry : stored.at("tokens").array()) {
+  auto &tokens = stored.at("tokens").array();
+  unit.tokens.reserve(tokens.size());
+  for (auto &entry : tokens) {
     auto &row = entry.array();
     if (row.size() != 6 &&
         (row.size() != 7 || !valid_packing(row[6].integer())))
@@ -137,13 +144,14 @@ Json ModuleGraph::image(const ModuleUnit &root, bool import_only) const {
   auto format = boundary      ? "cfcpp.semantic/1"
                 : import_only ? "cfcpp.import/1"
                               : "cfcpp.bmi/1";
-  return opt.dialect.describe({{"format", format},
-                               {"target", opt.target.name()},
-                               {"freestanding", opt.freestanding},
-                               {"module", root.name},
-                               {"export_format", "cfcpp.exports/1"},
-                               {"exports", observed_exports.at(&root)},
-                               {"units", std::move(sources)}});
+  Json result{{"format", format},
+              {"target", opt.target.name()},
+              {"freestanding", opt.freestanding},
+              {"module", root.name},
+              {"export_format", "cfcpp.exports/1"}};
+  result["exports"] = observed_exports.at(&root);
+  result["units"] = std::move(sources);
+  return opt.dialect.describe(std::move(result));
 }
 
 ModuleUnit &ModuleGraph::read_interface(const fs::path &path,
