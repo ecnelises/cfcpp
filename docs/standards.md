@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory has 1,059 entries, 140 implemented and 919 partial. This is a selected
+test inventory has 1,102 entries, 140 implemented and 962 partial. This is a selected
 subset. The totals below apply edition overrides and count a shared
 requirement once in every applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 14,142 | 1,563 / 2,464 | 92 | 775 |
-| C++23 | 15,415 | 1,786 / 3,003 | 123 | 813 |
-| C++26 | 18,029 | 2,146 / 3,460 | 137 | 919 |
+| C++20 | 15,068 | 1,566 / 2,464 | 92 | 817 |
+| C++23 | 16,354 | 1,789 / 3,003 | 123 | 856 |
+| C++26 | 18,968 | 2,147 / 3,460 | 137 | 962 |
 
-There are 18,135 distinct files. A clause label can cover many rules,
+There are 19,074 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,51 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Windows template instantiation and object lifetime
+
+From `c4e8099f` through `4ccd4960` the inventory grew by 939 case files
+and four supporting translation units. The table counts only the new
+cases, removing 22 older files from the virtual destructor run and
+counting the two sets of member specializations once. Each cfcpp column
+entry gives the passes **per target** for the VM, Windows GNU and
+Windows MSVC profiles. Executable cases ran at O0 and O2. The last
+column uses cl as a separate reference. Builds include adjacent changes.
+
+| Change | New files | Per cfcpp target | cl passes / checks |
+| --- | ---: | ---: | ---: |
+| Enumeration scope, access and module images, `5c766a9f` | 120 | 570 | 333 / 360 |
+| Enclosing packs and nested members, `26d42acb` | 42 | 231 | 126 / 126 |
+| Member specializations and storage, `74859b49` | 124 | 618 | 369 / 372 |
+| Static members through lambda captures, `9439ae12` | 36 | 183 | 105 / 108 |
+| Implicit virtual destructor dependencies, `79a13cfe` | 41 | 219 | 120 / 123 |
+| C time records and formatting, `d02eae9f` | 18 | 96 | 54 / 54 |
+| Discarded statements and jumps, `6e473fc1` | 126 | 551 | 289 / 365 |
+| Explicit casts and pointer conversions, `0edbf934` | 61 | 279 | 135 / 183 |
+| Arrays of incomplete classes, `9b4e37fc` | 78 | 390 | 225 / 234 |
+| Explicit arguments and base deduction, `1d8dcbd1` | 39 | 219 | 117 / 117 |
+| Fixed enum bases, labels and conditions, `1b905a23` | 78 | 384 | 207 / 234 |
+| Base conversions and trait viability, `116d12d3` | 64 | 309 | 180 / 192 |
+| Final instantiation points, `ebc5c7e5` | 58 | 288 | 174 / 174 |
+| Non-deduced template-ids, `0e9327be` | 54 | 279 | 162 / 162 |
+| Total | 939 | 4,616 | 2,596 / 2,804 |
+
+The reference differences include 151 observations on negative cases
+and 57 on executable cases. The latter group includes failed builds.
+Differences include enum access, jumps across conditional statements,
+explicit pointer narrowing and conversions through virtual bases.
+These results leave the new requirements partial. The
+[implementation notes](status.md#template-bodies-and-deduction) describe
+the remaining limits.
+
+Two earlier frozen runs provide separate baselines. At `7d4cdbc1`
+all 81,557 VM observations from 17,905 sources passed (24,080 in C++20,
+26,406 in C++23 and 31,071 in C++26). At `ac555db4` the native run used
+16,835 sources. Windows GNU passed 76,090 of 76,090 and Windows MSVC
+passed 76,069 of 76,090. Windows reported error 225 on 21 attempted
+executions across `catch-copy-uncaught`, `unwind-ctorfail`,
+`adaptor-not-throw`, `barrier-completion` and `exception-wrap-scalar`.
+Those executions remain errors in the report, seven per edition.
 
 ## Windows frontend and library checks through `2485181b`
 

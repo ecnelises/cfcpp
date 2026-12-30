@@ -80,6 +80,11 @@ The flags do not promise identical optimizer passes, diagnostics,
 preprocessor text or exception handling. Use of `/MT`, `/MDd`, `/TC`,
 `/GR-`, `/Zi`, `/W4` or `/WX` produces a diagnostic.
 
+On Windows, `-fms-extensions` permits explicit pointer casts to narrower
+non-boolean integers, including the conversions in SDK `basetsd.h`.
+The ordinary driver rejects those conversions by default. The extension
+does not implement cl's truncation warnings.
+
 Both modes expand `@file` before `--`. Use UTF-8 text with an optional
 BOM. Ordinary mode accepts single or double quotes, escapes and nested
 response files. CL mode uses Windows double quotes and backslashes and
@@ -797,6 +802,34 @@ requires undefining the SDK's `NULL`, `near`, `small` or SAL macros.
 The client uses `NOMINMAX` and `WIN32_LEAN_AND_MEAN`.
 
 ## Windows declarations
+
+### Class parameters and CRT ownership
+
+On the Microsoft x64 target the caller owns constructed class arguments
+until control passes to the callee. A function definition requests the
+destructor implementations for its by-value parameters, including member
+subobjects, even when a client only takes the function address. Access is
+checked at the call. The [mixed test](../tests/abi/msvc_parameter_cleanup.cpp)
+keeps two parameter types incomplete in the client and counts actual
+destructions of a third type. Reference and pointer parameters do not
+request this cleanup. The GNU target retains caller cleanup.
+
+Hosted Windows headers expose `_strdup` and `_wcsdup` through UCRT.
+Set `_CRT_DECLARE_NONSTDC_NAMES=0` before inclusion to suppress the
+legacy aliases. In C++26, `strdup` still denotes the standard binding.
+The [allocation test](../tests/abi/msvc_string_alloc.cpp) duplicates
+narrow and wide strings and frees the results across both compiler
+boundaries with the shared CRT. Each mixed test passed 24 executions
+across three language modes, two optimization levels, two provider
+choices and two link orders. Separate runs on both x64 targets checked
+empty strings, embedded nulls and mutation of the original buffers.
+
+The [C time test](../tests/abi/msvc_time.cpp) checks the name and layout
+of the shared calendar types. The freestanding formatter leaves `%z` and
+`%Z` empty when zone information is unavailable. Cross-compiler time zone
+databases and independent CRT heaps remain outside these checks.
+
+### Data definitions and builtins
 
 For x64, [selectany](https://learn.microsoft.com/en-us/cpp/cpp/selectany)
 data definitions use a separate pick-any COMDAT. Under `-fms-extensions`

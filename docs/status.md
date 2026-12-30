@@ -58,6 +58,50 @@ cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
 
+## Template bodies and deduction
+
+For implicit runtime function specializations with an available
+definition, the [frontend](../src/front/decl.cpp) records the first
+body request and its semantic trace context. Each translation unit
+drains its own queue. A module interface does so before the private
+fragment and before publishing its declaration image. A dependent
+call during that drain requests its callee immediately. Ordinary
+lookup still uses the definition environment. A later explicit
+specialization cannot undo a recorded use. The tests include nested
+class completion, hidden friends, constructor initializers, and a
+consumer loaded after removing the provider source.
+
+The queue does not postpone placeholder return deduction, required
+exception specifications, virtual functions, immediate functions or
+explicit instantiation definitions. The current implementation also
+checks constexpr bodies eagerly in some runtime contexts. It does
+not compare every possible meaning at different instantiation points.
+See [temp.point](https://eel.is/c++draft/temp.point) and the
+[edition checks](standards.md#windows-template-instantiation-and-object-lifetime).
+
+Class template deduction through a derived argument applies explicit
+bindings separately to each candidate base. For a function parameter
+whose entire template-id is non-deduced, another parameter or a default
+can supply the bindings. The resulting type still has to accept the
+argument. A directly deducible type or constant in the same template-id
+still participates. The structural pattern reader handles dependent
+qualifiers, decltype operands and expressions in known constant slots.
+Unrecognized declarators continue through structural deduction.
+
+Overload ranking can see a derived-to-base relationship before checking
+access or ambiguity. For member pointers, the class conversion runs in
+the reverse direction. A selected conversion through a virtual base
+remains invalid. Construction and assignment traits check the selected
+argument in an unrelated access context. Further work includes compound
+list-initialization sequences and constraints involving overload sets.
+
+A class array alias or extern declaration may precede completion of the
+element class. Layout queries need a complete element. An implicit virtual
+destructor can wait until destruction is needed, including cleanup during
+construction. Microsoft x64 callees request definitions for the class
+parameters they destroy even in a translation unit with no calls. See
+[parameter cleanup](windows.md#class-parameters-and-crt-ownership).
+
 ## Overloaded arguments and class scope
 
 When a destination class has converting constructors, the parameter of

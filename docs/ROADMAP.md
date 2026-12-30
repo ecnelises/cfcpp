@@ -43,9 +43,12 @@ library requirement with a reproducible example.
 * [x] Build the upstream LLVM minimal TableGen tool for the Microsoft
   ABI and compare all 32 generated headers against cl. Keep the five
   C translation units and their compiler explicit.
-* [ ] Extend the external check through LLVM Core and MC, then link a
-  consumer of those archives. Track remaining compilation errors and
-  differences in target-specific generated files independently.
+* [x] Build the full TableGen executable, compare the
+  [tool option tables](windows.md#checking-generated-llvm-headers) and
+  execute llvm-cxxfilt. Keep target generator differences visible.
+* [ ] Repeat the X86 llvm-mc link and [class parameter cleanup](windows.md#class-parameters-and-crt-ownership)
+  checks with all objects built by one compiler revision. Exercise the
+  Core and BitReader libraries through an unmodified llvm-dis consumer.
 * [ ] Test whole projects with generated sources, response files and
   named modules. Verify that changing an imported interface rebuilds
   its consumers and leaves unrelated units alone.
@@ -168,6 +171,15 @@ library requirement with a reproducible example.
   default member initializers and local classes.
 * [x] Resolve dependent enumerators during substitution and separate
   deduction from conversion for function pointer parameters.
+* [x] Preserve each translation unit's [implicit function requests](status.md#template-bodies-and-deduction)
+  across recursive imports. Exercise the private fragment boundary,
+  declaration-only consumers and semantic trace ancestry.
+* [x] Check non-deduced template-ids, explicit prefixes across base
+  specializations and selected base adjustments in construction and
+  assignment traits. Retain negative checks on mixed deduction contexts.
+* [ ] Compare the treatment of constexpr specializations at runtime
+  and binding changes at multiple instantiation points. Extend these
+  checks to imported constrained members and class specializations.
 * [ ] Extend the [focused tests](standards.md#lookup-conversions-and-thread-ownership-on-windows)
   to compound constraints on overload sets across separately compiled
   partitions, including default arguments declared in another unit.
