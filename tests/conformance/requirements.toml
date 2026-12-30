@@ -8684,3 +8684,20 @@ support = "partial"
 positive = ["language/qualified-initializer-call", "language/qualified-initializer-data", "language/qualified-initializer-namespace", "language/qualified-initializer-global", "language/qualified-initializer-nested", "language/qualified-initializer-alias", "language/qualified-initializer-alias-template", "language/qualified-initializer-argument", "language/qualified-initializer-disambiguator", "language/qualified-initializer-enumerator", "language/qualified-initializer-decltype", "language/qualified-initializer-comparison", "language/qualified-initializer-shift", "language/qualified-initializer-dependent", "language/qualified-initializer-local", "language/qualified-initializer-local-static", "language/qualified-initializer-global-object", "language/qualified-initializer-pointer", "language/qualified-initializer-second", "language/qualified-initializer-second-local", "language/qualified-initializer-operator"]
 negative = ["diagnostics/qualified-initializer-not-object", "diagnostics/qualified-initializer-unknown", "diagnostics/qualified-initializer-typename", "diagnostics/qualified-initializer-pointer-mismatch", "diagnostics/qualified-initializer-access", "diagnostics/qualified-initializer-arity", "diagnostics/qualified-initializer-object"]
 boundary = ["language/qualified-initializer-parameter", "language/qualified-initializer-template-parameter", "language/qualified-initializer-decltype-parameter", "language/qualified-initializer-chained-parameter", "language/qualified-initializer-nested-parameter", "language/qualified-initializer-cast", "language/qualified-initializer-brace", "language/qualified-initializer-template-cast", "language/qualified-initializer-ordinary"]
+
+[empty-list-inherited-default]
+clause = "class.default.ctor"
+claim = "Use the derived default constructor before inherited initializer-list candidates for an empty list and check deletion and access at initialization."
+support = "partial"
+positive = ["language/empty-inherited-bind-const", "language/empty-inherited-default-argument", "language/empty-inherited-before-list", "language/empty-inherited-return-list", "language/empty-inherited-explicit-base", "language/empty-inherited-two-bases", "language/empty-inherited-chain", "language/empty-inherited-protected", "language/empty-inherited-other-template", "language/empty-inherited-list-parameter", "language/empty-inherited-ordinary-ctor", "language/empty-inherited-other-arity", "language/empty-inherited-using-last", "language/empty-inherited-implicit-argument"]
+negative = ["diagnostics/empty-inherited-deleted-base", "diagnostics/empty-inherited-private-base", "diagnostics/empty-inherited-deleted-member", "diagnostics/empty-inherited-deleted-before-list", "diagnostics/empty-inherited-deleted-reference", "diagnostics/empty-inherited-missing-base", "diagnostics/empty-inherited-deleted-derived", "diagnostics/empty-inherited-private-derived", "diagnostics/empty-inherited-explicit-copy", "diagnostics/empty-inherited-deleted-using", "diagnostics/empty-inherited-ambiguous-base"]
+boundary = ["language/empty-inherited-list-only", "language/empty-inherited-declared", "language/empty-inherited-explicit-direct", "language/empty-inherited-implicit-base", "language/empty-inherited-aggregate-base", "language/empty-inherited-list-default"]
+
+[empty-list-pair-overloads]
+clause = "over.ics.list"
+claim = "Rank empty list arguments to nested pair constructors when the destination class inherits constructors and preserve copy-list restrictions."
+support = "partial"
+positive = ["language/empty-inherited-pair-overload", "language/empty-inherited-pair-private-data", "language/empty-inherited-pair-template", "language/empty-inherited-pair-dependent", "language/empty-inherited-pair-explicit-base"]
+negative = ["diagnostics/empty-inherited-pair-explicit", "diagnostics/empty-inherited-pair-deleted"]
+difference = ["diagnostics/empty-inherited-pair-move-only"]
+boundary = ["language/empty-inherited-pair-nontrivial", "language/empty-inherited-pair-list-only", "language/empty-inherited-pair-vector"]

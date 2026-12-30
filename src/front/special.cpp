@@ -49,6 +49,31 @@ SpecialMember default_construction_of(Ty type) {
   return elem->object() ? elem->record->default_ctor : SpecialMember{};
 }
 
+// [class.default.ctor], [class.inhctor.init] A using-declaration does not
+// suppress the derived default constructor. Inheriting a default constructor
+// also provides default initialization alongside other derived constructors.
+// Keep a deleted implicit constructor in overload resolution.
+bool Record::implicit_default_constructor() const {
+  if (has_constructor_template || (lambda && !captureless) || anonymous_union)
+    return false;
+  bool declared = false;
+  for (auto method : methods) {
+    if (!method->ctor)
+      continue;
+    declared = true;
+    if (method->params.empty() || method->params.front()->has_initializer())
+      return false;
+  }
+  if (!declared)
+    return true;
+  for (auto edge : inherited_bases) {
+    auto &base = *edge->type->record;
+    if (base.default_ctor.method || base.implicit_default_constructor())
+      return true;
+  }
+  return false;
+}
+
 bool const_default_constructible(Ty type, int year) {
   auto elem = element_type(type);
   if (elem->k == K::Null)
@@ -277,7 +302,8 @@ void Parser::complete_special_members(Record &r) {
     virtual_dtor |= base->type->record->virtual_destructor;
   }
   ctor.deleted |=
-      (declared_ctor && !ctor.method) || (r.lambda && !r.captureless);
+      (declared_ctor && !ctor.method && !r.implicit_default_constructor()) ||
+      (r.lambda && !r.captureless);
   ctor.trivial = !dynamic && (!r.has_constructor_template || ctor.method);
   dtor.trivial = !virtual_dtor;
   const bool relaxed_union = r.is_union && ctx.opt.dialect.year >= 26;

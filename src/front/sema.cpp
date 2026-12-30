@@ -494,6 +494,11 @@ int Parser::rank(Expr e, Ty to, bool user_conversion, RankUse use) {
     }
     if (e->text == "designated")
       return 99;
+    // [over.match.list] An empty list uses an implicit default constructor
+    // before any inherited initializer-list constructor. Deletion is checked
+    // after the outer overload wins.
+    if (items.empty() && record.implicit_default_constructor())
+      return 4;
     auto name = record.name + "::" + unqualified(record.name);
     if (candidates(name).empty() && !ctx.generic.contains(name) &&
         record.inherited_bases.empty()) {

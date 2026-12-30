@@ -40,7 +40,8 @@ Expr Parser::default_initialize(Ty type, const Loc &loc, bool zero) {
   auto &r = *type->record;
   auto name = r.name + "::" + unqualified(r.name);
   auto set = functions(name, {}, loc);
-  if (!set.empty() || ctx.generic.contains(name)) {
+  if ((!set.empty() || ctx.generic.contains(name)) &&
+      !r.implicit_default_constructor()) {
     auto f = resolve(set, {}, nullptr, loc, name);
     auto result = invoke(f, {}, nullptr, loc);
     if (zero && f->defaulted_first())
@@ -473,6 +474,8 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
       auto constructors = candidates(name);
       if (!constructors.empty() || ctx.generic.contains(name) ||
           !r.inherited_bases.empty()) {
+        if (args.empty() && r.implicit_default_constructor())
+          return default_initialize(type, loc, true);
         if (list_init) {
           auto set = initializer_list_candidates(name, value);
           if (!set.empty()) {

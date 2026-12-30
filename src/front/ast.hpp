@@ -507,6 +507,7 @@ struct Record {
   Function *array_deallocation = nullptr;
   Function *global_array_deallocation = nullptr;
   SpecialMember default_ctor, destructor;
+  bool implicit_default_constructor() const;
   bool const_default = false;
   bool const_copy = true, const_assignment = true;
   bool accepts_const_copy(bool assignment) const {
