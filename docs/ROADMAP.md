@@ -81,8 +81,9 @@ library requirement with a reproducible example.
 * [x] Support [Windows UUIDs](windows.md#windows-type-identifiers) for
   records and enumerations, including independent module import and
   mixed compiler references to the same GUID.
-* [ ] Link and execute clients against the complete LLVMSupport archive.
-  Keep C inputs separate when comparing C and C++ compilation.
+* [x] [Link and execute four clients](windows.md#complete-support-and-demangle-archives)
+  and the original `llvm-undname` against complete LLVMSupport and
+  LLVMDemangle archives. Compile the C inputs separately as C.
 * [x] Check [out-of-line member classes and deferred definitions](status.md#class-template-completion-and-assignment)
   before the private fragment, at translation unit completion and in
   contexts that need a result immediately.
@@ -94,12 +95,11 @@ library requirement with a reproducible example.
 * [x] Carry system and fallback includes through the command line,
   request protocol and header unit build. Check the [Windows extensions](windows.md#system-headers-and-layout)
   against MSVC objects and executable clients.
-* [ ] Compile the platform-dependent Support units with the installed
-  SDK, including stream and file operations. Verify language linkage
-  across bundled and platform headers in both include orders.
-* [ ] Extend the unmodified LLVM build through Support. Track C and C++
-  inputs separately and distinguish object generation from linking
-  and running an independent client.
+* [x] Compile all platform-dependent Support C++ units with the installed
+  SDK. Keep the explicit GNU atomic implementation selection visible.
+  Check language linkage with SDK and bundled headers in both orders.
+* [ ] Repeat the complete archive and executable checks using a self-built
+  compiler, then test option parsing and TableGen with generated headers.
 * [ ] Reduce remaining external discrepancies into reviewed requirements.
   Increase the share of consumers executed with unmodified headers.
   Run a stable self-hosted compiler through the complete clause suite.

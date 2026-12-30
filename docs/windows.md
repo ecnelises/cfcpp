@@ -427,7 +427,8 @@ with failure if any unit fails, retaining the individual results in
 JSON. The optional `--objects` directory must be new. This test does
 not run MSBuild or use its per-file optimization and code generation
 options. It uses C++20 and level 0 by default. The reference compiler
-treats `.c` sources as C. The cfcpp driver treats them as C++.
+treats `.c` sources as C. The cfcpp probe uses C++ by default and
+offers an explicit `--c-compiler cl` option for the MSVC ABI.
 
 ```powershell
 python -B tests/llvm_objects.py --source ../llvm/llvm-project --build ../llvm/build --target cl --json build-win/llvm-cl.json
@@ -512,6 +513,56 @@ All four links still required missing definitions from other units,
 including `raw_ostream` and LLVM error handling. The same clients linked
 and ran against the MSVC object set. The independent four-unit Support
 archive above exercises a smaller set of dependencies.
+
+## Complete Support and Demangle archives
+
+At `a9d02c9f` the MSVC-built cfcpp driver (SHA-256 prefix
+`36e499b48408`) compiled all 171 original C++ units of LLVM
+`f26360f2150e` for `x86_64-windows-msvc` using C++20 and `-O0`.
+The two project files list 6 Demangle and 165 Support C++ units.
+The five Support C units were compiled separately with `cl /TC`.
+The independent reference used cl for all 176 units. The Release
+project lists supply the sources and common preprocessor settings.
+The test uses the active x64 Developer PowerShell, linker, librarian,
+Windows SDK and CRT. It does not build all of LLVM via MSBuild.
+
+```powershell
+$tree = @('--source','../llvm/llvm-project','--build','../llvm/build')
+python -B tests/llvm_objects.py @tree --target cl --objects build-win/host-obj --json build-win/host-obj.json
+python -B tests/llvm_objects.py @tree --bin build-win/bin --target x86_64-windows-msvc --windows-sdk --gnu-atomics --c-compiler cl --objects build-win/cf-obj --json build-win/cf-obj.json
+python -B tests/llvm_archive.py @tree --bin build-win/bin --objects build-win/cf-obj --report build-win/cf-obj.json --reference-objects build-win/host-obj --reference-report build-win/host-obj.json --output build-win/llvm-tools --json build-win/llvm-tools.json
+```
+
+Use new object and output directories. The explicit `--gnu-atomics`
+profile defines `GNU_ATOMICS=1` for LLVM's existing fence and CAS
+implementation. The driver leaves `__GNUC__` and `_MSC_VER` undefined.
+Without this setting the upstream platform guard in `Atomic.cpp`
+still rejects the configuration. The default C++ treatment of C files
+also rejects the implicit void pointer conversions in `regcomp.c` and
+`regexec.c`.
+
+[llvm_archive.py](../tests/llvm_archive.py) checks compiler and project
+identities, source and object hashes, COFF machine type, language and
+arguments for every unit before building separate `LLVMDemangle.lib`
+and `LLVMSupport.lib` pairs. The executables use ordinary object linking.
+No `--gc-ir` or replacement C++ objects are used. Four clients matched
+the complete reference output byte for byte.
+
+| Client | Output rows | Bytes |
+| --- | ---: | ---: |
+| APInt, StringRef, UTF | 70,658 | 784,537 |
+| Containers | 2,561 | 36,934 |
+| JSON | 592 | 24,466 |
+| [Stack, CAS, regex and APFloat](../tests/llvm-archive.cpp) | 256 | 8,742 |
+| Total | 74,067 | 854,679 |
+
+The unmodified `llvm-undname` tool matched cl in 16 invocations.
+These include 1,296 Microsoft symbol lines in seven modes, invalid
+symbols, help, version, stdin and raw-file checks. Each comparison
+includes the exit status, stdout and stderr. Archiving every object
+does not imply that the linker extracted every member or executed every
+code path. The GNU ABI, additional editions and other LLVM components
+require separate checks.
 
 ## Linking a closed LLVM program
 

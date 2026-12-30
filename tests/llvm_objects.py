@@ -10,6 +10,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import os
+import shutil
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 import time
@@ -21,7 +22,10 @@ from llvm_windows import TARGETS, checksum
 
 
 def project(root, build, component):
-    project_file = build / "lib" / component / ("LLVM" + component + ".vcxproj")
+    if component.startswith("llvm-"):
+        project_file = build / "tools" / component / (component + ".vcxproj")
+    else:
+        project_file = build / "lib" / component / ("LLVM" + component + ".vcxproj")
     tree = ElementTree.parse(project_file)
     groups = [item for item in tree.findall(".//{*}ItemDefinitionGroup")
               if "'Release|x64'" in item.get("Condition", "")]
@@ -48,6 +52,46 @@ def project(root, build, component):
     return project_file, includes, definitions, files
 
 
+def object_command(driver, target, year, opt, includes, macros, sdk, path, obj, *,
+                   c_compiler=None, gnu_atomics=False):
+    as_c = path.suffix == ".c" and (target == "cl" or c_compiler == "cl")
+    if target == "cl" or as_c:
+        flags = ["cl", "/nologo", "/utf-8", "/permissive-", "/MD", "/GR-",
+                 "/Od" if opt == 0 else "/O2"]
+        flags.extend("/I" + str(i) for i in includes)
+        flags.extend("/D" + m for m in macros)
+        mode = "/TC" if as_c else "/std:c++20"
+        return [*flags, mode, "/c", str(path), "/Fo" + str(obj)], "C" if as_c else "C++"
+    flags = [str(driver), "--target=" + target, f"-std=c++{year}", f"-O{opt}"]
+    flags.extend("-I" + str(i) for i in includes)
+    flags.extend("-D" + m for m in macros)
+    flags.extend(sdk)
+    if gnu_atomics:
+        # Select the upstream implementation using __sync_* without
+        # impersonating GCC or changing any LLVM source.
+        flags.append("-DGNU_ATOMICS=1")
+    return [*flags, "-c", str(path), "-o", str(obj)], "C++"
+
+
+def amd64_object(path):
+    with path.open("rb") as stream:
+        header = stream.read(20)
+    if len(header) != 20:
+        return False
+    # Anonymous bigobj headers carry the machine after the two signatures
+    # and version. Ordinary COFF headers begin with the machine.
+    if header[:6] == b"\0\0\xff\xff\x02\0":
+        return header[6:8] == b"\x64\x86"
+    return header[:2] == b"\x64\x86"
+
+
+def cl_identity():
+    path = shutil.which("cl.exe")
+    if not path:
+        raise ValueError("cl.exe is unavailable in this Developer Shell")
+    return checksum(Path(path))
+
+
 def translate(command, work, source, obj):
     result = {"source": str(source), "sha256": checksum(source), "arguments": command}
     start = time.monotonic()
@@ -60,6 +104,8 @@ def translate(command, work, source, obj):
             result["status"] = "FAIL"
         elif not obj.is_file() or not obj.stat().st_size:
             result.update(status="ERROR", error="no object produced")
+        elif not amd64_object(obj):
+            result.update(status="ERROR", error="expected an AMD64 COFF object")
         else:
             result.update(status="PASS", object_sha256=checksum(obj))
     except (OSError, TimeoutExpired) as error:
@@ -100,6 +146,10 @@ def run(args, work):
     reference = args.target == "cl"
     sdk = sdk_flags(args.target) if args.windows_sdk else []
     report["sdk_flags"] = sdk
+    driver = None
+    report.update(gnu_atomics=args.gnu_atomics, c_compiler=args.c_compiler)
+    if reference or args.c_compiler:
+        report["cl"] = cl_identity()
     if not reference:
         driver = (args.bin / "cfcpp.exe").resolve(strict=True)
         report["compiler"] = checksum(driver)
@@ -107,27 +157,13 @@ def run(args, work):
         proj, includes, macros, files = project(source, build, component)
         report["projects"][component] = checksum(proj)
         counts = Counter()
-        if reference:
-            flags = ["cl", "/nologo", "/utf-8", "/permissive-", "/MD", "/GR-",
-                     "/Od" if args.opt == 0 else "/O2"]
-            flags.extend("/I" + str(i) for i in includes)
-            flags.extend("/D" + m for m in macros)
-        else:
-            flags = [str(driver), "--target=" + args.target, f"-std=c++{args.standard}",
-                     f"-O{args.opt}"]
-            flags.extend("-I" + str(i) for i in includes)
-            flags.extend("-D" + m for m in macros)
-            flags.extend(sdk)
         for index, path in enumerate(files, 1):
             obj = work / f"{component}-{index}-{path.name}.obj"
-            is_c = path.suffix == ".c"
-            if reference:
-                mode = ["/TC"] if is_c else ["/std:c++20"]
-                command = [*flags, *mode, "/c", str(path), "/Fo" + str(obj)]
-            else:
-                command = [*flags, "-c", str(path), "-o", str(obj)]
+            command, language = object_command(
+                driver, args.target, args.standard, args.opt, includes, macros, sdk,
+                path, obj, c_compiler=args.c_compiler, gnu_atomics=args.gnu_atomics)
             result = translate(command, work, path, obj)
-            result.update(component=component, language="C" if reference and is_c else "C++")
+            result.update(component=component, language=language)
             report["results"].append(result)
             counts[path.suffix, result["status"]] += 1
             print(component, index, len(files), path.name, result["status"],
@@ -150,7 +186,15 @@ def main():
     parser.add_argument("--objects", type=Path, help="keep objects in this new directory")
     parser.add_argument("--windows-sdk", action="store_true",
                         help="use the active Windows SDK and cfcpp CRT descriptor headers")
+    parser.add_argument("--c-compiler", choices=("cl",),
+                        help="compile only .c units as C with cl /TC in an MSVC ABI build")
+    parser.add_argument("--gnu-atomics", action="store_true",
+                        help="select LLVM's GNU_ATOMICS implementation with cfcpp")
     args = parser.parse_args()
+    if args.c_compiler and args.target != "x86_64-windows-msvc":
+        parser.error("--c-compiler cl requires x86_64-windows-msvc")
+    if args.gnu_atomics and args.target == "cl":
+        parser.error("--gnu-atomics is a cfcpp profile")
     if args.target == "cl" and args.windows_sdk:
         parser.error("cl already uses the SDK from the Developer Shell")
     if args.target == "cl" and args.standard != 20:
