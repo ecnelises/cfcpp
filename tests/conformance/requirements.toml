@@ -9422,3 +9422,19 @@ claim = "Preserve the separate identity of reference targets for implicitly init
 support = "partial"
 positive = ["language/reference-storage-constant", "language/reference-storage-grid"]
 boundary = ["language/reference-storage-nested-constant"]
+
+[empty-base-reference-designation]
+clause = "dcl.ref"
+claim = "Bind references to empty bases by their object identity even when the Microsoft layout gives them no storage."
+support = "partial"
+positive = ["language/empty-binding-direct", "language/empty-binding-accessor", "language/empty-binding-local", "language/empty-binding-pointer", "language/empty-binding-nested", "language/empty-binding-member", "language/empty-binding-argument", "language/empty-binding-second", "language/empty-binding-derived"]
+negative = ["diagnostics/empty-binding-past", "diagnostics/empty-binding-array-past", "diagnostics/empty-binding-null", "diagnostics/empty-binding-derived-past"]
+boundary = ["language/empty-binding-shared", "language/empty-binding-aligned", "language/empty-binding-arithmetic", "language/empty-binding-null-conversion"]
+
+[constant-reference-call-designation]
+clause = "expr.const"
+claim = "Check object designations when binding reference parameters and reference results during constant evaluation."
+support = "partial"
+positive = ["language/empty-binding-array", "language/empty-binding-row", "language/empty-binding-function"]
+negative = ["diagnostics/empty-binding-call-end", "diagnostics/empty-binding-call-null", "diagnostics/empty-binding-indirect", "diagnostics/empty-binding-call-class", "diagnostics/empty-binding-result-end", "diagnostics/empty-binding-result-null", "diagnostics/empty-binding-result-base", "diagnostics/empty-binding-converted-past"]
+boundary = ["language/empty-binding-mutable", "language/empty-binding-assignment", "language/empty-binding-conditional", "language/empty-binding-pointer-end"]

@@ -152,6 +152,11 @@ int Lower::base_conversion(Expr e, int address) {
         "__cf_downcast$" + similar_type_id(dst), ir::Ptr,
         {address, b.literal(-delta, ir::U64), b.literal(pointer, ir::Bool)});
   }
+  // A zero-sized base can occupy the end of its enclosing object.
+  // Validate the derived object before adjusting the address.
+  if (eval && src->record != dst->record)
+    external(pointer ? "__cf_base_pointer" : "__cf_bind_reference", ir::Void,
+             {address});
   auto result =
       pointer ? adjust_pointer(address, delta, src->record, dst->record)
               : subobject_address(address, src->record, delta, dst->record);
@@ -663,7 +668,8 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
         pending.push_back(temps.size());
       temps.push_back({copy, formal});
     } else
-      args.push_back(formal && formal->ref() ? place(arg) : value(arg));
+      args.push_back(formal && formal->ref() ? bind_reference(arg)
+                                             : value(arg));
   }
   // The caller owns each completed parameter until the final argument
   // has been evaluated. On MS x64 the callee then destroys the objects.

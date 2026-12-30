@@ -892,6 +892,19 @@ VM::Value VM::builtin(const string &name, const vector<Value> &args,
     value.state = ByteState(r->initialized[at]);
     return value;
   }
+  if (strict &&
+      (name == "__cf_bind_reference" || name == "__cf_base_pointer") &&
+      args.size() == 1) {
+    auto p = args.front();
+    if (!p.bits && name == "__cf_base_pointer")
+      return 0;
+    // Empty bases have no accessible bytes. Their single-object stride
+    // still distinguishes the subobject from the position after it.
+    resolve(p, 0);
+    if (p.bits == p.origin.hi && !p.origin.empty_base())
+      ub("bounds", "past-the-end pointer does not designate an object");
+    return 0;
+  }
   if (strict && name == "__cf_unknown_binding" && args.size() == 1) {
     auto [region, at] = resolve(args.front(), 0);
     if (at || region->storage != Automatic || region->writable)

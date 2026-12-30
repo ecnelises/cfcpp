@@ -350,13 +350,12 @@ Variable *Lower::static_owner(Expr e) {
   return owner;
 }
 
-// [dcl.ref] A reference must designate an object. A one-past pointer is
-// valid as an address, but not as the result of reference binding. Test
-// the dereference without narrowing the original array provenance.
+// [dcl.ref] Check the designation itself. Binding need not read the
+// object, and &ref must still participate in the original array.
 int Lower::bind_reference(Expr e) {
   int address = place(e);
   if (eval && e->type && e->type->k != K::Fn)
-    b.emit(ir::Bounds, ir::Ptr, {address}, 1);
+    external("__cf_bind_reference", ir::Void, {address});
   return address;
 }
 int Lower::owner_address(const Variable &owner) {
@@ -910,7 +909,7 @@ void Lower::statement(Expr e) {
       if (source->result->indirect_value())
         init(result_address, source->result, e->arg());
       else if (source->result->ref())
-        v = place(e->arg());
+        v = bind_reference(e->arg());
       else
         v = value(e->arg());
     }
