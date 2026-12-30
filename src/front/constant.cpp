@@ -117,7 +117,7 @@ Maybe quick(Expr e) {
         child->var->storage == Storage::Global && !child->var->thread_storage &&
         !child->var->type->ref())
       return Constant{0, child->var->symbol};
-    if (child->kind == N::Function && child->fn)
+    if (child->kind == N::Function && child->fn && child->children.empty())
       return Constant{0, child->fn->symbol};
     return {};
   }

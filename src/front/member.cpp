@@ -284,34 +284,6 @@ Expr Parser::member_address(Ty type, const string &id, Loc loc) {
   return nullptr;
 }
 
-// Only the selected address can require access, deletion checks or a
-// function body. Trying a conversion for a losing overload is harmless.
-Expr Parser::resolved_address(Expr expression, Function *function) {
-  auto loc = expression->loc;
-  if (function->implicit_object()) {
-    require_access(*function, loc, expression->access_through);
-    if (function->is_deleted)
-      diagnostic(loc, function->deleted_diagnostic(expression->text),
-                 "E.member.address");
-    if (!unevaluated)
-      require_body(function, loc);
-    auto result =
-        ctx.make(N::MemberAddress, loc, member_address_type(*function), {},
-                 expression->text);
-    result->fn = function;
-    return result;
-  }
-  if (function->is_deleted)
-    diagnostic(loc, function->deleted_diagnostic(function->name),
-               "E.overload.deleted");
-  auto result =
-      ctx.make(N::Function, loc, function->type(ty), {}, function->name);
-  result->fn = function;
-  result->access_through = expression->access_through;
-  result->lvalue = true;
-  return expression->kind == N::Function ? result : address(result, loc);
-}
-
 std::optional<int> Parser::member_delta(Ty from, Ty to,
                                         bool explicit_cast) const {
   if (!from->member() || !to->member())

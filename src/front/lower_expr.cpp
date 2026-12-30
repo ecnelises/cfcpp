@@ -315,6 +315,8 @@ int Lower::place(Expr e) {
   case N::Function:
     if (!e->fn)
       fail(e->loc, "unresolved function address");
+    if (e->fn->is_static && !e->children.empty())
+      discard(e->arg());
     return b.emit(ir::Addr, ir::Ptr, {}, 0, 0, e->fn->symbol);
   case N::MemberAccess:
     return member_place(e);

@@ -380,7 +380,7 @@ Expr Parser::named(string name, Loc loc, Record *naming) {
                              : nullptr;
     if (unqualified_id && !base)
       unqualified_calls.insert(e);
-    if (self && base) {
+    if (self && base && (!e->fn || !e->fn->is_static || is("("))) {
       auto obj = deref(id_expression(self, loc), loc);
       // The qualified call suppresses virtual dispatch. Deducing an
       // explicit object parameter still needs the original object type.
@@ -447,6 +447,38 @@ Expr Parser::project(Expr object, Variable *field, Loc loc, Record *through,
   result->xvalue = !result->lvalue;
   return result;
 }
+// Only the selected address can require access, deletion checks or a
+// function body. Trying a conversion for a losing overload is harmless.
+Expr Parser::resolved_address(Expr expression, Function *function) {
+  auto loc = expression->loc;
+  if (function->implicit_object()) {
+    require_access(*function, loc, expression->access_through);
+    if (function->is_deleted)
+      diagnostic(loc, function->deleted_diagnostic(expression->text),
+                 "E.member.address");
+    if (!unevaluated)
+      require_body(function, loc);
+    auto result =
+        ctx.make(N::MemberAddress, loc, member_address_type(*function), {},
+                 expression->text);
+    result->fn = function;
+    return result;
+  }
+  if (function->is_deleted)
+    diagnostic(loc, function->deleted_diagnostic(function->name),
+               "E.overload.deleted");
+  auto result =
+      ctx.make(N::Function, loc, function->type(ty), {}, function->name);
+  result->fn = function;
+  auto source = expression->kind == N::Address ? expression->arg() : expression;
+  result->access_through = source->access_through;
+  if (function->is_static && source->kind == N::Function &&
+      !source->children.empty() && evaluate_object(source->arg(), self))
+    result->children.push_back(source->arg());
+  result->lvalue = true;
+  return expression->kind == N::Function ? result : address(result, loc);
+}
+
 Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
                     bool read_arguments, Ty conversion, Ty qualifier) {
   if (arrow)
@@ -569,6 +601,33 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
   result->access_through = naming;
   if (read_arguments && ctx.generic.contains(qualified) && is("<"))
     explicit_template_args[result] = template_args();
+  // A single static function is already a function lvalue. Retaining
+  // an artificial overload set here would make auto and forwarding
+  // references depend on a target type that does not exist yet.
+  if (!assignment && !is("(")) {
+    auto limit = definition_epoch();
+    Function *selected = nullptr;
+    if (!visible_template(qualified, limit)) {
+      auto set = visible_functions(qualified, limit);
+      if (set.size() == 1 && set.front()->is_static && eligible(set.front()))
+        selected = set.front();
+    } else if (explicit_address(result))
+      selected = select_address(result);
+    if (selected && selected->is_static) {
+      require_access(*selected, loc, naming);
+      if (selected->is_deleted)
+        diagnostic(loc, selected->deleted_diagnostic(qualified),
+                   "E.overload.deleted");
+      if (selected->result->placeholder())
+        require_body(selected, loc);
+      is_noexcept(selected);
+      result->fn = selected;
+      result->type = selected->type(ty);
+      result->lvalue = true;
+      if (!evaluate_object(object, self))
+        result->children.clear();
+    }
+  }
   return result;
 }
 void OverloadProbe::exclude(const vector<LookupExclusion> &items, bool adl) {

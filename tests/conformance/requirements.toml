@@ -7944,3 +7944,43 @@ support = "partial"
 positive = ["templates/overload-deduction-leading-const", "templates/overload-deduction-trailing-const", "templates/overload-deduction-leading-trailing", "templates/overload-deduction-const-pointer-parameter", "templates/overload-deduction-const-pointee", "templates/overload-deduction-two-level-cv", "templates/overload-deduction-const-reference", "templates/overload-deduction-fixed-const", "templates/overload-deduction-fixed-pointer"]
 negative = ["diagnostics/overload-deduction-missing-pointee", "diagnostics/overload-deduction-missing-ref"]
 boundary = ["templates/overload-deduction-fixed-const-ref", "templates/overload-deduction-nested-pointer"]
+
+[static-function-expression-deduction]
+clause = "temp.deduct.call"
+claim = "Expose the type of a single static member function named through an object before deduction of a forwarding, reference or value parameter."
+support = "partial"
+positive = ["language/static-function-expression-inherited-context", "language/static-function-expression-this-pointer", "language/static-function-expression-this-object", "language/static-function-expression-address", "language/static-function-expression-arrow-address", "language/static-function-expression-qualified", "language/static-function-expression-by-value", "language/static-function-expression-by-reference"]
+negative = ["diagnostics/static-function-expression-overload", "diagnostics/static-function-expression-overloaded-address", "diagnostics/static-function-expression-generic", "diagnostics/static-function-expression-nonstatic"]
+boundary = ["language/static-function-expression-template-id", "language/static-function-expression-constrained"]
+
+[static-function-expression-constructor]
+clause = "class.conv.ctor"
+claim = "Deduce the converting constructor template for a function wrapper from a static class member during implicit and direct construction."
+support = "partial"
+positive = ["language/static-function-expression-wrapper", "language/static-function-expression-wrapper-arrow", "language/static-function-expression-wrapper-object", "language/static-function-expression-wrapper-address", "language/static-function-expression-wrapper-address-this", "language/static-function-expression-wrapper-qualified", "language/static-function-expression-wrapper-inherited", "language/static-function-expression-wrapper-hiding", "language/static-function-expression-wrapper-lambda", "language/static-function-expression-wrapper-qualification", "language/static-function-expression-wrapper-instantiated", "language/static-function-expression-wrapper-private"]
+negative = ["diagnostics/static-function-expression-wrapper-denied", "diagnostics/static-function-expression-wrapper-using", "diagnostics/static-function-expression-wrapper-deleted"]
+boundary = ["language/static-function-expression-wrapper-plain", "language/static-function-expression-wrapper-list"]
+
+[static-function-expression-placeholder]
+clause = "dcl.spec.auto"
+claim = "Deduce a function reference or a decayed pointer for a placeholder initialized by a static member access expression."
+support = "partial"
+positive = ["language/static-function-expression-auto", "language/static-function-expression-auto-object", "language/static-function-expression-auto-address", "language/static-function-expression-auto-arrow", "language/static-function-expression-auto-reference", "language/static-function-expression-auto-result", "language/static-function-expression-member-result", "language/static-function-expression-exception-spec"]
+negative = ["diagnostics/static-function-expression-auto-ambiguous", "diagnostics/static-function-expression-auto-ref-ambiguous", "diagnostics/static-function-expression-auto-private", "diagnostics/static-function-expression-auto-deleted", "diagnostics/static-function-expression-auto-nonstatic", "diagnostics/static-function-expression-auto-unsatisfied", "diagnostics/static-function-expression-auto-private-base"]
+boundary = ["language/static-function-expression-requirement", "language/static-function-expression-private-requirement"]
+
+[static-function-expression-evaluation]
+clause = "expr.ref"
+claim = "Evaluate the object of a static function access exactly once when selecting an address, binding a reference or passing the function as an argument."
+support = "partial"
+positive = ["language/static-function-expression-pointer", "language/static-function-expression-address-object", "language/static-function-expression-arrow", "language/static-function-expression-reference", "language/static-function-expression-overload-reference", "language/static-function-expression-deduced", "language/static-function-expression-deduced-address", "language/static-function-expression-deduced-reference", "language/static-function-expression-callback", "language/static-function-expression-forwarding", "language/static-function-expression-direct", "language/static-function-expression-argument", "language/static-function-expression-argument-arrow", "language/static-function-expression-argument-address", "language/static-function-expression-argument-qualified", "language/static-function-expression-argument-base", "language/static-function-expression-argument-reference", "language/static-function-expression-argument-cast", "language/static-function-expression-argument-paren", "language/static-function-expression-repeated", "language/static-function-expression-conditional"]
+negative = ["diagnostics/static-function-expression-runtime-receiver"]
+boundary = ["language/static-function-expression-direct-call", "language/static-function-expression-overload-parenthesized", "language/static-function-expression-discarded", "language/static-function-expression-prvalue", "language/static-function-expression-cleanup", "language/static-function-expression-argument-lifetime", "language/static-function-expression-unevaluated"]
+
+[static-function-expression-constant]
+clause = "expr.const"
+claim = "Preserve object expression side effects when forming a constant static function pointer or reference."
+support = "partial"
+positive = ["language/static-function-expression-constant", "language/static-function-expression-constant-pointer", "language/static-function-expression-constant-reference", "language/static-function-expression-constant-address"]
+negative = ["diagnostics/static-function-expression-runtime-reference", "diagnostics/static-function-expression-runtime-address", "diagnostics/static-function-expression-runtime-fixed"]
+boundary = ["language/static-function-expression-constant-fixed"]
