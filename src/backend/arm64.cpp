@@ -380,6 +380,10 @@ struct Arm64 : Encoder {
         literal(normalize(x.imm, x.type));
         save(x.dst);
         break;
+      case FrameAddress:
+        word(0xaa1d03e9); // mov x9,x29
+        save(x.dst);
+        break;
       case Alloc: {
         int offset = frame.object[x.dst] + (x.extra > 16 ? x.extra - 16 : 0);
         if (offset < 4096)

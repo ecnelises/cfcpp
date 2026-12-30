@@ -487,6 +487,11 @@ void Module::verify() const {
         check(uint64_t(x.imm) < f.params.size() && t == f.params[x.imm],
               "parameter mismatch");
         break;
+      case FrameAddress:
+        arity(0);
+        check(t == Ptr && !x.imm && !x.extra && !x.vol,
+              "invalid frame address");
+        break;
       case Alloc:
         check(x.symbol.empty() || occupants.contains(x.symbol),
               "unknown automatic object type");

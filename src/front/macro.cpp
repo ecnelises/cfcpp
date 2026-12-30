@@ -28,9 +28,10 @@ bool special(string_view s) {
 // frontend. Keep identifiers literal as for __has_feature.
 bool builtin_expression(string_view name) {
   constexpr string_view names[] = {
-      "__builtin_addressof", "__builtin_is_constant_evaluated",
-      "__builtin_launder",   "__builtin_offsetof",
-      "__builtin_trap",      "__builtin_unreachable"};
+      "__builtin_addressof",     "__builtin_is_constant_evaluated",
+      "__builtin_frame_address", "__builtin_launder",
+      "__builtin_offsetof",      "__builtin_trap",
+      "__builtin_unreachable"};
   return std::ranges::find(names, name) != std::end(names);
 }
 // Compatibility with feature probes used by portable C++ headers.

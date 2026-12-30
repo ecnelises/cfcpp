@@ -65,8 +65,9 @@ string_view node_name(N n) {
                                           "launder",
                                           "start_lifetime",
                                           "contract",
-                                          "trap"};
-  static_assert(std::size(table) == int(N::Trap) + 1);
+                                          "trap",
+                                          "frame_address"};
+  static_assert(std::size(table) == int(N::FrameAddress) + 1);
   return table[int(n)];
 }
 static size_t last_scope(string_view name) {

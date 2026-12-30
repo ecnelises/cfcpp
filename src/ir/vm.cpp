@@ -1898,6 +1898,14 @@ void VM::execute_frame() {
     case Const:
       v = x.imm;
       break;
+    case FrameAddress:
+      if (strict)
+        error("frame address in a constant expression");
+      // One opaque address per invocation, including across suspension.
+      if (!frame.frame_address)
+        frame.frame_address = alloc(16, Automatic, false, false).bits;
+      v = pointer(frame.frame_address);
+      break;
     case Alloc:
       if (slots[x.dst] && memory.contains(slots[x.dst]))
         release(slots[x.dst]);

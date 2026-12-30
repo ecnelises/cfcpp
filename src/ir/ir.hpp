@@ -105,11 +105,12 @@ enum Op {
   // A Microsoft x64 leaf thunk. Adjust a pointer parameter by imm and
   // transfer all arguments, including the unnamed ones, to symbol.
   AdjustThis,
-  Trap
+  Trap,
+  FrameAddress
 };
 string_view name(Op op);
 Op parse_op(string_view s);
-inline bool terminal(Op op) { return op >= Jump; }
+inline bool terminal(Op op) { return op >= Jump && op <= Trap; }
 inline bool atomic(Op op) { return op >= AtomicLoad && op <= AtomicFence; }
 inline bool binary(Op op) { return op >= Add && op <= Ge; }
 inline bool comparison(Op op) { return op >= Eq && op <= Ge; }

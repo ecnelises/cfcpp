@@ -209,6 +209,9 @@ struct Body : Buffer {
       case Addr:
         literal(Ptr, writer.address(x.symbol, x.loc));
         break;
+      case FrameAddress:
+        indexed(0x20, base);
+        break;
       case Alloc:
         indexed(0x20, base);
         literal(Ptr, offsets.at(x.dst) + (x.extra > 16 ? x.extra - 16 : 0));
@@ -343,6 +346,10 @@ struct Body : Buffer {
   string emit() {
     if (fn.variadic)
       unsupported("variadic WebAssembly definition '" + fn.name + "'");
+    // Reserve a distinct frame address even in a leaf with no locals.
+    if (std::ranges::any_of(fn.code,
+                            [](const Inst &x) { return x.op == FrameAddress; }))
+      frame = 16;
     for (auto &x : fn.code)
       if (x.op == Alloc) {
         offsets[x.dst] = frame;

@@ -449,6 +449,10 @@ struct RV64 : Encoder {
         literal(a, normalize(x.imm, x.type));
         save(x.dst);
         break;
+      case FrameAddress:
+        i(a, fp, 0);
+        save(x.dst);
+        break;
       case Alloc: {
         int offset = frame.object[x.dst] + (x.extra > 16 ? x.extra - 16 : 0);
         add_offset(a, sp, offset);

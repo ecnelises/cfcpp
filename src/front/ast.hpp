@@ -245,7 +245,8 @@ enum class N {
   Launder,
   StartLifetime,
   Contract,
-  Trap
+  Trap,
+  FrameAddress
 };
 string_view node_name(N n);
 // [temp.dep.expr] A cast can be a no-op after substitution, and a

@@ -588,6 +588,10 @@ struct X64 : Encoder {
         literal(normalize(x.imm, x.type));
         save(x.dst);
         break;
+      case FrameAddress:
+        bytes({0x48, 0x89, 0xe8}); // mov rax,rbp
+        save(x.dst);
+        break;
       case Alloc: {
         int offset = frame.object[x.dst] + (x.extra > 16 ? x.extra - 16 : 0);
         bytes({0x48, 0x8d});

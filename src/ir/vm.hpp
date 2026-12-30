@@ -175,6 +175,7 @@ class VM {
     vector<uint64_t> slots;
     const vector<string> *variadic_types;
     Value argument_block;
+    uint64_t frame_address = 0;
     int destination;
     uint64_t serial;
     size_t pc = 0;

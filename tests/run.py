@@ -269,6 +269,63 @@ class Driver(unittest.TestCase):
         result = json.loads(tool("vm", "--json", "-", input=optimized))
         self.assertEqual((result["result"], result["stdout"], result["stderr"]), (0, expected, ""))
 
+    def test_current_frame_address(self):
+        source = """
+#if !__has_builtin(__builtin_frame_address)
+#error missing probe
+#endif
+int inspect(void *parent, int depth) {
+    void *p = __builtin_frame_address(1 - 1);
+    if (!p || p == parent || p != __builtin_frame_address(0)) return 1;
+    if (depth && inspect(p, depth - 1) != 42) return 2;
+    return p == __builtin_frame_address(0) ? 42 : 3;
+}
+int main() { return inspect(__builtin_frame_address(0), 4); }
+"""
+        source_ir = tool("fe", "--target=vm", "-", input=source)
+        module = json.loads(source_ir)
+        instruction = next(i for f in module["functions"] for i in f["code"]
+                           if i["op"] == "frame_address")
+        self.assertEqual(instruction["type"], "ptr")
+        for level in ("-O0", "-O2"):
+            optimized = tool("opt", level, "-", input=source_ir)
+            result = json.loads(tool("vm", "--json", "-", input=optimized))
+            self.assertEqual(result["result"], 42)
+        instruction["type"] = "i32"
+        error = tool("opt", "--verify", "-", input=json.dumps(module), ok=False)
+        self.assertIn("invalid frame address", error)
+        for operand in ("n", "1", "-1", "0.0"):
+            bad = "void *bad(int n) { return __builtin_frame_address(" + operand + "); }"
+            err = tool("", "--json", "-fsyntax-only", "-", input=bad, ok=False)
+            self.assertEqual(json.loads(err)["code"], "E.builtin.frame")
+        err = tool("", "--json", "-fsyntax-only", "-", ok=False,
+                   input="constexpr void *p = __builtin_frame_address(0);")
+        self.assertEqual(json.loads(err)["code"], "E.constexpr")
+
+        host = json.loads(tool("", "--version", "--json"))["host"]
+        hosts = ("x86_64-windows-gnu", "x86_64-windows-msvc") if host in (
+            "x86_64-windows-gnu", "x86_64-windows-msvc") else (host,)
+        with tempfile.TemporaryDirectory() as tmp:
+            for target in tool("", "--list-targets").splitlines():
+                if target == "vm":
+                    continue
+                with self.subTest(target=target):
+                    flag = "--target=" + target
+                    if target == "wasm64":
+                        path = Path(tmp) / "frame.wasm"
+                        tool("", flag, "-O2", "-", "-o", path, input=source)
+                        self.assertEqual(path.read_bytes()[:4], b"\0asm")
+                        continue
+                    if target not in hosts:
+                        tool("", flag, "-O2", "-c", "-", "-o", Path(tmp) / (target + ".o"),
+                             input=source)
+                        continue
+                    for opt in ("-O0", "-O2"):
+                        program = Path(tmp) / (target + opt + (".exe" if os.name == "nt" else ""))
+                        tool("", flag, opt, "-", "-o", program, input=source)
+                        result = subprocess.run([program], capture_output=True, timeout=TOOL_TIMEOUT)
+                        self.assertEqual(result.returncode, 42, result.stderr)
+
     def test_postfix_after_builtin(self):
         source = """struct Item { int n; };
 int main() {

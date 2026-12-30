@@ -678,6 +678,20 @@ Expr Parser::primary() {
     need(")");
     return ctx.make(N::Trap, t.loc, ty[K::Void], {cond}, "precondition");
   }
+  if (take("__builtin_frame_address")) {
+    need("(");
+    auto level = expression(2);
+    need(")");
+    if (!level->type || !level->type->integral())
+      diagnostic(t.loc, "frame level must be an integer constant",
+                 "E.builtin.frame");
+    auto depth = try_constant(ctx, level);
+    if (!depth || !depth->address.empty() || depth->bits != 0)
+      diagnostic(t.loc,
+                 "only the current frame (constant level zero) is supported",
+                 "E.builtin.frame");
+    return ctx.make(N::FrameAddress, t.loc, ty.ptr(ty[K::Void]));
+  }
   if (take("__builtin_is_constant_evaluated")) {
     need("(");
     need(")");

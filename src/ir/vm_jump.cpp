@@ -24,6 +24,8 @@ void VM::leave_frame(bool jumping) {
     sequences.erase(block);
     release(block);
   }
+  if (frame.frame_address)
+    release(frame.frame_address);
   for (auto p : frame.slots)
     if (p && memory.contains(p))
       release(p);

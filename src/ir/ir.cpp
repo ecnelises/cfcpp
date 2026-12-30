@@ -73,8 +73,10 @@ constexpr string_view ops[] = {"nop",
                                "ret",
                                "restore_context",
                                "adjust_this",
-                               "trap"};
-static_assert(std::size(types) == F64 + 1 && std::size(ops) == Trap + 1);
+                               "trap",
+                               "frame_address"};
+static_assert(std::size(types) == F64 + 1 &&
+              std::size(ops) == FrameAddress + 1);
 bool flag(const Json &node, string_view key) {
   auto &v = node.get(key);
   return !v.null() && v.boolean();
@@ -113,7 +115,7 @@ Type parse_type(string_view s) {
   fail({}, "unknown IR type '" + string(s) + "'", "E.ir");
 }
 Op parse_op(string_view s) {
-  for (int i = 0; i <= Trap; ++i)
+  for (int i = 0; i <= FrameAddress; ++i)
     if (ops[i] == s)
       return Op(i);
   fail({}, "unknown IR operation '" + string(s) + "'", "E.ir");

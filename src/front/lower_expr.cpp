@@ -875,6 +875,8 @@ int Lower::value(Expr e) {
   }
   case N::IsConstant:
     return b.literal(eval, ir::Bool);
+  case N::FrameAddress:
+    return b.emit(ir::FrameAddress, ir::Ptr);
   case N::Name:
     if (e->var->folded)
       return value(e->var->folded);
