@@ -75,6 +75,12 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
         name == "Zc:wchar_t" || name == "Zc:preprocessor" || name == "MD" ||
         name == "GR")
       continue; // Already the behavior of this driver and runtime.
+    if (name == "Gy" || name == "Gy-" || name == "Gw" || name == "Gw-") {
+      string prefix = name.ends_with('-') ? "-fno-" : "-f";
+      out.push_back(prefix +
+                    (name[1] == 'y' ? "function-sections" : "data-sections"));
+      continue;
+    }
     if (name == "Zl") {
       opt.omit_default_libraries = true;
       out.push_back("-D_VC_NODEFAULTLIB=1");

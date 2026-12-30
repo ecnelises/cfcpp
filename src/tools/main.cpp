@@ -74,6 +74,7 @@ string usage() {
   --target=wasm64  emit a freestanding WebAssembly Memory64 module
   --emit-ast  --emit-ir  --run  --target=vm  --entry=name  --arg=number
   --gc-ir [--keep-symbol=name]  keep definitions reachable from the program entry
+  -ffunction-sections  -fdata-sections  package individual COFF definitions
   -fsyntax-only  --tokens  --scan-deps  -D key=value  -U key
   -include file  -I dir  -isystem dir  -idirafter dir  -nostdinc
   --sysroot=dir  --resource-dir=dir  --ld=path  -ffreestanding  -nostdlib
@@ -253,6 +254,10 @@ Result<void> Options::parse(int count, char **raw) {
         return failure("expected a .cfodr output file");
       odr_output = value();
       export_definitions = true;
+    } else if (a == "-ffunction-sections" || a == "-fno-function-sections") {
+      function_sections = a == "-ffunction-sections";
+    } else if (a == "-fdata-sections" || a == "-fno-data-sections") {
+      data_sections = a == "-fdata-sections";
     } else if (a == "--gc-ir") {
       gc_ir = true;
     } else if (a.starts_with("--keep-symbol=")) {

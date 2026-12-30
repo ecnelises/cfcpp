@@ -59,6 +59,7 @@ struct Options : CompileRequest {
   vector<string> link;
   string linker;
   bool gc_ir = false;
+  bool function_sections = false, data_sections = false;
   vector<string> keep_symbols;
   fs::path windows_imports;
   string windows_manifest;

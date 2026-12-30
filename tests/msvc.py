@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 from backend import large_coff
-from windows import run
+from windows import check_startup, run
 
 
 # An executable or DLL can still be mapped briefly after the child exits.
@@ -170,6 +170,55 @@ def check_standalone_objects(compiler, reference, librarian):
             exe = executable("tls")
             run(reference, "/nologo", "tls.obj", *libs, "/Fe" + exe.name)
             run(exe, expected=42)
+
+
+def check_definition_sections(compiler, reference):
+    # An unreferenced definition and its associated unwind data can disappear.
+    # The live function still calls a local helper and follows a data relocation.
+    with tempfile.TemporaryDirectory(prefix="cfcpp sections ") as tmp, chdir(tmp):
+        Path("client.cpp").write_text('extern "C" int cf_probe(); int main(){return cf_probe();}\n')
+        Path("defs.cpp").write_text("""
+extern "C" {
+int cf_live = 10, cf_dead = 15;
+static int local = 9;
+int *cf_ref = &cf_live;
+static int helper() { return ++local; }
+int cf_unused() { return ++cf_dead; }
+int cf_probe() { return helper() + *cf_ref + 22; }
+}
+""")
+        run(reference, "/nologo", "/c", "/MD", "client.cpp")
+        for flags in (["--target=x86_64-windows-gnu", "-ffunction-sections", "-fdata-sections"],
+                      ["--target=x86_64-windows-msvc", "-ffunction-sections", "-fdata-sections"],
+                      ["--driver-mode=cl", "/Gy", "/Gw"]):
+            cl = "--driver-mode=cl" in flags
+            compile_flags = ["/c", "/Fodefs.obj"] if cl else ["-c", "-o", "defs.obj"]
+            run(compiler, *flags, *compile_flags, "defs.cpp")
+            for ref in ("REF", "NOREF"):
+                exe = executable("sections")
+                run(reference, "/nologo", "/Fe" + exe.name, "defs.obj", "client.obj",
+                    "/link", "/INCREMENTAL:NO", "/OPT:" + ref, "/MAP:defs.map")
+                run(exe, expected=42)
+                names = Path("defs.map").read_bytes().split()
+                assert all(n in names for n in (b"cf_probe", b"cf_ref", b"cf_live")), flags
+                for name in (b"cf_unused", b"cf_dead"):
+                    assert (name in names) == (ref == "NOREF"), (flags, ref, name)
+
+            # A separately compiled duplicate must still be a link error.
+            for decl in ("int cf_probe() { return 1; }", "int cf_live = 11;"):
+                Path("duplicate.cpp").write_text('extern "C" { ' + decl + ' }\n')
+                run(reference, "/nologo", "/c", "/MD", "duplicate.cpp")
+                result = subprocess.run([reference, "/nologo", "client.obj", "defs.obj",
+                                         "duplicate.obj", "/link", "/INCREMENTAL:NO", "/OPT:REF"],
+                                        capture_output=True, timeout=60)
+                assert result.returncode and b"LNK2005" in result.stdout + result.stderr, result
+            if cl:
+                run(compiler, "--driver-mode=cl", *compile_flags, "defs.cpp")
+                baseline = Path("defs.obj").read_bytes()
+                run(compiler, *flags, "/Gy-", "/Gw-", *compile_flags, "defs.cpp")
+                assert Path("defs.obj").read_bytes() == baseline
+            else:
+                check_startup(compiler, executable("ordered"), *flags)
 
 
 def check_bigobj(compiler, reference):
@@ -631,6 +680,7 @@ if __name__ == "__main__":
     print("8 mixed x64 module linkage executions passed")
     check_module_imports(args.compiler.resolve(), args.reference)
     print("72 mixed x64 named module executions passed")
+    check_definition_sections(args.compiler.resolve(), args.reference)
     check_bigobj(args.compiler.resolve(), args.reference)
     print("5 mixed x64 large COFF executions passed")
     check_library_fallback(args.compiler.resolve(), args.reference, args.lib)

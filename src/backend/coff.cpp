@@ -40,10 +40,13 @@ constexpr string_view names[] = {".text",    ".rdata",   ".data",    ".CRT$XCU",
                                  ".tls$ZZZ", ".CRT$XCA", ".CRT$XCZ", ".CRT$XPA",
                                  ".CRT$XPZ", ".CRT$XLB", ".CRT$XDU"};
 static_assert(std::size(names) == Undefined);
+// IMAGE_AUX_SYMBOL.Selection. Strong definitions must still conflict
+// across translation units when packaged for linker garbage collection.
+enum class Selection : uint8_t { Regular, NoDuplicates, Any, Associative = 5 };
 struct Part {
   Section section;
   Segment segment;
-  bool comdat = false;
+  Selection selection = Selection::Regular;
   uint32_t align = 16;
   string_view name = names[section];
   int associated = 0;
@@ -93,9 +96,9 @@ void unwind_info(Segment &out, X64Unwind frame) {
   out.u8(0x50); // UWOP_PUSH_NONVOL RBP
   out.align(4);
 }
-// IMAGE_COMDAT_SELECT_ANY applies to an entire section. Give each weak
-// definition its own contribution and rebase both the symbols and fixups.
-// Keep all the startup hooks, including those without named definitions.
+// A COFF selection applies to an entire section. Give each packaged
+// definition its own contribution and rebase both symbols and fixups.
+// Keep startup hooks, TLS templates and their ordered boundaries intact.
 struct Layout {
   vector<Part> parts;
   std::unordered_map<string, Location> locations;
@@ -107,12 +110,13 @@ struct Layout {
       if (s.section == Text && im.unwind.contains(s.offset))
         groups[locations.at(s.name).section].push_back(&s);
     for (auto &[text, functions] : groups) {
-      // Discard both tables with a discarded copy of an inline function.
-      bool weak = parts[text - 1].comdat;
-      int parent = weak ? text : 0;
+      // Associate both tables with the corresponding text contribution.
+      bool packaged = parts[text - 1].selection != Selection::Regular;
+      int parent = packaged ? text : 0;
+      auto selection = packaged ? Selection::Associative : Selection::Regular;
       int records = int(parts.size()) + 1;
-      Part xdata{RoData, {}, weak, 4, ".xdata", parent};
-      Part pdata{RoData, {}, weak, 4, ".pdata", parent};
+      Part xdata{RoData, {}, selection, 4, ".xdata", parent};
+      Part pdata{RoData, {}, selection, 4, ".pdata", parent};
       std::ranges::sort(functions, {}, &Symbol::offset);
       for (auto s : functions) {
         auto begin = locations.at(s->name).offset;
@@ -133,12 +137,16 @@ struct Layout {
         continue;
       uint32_t sec_align = std::max<uint32_t>(16, source.max_align);
       int primary = int(parts.size());
-      parts.push_back({section, {}, false, sec_align});
+      parts.push_back({section, {}, Selection::Regular, sec_align});
+      bool split =
+          (section == Text && im.function_sections) ||
+          ((section == Writable || section == RoData) && im.data_sections);
       vector<const Symbol *> items;
       for (auto &sym : im.symbols)
         if (sym.section == section)
           items.push_back(&sym);
-      if (std::ranges::none_of(items, [](auto s) { return s->weak; })) {
+      if (!split &&
+          std::ranges::none_of(items, [](auto s) { return s->weak; })) {
         parts.back().segment = source;
         for (auto s : items)
           locations[s->name] = {primary + 1, s->offset};
@@ -150,9 +158,10 @@ struct Layout {
       auto it = refs.begin();
       for (auto sym : items) {
         int index = primary;
-        if (sym->weak) {
+        if (sym->weak || split) {
           index = int(parts.size());
-          parts.push_back({section, {}, true, sec_align});
+          auto selection = sym->weak ? Selection::Any : Selection::NoDuplicates;
+          parts.push_back({section, {}, selection, sec_align});
         }
         auto &dst = parts[index].segment;
         dst.align(parts[index].align);
@@ -172,7 +181,7 @@ struct Layout {
     }
     unwind(im);
     if (!im.directives.empty()) {
-      parts.push_back({RoData, {}, false, 1, ".drectve"});
+      parts.push_back({RoData, {}, Selection::Regular, 1, ".drectve"});
       parts.back().segment.data = im.directives;
     }
     // Bytes::pos limits the complete object to 2 GiB, including the
@@ -236,7 +245,7 @@ string coff(const Image &im) {
   vector<uint32_t> section_symbols(count + 1);
   for (int i = 0; i < count; ++i) {
     auto &part = layout.parts[i];
-    if (!part.comdat &&
+    if (part.selection == Selection::Regular &&
         (im.unwind.empty() || (part.section != Text && part.name != ".xdata")))
       continue;
     auto &s = part.segment;
@@ -250,7 +259,7 @@ string coff(const Image &im) {
     // opposite sides of Selection even in an IMAGE_AUX_SYMBOL_EX.
     int parent = part.associated ? part.associated : i + 1;
     symbols.u16(uint16_t(parent));
-    symbols.u8(part.associated ? 5 : part.comdat ? 2 : 0); // ASSOCIATIVE / ANY
+    symbols.u8(uint8_t(part.selection));
     symbols.u8(0);
     symbols.u16(uint16_t(parent >> 16));
     if (big)
@@ -327,7 +336,7 @@ string coff(const Image &im) {
       flags = 0x40400040;
     if (part.name == ".drectve")
       flags = align_bits | 0xa00; // IMAGE_SCN_LNK_INFO | IMAGE_SCN_LNK_REMOVE
-    if (part.comdat)
+    if (part.selection != Selection::Regular)
       flags |= 0x00001000;
     hdr.u32(flags | (overflow ? 0x01000000 : 0));
     out.data.replace(headers + 40 * i, 40, hdr.data);

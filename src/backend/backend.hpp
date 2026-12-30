@@ -102,7 +102,7 @@ struct Segment : Bytes {
   }
 };
 // Windows x64 uses a saved RBP followed by one fixed allocation.
-// Keep code offsets here until the writer splits weak text sections.
+// Keep code offsets here until the writer splits text sections.
 struct X64Unwind {
   uint32_t prolog;
   uint32_t allocation;
@@ -121,6 +121,7 @@ struct Image {
   std::set<string> dll_imports;
   string directives;
   bool listing = false;
+  bool function_sections = false, data_sections = false;
   void finish();
   string object() const;
   string assembly() const;

@@ -275,6 +275,54 @@ def make_suite(tool, loop):
                     error = tool("opt", "--verify", "-", input=json.dumps(bad), ok=False)
                     self.assertIn("vectorcall", error)
 
+        def test_coff_definition_sections(self):
+            # Number of contributions, COFF selection policy and unwind associations.
+            code = [dict(op="const", type="i32", id=1, imm=42), dict(op="ret", args=[1])]
+            fn = {"return": "i32", "params": [], "code": code}
+            functions = [dict(fn, name="exported"), dict(fn, name="internal", local=True),
+                         dict(fn, name="shared", weak=True)]
+            data = [dict(name="global", bytes="01", align=1),
+                    dict(name="private", bytes="02", align=1, readonly=True, local=True),
+                    dict(name="common", bytes="03", align=1, weak=True)]
+            f, d = "-ffunction-sections", "-fdata-sections"
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "group.obj"
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc", "aarch64-windows"):
+                    module = json.dumps(dict(format="cfcpp.ir/1", target=target,
+                                             functions=functions, data=data))
+                    for flags, text, globals_ in (([f], 2, 0), ([d], 0, 2), ([d, f], 2, 2),
+                                                  ([f, d, "-fno-function-sections",
+                                                    "-fno-data-sections"], 0, 0)):
+                        with self.subTest(target=target, flags=flags):
+                            tool("codegen", *flags, "-o", obj, input=module)
+                            image = obj.read_bytes()
+                            start, count = struct.unpack_from("<II", image, 8)
+                            selections = {}
+                            index = 0
+                            while index < count:
+                                pos = start + 18 * index
+                                section, kind, aux = struct.unpack_from("<H2xBB", image, pos+12)
+                                if kind == 3 and aux == 1:
+                                    name = image[pos:pos+8].rstrip(b"\0")
+                                    parent, policy = struct.unpack_from("<HB", image, pos+18+12)
+                                    selections[section] = (name, parent, policy)
+                                index += 1 + aux
+                            strong = [name for name, _, sel in selections.values() if sel == 1]
+                            self.assertEqual(strong.count(b".text"), text)
+                            self.assertEqual(strong.count(b".data") + strong.count(b".rdata"), globals_)
+                            self.assertCountEqual([n for n, _, s in selections.values() if s == 2],
+                                                  [b".text", b".data"])
+                            if target.startswith("x86_64"):
+                                self.check_unwind(image, [16, 16, 16])
+                                for number, (name, _, policy) in selections.items():
+                                    if name == b".text" and policy in (1, 2):
+                                        linked = [n for n, parent, sel in selections.values()
+                                                  if sel == 5 and parent == number]
+                                        self.assertCountEqual(linked, [b".pdata", b".xdata"])
+                error = tool("", "--target=x86_64-windows-msvc", "-S", f, "-", "-o", "-",
+                             input="int answer() { return 42; }", ok=False)
+                self.assertIn("E.driver.sections", error)
+
         def test_coff_library_fallback(self):
             normal = {"name": "ordinary", "weak": True, "params": [], "return": "void",
                       "code": [dict(op="ret")]}
@@ -708,7 +756,7 @@ int apply(Owner *object, int (Owner::*member)() const) {
             # Cover a saved RBP alone, both sides of the 128 and 512K
             # encoding thresholds and a probed frame in a separate COMDAT.
             functions = []
-            for size in (0, 120, 136, 4088, 524264, 524280):
+            for size in (0, 8, 120, 136, 4088, 524264, 524280):
                 code = []
                 if size:
                     code.append(dict(op="alloc", type="ptr", id=1, imm=size, extra=16))
@@ -720,13 +768,13 @@ int apply(Owner *object, int (Owner::*member)() const) {
                     source = json.dumps(dict(format="cfcpp.ir/1", target=target, functions=functions))
                     obj = Path(tmp) / "frames.obj"
                     tool("codegen", "-o", obj, input=source)
-                    self.check_unwind(obj.read_bytes())
+                    self.check_unwind(obj.read_bytes(), [0, 16, 128, 144, 4096, 524272, 524288])
                     listing = tool("codegen", "-S", "-o", "-", input=source)
                     for directive in (".seh_proc ", ".seh_pushreg ", ".seh_endprologue", ".seh_endproc"):
                         self.assertEqual(listing.count(directive), len(functions))
                     self.assertIn(".seh_stackalloc 524288", listing)
 
-        def check_unwind(self, data):
+        def check_unwind(self, data, expected):
             count, symbols = struct.unpack_from("<H4xI", data, 2)
             sections = {}
             for i in range(count):
@@ -768,9 +816,12 @@ int apply(Owner *object, int (Owner::*member)() const) {
                         else:
                             self.assertEqual((slots, info[5]), (4, 17))
                             allocation = int.from_bytes(info[6:10], "little")
-                        self.assertEqual(int.from_bytes(code[prolog-4:prolog], "little"), allocation)
+                        width = 1 if allocation < 128 else 4
+                        at = prolog - width
+                        self.assertEqual(code[at-3:at], b"\x48\x83\xec" if width == 1 else b"\x48\x81\xec")
+                        self.assertEqual(int.from_bytes(code[at:prolog], "little"), allocation)
                     allocations.append(allocation)
-            self.assertEqual(sorted(allocations), [0, 128, 144, 4096, 524272, 524288])
+            self.assertEqual(sorted(allocations), expected)
 
         @unittest.skipUnless(importlib.util.find_spec("unicorn"), "needs unicorn")
         def test_thread_callbacks(self):

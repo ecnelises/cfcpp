@@ -225,6 +225,16 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
                         const vector<string> &objects) {
   Target t = modules.empty() ? opt.target : modules.front().target;
   auto path = native_output(opt, t);
+  if ((opt.function_sections || opt.data_sections) &&
+      (t.os != Target::Windows || opt.action == Action::Assembly))
+    return failure("per-definition sections require COFF object output",
+                   "E.driver.sections");
+  auto generate = [&](const ir::Module &module, bool listing = false) {
+    auto image = backend::generate(module, listing);
+    image.function_sections = opt.function_sections;
+    image.data_sections = opt.data_sections;
+    return image;
+  };
   if (t.os != Target::Windows &&
       (opt.stack_reserve || !opt.windows_manifest.empty()))
     return failure("manifest and stack reserve require a Windows executable",
@@ -267,7 +277,7 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
     if (!objects.empty() || modules.size() != 1)
       return failure("expected one translation unit");
     bool listing = opt.action == Action::Assembly;
-    auto im = backend::generate(modules[0], listing);
+    auto im = generate(modules[0], listing);
     // Only the hosted source driver selects a CRT. Leave bare CFIR
     // code generation and the GNU Windows ABI independent of this choice.
     if (hosted && t.windows_x64() && t.abi == Target::MSVC &&
@@ -286,8 +296,8 @@ Result<int> emit_native(const Options &opt, vector<ir::Module> modules,
   for (size_t i = 0; i < modules.size(); ++i) {
     if (modules[i].target != t)
       return failure("cannot link modules for different targets");
-    if (auto status = tmp.add(inputs, to_string(i) + ".o",
-                              backend::generate(modules[i]).object());
+    if (auto status =
+            tmp.add(inputs, to_string(i) + ".o", generate(modules[i]).object());
         !status)
       return std::unexpected(std::move(status).error());
   }
