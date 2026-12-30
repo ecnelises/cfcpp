@@ -8494,3 +8494,27 @@ support = "partial"
 positive = ["language/non-deduced-id-value", "language/non-deduced-id-value-pointer", "language/non-deduced-id-value-conversion", "language/non-deduced-id-value-reference", "language/non-deduced-id-sum", "language/non-deduced-id-sizeof", "language/non-deduced-id-sizeof-zero", "language/non-deduced-id-sizeof-conversion", "language/non-deduced-id-sizeof-value", "language/non-deduced-id-sizeof-reference", "language/non-deduced-id-parentheses", "language/non-deduced-id-expression-reference", "language/non-deduced-id-deduced-value"]
 negative = ["diagnostics/non-deduced-id-direct-value", "diagnostics/non-deduced-id-direct-value-first", "diagnostics/non-deduced-id-arithmetic-only", "diagnostics/non-deduced-id-mixed-pointer", "diagnostics/non-deduced-id-mixed-conversion", "diagnostics/non-deduced-id-mixed-class", "diagnostics/non-deduced-id-mixed-reference"]
 boundary = ["language/non-deduced-id-remaining-type", "language/non-deduced-id-fixed-value"]
+
+[range-class-completion]
+clause = "stmt.ranged"
+claim = "Complete the class specialization before searching for both endpoints, including for a range obtained through a reference or an overloaded subscript."
+support = "partial"
+positive = ["language/range-loop-result", "language/range-loop-subscript", "language/range-loop-parameter", "language/range-loop-dereference", "language/range-loop-members", "language/range-loop-hidden", "language/range-loop-const", "language/range-loop-rvalue", "language/range-loop-cast", "language/range-loop-write", "language/range-loop-binding", "language/range-loop-init", "language/range-loop-partial", "language/range-loop-once"]
+negative = ["diagnostics/range-loop-deleted", "diagnostics/range-loop-private", "diagnostics/range-loop-names", "diagnostics/range-loop-opaque", "diagnostics/range-loop-incomplete"]
+boundary = ["language/range-loop-noncopy", "language/range-loop-sentinel", "language/range-loop-one", "language/range-loop-other", "language/range-loop-static"]
+
+[range-associated-types]
+clause = "stmt.ranged"
+claim = "Search only associated declarations when the range is an enumeration, pointer or class without a pair of member names. Bind the range as an lvalue for both calls."
+support = "partial"
+positive = ["language/range-loop-enum", "language/range-loop-unscoped", "language/range-loop-pointer", "language/range-loop-enum-pointer", "language/range-loop-indirect", "language/range-loop-pointer-ref", "language/range-loop-cv-pointer", "language/range-loop-enum-alias"]
+negative = ["diagnostics/range-loop-integer", "diagnostics/range-loop-fundamental-pointer", "diagnostics/range-loop-class-global", "diagnostics/range-loop-enum-global", "diagnostics/range-loop-pointer-global", "diagnostics/range-loop-missing-first", "diagnostics/range-loop-missing-last"]
+boundary = ["language/range-loop-enum-value", "language/range-loop-pointer-value"]
+
+[range-arrays-and-iterators]
+clause = "stmt.ranged"
+claim = "Require a complete array of known bound and initialize the hidden iterator and sentinel by value, preserving elision for prvalues."
+support = "partial"
+positive = ["language/range-loop-elements", "language/range-loop-matrix", "language/range-loop-copy", "language/range-loop-const-copy"]
+negative = ["diagnostics/range-loop-bound", "diagnostics/range-loop-element", "diagnostics/range-loop-reference", "diagnostics/range-loop-copy-deleted"]
+boundary = ["language/range-loop-elision", "language/range-loop-direct"]

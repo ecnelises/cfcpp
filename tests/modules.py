@@ -2098,7 +2098,8 @@ int main(){return first + *second;}""")
 
         def test_semantic_range_for(self):
             flags = ("--target=vm", "-std=c++26")
-            for name in ("semantic_range_for.cppm", "semantic-range-for.cpp"):
+            for name in ("semantic_range_for.cppm", "semantic-range-for.cpp",
+                         "semantic-range-adl.cpp"):
                 self.fixture(name)
             self.invoke("", *flags, "--precompile", "semantic_range_for.cppm",
                         "--module-semantic-only", "-o",
@@ -2113,6 +2114,16 @@ int main(){return first + *second;}""")
             self.invoke("", *flags, "-fsyntax-only",
                         "--module-file=semantic_range_for.cfmi",
                         "semantic-range-for.cpp")
+            self.invoke("", *flags, "-fsyntax-only",
+                        "--module-file=semantic_range_for.cfmi",
+                        "semantic-range-adl.cpp")
+            self.write("incomplete.cpp", """import semantic_range_for;
+extern int values[];
+int read() { return sum_range(values); }
+""")
+            self.diagnostic("E.type.incomplete", *flags, "-fsyntax-only",
+                            "--module-file=semantic_range_for.cfmi",
+                            "incomplete.cpp")
             self.fixture("semantic_range_for.cppm")
             self.invoke("", "-c", "semantic_range_for.cppm", "-o", "srf.o",
                         "--module-semantic-only", "--module-output=srf.cfmi")
@@ -2121,6 +2132,11 @@ int main(){return first + *second;}""")
                         "semantic-range-for.cpp", "srf.o", "-o", "srf-app")
             self.assertEqual(
                 subprocess.run([self.path / "srf-app"],
+                               timeout=15).returncode, 42)
+            self.invoke("", "-O2", "--module-file=srf.cfmi",
+                        "semantic-range-adl.cpp", "srf.o", "-o", "srf-adl")
+            self.assertEqual(
+                subprocess.run([self.path / "srf-adl"],
                                timeout=15).returncode, 42)
             # Tamper: "decl": "ptr" is invalid on range-for
             self.write("use.cpp", "import semantic_range_for;")

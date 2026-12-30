@@ -278,54 +278,10 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
         (!node.field_name.empty() || !node.bind_names.empty())) {
       if (node.let_self && !f.owner)
         diagnostic(node.loc, "invalid class-local type in free function");
-      Expr source = subst.expression(*node.left);
-      auto type = source->type;
-      if (type && type->object())
-        complete_class(type, node.loc);
-      if (!type || !type->aggregate())
-        diagnostic(node.loc, "range must be an array or class");
-      Ty range_ref = source->lvalue ? ty.ref(type, false) : ty.ref(type, true);
-      auto *rv = ctx.variable(".range", range_ref, node.loc, Storage::Local);
-      rv->init = initialize(range_ref, source);
-      Expr range_decl = ctx.make(N::Decl, node.loc, nullptr, {rv->init});
-      range_decl->var = rv;
-      Expr seq = ctx.use(rv, node.loc);
-      Expr begin, end;
-      if (type->array()) {
-        begin = decay(seq);
-        end = binary("+", begin, literal(node.loc, type->count), node.loc);
-      } else if (member_owner(type->record, "begin", node.loc) &&
-                 member_owner(type->record, "end", node.loc)) {
-        begin = call(member(seq, "begin", node.loc, false), {}, node.loc);
-        end = call(member(seq, "end", node.loc, false), {}, node.loc);
-      } else {
-        auto find = [&](const string &name) {
-          auto set = argument_lookup(name, {seq}, node.loc);
-          auto *chosen = resolve(set, {seq}, nullptr, node.loc, name);
-          return invoke(chosen, {seq}, nullptr, node.loc);
-        };
-        begin = find("begin");
-        end = find("end");
-      }
-      auto *it_var = ctx.variable(".begin", ty.decay(begin->type), node.loc,
-                                  Storage::Local);
-      it_var->init = initialize(it_var->type, begin);
-      Expr it_decl = ctx.make(N::Decl, node.loc, nullptr, {it_var->init});
-      it_decl->var = it_var;
-      auto *stop_var =
-          ctx.variable(".end", ty.decay(end->type), node.loc, Storage::Local);
-      stop_var->init = initialize(stop_var->type, end);
-      Expr stop_decl = ctx.make(N::Decl, node.loc, nullptr, {stop_var->init});
-      stop_decl->var = stop_var;
-      Expr init = ctx.make(N::Block, node.loc, nullptr,
-                           {range_decl, it_decl, stop_decl}, "declarations");
-      Expr iterator = ctx.use(it_var, node.loc);
-      Expr cond = boolean(
-          binary("!=", iterator, ctx.use(stop_var, node.loc), node.loc));
-      Expr step = unary("++", iterator, node.loc);
-      Expr element = unary("*", iterator, node.loc);
-      auto body = with_local(element);
-      return ctx.make(N::For, node.loc, nullptr, {init, cond, step, body});
+      auto loop = range_loop(subst.expression(*node.left), nullptr, node.loc);
+      auto body = with_local(loop.element);
+      return ctx.make(N::For, node.loc, nullptr,
+                      {loop.declarations, loop.condition, loop.step, body});
     }
     if (node.op == "for" && node.third) {
       Expr cond = node.left ? boolean(subst.expression(*node.left)) : nullptr;

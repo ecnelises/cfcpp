@@ -537,6 +537,10 @@ class Parser {
   Expr parse_bit_cast(Loc loc);
   Expr compound(bool scope = true);
   Expr for_loop(Loc loc, bool expansion = false);
+  struct RangeLoop {
+    Expr declarations, condition, step, element;
+  };
+  RangeLoop range_loop(Expr source, Expr init, const Loc &loc);
   Expr expansion_statement(Loc loc, Expr init, const Spec &spec,
                            const Declarator &d, const Tokens &names);
   Expr condition(Expr &trial, bool integral = false);

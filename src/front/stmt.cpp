@@ -532,17 +532,58 @@ Expr Parser::statement(bool scoped) {
     diagnostic(loc, "unresolved expression");
   return e;
 }
+// [stmt.ranged] Ordinary parsing and substitution of an imported body
+// must perform the same searches, including for a specialization that
+// has so far only appeared behind a reference.
+Parser::RangeLoop Parser::range_loop(Expr source, Expr init, const Loc &loc) {
+  auto type = source->type;
+  if (!type || type->k == K::Void)
+    diagnostic(loc, "invalid range initializer");
+  complete_class(type, loc);
+  if (type->aggregate() && type->incomplete())
+    diagnostic(loc, "range has incomplete type '" + type->name + "'",
+               "E.type.incomplete");
+  Args declarations;
+  if (init)
+    declarations.push_back(init);
+  auto local = [&](const string &name, Ty t, Expr value) {
+    auto *var = ctx.variable(name, t, loc, Storage::Local);
+    var->init = copy_initialize(t, value);
+    auto decl = ctx.make(N::Decl, loc, nullptr, {var->init});
+    decl->var = var;
+    declarations.push_back(decl);
+    return ctx.use(var, loc);
+  };
+  auto seq = local(".range", ty.ref(type, !source->lvalue), source);
+  Expr begin, end;
+  if (type->array()) {
+    begin = decay(seq);
+    end = binary("+", begin, literal(loc, type->count), loc);
+  } else if (type->object() && member_owner(type->record, "begin", loc) &&
+             member_owner(type->record, "end", loc)) {
+    begin = call(member(seq, "begin", loc, false), {}, loc);
+    end = call(member(seq, "end", loc, false), {}, loc);
+  } else {
+    // Only ADL participates here, also for enumerations and pointers.
+    auto find = [&](const string &name) {
+      auto set = argument_lookup(name, {seq}, loc);
+      auto fn = resolve(set, {seq}, nullptr, loc, name);
+      return invoke(fn, {seq}, nullptr, loc);
+    };
+    begin = find("begin");
+    end = find("end");
+  }
+  auto iterator = local(".begin", ty.decay(begin->type), begin);
+  auto stop = local(".end", ty.decay(end->type), end);
+  return {
+      ctx.make(N::Block, loc, nullptr, std::move(declarations), "declarations"),
+      boolean(binary("!=", iterator, stop, loc)), unary("++", iterator, loc),
+      unary("*", iterator, loc)};
+}
 Expr Parser::for_loop(Loc loc, bool expansion) {
   need("(");
   push();
   Expr init = nullptr, cond = nullptr, step = nullptr, binding = nullptr;
-  auto declare_temp = [&](string name, Ty t, Expr value) {
-    auto var = ctx.variable(name, t, loc, Storage::Local);
-    var->init = value;
-    auto decl = ctx.make(N::Decl, loc, nullptr, {value});
-    decl->var = var;
-    return decl;
-  };
   auto range_declaration = [&] {
     return decl_start() && !has_init_statement(tokens, pos);
   };
@@ -589,47 +630,20 @@ Expr Parser::for_loop(Loc loc, bool expansion) {
       auto list = deduce(ty[K::Auto], source, source->loc);
       source = initialize(list, source);
     }
-    auto type = source->type;
-    if (!type || !type->aggregate())
-      diagnostic(loc, "range must be an array or class");
-    auto variable = declare_temp(".range", ty.ref(type, true), source);
-    auto seq = ctx.use(variable->var, loc);
-    Expr begin, end;
-    if (type->array()) {
-      begin = decay(seq);
-      end = binary("+", begin, literal(loc, type->count), loc);
-    } else if (member_owner(type->record, "begin", loc) &&
-               member_owner(type->record, "end", loc)) {
-      begin = call(member(seq, "begin", loc, false), {}, loc);
-      end = call(member(seq, "end", loc, false), {}, loc);
-    } else {
-      // [stmt.ranged] Only argument-dependent lookup participates.
-      auto find = [&](const string &name) {
-        auto set = argument_lookup(name, {seq}, loc);
-        auto fn = resolve(set, {seq}, nullptr, loc, name);
-        return invoke(fn, {seq}, nullptr, loc);
-      };
-      begin = find("begin");
-      end = find("end");
-    }
-    auto it = declare_temp(".begin", ty.decay(begin->type), begin);
-    auto stop = declare_temp(".end", ty.decay(end->type), end);
-    Args declarations;
-    if (init)
-      declarations.push_back(init);
-    declarations.insert(declarations.end(), {variable, it, stop});
-    init = ctx.make(N::Block, loc, nullptr, std::move(declarations),
-                    "declarations");
-    auto iterator = ctx.use(it->var, loc);
-    cond = boolean(binary("!=", iterator, ctx.use(stop->var, loc), loc));
-    step = unary("++", iterator, loc);
-    auto element = unary("*", iterator, loc);
+    auto loop = range_loop(source, init, loc);
+    init = loop.declarations;
+    cond = loop.condition;
+    step = loop.step;
+    auto element = loop.element;
     if (!names.empty())
       binding = decompose(names, d.type, spec, element, false);
     else {
       Ty deduced = deduce(d.type, element, loc);
       constrain_deduction(spec.type_constraint, d.type, deduced, d.loc);
-      binding = declare_temp(d.name, deduced, initialize(deduced, element));
+      auto *var = ctx.variable(d.name, deduced, loc, Storage::Local);
+      var->init = initialize(deduced, element);
+      binding = ctx.make(N::Decl, loc, nullptr, {var->init});
+      binding->var = var;
       binding->var->indeterminate =
           spec.attrs.indeterminate || d.attrs.indeterminate;
       declare(binding->var);
