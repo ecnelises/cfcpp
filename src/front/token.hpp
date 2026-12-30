@@ -27,6 +27,9 @@ struct Token {
   // One-based position in the class pattern during pack expansion.
   // Delimiters survive even when an empty pack erases the entire list.
   unsigned class_position = 0;
+  // Distinguish repeated expansions of one header in a translation unit.
+  // Replay maps this local number to a matching expansion in the importer.
+  unsigned inclusion = 0;
   bool is(string_view word) const { return text == word; }
   bool id() const { return kind == Kind::Id; }
   // Object qualifiers do not supply a type or a declarator name.

@@ -13,6 +13,79 @@ template <class T> void extend(vector<T *> &dest, const vector<T *> &source) {
     if (std::ranges::find(dest, item) == dest.end())
       dest.push_back(item);
 }
+
+// The same unguarded header can define several entities when included
+// under different macros. Reuse only a complete matching expansion from
+// a previous unit. Nested includes are independent of their caller.
+struct HeaderReplay {
+  using Body = vector<const Token *>;
+  Map<vector<Body>> seen;
+
+  static string origin(const string &file, unsigned variant) {
+    return variant ? file + '\0' + to_string(variant) : file;
+  }
+
+  static bool same(const Body &a, const Body &b) {
+    return std::ranges::equal(a, b, [](const Token *l, const Token *r) {
+      return l->kind == r->kind && l->text == r->text && l->space == r->space &&
+             l->packing == r->packing;
+    });
+  }
+
+  Tokens collect(const ModuleUnit &unit, size_t begin, size_t end,
+                 FileSet &headers, FileSet &included) {
+    struct Expansion {
+      Body body;
+      unsigned variant = 0;
+      bool skip = false;
+    };
+    Map<std::map<unsigned, Expansion>> files;
+    auto header = [&](const Token &t) {
+      return unit.header || t.loc.file != unit.path;
+    };
+    for (size_t i = begin; i < end; ++i) {
+      auto &t = unit.tokens[i];
+      if (header(t))
+        files[t.loc.file][t.inclusion].body.push_back(&t);
+    }
+    for (auto &[path, entries] : files) {
+      headers.insert(path);
+      auto &known = seen[path];
+      // Consume previous matches at most once per inclusion. Two
+      // definitions in this unit still reach redeclaration checking.
+      vector<unsigned char> used(known.size());
+      for (auto &[id, expansion] : entries) {
+        for (unsigned n = 0; n < used.size(); ++n)
+          if (!used[n] && same(known[n], expansion.body)) {
+            used[n] = true;
+            expansion.variant = n;
+            expansion.skip = true;
+            break;
+          }
+        if (!expansion.skip) {
+          expansion.variant = unsigned(known.size());
+          known.push_back(std::move(expansion.body));
+        }
+        included.insert(origin(path, expansion.variant));
+      }
+    }
+    Tokens input;
+    input.reserve(end - begin);
+    for (size_t i = begin; i < end; ++i) {
+      auto &t = unit.tokens[i];
+      unsigned variant = 0;
+      if (header(t)) {
+        auto &expansion = files.at(t.loc.file).at(t.inclusion);
+        if (expansion.skip)
+          continue;
+        variant = expansion.variant;
+      }
+      input.push_back(t);
+      input.back().inclusion = variant;
+    }
+    return input;
+  }
+};
 } // namespace
 
 string_view ModuleVisibility::relative(string_view path) {
@@ -572,10 +645,11 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     auto &file = tokens[pos - 1].loc.file;
     auto &access = *ctx.modules;
     if (access.headers.contains(file) || access.origins.contains(name))
-      access.origins[name].add(file, function ? function->first_declaration
-                                     : definition
-                                         ? definition->first_declaration
-                                         : 0);
+      access.origins[name].add(
+          HeaderReplay::origin(file, tokens[pos - 1].inclusion),
+          function     ? function->first_declaration
+          : definition ? definition->first_declaration
+                       : 0);
   }
   if (!module_scope)
     return;
@@ -759,6 +833,7 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
   }
   std::unordered_map<const ModuleUnit *, PublicNames> views;
   auto &access = ctx.modules.emplace();
+  HeaderReplay replay;
   unsigned import_id = 0;
   std::unordered_map<const ModuleUnit *, FileSet> forwarded;
   auto parse = [&](auto &&visit,
@@ -804,18 +879,8 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     auto segment = [&](size_t begin, size_t end) {
       if (begin == end)
         return;
-      std::unordered_set<string> included;
-      Tokens input;
-      input.reserve(end - begin);
-      for (size_t i = begin; i < end; ++i) {
-        auto &token = unit.tokens[i];
-        if (token.loc.file != unit.path || unit.header) {
-          included.insert(token.loc.file);
-          if (access.headers.contains(token.loc.file))
-            continue;
-        }
-        input.push_back(token);
-      }
+      FileSet included;
+      auto input = replay.collect(unit, begin, end, access.headers, included);
       if (unit.header) {
         for (auto &file : included)
           exported_headers.insert(unit.name == "std" ? "std:" + file : file);
@@ -823,7 +888,6 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
         auto &allowed = access.visible[domain];
         allowed.insert(included.begin(), included.end());
       }
-      access.headers.merge(included);
       if (input.empty())
         return;
       auto vars = ctx.variables.size(), functions = ctx.functions.size();

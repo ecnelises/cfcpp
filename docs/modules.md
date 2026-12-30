@@ -1215,11 +1215,26 @@ still need additional checks.
 
 ## Header visibility
 
+A text header can contribute different declarations on consecutive
+inclusions. For example, a map and a set can include the same container
+implementation with different definitions of the class name. The
+preprocessor keeps each expansion separate. The [replay image](../src/front/module_image.cpp)
+can contain several file indices with the same diagnostic path. Older
+images with a single index per path retain their original grouping.
+
+Within a translation, [replay](../src/front/module_scope.cpp) compares
+the expanded token kind, spelling, spacing and packing for each inclusion.
+A previous match is reusable once in each segment. A distinct expansion
+gets its own visibility record, including the origin of each overload.
+The [tests](../tests/modules.py) import two providers in both orders,
+remove their input files, repeat the imports from images and verify that
+including one expansion cannot introduce a private sibling overload.
+
 When directly importing a header unit, a separate preprocessing environment is used. After the import directive ends, the valid macro definitions from the header unit are visible. Repeated imports and diamond imports track the same identity and `#define` of `#undef`. Declarations imported via named modules do not carry these macros. Since C++23, `import std;` and `import std.compat;` provide the currently implemented standard library namespace interfaces and additional global C interfaces, respectively. Header and imported forms of interfaces share entities.
 
 ## Current limitations
 
 * cfcpp reads its own interface formats. On Microsoft x64 the [mixed import tests](windows.md) compile the same interfaces with both compilers and link the resulting objects. Other profiles retain cfcpp's module symbol conventions. Cross-module ODR checks, attachment, internal linkage and complex instantiation contexts remain partial.
-* Text headers are merged by the file path of the record during import. The handling of redirected `#line`, different macro configurations for the same file, and interleaved includes remains to be verified. Gaps still exist in the preprocessing syntax of module declarations and import directives, as well as in the macro history boundaries.
+* Header replay still groups tokens by their presumed source path and inclusion. Redirected `#line` directives, macro-dependent partial definitions and includes split across syntactic scopes require further checks. Module directive preprocessing and macro history remain partial.
 * Standard modules are built from the implemented target header files. Feature macros record the module feature version, and standard headers that are not provided as well as missing overloads remain absent. You can check the availability of individual header files using `cfcpp-check --headers`.
 * [Module clause test cases](../tests/conformance/cases/modules) verify positive examples and required diagnostics. [Tool tests](../tests/modules.py) additionally check image replay, independent linking, option incompatibility, corrupted metadata, and macro import.

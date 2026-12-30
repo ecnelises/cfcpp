@@ -25,10 +25,12 @@ Json imports(const ModuleUnit &unit, size_t limit) {
 // File indices preserve diagnostics without repeating the path per token.
 Json freeze(const ModuleUnit &unit, size_t limit) {
   Json::Array files, tokens;
-  Map<int> ids;
+  // Each expansion gets its own file index. Repeated paths are legal
+  // and an older image simply has one group per source file.
+  Map<std::unordered_map<unsigned, int>> ids;
   for (size_t i = 0; i < limit; ++i) {
     const auto &t = unit.tokens[i];
-    auto [it, added] = ids.emplace(t.loc.file, int(files.size()));
+    auto [it, added] = ids[t.loc.file].emplace(t.inclusion, int(files.size()));
     if (added)
       files.push_back(t.loc.file);
     Json::Array row{int(t.kind), t.text,       it->second,
@@ -95,6 +97,7 @@ ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
                            row[1].str(),
                            {files[file].str(), line, column},
                            row[5].boolean()});
+    unit.tokens.back().inclusion = unsigned(file);
     if (row.size() == 7)
       unit.tokens.back().packing = uint8_t(row[6].integer());
   }

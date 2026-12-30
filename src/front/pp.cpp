@@ -367,6 +367,9 @@ void Preprocessor::file(const fs::path &path, string_view source) {
   if (files.size() >= 200)
     bad({path.string(), 1, 1}, "include nesting limit exceeded");
   files.push_back(path);
+  // Capture this before nested includes append to the dependency list.
+  const auto inclusion =
+      files.size() > 1 ? unsigned(result.includes.size()) : 0;
   auto ts = lex(source, path.string(), opt.dialect, opt.sites, opt.cancel);
   // The physical include, not the presumed #line name or the header
   // containing a macro definition, controls deferred library parsing.
@@ -386,9 +389,12 @@ void Preprocessor::file(const fs::path &path, string_view source) {
     if (pending.empty())
       return;
     auto out = expand(pending);
-    if (library_body)
-      for (auto &token : out)
-        token.library_body = true;
+    if (library_body || inclusion)
+      for (auto &token : out) {
+        if (library_body)
+          token.library_body = true;
+        token.inclusion = inclusion;
+      }
     if (windows_system)
       for (size_t i = 0; i < out.size(); ++i)
         if (out[i].is("throw"))

@@ -4090,6 +4090,62 @@ int main() {return api::sum()+api::choose(0);}""")
             self.invoke("", *flags, "--precompile", "api.cppm", "-o", "ops.cfmi")
             self.check_result(*flags, "--module-file=ops.cfmi", "use.cpp")
 
+        def test_header_expansions(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("define.inc", """namespace config {
+template<class T = int> struct TYPE { T value; };
+constexpr int get(TYPE<> x) { return x.value + BONUS; }
+}""")
+            self.write("common.hpp", """#pragma once
+#define TYPE First
+#define BONUS 1
+#include "define.inc"
+#undef TYPE
+#undef BONUS""")
+            self.write("both.hpp", """#pragma once
+#include "common.hpp"
+#define TYPE Second
+#define BONUS 2
+#include "define.inc"
+#undef TYPE
+#undef BONUS""")
+            self.write("A.cppm", """module;
+#include "common.hpp"
+export module A;
+export namespace config { using ::config::First; }
+export constexpr int first() { return config::get(config::First<>{19}); }""")
+            self.write("B.cppm", """module;
+#include "both.hpp"
+export module B;
+export namespace config { using ::config::Second; }
+export constexpr int second() { return config::get(config::Second<>{20}); }""")
+            self.write("use.cpp", """import A;
+import B;
+int main() {return first()+second();}""")
+            self.write("back.cpp", """import B;
+import A;
+int main() {return first()+second();}""")
+            for consumer in ("use.cpp", "back.cpp"):
+                self.check_result(*flags, consumer, "A.cppm", "B.cppm")
+
+            images = []
+            for name in ("A", "B"):
+                image = name + ".cfmi"
+                self.invoke("", *flags, "--precompile", name + ".cppm", "-o", image)
+                images.append("--module-file=" + name + "=" + image)
+            # Only the first expansion is present in the consumer. Importing
+            # the second class must not expose its private function overload.
+            self.write("private.cpp", """import B;
+#include "common.hpp"
+int main() {return config::get(config::Second<>{40});}""")
+            self.diagnostic("E.overload.none", *flags, "-fsyntax-only",
+                            *images, "private.cpp")
+
+            for name in ("A.cppm", "B.cppm", "common.hpp", "both.hpp", "define.inc"):
+                (self.path / name).unlink()
+            for consumer in ("use.cpp", "back.cpp"):
+                self.check_result(*flags, *images, consumer)
+
         def test_global_fragment_redeclaration(self):
             flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
             cases = (
