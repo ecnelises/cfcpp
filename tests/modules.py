@@ -4146,6 +4146,55 @@ int main() {return config::get(config::Second<>{40});}""")
             for consumer in ("use.cpp", "back.cpp"):
                 self.check_result(*flags, *images, consumer)
 
+        def test_private_header_namespace_bindings(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("original.hpp", """namespace source {
+using Index = int;
+constexpr int value() { return 42; }
+}
+namespace api { using source::Index; using namespace source; }
+namespace local = source;
+using namespace source;""")
+            self.write("bridge.cppm", """module;
+#include "original.hpp"
+export module bridge;
+export namespace source { using ::source::value; }
+export namespace api { using ::api::Index; }
+export namespace forwarded = ::local;""")
+            self.invoke("", *flags, "--precompile", "bridge.cppm", "-o", "bridge.cfmi")
+            image = "--module-file=bridge=bridge.cfmi"
+            self.write("use.cpp", """import bridge;
+int main() { api::Index x = forwarded::value(); return x; }""")
+            self.check_result(*flags, image, "use.cpp")
+            for path in ("local::value", "api::value", "value"):
+                with self.subTest(path=path):
+                    caller = f"int main() {{return {path}();}}"
+                    self.write("use.cpp", "import bridge;\n" + caller)
+                    self.diagnostic("E.lookup.name", *flags, "-fsyntax-only", image, "use.cpp")
+                    self.write("use.cpp", 'import bridge;\n#include "original.hpp"\n' + caller)
+                    self.check_result(*flags, image, "use.cpp")
+            # A directive written in the importer restores its own lookup
+            # without making the provider's namespace alias visible.
+            self.write("use.cpp", """import bridge;
+using namespace source;
+int main() {return value();}""")
+            self.check_result(*flags, image, "use.cpp")
+
+        def test_header_namespace_conflicts(self):
+            prefix = 'module;\n#include "original.hpp"\nexport module bridge;\n'
+            for original, extension in (
+                ("namespace Item {}", "struct Item {};"),
+                ("namespace Item {}", "enum class Item {};"),
+                ("struct Item {};", "namespace Item {}"),
+                ("namespace Item = ::base;", "namespace Item {}"),
+                ("namespace Item {}", "namespace Item = ::base;"),
+            ):
+                with self.subTest(original=original, extension=extension):
+                    self.write("original.hpp", "namespace base {} namespace N {" + original + "}")
+                    self.write("bridge.cppm", prefix + "namespace N {" + extension + "}")
+                    self.diagnostic("E.namespace.conflict", "--target=vm", "-std=c++20",
+                                    "-fsyntax-only", "bridge.cppm")
+
         def test_global_fragment_redeclaration(self):
             flags = ("--target=vm", "-std=c++20", "-fsyntax-only")
             cases = (

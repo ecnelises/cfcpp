@@ -122,6 +122,11 @@ void Parser::namespace_decl(bool inlined) {
     bool nested_inline = take("inline");
     components.emplace_back(identifier().text, nested_inline);
   }
+  auto non_namespace = [&](const string &path) {
+    return ctx.unbound_class_templates.contains(path) ||
+           ctx.names.contains(path) || ctx.globals.contains(path) ||
+           ctx.overloads.contains(path) || ctx.generic.contains(path);
+  };
   if (take("=")) {
     if (inlined || components.size() != 1 || name == "__anonymous")
       diagnostic(loc, "invalid namespace alias name", "E.namespace.alias");
@@ -152,20 +157,26 @@ void Parser::namespace_decl(bool inlined) {
     need(";");
     auto qualified = fn ? name : qualify(name);
     auto &aliases = fn ? scopes.back().namespace_alias : ctx.namespace_alias;
-    auto prev = aliases.find(qualified);
-    if ((prev != aliases.end() && prev->second != *target) ||
-        (fn ? (scopes.back().names.contains(name) ||
-               scopes.back().vars.contains(name))
-            : (ctx.namespaces.contains(qualified) ||
-               ctx.unbound_class_templates.contains(qualified) ||
-               ctx.names.contains(qualified) ||
-               ctx.globals.contains(qualified) ||
-               ctx.overloads.contains(qualified))))
+    auto conflicts = [&](const string &path) {
+      auto it = aliases.find(path);
+      if (it != aliases.end() && it->second != *target &&
+          header_namespace(*target) != it->second &&
+          header_namespace(it->second) != *target)
+        return true;
+      return fn ? (scopes.back().names.contains(path) ||
+                   scopes.back().vars.contains(path))
+                : (ctx.namespaces.contains(path) || non_namespace(path));
+    };
+    auto prior = prior_header_name(qualified);
+    if (conflicts(qualified) || (!prior.empty() && conflicts(prior)))
       diagnostic(loc, "conflicting namespace alias '" + name + "'",
                  "E.namespace.conflict");
     aliases[qualified] = *target;
-    if (!fn)
+    if (!fn) {
       ctx.declarations.bind(ctx.declarations.spaces, qualified, loc);
+      if (ctx.modules && !module_scope)
+        ctx.modules->record_origin(qualified, tokens[pos - 1]);
+    }
     if (ctx.opt.dialect.year >= 26) {
       auto &store = reflections(ctx);
       if (fn)
@@ -193,8 +204,15 @@ void Parser::namespace_decl(bool inlined) {
     }
     if (ctx.opt.dialect.year >= 26)
       reflections(ctx).locations.try_emplace(qualified, loc);
-    if (ctx.namespace_alias.contains(qualified))
+    auto prior = prior_header_name(qualified);
+    if (ctx.namespace_alias.contains(qualified) ||
+        (!prior.empty() && ctx.namespace_alias.contains(prior)))
       diagnostic(loc, "cannot reopen a namespace alias",
+                 "E.namespace.conflict");
+    if (non_namespace(qualified) || (!prior.empty() && non_namespace(prior)))
+      diagnostic(loc,
+                 "namespace conflicts with prior declaration of '" + component +
+                     "'",
                  "E.namespace.conflict");
     auto &nested = ctx.inline_namespaces;
     if (is_inline) {
@@ -382,10 +400,14 @@ void Parser::using_decl() {
       diagnostic(loc, "unknown namespace '" + name + "'", "E.namespace.target");
     if (!target->empty()) {
       auto &used = fn ? scopes.back().using_ns : ctx.namespace_uses[ns];
-      if (std::ranges::find(used, *target) == used.end()) {
+      if (std::ranges::find(used, *target) == used.end())
         used.push_back(*target);
-        if (!fn)
-          ctx.declarations.bind(ctx.declarations.directives[ns], *target, loc);
+      if (!fn) {
+        auto &bindings = ctx.declarations.directives[ns];
+        ctx.declarations.bind(bindings, *target, loc);
+        if (ctx.modules && !module_scope)
+          ctx.modules->record_origin(ns, tokens[pos - 1],
+                                     bindings.at(*target).epoch);
       }
       if (module_scope && !fn && !owner)
         module_scope->using_directives.push_back({ns, *target, loc});
@@ -425,7 +447,7 @@ void Parser::using_decl() {
                                         LookupKind::Ordinary, &via_alias)) {
         require_type_access(name, loc);
         string resolved_target;
-        if (record_using) {
+        if (ctx.modules && !fn && !owner && !member) {
           for (auto &p : ordinary_paths(name, &loc))
             if (ctx.names.contains(p)) {
               resolved_target = p;

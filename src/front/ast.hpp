@@ -842,14 +842,16 @@ struct ModuleVisibility {
   string current;
   // Lookup prefixes map to primary module names, including partitions.
   Map<string> domains;
-  // A using-declaration, import, or redeclaration can make just one
-  // overload visible without exposing its siblings from a private header.
+  // Each overload and using-directive has a declaration epoch. A visible
+  // extension of a namespace need not make all those bindings visible.
   struct Origins {
     FileSet files;
-    std::unordered_map<unsigned, FileSet> overloads;
+    std::unordered_map<unsigned, FileSet> bindings;
     void add(const string &file, unsigned entity = 0);
   };
   Map<Origins> origins;
+  void record_origin(const string &name, const Token &token,
+                     unsigned entity = 0);
   // Imported names can denote aliases of the same canonical type. Keep
   // the owner's name for reflection independently of the spelling here.
   Map<string> type_declarations;

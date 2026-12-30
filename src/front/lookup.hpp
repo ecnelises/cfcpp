@@ -35,6 +35,7 @@ struct SemanticContext {
   string module;
   const string &file;
   bool hidden_header_name(const string &path, unsigned entity = 0) const;
+  bool hidden_directive(const string &scope, const string &target) const;
   bool foreign_module(const string &path) const;
   bool visible(const Map<DeclarationIndex::Point> &bindings,
                const string &path) const;

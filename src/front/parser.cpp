@@ -441,23 +441,27 @@ vector<string> Parser::paths(const string &name, bool as_template,
     size_t first = result.size() - 1;
     for (size_t i = first; i < result.size(); ++i) {
       auto scope = scope_of(result[i]);
-      auto expand = [&](const auto &table) {
+      auto expand = [&](const auto &table, bool directive) {
         if (auto found = table.find(scope); found != table.end()) {
           auto id = unqualified(result[i]);
           for (auto &child : found->second) {
+            if (directive && ctx.modules &&
+                semantic_context().hidden_directive(scope, child))
+              continue;
             auto next = child + "::" + id;
-            if (std::find(result.begin() + first, result.end(), next) ==
-                result.end())
+            if (!hidden_header_name(next) &&
+                std::find(result.begin() + first, result.end(), next) ==
+                    result.end())
               result.push_back(std::move(next));
           }
         }
       };
-      expand(ctx.inline_namespaces);
+      expand(ctx.inline_namespaces, false);
       const auto &key = result[i];
       if (!ctx.names.contains(key) && !ctx.globals.contains(key) &&
           !ctx.overloads.contains(key) && !ctx.generic.contains(key) &&
           !ctx.namespaces.contains(key) && !ctx.namespace_alias.contains(key))
-        expand(ctx.namespace_uses);
+        expand(ctx.namespace_uses, true);
     }
   };
   auto append_at = [&](const string &scope, const string &id) {

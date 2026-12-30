@@ -146,6 +146,9 @@ void Parser::check_header_tag(const string &name, const Loc &loc) const {
   auto path = prior_header_name(name);
   if (path.empty())
     return;
+  if (ctx.namespaces.contains(path) || ctx.namespace_alias.contains(path))
+    diagnostic(loc, "tag conflicts with namespace '" + path + "'",
+               "E.namespace.conflict");
   auto prior = ctx.names.find(path);
   if (prior != ctx.names.end())
     same_module_entity(name, prior->second->name, true, loc);
@@ -245,7 +248,28 @@ bool SemanticContext::foreign_module(const string &path) const {
 void ModuleVisibility::Origins::add(const string &file, unsigned entity) {
   files.insert(file);
   if (entity)
-    overloads[entity].insert(file);
+    bindings[entity].insert(file);
+}
+
+void ModuleVisibility::record_origin(const string &name, const Token &token,
+                                     unsigned entity) {
+  auto &file = token.loc.file;
+  if (headers.contains(file) || origins.contains(name))
+    origins[name].add(HeaderReplay::origin(file, token.inclusion), entity);
+}
+
+bool SemanticContext::hidden_directive(const string &scope,
+                                       const string &target) const {
+  if (!modules)
+    return false;
+  auto table = declarations.directives.find(scope);
+  if (table != declarations.directives.end()) {
+    auto point = table->second.find(target);
+    if (point != table->second.end())
+      return hidden_header_name(scope, point->second.epoch);
+  }
+  // An unnamed namespace contributes an implicit using-directive.
+  return hidden_header_name(target);
 }
 
 bool Parser::hidden_header_name(const string &path) const {
@@ -265,8 +289,8 @@ bool SemanticContext::hidden_header_name(const string &path,
   auto &origins = declaration->second;
   const FileSet *from = &origins.files;
   if (entity) {
-    auto binding = origins.overloads.find(entity);
-    if (binding == origins.overloads.end())
+    auto binding = origins.bindings.find(entity);
+    if (binding == origins.bindings.end())
       return false;
     from = &binding->second;
   }
@@ -640,17 +664,11 @@ void Parser::publish(const string &name, Ty type, Variable *value,
     auto &loc = pos ? tokens[pos - 1].loc : peek().loc;
     index.bind(type ? index.types : index.objects, name, loc);
   }
-  if (ctx.modules && pos && !module_scope &&
-      !name.starts_with("__cf_module_")) {
-    auto &file = tokens[pos - 1].loc.file;
-    auto &access = *ctx.modules;
-    if (access.headers.contains(file) || access.origins.contains(name))
-      access.origins[name].add(
-          HeaderReplay::origin(file, tokens[pos - 1].inclusion),
-          function     ? function->first_declaration
-          : definition ? definition->first_declaration
-                       : 0);
-  }
+  if (ctx.modules && pos && !module_scope && !name.starts_with("__cf_module_"))
+    ctx.modules->record_origin(name, tokens[pos - 1],
+                               function     ? function->first_declaration
+                               : definition ? definition->first_declaration
+                                            : 0);
   if (!module_scope)
     return;
   // Declarations in a linkage specification belong to the global

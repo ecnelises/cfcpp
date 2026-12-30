@@ -346,6 +346,8 @@ Parser::namespace_paths(const string &start, const string &id, bool qualified,
       return;
     auto points = ctx.declarations.directives.find(scope);
     for (auto &target : uses->second) {
+      if (ctx.modules && semantic_context().hidden_directive(scope, target))
+        continue;
       if (limit && points != ctx.declarations.directives.end()) {
         auto point = points->second.find(target);
         if (point != points->second.end() && point->second.epoch > limit)
