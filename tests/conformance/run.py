@@ -150,6 +150,10 @@ def runtime_roots(options, targets, host):
 def schedule(cases, host, targets, levels, oracle, roots=None, future=False, reference_args=(),
              reference_kind="gnu", reference_only=False):
     require(not (oracle and future), "reference tests are limited to standard modes")
+    # cfcpp's native default on Windows uses the GNU ABI. An x64 cl
+    # reference job uses the Microsoft ABI regardless of that default.
+    reference_target = ("x86_64-windows-msvc" if reference_kind == "msvc"
+                        and host == "x86_64-windows-gnu" else host)
     for case in cases:
         require(not future or case.year == 26, "future needs C++26 baseline cases")
         for target in (() if reference_only else targets):
@@ -160,7 +164,7 @@ def schedule(cases, host, targets, levels, oracle, roots=None, future=False, ref
                 yield Invocation(case, target, level, sysroot=root, future=future)
         if oracle and case.mode not in VM_MODES:
             level = 0 if case.mode == "run" and reference_kind in ("gnu", "msvc") else None
-            yield Invocation(case, host, level, oracle, reference_kind=reference_kind,
+            yield Invocation(case, reference_target, level, oracle, reference_kind=reference_kind,
                              reference_args=tuple(reference_args))
 
 

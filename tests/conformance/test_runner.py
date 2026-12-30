@@ -1486,6 +1486,26 @@ class TestHarness(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "MSVC"):
                 probe_reference("cl", [], [], "msvc", [20])
 
+    def test_msvc_reference_target(self):
+        gnu = "x86_64-windows-gnu"
+        msvc_target = "x86_64-windows-msvc"
+        case = replace(self.case, mode="run")
+        jobs = list(schedule([case], gnu, [gnu, msvc_target], [0], "cl",
+                             reference_kind="msvc"))
+        self.assertEqual([(job.target, job.reference) for job in jobs],
+                         [(gnu, ""), (msvc_target, ""), (msvc_target, "cl")])
+        row = report_row(jobs[-1], Verdict("PASS", "reference-execute"),
+                         {20: {"dcl.pre": "9.1"}})
+        self.assertEqual(row["target"], msvc_target)
+        self.assertEqual(row["configuration"], "reference.c++20." + msvc_target + ".O0")
+        for host, ref, kind, expected in ((gnu, "g++", "gnu", gnu),
+                                          (gnu, "cl", "msvc", msvc_target),
+                                          (msvc_target, "cl", "msvc", msvc_target),
+                                          ("x86_64-linux", "clang++", "gnu", "x86_64-linux")):
+            job, = schedule([self.case], host, ["vm"], [0], ref, reference_kind=kind,
+                            reference_only=True)
+            self.assertEqual((job.target, job.level), (expected, None))
+
     def test_msvc_primary_location(self):
         job = Invocation(self.case, "host", None, "cl.exe", reference_kind="msvc")
         for message, status in ((b"fixture.cpp(7,2): error C2338: bad", "PASS"),

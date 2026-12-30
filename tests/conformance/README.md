@@ -189,7 +189,9 @@ include [the denied operations](../../docs/filesystem.md#checks).
 In an x64 Visual Studio developer shell, use `--reference cl` to compare
 the same frozen cases with MSVC. The example includes diagnostic and
 multi-unit checks. Use `--msvc cl` with `differential.py` to add the same
-compiler to a multi-compiler comparison.
+compiler to a multi-compiler comparison. The result records `x86_64-windows-msvc`
+for cl even when cfcpp defaults to `x86_64-windows-gnu`. The selected
+cfcpp targets and the reference compiler are scheduled independently.
 
 ~~~powershell
 python tests/conformance/run.py --bin build-win/bin --targets vm --levels 0 --reference cl --reference-draft --filter '^(diagnostics/binding-inline|language/no-unique-result|modules/implementation)$' --json build-win/cl.json
