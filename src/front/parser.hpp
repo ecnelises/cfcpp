@@ -8,7 +8,7 @@ size_t gnu_packed(std::span<const Token> tokens);
 
 // Attributes on a simple-declaration apply to each declarator. Keep
 // their sites until the declaration kind and storage are known.
-enum class DeclTarget { Other, Function, Field, Automatic, Global };
+enum class DeclTarget { Other, Record, Function, Field, Automatic, Global };
 enum class SpecifierUse { Type, Declaration, Alias };
 struct DeclarationAttributes {
   Loc indeterminate, no_return, no_unique_address, no_inline, allocator,

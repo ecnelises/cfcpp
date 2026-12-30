@@ -27,6 +27,9 @@ Ty Parser::record(SpecifierUse use) {
       windows_declspec(spec, true);
     attributes(&spec.attrs);
   }
+  // A class-key's attributes belong to the class, independently of
+  // the storage or attributes of a following declarator.
+  spec.attrs.check(DeclTarget::Record);
   bool aligned = spec.aligned;
   int alignment = spec.align;
   bool unnamed = !peek().id() && !is("::");

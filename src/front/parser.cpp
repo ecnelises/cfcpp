@@ -93,7 +93,7 @@ void DeclarationAttributes::check(DeclTarget target) const {
     fail(no_alias, "noalias requires a function", "E.windows.declspec");
   if (no_return && target != DeclTarget::Function)
     fail(no_return, "noreturn requires a function", "E.attribute.noreturn");
-  if (packed && target != DeclTarget::Field)
+  if (packed && target != DeclTarget::Field && target != DeclTarget::Record)
     fail(packed, "packed requires a class definition or data member",
          "E.attribute.packed");
   if (no_unique_address && target != DeclTarget::Field)
@@ -110,7 +110,9 @@ void DeclarationAttributes::check(DeclTarget target) const {
 // Process one attribute-list at a time, including in a saved template.
 void DeclarationAttributes::add(const Token &name, const Token &after,
                                 int year) {
-  auto &at = name.is("noreturn") ? no_return : no_unique_address;
+  auto &at = name.is("noreturn")        ? no_return
+             : name.is("indeterminate") ? indeterminate
+                                        : no_unique_address;
   if (at && year == 20)
     fail(name.loc, "repeated " + name.text + " in an attribute list",
          "E.attribute." + name.text);
@@ -236,10 +238,7 @@ void Parser::attributes(DeclarationAttributes *declaration,
                      "indeterminate requires an automatic variable or a "
                      "function parameter",
                      "E.attribute.indeterminate");
-        if (is("(") || is("..."))
-          diagnostic(attr.loc,
-                     "indeterminate accepts no arguments or pack expansion",
-                     "E.attribute.indeterminate");
+        list.add(attr, peek(), ctx.opt.dialect.year);
         declaration->indeterminate = attr.loc;
       }
       if (prefix == "cfcpp" && attr.is("literal_max")) {

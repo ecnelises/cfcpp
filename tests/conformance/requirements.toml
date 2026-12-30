@@ -8741,3 +8741,20 @@ support = "partial"
 positive = ["templates/explicit-default-destructor", "templates/explicit-default-copy", "templates/explicit-default-assign", "templates/explicit-default-equality"]
 negative = ["diagnostics/explicit-default-deleted-member-copy", "diagnostics/explicit-default-const-assignment", "diagnostics/explicit-default-deleted-destructor"]
 boundary = ["templates/explicit-default-move", "templates/explicit-default-move-assign"]
+
+[class-head-attributes]
+clause = "class.pre"
+claim = "Keep class-head attributes on the type through alignment, packing, nested declarations and replay of independently checked template patterns."
+support = "partial"
+positive = ["language/class-attribute-layout", "language/class-attribute-aligned", "language/class-attribute-template", "language/class-attribute-siblings", "language/class-attribute-maybe-unused", "language/class-attribute-combined", "language/class-attribute-field", "language/class-attribute-function"]
+negative = ["diagnostics/class-attribute-noreturn", "diagnostics/class-attribute-noreturn-forward", "diagnostics/class-attribute-noreturn-align", "diagnostics/class-attribute-noreturn-union", "diagnostics/class-attribute-noreturn-template", "diagnostics/class-attribute-noreturn-combined", "diagnostics/class-attribute-noreturn-nested", "diagnostics/class-attribute-noreturn-alias", "diagnostics/class-attribute-address", "diagnostics/class-attribute-address-anonymous", "diagnostics/class-attribute-address-nested", "diagnostics/class-attribute-address-combined", "diagnostics/class-attribute-address-template", "diagnostics/class-attribute-address-dependent", "diagnostics/class-attribute-address-local"]
+boundary = ["language/class-attribute-vendor-noreturn", "language/class-attribute-vendor-address"]
+
+[class-head-indeterminate]
+years = [26]
+clause = "dcl.attr.indet"
+claim = "Distinguish indeterminate on an automatic object declarator from a class-head or a template declaration, including uninstantiated declarations."
+support = "partial"
+positive = ["language/class-attribute-automatic", "language/class-attribute-declarator"]
+negative = ["diagnostics/class-attribute-indeterminate-forward", "diagnostics/class-attribute-indeterminate-align", "diagnostics/class-attribute-indeterminate-anonymous", "diagnostics/class-attribute-indeterminate-packed", "diagnostics/class-attribute-indeterminate-template", "diagnostics/class-attribute-indeterminate-dependent", "diagnostics/class-attribute-indeterminate-local", "diagnostics/class-attribute-indeterminate-prefix"]
+boundary = ["language/class-attribute-vendor-indeterminate"]

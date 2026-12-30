@@ -2150,10 +2150,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   };
   // Dependent annotations remain unevaluated. Declaration attributes
   // already constrain the first declaration of an unused template.
-  auto skip_attributes = [&](bool declaration = false) {
+  auto skip_attributes = [&](DeclarationAttributes *attributes = nullptr) {
     while (is("[") && is("[", 1)) {
       auto list = group("[", "]");
-      if (!declaration || list.size() < 3 || list[1].is("using"))
+      if (!attributes || list.size() < 3 || list[1].is("using"))
         continue;
       list.pop_back();
       list.erase(list.begin());
@@ -2162,17 +2162,22 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         if (entry.empty() || (entry.size() > 1 && entry[1].is("::")))
           continue;
         auto &attr = entry.front();
-        if (attr.is("noreturn") || attr.is("no_unique_address"))
+        if (attr.is("indeterminate"))
+          since(26, attr.loc, "[[indeterminate]]");
+        if (attr.is("noreturn") || attr.is("no_unique_address") ||
+            attr.is("indeterminate"))
           seen.add(attr, entry.size() > 1 ? entry[1] : eof,
                    ctx.opt.dialect.year);
       }
       if (seen.no_return)
-        prefix_attrs.no_return = seen.no_return;
+        attributes->no_return = seen.no_return;
       if (seen.no_unique_address)
-        prefix_attrs.no_unique_address = seen.no_unique_address;
+        attributes->no_unique_address = seen.no_unique_address;
+      if (seen.indeterminate)
+        attributes->indeterminate = seen.indeterminate;
     }
   };
-  skip_attributes(true);
+  skip_attributes(&prefix_attrs);
   // A member class template has a second template-head. Retain it for
   // replay in the enclosing specialization, but look through it when
   // finding the class name before a base-clause or a final specifier.
@@ -2229,10 +2234,11 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   size_t member_qual = 0, member_qual_size = 0;
   if (def.record || def.alias) {
     pop();
-    skip_attributes();
-    // Leave dependent alignment operands in the captured class-head.
-    // They are checked with the bindings of the selected specialization.
+    // Check nondependent declaration attributes even if the class
+    // is never instantiated. Leave alignments and annotations in the
+    // captured class-head until the specialization has bindings.
     Spec head;
+    skip_attributes(def.record ? &head.attrs : nullptr);
     while (def.record &&
            (is("alignas") || is("__attribute__") || is("__attribute") ||
             (ctx.opt.target.windows_x64() && is("__declspec")))) {
@@ -2244,8 +2250,10 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         windows_declspec(head, true, true);
       else
         diagnostic(peek().loc, "unsupported class attribute", "E.attribute");
-      skip_attributes();
+      skip_attributes(&head.attrs);
     }
+    if (def.record)
+      head.attrs.check(DeclTarget::Record);
     auto first = pos;
     string name;
     if (def.record && dependent_member) {
@@ -2466,7 +2474,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           omitted = last_end - last_open;
           if (end != pos) {
             pos = end;
-            skip_attributes(true);
+            skip_attributes(&prefix_attrs);
           }
           break;
         }
@@ -2475,7 +2483,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
             !tokens[end - 1].is("explicit")) {
           if (end != pos) {
             pos = end;
-            skip_attributes(true);
+            skip_attributes(&prefix_attrs);
           }
           match = end - 1;
           break;
