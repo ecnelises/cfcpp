@@ -82,6 +82,8 @@ Ty Parser::record(bool define) {
   bool class_head = define && (is("{") || is("final") || is(":") || is(";"));
   bool declares = class_head && !name.contains("::");
   bool elaborated = !class_head && !unnamed;
+  if (elaborated && t)
+    require_type_access(name, key.loc);
   // [dcl.type.elab] A new tag used in a declarator belongs to the
   // nearest enclosing block or namespace, even inside a member list.
   // A stand-alone forward declaration still declares a nested class.

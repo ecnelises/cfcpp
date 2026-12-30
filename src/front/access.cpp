@@ -254,7 +254,16 @@ void Parser::require_type_access(const string &name, const Loc &loc,
       continue;
     Record *declaring = nullptr;
     Access access = Access::Public;
-    if (auto it = ctx.type_access.find(path); it != ctx.type_access.end()) {
+    auto type = ctx.names.at(path);
+    if (lookup_record && type->object() && type->record != lookup_record &&
+        path == type->record->name &&
+        lookup_record->offset_to(type->record, false) != -1) {
+      // An inherited injected-class-name is a public member of its
+      // own class. Its canonical type has no separate nested binding,
+      // but the inheritance path still has to be accessible.
+      declaring = type->record;
+    } else if (auto it = ctx.type_access.find(path);
+               it != ctx.type_access.end()) {
       declaring = it->second.first;
       access = it->second.second;
     } else if (path.contains("::")) {

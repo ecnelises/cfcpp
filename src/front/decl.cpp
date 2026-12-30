@@ -839,7 +839,9 @@ Expr Parser::declaration(bool global, bool field, bool decision,
     if (spec.aligned)
       diagnostic(loc, "class alignment must follow the class key",
                  "E.align.target");
-    check_access(nullptr);
+    // An out-of-class definition can name its private enclosing
+    // classes. At this point the complete class-head is available.
+    check_access(base && base->object() ? base->record : nullptr);
     spec.attrs.check();
     if (!prefix_annotations.empty())
       diagnostic(loc, "annotation must follow the class or enum key",

@@ -310,11 +310,14 @@ vector<string> Parser::paths(const string &name, bool as_template,
       auto it = ctx.names.find(scope_of(path));
       if (it != ctx.names.end() && it->second->object()) {
         auto r = it->second->record;
-        if (!r->bases.empty()) {
+        // [class.qual] In a type-only context (a qualifier or an
+        // elaborated type), the injected name can denote this class
+        // itself. Ordinary terminal lookup must still name a constructor.
+        if (kind == LookupKind::TypeOnly || !r->bases.empty()) {
           auto id = unqualified(path);
           if (auto found = member_owner(r, id, peek().loc, as_template,
                                         fixed_bases, kind);
-              found && found != r)
+              found && (found != r || kind == LookupKind::TypeOnly))
             path = member_path(ctx, found, id, as_template);
         }
       }
@@ -528,10 +531,15 @@ bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
   return matches(id.text);
 }
 string Parser::qualified_id(bool ops, Record *object, MemberId *member,
-                            Qualifier *qualifier, size_t stop, string prefix) {
+                            Qualifier *qualifier, size_t stop, string prefix,
+                            IdContext use) {
   auto anchor = [](const string &s) -> string {
     return s.empty() ? "::" : (s.starts_with("::") ? s : "::" + s);
   };
+  // Qualified declarators acquire their access context from the entity
+  // being declared. Expressions and type names must check each written
+  // qualifier before replacing an alias by its canonical type.
+  bool check_qualifier = friend_class || use != IdContext::Declarator;
   string name;
   Ty context = nullptr;
   // Each :: starts a new component. Only the final disambiguator
@@ -642,7 +650,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     // declaration follows the definition of the template.
     Ty type = found && name == "::" + found->name ? found->type : nullptr;
     if (is("<") && followed_by_scope()) {
-      if (friend_class)
+      if (check_qualifier)
         require_type_access(name, part.loc, true);
       type = template_type(name, part.loc);
       complete_class(type, part.loc);
@@ -657,7 +665,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     if (!type) {
       // Check the written qualifier before resolving it to the underlying
       // class. A public alias can designate a private type and vice versa.
-      if (friend_class)
+      if (check_qualifier)
         require_type_access(name, part.loc);
       type = resolve_qualifier(name, part.loc);
     }

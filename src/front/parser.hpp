@@ -315,10 +315,11 @@ class Parser {
     string prefix;
     bool template_keyword = false;
   };
+  enum class IdContext { Ordinary, Declarator };
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
                       MemberId *member = nullptr,
                       Qualifier *qualifier = nullptr, size_t stop = 0,
-                      string prefix = {});
+                      string prefix = {}, IdContext use = IdContext::Ordinary);
   string operator_id(Ty *conversion = nullptr);
   Ty lookup_type(const string &name, bool as_template = false,
                  const Loc *use = nullptr,

@@ -7678,3 +7678,43 @@ claim = "Honor friendship of the class being defined when checking type access i
 support = "partial"
 positive = ["language/base-clause-context-template-friend", "language/base-clause-context-nested-friend"]
 boundary = ["language/base-clause-context-inherited-friend", "language/base-clause-context-member-privilege"]
+
+[injected-class-name-qualifiers]
+clause = "class.qual"
+claim = "Resolve an injected class name in a nested-name-specifier or elaborated type while keeping constructor names distinct in ordinary terminal lookup."
+support = "partial"
+positive = ["language/injected-qualifier-static-data", "language/injected-qualifier-type", "language/injected-qualifier-static-call", "language/injected-qualifier-nested", "language/injected-qualifier-elaborated", "language/injected-qualifier-member-declaration", "language/injected-qualifier-parameter", "language/injected-qualifier-member-pointer", "language/injected-qualifier-member-access", "language/injected-qualifier-namespace-alias", "language/injected-qualifier-union"]
+negative = ["diagnostics/injected-qualifier-ordinary-type", "diagnostics/injected-qualifier-constructor-expression", "diagnostics/injected-qualifier-constructor-alias", "diagnostics/injected-qualifier-namespace", "diagnostics/injected-qualifier-enum", "diagnostics/injected-qualifier-absent-member"]
+boundary = ["language/injected-qualifier-alias", "language/injected-qualifier-inherited-constructor", "language/injected-qualifier-constructor-definition"]
+
+[injected-name-constant-template-arguments]
+clause = "temp.arg.nontype"
+claim = "Resolve qualified enumerators and integral constants through injected class names before matching constant template arguments."
+support = "partial"
+positive = ["templates/injected-qualifier-enum-value", "templates/injected-qualifier-repeated", "templates/injected-qualifier-global", "templates/injected-qualifier-scoped-enumerator", "templates/injected-qualifier-inherited", "templates/injected-qualifier-both-classes", "templates/injected-qualifier-converted", "templates/injected-qualifier-namespace", "templates/injected-qualifier-member-template", "templates/injected-qualifier-integral"]
+negative = ["diagnostics/injected-qualifier-alias-repeat", "diagnostics/injected-qualifier-bad-enumerator", "diagnostics/injected-qualifier-wrong-class"]
+boundary = ["templates/injected-qualifier-type-alias", "templates/injected-qualifier-single"]
+
+[injected-specialization-qualifiers]
+clause = "temp.local"
+claim = "Preserve the specialization identified by an injected name during dependent and inherited qualified type and value lookup."
+support = "partial"
+positive = ["templates/injected-qualifier-specialization", "templates/injected-qualifier-nested-specialization", "templates/injected-qualifier-static-template", "templates/injected-qualifier-specialized-type", "templates/injected-qualifier-derived-template", "templates/injected-qualifier-dependent", "templates/injected-qualifier-dependent-type", "templates/injected-qualifier-dependent-template", "templates/injected-qualifier-nested-template"]
+negative = ["diagnostics/injected-qualifier-specialization-constructor", "diagnostics/injected-qualifier-ambiguous-base", "diagnostics/injected-qualifier-dependent-spelling"]
+boundary = ["templates/injected-qualifier-diamond", "templates/injected-qualifier-specialization-alias"]
+
+[injected-name-base-access]
+clause = "class.access.base"
+claim = "Check the accessibility of the inherited injected class name before replacing its qualifier with a canonical base class."
+support = "partial"
+positive = ["language/injected-qualifier-accessible-base", "language/injected-qualifier-derived-access", "language/injected-qualifier-friend-access", "language/injected-qualifier-multiple-paths", "language/injected-qualifier-public-alias"]
+negative = ["diagnostics/injected-qualifier-private-base", "diagnostics/injected-qualifier-repeated-private-base", "diagnostics/injected-qualifier-protected-base", "diagnostics/injected-qualifier-transitive-private-base", "diagnostics/injected-qualifier-private-middle", "diagnostics/injected-qualifier-template-private-base", "diagnostics/injected-qualifier-terminal-private-base", "diagnostics/injected-qualifier-nested-private-base", "diagnostics/injected-qualifier-private-member-address", "diagnostics/injected-qualifier-private-method-address", "diagnostics/injected-qualifier-private-using"]
+boundary = ["language/injected-qualifier-alias-repeat", "language/injected-qualifier-hidden-base", "language/injected-qualifier-public-using"]
+
+[qualified-type-access-before-canonicalization]
+clause = "class.access"
+claim = "Preserve access on every written type qualifier, including aliases, required expressions, elaborated types and out-of-class declarators."
+support = "partial"
+positive = ["language/injected-qualifier-alias-exposes-private", "language/injected-qualifier-requirement", "language/injected-qualifier-member-return", "language/injected-qualifier-friend-return", "language/injected-qualifier-static-definition", "language/injected-qualifier-nested-constructor", "language/injected-qualifier-nested-destructor", "language/injected-qualifier-private-enclosing", "language/injected-qualifier-operator-definition"]
+negative = ["diagnostics/injected-qualifier-private-qualifier", "diagnostics/injected-qualifier-private-alias", "diagnostics/injected-qualifier-private-intermediate", "diagnostics/injected-qualifier-private-elaborated", "diagnostics/injected-qualifier-unrelated-return", "diagnostics/injected-qualifier-substituted-private", "diagnostics/injected-qualifier-private-template", "diagnostics/injected-qualifier-private-alias-template", "diagnostics/injected-qualifier-private-elaborated-qualifier", "diagnostics/injected-qualifier-base-intermediate", "diagnostics/injected-qualifier-typedef-intermediate", "diagnostics/injected-qualifier-private-terminal", "diagnostics/injected-qualifier-private-terminal-type"]
+boundary = ["language/injected-qualifier-elaborated-alias", "language/injected-qualifier-unnamed-private-type", "language/injected-qualifier-nested-owner", "language/injected-qualifier-nested-class-template"]

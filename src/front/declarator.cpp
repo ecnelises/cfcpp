@@ -635,7 +635,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   else if (!abstract && (peek().id() || is("::"))) {
     d.loc = peek().loc;
     Qualifier qualifier;
-    d.name = qualified_id(true, nullptr, nullptr, &qualifier);
+    d.name = qualified_id(true, nullptr, nullptr, &qualifier, 0, {},
+                          IdContext::Declarator);
     if (qualifier.type && !qualifier.type->object())
       diagnostic(d.loc,
                  "a declarator qualifier must denote a class or namespace",
