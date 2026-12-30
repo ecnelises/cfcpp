@@ -264,7 +264,7 @@ void Parser::ClassBodies::finish(Parser &parser) {
     if (parent)
       parent->push_back(f);
     else
-      parser.require_body(f, f->loc);
+      parser.schedule_member(f, f->loc);
   }
 }
 

@@ -8550,3 +8550,35 @@ support = "partial"
 positive = ["language/if-lambda-context-assertion", "language/if-lambda-context-nested", "language/if-lambda-context-closure", "language/if-lambda-context-partial", "language/if-lambda-context-default", "language/if-lambda-context-parameter", "language/if-lambda-context-noexcept", "language/if-lambda-context-variable", "language/if-lambda-context-field", "language/if-lambda-context-static"]
 negative = ["diagnostics/if-lambda-context-selected", "diagnostics/if-lambda-context-concrete", "diagnostics/if-lambda-context-global", "diagnostics/if-lambda-context-specialization", "diagnostics/if-lambda-context-specialized-function"]
 boundary = ["language/if-lambda-context-local", "language/if-lambda-context-method", "language/if-lambda-context-function"]
+
+[virtual-member-specialization]
+clause = "temp.expl.spec"
+claim = "Installing a virtual member for dispatch does not commit to the primary definition before a subsequent explicit specialization. A direct call or explicit instantiation still constrains later specialization."
+support = "partial"
+positive = ["templates/virtual-demand-before-definition", "templates/virtual-demand-after-definition", "templates/virtual-demand-inline", "templates/virtual-demand-pointer", "templates/virtual-demand-global", "templates/virtual-demand-allocation", "templates/virtual-demand-invalid-primary", "templates/virtual-demand-replaced", "templates/virtual-demand-replaced-inline", "templates/virtual-demand-overload", "templates/virtual-demand-declaration"]
+negative = ["diagnostics/virtual-demand-late-call", "diagnostics/virtual-demand-late-definition", "diagnostics/virtual-demand-late-inline", "diagnostics/virtual-demand-qualified", "diagnostics/virtual-demand-qualified-inline", "diagnostics/virtual-demand-explicit-class", "diagnostics/virtual-demand-extern-class", "diagnostics/virtual-demand-explicit-member", "diagnostics/virtual-demand-constant", "diagnostics/virtual-demand-constexpr-runtime"]
+boundary = ["templates/virtual-demand-declaration-only", "templates/virtual-demand-exception", "templates/virtual-demand-size", "templates/virtual-demand-decltype", "templates/virtual-demand-discarded"]
+
+[virtual-definition-demand]
+clause = "temp.inst"
+claim = "Instantiate saved virtual definitions at the final point of instantiation while preserving dispatch slots, qualified pure definitions and template caller dependencies."
+support = "partial"
+positive = ["templates/virtual-demand-nested-call", "templates/virtual-demand-nested-inline", "templates/virtual-demand-base-template", "templates/virtual-demand-ordinary-base", "templates/virtual-demand-overridden", "templates/virtual-demand-slots", "templates/virtual-demand-sibling", "templates/virtual-demand-child-call", "templates/virtual-demand-virtual-base", "templates/virtual-demand-virtual-override", "templates/virtual-demand-final", "templates/virtual-demand-forward", "templates/virtual-demand-forward-call"]
+negative = ["diagnostics/virtual-demand-invalid-body"]
+boundary = ["templates/virtual-demand-pure", "templates/virtual-demand-primary"]
+
+[virtual-destructor-specialization]
+clause = "class.dtor"
+claim = "Do not demand a user-provided virtual destructor definition solely to select deallocation slots for a class specialization. Keep actual calls and explicit instantiation definitions binding."
+support = "partial"
+positive = ["templates/virtual-demand-dtor-inline", "templates/virtual-demand-dtor-out-of-line", "templates/virtual-demand-dtor-order", "templates/virtual-demand-dtor-child", "templates/virtual-demand-dtor-base", "templates/virtual-demand-dtor-base-order", "templates/virtual-demand-dtor-delete", "templates/virtual-demand-dtor-replaced"]
+negative = ["diagnostics/virtual-demand-dtor-explicit", "diagnostics/virtual-demand-dtor-explicit-primary"]
+boundary = ["templates/virtual-demand-dtor-declared", "templates/virtual-demand-dtor-undefined"]
+
+[constexpr-virtual-dispatch-demand]
+clause = "expr.const"
+claim = "Keep constexpr virtual overrides available for dynamic dispatch during constant evaluation, even when an implicit specialization was completed only to construct the derived object."
+support = "partial"
+positive = ["templates/virtual-constant-reference", "templates/virtual-constant-pointer", "templates/virtual-constant-argument", "templates/virtual-constant-conditional", "templates/virtual-constant-const-reference", "templates/virtual-constant-element", "templates/virtual-constant-external", "templates/virtual-constant-inherited", "templates/virtual-constant-destructor"]
+negative = ["diagnostics/virtual-constant-nonconstant"]
+boundary = ["templates/virtual-constant-direct"]

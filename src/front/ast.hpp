@@ -1000,6 +1000,9 @@ struct Context {
       Callers callers;
     };
     vector<Request> requests;
+    // A vtable can need a definition without a source-level use.
+    // Prioritize actual calls, including their diagnostic locations.
+    vector<Request> virtuals;
     std::unordered_set<Function *> queued;
 
     void request(Function *f, const Loc &use, SemanticCause cause) {

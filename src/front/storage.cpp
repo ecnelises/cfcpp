@@ -208,10 +208,16 @@ void Parser::select_virtual_deallocation(Record &r) {
   // destructors are requested by construction and destruction, not
   // merely by completing the class (e.g. a smart pointer to a forward
   // declaration in a class with out-of-line constructors).
-  if (!r.destructor.deleted && r.destructor.method &&
-      (!r.destructor.method->defaulted_first() ||
-       r.destructor.method->contracts))
-    request_destruction(r, r.loc, true);
+  auto dtor = r.destructor.method;
+  if (!r.destructor.deleted && dtor) {
+    if (!dtor->defaulted_first()) {
+      // An out-of-line definition will schedule itself when installed.
+      // Selecting a deleting slot must not count as a source-level use.
+      if (dtor->defined)
+        schedule_member(dtor, r.loc);
+    } else if (dtor->contracts)
+      request_destruction(r, r.loc, true);
+  }
 }
 
 Function *Parser::select_deallocation(Ty type, Loc loc, bool array, bool global,

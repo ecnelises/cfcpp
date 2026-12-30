@@ -2583,7 +2583,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   // An out-of-class definition can follow its first use. Unlike inline
   // members it is installed after record_body has processed the vtable.
   if (external_member && (f->is_virtual || f->body_requested()))
-    require_body(f, d.loc);
+    schedule_member(f, d.loc);
   return f;
 }
 void Parser::skip_ctor_initializers() {
@@ -2653,6 +2653,23 @@ bool runtime_default_initializer(Record *record) {
 }
 } // namespace
 
+// [temp.inst] Installing a virtual definition is not a call. Keep it
+// available for the vtable at the final point of instantiation, without
+// precluding an intervening explicit specialization of the member.
+void Parser::schedule_member(Function *f, const Loc &loc) {
+  auto queue = ctx.deferred_instantiations;
+  // Constant evaluation can dispatch through a base before the end of
+  // the unit. Keep constexpr overriders available to its virtual tables.
+  if (queue && f->is_virtual && f->instantiated && !f->constant &&
+      !f->immediate && !f->explicit_specialization &&
+      f->instantiation == Instantiation::Implicit && !f->body &&
+      ctx.delayed.contains(f)) {
+    queue->virtuals.push_back({f, loc, ctx.observations.cause, queue->active});
+    return;
+  }
+  require_body(f, loc);
+}
+
 void Parser::require_body(Function *f, const Loc &use) {
   if (!f)
     return;
@@ -2661,10 +2678,9 @@ void Parser::require_body(Function *f, const Loc &use) {
   if (f->body)
     return;
   // [basic.def.odr, temp.inst] A discarded use need not instantiate a
-  // definition. Still type-check ordinary definitions and retain demands
-  // from virtual dispatch, return type deduction and constant evaluation.
+  // definition. Virtual table emission is scheduled separately.
   if (discarded_use && (f->instantiated || f->defaulted_first()) &&
-      !f->is_virtual && !f->result->placeholder() && !f->immediate &&
+      !f->result->placeholder() && !f->immediate &&
       (!f->constant || (f->ctor && f->defaulted_first() &&
                         runtime_default_initializer(f->owner))))
     return;
@@ -2673,8 +2689,18 @@ void Parser::require_body(Function *f, const Loc &use) {
   if (f->instantiation == Instantiation::Declaration && !f->inline_decl &&
       !f->result->placeholder())
     return;
+  // A call or address can precede a deferred library definition. In a
+  // class, an inline static initializer can also precede installation
+  // of the saved definition environments by record_body.
+  auto request = [&] {
+    if (!fn || !fn->instantiated)
+      f->body_use = Function::BodyUse::Direct;
+    else if (!f->body_requested())
+      f->body_use = Function::BodyUse::InInstantiation;
+  };
   if (ctx.pending_bodies && f->instantiated && f->owner &&
       !f->owner->complete && !f->result->placeholder() && f->defined) {
+    request();
     ctx.pending_bodies->push_back(f);
     return;
   }
@@ -2690,15 +2716,6 @@ void Parser::require_body(Function *f, const Loc &use) {
     }
     return;
   }
-  // A call or address can precede a deferred library definition. In a
-  // class, an inline static initializer can also precede installation
-  // of the saved definition environments by record_body.
-  auto request = [&] {
-    if (!fn || !fn->instantiated)
-      f->body_use = Function::BodyUse::Direct;
-    else if (!f->body_requested())
-      f->body_use = Function::BodyUse::InInstantiation;
-  };
   if (!ctx.delayed.contains(f)) {
     if ((f->owner && !f->owner->complete) ||
         (!f->defined && (f->owner || !f->instantiated)))
@@ -2713,7 +2730,7 @@ void Parser::require_body(Function *f, const Loc &use) {
   // of the outer function and enclosing class is already complete.
   // Record the use now so a later explicit specialization is still late.
   if (ctx.deferred_instantiations && f->instantiated && !f->constant &&
-      !f->immediate && !f->is_virtual && !f->explicit_specialization &&
+      !f->immediate && !f->explicit_specialization &&
       f->instantiation == Instantiation::Implicit &&
       !f->result->placeholder() &&
       (pending.semantic_def || !pending.tokens.empty())) {

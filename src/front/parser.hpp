@@ -528,6 +528,7 @@ class Parser {
   void complete_signature(Function *f);
   void finish_function_body(Function *f, const Template *pattern);
   void function_body(Function *f);
+  void schedule_member(Function *f, const Loc &loc);
   void require_body(Function *f, const Loc &use);
   void require_transfer_parts(Ty type, bool assignment, const Transfer &plan,
                               const Loc &loc, Expr use);

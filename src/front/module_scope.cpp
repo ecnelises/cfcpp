@@ -698,6 +698,13 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
     // At the final point, nested requests must be checked immediately,
     // including a use whose argument never became complete.
     ctx.deferred_instantiations = nullptr;
+    for (auto &request : pending.bodies.virtuals) {
+      auto f = request.function;
+      if (!f->explicit_specialization && !f->body &&
+          pending.bodies.queued.insert(f).second)
+        pending.bodies.requests.push_back(std::move(request));
+    }
+    pending.bodies.virtuals.clear();
     for (auto &[function, loc, cause, callers] : pending.bodies.requests) {
       ScopedSemanticCause resume{ctx.observations.cause};
       ctx.observations.cause = cause;
