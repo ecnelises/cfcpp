@@ -13,6 +13,7 @@ import llvm_bitcode
 import llvm_clients
 import llvm_inspect
 import llvm_mc
+import llvm_pipeline
 import llvm_tablegen
 from llvm_windows import checksum
 
@@ -102,6 +103,18 @@ def exercise(args, work, report):
     if "ir" in args.suite:
         stage("llvm-as", "llvm-bcanalyzer", "llvm-dis", "llvm-cat", "llvm-profdata", "llvm-cxxmap")
         llvm_clients.check_ir(args, builds, report)
+    if "link" in args.suite:
+        stage("llvm-as", "llvm-link", "llvm-diff", "llvm-extract", "llvm-dis")
+        llvm_pipeline.check_link(builds, report)
+    if "archives" in args.suite:
+        stage("llvm-mc", "llvm-ar", "llvm-objcopy", "llvm-readobj", "llvm-objdump")
+        llvm_pipeline.check_archives(builds, report)
+    if "codegen" in args.suite:
+        stage("opt", "llc", "llvm-ar", "llvm-objcopy", "llvm-readobj", "llvm-objdump")
+        llvm_pipeline.check_codegen(builds, report)
+    if "jit" in args.suite:
+        stage("lli")
+        llvm_pipeline.check_jit(builds, report)
     report["complete"] = True
 
 
@@ -111,7 +124,8 @@ if __name__ == "__main__":
     parser.add_argument("--build", type=Path, required=True, help="cfcpp Ninja build directory")
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--suite", nargs="+", default=["base"],
-                        choices=("base", "filecheck", "bitcode", "objects", "ir"))
+                        choices=("base", "filecheck", "bitcode", "objects", "ir",
+                                 "link", "archives", "codegen", "jit"))
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("use an x64 Visual Studio developer shell on Windows")

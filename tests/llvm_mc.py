@@ -108,8 +108,14 @@ def assemble(build):
     argv = [WINDOWS, "-filetype=obj", "-o", name]
     status, out, err = run_tool(build.work / (TOOL + ".exe"), argv, FRAME)
     obj = build.work / name
-    if status or out or err or not obj.is_file() or not amd64_object(obj):
+    if status or out or err:
         raise ValueError(f"failed to assemble {build.target} Windows frame: " + decode(err[:500]))
+    return check_frame(obj)
+
+
+def check_frame(obj):
+    if not obj.is_file() or not amd64_object(obj):
+        raise ValueError(f"invalid Windows frame object {obj}")
     data = obj.read_bytes()
     count = struct.unpack_from("<H", data, 2)[0]
     sections = {}
@@ -133,10 +139,18 @@ def check_objects(builds, report):
         raise ValueError("llvm-mc generated different Windows objects")
     results = report["mc_coff"] = {"source": sha256(FRAME).hexdigest(),
                                     "object": checksum(objects[0]), "executions": []}
+    run_callers(builds, objects, results["executions"])
+    print(TOOL, "matched Windows COFF, 4 caller executions returned 42", flush=True)
+
+
+def run_callers(builds, objects, executions, label=None):
+    """Link every generated input with callers from both compilers."""
+    # The object inspection suite consumes the original llvm-mc fixtures.
+    suffix = "-" + label if label else ""
     for build in builds:
         source = build.work / "caller.cpp"
         source.write_text(CALLER, encoding="utf-8")
-        obj = build.work / "caller.obj"
+        obj = build.work / f"caller{suffix}.obj"
         if build.driver:
             driver = [build.driver, "--target=" + build.target]
             compile_args = [*driver, f"-std=c++{build.year}", f"-O{build.opt}",
@@ -147,16 +161,15 @@ def check_objects(builds, report):
         invoke(build.work, compile_args)
         if not amd64_object(obj):
             raise ValueError(f"invalid Windows caller {obj}")
-        for assembler, generated in zip(builds, objects):
-            exe = build.work / ("call-" + assembler.target + ".exe")
+        for assembler, generated in zip(builds, objects, strict=True):
+            exe = build.work / f"call{suffix}-{assembler.target}.exe"
             output = ["-o", exe] if build.driver else ["/Fe" + str(exe)]
             invoke(build.work, [*driver, obj, generated, *output])
             p = capture([exe], cwd=build.work, timeout=15, memory_mib=256,
                         file_mib=16, output_bytes=LIMIT)
             if p.returncode != 42 or p.stdout or p.stderr:
-                raise ValueError(f"{assembler.target} assembly with {build.target} caller "
+                raise ValueError(f"{assembler.target} {label or TOOL} with {build.target} caller "
                                  f"returned {p.returncode}")
-            results["executions"].append({"assembler": assembler.target,
-                                          "caller": build.target, "result": p.returncode,
-                                          "caller_object": checksum(obj), "exe": checksum(exe)})
-    print(TOOL, "matched Windows COFF, 4 caller executions returned 42", flush=True)
+            executions.append({"assembler": assembler.target, "caller": build.target,
+                               "result": p.returncode, "input": checksum(generated),
+                               "caller_object": checksum(obj), "exe": checksum(exe)})
