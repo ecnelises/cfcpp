@@ -3372,6 +3372,8 @@ void pass() { take(Lock<int>{}); }
         narrow = 'int f(){return _putenv_s("VAR", "x");}'
         wide = 'int g(){return _wputenv_s(L"VAR", L"y");}'
         tables = "char ***a() {return &_environ;} wchar_t ***b() {return &_wenviron;}"
+        arguments = ("int *n(){return &__argc;} char ***v(){return &__argv;}"
+                     "wchar_t ***w(){return &__wargv;}")
         for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             flags = (f"--target={target}", "-fsyntax-only", "-")
             for header in ("cstdlib", "stdlib.h", "cwchar", "wchar.h"):
@@ -3386,7 +3388,12 @@ void pass() { take(Lock<int>{}); }
                 text = f"#include <{header}>\n"
                 access = "char ***a(){return __p__environ();} wchar_t ***b(){return __p__wenviron();}"
                 best = "-D_CRT_BEST_PRACTICES_USAGE"
-                tool("", *flags, best, input=text + access)
+                tool("", *flags, best, input=text + access + arguments)
+                direct = "#ifdef __argv\n#error unexpected macro\n#endif\n"
+                tool("", *flags, "-D_CRT_DECLARE_GLOBAL_VARIABLES_DIRECTLY",
+                     input=text + direct + arguments)
+                wrong = 'extern "C" long *__p___argc();'
+                self.assertIn("E.sema", tool("", *flags, input=text + wrong, ok=False))
                 self.assertIn("E.lookup.name", tool("", *flags, best, input=text + tables, ok=False))
                 tool("", *flags, best, "-D_CRT_V12_LEGACY_FUNCTIONALITY", input=text + tables)
                 legacy = text + "char ***p(){return &environ;}"

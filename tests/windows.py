@@ -733,7 +733,13 @@ int environment_entries() {
   }
   return int(a) + int(b);
 }
-int main() {
+int main(int argc, char **argv) {
+  if (__argc != argc || __argv != argv || argc != 3 || __argv[argc] ||
+      strcmp(__argv[1], "two words") || *__argv[2])
+    return 8;
+  if (&__argc != __p___argc() || &__argv != __p___argv() ||
+      &__wargv != __p___wargv())
+    return 9;
   char raw[] = {'a', 'b'};
   wchar_t wide[] = {L'x', L'y'};
   if (strnlen(raw, 2) != 2 || wcsnlen(wide, 2) != 2 ||
@@ -771,7 +777,7 @@ int main() {
     for year in (20, 23, 26):
         for level in ("-O0", "-O2"):
             run(driver, target, f"-std=c++{year}", level, "-o", exe, "-", data=source)
-            run(exe, expected=42)
+            run(exe, "two words", "", expected=42)
 
 
 def check_ucrt_threads(driver, exe, target):

@@ -1629,6 +1629,13 @@ Defining `_CRT_BEST_PRACTICES_USAGE` without
 `_CRT_V12_LEGACY_FUNCTIONALITY` hides the table macros, leaving the
 two accessors available. Freestanding and VM builds omit this interface.
 
+The same hosted headers expose `__argc`, `__argv` and `__wargv` through
+the UCRT pointer accessors. The mixed-object test checks that both
+compilers see the same slots. A narrow startup need not initialize the
+wide argument table. The SDK's direct-global declaration switch changes
+the declarations only. The bundled import library targets the accessor
+functions exported by `ucrtbase.dll`.
+
 The bundled headers and SDK agree on the UCRT `_Mbstatet` definition.
 [Mixed objects](../tests/abi/msvc_mbstate.cpp) pass and return the state
 by value and reference. This checks field layout and ABI spelling.

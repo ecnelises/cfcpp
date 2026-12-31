@@ -5,6 +5,10 @@
 #include <cwchar>
 
 #ifdef PROVIDER
+bool same_args(int *n, char ***a, wchar_t ***w) {
+  return n == &__argc && a == &__argv && w == &__wargv && n == __p___argc() &&
+         a == __p___argv() && w == __p___wargv();
+}
 bool same_tables(char ***a, wchar_t ***b) {
   return a == &_environ && b == &_wenviron && a == __p__environ() &&
          b == __p__wenviron();
@@ -25,11 +29,15 @@ int consume(char *a, wchar_t *b) {
   return ok ? 42 : 1;
 }
 #else
+bool same_args(int *, char ***, wchar_t ***);
 bool same_tables(char ***, wchar_t ***);
 char *read_env(const char *, std::size_t *);
 wchar_t *read_env(const wchar_t *, std::size_t *);
 int consume(char *, wchar_t *);
-int main() {
+int main(int argc, char **argv) {
+  if (!same_args(&__argc, &__argv, &__wargv) || __argc != argc ||
+      __argv != argv || __argv[argc])
+    return 9;
   const char *key = "CFCPP_TEST_NARROW";
   const wchar_t *wide = L"CFCPP_TEST_WIDE";
   if (_putenv_s(key, "first") || _wputenv_s(wide, L"\u4e2d\u6587"))

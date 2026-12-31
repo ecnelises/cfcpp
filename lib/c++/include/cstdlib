@@ -35,6 +35,18 @@ unsigned _set_abort_behavior(unsigned, unsigned);
 #if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
 #include <__cf/windows_environment>
 extern "C" {
+int *__p___argc();
+char ***__p___argv();
+wchar_t ***__p___wargv();
+#ifdef _CRT_DECLARE_GLOBAL_VARIABLES_DIRECTLY
+extern int __argc;
+extern char **__argv;
+extern wchar_t **__wargv;
+#else
+#define __argc (*__p___argc())
+#define __argv (*__p___argv())
+#define __wargv (*__p___wargv())
+#endif
 char ***__p__environ();
 wchar_t ***__p__wenviron();
 int _putenv(const char *);
