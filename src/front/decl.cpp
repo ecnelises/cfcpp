@@ -849,7 +849,9 @@ bool Parser::qualified_special_member(Spec spec, size_t start) {
   // Find the terminal qualifier without instantiating a return type
   // in an ordinary declaration. A specialization such as A<int>::A
   // uses the injected name, without repeating the template arguments.
-  for (size_t i = size_t(is("::")); peek(i).id();) {
+  // A built-in return type before a global qualifier belongs to an
+  // ordinary declaration, as in friend int ::f().
+  for (size_t i = size_t(is("::")); peek(i).id() && !keyword(peek(i).text);) {
     auto sep = is("<", i + 1)    ? following_scope(i + 1)
                : is("::", i + 1) ? i + 1
                                  : 0;

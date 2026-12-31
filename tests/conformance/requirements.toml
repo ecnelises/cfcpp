@@ -9795,3 +9795,19 @@ claim = "Evaluate floating absolute values in constant expressions, including in
 years = [23, 26]
 support = "partial"
 positive = ["library/floating-abs-constexpr-float", "library/floating-abs-constexpr-double", "library/floating-abs-constexpr-long", "library/floating-abs-constexpr-cmath", "library/floating-abs-constexpr-proxy"]
+
+[qualified-global-friend-declarator]
+clause = "class.friend"
+claim = "Retain built-in return types before a leading global qualifier in ordinary friend declarations and bind the named function to its previous declaration."
+support = "partial"
+positive = ["language/global-decl-scope-int", "language/global-decl-scope-void", "language/global-decl-scope-char", "language/global-decl-scope-bool", "language/global-decl-scope-unsigned", "language/global-decl-scope-long", "language/global-decl-scope-inline", "language/global-decl-scope-constexpr"]
+negative = ["diagnostics/global-decl-scope-wrong", "diagnostics/global-decl-scope-wrong-ns", "diagnostics/global-decl-scope-overload", "diagnostics/global-decl-scope-static"]
+boundary = ["language/global-decl-scope-two", "language/global-decl-scope-qualified", "language/global-decl-scope-parameter"]
+
+[qualified-global-namespace-declarator]
+clause = "dcl.meaning"
+claim = "Preserve the global namespace as an explicit lookup context, even when there is no identifier before the leading scope resolution operator."
+support = "partial"
+positive = ["language/global-decl-scope-named", "language/global-decl-scope-inline-ns", "language/global-decl-scope-static-member", "language/global-decl-scope-class-member"]
+negative = ["diagnostics/global-decl-scope-mismatched", "diagnostics/global-decl-scope-absent", "diagnostics/global-decl-scope-foreign", "diagnostics/global-decl-scope-nested", "diagnostics/global-decl-scope-absent-object", "diagnostics/global-decl-scope-foreign-object", "diagnostics/global-decl-scope-inner-object", "diagnostics/global-decl-scope-c-linkage", "diagnostics/global-decl-scope-imported"]
+boundary = ["language/global-decl-scope-instantiate", "language/global-decl-scope-specialize", "language/global-decl-scope-pointer"]

@@ -859,13 +859,17 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       d.friend_args = template_args();
     if (!parameter && !owner && !friend_class && !fn && !typedef_decl &&
         specialization.empty() && !written_specialization &&
-        !qualifier.spelling.empty()) {
+        (!qualifier.spelling.empty() || d.name.starts_with("::"))) {
       if (qualifier.type) {
         if (!encloses_namespace(qualifier.type->plain->name))
           diagnostic(d.loc, "definition outside an enclosing namespace",
                      "E.member.definition");
       } else {
-        auto space = namespace_target(scope_of(d.name), d.loc);
+        // A leading :: alone still designates a namespace. Keep
+        // its empty name engaged through declaration matching.
+        auto space = qualifier.spelling.empty()
+                         ? std::optional<string>(module_prefix())
+                         : namespace_target(scope_of(d.name), d.loc);
         if (!space || !encloses_namespace(*space))
           diagnostic(d.loc,
                      "expected an enclosed namespace for '" + d.name + "'",
