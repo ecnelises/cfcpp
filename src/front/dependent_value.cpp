@@ -1365,7 +1365,11 @@ struct ValueReader : ValueScope {
           return false;
         PackExpansion use;
         auto outer = std::exchange(expansion, &use);
-        auto arg = conditional(depth + 1);
+        // [expr.call] An argument is an initializer-clause. Keep braces
+        // until overload resolution supplies the parameter type.
+        auto arg = !input.empty() && input.front().is("{")
+                       ? initializer(depth + 1)
+                       : conditional(depth + 1);
         expansion = outer;
         if (!arg)
           return false;
@@ -2050,6 +2054,7 @@ struct ValueReader : ValueScope {
             return {};
           // Preserve the single-operand representation of older interfaces.
           if (node->call_args.size() == 1 &&
+              !node->call_args.front()->is_init &&
               node->call_args.front()->op != "pack-expansion") {
             node->left = std::move(node->call_args.front());
             node->call_args.clear();
@@ -3647,6 +3652,12 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         if (arg->op == "pack-expansion") {
           if (auto result = env.expand(*arg, out); !result)
             return result;
+        } else if (arg->is_init) {
+          try {
+            out.push_back(env.initializer(*arg));
+          } catch (const Error &e) {
+            return std::unexpected(e);
+          }
         } else {
           auto value = self_fn(self_fn, *arg);
           if (!value)

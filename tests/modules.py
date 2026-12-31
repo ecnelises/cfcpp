@@ -5197,6 +5197,48 @@ int main() { return run(N::X{}); }
                     self.check_semantic_program("semantic_construct_" + part,
                                                 "semantic-construct-" + part)
 
+        def test_semantic_call_lists(self):
+            for part in ("callback", "clauses", "pack", "constructor", "requirement"):
+                with self.subTest(part=part):
+                    self.check_semantic_program("semantic_argument_" + part,
+                                                "semantic-argument-" + part)
+
+        def test_semantic_call_list_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            name = "semantic_argument_callback.cppm"
+            self.fixture(name)
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        name, "-o", "api.cfmi")
+            (self.path / name).unlink()
+            for parameter, value, code in (("int", "40.5", "E.init.narrowing"),
+                                           ("Box", "42", "E.init.explicit")):
+                with self.subTest(code=code):
+                    self.write("use.cpp", "import semantic_argument_callback;\n"
+                               "struct Box { explicit Box(int); };\n"
+                               f"struct Action {{ int operator()({parameter}) const; }};\n"
+                               f"int main() {{ return invoke_list(Action{{}}, {value}); }}")
+                    problem = self.diagnostic(code, *flags, "--module-file=api.cfmi",
+                                              "-fsyntax-only", "use.cpp")
+                    self.assertEqual(problem["location"]["file"], name)
+                    self.assertEqual(problem["location"]["line"], 4)
+
+            image = json.loads((self.path / "api.cfmi").read_text())
+            unit, = image["units"]
+            self.assertNotIn("tokens", unit)
+            expr = next(t["function"]["return_expr"]
+                        for t in unit["declarations"]["templates"]
+                        if t["name"] == "invoke_list")
+            arg, = expr["arguments"]
+            self.assertEqual((expr["kind"], arg["kind"]), ("invoke", "init"))
+            self.assertNotIn("direct", arg)
+            self.write("import.cpp", "import semantic_argument_callback;")
+            for direct in (True, False):
+                with self.subTest(direct=direct):
+                    arg["direct"] = direct
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi",
+                                    "-fsyntax-only", "import.cpp")
+
         def test_semantic_construction_arguments(self):
             flags = ("--target=vm", "-std=c++20")
             self.fixture("semantic_construct_args.cppm")

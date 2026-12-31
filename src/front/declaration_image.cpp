@@ -1242,7 +1242,9 @@ std::shared_ptr<DependentValue> PatternReader::value(
         require(!elems.empty() && !visible.empty() && !ordinary_params);
       node->is_init = true;
       if (!part.get("direct").null()) {
-        require(!visible.empty() && !ordinary_params);
+        // An argument supplies a brace-enclosed list, never the direct
+        // initializer of a declaration or functional conversion.
+        require(!argument && !visible.empty() && !ordinary_params);
         node->direct_init = part.at("direct").boolean();
       }
       for (auto &el : elems) {
@@ -1552,6 +1554,9 @@ std::shared_ptr<DependentValue> PatternReader::value(
       auto outer = std::exchange(active, uses.get());
       node->left = self(self, part.at("pattern"), depth + 1);
       active = outer;
+      if (node->left->is_init)
+        require(kind == "pack-expansion" &&
+                part.at("pattern").get("direct").null());
       // The pattern itself is authoritative. Check that its actual uses
       // match the saved slots, including their kind, order and count.
       auto check = [&](const Json &item, PackExpansion::Slot slot) {
@@ -1621,12 +1626,9 @@ std::shared_ptr<DependentValue> PatternReader::value(
         require(node->functional_cast && part.get("value").null());
         auto &args = part.at("arguments").array();
         require(args.size() <= 16);
-        for (auto &a : args) {
-          auto value =
-              self(self, a, depth + 1, false, false, false, false, true);
-          require(!value->is_init);
-          node->call_args.push_back(std::move(value));
-        }
+        for (auto &a : args)
+          node->call_args.push_back(
+              self(self, a, depth + 1, false, false, false, false, true));
       } else {
         node->left = self(self, part.at("value"), depth + 1);
         require(!node->left->is_init ||
@@ -1759,12 +1761,9 @@ std::shared_ptr<DependentValue> PatternReader::value(
         if (!part.get("arguments").null()) {
           auto &args = part.at("arguments").array();
           require(!args.empty() && args.size() <= 16);
-          for (auto &a : args) {
-            auto value =
-                self(self, a, depth + 1, false, false, false, false, true);
-            require(!value->is_init);
-            node->call_args.push_back(std::move(value));
-          }
+          for (auto &a : args)
+            node->call_args.push_back(
+                self(self, a, depth + 1, false, false, false, false, true));
         } else
           require(part.at("default").boolean());
       }

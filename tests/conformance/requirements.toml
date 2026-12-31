@@ -10084,3 +10084,11 @@ support = "partial"
 positive = ["templates/argument-demand-opaque", "templates/argument-demand-function", "templates/argument-demand-out-of-class"]
 negative = ["diagnostics/argument-demand-required", "diagnostics/argument-demand-access", "diagnostics/argument-demand-deleted", "diagnostics/argument-demand-explicit", "diagnostics/argument-demand-cleanup"]
 boundary = ["templates/argument-demand-late", "templates/argument-demand-redeclaration", "templates/argument-demand-nested", "diagnostics/argument-demand-deduction", "diagnostics/argument-demand-constant"]
+
+[braced-argument-substitution]
+clause = "dcl.init.list"
+claim = "Preserve braced arguments through template substitution and semantic module import and apply copy-list-initialization to the chosen parameters."
+support = "partial"
+positive = ["modules/semantic-argument-callback", "modules/semantic-argument-clauses", "modules/semantic-argument-constructor"]
+negative = ["diagnostics/argument-list-narrowing", "diagnostics/argument-list-explicit"]
+boundary = ["modules/semantic-argument-pack", "modules/semantic-argument-requirement"]

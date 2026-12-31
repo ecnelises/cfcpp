@@ -116,10 +116,11 @@ Result<void> ValueSubstitution::expand(const DependentValue &node,
   return for_each_element(
       *node.expansion, node.loc,
       [&](const ValueSubstitution &element) -> Result<void> {
-        auto result = node.left->substitute(element);
-        if (!result)
-          return std::unexpected(result.error());
-        out.push_back(*result);
+        try {
+          out.push_back(element.initializer(*node.left));
+        } catch (const Error &e) {
+          return std::unexpected(e);
+        }
         return {};
       });
 }
