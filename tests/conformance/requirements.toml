@@ -10185,3 +10185,11 @@ support = "partial"
 positive = ["modules/semantic-part-inherited", "modules/semantic-part-indirect"]
 negative = ["modules/semantic-part-private-surrogate", "modules/semantic-part-explicit-surrogate", "modules/semantic-part-dual-surrogate"]
 boundary = ["modules/semantic-part-over-base", "modules/semantic-part-overload"]
+
+[partition-using-declarations]
+clause = "namespace.udecl"
+claim = "Preserve introduced types, objects, templates and the exact overloads selected by a using-declaration that names a partition entity."
+support = "partial"
+positive = ["modules/semantic-part-using-func", "modules/semantic-part-using-mix", "modules/semantic-part-using-templ", "modules/semantic-part-using-combined", "modules/semantic-part-using-aliasvar"]
+negative = ["modules/semantic-part-using-after", "modules/semantic-part-using-hidden", "modules/semantic-part-using-private-ty", "modules/semantic-part-using-ext", "modules/semantic-part-using-data-hidden"]
+boundary = ["modules/semantic-part-using-decl-after", "modules/semantic-part-using-before", "modules/semantic-part-using-after-exp", "modules/semantic-part-using-chain-three", "modules/semantic-part-using-macros", "modules/semantic-part-using-in-constraint", "modules/semantic-part-using-each"]

@@ -279,6 +279,41 @@ ModuleDeclarations::Type::capture(const Context &ctx, const ModuleScope &scope,
   return result;
 }
 
+namespace {
+// Other imports can put additional overloads in the same namespace.
+// Anchor the target to its declaration in the partition. An occurrence
+// number distinguishes declarations produced at one macro expansion.
+struct PartitionTarget {
+  unsigned epoch;
+  Loc location;
+  bool at(const Loc &site) const {
+    return location.file == site.file && location.line == site.line &&
+           location.column == site.column;
+  }
+};
+vector<PartitionTarget> partition_targets(const Context &ctx,
+                                          const ModuleScope &scope,
+                                          const string &name,
+                                          const string &kind) {
+  vector<PartitionTarget> result;
+  if (kind == "function") {
+    if (auto it = ctx.overloads.find(name); it != ctx.overloads.end())
+      for (auto *f : it->second) {
+        auto old = scope.partition_functions.find(f);
+        if (f->name == name && old != scope.partition_functions.end())
+          result.push_back({f->first_declaration, old->second.declaration});
+      }
+  } else if (kind == "template") {
+    if (auto it = ctx.generic.find(name); it != ctx.generic.end())
+      for (auto *def : it->second)
+        if (def->name == name && scope.inherited(def->first_declaration))
+          result.push_back({def->first_declaration, def->loc});
+  }
+  std::ranges::sort(result, {}, &PartitionTarget::epoch);
+  return result;
+}
+} // namespace
+
 ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
                                                const ModuleUnit &unit,
                                                const ModuleScope &scope) {
@@ -713,26 +748,48 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   for (auto &fn : result.functions)
     fn.order = declaration_order(fn.order);
   std::ranges::sort(result.global_overloads);
+  auto from_partition = [&](const auto &points, const string &name) {
+    auto it = points.find(prefix + name);
+    return it != points.end() && scope.inherited(it->second.epoch);
+  };
   for (auto &ue : result.using_enums) {
     auto it = result.enums.find(ue.enum_name);
-    if (it == result.enums.end() || !it->second.defined)
+    if ((it == result.enums.end() || !it->second.defined) &&
+        !from_partition(index.types, ue.enum_name))
       unsupported(ue.location, "using enum target '" + ue.enum_name + "'");
   }
   FileSet introduced_types;
   for (auto &u : result.using_declarations) {
     if (u.order) {
-      u.entity = rank(u.entity);
       u.order = rank(u.order);
+      if (scope.inherited(u.entity)) {
+        auto prior = partition_targets(ctx, scope, prefix + u.target, u.kind);
+        auto selected =
+            std::ranges::find(prior, u.entity, &PartitionTarget::epoch);
+        if (selected == prior.end() || !selected->location)
+          unsupported(u.location,
+                      "using-declaration target '" + u.target + "'");
+        u.partition_declaration = selected->location;
+        u.entity =
+            1 +
+            unsigned(std::count_if(prior.begin(), selected, [&](auto &item) {
+              return item.at(u.partition_declaration);
+            }));
+        continue;
+      }
+      u.entity = rank(u.entity);
     }
     if (u.kind == "type") {
       if (!result.enums.contains(u.target) &&
           !result.records.contains(u.target) &&
           !result.aliases.contains(u.target) &&
-          !introduced_types.contains(u.target))
+          !introduced_types.contains(u.target) &&
+          !from_partition(index.types, u.target))
         unsupported(u.location, "using-declaration target '" + u.target + "'");
       introduced_types.insert(u.name);
     } else if (u.kind == "object") {
-      if (!result.objects.contains(u.target))
+      if (!result.objects.contains(u.target) &&
+          !from_partition(index.objects, u.target))
         unsupported(u.location, "using-declaration target '" + u.target + "'");
     } else if (u.kind == "enumerator") {
       auto split = u.target.rfind("::");
@@ -744,6 +801,9 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
           ok = std::ranges::any_of(it->second.enumerators, [&](const auto &e) {
             return e.name == ename;
           });
+        else
+          ok = from_partition(index.types, u.target.substr(0, split)) &&
+               ctx.globals.contains(prefix + u.target);
       }
       if (!ok)
         unsupported(u.location, "using-declaration target '" + u.target + "'");
@@ -1791,6 +1851,13 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
     auto sp = ue.space.empty() ? scope.prefix : path(ue.space);
     auto enum_id = path(ue.enum_name);
     auto it = ctx.names.find(enum_id);
+    if (!enums.contains(ue.enum_name)) {
+      auto point = ctx.declarations.types.find(enum_id);
+      if (point == ctx.declarations.types.end() ||
+          !scope.inherited(point->second.epoch))
+        fail(ue.location, "unknown partition enumeration in using enum",
+             "E.module.image");
+    }
     if (it == ctx.names.end() || it->second->k != K::Enum ||
         !ctx.enumerators.contains(it->second->plain))
       fail(ue.location, "unknown enumeration in using enum", "E.module.image");
@@ -1822,6 +1889,22 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
   for (auto &u : using_declarations) {
     auto id = path(u.name);
     auto target = path(u.target);
+    unsigned selected = 0;
+    if (u.partition_declaration) {
+      auto occurrence = u.entity;
+      for (auto &item : partition_targets(ctx, scope, target, u.kind)) {
+        if (!item.at(u.partition_declaration))
+          continue;
+        if (--occurrence == 0) {
+          selected = item.epoch;
+          break;
+        }
+      }
+      if (!selected)
+        fail(u.location, "unknown partition target in using-declaration",
+             "E.module.image");
+    } else if (u.entity)
+      selected = base + u.entity;
     if (u.kind == "type") {
       auto it = ctx.names.find(target);
       if (it == ctx.names.end())
@@ -1872,7 +1955,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       auto &dest = ctx.overloads[id];
       bool found = false;
       for (auto *f : source) {
-        if (u.entity && f->first_declaration != base + u.entity)
+        if (selected && f->first_declaration != selected)
           continue;
         found = true;
         if (std::ranges::find(dest, f) == dest.end()) {
@@ -1896,7 +1979,7 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       auto &dest = ctx.generic[id];
       bool found = false;
       for (auto *def : source) {
-        if (u.entity && def->first_declaration != base + u.entity)
+        if (selected && def->first_declaration != selected)
           continue;
         found = true;
         if (std::ranges::find(dest, def) == dest.end()) {

@@ -349,8 +349,10 @@ library requirement with a reproducible example.
 * [x] Test calls through inherited pointer conversions and defaults
   bound to objects, overloaded functions, arrays, strings and aggregate
   temporaries with separately compiled partitions.
-* [ ] Preserve exported using-declarations naming functions from
-  interface partitions in semantic-only output.
+* [x] Preserve exported using-declarations naming interface partition
+  overloads, types, objects, templates and enumerators in semantic-only
+  output. Verify declaration order and individual overload identities
+  after removing the intermediate images.
 * [x] Parse record and enum definitions in ordinary aliases and reject
   definitions in alias templates. Keep actual anonymous union objects
   distinct from unnamed types in member aliases.

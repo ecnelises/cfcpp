@@ -840,7 +840,7 @@ static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
             name = "semantic_part_" + part.replace("-", "_")
             client = "semantic-part-" + part + ".cpp"
             stems = [name + "_0"]
-            if part in ("chain", "nested"):
+            if part in ("chain", "nested", "using-chain-three", "using-trans-decl"):
                 stems.append(name + "_1")
             stages = []
             previous = ()
@@ -911,6 +911,51 @@ static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
             check("str-bytes", "read", "string-literal",
                   ({"bytes": ""}, {"bytes": "fa5"}, {"bytes": "zx"},
                    {"bytes": "61002a01"}, {"type": "int"}))
+
+        def test_partition_using_declarations(self):
+            for part in ("using-func", "using-before", "using-after-exp", "using-nested",
+                         "using-multi", "using-decl", "using-decl-after", "using-defaults",
+                         "using-dep-over", "using-cls", "using-alias", "using-templ",
+                         "using-alias-tpl", "using-each", "using-enumx", "using-multi-using",
+                         "using-chain", "using-dup", "using-inside", "using-pick", "using-local",
+                         "using-aliasdup", "using-aliasvar", "using-adl", "using-p-alias",
+                         "using-var-template", "using-macros", "using-combined",
+                         "using-in-default", "using-in-template", "using-in-constraint",
+                         "using-chain-three", "using-trans-decl"):
+                with self.subTest(part=part):
+                    self.check_partition_ir(part)
+
+        def test_partition_using_images(self):
+            saved = self.check_partition_ir("using-mix")
+            declarations = saved["units"][-1]["declarations"]
+            rows = declarations["using_declarations"]
+            self.assertEqual({row["kind"] for row in rows}, {"function", "template"})
+            for index, row in enumerate(rows):
+                self.assertIn("partition_declaration", row)
+                self.assertNotIn("entity", row)
+                self.assertEqual(row["occurrence"], 1)
+                for change in (
+                        lambda u: u.update(target="N::missing"),
+                        lambda u: u.update(occurrence=0),
+                        lambda u: u.update(occurrence=2),
+                        lambda u: u.update(entity=1),
+                        lambda u: u.pop("order"),
+                        lambda u: u["partition_declaration"].update(line=900)):
+                    with self.subTest(kind=row["kind"], line=change.__code__.co_firstlineno):
+                        image = copy.deepcopy(saved)
+                        change(image["units"][-1]["declarations"]["using_declarations"][index])
+                        self.write("bad.cfmi", json.dumps(image))
+                        self.diagnostic("E.module.image", "--target=vm", "-std=c++23",
+                                        "--module-file=bad.cfmi", "-fsyntax-only",
+                                        "semantic-part-using-mix.cpp")
+
+            image = self.check_partition_ir("using-ue")
+            row, = image["units"][-1]["declarations"]["using_enums"]
+            row["enum"] = "N::missing"
+            self.write("bad.cfmi", json.dumps(image))
+            self.diagnostic("E.module.image", "--target=vm", "-std=c++23",
+                            "--module-file=bad.cfmi", "-fsyntax-only",
+                            "semantic-part-using-ue.cpp")
 
         def test_semantic_partition_redeclarations(self):
             saved = self.check_partition_ir("chain")

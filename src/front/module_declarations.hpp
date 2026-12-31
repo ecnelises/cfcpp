@@ -649,6 +649,9 @@ struct ModuleDeclarations {
     // Snapshot the selected overload and its point of introduction.
     // A later declaration in the target namespace is not introduced.
     unsigned entity = 0, order = 0;
+    // For a partition target, entity is the one-based occurrence at this
+    // source location. The producer's declaration epochs are unit-local.
+    Loc partition_declaration;
   };
   struct UsingEnum {
     string space;

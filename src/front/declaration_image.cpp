@@ -3135,7 +3135,11 @@ Json ModuleDeclarations::json() const {
              {"location", site(u.location)},
              {"exported", u.exported}};
     if (u.entity) {
-      row["entity"] = u.entity;
+      if (u.partition_declaration) {
+        row["partition_declaration"] = site(u.partition_declaration);
+        row["occurrence"] = u.entity;
+      } else
+        row["entity"] = u.entity;
       row["order"] = u.order;
     }
     using_decl_list.push_back(std::move(row));
@@ -4606,8 +4610,11 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
     for (auto &row : stored.at("using_enums").array()) {
       auto &sp = row.at("space").str();
       auto &ename = row.at("enum").str();
-      require((sp.empty() || result.spaces.contains(sp)) && !ename.empty() &&
-              result.enums.contains(ename));
+      require((sp.empty() || result.spaces.contains(sp)) && !ename.empty());
+      if (!result.enums.contains(ename)) {
+        require(has_partition);
+        qualified_identifier(ename, dialect);
+      }
       result.using_enums.push_back(
           {sp, ename, site(row), row.at("exported").boolean()});
     }
@@ -4621,7 +4628,16 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                kind == "function" || kind == "template"));
       UsingDeclaration u{id, target, kind, site(row),
                          row.at("exported").boolean()};
-      if (!row.get("entity").null() || !row.get("order").null()) {
+      if (!row.get("partition_declaration").null() ||
+          !row.get("occurrence").null()) {
+        require(has_partition && (kind == "function" || kind == "template") &&
+                id != target && row.get("entity").null());
+        u.partition_declaration = site(row, "partition_declaration");
+        u.order = read_order(row);
+        auto occurrence = row.at("occurrence").integer();
+        require(u.order && occurrence > 0);
+        u.entity = unsigned(occurrence);
+      } else if (!row.get("entity").null() || !row.get("order").null()) {
         require((kind == "function" || kind == "template") && id != target);
         u.order = read_order(row);
         auto entity = row.at("entity").integer();

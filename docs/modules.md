@@ -760,6 +760,23 @@ Loading checks overload indices, type compatibility, character width
 and termination. The module tests also call an inherited conversion to
 a function pointer from an independently compiled client.
 
+An [exported using-declaration](../tests/conformance/cases/modules/semantic-part-using-mix.cpp)
+can introduce an overload set assembled from a partition and local
+declarations. The importer keeps the set visible **at the declaration**.
+A later overload in the target namespace does not join that set. A
+partition function is identified by its original declaration location
+and an occurrence number for declarations sharing a location, such as
+[macro expansions](../tests/conformance/cases/modules/semantic-part-using-macros.cpp).
+An intervening definition can replace the function body. It cannot
+change where the declaration was introduced. The loader resolves this
+identity in the imported scope and checks declaration order there.
+Producer and consumer lookup epochs have separate numbering.
+
+The same visibility checks apply to a partition enum named by
+`using enum`. Exporting a using-declaration cannot expose a hidden
+module-linkage function, object or class. The test suite keeps the
+negative cases even when a reference compiler accepts them.
+
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for declarators, bodies,
 initializers and constraints outside the supported pattern grammar,
