@@ -101,11 +101,16 @@ struct Segment : Bytes {
     refs.push_back({pos(), kind, std::move(symbol), addend});
   }
 };
-// Windows x64 uses a saved RBP followed by one fixed allocation.
-// Keep code offsets here until the writer splits text sections.
+// Nonvolatile integer registers common to the two x64 ABIs, in the
+// order they are saved after RBP. Leave the incoming registers intact.
+inline constexpr std::array<int, 5> x64_preserved{3, 12, 13, 14, 15};
+
+// Code offsets are recorded at emission, before COFF text splitting.
 struct X64Unwind {
   uint32_t prolog;
   uint32_t allocation;
+  uint8_t saved_gp = 0;
+  std::array<uint8_t, x64_preserved.size()> after_push{};
 };
 struct Image {
   Target target;
@@ -167,6 +172,7 @@ struct Frame {
   // from its defining instruction at each use, even in another block.
   vector<int8_t> registers;
   vector<int> rematerialize;
+  uint8_t saved_gp = 0;
   int bytes = 0;
   int register_save = -1;
   int incoming_save = 0;

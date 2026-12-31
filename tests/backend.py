@@ -85,6 +85,22 @@ def exercise():
     ]}
 
 
+def x64_saved_arguments(target, count, local=0):
+    """Reuse incoming integers across a call, including the fifth (stack) argument."""
+    code = [dict(op="arg", id=i+1, imm=i, type="u64") for i in range(count)]
+    if local:
+        code.append(dict(op="alloc", id=count+1, type="ptr", imm=local, extra=16))
+    result = count + 2
+    code.append(dict(op="call", id=result, type="u64", symbol="inspect_saved"))
+    for _ in range(3):
+        for i in range(count):
+            code.append(dict(op="add", id=result+1, type="u64", args=[result, i+1]))
+            result += 1
+    code.append(dict(op="ret", args=[result]))
+    fn = {"name": "keep_arguments", "return": "u64", "params": ["u64"] * count, "code": code}
+    return json.dumps(dict(format="cfcpp.ir/1", target=target, functions=[fn]))
+
+
 def large_coff(target, count):
     """One weak function, its unwind records, and enough COMDAT data to cross the limit."""
     code = [dict(op="addr", symbol="payload", type="ptr", id=1),
@@ -1190,7 +1206,22 @@ int main() {
                         self.assertEqual(listing.count(directive), len(functions))
                     self.assertIn(".seh_stackalloc 524288", listing)
 
-        def check_unwind(self, data, expected):
+        def test_x64_saved_arguments(self):
+            # Odd numbers of nonvolatile pushes require an extra eight
+            # bytes of alignment. The sixth value needs a spill slot.
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "saved.obj"
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+                    for count, local in ((1, 0), (2, 0), (3, 4096), (4, 524288),
+                                         (5, 0), (5, 8192), (6, 0)):
+                        with self.subTest(target=target, count=count, local=local):
+                            source = x64_saved_arguments(target, count, local)
+                            tool("codegen", "-o", obj, input=source)
+                            saved = min(count, 5)
+                            stack = (32 + local + 8 * count + 15) & ~15
+                            self.check_unwind(obj.read_bytes(), [stack - 8 * saved], saved)
+
+        def check_unwind(self, data, expected, saved=0):
             count, symbols = struct.unpack_from("<H4xI", data, 2)
             sections = {}
             for i in range(count):
@@ -1220,6 +1251,16 @@ int main() {
                     version, prolog, slots, frame = info[:4]
                     self.assertEqual((version, frame), (1, 0))
                     self.assertEqual(info[2+slots*2:4+slots*2], b"\x01\x50")
+                    if saved:
+                        pushes = [b"\x53", b"\x41\x54", b"\x41\x55", b"\x41\x56", b"\x41\x57"][:saved]
+                        pops = [b"\x5b", b"\x41\x5c", b"\x41\x5d", b"\x41\x5e", b"\x41\x5f"][:saved]
+                        self.assertTrue(code.startswith(b"\x55\x48\x89\xe5" + b"".join(pushes)))
+                        self.assertTrue(code.endswith(b"".join(reversed(pops)) + b"\x5d\xc3"))
+                        self.assertGreater(slots, saved)
+                        for j, reg in enumerate((3, 12, 13, 14, 15)[:saved]):
+                            pos = 2 * (slots - j)
+                            self.assertEqual(tuple(info[pos:pos+2]), (5 + j * 2, reg << 4))
+                        slots -= saved
                     allocation = 0
                     if slots > 1:
                         self.assertEqual(info[4], prolog)

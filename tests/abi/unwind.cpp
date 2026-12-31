@@ -77,11 +77,54 @@ extern "C" __declspec(noinline) int inspect() {
   return 1;
 }
 
+// The IR fixture keeps five live integer arguments in RBX and R12-R15.
+// Inspect each partial push/pop state in addition to the live call site.
+extern "C" DWORD64 keep_arguments(DWORD64, DWORD64, DWORD64, DWORD64, DWORD64);
+extern "C" __declspec(noinline) DWORD64 inspect_saved() {
+  CONTEXT live;
+  RtlCaptureContext(&live);
+  if (!step(live))
+    return 0;
+  DWORD64 address = DWORD64(keep_arguments), image = 0;
+  auto entry = RtlLookupFunctionEntry(live.Rip, &image, nullptr);
+  if (!entry || address != image + entry->BeginAddress)
+    return 0;
+  auto saved = reinterpret_cast<const DWORD64 *>(live.Rbp);
+  DWORD64 CONTEXT::*regs[] = {&CONTEXT::Rbx, &CONTEXT::R12, &CONTEXT::R13,
+                              &CONTEXT::R14, &CONTEXT::R15};
+  auto check = [&](CONTEXT ctx, int count) {
+    for (int i = 0; i < count; ++i)
+      ctx.*regs[i] = ~saved[-1 - i];
+    if (!step(ctx, address) || ctx.Rbp != saved[0] || ctx.Rip != saved[1] ||
+        ctx.Rsp != live.Rbp + 16)
+      return false;
+    for (int i = 0; i < count; ++i)
+      if (ctx.*regs[i] != saved[-1 - i])
+        return false;
+    return true;
+  };
+  if (!check(live, 5))
+    return 0;
+  for (int n = 1; n <= 5; ++n) {
+    CONTEXT partial = live;
+    partial.Rsp = live.Rbp - 8 * n;
+    partial.Rip = address + 3 + 2 * n;
+    if (!check(partial, n))
+      return 0;
+    partial.Rip = image + entry->EndAddress - (1 + 2 * n);
+    if (!check(partial, n))
+      return 0;
+  }
+  return 7;
+}
+
 int main() {
   DWORD64 image = 0;
   auto entry = RtlLookupFunctionEntry(DWORD64(empty_frame), &image, nullptr);
   if (!entry || image + entry->BeginAddress != DWORD64(empty_frame))
     return 1;
+  if (keep_arguments(1, 2, 3, 4, 5) != 52)
+    return 4;
   outer = DWORD64(first);
   if (first(29) != 42)
     return 2;

@@ -72,11 +72,12 @@ struct Location {
 // arguments but the stack pointer is fixed throughout the body.
 void unwind_info(Segment &out, X64Unwind frame) {
   auto size = frame.allocation;
-  if (frame.prolog > 255 || size % 8)
+  if (frame.prolog > 255 || size % 8 || frame.saved_gp > x64_preserved.size())
     fail("invalid Windows x64 frame");
   out.u8(1);
   out.u8(frame.prolog);
-  out.u8(!size ? 1 : size <= 128 ? 2 : size / 8 <= 65535 ? 3 : 4);
+  int slots = !size ? 1 : size <= 128 ? 2 : size / 8 <= 65535 ? 3 : 4;
+  out.u8(slots + frame.saved_gp);
   out.u8(0);
   // Unwind operations appear in reverse prologue order. Code offsets
   // point immediately past the instruction being reversed.
@@ -91,6 +92,10 @@ void unwind_info(Segment &out, X64Unwind frame) {
       out.u8(0x11); // UWOP_ALLOC_LARGE, unscaled
       out.u32(size);
     }
+  }
+  for (unsigned j = frame.saved_gp; j; --j) {
+    out.u8(frame.after_push[j - 1]);
+    out.u8(x64_preserved[j - 1] << 4); // UWOP_PUSH_NONVOL
   }
   out.u8(1);
   out.u8(0x50); // UWOP_PUSH_NONVOL RBP

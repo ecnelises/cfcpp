@@ -240,7 +240,10 @@ Frame::Frame(const Function &f, Target t)
         pool.push_back(value[x.dst]);
     }
   }
-  bytes = int(align_up(bytes, 16));
+  // x64 pushes saved registers below RBP, outside the fixed allocation.
+  // Preserve the 16-byte call boundary, including an odd push count.
+  int pushed = 8 * saved_gp;
+  bytes = int(align_up(bytes + pushed, 16)) - pushed;
 }
 void Encoder::note(const Inst &x) {
   if (!image.listing)

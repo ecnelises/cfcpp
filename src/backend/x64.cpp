@@ -1,4 +1,5 @@
 #include "backend/backend.hpp"
+#include <algorithm>
 #include <bit>
 #include <climits>
 
@@ -109,6 +110,66 @@ void Frame::assign_x64(const vector<int> &last, const vector<bool> &permanent) {
         next[reg - 8] = -1;
         break;
       }
+  }
+
+  // Give frequently read values a home that survives a call. Save a
+  // register only if its uses justify a push and one pop per return.
+  // An argument is copied at entry even if its Arg occurs much later.
+  // Values spanning blocks (including loop back edges) therefore get
+  // exclusive homes. Block-local intervals can instead share a register.
+  constexpr size_t count = x64_preserved.size();
+  struct Plan {
+    uint64_t weight = 0;
+    int end = -1;
+    vector<int> values;
+  };
+  std::array<Plan, count> shared, exclusive;
+  uint64_t cost = 1;
+  bool calls = false;
+  vector<int> uses(types.size());
+  for (auto &x : code) {
+    if (x.op == SaveContext || x.op == RestoreContext)
+      return;
+    calls |= x.op == Call || x.op == Indirect;
+    cost += x.op == Ret;
+    for (int v : x.args)
+      ++uses[v];
+  }
+  if (!calls)
+    return;
+  for (int i = 0; i < int(code.size()); ++i) {
+    auto &x = code[i];
+    int v = x.dst;
+    if (!v || !uses[v] || registers[v] >= 0 || rematerialize[v] >= 0 ||
+        floating(x.type) || memory_only[v] || x.op == FenvGet)
+      continue;
+    uint64_t weight = uint64_t(uses[v]) + 1;
+    if (permanent[v]) {
+      auto &plan = *std::ranges::min_element(exclusive, {}, &Plan::weight);
+      if (weight > plan.weight) {
+        plan.weight = weight;
+        plan.values = {v};
+      }
+    } else {
+      for (auto &plan : shared)
+        if (plan.end <= i) {
+          plan.values.push_back(v);
+          plan.weight += weight;
+          plan.end = last[v];
+          break;
+        }
+    }
+  }
+  while (saved_gp < count) {
+    auto &a = *std::ranges::max_element(exclusive, {}, &Plan::weight);
+    auto &b = *std::ranges::max_element(shared, {}, &Plan::weight);
+    auto &plan = a.weight >= b.weight ? a : b;
+    if (plan.weight <= cost)
+      break;
+    auto reg = x64_preserved[saved_gp++];
+    for (int v : plan.values)
+      registers[v] = int8_t(reg);
+    plan.weight = 0;
   }
 }
 
@@ -1041,11 +1102,22 @@ struct X64 : Encoder {
     }
     auto start = out.pos();
     bytes({0x55, 0x48, 0x89, 0xe5}); // push rbp; mov rbp,rsp
+    X64Unwind unwind{};
+    unwind.saved_gp = frame.saved_gp;
+    for (unsigned j = 0; j < frame.saved_gp; ++j) {
+      int reg = x64_preserved[j];
+      rex(false, 0, reg);
+      out.u8(0x50 + (reg & 7));
+      unwind.after_push[j] = uint8_t(out.pos() - start);
+    }
     if (target.os == Target::Windows && frame.bytes >= 4096)
       probe_stack();
     adjust_stack(false);
-    if (target.os == Target::Windows)
-      image.unwind[start] = {out.pos() - start, uint32_t(frame.bytes)};
+    if (target.os == Target::Windows) {
+      unwind.prolog = out.pos() - start;
+      unwind.allocation = uint32_t(frame.bytes);
+      image.unwind[start] = unwind;
+    }
     arguments();
     const auto &code = frame.fn.code;
     for (size_t i = 0; i < code.size(); ++i) {
@@ -1214,9 +1286,14 @@ struct X64 : Encoder {
           else
             get(x.args[0]);
         }
-        if (target.os == Target::Windows) {
+        if (target.os == Target::Windows || frame.saved_gp) {
           // RtlVirtualUnwind recognizes add/pop/ret, but not leave.
           adjust_stack(true);
+          for (unsigned j = frame.saved_gp; j; --j) {
+            int reg = x64_preserved[j - 1];
+            rex(false, 0, reg);
+            out.u8(0x58 + (reg & 7));
+          }
           bytes({0x5d, 0xc3});
         } else
           bytes({0xc9, 0xc3});

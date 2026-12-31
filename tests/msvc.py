@@ -11,7 +11,7 @@ import struct
 import subprocess
 import tempfile
 
-from backend import large_coff
+from backend import large_coff, x64_saved_arguments
 from windows import check_startup, run
 
 
@@ -578,14 +578,16 @@ def check_unwind(compiler, reference):
     with tempfile.TemporaryDirectory(prefix="cfcpp unwind ") as tmp, chdir(tmp):
         run(reference, "/nologo", "/std:c++20", "/permissive-", "/utf-8", "/MD",
             "/O2", "/c", source, "/Fowalk.obj")
+        codegen = compiler.with_name("cfcpp-codegen.exe")
         for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            run(codegen, "-o", "saved.obj", data=x64_saved_arguments(target, 5, 8192).encode())
             for opt in ("-O0", "-O2"):
                 args = [compiler, "--target=" + target, opt, "-ffreestanding", "-c", source]
                 run(*args, "-o", "first.obj")
                 run(*args, "-DSECOND_UNIT", "-o", "second.obj")
                 for order in (("first.obj", "second.obj"), ("second.obj", "first.obj")):
                     exe = executable("unwind")
-                    run(reference, "/nologo", "walk.obj", *order, "/Fe" + str(exe),
+                    run(reference, "/nologo", "walk.obj", "saved.obj", *order, "/Fe" + str(exe),
                         "/link", "kernel32.lib", "/INCREMENTAL:NO", "/STACK:2097152")
                     run(exe, expected=42)
 
