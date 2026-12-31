@@ -812,6 +812,8 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     symbol = constructor_entry(*e->fn, as_base, args);
     fixed += args.size() - size;
   }
+  if (direct_callees && !indirect)
+    direct_callees->push_back(e->fn);
   auto id =
       b.emit(indirect ? ir::Indirect : ir::Call, result.type, std::move(args),
              0, signature->variadic ? int(fixed + 1) : 0, symbol);

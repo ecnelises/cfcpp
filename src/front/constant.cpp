@@ -501,11 +501,12 @@ bool initialized(Ty t, string_view mask, const ir::Data &data, int at = 0,
   error.notes.insert(error.notes.end(), cause.notes.begin(), cause.notes.end());
   throw error;
 }
-ir::Module evaluation_context(Context &ctx) {
+ir::Module evaluation_context(Context &ctx, bool globals = true) {
   ir::Module m;
   m.target = {Target::VM, Target::Virtual};
   m.dialect = ctx.opt.dialect;
-  add_globals(ctx, m, false);
+  if (globals)
+    add_globals(ctx, m, false);
   return m;
 }
 
@@ -579,6 +580,74 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
   }
   m.verify();
 }
+
+// A closed constant expression needs no static storage or linkage tables.
+// Collect actual callees during lowering. The IR check also sees synthetic
+// calls (cleanups, allocation and exception handling) that have no call
+// expression in the source. Resolve those through the full module instead.
+bool complete_direct(Context &ctx, ir::Module &m, Overloads &calls) {
+  std::unordered_map<string_view, Function *> definitions;
+  size_t checked = 0, next = 0;
+  for (;;) {
+    if (!m.data.empty())
+      return false;
+    while (checked < m.functions.size()) {
+      for (const auto &inst : m.functions[checked++].code)
+        if (inst.op == ir::Addr || inst.op == ir::ThreadAddr ||
+            inst.op == ir::Indirect || inst.op == ir::AdjustThis)
+          return false;
+    }
+    if (next == calls.size())
+      break;
+    auto *fn = calls[next++];
+    if (!fn->constant || !fn->body || fn->coroutine || fn->symbol.empty())
+      return false;
+    auto [it, fresh] = definitions.emplace(fn->symbol, fn);
+    if (!fresh) {
+      if (it->second != fn)
+        return false;
+      continue;
+    }
+    Lower lower(ctx, m, true);
+    lower.direct_callees = &calls;
+    lower.function(*fn);
+    if (lower.out.name != fn->symbol)
+      return false;
+  }
+  for (auto &fn : m.functions)
+    for (auto &inst : fn.code)
+      if (inst.op == ir::Call && !definitions.contains(inst.symbol))
+        return false;
+  m.verify();
+  return true;
+}
+
+// Lowering can depend on exception specifications computed while emitting
+// the translation unit. If a dependency escapes the direct graph, rebuild
+// the entry in that environment before executing any instruction.
+template <class Build>
+ir::Module evaluation_program(Context &ctx, SemanticEvent &event, Build build) {
+  if (!ctx.reflections || !ctx.reflections->active) {
+    auto m = evaluation_context(ctx, false);
+    Overloads calls;
+    Lower entry(ctx, m, true);
+    entry.direct_callees = &calls;
+    build(entry);
+    if (complete_direct(ctx, m, calls)) {
+      if (event)
+        event.row()["vm_dependencies"] = "direct";
+      return m;
+    }
+  }
+  auto m = evaluation_context(ctx);
+  Lower entry(ctx, m, true);
+  build(entry);
+  complete_evaluation(ctx, m);
+  if (event)
+    event.row()["vm_dependencies"] = "translation-unit";
+  return m;
+}
+
 // A scalar value either has a portable bit representation or refers to
 // a symbol. An interpreter address is meaningful only while its VM lives.
 void evaluated(SemanticEvent &event, const Constant &result) {
@@ -693,36 +762,37 @@ void static_initialize(Context &ctx, Variable &var, bool required,
     if (check_destruction || !data_init(ctx, d, 0, var.type, init)) {
       if (event)
         event.row()["method"] = "vm";
-      auto m = evaluation_context(ctx);
-      Lower evaluator(ctx, m, true);
-      evaluator.out.name = ".Lcf.initialize";
-      evaluator.out.constant = true;
-      evaluator.out.params.push_back(ir::Ptr);
-      evaluator.b.loc = var.loc;
-      int dest = evaluator.b.emit(ir::Arg, ir::Ptr);
       string id;
       size_t stride = 0;
-      if (var.type->array()) {
-        id = similar_type_id(var.type->elem);
-        stride = var.type->elem->size();
-      } else if (var.type->object()) {
-        id = describe_type(m, var.type);
-      }
-      evaluator.init(dest, var.type, init);
-      evaluator.finish_temps();
-      evaluator.b.emit(ir::Ret);
-      if (check_destruction) {
-        Lower cleanup(ctx, m, true);
-        cleanup.out.name = ".Lcf.destroy";
-        cleanup.out.constant = true;
-        cleanup.out.params.push_back(ir::Ptr);
-        cleanup.b.loc = var.loc;
-        cleanup.destroy(cleanup.b.emit(ir::Arg, ir::Ptr), var.type);
-        cleanup.b.emit(ir::Ret);
-        if (event)
-          event.row()["constant_destruction"] = true;
-      }
-      complete_evaluation(ctx, m);
+      auto m = evaluation_program(ctx, event, [&](Lower &evaluator) {
+        auto &module = evaluator.module;
+        evaluator.out.name = ".Lcf.initialize";
+        evaluator.out.constant = true;
+        evaluator.out.params.push_back(ir::Ptr);
+        evaluator.b.loc = var.loc;
+        int dest = evaluator.b.emit(ir::Arg, ir::Ptr);
+        if (var.type->array()) {
+          id = similar_type_id(var.type->elem);
+          stride = var.type->elem->size();
+        } else if (var.type->object()) {
+          id = describe_type(module, var.type);
+        }
+        evaluator.init(dest, var.type, init);
+        evaluator.finish_temps();
+        evaluator.b.emit(ir::Ret);
+        if (check_destruction) {
+          Lower cleanup(ctx, module, true);
+          cleanup.direct_callees = evaluator.direct_callees;
+          cleanup.out.name = ".Lcf.destroy";
+          cleanup.out.constant = true;
+          cleanup.out.params.push_back(ir::Ptr);
+          cleanup.b.loc = var.loc;
+          cleanup.destroy(cleanup.b.emit(ir::Arg, ir::Ptr), var.type);
+          cleanup.b.emit(ir::Ret);
+          if (event)
+            event.row()["constant_destruction"] = true;
+        }
+      });
       ir::VM vm(m, true);
       vm.cancel = ctx.opt.cancel;
       EvaluationContext evaluation(required);
@@ -817,17 +887,16 @@ std::optional<Constant> evaluate(Context &ctx, Expr e,
     return {};
   }
   try {
-    auto m = evaluation_context(ctx);
-    Lower evaluator(ctx, m, true);
-    evaluator.out.name = ".Lcf.evaluate";
-    evaluator.out.constant = true;
-    evaluator.out.result = e->type->ir_type();
-    for (auto statement : setup)
-      evaluator.statement(statement);
-    auto id = evaluator.full_expression(e);
-    evaluator.cleanup(0);
-    evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
-    complete_evaluation(ctx, m);
+    auto m = evaluation_program(ctx, event, [&](Lower &evaluator) {
+      evaluator.out.name = ".Lcf.evaluate";
+      evaluator.out.constant = true;
+      evaluator.out.result = e->type->ir_type();
+      for (auto statement : setup)
+        evaluator.statement(statement);
+      auto id = evaluator.full_expression(e);
+      evaluator.cleanup(0);
+      evaluator.b.emit(ir::Ret, ir::Void, id ? vector<int>{id} : vector<int>{});
+    });
     ir::VM vm(m, true);
     vm.cancel = ctx.opt.cancel;
     evaluation.install(ctx, vm);

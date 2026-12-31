@@ -246,6 +246,7 @@
             "symbol": {"type": "string", "minLength": 1},
             "addend": {"type": "string", "pattern": "^-?[0-9]+$"},
             "vm_steps": {"type": "integer", "minimum": 0},
+            "vm_dependencies": {"enum": ["direct", "translation-unit"]},
             "exception_trace": {"$ref": "#/properties/lifetime"},
             "call_count": {"type": "integer", "minimum": 0},
             "max_depth": {"type": "integer", "minimum": 0},

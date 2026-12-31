@@ -1056,6 +1056,7 @@ static_assert(n == 903);
     assert not deep["diagnostics"]
     value = next(e for e in log if e.get("result_bits") == "903")
     assert value["method"] == "vm" and value["call_count"] == value["max_depth"] == 43
+    assert value["vm_dependencies"] == "direct"
     assert len(value["calls"]) == 32 and not deep["semantics"]["truncated"]
     first = value["calls"][0]
     assert first["location"]["line"] == 2 and first["depth"] == 1
@@ -1071,6 +1072,16 @@ static_assert(all != 0);
         assert any(e.get("symbol") and e["addend"] == "8" and "result_bits" not in e for e in log)
         assert any(e.get("result_bits") == "18446744073709551615" and e["method"] == "fold"
                    for e in log)
+        table, uses = trace("""constexpr int offset(int n) { return n + 1; }
+constexpr int apply(int (*op)(int), int x) { return op(x); }
+constexpr int table[] = {3, 41};
+constexpr int indexed(int i) { return table[i]; }
+static_assert(apply(offset, indexed(1)) == 42);
+""", year)
+        assert not table["diagnostics"]
+        assert any(e.get("vm_dependencies") == "translation-unit"
+                   and e.get("result_bits") == "1" and e.get("required")
+                   for e in uses)
 
     failed, log = trace("""constexpr int divide(int n) {return 1/n;}
 constexpr int outer(int n) {return divide(n);}
@@ -1079,6 +1090,7 @@ constexpr int answer = outer(0);
     assert failed["diagnostics"][0]["code"] == "E.constexpr"
     failure = next(e for e in log if e["outcome"] == "failed" and e.get("call_count") == 2)
     assert failure["required"] and failure["reason"]["location"]["line"] == 1
+    assert failure["vm_dependencies"] == "direct"
     assert all("return_step" not in c for c in failure["calls"])
     assert failure["vm_steps"] >= failure["calls"][-1]["step"]
     replay(failed)

@@ -84,6 +84,9 @@ struct Lower {
   bool base_subobject = false;
   Expr destructor_body = nullptr;
   Function *source = nullptr;
+  // Optional direct dependencies for constant evaluation. The ordinary
+  // translation-unit path resolves calls by their linkage names.
+  Overloads *direct_callees = nullptr;
   ir::Function &out;
   ir::Builder b;
   int result_address = 0, object = 0;

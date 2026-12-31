@@ -386,6 +386,15 @@ and are tentative. The log omits opportunistic probes that only fold
 already known values. A probe with outcome `not-constant` need not cause
 a diagnostic.
 
+When a constant evaluation reaches the VM, `vm_dependencies` describes
+how the evaluator assembled the program. With `direct`, the entry and
+its reachable function bodies form a closed set without static data.
+Recursion reuses the same definition. With `translation-unit`, the
+evaluator prepares the wider linkage environment, including static
+objects and exception support. This covers indirect calls, function
+addresses, deferred definitions and active reflection. Both paths use
+the same checked VM and execution limits.
+
 A VM evaluation records `vm_steps`, `max_depth`, `call_count` and the
 first 32 entries in `calls`. Each entry has a CFIR function name, call
 site, depth and entry step. A frame that returned has a `return_step`.
