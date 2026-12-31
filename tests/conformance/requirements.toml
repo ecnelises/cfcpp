@@ -9462,3 +9462,27 @@ support = "partial"
 positive = ["templates/order-template-name-class-repeat", "templates/order-template-name-class-nested", "templates/order-template-name-class-key", "templates/order-template-name-class-constraint", "templates/order-template-name-class-value", "templates/order-template-name-class-pack", "templates/order-template-name-variable-repeat", "templates/order-template-name-variable-value", "templates/order-template-name-variable-higher", "templates/order-template-name-variable-alias"]
 negative = ["diagnostics/order-template-name-class-crossed", "diagnostics/order-template-name-class-pointer", "diagnostics/order-template-name-class-incomparable", "diagnostics/order-template-name-variable-pointer", "diagnostics/order-template-name-variable-incomparable"]
 boundary = ["templates/order-template-name-class-empty", "templates/order-template-name-variable-constraint"]
+
+[deduction-member-template-owner]
+clause = "temp.deduct.type"
+claim = "Deduce the class and the member type of a pointer-to-member separately, including class template-ids, aliases and repeated arguments."
+support = "partial"
+positive = ["templates/member-owner-read", "templates/member-owner-type-and-name", "templates/member-owner-name", "templates/member-owner-independent", "templates/member-owner-class", "templates/member-owner-nested-member", "templates/member-owner-qualifier", "templates/member-owner-constant", "templates/member-owner-repeated", "templates/member-owner-element-pointer", "templates/member-owner-alias", "templates/member-owner-recursive", "templates/member-owner-key", "templates/member-owner-fixed-member", "templates/member-owner-callback", "templates/member-owner-multiple", "templates/member-owner-pack"]
+negative = ["diagnostics/member-owner-unequal", "diagnostics/member-owner-conflicting", "diagnostics/member-owner-non-pointer", "diagnostics/member-owner-nested-class", "diagnostics/member-owner-nested-type", "diagnostics/member-owner-conflict-pack"]
+boundary = ["templates/member-owner-fixed-namespace", "templates/member-owner-plain", "templates/member-owner-whole-alias"]
+
+[deduction-member-declarator-layers]
+clause = "dcl.mptr"
+claim = "Respect references, cv-qualification and outer pointer and array layers when deducing member pointers and parsing qualified class names."
+support = "partial"
+positive = ["templates/member-owner-method", "templates/member-owner-direct", "templates/member-owner-const-ref", "templates/member-owner-lref", "templates/member-owner-rref", "templates/member-owner-indirect", "templates/member-owner-qualified", "templates/member-owner-ref-argument", "templates/member-owner-method-ref", "templates/member-owner-add-const", "templates/member-owner-add-volatile", "templates/member-owner-array-ref", "templates/member-owner-array-pointer", "templates/member-owner-decay", "templates/member-owner-global"]
+negative = ["diagnostics/member-owner-lost-const", "diagnostics/member-owner-ref-kind", "diagnostics/member-owner-const-layer", "diagnostics/member-owner-exception"]
+boundary = ["templates/member-owner-decltype", "templates/member-owner-volatile-ref"]
+
+[member-template-partial-order]
+clause = "temp.deduct.partial"
+claim = "Order functions and partial specializations by the structure of both components of a pointer-to-member."
+support = "partial"
+positive = ["templates/member-owner-specialized", "templates/member-owner-head", "templates/member-owner-repeated-type", "templates/member-owner-common", "templates/member-owner-namespace", "templates/member-owner-class-shared", "templates/member-owner-class-const", "templates/member-owner-class-outer", "templates/member-owner-class-nested", "templates/member-owner-variable-ref", "templates/member-owner-variable-cv", "templates/member-owner-variable-owner"]
+negative = ["diagnostics/member-owner-incomparable", "diagnostics/member-owner-class-cross", "diagnostics/member-owner-class-repeat", "diagnostics/member-owner-variable-repeat"]
+boundary = ["templates/member-owner-class-method", "templates/member-owner-distinct-cv"]

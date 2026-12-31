@@ -700,10 +700,12 @@ bool Parser::parameter_clause(const Template *head) {
           ++name;
         while (peek(name).is("*") || peek(name).is("&"))
           ++name;
+        // In R (Box<T>::*p)() the '<' belongs to the class name of
+        // the ptr-operator. Probing Box<T>:: as a type loses the '*'.
         if (peek(name).id() &&
             (peek(name + 1).is(",") || operation(name + 1) ||
              peek(name + 1).is("->")) &&
-            !parameter_start(name))
+            !starts_member_pointer(name) && !parameter_start(name))
           return false;
         if (next.kind == Kind::Number || next.kind == Kind::String ||
             next.kind == Kind::Character || next.is("true") ||

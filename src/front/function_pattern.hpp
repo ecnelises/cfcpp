@@ -5,6 +5,7 @@ namespace cf::front {
 struct TemplateMatch;
 bool pack_query(std::span<const Token> pattern, size_t index);
 bool expands_parameter(const Tokens &parameter);
+size_t array_declarator(const Tokens &form);
 inline bool expands_parameter_list(const vector<Tokens> &parameters) {
   return !parameters.empty() && expands_parameter(parameters.back());
 }
@@ -15,6 +16,17 @@ struct FunctionQualifiers {
   bool variadic = false;
   bool vector_call = false;
   bool operator==(const FunctionQualifiers &) const = default;
+};
+
+// [temp.deduct.type] Match the member type and its class separately.
+// The first cv entry belongs to the member pointer itself. Later entries
+// qualify ordinary pointer layers outside the pointer-to-member.
+struct MemberPointerPattern {
+  Tokens member, owner;
+  vector<unsigned> cv;
+  K reference = K::Void;
+  bool expansion = false;
+  static std::optional<MemberPointerPattern> parse(const Tokens &form);
 };
 
 // One decomposition for deduction against a concrete function type and

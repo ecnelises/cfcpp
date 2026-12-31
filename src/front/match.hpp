@@ -175,6 +175,9 @@ struct TemplateMatch {
                                PendingArgument *written = nullptr) const;
   enum class Use {
     Type,
+    // A component of a call argument can undergo qualification
+    // conversion but does not receive top-level decay.
+    Qualified,
     ArrayBound,
     Exact,
     Call,

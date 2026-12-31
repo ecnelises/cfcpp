@@ -10,7 +10,21 @@ namespace cf::front {
 bool Parser::starts_member_pointer(size_t index) const {
   if (is("::", index))
     ++index;
-  if (is("template", index) && is("[:", index + 1)) {
+  if (is("decltype", index) && is("(", index + 1)) {
+    int depth = 1;
+    index += 2;
+    while (pos + index < tokens.size() && depth) {
+      depth += int(is("(", index)) - int(is(")", index));
+      ++index;
+    }
+    if (depth || !is("::", index))
+      return false;
+    ++index;
+    if (is("*", index))
+      return true;
+    if (is("template", index))
+      ++index;
+  } else if (is("template", index) && is("[:", index + 1)) {
     ++index;
     int depth = 1;
     ++index;

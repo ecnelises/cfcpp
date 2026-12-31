@@ -1029,16 +1029,34 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   if (auto matched = function_pattern(form, arg.type, use))
     return *matched;
 
-  // Non-parenthesized M C::* can also bind M to a function type.
-  for (size_t i = 1; i + 2 < form.size(); ++i) {
-    if (!form[i].id() || !form[i + 1].is("::") || !form[i + 2].is("*"))
-      continue;
+  // A non-parenthesized M C::* can also bind M to a function type.
+  if (auto pointer = MemberPointerPattern::parse(form)) {
+    if (use == Use::Call && !has_deducible_parameter(form))
+      return true;
     auto actual = arg.type;
-    if (form[i - 1].is("(") || !actual->member())
-      return false;
+    if (use == Use::Call && pointer->reference == K::Void)
+      actual = ty.decay(actual);
+    if (!call && pointer->reference != K::Void) {
+      if (actual->k != pointer->reference)
+        return false;
+      actual = actual->elem;
+    }
+    for (size_t i = pointer->cv.size(); i--;) {
+      if (actual->k != (i ? K::Ptr : K::Member))
+        return false;
+      unsigned cv = unsigned(actual->is_const) |
+                    (unsigned(actual->is_volatile) << 1) |
+                    (unsigned(actual->is_unaligned) << 2);
+      if (!call && use != Use::Qualified && cv != pointer->cv[i])
+        return false;
+      if (i)
+        actual = actual->elem;
+    }
     ++order;
-    return argument({form[i]}, {actual->record->type}) &&
-           argument(Tokens(form.begin(), form.begin() + i), {actual->elem});
+    auto part = exact ? Use::Exact : Use::Type;
+    auto member_use = call || use == Use::Qualified ? Use::Qualified : part;
+    return argument(std::move(pointer->owner), {actual->record->type}, part) &&
+           argument(std::move(pointer->member), {actual->elem}, member_use);
   }
 
   // Parse only the declarator layers that participate in deduction. The
@@ -1049,7 +1067,8 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   string name;
   size_t left = form.size();
   bool deferred_element = false;
-  for (size_t i = 0; i < form.size(); ++i) {
+  auto array = array_declarator(form);
+  for (size_t i = array; i < form.size(); ++i) {
     if (form[i].is("="))
       break;
     if (form[i].is("...") && i + 1 < form.size() && form[i + 1].is("[") && i &&
@@ -1146,6 +1165,9 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
     ++order;
   }
 
+  if (array)
+    return argument(Tokens(form.begin(), form.begin() + array), {actual},
+                    call ? Use::Qualified : use);
   if (deferred_element)
     return defer();
 
@@ -1156,8 +1178,9 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   auto remove_cv = [&](bool c, bool v, bool u) {
     if (!c && !v && !u)
       return true;
-    if (!call && ((c && !actual->is_const) || (v && !actual->is_volatile) ||
-                  (u && !actual->is_unaligned)))
+    if (!call && use != Use::Qualified &&
+        ((c && !actual->is_const) || (v && !actual->is_volatile) ||
+         (u && !actual->is_unaligned)))
       return false;
     order += int(actual->is_const && c) + int(actual->is_volatile && v) +
              int(actual->is_unaligned && u);

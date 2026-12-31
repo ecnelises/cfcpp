@@ -222,23 +222,32 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
     return function_type(match, std::move(*fn), index, outer, depth);
   // A member pointer binds its class separately from its member type.
   // M is a possible function type, as in the general pattern M C::*.
-  for (size_t i = 1; i + 2 < form.size(); ++i)
-    if (form[i].id() && form[i + 1].is("::") && form[i + 2].is("*") &&
-        (i + 3 == form.size() ||
-         (outer && i + 4 == form.size() && form.back().id()))) {
-      auto owner = read_type(match, {form[i]}, index, false, depth + 1);
-      auto member = read_type(match, Tokens(form.begin(), form.begin() + i),
-                              index, false, depth + 1);
-      if (!owner || !member)
-        return {};
-      Pattern pointer{"::*"};
-      pointer.arguments.push_back(std::move(*owner));
-      pointer.arguments.push_back(std::move(*member));
-      return pointer;
-    }
+  if (auto part = MemberPointerPattern::parse(form)) {
+    auto owner =
+        read_type(match, std::move(part->owner), index, false, depth + 1);
+    auto member =
+        read_type(match, std::move(part->member), index, false, depth + 1);
+    if (!owner || !member)
+      return {};
+    Pattern pointer{"::*"};
+    pointer.cv = std::move(part->cv);
+    pointer.reference = part->reference;
+    pointer.expansion = part->expansion;
+    pointer.arguments.push_back(std::move(*owner));
+    pointer.arguments.push_back(std::move(*member));
+    return pointer;
+  }
   Pattern type;
   const vector<TemplateParam> *head = primary ? &primary->params : nullptr;
-  for (size_t i = 0; i < form.size(); ++i) {
+  auto start = outer ? array_declarator(form) : 0;
+  if (start) {
+    auto element = read_type(match, Tokens(form.begin(), form.begin() + start),
+                             index, false, depth + 1);
+    if (!element)
+      return {};
+    type = std::move(*element);
+  }
+  for (size_t i = start; i < form.size(); ++i) {
     auto &token = form[i];
     if (type.name.empty() && !token.is("const") && !token.is("volatile") &&
         !token.is("__unaligned")) {

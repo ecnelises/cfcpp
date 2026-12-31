@@ -393,6 +393,83 @@ void normalize_parameter_cv(Tokens &form) {
 }
 } // namespace
 
+// Locate the parenthesized declarator in E (&a)[N] or E (*a)[N].
+// E can itself be a pointer, pointer-to-member, or dependent class.
+// Its declarator operators do not apply to the array as a whole.
+size_t array_declarator(const Tokens &form) {
+  if (std::ranges::find(form, "[", &Token::text) == form.end())
+    return 0;
+  TemplateNesting nesting;
+  for (size_t i = 0; i + 1 < form.size(); ++i) {
+    const auto &t = form[i];
+    if (nesting.top_level()) {
+      if (t.is("="))
+        break;
+      if (i && t.is("(") &&
+          (form[i + 1].is("*") || form[i + 1].is("&") ||
+           form[i + 1].is("&&"))) {
+        size_t end = i;
+        Tokens group;
+        if (parentheses(form, end, group) && end < form.size() &&
+            form[end].is("["))
+          return i;
+      }
+    }
+    nesting.advance(t, std::span(form).first(i));
+  }
+  return 0;
+}
+
+std::optional<MemberPointerPattern>
+MemberPointerPattern::parse(const Tokens &form) {
+  if (form.size() < 4 ||
+      std::ranges::find(form, "::", &Token::text) == form.end())
+    return {};
+  // A nested template argument may have its own pointer-to-member.
+  // Split at the outermost (rightmost) ptr-operator, leaving any inner
+  // declarator intact for the recursive deduction of the member type.
+  TemplateNesting nesting;
+  size_t start = 0, owner = 0, scope = 0;
+  for (size_t i = 0; i + 1 < form.size(); ++i) {
+    auto &t = form[i];
+    if (nesting.top_level()) {
+      if (t.is("="))
+        break;
+      if (t.id() && i && !form[i - 1].is("::") && !form[i - 1].is("template"))
+        start = i;
+      if (t.is("::") && i && keyword(form[i - 1].text) && !form[i + 1].is("*"))
+        start = i;
+      if (t.is("::") && form[i + 1].is("*") && start && start < i) {
+        owner = start;
+        scope = i;
+      }
+    }
+    nesting.advance(t, std::span(form).first(i));
+  }
+  if (!scope)
+    return {};
+  MemberPointerPattern result;
+  result.member.assign(form.begin(), form.begin() + owner);
+  result.owner.assign(form.begin() + owner, form.begin() + scope);
+  size_t pos = scope + 2;
+  result.cv.push_back(cv_qualifiers(form, pos, true));
+  while (pos < form.size() && form[pos].is("*")) {
+    ++pos;
+    result.cv.push_back(cv_qualifiers(form, pos, true));
+  }
+  if (pos < form.size() && (form[pos].is("&") || form[pos].is("&&")))
+    result.reference = form[pos++].is("&") ? K::Ref : K::RRef;
+  if (pos < form.size() && form[pos].is("...")) {
+    result.expansion = true;
+    ++pos;
+  }
+  if (pos < form.size() && form[pos].id())
+    ++pos;
+  if (pos < form.size() && !form[pos].is("="))
+    return {};
+  return result;
+}
+
 std::optional<FunctionPattern> FunctionPattern::parse(const Tokens &form) {
   int nested = 0;
   size_t i = 0;

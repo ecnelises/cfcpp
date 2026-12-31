@@ -738,6 +738,8 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       if (!type->object() && type->k != K::Enum)
         diagnostic(where, "decltype does not name a class or enumeration",
                    "E.type.decltype");
+      if (is("::") && is("*", 1))
+        return anchor(type->plain->name);
       need("::");
       template_prefix();
       if (member && is("~") && ctx.opt.dialect.year >= 23)
@@ -1207,6 +1209,10 @@ bool Parser::type_start() const {
   if (!peek(i).id())
     return false;
   name += peek(i++).text;
+  // In int ::ns::C<T>::* the global qualifier starts a ptr-operator.
+  // A built-in type cannot be the first component of a qualified name.
+  if (is("::", i) && ty.builtins.contains(name))
+    return true;
   while (is("::", i) && peek(i + 1).id()) {
     resolve_qualifier(name, peek().loc);
     name += "::" + peek(i + 1).text;
@@ -1417,6 +1423,10 @@ bool Parser::decl_start(bool parameter) const {
       }
       if (!is("::", i))
         break;
+      // A ptr-operator is part of the declarator. Do not pass a prefix
+      // such as 'int ::ns::Box<T>::' to qualified name lookup.
+      if (is("*", i + 1))
+        return true;
       template_scope |= i && (is(">", i - 1) || is(">>", i - 1) ||
                               is("]", i - 1) || is(":]", i - 1));
       ++i;
