@@ -331,6 +331,37 @@ int main() {
             run(driver, target, opt, flag, "-o", exe, "-", data=source)
             run(exe, expected=42)
 
+    reentrant = br"""
+#include <time.h>
+int main() {
+  const time_t when = 1709164800;
+  tm a{}, b{};
+  if (localtime_r(&when, &a) != &a || gmtime_r(&when, &b) != &b)
+    return 1;
+  if (b.tm_year != 124 || b.tm_mon != 1 || b.tm_mday != 29 || b.tm_hour)
+    return 2;
+  if (mktime(&a) != when) return 3;
+  const time_t too_large = 9223372036854775807LL;
+  if (gmtime_r(&too_large, &b)) return 4;
+  return localtime_r(&too_large, &a) ? 5 : 42;
+}
+"""
+    for year in ("20", "23", "26"):
+        flags = ["-std=c++" + year]
+        if year == "26":
+            flags.append("-D_CRT_DECLARE_NONSTDC_NAMES=0")
+        for annex_k in ("0", "1"):
+            run(driver, target, *flags, "-D_CRT_USE_CONFORMING_ANNEX_K_TIME=" + annex_k,
+                "-o", exe, "-", data=reentrant)
+            run(exe, expected=42)
+
+    strict = br"""
+#define _CRT_DECLARE_NONSTDC_NAMES 0
+#include <time.h>
+int localtime_r, gmtime_r;
+"""
+    run(driver, target, "-std=c++23", "-fsyntax-only", "-", data=strict)
+
     calendar = br"""
 #include <cwchar>
 #include <ctime>
@@ -408,6 +439,16 @@ def check_ucrt_descriptors(driver, exe, target):
         run(driver, target, opt, source, "-o", exe)
         run(exe, expected=42)
 
+    descriptors = br"""
+#include <io.h>
+int main() {
+  return STDIN_FILENO == _fileno(stdin) && STDOUT_FILENO == _fileno(stdout) &&
+         STDERR_FILENO == _fileno(stderr) ? 42 : 1;
+}
+"""
+    run(driver, target, "-o", exe, "-", data=descriptors)
+    run(exe, expected=42)
+
     # The prefixed CRT functions remain available with legacy names off.
     strict = br"""
 #define _CRT_DECLARE_NONSTDC_NAMES 0
@@ -417,6 +458,9 @@ def check_ucrt_descriptors(driver, exe, target):
 #include <sys/stat.h>
 #include <share.h>
 #include <direct.h>
+#ifdef STDOUT_FILENO
+#error Unexpected STDOUT_FILENO
+#endif
 #ifdef O_BINARY
 #error Unexpected O_BINARY
 #endif
@@ -709,6 +753,22 @@ int main() {
 
 
 def check_ucrt_threads(driver, exe, target):
+    # The UCRT exports both _Exit and _exit. The latter is available
+    # without <process.h> and skips the normal termination handlers.
+    immediate = b"""\
+static_assert(_MAX_PATH == 260 && _MAX_DRIVE == 3 && _MAX_DIR == 256);
+static_assert(_MAX_FNAME == 256 && _MAX_EXT == 256);
+void normal_exit() { _exit(1); }
+int main() {
+  if (atexit(normal_exit)) return 2;
+  _exit(42);
+}
+"""
+    for header in (b"cstdlib", b"stdlib.h", b"process.h"):
+        run(driver, target, "-O2", "-", "-o", exe,
+            data=b"#include <" + header + b">\n" + immediate)
+        run(exe, expected=42)
+
     source = Path(__file__).resolve().parent / "abi/windows_ucrt_threads.cpp"
     for order in ((), ("-DLIBRARY_FIRST",)):
         for level in ("-O0", "-O2"):

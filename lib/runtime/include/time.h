@@ -20,5 +20,16 @@ inline tm *gmtime_r(const time_t *t, tm *out) {
   return std::__cf::write_utc(*t, out) ? out : nullptr;
 }
 #endif
+#elif defined(_WIN32) && __STDC_HOSTED__ && __cplusplus < 202603L
+#if defined(_CRT_DECLARE_NONSTDC_NAMES) ? _CRT_DECLARE_NONSTDC_NAMES : !__STDC__
+// Older dialects expose the reentrant interface as a C header
+// extension. The caller supplies storage regardless of the Annex K ABI.
+inline tm *localtime_r(const time_t *t, tm *out) {
+  return std::__cf::read_local(t, out);
+}
+inline tm *gmtime_r(const time_t *t, tm *out) {
+  return std::__cf::write_utc(*t, out) ? out : nullptr;
+}
+#endif
 #endif
 }

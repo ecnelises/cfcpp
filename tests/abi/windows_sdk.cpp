@@ -17,10 +17,12 @@
 #include <compare>
 #include <cstdio>
 #include <cwchar>
+#include <cwctype>
 #include <intrin.h>
 #include <random>
 #include <thread>
 #include <wchar.h>
+#include <wctype.h>
 #ifndef SDK_FIRST
 #include <corecrt.h>
 #include <mbstring.h>
@@ -39,6 +41,11 @@ int main() {
   static_assert(std::is_same_v<std::FILE, ::_iobuf>);
   static_assert(std::is_same_v<std::FILE, ::FILE>);
   static_assert(std::is_same_v<std::mbstate_t, ::mbstate_t>);
+  static_assert(std::is_same_v<std::wctype_t, ::wctype_t>);
+  static_assert(std::is_same_v<std::wctrans_t, ::wctrans_t>);
+  if (!std::iswctype(L'4', ::wctype("digit")) ||
+      ::towctrans(L'A', std::wctrans("tolower")) != L'a')
+    return 10;
   static_assert(sizeof(std::mbstate_t) == 8 && alignof(std::mbstate_t) == 4);
   std::mbstate_t state{};
   if (!std::mbsinit(&state))

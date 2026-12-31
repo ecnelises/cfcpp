@@ -1715,6 +1715,31 @@ of the shared calendar types. The freestanding formatter leaves `%z` and
 `%Z` empty when zone information is unavailable. Cross-compiler time zone
 databases and independent CRT heaps remain outside these checks.
 
+### Wide character descriptors and C header extensions
+
+On Windows `wctype_t` is `unsigned short` and `wctrans_t` is `wchar_t`.
+Hosted native programs use the UCRT property and mapping values. The
+[object test](../tests/abi/msvc_wctype.cpp) passes both kinds of
+descriptor between cl and cfcpp. It passed in both directions with both
+link orders at `-O0` and `-O2`. The [SDK test](../tests/abi/windows_sdk.cpp)
+checks both header orders. The bundled UCRT import list supplies these
+symbols for the GNU ABI. For the blank property, the library uses
+`iswblank` on a horizontal tab because the UCRT mask alone omits it.
+The VM retains the project's character classification tables.
+
+[Windows tests](../tests/windows.py) also exercise these interfaces on
+both x64 ABIs.
+
+* `<cstdlib>`, `<stdlib.h>` and `<process.h>` expose the UCRT path
+  constants and `_exit`, which skips registered normal exit handlers.
+* `<io.h>` supplies `STDIN_FILENO`, `STDOUT_FILENO` and `STDERR_FILENO`
+  when the CRT legacy names are enabled. `<unistd.h>` supplies the same
+  values as part of its descriptor interface.
+* In C++20 and C++23, `<time.h>` exposes `localtime_r` and `gmtime_r`
+  under the legacy name switch. Both use caller-owned buffers. C++26
+  makes them available even with `_CRT_DECLARE_NONSTDC_NAMES=0`.
+  The Annex K switch changes the separate `_s` signatures.
+
 ### Data definitions and builtins
 
 For x64, [selectany](https://learn.microsoft.com/en-us/cpp/cpp/selectany)

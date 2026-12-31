@@ -12,7 +12,6 @@ uintptr_t _beginthreadex(void *, unsigned, _beginthreadex_proc_type, void *,
 void _endthread();
 void _endthreadex(unsigned);
 int _getpid();
-[[noreturn]] void _exit(int);
 void _cexit();
 void _c_exit();
 }

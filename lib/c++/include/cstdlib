@@ -15,14 +15,22 @@
 #define RAND_MAX 2147483647
 #endif
 #ifdef _WIN32
+#define _MAX_PATH 260
+#define _MAX_DRIVE 3
+#define _MAX_DIR 256
+#define _MAX_FNAME 256
+#define _MAX_EXT 256
 #define _OUT_TO_DEFAULT 0
 #define _OUT_TO_STDERR 1
 #define _OUT_TO_MSGBOX 2
 #define _REPORT_ERRMODE 3
 #define _WRITE_ABORT_MSG 1
 #define _CALL_REPORTFAULT 2
-extern "C" int _set_error_mode(int);
-extern "C" unsigned _set_abort_behavior(unsigned, unsigned);
+extern "C" {
+[[noreturn]] void _exit(int);
+int _set_error_mode(int);
+unsigned _set_abort_behavior(unsigned, unsigned);
+}
 #endif
 #if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
 #include <__cf/windows_environment>

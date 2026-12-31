@@ -4,9 +4,47 @@
 #include <cstring>
 
 namespace std {
+#ifdef _WIN32
+using wctype_t = unsigned short;
+using wctrans_t = wchar_t;
+#else
 using wctype_t = unsigned long;
 using wctrans_t = unsigned long;
+#endif
 
+#if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
+// Descriptors passed across a UCRT boundary must retain their native
+// values. The masks in ctype_base belong to the C++ locale facet.
+extern "C" {
+int iswalnum(wint_t) noexcept;
+int iswalpha(wint_t) noexcept;
+int iswblank(wint_t) noexcept;
+int iswcntrl(wint_t) noexcept;
+int iswdigit(wint_t) noexcept;
+int iswgraph(wint_t) noexcept;
+int iswlower(wint_t) noexcept;
+int iswprint(wint_t) noexcept;
+int iswpunct(wint_t) noexcept;
+int iswspace(wint_t) noexcept;
+int iswupper(wint_t) noexcept;
+int iswxdigit(wint_t) noexcept;
+wctype_t wctype(const char *) noexcept;
+wint_t towlower(wint_t) noexcept;
+wint_t towupper(wint_t) noexcept;
+wctrans_t wctrans(const char *) noexcept;
+wint_t towctrans(wint_t, wctrans_t) noexcept;
+}
+namespace __cf {
+extern "C" int iswctype(wint_t, wctype_t) noexcept;
+}
+inline int iswctype(wint_t c, wctype_t property) noexcept {
+  // The UCRT table omits horizontal tab from the blank mask. Its
+  // iswblank handles that character separately.
+  if (c == L'\t' && property == std::wctype("blank"))
+    return std::iswblank(c);
+  return __cf::iswctype(c, property);
+}
+#else
 inline int iswctype(wint_t c, wctype_t property) noexcept {
   return __cf::classify(static_cast<int>(c)) & property;
 }
@@ -93,4 +131,5 @@ inline wint_t towctrans(wint_t c, wctrans_t mapping) noexcept {
     return std::towupper(c);
   return c;
 }
+#endif
 } // namespace std

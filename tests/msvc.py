@@ -701,6 +701,7 @@ if __name__ == "__main__":
     check_objects(args.compiler.resolve(), args.reference, "msvc_environment.cpp")
     print("8 mixed x64 UCRT environment executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_mbstate.cpp")
+    check_objects(args.compiler.resolve(), args.reference, "msvc_wctype.cpp")
     print("8 mixed x64 multibyte conversion state executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_file.cpp")
     print("8 mixed x64 FILE stream executions passed")

@@ -50,6 +50,7 @@ int _write(int, const void *, unsigned);
 }
 
 #if defined(_CRT_DECLARE_NONSTDC_NAMES) ? _CRT_DECLARE_NONSTDC_NAMES : !__STDC__
+#include <__cf/windows_fileno>
 #include <stdarg.h>
 
 // Use functions for the non-prefixed spellings. Macros here would
