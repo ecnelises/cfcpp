@@ -126,7 +126,10 @@ struct TemplateMatch {
   bool convertible(const Tokens &form, Expr argument) const;
 
   const TemplateParam *parameter(const Token &token) const;
-  bool any(const Tokens &form) const;
+  const TemplateParam *parameter_at(std::span<const Token> form,
+                                    size_t pos) const;
+  bool any(std::span<const Token> form) const;
+  const TemplateInstance *instance(Ty type) const;
   bool has_deducible_parameter(const Tokens &form) const;
   static Result<Ty> form_array(Context &ctx, Ty element, Expr bound,
                                const Loc &loc, bool field = false);

@@ -307,6 +307,27 @@ lengths, compare the common arguments and retain deductions on each
 side. A repeated parameter can still leave the patterns
 [incomparable](../tests/conformance/cases/diagnostics/ordering-default-class-head-cross.cpp).
 
+Fixed types are looked up in the declaration's scope. For example,
+`std::ostream *` and `::std::ostream *` can denote the same type in two
+printers found by ADL. Their other parameters then determine which
+overload is more specialized. A [different local declaration](../tests/conformance/cases/templates/order-fixed-shadow.cpp)
+with the same spelling keeps its own identity. A fixed alias for a
+[function pointer](../tests/conformance/cases/templates/order-concrete-fnptr.cpp),
+array or member pointer contributes its declarator layers to the
+comparison. Integral arguments are compared after conversion to the
+parameter's type. For `template<auto>`, the [deduced type](../tests/conformance/cases/templates/order-concrete-argauto.cpp)
+is part of the identity.
+
+Call deduction applies an explicitly supplied template to its arguments
+before trying candidate base classes. In
+[the two-base example](../tests/conformance/cases/templates/order-bound-two.cpp),
+`sum<Box>` can deduce from the `Box<int>` base even though the object
+also has an `Alt<int>` base. In [a pack expansion](../tests/conformance/cases/templates/order-bound-pack.cpp)
+the elements can have different types while the template stays fixed.
+A qualified member of the same spelling does not bind the template
+parameter. A [trailing return type](../tests/conformance/cases/templates/order-bound-trailing.cpp)
+can still deduce it after `->`.
+
 A partial specialization repeating the primary's parameters needs
 a stronger associated constraint. Renaming parameters or spelling a
 type through an identity alias is insufficient. Mixed parameter packs,

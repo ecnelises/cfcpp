@@ -10193,3 +10193,27 @@ support = "partial"
 positive = ["modules/semantic-part-using-func", "modules/semantic-part-using-mix", "modules/semantic-part-using-templ", "modules/semantic-part-using-combined", "modules/semantic-part-using-aliasvar"]
 negative = ["modules/semantic-part-using-after", "modules/semantic-part-using-hidden", "modules/semantic-part-using-private-ty", "modules/semantic-part-using-ext", "modules/semantic-part-using-data-hidden"]
 boundary = ["modules/semantic-part-using-decl-after", "modules/semantic-part-using-before", "modules/semantic-part-using-after-exp", "modules/semantic-part-using-chain-three", "modules/semantic-part-using-macros", "modules/semantic-part-using-in-constraint", "modules/semantic-part-using-each"]
+
+[ordering-fixed-declarations]
+clause = "temp.deduct.partial"
+claim = "Resolve fixed names in their declaration scopes during function template ordering and retain alias layers and repeated parameter identity."
+support = "partial"
+positive = ["templates/order-fixed-global", "templates/order-fixed-alias", "templates/order-fixed-address", "templates/order-fixed-nsalias", "templates/order-fixed-constrained", "templates/order-fixed-param-collision"]
+negative = ["templates/order-fixed-shadow", "templates/order-fixed-eq", "templates/order-fixed-ptr-shadow", "templates/order-fixed-same-type"]
+boundary = ["templates/order-fixed-templalias", "templates/order-fixed-pointercv", "templates/order-fixed-alias-record-def", "templates/order-fixed-elab", "templates/order-fixed-tpl-member", "templates/order-fixed-mptr"]
+
+[ordering-concrete-alias]
+clause = "temp.deduct.partial"
+claim = "Decompose fixed function, array, member-pointer and class aliases and compare converted integral template arguments by value and type."
+support = "partial"
+positive = ["templates/order-concrete-fnptr", "templates/order-concrete-mdptr", "templates/order-concrete-arr", "templates/order-concrete-argbase", "templates/order-concrete-argeqexp"]
+negative = ["templates/order-concrete-argauto", "templates/order-concrete-argauto-other", "templates/order-concrete-argdiffexp", "templates/order-fixed-aliastemp"]
+boundary = ["templates/order-concrete-mfqual", "templates/order-concrete-arradj", "templates/order-concrete-fnadj", "templates/order-concrete-arr2", "templates/order-concrete-argdef", "templates/order-concrete-argauto-eq"]
+
+[deduction-bound-template-name]
+clause = "temp.arg.explicit"
+claim = "Match an explicitly bound template name before deducing nested arguments from packs, function types and base specializations."
+support = "partial"
+positive = ["templates/order-bound-one", "templates/order-bound-pack", "templates/order-bound-two", "templates/order-bound-nested", "templates/order-bound-target"]
+negative = ["templates/order-bound-mixed", "templates/order-bound-mismatch", "templates/order-bound-more"]
+boundary = ["templates/order-bound-pack-alias", "templates/order-bound-qualified", "templates/order-bound-multi", "templates/order-bound-explicit-elem", "templates/order-bound-nestedtt", "templates/order-bound-nontype"]

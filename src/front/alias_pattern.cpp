@@ -487,7 +487,7 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     if (end < form.size() && form[end].is("::"))
       ++end;
     while (end < form.size() && form[end].id()) {
-      if (parameter(form[end]))
+      if (parameter_at(form, end))
         return nullptr;
       ++end;
       if (end == form.size() || !form[end].is("::"))
@@ -500,7 +500,21 @@ const Template *TemplateMatch::expand_alias(Tokens &form,
     p.ns = context->scope;
     p.owner = context->owner;
     p.scopes = context->environment;
-    auto alias = primary(p, std::span(form).subspan(start, end - start));
+    // [temp.arg.explicit] A supplied template-template argument binds
+    // the primary (or alias) before deduction from its argument list.
+    // Filter candidate base specializations using that binding too.
+    const Template *alias = nullptr;
+    if (context == &def && explicit_count && end == start + 1) {
+      const auto &binding = parser.scopes.back();
+      const auto &id = form[start];
+      if (binding.template_heads.contains(id.text)) {
+        auto type = bound_type(parser.ctx, binding, id.text, id.loc, true);
+        if (type && type->k == K::Deduced)
+          alias = type->deduction;
+      }
+    }
+    if (!alias)
+      alias = primary(p, std::span(form).subspan(start, end - start));
     if (!alias || alias->record)
       return alias;
     auto args = p.template_args();

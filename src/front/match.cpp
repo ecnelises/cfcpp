@@ -573,15 +573,54 @@ const TemplateParam *TemplateMatch::parameter(const Token &token) const {
   }
   return nullptr;
 }
-bool TemplateMatch::any(const Tokens &form) const {
-  return std::ranges::any_of(form,
-                             [&](auto &t) { return parameter(t) != nullptr; });
+// A qualified member can have the same spelling as a template parameter.
+// Only a name found by unqualified lookup can denote the parameter here.
+const TemplateParam *TemplateMatch::parameter_at(std::span<const Token> form,
+                                                 size_t pos) const {
+  auto *param = parameter(form[pos]);
+  if (!param || !pos)
+    return param;
+  if (form[pos - 1].is("template"))
+    --pos;
+  if (!pos)
+    return param;
+  if (form[pos - 1].is("::") || form[pos - 1].is("."))
+    return nullptr;
+  if (form[pos - 1].is("->")) {
+    // A trailing return type in a function declarator starts with the
+    // same token as member access. Find its placeholder outside the
+    // parameter list, without looking out of an unevaluated operand.
+    size_t depth = 0;
+    for (size_t i = pos - 1; i--;) {
+      if (form[i].is(")"))
+        ++depth;
+      if (form[i].is("(")) {
+        if (!depth)
+          break;
+        --depth;
+      }
+      if (!depth && form[i].is("auto"))
+        return param;
+    }
+    return nullptr;
+  }
+  return param;
+}
+bool TemplateMatch::any(std::span<const Token> form) const {
+  for (size_t i = 0; i < form.size(); ++i)
+    if (parameter_at(form, i))
+      return true;
+  return false;
+}
+const TemplateInstance *TemplateMatch::instance(Ty type) const {
+  auto it = parser.ctx.instances.find(type->plain);
+  return it == parser.ctx.instances.end() ? nullptr : &it->second;
 }
 bool TemplateMatch::expansion(const Tokens &form, size_t size) {
   // [temp.variadic] Only the packs expanded by the same ellipsis must
   // agree in length. Another parameter can deduce an independent pack.
   for (size_t i = 0; i < form.size(); ++i)
-    if (auto p = parameter(form[i]); p && p->pack && !pack_query(form, i)) {
+    if (auto p = parameter_at(form, i); p && p->pack && !pack_query(form, i)) {
       auto &bound = packs[p->name];
       if (bound.size && *bound.size != size)
         return false;
@@ -1065,6 +1104,7 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   Tokens outer;
   vector<Tokens> nested;
   string name;
+  const TemplateParam *head = nullptr;
   size_t left = form.size();
   bool deferred_element = false;
   auto array = array_declarator(form);
@@ -1086,10 +1126,11 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
       i += operand.pos;
       continue;
     }
-    if (form[i].is("::") && i && parameter(form[i - 1]))
+    if (form[i].is("::") && i && parameter_at(form, i - 1))
       deferred_element = true;
     if (form[i].is("<") && i && form[i - 1].id()) {
       name = form[i - 1].text;
+      head = parameter_at(form, i - 1);
       Parser arguments(parser.ctx, Tokens(form.begin() + i, form.end()));
       nested = arguments.template_args();
       if (arguments.is("::"))
@@ -1212,9 +1253,6 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
   if (!name.empty()) {
     if (!call && actual != actual->plain)
       return false;
-    auto parameter = std::ranges::find_if(def.params, [&](const auto &p) {
-      return p.name == name && p.template_params;
-    });
     auto same_template = [&](const string &actual_name) {
       return declared ? declared->name == actual_name
                       : unqualified(actual_name) == name;
@@ -1229,17 +1267,16 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
                               return !part.empty() && part.back().is("...");
                             });
     auto match_instance = [&](TemplateMatch &candidate, Ty type) {
-      auto it = parser.ctx.instances.find(type);
-      if (it != parser.ctx.instances.end() && parameter != def.params.end()) {
+      auto info = instance(type);
+      if (info && head && head->template_params) {
         // Deduce the primary template itself independently of its arguments.
-        auto &patterns = parser.ctx.generic.at(it->second.name);
+        auto &patterns = parser.ctx.generic.at(info->name);
         auto primary = std::ranges::find_if(
             patterns, [](auto def) { return def->record && !def->partial; });
         if (primary == patterns.end() ||
-            !candidate.capture(*parameter, {(*primary)->placeholder(ty)}))
+            !candidate.capture(*head, {(*primary)->placeholder(ty)}))
           return false;
-      } else if (it == parser.ctx.instances.end() ||
-                 !same_template(it->second.name)) {
+      } else if (!info || !same_template(info->name)) {
         return false;
       }
       ++candidate.order;
@@ -1252,13 +1289,13 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
               {form, arg, candidate.pack_position, {}, slot});
         return true;
       }
-      return candidate.template_id(nested, it->second, true);
+      return candidate.template_id(nested, *info, true);
     };
     // Implicit deduction guides for initializer-list constructors
     // receive one expression per initializer-clause.
     if (use == Use::Call && name == "initializer_list" && nested.size() == 1) {
-      auto it = parser.ctx.instances.find(actual->plain);
-      if (it == parser.ctx.instances.end() || !same_template(it->second.name))
+      auto info = instance(actual);
+      if (!info || !same_template(info->name))
         return argument(nested[0], {actual});
     }
     if (use != Use::Call || !actual->object() ||
@@ -1302,8 +1339,8 @@ bool TemplateMatch::argument(Tokens form, TemplateArgument arg, Use use,
     return candidates.size() == 1 &&
            match_instance(*this, candidates.front()->type);
   }
-  for (auto &token : outer)
-    if (auto p = parameter(token)) {
+  for (size_t i = 0; i < outer.size(); ++i)
+    if (auto p = parameter_at(outer, i)) {
       // [temp.deduct.call] During CTAD a class template parameter
       // cannot form a forwarding reference. Parameters introduced by
       // the constructor or by a user guide can still be forwarding.

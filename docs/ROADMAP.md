@@ -297,6 +297,11 @@ library requirement with a reproducible example.
   constant evaluation and expanded parameter packs.
 * [x] Use chained primary defaults in [partial ordering](status.md#template-bodies-and-deduction)
   and reject identity specializations without a stronger constraint.
+* [x] Resolve fixed operands of function template patterns in declaration
+  scope. Compare aliases for arrays, member pointers and functions and
+  preserve the type of converted constant arguments.
+* [x] Use an explicitly supplied primary or alias when deducing nested
+  arguments, including selection among different base templates.
 * [x] Check [grouped declarations and block lookup](status.md#grouped-declarations-and-block-lookup)
   against adjustments of parameter types, tag hiding and alias conflicts.
 * [x] Check [dependent type names](status.md#dependent-type-names-and-local-declarations)

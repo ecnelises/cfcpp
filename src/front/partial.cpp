@@ -87,8 +87,9 @@ Pattern non_deduced_pattern(const TemplateMatch &match,
                             std::span<const Token> tokens, size_t index) {
   Pattern expression;
   expression.nondeduced = true;
-  for (auto &token : tokens) {
-    if (auto p = match.parameter(token)) {
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &token = tokens[i];
+    if (auto p = match.parameter_at(tokens, i)) {
       auto &part = expression.arguments.emplace_back();
       part.parameter = true;
       part.name = p->name;
@@ -151,8 +152,7 @@ size_t dependent_type(const TemplateMatch &match, const Tokens &form,
     return start;
   // The final template arguments in a qualified class template-id
   // participate in deduction when the qualifier is non-dependent.
-  if (std::none_of(form.begin() + start, form.begin() + prefix,
-                   [&](auto &token) { return match.parameter(token); }))
+  if (!match.any(std::span(form).subspan(start, prefix - start)))
     return start;
   auto pattern = non_deduced_pattern(
       match, std::span(form).subspan(start, i - start), index);
@@ -160,6 +160,172 @@ size_t dependent_type(const TemplateMatch &match, const Tokens &form,
   type.name = std::move(pattern.name);
   type.nondeduced = true;
   return i;
+}
+
+// Compare a constant in its converted type. With an auto parameter the
+// deduced type distinguishes e.g. X<3> from X<3u>.
+std::optional<Pattern> constant_argument(Expr value) {
+  if (!value || value->kind != N::Literal || !value->type ||
+      (!value->type->integral() && value->type->k != K::Enum))
+    return {};
+  return Pattern{"$value(" + value->type->plain->name + "=" +
+                 to_string(value->bits) + ")"};
+}
+
+std::optional<Pattern> fixed_constant(const TemplateMatch &match,
+                                      const Template &primary,
+                                      const TemplateParam &slot,
+                                      const Tokens &form) {
+  if (match.any(form))
+    return {};
+  NormalizedArguments mapped;
+  TemplateMatch::Normalizer lexical{match.parser, match.def, &primary, mapped};
+  if (!lexical.constant(form, {}, slot))
+    return {};
+  auto v = slot.pack ? mapped.constant_packs.at(slot.name).back()
+                     : mapped.constants.at(slot.name);
+  return constant_argument(v->folded);
+}
+
+// Project concrete type aliases onto the same structural pattern as
+// written template-ids. A specialization can repeat another specialization
+// as several arguments, so bound the size as well as the nesting depth.
+std::optional<Pattern> concrete_type(const TemplateMatch &match, Ty t,
+                                     unsigned depth, size_t &budget) {
+  if (!t || depth > 64 || !budget)
+    return {};
+  --budget;
+  Pattern bound;
+  if (t->ref()) {
+    bound.reference = t->k;
+    t = t->elem;
+  }
+  bound.cv.clear();
+  for (;;) {
+    bound.cv.push_back(unsigned(t->is_const) | (unsigned(t->is_volatile) << 1) |
+                       (unsigned(t->is_unaligned) << 2));
+    if (t->k != K::Ptr)
+      break;
+    t = t->elem;
+  }
+  if (t->k == K::Auto)
+    return {};
+  std::reverse(bound.cv.begin(), bound.cv.end());
+  auto append = [&](Ty part) {
+    auto element = concrete_type(match, part, depth + 1, budget);
+    if (!element)
+      return false;
+    bound.arguments.push_back(std::move(*element));
+    return true;
+  };
+  if (t->deduction)
+    bound.name = t->deduction->name;
+  else if (t->member()) {
+    bound.name = "::*";
+    if (!append(t->record->type) || !append(t->elem))
+      return {};
+  } else if (t->k == K::Fn) {
+    bound.name = "()";
+    bound.function.cv =
+        unsigned(t->function_const) | (unsigned(t->function_volatile) << 1);
+    bound.function.reference = t->function_ref;
+    bound.function.variadic = t->variadic;
+    bound.function.vector_call = t->vector_call;
+    if (!append(t->elem))
+      return {};
+    bound.arguments.push_back(Pattern{t->no_throw ? "true" : "false"});
+    for (auto param : t->params) {
+      if (!append(param))
+        return {};
+      auto &arg = bound.arguments.back();
+      if (arg.reference == K::Void)
+        arg.cv.back() = 0;
+    }
+  } else if (t->array()) {
+    bound.name = "[]";
+    // The element is first, followed by the bounds in declarator order.
+    bound.arguments.emplace_back();
+    while (t->array()) {
+      if (!budget || t->count <= 0)
+        return {};
+      --budget;
+      bound.arguments.push_back(Pattern{to_string(t->count)});
+      t = t->elem;
+    }
+    auto element = concrete_type(match, t, depth + 1, budget);
+    if (!element)
+      return {};
+    bound.cv.front() |= std::exchange(element->cv.back(), 0);
+    bound.arguments.front() = std::move(*element);
+  } else if (auto info = t->object() ? match.instance(t) : nullptr) {
+    bound.name = "<>";
+    bound.arguments.push_back(Pattern{info->name});
+    for (auto &arg : info->args) {
+      if (arg.value) {
+        auto item = constant_argument(arg.value);
+        if (!item || !budget)
+          return {};
+        --budget;
+        bound.arguments.push_back(std::move(*item));
+      } else if (!append(arg.type))
+        return {};
+    }
+  } else
+    bound.name = t->plain->name;
+  return bound;
+}
+
+// [temp.deduct.partial] The transformed types retain the identities of
+// non-dependent names in the declaring scope. Do not compare the spelling of
+// a typedef or a qualified name, or resolve it in the caller's namespace.
+size_t fixed_type(const TemplateMatch &match, const Tokens &form, size_t start,
+                  Pattern &type) {
+  size_t end = start;
+  auto arithmetic = [](const Token &t) {
+    return t.is("signed") || t.is("unsigned") || t.is("short") ||
+           t.is("long") || t.is("int") || t.is("char") || t.is("double");
+  };
+  if (arithmetic(form[end])) {
+    while (end < form.size() &&
+           (arithmetic(form[end]) || form[end].object_qualifier()))
+      ++end;
+    if (end == start + 1 && !form[start].is("signed") &&
+        !form[start].is("unsigned") && !form[start].is("long") &&
+        !form[start].is("short"))
+      return start;
+  } else {
+    if (form[end].is("typename") || form[end].is("class") ||
+        form[end].is("struct") || form[end].is("enum") || form[end].is("union"))
+      ++end;
+    if (end == form.size() || match.parameter(form[end]))
+      return start;
+    if (form[end].is("::"))
+      ++end;
+    for (;;) {
+      if (end == form.size() || !form[end].id() || keyword(form[end].text))
+        return start;
+      ++end;
+      if (end == form.size() || !form[end].is("::"))
+        break;
+      ++end;
+    }
+    // The template head and its potentially dependent arguments are
+    // compared separately below.
+    if (end < form.size() && form[end].is("<"))
+      return start;
+  }
+  NormalizedArguments mapped;
+  TemplateMatch::Normalizer lexical{match.parser, match.def, nullptr, mapped};
+  auto t = lexical.fixed_type(Tokens(form.begin() + start, form.begin() + end),
+                              {}, TemplateParam{});
+  size_t budget = 65536;
+  auto bound = concrete_type(match, t, 0, budget);
+  if (!bound)
+    return start;
+  if (bound->reference == K::Void)
+    bound->cv.back() |= type.cv.back();
+  type = std::move(*bound);
+  return end;
 }
 
 std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
@@ -227,10 +393,14 @@ bool complete_arguments(Parser &parser, const Template &primary,
       return false;
     auto form = param.default_tokens(primary);
     std::optional<Pattern> value;
-    if (!param.type && !param.template_params && form.size() > 1)
-      value = non_deduced_pattern(lexical, form, 0);
-    else
-      value = read_type(lexical, std::move(form), 0, false, depth + 1);
+    if (!param.type && !param.template_params)
+      value = fixed_constant(lexical, primary, param, form);
+    if (!value) {
+      if (!param.type && !param.template_params && form.size() > 1)
+        value = non_deduced_pattern(lexical, form, 0);
+      else
+        value = read_type(lexical, std::move(form), 0, false, depth + 1);
+    }
     if (!value || !substitute(substitute, *value, depth + 1))
       return false;
     args.push_back(std::move(*value));
@@ -336,11 +506,15 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
     if (type.name.empty() && !token.is("const") && !token.is("volatile") &&
         !token.is("__unaligned")) {
       auto end = dependent_type(match, form, i, index, type);
+      if (end == i)
+        end = fixed_type(match, form, i, type);
       if (end != i) {
         i = end - 1;
         continue;
       }
     }
+    if (type.reference != K::Void && token.object_qualifier())
+      continue;
     if (token.is("const"))
       type.cv.back() |= 1;
     else if (token.is("volatile"))
@@ -349,9 +523,10 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       type.cv.back() |= 4;
     else if (token.is("*"))
       type.cv.push_back(0);
-    else if (token.is("&") || token.is("&&"))
-      type.reference = token.is("&") ? K::Ref : K::RRef;
-    else if (token.is("...") && outer)
+    else if (token.is("&") || token.is("&&")) {
+      if (type.reference != K::Ref)
+        type.reference = token.is("&") ? K::Ref : K::RRef;
+    } else if (token.is("...") && outer)
       type.expansion = true;
     else if (token.is("=") && outer)
       break;
@@ -441,9 +616,17 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
                                                mapped};
           arg = normalize.project(arg, {}, slot);
         }
-        if (slot && !slot->type && !slot->template_params && arg.size() > 1) {
-          type.arguments.push_back(non_deduced_pattern(match, arg, position));
-          continue;
+        if (slot && !slot->type && !slot->template_params) {
+          if (primary) {
+            if (auto item = fixed_constant(match, *primary, *slot, arg)) {
+              type.arguments.push_back(std::move(*item));
+              continue;
+            }
+          }
+          if (arg.size() > 1) {
+            type.arguments.push_back(non_deduced_pattern(match, arg, position));
+            continue;
+          }
         }
         auto item = read_type(match, arg, position, false, depth + 1);
         if (!item) {
@@ -489,7 +672,7 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       if (type.parameter || !type.arguments.empty())
         return {};
       type.name += "::";
-    } else if (auto param = match.parameter(token)) {
+    } else if (auto param = match.parameter_at(form, i)) {
       if (!type.name.empty() || (!param->type && outer))
         return {};
       if (param->template_params) {
@@ -513,6 +696,23 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
   }
   if (type.name.empty())
     return {};
+  // [dcl.fct] An alias can hide the outer array or function declarator
+  // from the earlier syntactic adjustment. Pointers and references to
+  // either type remain intact.
+  if (outer && type.reference == K::Void && type.cv.size() == 1) {
+    if (type.name == "()")
+      type.cv.push_back(0);
+    else if (type.name == "[]") {
+      if (type.arguments.size() == 2) {
+        auto element = std::move(type.arguments.front());
+        element.cv.back() |= type.cv.front();
+        element.expansion = type.expansion;
+        type = std::move(element);
+      } else
+        type.arguments.erase(type.arguments.begin() + 1);
+      type.cv.push_back(0);
+    }
+  }
   return type;
 }
 
