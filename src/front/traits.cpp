@@ -1,4 +1,5 @@
 #include "front/assignment.hpp"
+#include "front/calling.hpp"
 #include "front/layout.hpp"
 #include "front/parser.hpp"
 #include "front/reference.hpp"
@@ -62,21 +63,18 @@ bool trivial_initialization(Expr expr, Ty dest = nullptr) {
       return false;
   return true;
 }
-} // namespace
 
 // [class.prop] Test eligible special members, independently of the
 // constructors and assignment templates instantiated so far. In particular,
 // a user-provided converting constructor does not affect triviality.
-bool trivially_copyable(Ty type) {
-  auto elem = scalar_base(type);
-  if (!elem->object())
-    return elem->scalar();
+bool trivial_record_transfers(Ty elem, bool constructors_only) {
   auto &record = *elem->record;
   if (record.polymorphic() || record.destructor.deleted ||
       !record.destructor.trivial)
     return false;
   for (auto fn : record.methods) {
-    if (!transfer_member(*fn) || fn->is_deleted || fn->defaulted_first() ||
+    if ((constructors_only && !fn->ctor) || !transfer_member(*fn) ||
+        fn->is_deleted || fn->defaulted_first() ||
         !fn->constraint_satisfied.value_or(true))
       continue;
     // A less constrained transfer does not affect triviality when a
@@ -90,7 +88,9 @@ bool trivially_copyable(Ty type) {
   // deletion by a base or member. Access from outside the class does not
   // affect eligibility.
   bool eligible = false;
-  for (bool assignment : {false, true})
+  for (bool assignment : {false, true}) {
+    if (constructors_only && assignment)
+      continue;
     for (bool move : {false, true}) {
       auto operation = transfer_for(elem->plain, assignment, move, false);
       if (!operation.deleted) {
@@ -99,7 +99,19 @@ bool trivially_copyable(Ty type) {
           return false;
       }
     }
+  }
   return eligible;
+}
+} // namespace
+
+bool trivial_for_calls(Ty record) {
+  return trivial_record_transfers(record, true);
+}
+
+bool trivially_copyable(Ty type) {
+  auto elem = scalar_base(type);
+  return elem->object() ? trivial_record_transfers(elem, false)
+                        : elem->scalar();
 }
 
 namespace {

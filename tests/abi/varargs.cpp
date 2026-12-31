@@ -23,7 +23,19 @@ using Args = __builtin_va_list;
 #define PEER(name) cf_##name
 #endif
 
-#ifdef TEST_MSVC_RECORDS
+#ifdef TEST_X64_WINDOWS_RECORDS
+struct Byte {
+  unsigned char value;
+};
+struct Short {
+  short value;
+};
+struct Float {
+  float value;
+};
+struct Odd {
+  unsigned char value[3];
+};
 struct Pair {
   int x, y;
 };
@@ -32,12 +44,29 @@ struct Large {
 };
 #endif
 
+#ifdef TEST_MINGW_CLASSES
+#include "mingw_records.hpp"
+#endif
+
 extern "C" {
 int PEER(read)(Args list);
 int PEER(mixed)(double first, int count, ...);
 int PEER(stack)(int, int, int, int, int, int, int, int, int, ...);
 int PEER(call)();
-#ifdef TEST_MSVC_RECORDS
+#ifdef TEST_X64_WINDOWS_RECORDS
+// Each side returns small and large aggregates as well as consuming them.
+// Include a non-power-of-two size and an aggregate in a stack slot.
+Pair PEER(small)(Byte, Short, Float, Odd, Pair);
+Pair OWN(small)(Byte a, Short b, Float c, Odd d, Pair p) {
+  return {p.x + a.value + int(c.value) + d.value[1],
+          p.y + b.value + d.value[0] + d.value[2]};
+}
+Large PEER(large)(Large, Pair);
+Large OWN(large)(Large v, Pair p) {
+  v.x += p.x;
+  v.z += p.y;
+  return v;
+}
 int PEER(records)(int n, ...);
 int OWN(records)(int n, ...) {
   Args list;
@@ -95,7 +124,19 @@ int OWN(stack)(int a, int b, int c, int d, int e, int f, int g, int h, int n,
 }
 int OWN(call)() {
   int n = 12;
-#ifdef TEST_MSVC_RECORDS
+#ifdef TEST_MINGW_CLASSES
+  if (OWN(class_calls)())
+    return 4;
+#endif
+#ifdef TEST_X64_WINDOWS_RECORDS
+  Pair p = PEER(small)(Byte{7}, Short{-3}, Float{4.5f}, Odd{{1, 2, 3}},
+                       Pair{10, 11});
+  if (p.x != 23 || p.y != 12)
+    return 2;
+  Large v{5, 8, 13};
+  Large w = PEER(large)(v, p);
+  if (w.x != 28 || w.y != 8 || w.z != 25 || v.x != 5 || v.z != 13)
+    return 3;
   if (PEER(records)(3, Pair{1, 2}, Large{3, 4, 5}, Pair{6, 7}, Large{8, 9, 10},
                     Pair{11, 12}, Large{13, 14, 15}))
     return 1;

@@ -649,8 +649,7 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
     if (formal && formal->indirect_value()) {
       auto pt = abi.parameter(formal);
       int copy = allocate(
-          formal,
-          (abi.microsoft() || abi.vector_abi()) && pt == ir::Ptr ? 16 : 0);
+          formal, module.target.windows_x64() && pt == ir::Ptr ? 16 : 0);
       if (checked && indirect && ctx.opt.dialect.year >= 26)
         external("__cf_indeterminate", ir::Void,
                  {copy, args.front(), b.literal(args.size() - 1)});

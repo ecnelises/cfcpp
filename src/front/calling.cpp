@@ -3,10 +3,10 @@
 
 namespace cf::front {
 namespace {
-// MS x64 uses a single general-purpose register even for a record
-// containing only floating-point members. A nontrivial copy or a deleted
-// copy constructor requires caller-owned storage.
-ir::Type record_parameter(Ty type) {
+// Both Windows x64 profiles use a general-purpose register for a
+// register-sized aggregate, including one with floating-point members.
+// The C++ ABI determines which classes may use this representation.
+ir::Type record_parameter(Ty type, bool mingw = false) {
   ir::Type bits;
   switch (type->size()) {
   case 1:
@@ -24,6 +24,8 @@ ir::Type record_parameter(Ty type) {
   default:
     return ir::Ptr;
   }
+  if (mingw)
+    return trivial_for_calls(type) ? bits : ir::Ptr;
   auto copy = transfer_for(type->plain, false, false, false);
   return copy.trivial && !copy.deleted ? bits : ir::Ptr;
 }
@@ -153,8 +155,8 @@ ir::VectorCall CallingConvention::convention(Ty signature, bool member) const {
 ir::Type CallingConvention::parameter(Ty type) const {
   if (vector_abi() && hva_element(type))
     return ir::Ptr;
-  if ((microsoft() || vector_abi()) && type->object())
-    return record_parameter(type);
+  if (target.windows_x64() && type->object())
+    return record_parameter(type, !microsoft() && !vector_abi());
   if (microsoft() && type->member_function() && type->size() == 8)
     return ir::U64;
   return type->ir_type();
@@ -168,8 +170,8 @@ CallResult CallingConvention::result(Ty type, bool member,
     return {type->ir_type()};
   // Use a CFIR destination even for a register result. It is internal
   // to the caller and callee and consumes no physical argument slot.
-  // Under the ordinary convention non-static methods retain their
-  // result buffer after this, even for an intrinsic SIMD type.
+  // The Microsoft C++ ABI retains the result buffer after the receiver
+  // on non-static methods even for an intrinsic SIMD result.
   if ((vector_abi() && hva_element(type)) ||
       (!member && target.windows_x64() && simd_width(type)))
     return {ir::Ptr, true};
@@ -178,6 +180,14 @@ CallResult CallingConvention::result(Ty type, bool member,
       return {ir::U64};
     // PMFs use the first argument register for the result pointer,
     // including on non-static member calls. The object follows in RDX.
+    return {ir::Ptr, true};
+  }
+  if (target.windows_x64() && !microsoft() && !vector_abi()) {
+    // MinGW uses the same small-record return rule for methods and free
+    // functions. A hidden result pointer precedes this and returns in RAX.
+    if (type->object())
+      if (auto bits = record_parameter(type, true); bits != ir::Ptr)
+        return {bits};
     return {ir::Ptr, true};
   }
   if ((!microsoft() && !vector_abi()) || !type->object())

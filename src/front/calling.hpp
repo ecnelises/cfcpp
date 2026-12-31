@@ -2,6 +2,10 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+// Itanium C++ ABI eligibility for the underlying C calling convention.
+// Copy and move assignment operators do not participate.
+bool trivial_for_calls(Ty record);
+
 // The expression representation of a class prvalue is its address.
 // The type at a call boundary can instead be an integer of the same size.
 struct CallResult {

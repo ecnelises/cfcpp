@@ -70,7 +70,10 @@ def compare(args):
             program = Path(tmp) / ("program.exe" if "-windows" in target else "program")
             source = ROOT / "abi" / "varargs.cpp"
             flags = ["-std=c++23", "-ffreestanding"]
-            defines = ["-DTEST_MSVC_RECORDS"] if target.endswith("-msvc") else []
+            defines = (["-DTEST_X64_WINDOWS_RECORDS"] if target.startswith("x86_64-windows-")
+                       else [])
+            if target == "x86_64-windows-gnu" and not cl:
+                defines.append("-DTEST_MINGW_CLASSES")
             ref_levels = ["/Od", "/O2"] if cl else ["-O0", "-O2"]
             for ref_level, level in itertools.product(ref_levels, ("-O0", "-O2")):
                 if level == "-O0":
