@@ -1,3 +1,4 @@
+#include "front/dependent.hpp"
 #include "front/immediate.hpp"
 #include "front/match.hpp"
 #include <algorithm>
@@ -142,7 +143,10 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
       first->type && first->type->object() &&
       (update ||
        (!second && (op == "+" || op == "-" || op == "~" || op == "*")));
-  if (set.empty() && !rewritten && !unary_builtin)
+  const bool compound = second && op != "=" && DependentValue::assign_op(op) &&
+                        first->type && second->type &&
+                        (first->type->object() || second->type->object());
+  if (set.empty() && !rewritten && !unary_builtin && !compound)
     return nullptr;
   // [over.built] Synthesized parameters participate in the same ranking
   // as member, non-member and rewritten candidates. The selected built-in
@@ -188,6 +192,40 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     }
     if (set.empty())
       return nullptr;
+  } else if (compound) {
+    // [over.built] The destination is an unpromoted, modifiable
+    // arithmetic or object pointer lvalue. Only the right operand
+    // contributes promoted arithmetic types.
+    const bool additive = op == "+=" || op == "-=";
+    const bool floating = additive || op == "*=" || op == "/=";
+    vector<Ty> right;
+    auto add_right = [&](Ty t) {
+      t = t->ref() ? t->elem : t;
+      if (t->number() && (floating || !t->real()))
+        right.push_back(ty.promote(t));
+    };
+    if (second->type->object()) {
+      for (auto method :
+           conversion_candidates(second, nullptr, false, IntegralContext::None))
+        add_right(method->result);
+    } else
+      add_right(second->type);
+    auto add_left = [&](Ty result) {
+      if (result->k != K::Ref || result->elem->is_const)
+        return;
+      auto t = result->elem;
+      if (additive && t->ptr() && !t->void_pointer() && t->elem->k != K::Fn)
+        add_builtin(result, ty.diff_type());
+      else if (t->integral() || (floating && t->real()))
+        for (auto r : right)
+          add_builtin(result, r);
+    };
+    if (first->type->object()) {
+      for (auto method :
+           conversion_candidates(first, nullptr, false, IntegralContext::None))
+        add_left(method->result);
+    } else
+      add_left(ty.ref(first->type));
   }
   if (second && (equality || ordering)) {
     auto replaces_enum = [](Function *f, Ty type) {
@@ -314,21 +352,29 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
   }
   if (std::ranges::any_of(builtins,
                           [&](const Function &b) { return *selected == &b; })) {
-    if (!unary_builtin)
+    if (!unary_builtin && !compound)
       return nullptr;
-    auto target = (*selected)->params.front()->type;
     // [over.match.oper] Apply only the chosen user-defined conversion.
     // A final standard conversion used to rank candidates does not change
     // the operand before the built-in operator is interpreted.
-    auto conversion = target->ref() ? select_initialization(first, target)
-                                    : select_conversion(first, target);
-    if (!conversion) {
-      if (auto f = conversion.error().deleted)
-        diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
-      diagnostic(loc, "ambiguous conversion to '" + target->name + "'",
-                 "E.overload.ambiguous");
+    auto operand = [&](Expr arg, Ty target) {
+      if (!arg->type->object())
+        return arg;
+      auto conversion = target->ref() ? select_initialization(arg, target)
+                                      : select_conversion(arg, target);
+      if (!conversion) {
+        if (auto f = conversion.error().deleted)
+          diagnostic(loc, f->deleted_diagnostic(f->name), "E.overload.deleted");
+        diagnostic(loc, "ambiguous conversion to '" + target->name + "'",
+                   "E.overload.ambiguous");
+      }
+      return invoke(*conversion, {}, arg, loc);
+    };
+    auto value = operand(first, (*selected)->params.front()->type);
+    if (compound) {
+      auto rhs = operand(second, (*selected)->params.back()->type);
+      return builtin_assign(op, value, rhs, loc);
     }
-    auto value = invoke(*conversion, {}, first, loc);
     return builtin_unary(op, value, loc, second != nullptr);
   }
   if (operators.reversed)
@@ -341,6 +387,8 @@ Expr Parser::overload_operator(const string &op, Expr first, Expr second,
     arguments.push_back(second);
   auto result =
       invoke(f, std::move(arguments), f->owner ? first : nullptr, loc);
+  if (result->kind == N::Call && DependentValue::assign_op(op))
+    result->assignment_syntax = true;
   if (!operators.rewritten)
     return result;
   if (equality) {

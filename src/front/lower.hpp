@@ -261,6 +261,7 @@ struct Lower {
   int packed(int p, int alignment);
   int field_address(int p, const Variable *field);
   int binary(Expr e);
+  int binary_operation(Expr e, int lhs, int rhs);
   int select(Expr e, bool address, int destination = 0);
   struct InheritedCall {
     Expr expression;
@@ -268,7 +269,7 @@ struct Lower {
   };
   InheritedCall *inherited_call = nullptr;
   unsigned call_arguments(Expr e, Ty signature, size_t first, vector<int> &args,
-                          bool indirect = false);
+                          bool indirect = false, int *receiver = nullptr);
   string constructor_entry(const Function &f, bool as_base, vector<int> &args);
   int call(Expr e, int destination = 0, vector<int> *arguments = nullptr,
            bool as_base = false);

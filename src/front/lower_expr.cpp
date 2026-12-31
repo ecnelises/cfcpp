@@ -388,11 +388,22 @@ int Lower::place(Expr e) {
                                              e->arg(1)->type->is_const)
                                     .trivial)
         activate_assignment(dest, e->arg());
+    } else if (e->text == "operator=") {
+      // Explicit call of the implicit assignment operator.
+      dest = place(e->arg());
+      rhs = value(e->arg(1));
     } else {
+      // [expr.ass] Finish the right operand before evaluating the
+      // destination. Bind its address once for the promoted read and
+      // final store, even if the lvalue comes from a conversion function.
+      auto op = e->arg(1);
+      int right = value(op->arg(1));
       dest = place(e->arg());
       bound[e->arg()] = dest;
-      rhs = value(e->arg(1));
+      int left = value(op->arg());
       bound.erase(e->arg());
+      int result = binary_operation(op, left, right);
+      rhs = cast(result, op->type->ir_type(), e->type->ir_type());
     }
     b.loc = e->loc;
     if (e->type->object())
@@ -554,6 +565,11 @@ int Lower::binary(Expr e) {
   if (op != "<<" && op != ">>")
     check_sequencing(a, c, e->loc);
   int lhs = value(a), rhs = value(c);
+  return binary_operation(e, lhs, rhs);
+}
+int Lower::binary_operation(Expr e, int lhs, int rhs) {
+  auto a = e->arg(), c = e->arg(1);
+  auto &op = e->text;
   b.loc = e->loc;
   if (a->type->member_function() && (op == "==" || op == "!="))
     return member_equal(lhs, rhs, a->type, op == "!=");
@@ -610,9 +626,10 @@ int Lower::external(const string &symbol, ir::Type t, vector<int> args) {
   return b.emit(ir::Call, t, std::move(args), 0, 0, symbol);
 }
 unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
-                               vector<int> &args, bool indirect) {
-  // [expr.call] The function designator and receiver have been evaluated.
-  // Reorder only ordinary parameter initializations. Operators can have
+                               vector<int> &args, bool indirect,
+                               int *receiver) {
+  // The argument list of an assignment written in operator notation runs
+  // right to left. Keep the lowered arguments in their original ABI slots.
   // their own sequencing, and list-initialization can impose lexical order.
   size_t count = e->children.size() - first;
   auto plan = checked && !eval && count >= 2 &&
@@ -637,7 +654,9 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
   vector<ir::ArgumentRegion> regions;
   CallingConvention abi{module.target, signature->vector_call};
   vector<size_t> pending;
-  for (size_t i = first; i < e->children.size(); ++i) {
+  const bool reverse = e->assignment_syntax && count == 2;
+  for (size_t step = 0; step < count; ++step) {
+    size_t i = first + (reverse ? count - 1 - step : step);
     auto arg = e->arg(i);
     if (observe)
       regions.push_back({arg->loc, out.code.size() - start});
@@ -670,6 +689,10 @@ unsigned Lower::call_arguments(Expr e, Ty signature, size_t first,
       args.push_back(formal && formal->ref() ? bind_reference(arg)
                                              : value(arg));
   }
+  if (reverse)
+    std::swap(args[args.size() - 2], args.back());
+  if (receiver)
+    *receiver = place(e->arg());
   // The caller owns each completed parameter until the final argument
   // has been evaluated. On MS x64 the callee then destroys the objects.
   for (auto it = pending.rbegin(); it != pending.rend(); ++it)
@@ -712,6 +735,13 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   vector<int> args;
   size_t first = 0;
   int receiver = 0;
+  vector<int> assigned;
+  if (e->assignment_syntax) {
+    // Evaluate a member's receiver after the parameter is initialized,
+    // while the caller still owns the parameter during exception cleanup.
+    call_arguments(e, signature, size_t(has_object), assigned, false,
+                   has_object ? &receiver : nullptr);
+  }
   if (member) {
     auto [code, self] = member_callee(e->arg());
     args.push_back(code);
@@ -732,7 +762,7 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
   else if (constructor)
     args.push_back(destination);
   else if (!indirect && e->fn->implicit_object()) {
-    int self = place(e->arg());
+    int self = e->assignment_syntax ? receiver : place(e->arg());
     bool dispatch = e->fn->is_virtual && !e->bits;
     // A virtual call follows the actual shared base. A qualified call
     // goes straight to the ABI entry with its nominal this adjustment.
@@ -762,7 +792,9 @@ int Lower::call(Expr e, int destination, vector<int> *arguments, bool as_base) {
     args.push_back(destination);
   size_t fixed = signature->params.size() + args.size() - indirect;
   unsigned excluded = 0;
-  if (inherited_call && inherited_call->expression == e)
+  if (e->assignment_syntax)
+    args.insert(args.end(), assigned.begin(), assigned.end());
+  else if (inherited_call && inherited_call->expression == e)
     args.insert(args.end(), inherited_call->arguments.begin(),
                 inherited_call->arguments.end());
   else

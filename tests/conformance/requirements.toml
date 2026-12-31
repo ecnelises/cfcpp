@@ -10114,3 +10114,18 @@ claim = "Choose a forward traversal or random-access subtraction by the C++17 it
 support = "partial"
 positive = ["library/vector-pair-category", "library/vector-pair-bit-category"]
 boundary = ["library/vector-pair-shared", "library/vector-pair-empty"]
+
+[compound-reference-conversions]
+clause = "over.built"
+claim = "Rank built-in compound assignment candidates with reachable arithmetic and pointer references alongside member and non-member operators, then update the selected lvalue."
+support = "partial"
+positive = ["language/compound-conversion-mask", "language/compound-conversion-both", "language/compound-conversion-pointer", "language/compound-conversion-inherited", "language/compound-conversion-floating", "language/compound-conversion-member", "language/compound-conversion-binary-lookup"]
+negative = ["diagnostics/compound-conversion-crossed", "diagnostics/compound-conversion-explicit", "diagnostics/compound-conversion-deleted", "diagnostics/compound-conversion-private", "diagnostics/compound-conversion-ambiguous", "diagnostics/compound-conversion-value", "diagnostics/compound-conversion-const", "diagnostics/compound-conversion-addition", "diagnostics/compound-conversion-xvalue", "diagnostics/compound-conversion-deleted-member", "diagnostics/compound-conversion-ambiguous-source"]
+boundary = ["language/compound-conversion-bit-field", "language/compound-conversion-temporary", "language/compound-conversion-constant", "language/compound-conversion-offset", "language/compound-conversion-lvalue", "language/compound-conversion-narrow", "language/compound-conversion-byte", "language/compound-conversion-bool"]
+
+[assignment-operand-sequencing]
+clause = "intro.execution"
+claim = "Evaluate the right operand before the destination for built-in compound and overloaded assignments written with operator syntax, preserving the call order of an explicit member invocation."
+support = "partial"
+positive = ["language/assignment-sequence-conversion", "language/assignment-sequence-postfix", "language/assignment-sequence-subscript", "language/assignment-sequence-throw", "language/assignment-sequence-both", "language/assignment-sequence-member", "language/assignment-sequence-explicit", "language/assignment-sequence-free", "language/assignment-sequence-assignment"]
+boundary = ["language/assignment-sequence-constant", "language/assignment-sequence-unwind", "language/assignment-sequence-virtual", "language/assignment-sequence-result", "language/assignment-sequence-throw-conversion", "language/assignment-sequence-nested"]

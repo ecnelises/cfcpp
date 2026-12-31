@@ -745,6 +745,9 @@ Expr Parser::binary(string op, Expr a, Expr b, Loc loc) {
   if (b->type->object())
     if (auto f = conversion_function(b, nullptr))
       b = invoke(f, {}, b, loc);
+  return builtin_binary(op, a, b, loc);
+}
+Expr Parser::builtin_binary(const string &op, Expr a, Expr b, Loc loc) {
   if (op == "<=>" && a->type->array() && b->type->array())
     diagnostic(loc, "three-way comparison of two arrays", "E.compare.operands");
   a = decay(a);
@@ -866,6 +869,9 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
        (b->type && (b->type->object() || b->type->k == K::Enum)))) {
     if (auto result = overload_operator(op, a, b, loc))
       return result;
+    if (a->type->object() || (b->type && b->type->object()))
+      diagnostic(loc, "no viable overload for 'operator" + op + "'",
+                 "E.overload.none");
   }
   if (op == "=" && a->type && a->type->object()) {
     complete_class(a->type, loc);
@@ -878,23 +884,40 @@ Expr Parser::assign(string op, Expr a, Expr b, Loc loc) {
       if (!set.implicit(selected)) {
         // A defaulted trivial assignment has the same lifetime effects
         // as an implicit one, including on a union member in the lhs.
+        auto call = [&] {
+          auto result = invoke(selected, {b}, a, loc);
+          if (result->kind == N::Call)
+            result->assignment_syntax = true;
+          return result;
+        };
         if (!selected->defaulted || !transfer_member(*selected) || !b->type)
-          return invoke(selected, {b}, a, loc);
+          return call();
         auto plan = transfer_for(a->type, true, !b->lvalue, b->type->is_const);
         if (!plan.trivial || plan.selected != selected)
-          return invoke(selected, {b}, a, loc);
+          return call();
         require_access(*selected, loc, a->type->record);
       }
     }
   }
+  return builtin_assign(op, a, b, loc);
+}
+Expr Parser::builtin_assign(const string &op, Expr a, Expr b, Loc loc) {
   // An unqualified implicit assignment operator also accepts an rvalue
   // object. Built-in assignment still requires a modifiable lvalue.
   if (op != "=" || !a->type || !a->type->object() || a->type->is_const)
     modifiable(a, loc);
-  if (op != "=")
-    b = binary(op.substr(0, op.size() - 1), a, b, loc);
+  if (op != "=") {
+    if (!b->type)
+      diagnostic(loc, "unresolved operand to '" + op + "'");
+    // [expr.ass] The built-in compound operation shares its left
+    // operand with the store. Do not look up a separate operator+ etc.
+    b = builtin_binary(op.substr(0, op.size() - 1), a, b, loc);
+  }
   auto rhs = convert(b, a->type);
-  auto e = ctx.make(N::Assign, loc, a->type, {a, rhs}, op);
+  // A compound assignment keeps the promoted binary operation. Lowering
+  // needs both operands separately, then performs the checked scalar
+  // conversion to the destination type at the store.
+  auto e = ctx.make(N::Assign, loc, a->type, {a, op == "=" ? rhs : b}, op);
   if (a->type->object())
     prepare_transfer(a->type, true, !rhs->lvalue, rhs->type->is_const, loc, e);
   e->lvalue = true;

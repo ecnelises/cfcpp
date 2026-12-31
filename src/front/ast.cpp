@@ -576,6 +576,8 @@ Json Node::json() const {
     j["type"] = type->name;
     j["category"] = lvalue ? "lvalue" : xvalue ? "xvalue" : "prvalue";
   }
+  if (assignment_syntax)
+    j["assignment_syntax"] = true;
   if (kind == N::New || kind == N::Delete) {
     j["array"] = bool(bits);
     j["array_cookie"] = array_cookie;

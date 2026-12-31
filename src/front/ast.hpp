@@ -275,6 +275,9 @@ struct Node {
   bool array_cookie = false, parenthesized = false;
   bool integer_literal = false;
   uint8_t address_packing = 0;
+  // Assignment written in operator notation sequences the right operand
+  // first. An explicit call to the same function uses call sequencing.
+  bool assignment_syntax = false;
   Record *access_through = nullptr;
   TypeDependence type_dependence = TypeDependence::Infer;
   Variable *bit_field() const;
