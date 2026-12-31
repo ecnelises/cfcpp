@@ -10028,3 +10028,11 @@ support = "partial"
 positive = ["modules/semantic-construct-target", "modules/semantic-construct-list"]
 negative = ["diagnostics/functional-pack-empty-reference", "diagnostics/functional-pack-list-narrowing", "diagnostics/functional-pack-excess-arguments"]
 boundary = ["modules/semantic-construct-args"]
+
+[block-declarations-in-semantic-templates]
+clause = "temp.inst"
+claim = "Instantiate block aliases and local declarations in their lexical scopes and preserve alias types when instantiating a nested lambda in an importer."
+support = "partial"
+positive = ["modules/semantic-block-types", "modules/semantic-block-decl", "modules/semantic-block-scope"]
+negative = ["diagnostics/dependent-block-unused", "diagnostics/dependent-block-excess", "diagnostics/dependent-block-narrow", "diagnostics/dependent-block-lifetime", "diagnostics/dependent-block-deleted"]
+boundary = ["modules/semantic-block-init", "modules/semantic-block-range", "modules/semantic-block-lambda"]

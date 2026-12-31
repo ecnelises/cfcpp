@@ -5066,6 +5066,84 @@ int main() { return run(N::X{}); }
                     self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
                                     "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
 
+        def test_semantic_block_declarations(self):
+            for part in ("types", "decl", "init", "range", "scope", "lambda"):
+                with self.subTest(part=part):
+                    self.check_semantic_program("semantic_block_" + part,
+                                                "semantic-block-" + part)
+
+        def test_semantic_block_image(self):
+            flags = ("--target=vm", "-std=c++20")
+            for part in ("init", "decl", "scope", "lambda"):
+                name = "semantic_block_" + part
+                self.fixture(name + ".cppm")
+                self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                            name + ".cppm", "-o", "api.cfmi")
+                (self.path / (name + ".cppm")).unlink()
+                image = json.loads((self.path / "api.cfmi").read_text())
+                unit, = image["units"]
+                self.assertNotIn("tokens", unit)
+                returns = {t["name"]: t["function"]["return_expr"]
+                           for t in unit["declarations"]["templates"]}
+                self.write("use.cpp", f"import {name};")
+
+                def reject(node, **changes):
+                    with self.subTest(part=part, change=changes):
+                        saved = node.copy()
+                        node.update(changes)
+                        self.write("bad.cfmi", json.dumps(image))
+                        node.clear()
+                        node.update(saved)
+                        self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi",
+                                        "-fsyntax-only", "use.cpp")
+
+                def invalid(code, statement):
+                    with self.subTest(part=part, statement=statement):
+                        self.write("bad.cpp", f"import {name};\n" + statement)
+                        return self.diagnostic(code, *flags, "--module-file=api.cfmi",
+                                               "-fsyntax-only", "bad.cpp")
+
+                if part == "init":
+                    ctor = returns["construct"]
+                    arg, = ctor["arguments"]
+                    self.assertEqual(arg["kind"], "pack-expansion")
+                    self.assertTrue(returns["assign"]["default"])
+                    reject(ctor, arguments=[])
+                    reject(ctor, arguments=[arg] * 17)
+                    reject(ctor, default=True)
+                    reject(ctor, arguments=[{**arg, "pack": 99}])
+                    reject(returns["assign"], default=False)
+                    invalid("E.sema", "int main() { return scalar<int>(1, 2); }")
+                    invalid("E.overload.deleted", "struct X { X() = delete; int value; };\n"
+                            "int main() { return construct<X>(); }")
+                    invalid("E.member.access",
+                            "struct X { int value; private: ~X() = default; };\n"
+                            "int main() { return construct<X>(42); }")
+                elif part == "decl":
+                    local = returns["augment"]
+                    self.assertEqual(local["target"]["pattern"]["kind"], "decltype")
+                    alias = local["body"]
+                    self.assertEqual((alias["kind"], alias["name"]), ("local-alias", "Ref"))
+                    reject(alias, name="42bad")
+                    reject(alias, name="T")
+                    reject(alias, default=True)
+                    reject(alias, target={"kind": "type-pattern", "pattern": {"kind": "bad"}})
+                    reject(local, type="int")
+                    reject(local, init=alias["body"]["init"])
+                    invalid("E.init.narrowing",
+                            "struct X { using number = short; int value; };\n"
+                            "int main() { return convert(X{42}); }")
+                elif part == "lambda":
+                    closure = returns["capture_type"]["body"]["init"]
+                    self.assertEqual(closure["kind"], "lambda")
+                    self.assertEqual(closure["captures"], [])
+                    self.assertEqual(closure["enclosing_types"], 1)
+                    reject(closure, enclosing_types=0)
+                    reject(closure, enclosing_types=2)
+                else:
+                    invalid("E.lookup.type", "struct X { int value; };\n"
+                            "int main() { return require_number(X{40}); }")
+
         def test_semantic_construction(self):
             for part in ("target", "args", "list"):
                 with self.subTest(part=part):

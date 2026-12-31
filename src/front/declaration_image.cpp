@@ -907,6 +907,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
   unsigned remaining = 512;
   Parameters cur_visible = visible;
   size_t cur_mp = method_param_count;
+  FileSet block_aliases;
   auto *active = expansion;
   auto is_method_pack = [&](size_t index) {
     return std::ranges::find(method_packs, index) != method_packs.end();
@@ -990,7 +991,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
     auto node = std::make_shared<DependentValue>();
     node->loc = site(part);
     auto read_pattern = [&](const Json &arg, bool allow_template,
-                            bool query = false) {
+                            bool query = false, bool declaration = false) {
       require(arg.at("kind").str() == "type-pattern" &&
               arg.get("expand").null());
       auto &row = arg.at("pattern");
@@ -1024,7 +1025,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
                           method_packs};
         require(++inner.argument_depth <= 16);
         use->image = inner.pattern(row, visible, 0, class_context);
-        if (declarator && !fixed)
+        if (declarator && !fixed && !declaration)
           require(!use->image.layers.empty() ||
                   !use->image.member_path.empty() ||
                   use->image.cv != DependentType::Cv{});
@@ -1128,6 +1129,30 @@ std::shared_ptr<DependentValue> PatternReader::value(
         args.push_back(std::move(a));
       }
     };
+    auto read_binding_type = [&] {
+      require(int(!part.get("self").null()) + int(!part.get("index").null()) +
+                  int(!part.get("type").null()) +
+                  int(!part.get("target").null()) <=
+              1);
+      if (!part.get("self").null()) {
+        require(allow_self && part.at("self").boolean());
+        node->let_self = true;
+      } else if (!part.get("index").null()) {
+        auto i = part.at("index").integer();
+        require(i >= 0 && size_t(i) < cur_visible.size() &&
+                cur_visible[i].is_type() && !cur_visible[i].is_pack);
+        node->cast_param = size_t(i);
+      } else if (!part.get("type").null()) {
+        auto sk = DependentValue::scalar_kind(part.at("type").str());
+        require(sk.has_value() && *sk != K::Null);
+        node->cast_kind = *sk;
+      } else if (!part.get("target").null()) {
+        require(!ordinary_params);
+        node->type_query = read_pattern(part.at("target"), false, true, true);
+      }
+      return node->let_self || node->cast_param || node->cast_kind ||
+             node->type_query;
+    };
     auto &kind = part.at("kind").str();
     require(part.get("overload").null() || kind == "call");
     require(kind == "call" ||
@@ -1221,6 +1246,12 @@ std::shared_ptr<DependentValue> PatternReader::value(
       require(lambda_depth < 16 && !visible.empty() && !ordinary_params);
       auto spec = std::make_shared<DependentValue::Lambda>();
       auto inner = visible;
+      if (!part.get("enclosing_types").null()) {
+        auto count = part.at("enclosing_types").integer();
+        require(count > 0 && size_t(count) <= block_aliases.size());
+        spec->enclosing_types = size_t(count);
+        inner.resize(inner.size() + spec->enclosing_types);
+      }
       FileSet seen;
       for (auto &p : visible)
         seen.insert(p.name);
@@ -1628,7 +1659,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       node->left = self(self, part.at("object"), depth + 1);
       node->right = self(self, part.at("index"), depth + 1);
     } else if (kind == "bind" || kind == "bind-constexpr") {
-      require(in_if);
+      require(in_if && !read_binding_type());
       auto &narr = part.at("names").array();
       require(!narr.empty());
       FileSet seen_bind;
@@ -1669,24 +1700,26 @@ std::shared_ptr<DependentValue> PatternReader::value(
         cur_mp -= bnames.size();
       }
       node->bind_names = std::move(bnames);
+    } else if (kind == "local-alias") {
+      require(in_if && !ordinary_params && !part.get("target").null() &&
+              part.get("init").null() && part.get("decl").null() &&
+              part.get("arguments").null() && part.get("default").null() &&
+              part.get("const").null());
+      auto &name = part.at("name").str();
+      identifier(name, dialect);
+      node->op = kind;
+      node->field_name = name;
+      require(std::ranges::none_of(visible,
+                                   [&](auto &p) { return p.name == name; }));
+      require(read_binding_type() && block_aliases.insert(name).second);
+      node->right = self(self, part.at("body"), depth + 1, true, can_break,
+                         can_continue, false);
+      block_aliases.erase(name);
     } else if (kind == "let" || kind == "let-constexpr") {
       require(in_if);
       auto &vname = part.at("name").str();
       require(!vname.empty() && !vname.contains("::") && !keyword(vname));
-      if (!part.get("self").null()) {
-        require(allow_self && part.at("self").boolean() &&
-                part.get("index").null() && part.get("type").null());
-        node->let_self = true;
-      } else if (!part.get("index").null()) {
-        auto i = part.at("index").integer();
-        require(i >= 0 && size_t(i) < cur_visible.size() &&
-                cur_visible[i].is_type() && !cur_visible[i].is_pack);
-        node->cast_param = size_t(i);
-      } else if (!part.get("type").null()) {
-        auto sk = DependentValue::scalar_kind(part.at("type").str());
-        require(sk.has_value() && *sk != K::Null);
-        node->cast_kind = *sk;
-      }
+      bool typed = read_binding_type();
       if (!part.get("const").null())
         node->let_const = part.at("const").boolean();
       if (!part.get("decl").null()) {
@@ -1699,10 +1732,28 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       node->op = kind == "let-constexpr" ? "let_constexpr" : "let";
       node->field_name = vname;
-      node->left = self(self, part.at("init"), depth + 1, false, can_break,
-                        can_continue, false);
-      require(!node->left->is_init || node->let_self || node->cast_kind ||
-              node->cast_param);
+      require(int(!part.get("init").null()) +
+                  int(!part.get("arguments").null()) +
+                  int(!part.get("default").null()) ==
+              1);
+      if (!part.get("init").null()) {
+        node->left = self(self, part.at("init"), depth + 1, false, can_break,
+                          can_continue, false);
+        require(!node->left->is_init || typed);
+      } else {
+        require(typed && !ordinary_params);
+        if (!part.get("arguments").null()) {
+          auto &args = part.at("arguments").array();
+          require(!args.empty() && args.size() <= 16);
+          for (auto &a : args) {
+            auto value =
+                self(self, a, depth + 1, false, false, false, false, true);
+            require(!value->is_init);
+            node->call_args.push_back(std::move(value));
+          }
+        } else
+          require(part.at("default").boolean());
+      }
       if (ordinary_params) {
         ModuleDeclarations::TemplateParameter dummy;
         dummy.name = vname;
@@ -1778,8 +1829,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       node->op = "range_for";
       if (has_names) {
-        require(part.get("self").null() && part.get("index").null() &&
-                part.get("type").null());
+        require(!read_binding_type());
         auto &narr = part.at("names").array();
         require(!narr.empty());
         FileSet seen_bind;
@@ -1815,20 +1865,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       } else {
         auto &vname = part.at("name").str();
         require(!vname.empty() && !vname.contains("::") && !keyword(vname));
-        if (!part.get("self").null()) {
-          require(allow_self && part.at("self").boolean() &&
-                  part.get("index").null() && part.get("type").null());
-          node->let_self = true;
-        } else if (!part.get("index").null()) {
-          auto i = part.at("index").integer();
-          require(i >= 0 && size_t(i) < cur_visible.size() &&
-                  cur_visible[i].is_type() && !cur_visible[i].is_pack);
-          node->cast_param = size_t(i);
-        } else if (!part.get("type").null()) {
-          auto sk = DependentValue::scalar_kind(part.at("type").str());
-          require(sk.has_value() && *sk != K::Null);
-          node->cast_kind = *sk;
-        }
+        read_binding_type();
         node->field_name = vname;
         node->left = self(self, part.at("range"), depth + 1, false, can_break,
                           can_continue, false);

@@ -177,11 +177,15 @@ void append(DependentType &base, const DependentType &outer);
 
 const DependentType *ValueScope::type_alias(const Template &def,
                                             string_view name) const {
-  if (aliases.empty() ||
+  if ((aliases.empty() && block_aliases.empty()) ||
       std::ranges::find(method_params, name) != method_params.end() ||
       std::ranges::find(def.params, name, &TemplateParam::name) !=
           def.params.end())
     return nullptr;
+  auto local =
+      std::ranges::find(block_aliases, name, &DependentClass::Alias::name);
+  if (local != block_aliases.end())
+    return &local->type;
   return member_alias(name);
 }
 

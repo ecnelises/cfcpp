@@ -117,6 +117,7 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
   ValueSubstitution subst{ctx,   def,         binding,   self,
                           owner, &parameters, &arguments};
   subst.enclosing_function = &f;
+  vector<Ty> block_types;
 
   Map<Expr> init;
   Expr delegate = nullptr;
@@ -169,7 +170,8 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
         names.push_back({Kind::Id, name, node.loc});
       return decompose(names, pattern, spec, value, false, &vars);
     }
-    bool is_auto = !node.cast_param && !node.cast_kind && !node.let_self;
+    bool is_auto = !node.cast_param && !node.cast_kind && !node.let_self &&
+                   !node.type_query;
     Ty type = nullptr;
     if (node.let_self) {
       if (!f.owner)
@@ -183,8 +185,11 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
                    "E.lookup.type");
     } else if (node.cast_kind) {
       type = ty[*node.cast_kind];
+    } else if (node.type_query) {
+      type = require_input(DependentValue::pattern_type(node.type_query)
+                               .substitute(subst, *this));
     } else {
-      if (!value->type)
+      if (!value || !value->type)
         diagnostic(node.loc, "cannot deduce local variable type");
       type = value->type->plain;
       if (node.let_decl == K::Ptr) {
@@ -210,16 +215,47 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
     }
     if (!type->ref())
       complete_class(type, node.loc);
+    if (type->object() && type->record->abstract)
+      diagnostic(node.loc, "object of abstract class type '" + type->name + "'",
+                 "E.class.abstract");
+    if (type->incomplete())
+      diagnostic(node.loc, "incomplete object type '" + type->name + "'");
+    require_destructor(type, node.loc);
     auto *v = ctx.variable(node.field_name, type, node.loc, Storage::Local);
-    v->nondependent_type = node.cast_kind || (is_auto && fixed_argument(value));
+    v->nondependent_type =
+        node.cast_kind || (is_auto && fixed_argument(value)) ||
+        (node.type_query &&
+         !DependentValue::pattern_type(node.type_query).dependent(def));
     v->constant = is_ce;
-    v->init = node.left->direct_init ? direct_list(type, value)
-                                     : copy_initialize(type, value);
-    if (is_ce && type->scalar() && !type->member_function()) {
+    if (value)
+      v->init = node.left->direct_init ? direct_list(type, value)
+                                       : copy_initialize(type, value);
+    else if (node.call_args.empty()) {
+      if (type->ref())
+        diagnostic(node.loc, "reference must have an initializer");
+      if (is_ce && !type->aggregate())
+        diagnostic(node.loc, "constexpr object requires an initializer",
+                   "E.init.const");
+      v->init = default_initialize(type, node.loc);
+      v->vacuous_initialization = default_construction_of(type).trivial;
+    } else {
+      Args args;
+      for (auto &arg : node.call_args) {
+        if (arg->op == "pack-expansion") {
+          auto result = subst.expand(*arg, args);
+          if (!result)
+            throw result.error();
+        } else
+          args.push_back(subst.initializer(*arg));
+      }
+      v->init = direct_paren(type, std::move(args), node.loc);
+    }
+    if (v->init && is_ce && type->scalar() && !type->member_function()) {
       if (auto c = try_constant(ctx, v->init, true); c && c->address.empty())
         v->folded = ctx.literal(node.loc, type->plain, c->bits);
     }
-    auto decl = ctx.make(N::Decl, node.loc, nullptr, {v->init});
+    auto decl =
+        ctx.make(N::Decl, node.loc, nullptr, v->init ? Args{v->init} : Args{});
     decl->var = v;
     vars.push_back(v);
     return decl;
@@ -241,7 +277,19 @@ void Parser::instantiate_semantic_body(Function &f, const DelayedBody &saved) {
     if (node.op == "bind" || node.op == "bind_constexpr")
       return with_local(subst.expression(*node.left));
     if (node.op == "let" || node.op == "let_constexpr")
-      return with_local(subst.initializer(*node.left));
+      return with_local(node.left ? subst.initializer(*node.left) : nullptr);
+    if (node.op == "local-alias") {
+      // Even an unused alias must form a type. A closure needs that type
+      // after the value bindings of this block have gone out of scope.
+      auto type = require_input(DependentValue::pattern_type(node.type_query)
+                                    .substitute(subst, *this));
+      block_types.push_back(type);
+      subst.block_types = block_types;
+      auto rest = recur(recur, *node.right);
+      block_types.pop_back();
+      subst.block_types = block_types;
+      return rest;
+    }
     if (node.op == "void_empty")
       return ctx.make(N::Block, node.loc);
     if (node.op == "void_return")

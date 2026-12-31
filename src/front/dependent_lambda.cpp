@@ -49,7 +49,21 @@ ValuePattern DependentValue::parse_lambda(Context &ctx, const Template &def,
   inner.name = def.name;
   inner.scope = def.scope;
   inner.params = def.params;
+  // Bind these as types, never as copies of the enclosing expressions.
+  // For instance, decltype(x) in an alias refers to the outer x even
+  // when this lambda also has a first function parameter.
+  spec->enclosing_types = outer.block_aliases.size();
+  for (auto &alias : outer.block_aliases)
+    inner.params.push_back({alias.name});
+  auto hide_alias = [&](string_view name) {
+    for (size_t i = 0; i < spec->enclosing_types; ++i) {
+      auto &slot = inner.params[def.params.size() + i];
+      if (slot.name == name)
+        slot.name.clear();
+    }
+  };
   auto add_type = [&](const string &name) {
+    hide_alias(name);
     if (spec->template_parameters.size() >= 32 ||
         std::ranges::find(inner.params, name, &TemplateParam::name) !=
             inner.params.end())
@@ -72,6 +86,7 @@ ValuePattern DependentValue::parse_lambda(Context &ctx, const Template &def,
   vector<string> params, fields;
   FileSet names;
   auto declare = [&](const Token &id) {
+    hide_alias(id.text);
     return id.id() && !keyword(id.text) &&
            std::ranges::find(inner.params, id.text, &TemplateParam::name) ==
                inner.params.end() &&
@@ -325,7 +340,27 @@ Expr DependentValue::instantiate_lambda(const ValueSubstitution &env) const {
       call.template_params.push_back({name});
   }
   parser.owner = &closure;
-  parser.instantiate_methods(env.definition, methods, closure);
+  const Template *context = &env.definition;
+  if (lambda->enclosing_types) {
+    if (lambda->enclosing_types > env.block_types.size())
+      parser.diagnostic(loc, "missing enclosing alias in lambda", "E.template");
+    // A delayed call operator can outlive the block. Keep its augmented
+    // head in the context arena without introducing a new declaration.
+    auto &head = ctx.templates.emplace_back();
+    head.loc = loc;
+    head.name = context->name;
+    head.scope = context->scope;
+    head.params = context->params;
+    if (!context->body.empty())
+      head.body.push_back(context->body.front());
+    for (Ty type : env.block_types.first(lambda->enclosing_types)) {
+      string slot = ".block." + to_string(head.params.size());
+      parser.scopes.back().names[slot] = type;
+      head.params.push_back({std::move(slot)});
+    }
+    context = &head;
+  }
+  parser.instantiate_methods(*context, methods, closure);
   auto e = ctx.make(N::Init, loc, closure.type, std::move(values), "lambda");
   e->bits = !closure.captureless;
   return e;

@@ -374,6 +374,9 @@ struct ValueScope {
   string_view injected_name;
   const Template *class_head = nullptr;
   std::span<const string> static_members;
+  // A block alias hides an unqualified member alias, but never changes
+  // lookup through an explicit class qualifier.
+  std::span<const DependentClass::Alias> block_aliases;
   const DependentType *member_alias(string_view name) const;
   size_t class_name_length(const Template &def,
                            std::span<const Token> tokens) const;
@@ -483,6 +486,9 @@ struct DependentValue {
       bool by_ref = false;
       bool initialized = false;
     };
+    // Type slots from enclosing blocks precede the lambda's own template
+    // parameters. They do not occupy closure storage.
+    size_t enclosing_types = 0;
     vector<Capture> captures;
     vector<string> template_parameters;
     vector<LocalParameter> parameters;
@@ -610,6 +616,7 @@ struct ValueSubstitution {
   bool unevaluated = false;
   Function *enclosing_function = nullptr;
   string_view specialization;
+  std::span<const Ty> block_types;
 
   Expr expression(const DependentValue &node) const;
   Result<void> for_each_element(

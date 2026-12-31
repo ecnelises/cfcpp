@@ -750,6 +750,24 @@ Changing a hidden alias default can also change an instantiation in
 another module. The builder tracks that dependency even if the export
 index is unchanged.
 
+### Block declarations in function templates
+
+A declaration image records the [type pattern](../tests/conformance/cases/modules/semantic-block-types.cpp)
+of each supported local declaration. Instantiation checks an alias even
+when no later declaration uses it. An alias in a discarded branch stays
+uninstantiated. A local can refer to an earlier declaration through
+[`decltype`](../tests/conformance/cases/modules/semantic-block-decl.cpp).
+Default initialization, direct initialization with a possibly empty
+argument pack and list initialization retain their separate rules.
+
+An alias receives a position in the enclosing block. A
+[nested lambda](../tests/conformance/cases/modules/semantic-block-lambda.cpp)
+uses the type formed there, even if its call operator takes a different
+parameter at the same position. Its own template parameters can hide
+outer aliases. [Loop declarations](../tests/conformance/cases/modules/semantic-block-range.cpp)
+use the same substitution path. Unsupported declarators still require
+token replay.
+
 ### Functional conversions
 
 The declaration image carries the [conversion target](../tests/conformance/cases/modules/semantic-construct-target.cpp)

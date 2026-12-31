@@ -90,7 +90,8 @@ Result<void> ValueSubstitution::for_each_element(
     ValueSubstitution element{ctx, definition, local ? *local : scope,
                               self, owner, methods ? &params : parameters,
                               arguments, bindings && local ? &values : bindings,
-                              unevaluated, enclosing_function, specialization};
+                              unevaluated, enclosing_function, specialization,
+                              block_types};
     for (size_t i = 0; i < length; ++i) {
       if (local)
         packs.select(definition, *local, i, where, &values);
