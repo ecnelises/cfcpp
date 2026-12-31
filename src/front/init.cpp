@@ -223,7 +223,9 @@ Expr Parser::aggregate_clause(Ty type, const Args &clauses, size_t &consumed) {
   Depth guard(*this);
   auto next = clauses[consumed];
   size_t elements = 0;
-  if (next->kind != N::Init && type->aggregate()) {
+  // Only an untyped braced-init-list supplies explicit braces for this
+  // subobject. T{...} is a typed expression even when its AST is N::Init.
+  if ((next->kind != N::Init || next->type) && type->aggregate()) {
     if (type->array()) {
       if (!(character_array(type) && next->kind == N::String))
         elements = type->count;
