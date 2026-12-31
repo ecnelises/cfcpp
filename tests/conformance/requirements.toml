@@ -10092,3 +10092,11 @@ support = "partial"
 positive = ["modules/semantic-argument-callback", "modules/semantic-argument-clauses", "modules/semantic-argument-constructor"]
 negative = ["diagnostics/argument-list-narrowing", "diagnostics/argument-list-explicit"]
 boundary = ["modules/semantic-argument-pack", "modules/semantic-argument-requirement"]
+
+[nested-parameter-clause]
+clause = "dcl.ambig.res"
+claim = "Distinguish a call with a value argument inside a conversion from a grouped parameter declarator with its own function suffix."
+support = "partial"
+positive = ["language/declarator-clause-wrapper", "language/declarator-clause-namespace", "language/declarator-clause-recursive", "language/declarator-clause-pointer"]
+negative = ["diagnostics/declarator-clause-function"]
+boundary = ["language/declarator-clause-callback", "language/declarator-clause-empty-callback", "language/declarator-clause-nested-type"]

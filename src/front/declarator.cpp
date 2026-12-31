@@ -757,9 +757,17 @@ bool Parser::parameter_clause(const Template *head) {
           ++name;
         // In R (Box<T>::*p)() the '<' belongs to the class name of
         // the ptr-operator. Probing Box<T>:: as a type loses the '*'.
-        if (peek(name).id() &&
-            (peek(name + 1).is(",") || operation(name + 1) ||
-             peek(name + 1).is("->")) &&
+        // U(f(x)) can declare a function parameter f only when (x)
+        // can be its parameter clause. If f denotes a type instead,
+        // (x) may be a parenthesized declarator of that type.
+        size_t after = name + size_t(peek(name).is("::"));
+        while (peek(after).id() && peek(after + 1).is("::"))
+          after += 2;
+        if (peek(after).id() &&
+            (peek(after + 1).is(",") || operation(after + 1) ||
+             peek(after + 1).is("->") ||
+             (peek(after + 1).is("(") && !peek(after + 2).is(")") &&
+              !parameter_start(after + 2))) &&
             !starts_member_pointer(name) && !parameter_start(name))
           return false;
         if (next.kind == Kind::Number || next.kind == Kind::String ||
@@ -780,6 +788,7 @@ bool Parser::parameter_clause(const Template *head) {
       placeholders.pop_back();
       const auto &next = peek(i + 1);
       if (operation(i + 1) || (!placeholder && next.is("->")) ||
+          (next.is("(") && !peek(i + 2).is(")") && !parameter_start(i + 2)) ||
           next.kind == Kind::Number || next.kind == Kind::Character ||
           next.kind == Kind::String)
         return false;
@@ -851,11 +860,20 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       }
     }
   }
+  // An inner identifier may carry a function or array suffix even
+  // inside a parameter declaration. Preserve the function type if the
+  // identifier can supply the type of its first parameter.
+  bool grouped_id =
+      !abstract && is("(") && peek(1).id() && (is("(", 2) || is("[", 2));
+  if (grouped_id && parameter) {
+    ++pos;
+    grouped_id = !type_start();
+    --pos;
+  }
   bool paren =
       !wrappers && is("(") &&
       (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||
-       (windows && is("__vectorcall", 1)) || is("(", 1) ||
-       (!abstract && !parameter && peek(1).id() && (is("(", 2) || is("[", 2))));
+       (windows && is("__vectorcall", 1)) || is("(", 1) || grouped_id);
   size_t open = pos;
   pos += wrappers;
   if (paren) {
