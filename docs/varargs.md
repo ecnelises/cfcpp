@@ -54,11 +54,13 @@ The VM reports corresponding errors for uninitialized, double-initialized, post-
 
 `make abi ABI_REFERENCE=clang++-19` Two compilers are used to translate [both sides of the same test case](../tests/abi/varargs.cpp), which are then linked to bidirectionally pass integers, floating-point numbers, pointers, and lists with partially consumed actual arguments. Each target combines the `-O0` and `-O2` from both sides. The report is written to `build/abi.json`. The reference compiler is involved only in testing. Full target execution requires Clang with cross-target support, GNU ld, LLD, platform drivers, QEMU user mode, and Python Unicorn. Select one target with `ABI_FLAGS="--targets aarch64-darwin"` on Apple Silicon or `ABI_FLAGS="--targets x86_64-linux"` on x86-64 Linux. Use `--ld=/path/to/lld` in `ABI_FLAGS` to repeat the Darwin comparison with LLD. See the [test manual](../tests/conformance/README.md) for cross-platform execution boundaries.
 
-The [Microsoft x64 profile](windows.md) also exchanges trivial records
-through ellipsis. The two-compiler test reads eight-byte pairs and indirect
-twelve-byte records from the same list in both directions. Other targets
-use the compiler's indirect representation for classes. Mixed-object tests
-on those targets cover scalars and lists. Classes with non-trivial copy,
+Both [Windows x64 profiles](windows.md#x64-records-and-variadic-calls)
+exchange eligible small records through ellipsis. The two-compiler test
+reads eight-byte pairs and indirect twelve-byte records from the same
+list in both directions. It also exercises one-, two-, three-, four-
+and eight-byte records in named arguments. Other targets use the
+compiler's indirect representation for classes. Mixed-object tests on
+those targets cover scalars and lists. Classes with non-trivial copy,
 move or destruction through ellipsis are conditionally supported in C++
 and currently rejected here. The representation of `long double` remains
 constrained by the target floating-point implementation.

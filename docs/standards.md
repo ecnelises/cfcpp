@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `80f26068` has 1,279 entries, 140 implemented and
-1,139 partial. This is a selected subset. The totals apply edition
+test inventory at `65d20b1d` has 1,295 entries, 140 implemented and
+1,155 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 17,945 | 1,572 / 2,464 | 92 | 991 |
-| C++23 | 19,236 | 1,795 / 3,003 | 123 | 1,031 |
-| C++26 | 21,862 | 2,153 / 3,460 | 137 | 1,139 |
+| C++20 | 18,209 | 1,573 / 2,464 | 92 | 1,005 |
+| C++23 | 19,500 | 1,796 / 3,003 | 123 | 1,045 |
+| C++26 | 22,152 | 2,154 / 3,460 | 137 | 1,155 |
 
-There are 21,968 distinct files. A clause label can cover many rules,
+There are 22,258 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,45 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Class template lookup and dependent declarations on Windows
+
+These overlapping checks use successive frontend builds. Each cfcpp
+column counts the applicable edition, target and optimization settings.
+Execution cases ran at both `-O0` and `-O2`. Diagnostic cases ran once
+per applicable edition. The cl comparisons used one setting per edition.
+
+| Change | Files | VM | Windows GNU | Windows MSVC | cl matches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Calls in class templates (`1e878297`) | 173 | 789/789 | 789/789 | 789/789 | 456/519 |
+| Bound template names (`e7f49a7b`) | 46 | 250/250 | 250/250 | 250/250 | 69/75 |
+| Dependent qualifiers (`8f264bb1`) | 108 | 380/380 | 380/380 | 380/380 | 102/125 |
+| Alignment and local lookup (`65d20b1d`) | 144 | 561/561 | 561/561 | 561/561 | 93/99 |
+
+The first reference group accepted 21 negative cases in three modes.
+The second accepted two access violations in each mode. The third
+includes 11 differences involving reflection, nine involving pack
+indexing and three involving class members. The last row compares
+only the 33 new files with cl. The six differences involve a weaker
+alignment and a pack expansion. Reference results measure agreement
+with the individual test expectations.
+
+The [pack indexing test](../tests/conformance/cases/templates/pack-index-qualified.cpp)
+previously relied on implicit type interpretation in block declarations.
+It now uses an alias for the indexed type and explicit `typename` for
+the other dependent qualified names. The same values, static assertions
+and runtime result are checked. Separate negative inputs retain the
+block declarations without `typename` to check the diagnostics
+under the [draft type-only context rules](https://timsong-cpp.github.io/cppwp/n5050/temp.res.general).
+The pack and splice forms apply only to the C++26 draft.
+
+A broader C++26 VM run through `ce890c73` passed 15,863 observations
+across 5,209 language, 5,176 diagnostic, 4,022 template and 1,456 module
+files. It executed 10,443 programs at `-O2`, checked 5,243 rejections,
+evaluated 166 constant-expression cases and accepted 11 additional
+translations. The eight failures in the preceding run, including six
+standard module inputs, a local template parameter and the pack
+indexing declaration, passed in the new run.
 
 ## Definition-time lookup and specialization on Windows
 

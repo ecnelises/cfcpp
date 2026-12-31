@@ -144,8 +144,18 @@ by both arms of an `if`. The tests exercise
 [declaration order](../tests/conformance/cases/templates/definition-local-point.cpp),
 [fixed parameters](../tests/conformance/cases/diagnostics/definition-local-parameter.cpp)
 and [member pointers](../tests/conformance/cases/templates/definition-local-member-pointer.cpp).
-This analysis still needs coverage of general expressions and dependent
-base classes.
+Class template member bodies also see later declarations in the
+complete class and fixed base members. Definition checks enter nested
+classes and lambdas, and inspect fixed operands of `sizeof`, `alignof`,
+`noexcept` and casts. A local [alignment specifier](../tests/conformance/cases/diagnostics/alignment-declaration-bound.cpp)
+is checked before the declaration introduces a name. General expressions
+and dependent bases still need more coverage.
+
+A [template argument bound at an earlier point](../tests/conformance/cases/modules/semantic-local-template.cpp)
+carries its template identity into substitution. Applying that argument
+preserves the original access check. An explicit new reference to a
+private template still requires access. Global qualification also
+survives lookup in the importing module. See the [cross-target results](standards.md#class-template-lookup-and-dependent-declarations-on-windows).
 
 A [qualified friend constructor](../tests/conformance/cases/language/qualified-grant-ctor.cpp)
 uses the granting declaration's target class for member lookup. A leading
@@ -535,7 +545,9 @@ whose lifetimes restart in reused storage.
 ## Native calls and x64 registers
 
 At `-O2` and `-O3`, the [optimizer](../src/ir/opt.cpp) can substitute
-a small straight-line function at a direct call. Arguments have already
+a small straight-line function or a leaf with up to two forward
+conditional branches at a direct call. It remaps labels and joins
+multiple return paths. Arguments have already
 been evaluated, so repeated and unused parameters preserve the caller's
 side effects. The definition remains available for address-taking.
 Only local or ODR-equivalent definitions explicitly marked by the
@@ -552,8 +564,11 @@ and instructions that require memory restrict the available homes.
 Unused inputs need no copy. Short-lived scalar integer and pointer
 arguments can use R10 and R11 from the prologue until the first clobber.
 An ordinary call can consume them during argument setup. Arguments
-needed after the call or across a label retain stack slots. The encoder
-can reconstruct ordinary stack addresses and integer constants, fold
+needed after a call or across a label can use RBX or R12 through R15
+when their uses justify saving and restoring a register. Values that
+span blocks use exclusive registers. Other values can share a register
+over disjoint local intervals. The remaining values use stack slots.
+The encoder can reconstruct ordinary stack addresses and integer constants, fold
 signed field displacements into memory operands and reuse a comparison's
 flags in a branch. It checks sign extension before selecting a 64-bit
 store with a 32-bit immediate. Over-aligned objects retain their adjusted
@@ -594,6 +609,25 @@ the two builds. It measures code size independently of execution time.
 A separate [timing run](windows.md#timing-the-self-built-compiler)
 measured 34.5% and 35.2% less CPU time for the records and modules
 inputs than the previous register-allocated build.
+
+Two further comparisons used `json.cpp`, `token.cpp`, `literal.cpp`
+and `opt.cpp` at C++23 `-O2` on the MSVC target. The first counts
+direct calls before and after adding branch inlining in `7f859254`.
+The second uses identical inlined CFIR for both encoders and isolates
+the register allocation change in `ce890c73`.
+
+| Source | Calls before | Calls after | Text bytes before | Text bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| `json.cpp` | 1,447 | 1,351 | 84,498 | 81,069 |
+| `token.cpp` | 7,173 | 6,987 | 248,968 | 239,444 |
+| `literal.cpp` | 1,531 | 1,485 | 74,858 | 71,245 |
+| `opt.cpp` | 2,614 | 2,452 | 166,938 | 157,372 |
+
+Register allocation reduced text by 4.5% in this sample, from 575,262
+to 549,130 bytes. Unwind data grew from 19,112 to 22,408 bytes.
+Combined object size fell from 2,923,036 to 2,899,660 bytes. The
+[Windows tests](windows.md#preserving-registers-across-x64-calls)
+also check execution and recovery of the caller's registers.
 
 ## Program reachability
 

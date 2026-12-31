@@ -388,6 +388,54 @@ comparison of eight compiler sources with the same frontend at C++23
 4,890,548 bytes and total object size from 18,719,637 to 18,678,613.
 These measurements describe code size only.
 
+### One-shot compilation of LLVM PassBuilder
+
+With the parser changes in `45c05a5c`, [preprocessing](../src/front/pp.cpp)
+normalizes an expiring token vector in place. The
+[module graph](../src/front/module_scope.cpp) can then transfer a
+standalone input to the parser. Header units, module providers and
+reusable API calls preserve their inputs. The engine releases semantic
+state before optimization. The [pipeline test](../tests/pipeline_module.cpp)
+checks both ownership modes and system-header exception specifications.
+All 288 Windows module tests and eight embedding and module API CTests
+passed with this build.
+
+Two instrumented Release drivers compiled the same LLVM
+`lib/Passes/PassBuilder.cpp` with the same CMake response file.
+The preprocessed input contained 1,401,593 tokens. Both drivers
+produced the same 29,787,314-byte AMD64 COFF object with SHA-256
+`0a49340e71ac48ad28c6d59697d23b1317a276e9be7b161e125736248c6b43c1`.
+
+| Parser input | Peak job MiB | CPU seconds | Elapsed seconds |
+| --- | ---: | ---: | ---: |
+| Copied | 4,815.45 | 895.55 | 1,019.66 |
+| Transferred | 4,503.13 | 886.11 | 1,026.97 |
+
+These measurements cover one translation unit on a loaded host. The
+peak fell by 312 MiB. Elapsed time varied independently of CPU time.
+The earlier, separately limited LLVM build used another driver. This
+comparison leaves its original resource failure in the build log.
+
+### Preserving registers across x64 calls
+
+The [x64 encoder](../src/backend/x64.cpp) saves any RBX and R12 through
+R15 homes it uses, accounts for the pushes in frame alignment and
+restores them on each return. The [COFF writer](../src/backend/coff.cpp)
+describes each completed push with `UWOP_PUSH_NONVOL` at the instruction's
+end offset. The [unwind test](../tests/abi/unwind.cpp) calls
+`RtlVirtualUnwind` with five saved registers and checks the caller's
+register values and stack pointer, including partial prologue and
+epilogue states. Eight stack walks and 16 MSVC exception transits
+through passive cfcpp frames passed. Handling a foreign exception in
+a cfcpp catch block needs separate verification.
+
+At `ce890c73` the Windows backend and IR run passed 102 tests with 13
+skips. A separate differential run compared returned values and memory
+effects against 60,001 deterministic inputs at each of `-O0` and `-O2`
+on each Windows x64 target and Linux x64 under WSL. The
+[code size measurements](status.md#native-calls-and-x64-registers)
+use fixed CFIR inputs.
+
 ## Bootstrap audit
 
 In an x64 Developer PowerShell, use the host SDK and linker without a
@@ -546,6 +594,22 @@ the Windows driver in 532.26 seconds. The ordinary provider test still
 exceeded its 90-second limit. Three large module compilations exhausted
 the 4,900 MiB job limit with two workers. A single-worker retry with
 the same limit completed the build.
+
+Another pair of self-builds used the same `e949bd2b` sources with
+C++23, the MSVC target and `-O2`. The later build included the
+forward-branch inliner. The standalone provider runs returned identical
+bytes for all 26 requests.
+
+| Driver | Driver bytes | Provider CPU seconds | Elapsed seconds | Peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Prior build | 32,713,216 | 80.47 | 101.83 | 464.95 |
+| With branch inlining | 32,376,832 | 61.58 | 98.74 | 464.38 |
+
+The later build again passed eight of nine core CTests. Its Windows
+driver, protocol and incremental build checks passed. The provider
+executable exceeded the original 90-second limit. The standalone
+measurements include extra time for completion and preserve that
+CTest failure.
 
 ### Three successive Windows builds
 
@@ -1949,6 +2013,55 @@ text to UTF-8, remove trailing line breaks and preserve the calling thread's
 last error and `errno`. Missing descriptions fall back to `Unknown error`
 followed by the signed code.
 
+## X64 records and variadic calls
+
+Both Windows profiles use the [x64 integer argument slots](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+for eligible one-, two-, four- and eight-byte records. A single
+`float` member in a record still uses an integer slot. The
+[MinGW C++ tests](../tests/abi/mingw_records.hpp) use the
+[Itanium rules for non-trivial calls](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#definitions)
+to distinguish transfer constructors and destructors from ordinary
+constructors and assignment operators. A MinGW method can return a
+small record in RAX. A hidden result buffer precedes the receiver for
+larger records. On the Microsoft profile an ordinary non-static class
+method receives the record result buffer after the receiver.
+
+The [two-compiler fixture](../tests/abi/varargs.cpp) sends records in
+both directions, including an odd size, a fifth argument on the stack,
+and repeated pairs and triples in a variadic call. With cl objects the
+C linkage checks passed all eight combinations of target and compiler
+optimization levels. With Clang 19 MinGW objects all four combinations
+of `-O0` and `-O2` passed on Windows, including C++ linkage, member and
+free function pointers and move-only records. The previously failing
+C linkage case also passed against the same four combinations without
+recompiling the Clang objects. Binary compatibility with arbitrary
+MinGW class hierarchies and exception runtimes remains open.
+
+The installed [CRT macro test](../tests/abi/msvc_stdarg.cpp) exercises
+`va_start`, `va_copy`, `va_arg`, `va_end` and `snprintf`. The x64
+Microsoft extension `__va_start` receives the address of a `char *`
+cursor. The frontend lowers that operation directly. The
+[Microsoft test driver](../tests/msvc.py) counted 14 cl executions,
+30 cfcpp MSVC executions and four cfcpp GNU executions across its
+header clients. The GNU clients use explicit x64 and `wchar_t` macros
+for these C interfaces. Each profile also rejected three invalid uses
+of the intrinsic. The earlier fixed summary count for this group was
+inaccurate. The driver now counts completed executions by compiler.
+
+The aggregate, argument passing and variadic regression group covered
+306 files with the changes through `629a5ed1` and `4b6418d7`. Each of
+the VM and both x64 Windows profiles passed 1,364 observations, including
+1,198 executions, 151 diagnostic checks and 15 constant-expression cases.
+The independent cl run matched 683 of 765 expectations. It accepted 16
+negative cases and issued diagnostics at a different line or file for
+13 others. There were 38 translation differences in execution cases
+and 15 differences at runtime. The latter involve two lifetime tests
+with member pointers, two empty base tests and one virtual variadic
+call returning a member pointer. GCC 14 and Clang 19 on Linux x64 under
+WSL returned 42 for each of those five files in C++20, C++23 and
+C++26 mode at each of `-O0` and `-O2`. These 60 results exercise a
+different platform ABI.
+
 ## Interoperability checks
 
 The [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
@@ -2082,9 +2195,9 @@ and result types separately. Eligible records of 1, 2, 4 or 8 bytes travel
 as integers, even when the only member is a float. An empty class still
 occupies a register slot. Its return cannot overwrite a
 [`[[no_unique_address]]` sibling](../tests/conformance/cases/language/no-unique-result.cpp).
-Other records use an aligned copy. A member with an implicit object
-receives its class result address immediately after `this`. Free, static
-and explicit object functions that need result storage receive its
+Other records use an aligned copy. On the Microsoft profile a member
+with an implicit object receives its class result address immediately
+after `this`. Free, static and explicit object functions that need result storage receive its
 address first. The mixed tests check both
 orders, constructor return values, copy construction and parameter
 destruction. User-provided destructors perform member and base cleanup
