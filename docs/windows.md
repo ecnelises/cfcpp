@@ -1244,7 +1244,12 @@ test suite. The [project include](../tests/llvm_project.cmake) separates
 cl C flags from C++ flags and supplies `cpuid.h` to `Host.cpp` only.
 LLVM's configuration probe detected the atomic builtins. The C++ flags
 select the GNU atomic interface and append the installed SDK search
-paths after cfcpp's own headers.
+paths after cfcpp's own headers. The project include also compiles and
+links small C++ programs with 8-, 16-, 32- and 64-bit atomics. LLVM's
+CheckAtomic module does not recognize the cfcpp driver on this path.
+An unset 64-bit result made ORC request `atomic.lib`, which failed at
+link time. The [configuration script](../tests/llvm_cmake.py) checks
+both probe results. The mixed CMake test also runs a counter above 2³².
 
 On LLVM `f26360f2` with driver SHA-256 prefix `d725eea7acc5`, all 39 command comparisons
 matched cl. The two TableGen tools accounted for four each, llvm-cxxfilt
@@ -1381,6 +1386,17 @@ cmake --build build-win/llvm-cf --parallel 2 --target opt llc lli
 cmake --build build-win/llvm-cl --parallel 2 --target opt llc lli
 python -B tests/llvm_cmake_check.py --build build-win/llvm-cf --reference build-win/llvm-cl --suite codegen jit --json build-win/llvm-execution.json
 ```
+
+On LLVM `f26360f2`, the incremental X86 build matched cl in all 14
+command comparisons, including three rejections. All eight calls across
+the two sets of generated objects and archives returned 42. The JIT
+build needed another 15 C++ objects recompiled with `64ef134a`. After
+the atomic checks, the regenerated link libraries differed only by the
+removal of `atomic.lib`. Both builds of `lli` ran the IR fixture at
+`-O0` and `-O2` with exit status 42 and empty output on both streams.
+These incremental checks reused objects from several cfcpp revisions.
+They cover 27 clients, with a separate clean build needed to verify a
+single compiler and library revision.
 
 ## Assembling and inspecting LLVM outputs
 

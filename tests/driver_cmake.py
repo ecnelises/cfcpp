@@ -8,6 +8,47 @@ import subprocess
 import tempfile
 
 
+def check_llvm_atomics(compiler, cmake, target):
+    """Exercise LLVM's project hook without requiring an LLVM checkout."""
+    project = Path(__file__).resolve().with_name("llvm_project.cmake")
+    toolchain = project.parents[1] / "cmake/cfcpp.cmake"
+    with tempfile.TemporaryDirectory(prefix="cfcpp llvm ") as tmp:
+        root = Path(tmp)
+        out = root / "build"
+        (root / "CMakeLists.txt").write_text("""\
+cmake_minimum_required(VERSION 3.28)
+project(LLVM LANGUAGES C CXX)
+if(NOT HAVE_CXX_ATOMICS_WITHOUT_LIB OR NOT HAVE_CXX_ATOMICS64_WITHOUT_LIB)
+  message(FATAL_ERROR "Missing atomic probes would make ORC request libatomic")
+endif()
+if(NOT CMAKE_TRY_COMPILE_TARGET_TYPE STREQUAL "STATIC_LIBRARY")
+  message(FATAL_ERROR "The probe changed later try_compile calls")
+endif()
+add_executable(counter counter.cpp)
+""")
+        (root / "counter.cpp").write_text("""\
+#include <atomic>
+#include <cstdint>
+int main() {
+    std::atomic<std::uint64_t> n{(1ULL << 34) + 40};
+    auto old = n.fetch_add(2);
+    return old == (1ULL << 34) + 40 && n.load() == (1ULL << 34) + 42 ? 42 : 1;
+}
+""")
+        subprocess.run([
+            cmake, "-S", root, "-B", out, "-G", "Ninja", "--toolchain", toolchain,
+            "-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=" + compiler.as_posix(),
+            "-DCMAKE_CXX_FLAGS=--target=" + target, "-DCMAKE_CXX_STANDARD=20",
+            "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
+            "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+            "-DCMAKE_PROJECT_LLVM_INCLUDE=" + project.as_posix(),
+        ], check=True, timeout=120)
+        subprocess.run([cmake, "--build", out], check=True, timeout=120)
+        result = subprocess.run([out / "counter.exe"], timeout=15)
+        if result.returncode != 42:
+            raise RuntimeError(f"64-bit atomic probe returned {result.returncode}, expected 42")
+
+
 def check(compiler, cmake, edition, target, mixed=False):
     toolchain = Path(__file__).resolve().parents[1] / "cmake/cfcpp.cmake"
     with tempfile.TemporaryDirectory(prefix="cfcpp ninja ") as tmp:
@@ -114,3 +155,5 @@ if __name__ == "__main__":
     parser.add_argument("--mixed", action="store_true", help="also compile a C object")
     args = parser.parse_args()
     check(args.compiler.resolve(), args.cmake, args.edition, args.target, args.mixed)
+    if os.name == "nt" and args.mixed and args.target == "x86_64-windows-msvc":
+        check_llvm_atomics(args.compiler.resolve(), args.cmake, args.target)

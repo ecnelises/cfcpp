@@ -60,6 +60,12 @@ def configure(source, build, compiler, standard, opt):
     cache = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
     if "LLVM_HAS_ATOMICS:INTERNAL=1" not in cache:
         raise RuntimeError("LLVM did not detect working atomic builtins")
+    if compiler is not None:
+        for width in ("", "64"):
+            probe = f"HAVE_CXX_ATOMICS{width}_WITHOUT_LIB"
+            if f"{probe}:INTERNAL=1" not in cache:
+                raise RuntimeError(f"{probe} did not link with cfcpp. "
+                                   "Inspect CMakeFiles/CMakeConfigureLog.yaml.")
 
 
 if __name__ == "__main__":

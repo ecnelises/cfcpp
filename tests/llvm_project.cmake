@@ -4,6 +4,31 @@
 if(CMAKE_CXX_COMPILER_ID STREQUAL "cfcpp" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC")
   set(MSVC FALSE)
 
+  # CheckAtomic only probes GCC-compatible and XL C++ drivers after its
+  # MSVC branch. ORC treats an unset 64-bit result as a dependency on
+  # libatomic. Test the selected C++ mode with the actual executable linker.
+  include(CheckCXXSourceCompiles)
+  function(cfcpp_llvm_check_atomics)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+    check_cxx_source_compiles([=[
+      #include <atomic>
+      std::atomic<char> a{0};
+      std::atomic<short> b{0};
+      std::atomic<int> c{0};
+      int main() { return ++a + ++b + ++c != 3; }
+    ]=] HAVE_CXX_ATOMICS_WITHOUT_LIB)
+    check_cxx_source_compiles([=[
+      #include <atomic>
+      #include <cstdint>
+      std::atomic<std::uint64_t> counter{0};
+      int main() {
+        counter.fetch_add(1, std::memory_order_relaxed);
+        return counter.load(std::memory_order_relaxed) != 1;
+      }
+    ]=] HAVE_CXX_ATOMICS64_WITHOUT_LIB)
+  endfunction()
+  cfcpp_llvm_check_atomics()
+
   # LLVM appends GNU section switches to CMAKE_C_FLAGS and CMAKE_CXX_FLAGS
   # together. Translate only the two standalone switches passed to cl.
   function(cfcpp_llvm_c_sections name access value file stack)
