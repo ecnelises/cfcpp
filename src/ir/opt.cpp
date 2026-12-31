@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <cfenv>
+#include <climits>
 #include <map>
 #include <unordered_map>
 
@@ -356,14 +357,14 @@ void simplify(Function &f, int level) {
   }
 }
 
-// Small, straight-line bodies are common for accessors, iterator
-// primitives and forwarding functions. Only use definitions the producer
-// identified as local or ODR-equivalent. In particular, a COFF weak
-// external can be replaced by a definition from another object or archive.
-constexpr size_t leaf_limit = 16;
+// Small accessors often select a result in one of several blocks. Only
+// substitute local or ODR-equivalent definitions. A COFF weak external
+// can be replaced by a definition from another object or archive.
+constexpr size_t leaf_limit = 24;
 struct Leaf {
   const Function *fn;
   size_t cost;
+  bool flow, multiple_returns;
 };
 using Leaves = std::unordered_map<string_view, Leaf>;
 
@@ -373,25 +374,120 @@ void consider(Leaves &leaves, const Function &f) {
       f.code.size() > leaf_limit || f.code.back().op != Ret)
     return;
   size_t cost = 0;
-  for (size_t i = 0; i + 1 < f.code.size(); ++i) {
-    auto op = f.code[i].op;
-    if (op == Arg)
+  int branches = 0, returns = 0;
+  bool flow = false;
+  for (size_t i = 0; i < f.code.size(); ++i) {
+    auto &x = f.code[i];
+    auto op = x.op;
+    if (op == Arg || op == Label) {
+      flow |= op == Label;
       continue;
-    // No frame-dependent operations, control flow or further calls. Keep
-    // ordinary and volatile memory effects in their original order.
-    if (op != Const && op != Addr && op != ThreadAddr && op != Load &&
-        op != Store && op != BitCast && !(op >= Cast && op <= Ge))
+    }
+    if (op == Ret) {
+      ++returns;
+      continue;
+    }
+    if (op == Jump || op == Branch) {
+      // Require forward edges. Then every value precedes its uses even
+      // when the original label numbers are sparse or out of order.
+      for (size_t j = 0; j < i; ++j)
+        if (f.code[j].op == Label &&
+            (f.code[j].label() == x.label() ||
+             (op == Branch && f.code[j].label() == x.extra)))
+          return;
+      if (op == Branch) {
+        if (++branches > 2)
+          return;
+        cost += 2;
+      }
+      continue;
+    }
+    // No frame-dependent operations or further calls. Keep ordinary
+    // and volatile memory effects on their original control paths.
+    if (op != Trap && op != Const && op != Addr && op != ThreadAddr &&
+        op != Load && op != Store && op != BitCast && !(op >= Cast && op <= Ge))
       return;
-    if (++cost > 8)
-      return;
+    ++cost;
   }
-  leaves.emplace(f.name, Leaf{&f, cost});
+  if (cost > (branches ? 14u : 8u))
+    return;
+  // Charge for additional block boundaries and a possible return slot.
+  if (flow)
+    cost += 4;
+  leaves.emplace(f.name, Leaf{&f, cost, flow, returns > 1});
+}
+
+// Multiple exits need a join in the caller. In tail position they
+// already return directly to the right place. Otherwise a private
+// scalar slot carries the value across the merge, just as for ?:.
+void expand_leaf(vector<Inst> &out, const Inst &call, const Leaf &leaf,
+                 int &next, int &last_label, bool tail) {
+  std::array<int, leaf_limit + 1> values{};
+  // Translate on first use. A branch can refer to a later label whose
+  // original number is anywhere in the positive int range.
+  std::array<std::pair<int, int>, leaf_limit> labels{};
+  size_t count = 0;
+  auto label = [&](int id) {
+    for (size_t i = 0; i < count; ++i)
+      if (labels[i].first == id)
+        return labels[i].second;
+    labels[count++] = {id, ++last_label};
+    return last_label;
+  };
+  int join = leaf.multiple_returns && !tail ? ++last_label : 0;
+  int slot = 0;
+  if (join && call.dst) {
+    slot = ++next;
+    int width = size(call.type);
+    out.push_back({Alloc, Ptr, slot, {}, width, width, {}, call.loc});
+  }
+  for (auto &x : leaf.fn->code) {
+    if (x.op == Arg) {
+      values[x.dst] = call.args[size_t(x.imm)];
+      continue;
+    }
+    if (x.op == Ret && !tail) {
+      if (join) {
+        if (slot)
+          out.push_back(
+              {Store, Void, 0, {slot, values[x.args[0]]}, 0, 0, {}, call.loc});
+        if (&x != &leaf.fn->code.back())
+          out.push_back({Jump, Void, 0, {}, join, 0, {}, call.loc});
+      } else if (call.dst) {
+        // Keep uses in blocks stored before their dominator valid until
+        // simplify() removes this identity cast.
+        out.push_back({Cast,
+                       call.type,
+                       call.dst,
+                       {values[x.args[0]]},
+                       0,
+                       0,
+                       {},
+                       call.loc});
+      }
+      continue;
+    }
+    auto &clone = out.emplace_back(x);
+    for (auto &a : clone.args)
+      a = values[a];
+    if (x.dst)
+      clone.dst = values[x.dst] = ++next;
+    if (x.op == Label || x.op == Jump || x.op == Branch)
+      clone.imm = label(x.label());
+    if (x.op == Branch)
+      clone.extra = label(x.extra);
+  }
+  if (join) {
+    out.push_back({Label, Void, 0, {}, join, 0, {}, call.loc});
+    if (slot)
+      out.push_back({Load, call.type, call.dst, {slot}, 0, 0, {}, call.loc});
+  }
 }
 
 bool inline_calls(Function &f, const Leaves &leaves, size_t &budget) {
   vector<Inst> expanded;
   size_t copied = 0;
-  int next = 0;
+  int next = 0, last_label = -1;
   for (size_t i = 0; i < f.code.size(); ++i) {
     auto &call = f.code[i];
     if (call.op != Call)
@@ -399,38 +495,31 @@ bool inline_calls(Function &f, const Leaves &leaves, size_t &budget) {
     auto found = leaves.find(call.symbol);
     if (found == leaves.end() || found->second.cost > budget)
       continue;
-    auto [fn, cost] = found->second;
+    auto &leaf = found->second;
+    if (leaf.flow) {
+      if (last_label < 0) {
+        last_label = 0;
+        for (auto &x : f.code)
+          if (x.op == Label)
+            last_label = std::max(last_label, x.label());
+      }
+      if (last_label > INT_MAX - int(leaf_limit))
+        continue;
+    }
     if (!copied) {
       next = f.max_id();
       expanded.reserve(f.code.size() + budget);
     }
-    budget -= cost;
+    budget -= leaf.cost;
     while (copied < i)
       expanded.push_back(std::move(f.code[copied++]));
     copied = i + 1;
-    // prune() compacted the leaf's register numbers. Its formal arguments
-    // name already evaluated SSA values, including repeated or unused ones.
-    std::array<int, leaf_limit + 1> values{};
-    for (const auto &x : fn->code) {
-      if (x.op == Arg) {
-        values[x.dst] = call.args[size_t(x.imm)];
-      } else if (x.op == Ret) {
-        if (call.dst) {
-          // Keep all uses of the old result valid, even in blocks stored
-          // before their dominator. The ordinary simplifier removes this
-          // identity cast on its next pass.
-          Inst result{Cast, call.type, call.dst, {values[x.args[0]]}};
-          result.loc = call.loc;
-          expanded.push_back(std::move(result));
-        }
-      } else {
-        auto &clone = expanded.emplace_back(x);
-        for (auto &a : clone.args)
-          a = values[a];
-        if (x.dst)
-          clone.dst = values[x.dst] = ++next;
-      }
-    }
+    bool tail = leaf.multiple_returns && copied < f.code.size() &&
+                f.code[copied].op == Ret && f.result == call.type &&
+                (!call.dst || f.code[copied].args[0] == call.dst);
+    expand_leaf(expanded, call, leaf, next, last_label, tail);
+    if (tail)
+      ++copied;
   }
   if (!copied)
     return false;

@@ -1876,6 +1876,82 @@ extern "C" {
             raw = tool("fe", "--target=" + target, "-", input=source)
             self.assertEqual(len(calls(optimize(raw, 2)["folded"])), 2)
 
+    def test_inline_forward_branches(self):
+        source = """
+extern "C" {
+inline int pick(bool choose, const volatile int *a, const volatile int *b) {
+  if (choose) return *a;
+  return *b;
+}
+inline int select(int k, int a, int b) {
+  if (k == 0) return a;
+  if (k == 1) return b;
+  return a + b;
+}
+inline int checked(unsigned i, int* a) {
+  if (i >= 2) __builtin_trap();
+  return a[i];
+}
+inline void mark(int n, volatile int& v) {
+  if (n) v = n;
+}
+inline int repeated(int &n) {
+  while (n > 0) --n;
+  return n;
+}
+inline int next(int n);
+int no_calls(int n, int* a, volatile int& v) {
+  mark(n, v);
+  int x = pick(n, a, a + 1);
+  int y = pick(!n, a, a + 1);
+  return select(n, x, y) + checked(n, a);
+}
+int tail(bool n, const volatile int *a, const volatile int *b) {
+  return pick(n, a, b);
+}
+int loop(int &n) {return repeated(n);}
+int sibling(int n) {return next(n);}
+int other(int n);
+inline int next(int n) {if (n) return other(n); return 0;}
+}
+"""
+
+        def optimized(image):
+            result = json.loads(tool("opt", "-O2", "-", input=json.dumps(image)))
+            return {f["name"]: f["code"] for f in result["functions"]}
+
+        def calls(code):
+            return [x["symbol"] for x in code if x["op"] == "call"]
+
+        for target in ("x86_64-linux", "aarch64-darwin", "aarch64-linux",
+                       "x86_64-windows-gnu", "x86_64-windows-msvc"):
+            with self.subTest(target=target):
+                image = json.loads(tool("fe", "--target=" + target, "-", input=source))
+                # Give separate callees the same sparse labels in reverse
+                # order. Clones must not share labels with one another.
+                for f in image["functions"]:
+                    if f["name"] not in {"pick", "mark", "select", "checked"}:
+                        continue
+                    for x in f["code"]:
+                        if x["op"] in {"label", "jump", "branch"}:
+                            x["imm"] = (1 << 31) - x["imm"]
+                        if x["op"] == "branch":
+                            x["extra"] = (1 << 31) - x["extra"]
+                fns = optimized(image)
+                body = fns["no_calls"]
+                self.assertEqual(calls(body), [])
+                self.assertEqual([x["op"] for x in body if x.get("volatile")],
+                                 ["store", "load", "load", "load", "load"])
+                self.assertIn("trap", [x["op"] for x in body])
+                tail = fns["tail"]
+                self.assertEqual(calls(tail), [])
+                self.assertEqual(sum(x["op"] == "ret" for x in tail), 2)
+                self.assertNotIn("alloc", [x["op"] for x in tail])
+                self.assertEqual(calls(fns["loop"]), ["repeated"])
+                self.assertEqual(calls(fns["sibling"]), ["next"])
+                image["functions"].reverse()
+                self.assertEqual(optimized(image)["no_calls"], body)
+
     def test_integer_reductions(self):
         source = """extern "C" {
           int side();

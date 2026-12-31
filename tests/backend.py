@@ -1046,6 +1046,51 @@ int main() {
                                 tool("", *flags, obj, "-o", exe)
                                 self.assertEqual(subprocess.run([exe], timeout=10).returncode, 42)
 
+        def test_x64_inline_paths(self):
+            self.check_x64_program("""
+inline int pick(bool yes, const volatile int *a, const volatile int *b) {
+  if (yes) return *a;
+  return *b;
+}
+inline void touch(bool yes, volatile int *p) {
+  if (yes) *p = *p + 1;
+}
+inline double choose(int n, double x, double y) {
+  if (n < 0) return x;
+  if (n > 0) return y;
+  return x + y;
+}
+inline int at(int *a, unsigned i) {
+  if (i >= 2) __builtin_trap();
+  return a[i];
+}
+inline int* address(bool first, int* p) {
+  if (first) return p;
+  return p + 1;
+}
+int through(bool yes, int* p) {
+  return pick(yes, p, nullptr);
+}
+int work(int n, int *a) {
+  volatile int calls = 0;
+  for (int i = 0; i != n; ++i) {
+    int k = i & 1;
+    touch(k, &calls);
+    touch(false, nullptr);
+    if (pick(true, a, nullptr) + pick(false, nullptr, a + 1) != 42)
+      return 1;
+    if (at(a, k) != *address(!k, a)) return 2;
+    if (choose(k, 1.25, 2.5) + choose(-1, 0.5, 2.0) != (k ? 3.0 : 4.25))
+      return 3;
+  }
+  return through(true, a) + calls;
+}
+int main() {
+  int a[] = {12, 30};
+  return work(60, a);
+}
+""")
+
         def test_x64_block_transfers(self):
             module = block_transfers()
             host = host_target(tool)
