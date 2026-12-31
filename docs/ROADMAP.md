@@ -97,13 +97,17 @@ library requirement with a reproducible example.
 * [x] Compile the [compiler's own 25 module interfaces](windows.md#building-cfcpp-with-its-own-cmake-toolchain)
   and seven test consumers with cfcpp. Keep declaration points in the
   original header when re-exporting the same alias or overload.
-* [ ] Link and execute all seven consumers in a single self-build.
-  Check whole projects combining generated sources and named modules.
+* [x] Link and execute all seven consumers in one Windows CMake
+  [self-build](windows.md#building-cfcpp-with-its-own-cmake-toolchain).
+* [ ] Meet the ordinary provider test's time limit with the self-built
+  compiler and test projects combining generated sources and named modules.
 * [x] Measure [native inlining and x64 register allocation](status.md#native-calls-and-x64-registers)
   on compiler sources. Check direct and indirect calls, volatile memory
   effects, COFF grouping and unwind records with and without stack slots.
-* [ ] Compare CPU time and output on identical self-build inputs and
-  measure repeated compilation of the standard and project modules.
+* [x] Compare CPU time, executable size and output on the same
+  [self-built driver workloads](windows.md#timing-the-self-built-compiler).
+* [ ] Measure repeated compilation of the standard and project modules
+  and reduce the remaining gap with the host compiler.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
   same reviewed claim. Preserve reference diagnostic locations and
   separate the original and adapted external results.
@@ -214,8 +218,11 @@ library requirement with a reproducible example.
   through selected static and thread-local bindings, nested aggregates
   and repeated default member initializers. Test construction failure
   and the zero-byte base case from Microsoft's string implementation.
-* [ ] Track object replacement through reference bindings and audit
-  lifetime extension for aggregates initialized with parentheses.
+* [x] Check parenthesized aggregate arguments, nested reference members
+  and list backing arrays in local cleanup and constant evaluation.
+* [ ] Track object replacement through reference bindings. Resolve
+  [remaining lifetime differences](standards.md#template-ordering-and-expression-lifetimes-on-windows)
+  for default member initializers and arrays.
 * [x] Match dependent constant parameter packs, expand enclosing packs
   in member parameter types and check the conversions on application.
   Exercise these paths with [integer sequences](status.md#template-bodies-and-deduction).
@@ -226,6 +233,11 @@ library requirement with a reproducible example.
   module partitions and mixed-toolchain TLS initializers.
 * [x] Match fixed integral and adjusted parameter types when binding
   template template arguments. Check conversions when applying them.
+* [x] Deduce a template name independently of its arguments, including
+  both components of a [pointer to member](status.md#template-bodies-and-deduction).
+  Compare overloads and class and variable template specializations.
+* [x] Validate empty conversions to void in discarded expressions,
+  constant evaluation and expanded parameter packs.
 * [ ] Reconcile remaining constrained packs, nested defaults, and
   redeclarations before and after exporting a specialization. Investigate
   [reference compiler differences](standards.md#constant-objects-lifetime-and-template-arguments).

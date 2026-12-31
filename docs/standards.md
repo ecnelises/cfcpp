@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `e5ca2fa0` has 1,223 entries, 140 implemented and
-1,083 partial. This is a selected subset. The totals apply edition
+test inventory at `e14c4273` has 1,233 entries, 140 implemented and
+1,093 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 16,744 | 1,572 / 2,464 | 92 | 936 |
-| C++23 | 18,030 | 1,795 / 3,003 | 123 | 975 |
-| C++26 | 20,656 | 2,153 / 3,460 | 137 | 1,083 |
+| C++20 | 16,950 | 1,572 / 2,464 | 92 | 946 |
+| C++23 | 18,236 | 1,795 / 3,003 | 123 | 985 |
+| C++26 | 20,862 | 2,153 / 3,460 | 137 | 1,093 |
 
-There are 20,762 distinct files. A clause label can cover many rules,
+There are 20,968 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,46 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Template ordering and expression lifetimes on Windows
+
+The development builds below used C++20, C++23 and C++26 on Windows x64.
+Each execution ran at `-O0` and `-O2`, each diagnostic once per target
+and edition. The last column shows independent cl observations at the
+reference settings. Rows include older regressions where applicable.
+
+| Change | Files | VM | Windows GNU | Windows MSVC | cl agreed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Template names and partial ordering, `056f616f` | 56 | 297/297 | 297/297 | 297/297 | 162/168 |
+| Declaring classes of member pointers, `d1ffa01d` | 65 | 348/348 | 348/348 | 348/348 | 192/195 |
+| Hidden friends and namespaces, `6bdfff1c` | 84 | 378/378 | 378/378 | 378/378 | 231/252 |
+| Parenthesized aggregate lifetimes, `a9f39e3e` | 42 | 237/237 | 237/237 | 237/237 | 45/126 |
+| Conversions to void, `e14c4273` | 33 | 171/171 | 171/171 | 171/171 | 87/99 |
+
+For the first two groups cl accepted three ambiguous variable template
+specializations in all three modes. In the friend group cl accepted
+five negative programs and rejected two valid programs in each mode.
+For the aggregate group, 63 executions gave a different result, 15
+invalid declarations compiled and three positive compilations failed.
+Even the [original regression](../tests/conformance/cases/initialization/initializer-list-aggregate-lifetime.cpp)
+returned 2 with cl. GCC 14 and Clang 19 returned 42 in C++20 mode.
+Additional probes differed between GCC and Clang for some array
+initializers, omitted members and conditional list expressions.
+The void group differs on a return from an integer function, cv-qualified
+aliases and destruction of a list following a comma expression.
+See [expression lifetimes](status.md#constant-objects-and-reference-lifetimes)
+for the implementation choices.
+
+A larger development run for array and member pointer deduction passed
+5,379 checks from 359 files. A separate lifetime regression run passed
+2,697 checks from 166 files, including earlier reference bindings and
+array default initializers. The preceding Windows Release build at
+`e9223b88` passed 18/18 CTest entries and a separate run of 286 module
+checks. That revision also passed 29 backend checks and 8/8 CTest
+entries with GCC 14.2 under WSL, with named module builds disabled.
+The long-running standard matrices for that earlier build found two
+regressions covered by the friend and aggregate rows above. Counts
+from overlapping runs and revisions are separate.
 
 ## Reference lifetimes on Windows
 

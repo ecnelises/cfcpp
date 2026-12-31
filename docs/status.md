@@ -107,6 +107,17 @@ lowering can reuse stack slots on backward edges. See the
 
 ## Template bodies and deduction
 
+The [partial ordering code](../src/front/partial.cpp) keeps a template
+name separate from its argument list. Two occurrences of `X` can match
+different specializations of the same template. A fixed template and a
+repeated type argument can impose independent requirements, so neither
+candidate necessarily wins. [Pointer-to-member patterns](../src/front/function_pattern.cpp)
+retain the declaring class and member type separately, even under
+pointers, references, array declarators and qualified function types.
+The [tests](standards.md#template-ordering-and-expression-lifetimes-on-windows)
+include partial specializations and ordinary calls. Deducing different
+template heads with defaults and packs still has open cases.
+
 The [redeclaration checker](../src/front/redeclaration.cpp) merges
 namespace and static member variable templates. It retains defaults,
 compares dependent object types and array bounds, and binds a prior use
@@ -365,6 +376,20 @@ an ordinary dereference can designate an unrelated object. In particular
 `array[i]` and `*(array + i)` need separate treatment for lifetime
 extension.
 
+An [initializer list](https://eel.is/c++draft/dcl.init.list) retains
+its backing array under the rules for reference binding. The walk
+stops before arguments of a parenthesized aggregate initializer.
+That affects local cleanup, permanent storage and the validity of a
+constant result. A copy of a list whose backing array already has
+static storage can still be a valid constant expression. The tests
+distinguish reading within the full-expression from retaining a
+pointer into a destroyed array.
+
+An [empty conversion to void](https://eel.is/c++draft/expr.type.conv)
+has no storage or numeric result. The frontend checks the argument
+count after pack expansion. A single parenthesized operand keeps its
+side effects. The IR builder emits no constant for an empty conversion.
+
 For [static and thread-local bindings](standards.md#reference-lifetimes-on-windows)
 the initializer selects which complete objects to construct. The
 compiler keeps them on the cleanup list until the binding succeeds.
@@ -425,8 +450,8 @@ passed byte-identical inlined CFIR to the encoders before and after
 
 Direct calls decreased by 13.1% across these inputs. Inlining alone
 increased text from 1,398,525 to 1,419,162 bytes. Register allocation
-then reduced it to 1,016,521 bytes. Runtime performance needs a separate
-measurement.
+then reduced it to 1,016,521 bytes. The [self-build measurements](windows.md#timing-the-self-built-compiler)
+also compare CPU time and output on identical driver requests.
 
 ## Program reachability
 
