@@ -5066,6 +5066,53 @@ int main() { return run(N::X{}); }
                     self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
                                     "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
 
+        def test_semantic_character_literals(self):
+            for part in ("types", "escapes", "lambda", "zero"):
+                with self.subTest(part=part):
+                    self.check_semantic_program("semantic_character_" + part,
+                                                "semantic-character-" + part)
+
+        def test_semantic_character_image(self):
+            flags = ("--target=vm", "-std=c++20")
+            for part in ("types", "zero"):
+                name = "semantic_character_" + part
+                self.fixture(name + ".cppm")
+                self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                            name + ".cppm", "-o", "api.cfmi")
+                (self.path / (name + ".cppm")).unlink()
+                image = json.loads((self.path / "api.cfmi").read_text())
+                unit, = image["units"]
+                self.assertNotIn("tokens", unit)
+                returns = {t["name"]: t["function"]["return_expr"]
+                           for t in unit["declarations"]["templates"]}
+                if part == "zero":
+                    self.assertEqual(returns["empty"]["kind"], "integer")
+                    self.assertEqual(returns["convert"]["kind"], "character")
+                    self.write("bad.cpp", f"import {name};\n"
+                               "int main() { return convert<int*>() != nullptr; }")
+                    self.diagnostic("E.type.conversion", *flags, "--module-file=api.cfmi",
+                                    "-fsyntax-only", "bad.cpp")
+                    continue
+                self.write("use.cpp", f"import {name};")
+                for func, kind, bits, overflow in (
+                        ("narrow", "char", 65, 256),
+                        ("wide", "wchar_t", 937, 1 << 32),
+                        ("byte", "char8_t", 255, 256),
+                        ("word", "char16_t", 937, 65536),
+                        ("point", "char32_t", 128512, 1 << 32)):
+                    node = returns[func]
+                    self.assertEqual((node["kind"], node["type"], node["value"]),
+                                     ("character", kind, str(bits)))
+                    for change in ({"type": None}, {"type": "short"}, {"type": "bool"},
+                                   {"value": str(overflow)}, {"value": "12x"}):
+                        with self.subTest(func=func, change=change):
+                            saved = node.copy()
+                            node.update(change)
+                            self.write("bad.cfmi", json.dumps(image))
+                            node.update(saved)
+                            self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi",
+                                            "-fsyntax-only", "use.cpp")
+
         def test_semantic_block_declarations(self):
             for part in ("types", "decl", "init", "range", "scope", "lambda"):
                 with self.subTest(part=part):

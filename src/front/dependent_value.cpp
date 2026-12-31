@@ -643,11 +643,12 @@ Json DependentValue::json(bool field_initializer) const {
       result["kind"] = "enum";
       result["type"] = enum_name;
       result["value"] = to_string(literal);
-    } else if (literal_kind == K::Int && literal <= uint64_t(INT32_MAX)) {
+    } else if (!is_character && literal_kind == K::Int &&
+               literal <= uint64_t(INT32_MAX)) {
       result["kind"] = "integer";
       result["value"] = int(literal);
     } else {
-      result["kind"] = "integer";
+      result["kind"] = is_character ? "character" : "integer";
       result["type"] = integral_name(literal_kind);
       result["value"] = signed_kind(literal_kind) ? to_string(int64_t(literal))
                                                   : to_string(literal);
@@ -1025,7 +1026,13 @@ std::span<const TemplateParam> DependentValue::lookup_value_template(
   return found->params;
 }
 
-Expr DependentValue::parse_float(Context &ctx, const Token &token) {
+Expr DependentValue::parse_literal(Context &ctx, const Token &token) {
+  if (token.kind == Kind::Character) {
+    // A suffix requires lookup of a literal operator at the original site.
+    if (!token.text.ends_with('\''))
+      return nullptr;
+    return Parser(ctx, {token}).primary();
+  }
   Parser parser(ctx, {});
   auto expr = parser.number(token);
   return expr && expr->type && expr->type->real() ? expr : nullptr;
@@ -2237,17 +2244,18 @@ struct ValueReader : ValueScope {
           }
         }
       }
-    } else if (token.kind == Kind::Number) {
+    } else if (token.kind == Kind::Number || token.kind == Kind::Character) {
       bool hex = token.text.starts_with("0x") || token.text.starts_with("0X");
       // A floating literal has a decimal point or an exponent. The
       // final F in 0xFF and F32 in 0xF32 are hexadecimal digits.
       bool is_float =
           token.text.find_first_of(hex ? ".pP" : ".eE") != string::npos;
-      if (is_float) {
+      if (token.kind == Kind::Character || is_float) {
         try {
-          auto expr = DependentValue::parse_float(ctx, token);
+          auto expr = DependentValue::parse_literal(ctx, token);
           if (!expr)
             return {};
+          node->is_character = token.kind == Kind::Character;
           node->literal_kind = expr->type->k;
           node->literal = expr->bits;
         } catch (const Error &) {
@@ -4409,9 +4417,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       }
       auto e =
           ctx.literal(node.loc, ctx.types[node.literal_kind], node.literal);
-      e->integer_literal = node.literal_kind != K::Bool &&
-                           node.literal_kind != K::Null &&
-                           !DependentValue::real_kind(node.literal_kind);
+      e->integer_literal = !node.is_character && node.literal_kind >= K::Int &&
+                           node.literal_kind <= K::ULLong;
       // Literal type and null pointer constant status are independent.
       e->type_dependence = TypeDependence::Independent;
       return e;

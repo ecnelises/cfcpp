@@ -10036,3 +10036,11 @@ support = "partial"
 positive = ["modules/semantic-block-types", "modules/semantic-block-decl", "modules/semantic-block-scope"]
 negative = ["diagnostics/dependent-block-unused", "diagnostics/dependent-block-excess", "diagnostics/dependent-block-narrow", "diagnostics/dependent-block-lifetime", "diagnostics/dependent-block-deleted"]
 boundary = ["modules/semantic-block-init", "modules/semantic-block-range", "modules/semantic-block-lambda"]
+
+[character-literal-instantiation]
+clause = "lex.ccon"
+claim = "Preserve the type, value and token category of ordinary character literals through instantiation and declaration-only module import."
+support = "partial"
+positive = ["modules/semantic-character-types", "modules/semantic-character-escapes"]
+negative = ["diagnostics/character-null-ordinary", "diagnostics/character-null-dependent", "diagnostics/character-null-multi"]
+boundary = ["modules/semantic-character-lambda", "modules/semantic-character-zero"]

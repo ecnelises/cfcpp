@@ -475,6 +475,7 @@ Expr Parser::primary() {
              : q.prefix == "L"  ? K::WChar
                                 : K::Char;
     auto value = literal(t.loc, q.bits, kind);
+    value->integer_literal = false;
     return q.suffix.empty() ? independent(value)
                             : user_literal(t, q.suffix, {value});
   }

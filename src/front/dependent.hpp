@@ -422,6 +422,9 @@ struct DependentValue {
   bool functional_cast = false;
   uint64_t literal = 0;
   K literal_kind = K::Int;
+  // A multicharacter literal can have type int and value zero without
+  // being an integer literal null pointer constant.
+  bool is_character = false;
   Ty enum_type = nullptr;
   string enum_name;
   string field_name;
@@ -568,7 +571,7 @@ struct DependentValue {
                         string_view mod_prefix, const string &spelling,
                         ValueTemplateRef &resolved, size_t arity,
                         PackExpansion *expansion, bool allow_variable = false);
-  static Expr parse_float(Context &ctx, const Token &token);
+  static Expr parse_literal(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,
                             ValueForm form = ValueForm::Expression,

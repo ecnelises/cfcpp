@@ -750,6 +750,18 @@ Changing a hidden alias default can also change an instantiation in
 another module. The builder tracks that dependency even if the export
 index is unchanged.
 
+### Character literals
+
+The [character literal tests](../tests/conformance/cases/modules/semantic-character-types.cpp)
+check overload selection for `char`, `wchar_t`, `char8_t`, `char16_t` and
+`char32_t`. The provider uses the target's literal decoder and stores
+the resulting type and value in a character node. The importer keeps
+that node distinct from an integer literal, including for a
+[multicharacter literal of type `int`](../tests/conformance/cases/diagnostics/character-null-multi.cpp).
+Only integer literal zero can supply the integral form of a null pointer
+constant. A suffix that requires literal operator lookup still needs
+token replay.
+
 ### Block declarations in function templates
 
 A declaration image records the [type pattern](../tests/conformance/cases/modules/semantic-block-types.cpp)

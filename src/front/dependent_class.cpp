@@ -2844,7 +2844,7 @@ void emit_canonical_number(Tokens &out, const DependentValue &v) {
                   : k == K::LLong  ? "LL"
                   : k == K::ULLong ? "ULL"
                                    : "";
-  if ((k != K::Int && suffix.empty()) ||
+  if (v.is_character || (k != K::Int && suffix.empty()) ||
       (negative && magnitude >= (uint64_t(1) << 31))) {
     // An enum or narrow integral value has no matching integer suffix.
     // A cast also handles the magnitude of the most negative signed value.

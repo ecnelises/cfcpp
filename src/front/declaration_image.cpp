@@ -1194,9 +1194,11 @@ std::shared_ptr<DependentValue> PatternReader::value(
       node->literal_kind = K::Enum;
       node->enum_name = ename;
       node->literal = bits;
-    } else if (kind == "integer") {
+    } else if (kind == "integer" || kind == "character") {
+      node->is_character = kind == "character";
       auto &type_field = part.get("type");
       if (type_field.null()) {
+        require(!node->is_character);
         node->literal_kind = K::Int;
         auto v = part.at("value").integer();
         require(v >= 0);
@@ -1207,6 +1209,18 @@ std::shared_ptr<DependentValue> PatternReader::value(
         node->literal_kind = *parsed_kind;
         node->literal =
             read_integral_value(node->literal_kind, part.at("value"));
+        if (node->is_character) {
+          auto k = node->literal_kind;
+          require(k == K::Char || k == K::WChar || k == K::Char8 ||
+                  k == K::Char16 || k == K::Char32 || k == K::Int);
+          // The sign of plain char and the width of wchar_t depend on the
+          // target. Permit a sign-extended value or one unsigned code unit.
+          if (k == K::Char)
+            require(node->literal <= 255 || node->literal >= uint64_t(-128));
+          if (k == K::WChar)
+            require(node->literal <= UINT32_MAX ||
+                    node->literal >= uint64_t(INT32_MIN));
+        }
       }
     } else if (kind == "field") {
       auto &fname = part.at("name").str();
