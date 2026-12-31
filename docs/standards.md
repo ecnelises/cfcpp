@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `bd93fd7e` has 1,245 entries, 140 implemented and
-1,105 partial. This is a selected subset. The totals apply edition
+test inventory at `883ba2d5` has 1,253 entries, 140 implemented and
+1,113 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 17,218 | 1,572 / 2,464 | 92 | 958 |
-| C++23 | 18,504 | 1,795 / 3,003 | 123 | 997 |
-| C++26 | 21,130 | 2,153 / 3,460 | 137 | 1,105 |
+| C++20 | 17,366 | 1,572 / 2,464 | 92 | 966 |
+| C++23 | 18,652 | 1,795 / 3,003 | 123 | 1,005 |
+| C++26 | 21,278 | 2,153 / 3,460 | 137 | 1,113 |
 
-There are 21,236 distinct files. A clause label can cover many rules,
+There are 21,384 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,28 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Enclosing classes and qualified template names on Windows
+
+These targeted results include C++20, C++23 and C++26. Execution tests
+used both optimization levels and diagnostic tests used one. Each cl
+reference is counted once per edition.
+
+| Development changes | Files | VM | Windows GNU | Windows MSVC | cl agreed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Enclosing classes](status.md#nested-friends-and-qualified-template-names), `020f266c` | 89 | 459/459 | 459/459 | 459/459 | 252/267 |
+| Qualified template names, `883ba2d5` | 59 | 327/327 | 327/327 | 327/327 | 150/177 |
+
+cl accepted five [later sibling](../tests/conformance/cases/diagnostics/enclosing-friend-late-template.cpp)
+access cases and nine uses of `template` with
+[ordinary members](../tests/conformance/cases/diagnostics/qualified-prefix-ordinary-class.cpp)
+in each edition. GCC 14 and Clang 19 rejected these reduced examples
+in C++20 mode. Keep the cl differences separate from the cfcpp results.
+The tests cover explicit disambiguators. The rules on omitting a prefix
+depend on context and edition. Compare
+[N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.names) with
+[N4950](https://timsong-cpp.github.io/cppwp/n4950/temp.names) and
+[N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.names).
 
 ## Dependent defaults and block declarations on Windows
 

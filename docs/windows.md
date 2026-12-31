@@ -472,6 +472,24 @@ the self-builds. These are two workloads on one shared machine. The
 optimized driver still used about eight times the host driver's CPU
 time and peak memory for the modules case remained around 505 MiB.
 
+A follow-up run used the same source, flags and two run orders. It
+included the private-store and x64 changes through `7c733a73`. Each of
+the six responses for an input had the same SHA-256.
+
+| Driver | Executable bytes | Records CPU seconds | Modules CPU seconds |
+| --- | ---: | ---: | ---: |
+| MSVC Release | 8,189,440 | 2.00 | 6.49 |
+| Register allocation | 45,494,784 | 16.48 | 51.52 |
+| With the later x64 changes | 33,764,864 | 10.80 | 33.41 |
+
+The executable shrank by 25.8% and CPU time fell by 34.5% and 35.2%.
+The small sum example also produced identical output. Its CPU times
+were under a tenth of a second and showed no consistent benefit. The
+modules input still used about 505 MiB. A separate run of the 26
+provider requests preserved the output hash and used 85.25 CPU seconds,
+down from 131.94. Elapsed time was 122.13 seconds under load. That
+measurement exceeded the regular test's 90-second limit.
+
 ### Three successive Windows builds
 
 At `1afa9c7e` the C++23 bootstrap built all 160 translation units
@@ -1044,6 +1062,26 @@ checks and 115 analyzer commands. Both versions of llvm-as rejected
 `autoupgrade-invalid-name-mangling.ll` with status 1. The diagnostic
 varied on reruns of each executable. This accounts for the one raw
 difference in that group.
+
+### Nested class lookup in LLVM
+
+A larger build of `f26360f2` with driver `d725eea7acc5` exposed
+failures in six translation units. [The frontend changes](status.md#nested-friends-and-qualified-template-names)
+at `020f266c` address three patterns.
+
+| Source directory | Files | Reduced behavior |
+| --- | --- | --- |
+| Transforms/Scalar | GVN | Hidden friend of a qualified nested key |
+| SandboxIR | Instruction, Tracker | Member class template friends |
+| CodeGen | AggressiveAntiDepBreaker, Analysis, AtomicExpandPass | Listener destructor using a later field |
+
+Driver `b7b7dcf2c79e` compiled all six unmodified files to AMD64 COFF
+using the original CMake compilation database, C++20, the MSVC ABI
+and `-O0`. These checks only establish object generation. The
+[configuration script](../tests/llvm_cmake.py) also compiles a header
+probe from the actual Ninja working directory. A relocated installation
+needs its resources in `lib/cfcpp` under the install prefix. Running the
+probe in the compiler checkout could mask missing headers.
 
 ## Assembling and inspecting LLVM outputs
 

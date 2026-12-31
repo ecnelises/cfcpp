@@ -105,6 +105,33 @@ The VM creates checked allocations for the active lifetimes. Native
 lowering can reuse stack slots on backward edges. See the
 [focused checks and open questions](standards.md#range-lookup-specialization-and-control-flow-on-windows).
 
+## Nested friends and qualified template names
+
+A [qualified class definition](../src/front/record.cpp) uses the
+namespace of its outermost class. Hidden friends participate in
+[argument-dependent lookup](../tests/conformance/cases/language/enclosing-friend-map.cpp)
+even if a block has imported an unrelated function. A matching namespace
+declaration can expose the friend to qualified lookup.
+
+For a nested class template, the point at which its definition was
+saved can be later than the enclosing template's ordinary lookup point.
+[Friend lookup](../src/front/access.cpp) uses this distinction to find
+an earlier sibling template and reject a later declaration. An
+[out-of-line definition](../tests/conformance/cases/templates/enclosing-friend-partial-outside.cpp)
+can see siblings that were unavailable at the primary declaration.
+Virtual bodies that require a complete enclosing class wait until its
+later members are visible. A [listener destructor](../tests/conformance/cases/language/enclosing-friend-listener.cpp)
+tests the lifetime and access effects together.
+
+The [parser](../src/front/parser.cpp) looks past the optional `template`
+in a qualified type name. This matters for [local declarations](../tests/conformance/cases/templates/qualified-prefix-namespace-template.cpp),
+[braced conversions](../tests/conformance/cases/templates/qualified-prefix-nested-conversion.cpp)
+and [member parameters](../tests/conformance/cases/templates/qualified-prefix-parameter.cpp).
+It still checks whether the name can denote a template.
+[Targeted results](standards.md#enclosing-classes-and-qualified-template-names-on-windows)
+include the outstanding reference differences. Full dependent lookup,
+inherited friend declarations and cross-module binding still need review.
+
 ## Grouped declarations and block lookup
 
 The [declarator parser](../src/front/declarator.cpp) examines nested
@@ -505,6 +532,9 @@ The COFF text totals were 147,545, 342,295 and 183,130 bytes respectively,
 672,970 in all. This is 33.8% less than the previous 1,016,521 bytes.
 This comparison includes the frontend and optimizer changes between
 the two builds. It measures code size independently of execution time.
+A separate [timing run](windows.md#timing-the-self-built-compiler)
+measured 34.5% and 35.2% less CPU time for the records and modules
+inputs than the previous register-allocated build.
 
 ## Program reachability
 
