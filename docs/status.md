@@ -40,6 +40,15 @@ membership with each complete record. C++26 `bsearch` distinguishes
 mutable and const arrays. The two language linkages for comparator
 types still share one representation. See the [edition tests](standards.md#friend-templates-and-c-callbacks-on-windows).
 
+The [sequential algorithms](../lib/c++/include/algorithm) use separate
+dereference, assignment and prefix advancement in the copy, fill,
+generate, transform and reverse-copy loops. The counted input path
+leaves the [next unread value](../tests/conformance/cases/library/algorithm-cursor-stream.cpp)
+in the stream. The [prefix iterator tests](../tests/programs/algorithm-prefix-iterators.cpp)
+also exercise a write-only output and a hidden postfix operator.
+The exception test tracks cursor movement on a failed assignment.
+It does not promise rollback of preceding writes.
+
 On `x86_64-windows-msvc`, [mixed object and DLL tests](windows.md)
 cover non-virtual multiple inheritance, scalar and array deletion,
 secondary dispatch tables, and selected RTTI cross-casts. The
@@ -57,6 +66,34 @@ the provider's first element. An empty array uses the allocation
 cookie directly. [Stack unwinding](windows.md#stack-unwinding) supports
 an MSVC throw and catch across passive cfcpp frames. Interoperability
 with intervening cfcpp cleanup or catch handlers remains unverified.
+
+## Calling class objects through conversions
+
+[Overload resolution](../src/front/call.cpp) considers implicit
+conversions to a function reference, function pointer or reference to
+a function pointer alongside `operator()`. The
+[surrogate candidates](https://timsong-cpp.github.io/cppwp/n5050/over.call.object)
+use the object as their first argument. A call can be ambiguous if
+a [better object conversion competes with a better explicit argument](../tests/conformance/cases/diagnostics/surrogate-call-crossed.cpp).
+Explicit member syntax such as `obj.operator()(x)` searches the named
+member directly.
+
+Only the chosen conversion enters the expression tree. The
+[object and conversion](../tests/conformance/cases/language/surrogate-call-order.cpp)
+run once before argument evaluation. The indirect call preserves
+reference results and checks list-initialized parameters for narrowing
+and explicit constructors. Tests include inherited conversions,
+a shared virtual base, deleted or private functions, constrained
+conversions and C++23 static call operators. Other combinations of
+constraints, explicit object parameters and inherited overload sets
+still need comparison.
+
+A qualified unscoped enumerator in `obj.Kind::value` must also belong
+to the class or a base. Lookup uses the named enum even when another
+member hides the enumerator. The [object expression](../tests/conformance/cases/language/enum-object-evaluation.cpp)
+is evaluated once. Adding values of distinct enums is tested
+[through C++23](../tests/conformance/cases/language/enum-object-base-arithmetic.cpp)
+and [as an error in C++26](../tests/conformance/cases/diagnostics/enum-object-base-mixed.cpp).
 
 ## Braced parameters and auto lists
 
@@ -131,6 +168,38 @@ It still checks whether the name can denote a template.
 [Targeted results](standards.md#enclosing-classes-and-qualified-template-names-on-windows)
 include the outstanding reference differences. Full dependent lookup,
 inherited friend declarations and cross-module binding still need review.
+
+## Template bindings across module boundaries
+
+A call argument in a template image can be an expression or a
+[braced list](../tests/conformance/cases/modules/semantic-argument-clauses.cpp).
+The importer keeps empty, nested and designated lists intact until
+overload resolution. It expands [packs](../tests/conformance/cases/modules/semantic-argument-pack.cpp)
+and checks the selected parameter's copy-list-initialization. Cases cover
+[callbacks, member calls and ADL](../tests/conformance/cases/modules/semantic-argument-callback.cpp),
+constructor arguments and failed requirements. A direct-initialization
+marker on a call argument is rejected when reading an interface.
+
+A declaration-only interface now carries block aliases, local declaration
+types, initializer forms and the enclosing alias types needed by a
+[nested lambda](../tests/conformance/cases/modules/semantic-block-lambda.cpp).
+An importer can reconstruct the scope of a branch or loop, deduce a
+local type and check initialization and destruction. The definition
+check distinguishes a [qualified type](../tests/conformance/cases/templates/qualified-decl-reference.cpp)
+followed by a declarator from a
+[product](../tests/conformance/cases/diagnostics/qualified-decl-product.cpp).
+A declaration in a non-dependent base can hide an outer alias.
+[Dependent bases](../tests/conformance/cases/templates/pattern-binding-dependent.cpp)
+are handled separately. Binding an alias also checks access through
+the path used to name it.
+
+[Character literals](../tests/conformance/cases/modules/semantic-character-types.cpp)
+keep their type and token category in a template image. This preserves
+overload selection, the return type deduced by `auto` and the
+[distinction between a zero character and the integer literal zero](../tests/conformance/cases/diagnostics/character-null-dependent.cpp)
+when initializing a pointer. The [Windows importer checks](standards.md#default-arguments-and-calls-through-class-objects-on-windows)
+exercise these paths with the interface source removed. General
+cross-module lookup, reachability and ODR checks remain partial.
 
 ## Scope and type dependence in template definitions
 
@@ -1353,6 +1422,17 @@ and evaluation of omitted arguments. The function retains its linkage
 and [address](../tests/conformance/cases/language/block-default-address.cpp).
 An unqualified call can therefore see different defaults from a qualified
 call in the same expression.
+
+The [initializer check](../src/front/member_init.cpp) resolves default
+argument conversions at the declaration, including access and deletion.
+It records requests for runtime template bodies with the checked
+expression. An omitted argument activates the requests at its use,
+including across [redeclarations](../tests/conformance/cases/templates/argument-demand-redeclaration.cpp).
+This lets a declaration mention an [opaque pointee](../tests/conformance/cases/templates/argument-demand-opaque.cpp)
+without instantiating its handle's constructor body. An
+[actual call](../tests/conformance/cases/diagnostics/argument-demand-required.cpp)
+still diagnoses a missing member. Deduced return types and constant
+evaluation can require a definition during the initial check.
 
 After [CWG 2346](https://cplusplus.github.io/CWG/issues/2346.html),
 the restriction on enclosing variables concerns odr-use of

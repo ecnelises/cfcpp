@@ -72,6 +72,12 @@ library requirement with a reproducible example.
   Keep object generation and execution of the LLVM clients separate.
 * [x] Recompile the 20 failed objects from the larger LLVM build with
   the original CMake commands, including the vectorizer and Attributor.
+* [x] Recompile [all 25 failing LLVM sources](windows.md#replaying-25-cmake-failures)
+  from the subsequent 27-tool build with one driver. Verify the original
+  inputs and AMD64 COFF outputs.
+* [x] Link and compare [five more LLVM clients](windows.md#llvm-linking-and-archives)
+  in an incremental build. Test IR linking, extraction, archives and
+  object copying with cl and cfcpp callers.
 * [x] Transfer standalone source tokens into the parser. Compare
   [LLVM object identity and peak memory](windows.md#one-shot-compilation-of-llvm-passbuilder)
   and check that provider imports still work without their sources.
@@ -317,6 +323,21 @@ library requirement with a reproducible example.
 * [x] Check [overloaded arguments and class scope](status.md#overloaded-arguments-and-class-scope)
   in converting constructors, callback deduction, friend templates,
   unevaluated field references and delayed default arguments.
+* [x] Rank [surrogate calls](status.md#calling-class-objects-through-conversions)
+  alongside call operators. Check access, object adjustment, conversion
+  ordering and copy-list-initialization through function pointers.
+* [x] Check qualified unscoped enumerators through class objects and
+  distinguish unrelated enums, including the C++26 arithmetic boundary.
+* [x] Carry [local declaration types and character literals](status.md#template-bindings-across-module-boundaries)
+  through semantic interfaces. Respect ordinary class hiding, earlier
+  declarations, fixed base members and type access before substitution.
+* [x] Import [braced call arguments](status.md#template-bindings-across-module-boundaries)
+  through semantic interfaces. Test nested lists, designators, packs,
+  surrogate calls, requirements and invalid conversions.
+* [x] Check [default argument conversions](status.md#discarded-values-and-default-arguments)
+  at the declaration and defer selected runtime body requests until use.
+* [ ] Extend independent module tests to calls through inherited pointer
+  conversions and default arguments shared by declarations in partitions.
 * [x] Parse record and enum definitions in ordinary aliases and reject
   definitions in alias templates. Keep actual anonymous union objects
   distinct from unnamed types in member aliases.
@@ -330,6 +351,9 @@ library requirement with a reproducible example.
   default member initializers and local classes.
 * [x] Resolve dependent enumerators during substitution and separate
   deduction from conversion for function pointer parameters.
+* [x] Use prefix increments in copy, fill, generate, transform and
+  reverse-copy loops. Check [single-pass input](../tests/conformance/cases/library/algorithm-cursor-stream.cpp)
+  and [failed assignments](../tests/conformance/cases/library/algorithm-cursor-exception.cpp).
 * [x] Preserve each translation unit's [implicit function requests](status.md#template-bodies-and-deduction)
   across recursive imports. Exercise the private fragment boundary,
   declaration-only consumers and semantic trace ancestry.

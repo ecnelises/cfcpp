@@ -347,6 +347,32 @@ does not provide a general assembler, MS-style asm blocks or VM emulation.
 
 ## Windows validation snapshots
 
+The x64 MSVC Release rebuild at `619c6a26`, including the braced
+argument changes, passed all 18 CTest entries with two workers in
+859.65 seconds. The module and MSVC entries took 738.80 and 431.82
+seconds respectively. The mixed CMake client took 12.41 seconds.
+
+A Release build with MSVC at `4ebfe734` passed 18/18 CTest entries
+with two workers in 727.62 seconds. The MSVC checks took 420.58 seconds
+and the module checks took 632.49 seconds. Both ran concurrently. The
+protocol test used the Python schema dependencies. The run also included
+the Windows, incremental, provider and mixed CMake client tests.
+
+Separate cfcpp compilations at `-O2` produced AMD64 COFF for five
+changed front-end files per ABI at `4ebfe734`. The braced argument
+change at `f5ff1a55` covered three files per ABI. In an independent
+test, five module providers emitted declaration-only interfaces. After
+removing the provider sources from the search path, each importer
+compiled and linked separately for three editions and two optimization
+levels. The 30 MSVC links were clean. All 30 GNU links emitted LNK4210
+for the custom entry point. A separate execution check verified that
+all 60 executables returned 42.
+
+On Debian under WSL, Clang 19.1.7 checked the syntax of 14 changed
+source files through `4ebfe734`. An earlier Linux build at `0fc8b02e`
+passed 15/15 CTest entries in 340.09 seconds. The later syntax check
+does not exercise the backend. These runs leave macOS unverified.
+
 An isolated MSVC Release build of `883ba2d5` completed all 274 Ninja
 steps and passed 18/18 CTest entries in 1,578.36 seconds with two test
 workers. The MSVC entry took 623.58 seconds and the module entry took
@@ -579,6 +605,31 @@ Peak committed memory came from the Windows job containing the driver.
 
 All three images had SHA-256
 `211c4a5171c009e6575605af2d133a360adf3f4f6aa3d95fc64619acd30376a5`.
+
+### Running CTest with a self-built driver
+
+Two frozen source trees used the Windows MSVC ABI toolchain, Release,
+Ninja and a single build worker. Each run first built the driver,
+embedding, providers and wire targets. A second build added the C++
+module test executables.
+
+| Snapshot | Driver build (s) | Core CTest | Module build (s) | Module CTest |
+| --- | ---: | ---: | ---: | ---: |
+| `73b1890a` | 3,638 | 9/9 | 1,659 | 7/7 |
+| `d1283e20` | 2,099 | 9/9 | 1,478 | 7/7 |
+
+The core checks cover embedding, revision, CMake integration, Windows
+execution, providers, protocol and incremental builds. The seven module
+checks exercise the C++ API. These selections exclude the full Python
+module and MSVC suites. On `d1283e20` they took 927.44 and 67.66 seconds,
+respectively.
+
+Both self-built drivers produced the same 26 provider outputs, with
+combined SHA-256
+`28f9cfb72c2fe073146d34d5f305368b774cba2778bcfb324d602bb7452568df`.
+The earlier driver took 52.50 CPU seconds and peaked at 314.86 MiB.
+The later one took 48.48 CPU seconds and peaked at 309.47 MiB. The
+sources and host load differed between the runs.
 
 ### Timing the self-built compiler
 
@@ -1267,6 +1318,69 @@ The SLPVectorizer compilation took 736 seconds with a peak of about
 took 319 seconds and produced a 17,979,846-byte object. Keep these
 individual compilations separate from a clean build, linking the tools
 and testing their output.
+
+### Replaying 25 CMake failures
+
+With LLVM `f26360f2150e7ff916f2aa5d5fe3ff32d1780c8c`, the 27-tool
+build using the `020f266c` sources (driver SHA-256 prefix `b7b7dcf2c79e`)
+stopped at step 1,677 of 2,107 after 22,213 seconds. It had 25 failed
+C++ compilations. A replay with `d1283e20` produced 20 of those 25
+objects. The last five exposed the following problems.
+
+| Translation unit | Fix |
+| --- | --- |
+| LiveRegMatrix | Recognize qualified template declarations |
+| VarLocBasedImpl | Use the required prefix iterator operation |
+| DAGCombiner | Look up an unscoped enumerator through a class object |
+| SelectionDAGISel | Consider a conversion to a function pointer in a call |
+| CodeGen/SanitizerBinaryMetadata | Defer a constructor body in an unused default argument |
+
+A single MSVC Release driver built from the sources at `4ebfe734`
+compiled all 25, including the other 20, using their original response
+files. Its SHA-256 was
+`548b9708eda5526a59c020df31df6ffe8cd0f7e211066b993bb0db454441b262`.
+The replay checked the source paths, source and response file hashes,
+AMD64 COFF headers and object hashes. The objects totaled 112,847,555
+bytes. Serial compilation took 1,199.4 seconds, including 142.7 seconds
+for SLPVectorizer. This leaves the rest of the clean build and the
+behavior of the linked clients to verify separately.
+
+### LLVM linking and archives
+
+Use the two [Ninja configurations](#configuring-llvm-with-cmake-and-ninja)
+above. The [comparison driver](../tests/llvm_cmake_check.py) exercises
+the IR linker, extractor, differential checker, archiver and object
+copier.
+
+```powershell
+$tools = "llvm-as", "llvm-dis", "llvm-mc", "llvm-readobj", "llvm-objdump", "llvm-ar", "llvm-objcopy", "llvm-link", "llvm-diff", "llvm-extract"
+cmake --build build-win/llvm-cf --parallel 2 --target $tools
+cmake --build build-win/llvm-cl --parallel 2 --target $tools
+python -B tests/llvm_cmake_check.py --build build-win/llvm-cf --reference build-win/llvm-cl --suite link archives --json build-win/llvm-link-archives.json
+```
+
+An incremental experiment combined the 19-tool build with objects
+and libraries from subsequent cfcpp builds of the same LLVM checkout.
+It linked the five additional clients. The cfcpp-built TableGen
+generated four option tables identical to the cl reference tables.
+This experiment used multiple compiler revisions.
+
+The IR comparison matched seven successful invocations and three
+rejections. The COFF and archive comparison matched seven successful
+invocations and two rejections. Neither comparison had a raw difference.
+Both assemblers produced identical COFF for the call fixture. All four
+caller and assembler combinations returned 42. All eight additional
+executions with processed objects and archives also returned 42 with
+cl and cfcpp callers.
+
+The [pipeline checks](../tests/llvm_pipeline.py) can also run the optimizer,
+X86 code generator and JIT. Keep the tools from the preceding step.
+
+```powershell
+cmake --build build-win/llvm-cf --parallel 2 --target opt llc lli
+cmake --build build-win/llvm-cl --parallel 2 --target opt llc lli
+python -B tests/llvm_cmake_check.py --build build-win/llvm-cf --reference build-win/llvm-cl --suite codegen jit --json build-win/llvm-execution.json
+```
 
 ## Assembling and inspecting LLVM outputs
 

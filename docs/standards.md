@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `dab7153d` has 1,297 entries, 140 implemented and
-1,157 partial. This is a selected subset. The totals apply edition
+test inventory at `f5ff1a55` has 1,305 entries, 140 implemented and
+1,165 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 18,223 | 1,573 / 2,464 | 92 | 1,007 |
-| C++23 | 19,514 | 1,796 / 3,003 | 123 | 1,047 |
-| C++26 | 22,166 | 2,154 / 3,460 | 137 | 1,157 |
+| C++20 | 18,339 | 1,573 / 2,464 | 92 | 1,015 |
+| C++23 | 19,631 | 1,797 / 3,003 | 123 | 1,055 |
+| C++26 | 22,283 | 2,155 / 3,460 | 137 | 1,165 |
 
-There are 22,272 distinct files. A clause label can cover many rules,
+There are 22,390 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,61 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Default arguments and calls through class objects on Windows
+
+These development runs use C++20, C++23 and C++26 on Windows x64.
+The first three result columns include related regressions. The last
+column compares only the new files with cl, once per applicable edition.
+The selections overlap and use successive compiler builds.
+
+| Change | Files | VM | Windows GNU | Windows MSVC | New files | cl agreed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local declarations in semantic modules (`44a6f651`) | 44 | 249/249 | 249/249 | 249/249 | 11 | 30/33 |
+| Character literal types (`bea03356`) | 74 | 409/409 | 409/409 | 409/409 | 7 | 15/21 |
+| Qualified declarators (`6d2e29bc`) | 13 | 57/57 | 57/57 | 57/57 | 13 | 39/39 |
+| Class hiding and access (`1c087efe`) | 789 | 4,345/4,345 | 4,345/4,345 | 4,345/4,345 | 9 | 27/27 |
+| Prefix iterator operations (`d2fec03f`) | 50 | 276/276 | 276/276 | 276/276 | 5 | 15/15 |
+| Qualified enumerators (`9c67a811`) | 15 | 65/65 | 65/65 | 65/65 | 15 | 32/42 |
+| Surrogate calls (`2c3170e9`) | 154 | 757/757 | 757/757 | 757/757 | 35 | 98/104 |
+| Unused default arguments (`4ebfe734`) | 16 | 72/72 | 72/72 | 72/72 | 16 | 45/48 |
+| Braced arguments in templates (`f5ff1a55`) | 7 | 36/36 | 36/36 | 36/36 | 7 | 21/21 |
+
+A single driver built from `4ebfe734` passed all 507 observations per
+target on the 111 new files through that revision. An overlapping run
+of 800 files passed 3,862/3,862 per target. The 111 files gave 329
+reference observations with cl, including 301 agreements, 25 different
+outcomes and three compiler errors. The seven later files were run
+separately. A wider check of 130 files at `f5ff1a55` passed 714/714
+per target. Each run counts a diagnostic once per applicable edition
+and target. Runtime checks use both `-O0` and `-O2`.
+
+The Release executable at `619c6a26` repeated all 118 new files in
+one run. VM, Windows GNU and Windows MSVC each passed 543/543. The
+SHA-256 of this driver was
+`eeddb81d37eca503bd41446f2ac5b11ede4248ac123a0f14b376d2d951dad889`.
+All 1,629 observations passed without skips. This selection overlaps
+the rows above and excludes the rest of the conformance inventory.
+
+The module runs also built independent importers after removing the
+provider sources. On each Windows ABI six local-declaration programs
+passed 36/36 executions and four character-literal programs passed
+24/24. Five more programs with braced arguments passed 30/30 on each
+ABI. Each used a semantic interface and separate objects. See the
+[linker diagnostics](windows.md#windows-validation-snapshots).
+
+The cl results include three C2015 errors for a
+[UTF-8 numeric escape](../tests/conformance/cases/modules/units/semantic_character_types.cppm).
+cl accepted the [private destructor](../tests/conformance/cases/diagnostics/dependent-block-lifetime.cpp)
+and [character null pointer](../tests/conformance/cases/diagnostics/character-null-dependent.cpp)
+examples. It also accepted a
+[deleted converting constructor](../tests/conformance/cases/diagnostics/argument-demand-deleted.cpp)
+in an unused default argument. The enum differences cover foreign
+and scoped enumerators and arithmetic on distinct enum types in C++26.
+For object calls, cl accepted an ambiguous base conversion and rejected the
+[ref-qualified pair](../tests/conformance/cases/language/surrogate-call-ref-qualifier.cpp).
+These counts report agreement with test expectations. Reference
+compilers can disagree with each other.
 
 ## Independent Windows module consumers
 
