@@ -541,12 +541,47 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
                        delta);
     object->access_through = through;
   };
+  auto static_expression = [&](Variable *data) {
+    auto use = id_expression(require_static(data, loc), loc);
+    if (evaluate_object(object, self))
+      use->children.push_back(object);
+    return use;
+  };
   if (qualified_call) {
     // qualified_id may already have resolved a dependent qualifier. Do
     // not look up its substituted spelling again at the definition point.
     auto selected = qualifier ? qualifier
                               : lookup_type(scope_of(name), false, nullptr,
                                             LookupKind::TypeOnly);
+    if (selected && selected->k == K::Enum) {
+      // [dcl.enum, expr.ref] An unscoped enumerator also inhabits
+      // the enclosing class. Resolve the terminal name in the enum
+      // itself, even if a derived declaration hides the class binding.
+      auto type = selected->plain;
+      auto id = unqualified(name);
+      auto entry = ctx.globals.find(type->name + "::" + id);
+      if (entry == ctx.globals.end() ||
+          entry->second->storage != Storage::Enumerator)
+        diagnostic(loc,
+                   "no enumerator named '" + id + "' in '" + type->name + "'",
+                   "E.lookup.member");
+      auto key = scope_of(type->name) + "::" + id;
+      auto &members = ctx.declarations.member_enumerators;
+      auto binding = members.find(key);
+      if (type->scoped || binding == members.end() ||
+          !ctx.globals.contains(key) || ctx.globals.at(key) != entry->second ||
+          record->offset_to(binding->second.first, false) == -1)
+        diagnostic(loc,
+                   "enumerator '" + id + "' is not a member of '" +
+                       record->name + "'",
+                   "E.lookup.member");
+      // The written qualifier (possibly a public alias) has already
+      // passed access checking. Check the base path without converting
+      // the object or requiring a unique base subobject.
+      require_access(binding->second.first, Access::Public, key, loc, nullptr,
+                     record);
+      return static_expression(entry->second);
+    }
     if (!selected || !selected->object())
       diagnostic(loc, "invalid member qualifier");
     naming = owner_type = selected->record;
@@ -596,10 +631,7 @@ Expr Parser::member(Expr object, string name, Loc loc, bool arrow,
     if (data->storage == Storage::Enumerator)
       require_enumerator_access(qualified, loc, naming);
     require_access(*data, loc, through, naming);
-    auto use = id_expression(require_static(data, loc), loc);
-    if (evaluate_object(object, self))
-      use->children.push_back(object);
-    return use;
+    return static_expression(data);
   }
   if (conversion && ctx.generic.contains(record->name + "::operator")) {
     // In an explicitly named conversion the conversion-type-id is the

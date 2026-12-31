@@ -10060,3 +10060,11 @@ support = "partial"
 positive = ["templates/pattern-binding-qualified", "templates/pattern-binding-friend"]
 negative = ["diagnostics/pattern-binding-inherited", "diagnostics/pattern-binding-outer", "diagnostics/pattern-binding-fixed", "diagnostics/pattern-binding-access", "diagnostics/pattern-binding-privatebase"]
 boundary = ["templates/pattern-binding-dependent"]
+
+[enum-qualified-member-access]
+clause = "expr.ref"
+claim = "Resolve a qualified enumerator through an object only when the unscoped enumeration supplies the corresponding member of its class or a base, preserving access and object evaluation."
+support = "partial"
+positive = ["language/enum-object-member", "language/enum-object-base", "language/enum-object-alias"]
+negative = ["diagnostics/enum-object-outsider", "diagnostics/enum-object-foreign", "diagnostics/enum-object-missing", "diagnostics/enum-object-access", "diagnostics/enum-object-private", "diagnostics/enum-object-scoped"]
+boundary = ["language/enum-object-diamond", "language/enum-object-evaluation", "language/enum-object-instantiated", "language/enum-object-protected"]
