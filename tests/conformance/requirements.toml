@@ -9780,3 +9780,18 @@ support = "partial"
 positive = ["language/conditional-class-value-indexed", "language/conditional-class-value-pr-const", "language/conditional-class-value-const-pr", "language/conditional-class-value-x-const", "language/conditional-class-value-const-x", "language/conditional-class-value-ref-pr", "language/conditional-class-value-ref-reverse", "language/conditional-class-value-ref-x", "language/conditional-class-value-ref-lvalue", "language/conditional-class-value-deduced", "language/conditional-class-value-member", "language/conditional-class-value-overload", "language/conditional-class-value-condition", "language/conditional-class-value-cv-type", "language/conditional-class-value-cv-x", "language/conditional-class-value-private", "language/conditional-class-value-volatile", "language/conditional-class-value-deleted-conv", "language/conditional-class-value-alternate", "language/conditional-class-value-derived"]
 negative = ["diagnostics/conditional-class-value-no-copy", "diagnostics/conditional-class-value-no-transfer", "diagnostics/conditional-class-value-two-ways", "diagnostics/conditional-class-value-unrelated"]
 boundary = ["language/conditional-class-value-scalar", "language/conditional-class-value-glvalue", "language/conditional-class-value-xvalue", "language/conditional-class-value-no-transfer-ref", "language/conditional-class-value-common-scalar", "language/conditional-class-value-overload-set"]
+
+[floating-abs-overload-set]
+clause = "c.math.abs"
+claim = "Expose the floating absolute value overloads through both standard headers, including calls that require a conversion function."
+support = "partial"
+positive = ["library/floating-abs-cstdlib-float", "library/floating-abs-cstdlib-double", "library/floating-abs-cstdlib-long", "library/floating-abs-float-conversion", "library/floating-abs-double-conversion", "library/floating-abs-long-conversion", "library/floating-abs-cmath-float", "library/floating-abs-cmath-double", "library/floating-abs-cmath-long", "library/floating-abs-first", "library/floating-abs-after", "library/floating-abs-float-zero", "library/floating-abs-double-zero", "library/floating-abs-long-zero", "library/floating-abs-float-infinity", "library/floating-abs-double-infinity", "library/floating-abs-long-infinity"]
+negative = ["diagnostics/floating-abs-unsigned", "diagnostics/floating-abs-unsigned-long", "diagnostics/floating-abs-unsigned-long-long", "diagnostics/floating-abs-ambiguous", "diagnostics/floating-abs-explicit"]
+boundary = ["library/floating-abs-short", "library/floating-abs-byte", "library/floating-abs-direct"]
+
+[floating-abs-constant-evaluation]
+clause = "c.math.abs"
+claim = "Evaluate floating absolute values in constant expressions, including inputs converted by a constexpr conversion function."
+years = [23, 26]
+support = "partial"
+positive = ["library/floating-abs-constexpr-float", "library/floating-abs-constexpr-double", "library/floating-abs-constexpr-long", "library/floating-abs-constexpr-cmath", "library/floating-abs-constexpr-proxy"]

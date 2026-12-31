@@ -114,9 +114,6 @@ template <class T> constexpr T scale(T x, long exponent, T residual = T()) {
     report(ERANGE);
   return result;
 }
-template <class T> constexpr T absolute(T x) {
-  return Binary<T>::value(Binary<T>::magnitude(x));
-}
 template <class T> constexpr T interpolate(T a, T b, T t) {
   if ((a <= 0 && b >= 0) || (a >= 0 && b <= 0))
     return t * b + (T(1) - t) * a;
@@ -148,11 +145,6 @@ template <class T> constexpr T norm(T x, T y, T z) {
 }
 } // namespace __cf_math
 
-template <class T>
-  requires is_floating_point_v<T>
-__CF_MATH_CX T abs(T x) {
-  return __cf_math::absolute(x);
-}
 template <class T, class U, class V>
   requires(is_arithmetic_v<T> && is_arithmetic_v<U> && is_arithmetic_v<V>)
 constexpr auto lerp(T a, U b, V t) {

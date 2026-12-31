@@ -136,6 +136,10 @@ template <class T> struct Binary {
   }
 };
 
+template <class T> constexpr T absolute(T x) {
+  return Binary<T>::value(Binary<T>::magnitude(x));
+}
+
 // Shared by the C mathematical functions and floating atomic extrema.
 // Preserve the sign of a zero tie and classify NaNs before comparing.
 template <class T> constexpr T extreme(T x, T y, bool maximum, bool propagate) {
