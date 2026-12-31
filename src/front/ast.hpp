@@ -1140,6 +1140,10 @@ struct Context {
   std::unordered_map<Function *, MemberConstraint> member_constraints;
   std::unordered_map<Function *, ExceptionCondition> exception_conditions;
   std::unordered_map<Variable *, DelayedBody> default_initializers;
+  // Redeclarations can share a checked initializer without sharing
+  // parameter objects. Keep its runtime definition requests with the AST.
+  using DefaultBodyUses = vector<std::pair<Function *, Loc>>;
+  std::unordered_map<Expr, DefaultBodyUses> default_body_uses;
   // Only populated when comparing definitions across translation units.
   std::unordered_map<Expr, DefaultSyntax> default_syntax;
   std::unordered_map<Expr, Args> used_defaults;

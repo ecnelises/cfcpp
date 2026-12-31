@@ -422,6 +422,14 @@ void Parser::check_local_class_uses(Expr expr, Ty result, bool body) {
 // the source of the expression differs between replay and substitution.
 Expr Parser::default_initializer(Variable *v, const DelayedBody *saved) {
   bool parameter = v->storage == Storage::Parameter;
+  Context::DefaultBodyUses uses;
+  struct Restore {
+    Context::DefaultBodyUses *&slot;
+    Context::DefaultBodyUses *previous = slot;
+    ~Restore() { slot = previous; }
+  } restore{checking_default};
+  if (parameter)
+    checking_default = &uses;
   bool direct = false;
   size_t start = pos;
   Expr init;
@@ -454,6 +462,8 @@ Expr Parser::default_initializer(Variable *v, const DelayedBody *saved) {
     // remaining use of a parameter is potentially evaluated.
     DefaultWalk walk{ctx};
     check_default(walk, value, parameter_use(v->type));
+    if (!uses.empty())
+      ctx.default_body_uses.emplace(value, std::move(uses));
     if (ctx.opt.track_definitions()) {
       if (saved && saved->semantic_body)
         DefinitionIndex::remember_default(

@@ -200,6 +200,9 @@ class Parser {
   // A nested definition has its own return and label scope. A use in an
   // implicit initializer or local declaration can still be discarded.
   bool discarded_use = false;
+  // Only the parser checking the default argument records these uses.
+  // Nested definitions have their own instantiation context.
+  Context::DefaultBodyUses *checking_default = nullptr;
   string specialization;
   bool local_specialization = false;
   const Template *instantiating_function = nullptr;

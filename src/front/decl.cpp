@@ -2952,6 +2952,16 @@ void Parser::require_body(Function *f, const Loc &use) {
   if (f->instantiation == Instantiation::Declaration && !f->inline_decl &&
       !f->result->placeholder())
     return;
+  // [dcl.fct.default, temp.inst] Check the declared conversion, access
+  // and exception specification now. A runtime specialization used only
+  // by a default argument needs its body when the argument is supplied.
+  // Deduced return types and constant evaluation still need definitions.
+  if (checking_default && f->instantiated && !f->constant && !f->immediate &&
+      !f->result->placeholder() && !f->explicit_specialization &&
+      f->instantiation == Instantiation::Implicit) {
+    checking_default->emplace_back(f, use);
+    return;
+  }
   // A call or address can precede a deferred library definition. In a
   // class, an inline static initializer can also precede installation
   // of the saved definition environments by record_body.

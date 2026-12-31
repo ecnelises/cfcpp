@@ -23,6 +23,12 @@ Expr Parser::source_location(Ty type, const Loc &loc, string function) {
 // declaration-site bindings. Only paths leading to current() need a copy.
 // Sharing the original default between two callers must not share a site.
 Expr Parser::default_at(Expr init, const Loc &loc, string_view function) {
+  if (!unevaluated && !ctx.default_body_uses.empty()) {
+    auto found = ctx.default_body_uses.find(init);
+    if (found != ctx.default_body_uses.end())
+      for (auto &[method, use] : found->second)
+        require_body(method, use);
+  }
   if (!init || !loc || !ctx.names.contains("std::source_location"))
     return init;
   std::unordered_map<Expr, Expr> seen;

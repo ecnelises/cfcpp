@@ -10076,3 +10076,11 @@ support = "partial"
 positive = ["language/surrogate-call-pointer", "language/surrogate-call-function", "language/surrogate-call-pointer-reference", "language/surrogate-call-inherit", "language/surrogate-call-rank", "language/surrogate-call-member"]
 negative = ["diagnostics/surrogate-call-crossed", "diagnostics/surrogate-call-explicit", "diagnostics/surrogate-call-deleted", "diagnostics/surrogate-call-access", "diagnostics/surrogate-call-duplicate", "diagnostics/surrogate-call-member-name"]
 boundary = ["language/surrogate-call-order", "language/surrogate-call-constant", "language/surrogate-call-virtual", "language/surrogate-call-constraints", "language/surrogate-call-ref-qualifier", "language/surrogate-call-result"]
+
+[argument-runtime-instantiation]
+clause = "temp.inst"
+claim = "Check conversions in ordinary default arguments at the declaration and request selected runtime template bodies at the use of an omitted argument."
+support = "partial"
+positive = ["templates/argument-demand-opaque", "templates/argument-demand-function", "templates/argument-demand-out-of-class"]
+negative = ["diagnostics/argument-demand-required", "diagnostics/argument-demand-access", "diagnostics/argument-demand-deleted", "diagnostics/argument-demand-explicit", "diagnostics/argument-demand-cleanup"]
+boundary = ["templates/argument-demand-late", "templates/argument-demand-redeclaration", "templates/argument-demand-nested", "diagnostics/argument-demand-deduction", "diagnostics/argument-demand-constant"]
