@@ -84,6 +84,10 @@ Result<vector<string>> translate_cl(Options &opt, const vector<string> &in) {
         name == "Zc:wchar_t" || name == "Zc:preprocessor" || name == "MD" ||
         name == "GR")
       continue; // Already the behavior of this driver and runtime.
+    if (name == "w" || name == "W0") {
+      out.push_back("-w");
+      continue;
+    }
     if (name == "Gy" || name == "Gy-" || name == "Gw" || name == "Gw-") {
       string prefix = name.ends_with('-') ? "-fno-" : "-f";
       out.push_back(prefix +

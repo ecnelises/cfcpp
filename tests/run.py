@@ -354,6 +354,37 @@ class Driver(unittest.TestCase):
                              ["Note: including file: " + str(base / "h.hpp"),
                               "Note: including file:  " + str(base / "nested.hpp")])
 
+    def test_warning_output(self):
+        for mode, flags, quiet in [
+            ([], ["-std=c++23", "--target=vm", "-fsyntax-only"], "-w"),
+            (["--driver-mode=cl"], ["/std:c++23preview", "/Zs"], "/w"),
+            (["--driver-mode=cl"], ["/std:c++23preview", "/Zs"], "/W0"),
+            (["--driver-mode=cl"], ["/std:c++23preview", "/Zs"], "-W0"),
+        ]:
+            for fmt in ([], ["--json"]):
+                with self.subTest(quiet=quiet, fmt=fmt):
+                    args = [*command(""), *mode, *flags, *fmt]
+                    source = b"#warning warning_marker\n"
+                    loud = subprocess.run([*args, "-"], input=source, capture_output=True,
+                                          timeout=TOOL_TIMEOUT, check=True)
+                    self.assertIn(b"warning_marker", loud.stderr)
+                    silent = subprocess.run([*args, quiet, "-"], input=source,
+                                            capture_output=True, timeout=TOOL_TIMEOUT,
+                                            check=True)
+                    self.assertEqual(silent.stderr, b"")
+                    self.assertEqual(silent.stdout, loud.stdout)
+                    if fmt:
+                        self.assertEqual(json.loads(loud.stderr)["code"], "W.cpp")
+                        self.assertEqual(json.loads(silent.stdout)["sources"][0]["warnings"], 1)
+                    errors = tool("", *mode, quiet, *flags, *fmt, "-", ok=False,
+                                  input="#warning warning_marker\n#error required_marker\n")
+                    self.assertNotIn("warning_marker", errors)
+                    self.assertIn("required_marker", errors)
+                    if fmt:
+                        self.assertEqual(json.loads(errors)["code"], "E.cpp")
+        errors = tool("", "-w", "-Wunknown-cfcpp", "-fsyntax-only", "-", input="", ok=False)
+        self.assertIn("-Wunknown-cfcpp", errors)
+
     def test_cl_arguments(self):
         with tempfile.TemporaryDirectory(prefix="cfcpp switches ") as tmp:
             base = Path(tmp)

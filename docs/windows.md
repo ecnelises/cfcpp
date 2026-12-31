@@ -80,6 +80,9 @@ is in use. `/TP` treats C inputs as C++. The shared CRT, exceptions and
 RTTI are on by default. Accepted flags such as `/MD`, `/EHsc`, `/GR`,
 `/permissive-`, `/utf-8` and `/Zc:__cplusplus` use cfcpp's existing
 behavior. `/std:c++latest` selects cfcpp's C++26 working draft.
+Use `/w` or `/W0` in CL mode and `-w` in GCC-style invocations to silence
+warning output. Errors still fail compilation. JSON checks retain their
+warning counts and the preprocessor audit retains the warnings.
 The flags do not promise identical optimizer passes, diagnostics,
 preprocessor text or exception handling. Use of `/MT`, `/MDd`, `/TC`,
 `/GR-`, `/Zi`, `/W4` or `/WX` produces a diagnostic.

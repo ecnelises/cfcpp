@@ -44,10 +44,11 @@ string usage() {
   cfcpp [options] source.cpp... [-o file]
   cfcpp-cl or cfcpp --driver-mode=cl  Windows x64 /MD option subset
     /std:c++20|c++23preview|c++latest /Od /O1 /O2 /c /Fo /Fe /Zs /I /FI /D /U
-    /Zl /showIncludes /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
+    /w /W0 /Zl /showIncludes /LD /link /LIBPATH:dir /OUT:file /IMPLIB:file
   @file  text response file (CL quoting in CL mode)
   --rsp-quoting=posix|windows  override host quoting for following @files
   -M|-MM|-MD|-MMD [-MF file] [-MT target] [-MQ target] [-MP]
+  -w  suppress warning output
   cfcpp --request [job.json|-]  read one cfcpp.request/1, write cfcpp.result/1
   cfcpp --replay [result.json|-]  rerun and compare a saved check or run
   cfcpp-fe [-std=c++20|c++23|c++26|future] [--target=arch-os] source.cpp...
@@ -133,6 +134,7 @@ Result<void> Options::parse(int count, char **raw) {
     if (string_view(argv[i]) == "--json" || string_view(argv[i]) == "--batch" ||
         string_view(argv[i]) == "-fdiagnostics-format=json")
       json = true;
+  bool suppress_warnings = false;
   for (size_t i = 1; i < argc; ++i) {
     string a = argv[i];
     // Normalize options taking a separate argument before dispatch. This
@@ -182,6 +184,8 @@ Result<void> Options::parse(int count, char **raw) {
       action = Action::Targets;
     else if (a == "--json" || a == "-fdiagnostics-format=json")
       json = true;
+    else if (a == "-w")
+      suppress_warnings = true;
     else if (a == "--trace-lifetime")
       trace_lifetime = true;
     else if (a == "--trace-specializations")
@@ -503,16 +507,19 @@ Result<void> Options::parse(int count, char **raw) {
   // Explicitly selecting a native data layout for --run does not link
   // the image against VCRuntime or supply its startup and RTTI hooks.
   windows_sdk = action != Action::Vm && uses_windows_sdk(target);
-  warning = [as_json = json](const Json &j) {
-    if (as_json)
-      std::cerr << j.dump() << '\n';
-    else {
-      const auto &at = j.at("location");
-      Loc loc{at.at("file").str(), at.at("line").integer(),
-              at.at("column").integer()};
-      std::cerr << loc.str() << ": warning: " << j.at("message").str() << '\n';
-    }
-  };
+  // The engine still collects warnings for check and audit reports.
+  if (!suppress_warnings)
+    warning = [as_json = json](const Json &j) {
+      if (as_json)
+        std::cerr << j.dump() << '\n';
+      else {
+        const auto &at = j.at("location");
+        Loc loc{at.at("file").str(), at.at("line").integer(),
+                at.at("column").integer()};
+        std::cerr << loc.str() << ": warning: " << j.at("message").str()
+                  << '\n';
+      }
+    };
   epoch = std::time(nullptr);
   if (auto env = std::getenv("SOURCE_DATE_EPOCH")) {
     string_view text = env;
