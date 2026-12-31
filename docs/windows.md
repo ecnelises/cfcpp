@@ -345,6 +345,28 @@ and the three memory fences. Output places are evaluated once. Other
 instructions, inputs and unsupported constraints are diagnosed. This
 does not provide a general assembler, MS-style asm blocks or VM emulation.
 
+## Windows validation snapshots
+
+An isolated MSVC Release build of `883ba2d5` completed all 274 Ninja
+steps and passed 18/18 CTest entries in 1,578.36 seconds with two test
+workers. The MSVC entry took 623.58 seconds and the module entry took
+1,068.69 seconds. Their times overlap.
+
+A development driver containing the x64 changes through `13905d1b`
+and the earlier frontend passed 97 backend and IR tests, with 13
+existing skips. A separate differential run with 256 generated
+functions exercised mixed integer and floating-point parameters,
+argument reordering, volatile stores and loops. Eight programs returned
+42 under cl, then under cfcpp at both optimization levels on the VM
+and both Windows x64 ABIs. The 16 Linux objects also returned 42 after
+linking with GCC 14 in WSL.
+
+The [dependent-name update](standards.md#enclosing-classes-and-qualified-template-names-on-windows)
+passed 285 module tests plus the stacktrace IR regression. The NTFS
+hard-link alias test skipped in the sandbox and passed on a direct
+host rerun. These targeted runs and the clean CTest build used
+different snapshots.
+
 ## Bootstrap audit
 
 In an x64 Developer PowerShell, use the host SDK and linker without a
@@ -489,6 +511,13 @@ modules input still used about 505 MiB. A separate run of the 26
 provider requests preserved the output hash and used 85.25 CPU seconds,
 down from 131.94. Elapsed time was 122.13 seconds under load. That
 measurement exceeded the regular test's 90-second limit.
+
+The same self-build passed all seven module consumer tests in 132.80
+seconds. The remaining selection passed eight of nine tests, including
+the Windows driver in 532.26 seconds. The ordinary provider test still
+exceeded its 90-second limit. Three large module compilations exhausted
+the 4,900 MiB job limit with two workers. A single-worker retry with
+the same limit completed the build.
 
 ### Three successive Windows builds
 
@@ -1082,6 +1111,17 @@ and `-O0`. These checks only establish object generation. The
 probe from the actual Ninja working directory. A relocated installation
 needs its resources in `lib/cfcpp` under the install prefix. Running the
 probe in the compiler checkout could mask missing headers.
+
+An additional development driver compiled
+`Transforms/Instrumentation/PGOMemOPSizeOpt.cpp` with the same flags.
+The profile header uses [GNU bit operations](https://gcc.gnu.org/onlinedocs/gcc/Bit-Operation-Builtins.html).
+The [frontend](../src/front/bit_builtin.hpp) recognizes the `int`,
+`long` and `long long` families of `clz`, `ctz`, `popcount`, `parity`,
+`ffs` and `clrsb`. Conversion follows the target data model. The
+[tests](../tests/programs/bit-builtins.cpp) cover argument evaluation
+and the Windows 32-bit `long`. The VM diagnoses zero operands for the
+public leading and trailing zero builtins. The library's internal
+operations retain the defined zero result needed by `<bit>`.
 
 ## Assembling and inspecting LLVM outputs
 

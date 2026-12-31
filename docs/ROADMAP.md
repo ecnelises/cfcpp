@@ -119,6 +119,9 @@ library requirement with a reproducible example.
 * [x] Retest the same source and requests after the x64 instruction
   selection changes. Report [process CPU and output identity](windows.md#timing-the-self-built-compiler)
   separately from the original CTest time limits.
+* [x] Fold signed x64 field offsets, store representable immediates and
+  keep short-lived scalar inputs in registers. Verify the calling
+  convention, memory operands and [unwind metadata](../tests/backend.py).
 * [ ] Measure repeated compilation of the standard and project modules
   and reduce the remaining gap with the host compiler.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
@@ -255,6 +258,11 @@ library requirement with a reproducible example.
   and reject identity specializations without a stronger constraint.
 * [x] Check [grouped declarations and block lookup](status.md#grouped-declarations-and-block-lookup)
   against adjustments of parameter types, tag hiding and alias conflicts.
+* [x] Check [dependent type names](status.md#dependent-type-names-and-local-declarations)
+  in casts, declarations and requirements across the C++23 grammar change.
+  Preserve local template bindings through prefixed attributes.
+* [ ] Extend definition-time checking of non-dependent calls through
+  local variables, including shadowing and mixed dependent operands.
 * [ ] Reconcile remaining constrained packs, nested defaults, and
   redeclarations before and after exporting a specialization. Investigate
   [reference compiler differences](standards.md#constant-objects-lifetime-and-template-arguments).

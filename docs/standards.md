@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `883ba2d5` has 1,253 entries, 140 implemented and
-1,113 partial. This is a selected subset. The totals apply edition
+test inventory at `5bcdcbc0` has 1,259 entries, 140 implemented and
+1,119 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 17,366 | 1,572 / 2,464 | 92 | 966 |
-| C++23 | 18,652 | 1,795 / 3,003 | 123 | 1,005 |
-| C++26 | 21,278 | 2,153 / 3,460 | 137 | 1,113 |
+| C++20 | 17,515 | 1,572 / 2,464 | 92 | 972 |
+| C++23 | 18,801 | 1,795 / 3,003 | 123 | 1,011 |
+| C++26 | 21,427 | 2,153 / 3,460 | 137 | 1,119 |
 
-There are 21,384 distinct files. A clause label can cover many rules,
+There are 21,533 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -76,17 +76,28 @@ reference is counted once per edition.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [Enclosing classes](status.md#nested-friends-and-qualified-template-names), `020f266c` | 89 | 459/459 | 459/459 | 459/459 | 252/267 |
 | Qualified template names, `883ba2d5` | 59 | 327/327 | 327/327 | 327/327 | 150/177 |
+| [Dependent type names](status.md#dependent-type-names-and-local-declarations), `16d85736` | 111 | 546/546 | 546/546 | 546/546 | 298/333 |
+| Attributed local declarations, `5bcdcbc0` | 38 | 198/198 | 198/198 | 198/198 | 108/114 |
 
 cl accepted five [later sibling](../tests/conformance/cases/diagnostics/enclosing-friend-late-template.cpp)
 access cases and nine uses of `template` with
 [ordinary members](../tests/conformance/cases/diagnostics/qualified-prefix-ordinary-class.cpp)
 in each edition. GCC 14 and Clang 19 rejected these reduced examples
 in C++20 mode. Keep the cl differences separate from the cfcpp results.
-The tests cover explicit disambiguators. The rules on omitting a prefix
-depend on context and edition. Compare
+For the first two rows the tests cover explicit disambiguators.
+The rules on omitting a prefix depend on context and edition. Compare
 [N4861](https://timsong-cpp.github.io/cppwp/n4861/temp.names) with
 [N4950](https://timsong-cpp.github.io/cppwp/n4950/temp.names) and
 [N5050](https://timsong-cpp.github.io/cppwp/n5050/temp.names).
+
+The dependent-name row includes twelve [edition differences](../tests/conformance/cases/diagnostics/dependent-prefix-terminal-field.cpp).
+For those files cl rejected 22 expected successes and accepted one
+expected diagnostic. It also accepted three invalid `sizeof` operands
+in each edition, and the [dependent call requirement](../tests/conformance/cases/templates/dependent-prefix-type-ctor.cpp)
+selected a different branch in all three. In the last row cl accepted
+two template parameter redeclarations in each edition. These counts
+compare observations with the individual fixtures. The compiler and
+test sources can change between rows.
 
 ## Dependent defaults and block declarations on Windows
 

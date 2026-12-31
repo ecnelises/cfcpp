@@ -132,6 +132,25 @@ It still checks whether the name can denote a template.
 include the outstanding reference differences. Full dependent lookup,
 inherited friend declarations and cross-module binding still need review.
 
+## Dependent type names and local declarations
+
+[Qualified lookup](../src/front/parser.cpp) tracks dependence through
+member aliases, namespace-qualified specializations and nested classes.
+For a [terminal template-id](../tests/conformance/cases/diagnostics/dependent-prefix-terminal-alias.cpp)
+in a type-only context, the parser applies the C++23 rule from that
+edition onward. An intermediate qualifier can still require `template`.
+A block declaration or an unqualified free function parameter can need
+`typename` even after the template-id has been disambiguated.
+
+When probing a dependent static call, the [specifier parser](../src/front/declarator.cpp)
+checks the final name before diagnosing a missing disambiguator. A
+[missing member](../tests/conformance/cases/templates/dependent-prefix-absent-parameter.cpp)
+can make a requirement false. The template definition check also
+recognizes a [local declaration after attributes](../tests/conformance/cases/templates/attribute-local-pointer.cpp)
+and checks parameter hiding before instantiation. More work remains
+on dependent expressions in initializers and complete definition-time
+lookup of local arguments.
+
 ## Grouped declarations and block lookup
 
 The [declarator parser](../src/front/declarator.cpp) examines nested
@@ -493,12 +512,15 @@ The [x64 encoder](../src/backend/x64.cpp) can keep block-local integer
 and pointer values in R8 through R11 and forward a result in RAX to
 the next instruction. Calls, context saves, fixed-register operations
 and instructions that require memory restrict the available homes.
-Incoming arguments and non-reconstructible values used by another block
-retain stack slots. The encoder can reconstruct ordinary stack addresses
-and integer constants on demand, fold stack offsets into loads and stores,
-and consume integer comparisons directly in a following branch. It checks
-sign extension before encoding a short immediate. Over-aligned objects
-retain their adjusted pointers and `ldmxcsr` retains a memory operand.
+Unused inputs need no copy. Short-lived scalar integer and pointer
+arguments can use R10 and R11 from the prologue until the first clobber.
+An ordinary call can consume them during argument setup. Arguments
+needed after the call or across a label retain stack slots. The encoder
+can reconstruct ordinary stack addresses and integer constants, fold
+signed field displacements into memory operands and reuse a comparison's
+flags in a branch. It checks sign extension before selecting a 64-bit
+store with a 32-bit immediate. Over-aligned objects retain their adjusted
+pointers and `ldmxcsr` retains a memory operand.
 The [COFF tests](../tests/backend.py) check section selection and unwind
 records for functions with and without local stack allocation.
 
