@@ -15,7 +15,7 @@ import llvm_inspect
 import llvm_mc
 import llvm_pipeline
 import llvm_tablegen
-from llvm_windows import checksum
+from llvm_windows import checksum, invoke
 
 
 class Tools:
@@ -44,6 +44,7 @@ class Tools:
         self.options = {k: config[k] for k in (
             "CMAKE_BUILD_TYPE", "CMAKE_CXX_STANDARD", "LLVM_ENABLE_ASSERTIONS",
             "LLVM_ENABLE_EH", "LLVM_ENABLE_RTTI", "LLVM_TARGETS_TO_BUILD", "LLVM_HOST_TRIPLE")}
+        self.includes_tests = config.get("LLVM_INCLUDE_TESTS") == "ON"
         self.binaries = {}
         report[self.target] = {"build": str(self.build), "compiler": str(compiler),
                                "driver_sha256": checksum(compiler), "options": self.options,
@@ -59,6 +60,55 @@ class Tools:
 
     def program(self, name):
         return self.stage("bin/" + name + ".exe")
+
+
+def unit_results(name, data):
+    """Keep test identities and outcomes, ignoring timestamps and timings."""
+    groups = {"passed": [], "skipped": [], "disabled": []}
+    seen = set()
+    suites = set()
+    outcomes = {("RUN", "COMPLETED"): "passed", ("RUN", "SKIPPED"): "skipped",
+                ("NOTRUN", "SUPPRESSED"): "disabled"}
+    for suite in data["testsuites"]:
+        if (not suite["name"] or suite["name"] in suites or suite["failures"] or suite["errors"]
+                or suite["tests"] != len(suite["testsuite"])):
+            raise ValueError(f"{name}: inconsistent GoogleTest suite {suite['name']!r}")
+        suites.add(suite["name"])
+        disabled = len(groups["disabled"])
+        for test in suite["testsuite"]:
+            case = suite["name"] + "." + test["name"]
+            group = outcomes.get((test["status"], test["result"]))
+            if (not test["name"] or case in seen or not group
+                    or test.get("failures") or test.get("errors")):
+                raise ValueError(f"{name}: duplicate or unsuccessful test {case}")
+            seen.add(case)
+            groups[group].append(case)
+        if suite["disabled"] != len(groups["disabled"]) - disabled:
+            raise ValueError(f"{name}: inconsistent disabled count for {suite['name']}")
+    if (not groups["passed"] or len(seen) != data["tests"] or data["failures"]
+            or data["errors"] or len(groups["disabled"]) != data["disabled"]):
+        raise ValueError(f"{name}: inconsistent or empty GoogleTest results")
+    return {key: sorted(cases) for key, cases in groups.items()}
+
+
+def check_units(builds, report, names):
+    if "GTEST_TOTAL_SHARDS" in os.environ or "GTEST_SHARD_INDEX" in os.environ:
+        raise ValueError("GoogleTest sharding would omit part of the requested suite")
+    units = report["units"] = {}
+    for name in names:
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name) or name in units:
+            raise ValueError(f"expected a unique LLVM unit test directory name, got {name!r}")
+        results = units[name] = {}
+        for build in builds:
+            tool = build.stage(f"unittests/{name}/{name}Tests.exe")
+            output = build.work / (name + ".json")
+            invoke(build.work, [tool, "--gtest_filter=*", "--gtest_color=no",
+                                "--gtest_output=json:" + output.name], timeout=600)
+            results[build.target] = unit_results(name, json.loads(output.read_bytes()))
+        ref, cf = results.values()
+        if ref != cf:
+            raise ValueError(f"{name}: different test names or outcomes, see JSON report")
+        print(name, {key: len(cases) for key, cases in cf.items()}, flush=True)
 
 
 def exercise(args, work, report):
@@ -115,6 +165,10 @@ def exercise(args, work, report):
     if "jit" in args.suite:
         stage("lli")
         llvm_pipeline.check_jit(builds, report)
+    if args.unit:
+        if not all(build.includes_tests for build in builds):
+            raise ValueError("configure both LLVM builds with --include-tests")
+        check_units(builds, report, args.unit)
     report["complete"] = True
 
 
@@ -123,10 +177,14 @@ if __name__ == "__main__":
     parser.add_argument("--reference", type=Path, required=True, help="cl Ninja build directory")
     parser.add_argument("--build", type=Path, required=True, help="cfcpp Ninja build directory")
     parser.add_argument("--json", type=Path, required=True)
-    parser.add_argument("--suite", nargs="+", default=["base"],
+    parser.add_argument("--suite", nargs="+",
                         choices=("base", "filecheck", "bitcode", "objects", "ir",
                                  "link", "archives", "codegen", "jit"))
+    parser.add_argument("--unit", nargs="+", default=[], metavar="NAME",
+                        help="run matching upstream test executables, e.g. Demangle Bitstream")
     args = parser.parse_args()
+    if args.suite is None:
+        args.suite = [] if args.unit else ["base"]
     if os.name != "nt":
         parser.error("use an x64 Visual Studio developer shell on Windows")
     report = {"builds": {}, "clients": {}, "suites": args.suite, "complete": False}

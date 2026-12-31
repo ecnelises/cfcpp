@@ -84,6 +84,10 @@ library requirement with a reproducible example.
 * [x] Exercise the [incremental X86 build](windows.md#llvm-linking-and-archives)
   through the optimizer, code generator and JIT. Run generated objects
   and archives with cl and cfcpp clients.
+* [x] Build and compare [eight upstream unit test groups](windows.md#comparing-upstream-llvm-unit-tests)
+  with cl and cfcpp. Track skipped and disabled tests by name.
+* [ ] Run the upstream ADT and Support executables with matching test
+  inventories and outcomes on Windows x64.
 * [ ] Rebuild and compare all 27 LLVM clients in a clean tree using
   one fixed cfcpp executable and one copy of its library headers.
 * [ ] Support the DIA configuration and its structured exception handling

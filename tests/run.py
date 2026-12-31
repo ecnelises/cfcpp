@@ -38,6 +38,34 @@ def tool(name, *args, input=None, ok=True, cwd=None):
 
 
 class Driver(unittest.TestCase):
+    def test_llvm_unit_results(self):
+        from llvm_cmake_check import unit_results
+
+        cases = [{"name": "Run", "status": "RUN", "result": "COMPLETED"},
+                 {"name": "Skip", "status": "RUN", "result": "SKIPPED"},
+                 {"name": "DISABLED_Off", "status": "NOTRUN", "result": "SUPPRESSED"}]
+        counts = {"tests": 3, "failures": 0, "errors": 0, "disabled": 1}
+        suite = dict(counts, name="Group", testsuite=cases)
+        data = dict(counts, testsuites=[suite])
+        self.assertEqual(unit_results("Example", data),
+                         {"passed": ["Group.Run"], "skipped": ["Group.Skip"],
+                          "disabled": ["Group.DISABLED_Off"]})
+        for change in (lambda d, s, t: d.update(errors=1),
+                       lambda d, s, t: d.update(tests=4),
+                       lambda d, s, t: s.update(disabled=0),
+                       lambda d, s, t: s.update(failures=1),
+                       lambda d, s, t: t.pop(),
+                       lambda d, s, t: t[1].update(name="Run"),
+                       lambda d, s, t: t[0].update(result="SKIPPED"),
+                       lambda d, s, t: t[0].update(result="UNKNOWN"),
+                       lambda d, s, t: t[0].update(failures=[{"failure": "bad"}])):
+            with self.subTest(line=change.__code__.co_firstlineno):
+                bad = copy.deepcopy(data)
+                group, = bad["testsuites"]
+                change(bad, group, group["testsuite"])
+                with self.assertRaises(ValueError):
+                    unit_results("Example", bad)
+
     def test_implicit_array_lifetime_limit(self):
         # Compact arrays without extended owners must still use a counted loop.
         plain = "struct S{int n=42;}; S a[66000]{};"

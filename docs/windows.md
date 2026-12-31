@@ -1240,7 +1240,7 @@ RTTI and exceptions. Both trees use Release with assertions off. The
 cfcpp build uses `-O0 -DNDEBUG` by default. The reference uses the
 project's cl optimization flags. The profile disables DIA, compression
 libraries, the LTO and remarks shared libraries, benchmarks and the LLVM
-test suite. The [project include](../tests/llvm_project.cmake) separates
+test suite by default. The [project include](../tests/llvm_project.cmake) separates
 cl C flags from C++ flags and supplies `cpuid.h` to `Host.cpp` only.
 LLVM's configuration probe detected the atomic builtins. The C++ flags
 select the GNU atomic interface and append the installed SDK search
@@ -1274,6 +1274,38 @@ checks and 115 analyzer commands. Both versions of llvm-as rejected
 `autoupgrade-invalid-name-mangling.ll` with status 1. The diagnostic
 varied on reruns of each executable. This accounts for the one raw
 difference in that group.
+
+### Comparing upstream LLVM unit tests
+
+Use `--include-tests` in both configurations to build the upstream
+GoogleTest executables. The default tool build leaves these targets off.
+Start with two new directories so that CMake initializes cl's C++ flags
+with `/utf-8`. Some Support tests use literal UTF-8 and byte escapes in
+the same expression.
+
+```powershell
+$tree = "../llvm/llvm-project"
+$groups = "Demangle", "Bitstream", "FileCheck", "LineEditor", "BinaryFormat", "TargetParser", "CAS", "Option"
+$targets = $groups | ForEach-Object { "${_}Tests" }
+python -B tests/llvm_cmake.py --source $tree --build build-win/llvm-cf-units --bin build-win/bin --include-tests
+python -B tests/llvm_cmake.py --source $tree --build build-win/llvm-cl-units --reference --include-tests
+cmake --build build-win/llvm-cf-units --parallel 2 --target $targets
+cmake --build build-win/llvm-cl-units --parallel 2 --target $targets
+python -B tests/llvm_cmake_check.py --build build-win/llvm-cf-units --reference build-win/llvm-cl-units --unit $groups --json build-win/llvm-units.json
+```
+
+`--unit` names a directory under `llvm/unittests` with a matching
+`NameTests.exe`. It can be combined with `--suite`. Each executable
+runs in a separate build-specific directory with the full GoogleTest
+filter. The comparison checks names and outcomes, including skipped and
+disabled cases. Empty, repeated, failed or incomplete results fail the
+check. Sharded runs cannot serve as a full suite.
+
+With LLVM `f26360f2`, driver `3f32ae1a4337` built these eight executables
+from a clean Ninja directory. The two builds agreed on 1,212 passes,
+four skips in TargetParser and three disabled tests in BinaryFormat
+and Option. This includes 34 CAS tests. These results cover the listed
+X86 configuration and test executables only.
 
 ### Nested class lookup in LLVM
 

@@ -26,7 +26,7 @@ static_assert(std::max(20, 42) == 42);
                            "Check the driver installation and lib/cfcpp resources.") from error
 
 
-def configure(source, build, compiler, standard, opt):
+def configure(source, build, compiler, standard, opt, include_tests=False):
     root = Path(__file__).resolve().parents[1]
     command = [
         "cmake", "-S", source / "llvm", "-B", build, "-G", "Ninja",
@@ -34,7 +34,8 @@ def configure(source, build, compiler, standard, opt):
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release",
         "-DLLVM_HOST_TRIPLE=x86_64-pc-windows-msvc", "-DLLVM_TARGETS_TO_BUILD=X86",
         "-DLLVM_ENABLE_RTTI=ON", "-DLLVM_ENABLE_EH=ON", "-DLLVM_ENABLE_ASSERTIONS=OFF",
-        "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
+        "-DLLVM_INCLUDE_TESTS=" + ("ON" if include_tests else "OFF"),
+        "-DLLVM_INCLUDE_BENCHMARKS=OFF",
         "-DLLVM_ENABLE_WARNINGS=OFF", "-DLLVM_ENABLE_DIA_SDK=OFF",
         "-DLLVM_ENABLE_ZLIB=OFF", "-DLLVM_ENABLE_ZSTD=OFF",
         # These DLLs require a linker export file and a Windows driver
@@ -56,6 +57,10 @@ def configure(source, build, compiler, standard, opt):
         ])
         print(compiler, checksum(compiler), flush=True)
     env = dict(os.environ, CMAKE_NINJA_FORCE_RESPONSE_FILE="ON")
+    if compiler is None and include_tests:
+        # Support/JSONTest.cpp compares literal UTF-8 replacement characters
+        # with byte escapes. Use UTF-8 for both source and execution on cl.
+        env["CXXFLAGS"] = (env.get("CXXFLAGS", "") + " /utf-8").strip()
     subprocess.run(command, check=True, timeout=1200, env=env)
     cache = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
     if "LLVM_HAS_ATOMICS:INTERNAL=1" not in cache:
@@ -76,8 +81,11 @@ if __name__ == "__main__":
     parser.add_argument("--reference", action="store_true", help="configure a separate cl build")
     parser.add_argument("--standard", type=int, choices=(20, 23, 26), default=20)
     parser.add_argument("--opt", type=int, choices=(0, 2), default=0)
+    parser.add_argument("--include-tests", action="store_true",
+                        help="make the upstream LLVM unit test targets available")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("use an x64 Visual Studio developer shell on Windows")
     compiler = None if args.reference else (args.bin / "cfcpp.exe").resolve(strict=True)
-    configure(args.source.resolve(strict=True), args.build.resolve(), compiler, args.standard, args.opt)
+    configure(args.source.resolve(strict=True), args.build.resolve(), compiler,
+              args.standard, args.opt, args.include_tests)
