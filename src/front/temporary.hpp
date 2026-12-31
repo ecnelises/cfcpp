@@ -80,15 +80,16 @@ inline void check_member_binding(Variable *field, Expr init, const Loc &loc) {
          "E.ctor.temporary");
 }
 
-// Direct list initialization of an aggregate extends its reference
-// elements. Parenthesized reference elements expire at the end of the
-// full-expression. Only descend into the aggregate's own subobjects.
+// [class.temporary], [dcl.init.list] A parenthesized aggregate initializer
+// does not propagate lifetime extension into its arguments. Stop before
+// traversing subaggregates or the backing array of an initializer_list.
 template <class F> void binding_elements(Expr e, const F &visit) {
   if (e->kind == N::Construct && !e->fn && e->text == "temporary") {
     visit(0, false);
     return;
   }
-  if (e->kind != N::Init || !e->type || !e->type->aggregate())
+  if (e->kind != N::Init || !e->type || !e->type->aggregate() ||
+      e->text == "direct")
     return;
   for (size_t i = 0; i < e->children.size(); ++i) {
     if (!e->arg(i))
@@ -100,7 +101,7 @@ template <class F> void binding_elements(Expr e, const F &visit) {
     auto type = e->type->array() ? e->type->elem
                 : e->var         ? e->var->type
                                  : e->type->record->fields.at(i)->type;
-    if (type->ref() ? e->text != "direct" : type->aggregate())
+    if (type->ref() || type->aggregate())
       visit(i, type->ref());
   }
 }

@@ -9494,3 +9494,19 @@ support = "partial"
 positive = ["templates/unbound-friend-namespace-definition"]
 negative = ["diagnostics/unbound-friend-namespace-inner", "diagnostics/unbound-friend-namespace-reopened", "diagnostics/unbound-friend-namespace-prefix", "diagnostics/unbound-friend-namespace-inline", "diagnostics/unbound-friend-namespace-reverse", "diagnostics/unbound-friend-namespace-namespace-alias", "diagnostics/unbound-friend-namespace-completed"]
 boundary = ["templates/unbound-friend-namespace-local-alias", "templates/unbound-friend-namespace-nested", "templates/unbound-friend-namespace-sibling"]
+
+[aggregate-parenthesized-list-owner]
+clause = "dcl.init.list"
+claim = "End the lifetime of initializer_list backing arrays supplied to parenthesized aggregate elements at the end of the full-expression, keeping braced initialization and existing list objects distinct."
+support = "partial"
+positive = ["initialization/aggregate-paren-owner-typed", "initialization/aggregate-paren-owner-implicit", "initialization/aggregate-paren-owner-selected", "initialization/aggregate-paren-owner-alternate", "initialization/aggregate-paren-owner-multiple", "initialization/aggregate-paren-owner-qualified", "initialization/aggregate-paren-owner-base", "initialization/aggregate-paren-owner-reference", "initialization/aggregate-paren-owner-override", "initialization/aggregate-paren-owner-static", "initialization/aggregate-paren-owner-thread", "initialization/aggregate-paren-owner-exception", "initialization/aggregate-paren-owner-bound", "initialization/aggregate-paren-owner-destructor"]
+negative = ["diagnostics/aggregate-paren-owner-static-constant", "diagnostics/aggregate-paren-owner-typed-constant", "diagnostics/aggregate-paren-owner-read"]
+boundary = ["initialization/aggregate-paren-owner-braces", "initialization/aggregate-paren-owner-call", "initialization/aggregate-paren-owner-copy", "initialization/aggregate-paren-owner-empty", "initialization/aggregate-paren-owner-bound-braces", "initialization/aggregate-paren-owner-static-braces", "initialization/aggregate-paren-owner-thread-braces"]
+
+[aggregate-parenthesized-nested-owner]
+clause = "class.temporary"
+claim = "Determine cleanup and constant storage for temporaries bound within subaggregates used as arguments of a parenthesized initializer."
+support = "partial"
+positive = ["initialization/aggregate-paren-owner-nested", "initialization/aggregate-paren-owner-nested-list", "initialization/aggregate-paren-owner-mixed", "initialization/aggregate-paren-owner-array-rows", "initialization/aggregate-paren-owner-array-links", "initialization/aggregate-paren-owner-subobject", "initialization/aggregate-paren-owner-choice", "initialization/aggregate-paren-owner-deep", "initialization/aggregate-paren-owner-inner"]
+negative = ["diagnostics/aggregate-paren-owner-nested-constant", "diagnostics/aggregate-paren-owner-array-constant"]
+boundary = ["initialization/aggregate-paren-owner-array-braces", "initialization/aggregate-paren-owner-linked", "initialization/aggregate-paren-owner-same-expression", "initialization/aggregate-paren-owner-constant-copy", "initialization/aggregate-paren-owner-constant-array", "initialization/aggregate-paren-owner-constant-alias"]

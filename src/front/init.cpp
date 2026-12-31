@@ -534,7 +534,10 @@ Expr Parser::initialize(Ty type, Expr value, bool list_init) {
         elements.push_back(copy_initialize(type->elem, arg, list_init));
       }
       auto missing = type->count - int(elements.size());
-      auto result = ctx.make(N::Init, loc, type, std::move(elements));
+      // Keep the form of the initializer for the lifetime walk. Array
+      // elements can themselves contain reference members or lists.
+      auto result = ctx.make(N::Init, loc, type, std::move(elements),
+                             parens ? "direct" : "");
       if (missing && type->elem->aggregate()) {
         auto tail = parens ? default_initialize(type->elem, loc, true)
                            : convert(ctx.make(N::Init, loc), type->elem);
