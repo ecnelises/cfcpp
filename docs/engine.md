@@ -82,6 +82,15 @@ The disk adapter caches probes and reads for a driver invocation. It follows hos
 
 ## Source locations and cancellation
 
+`Loc::file` holds a `SourceName`. It shares immutable path storage with
+other locations in one input, including locations retained by template
+bodies. Each `#line` filename starts a new spelling. An imported token
+table owns one spelling per file index. Copy a location to retain it
+after the request. Use `loc.file.str()` for a reference to the underlying
+string, or assign a new string to replace that location's path. Embedding
+clients using the C++ interface must rebuild for this layout change.
+The JSON location fields and wire format are unchanged.
+
 Attach a `SourceMap` through `CompileRequest::sites`. After compilation, call `sites.annotate(json)` on a diagnostic or lifetime log from that request. Sites are numbered per compilation. Byte ranges are zero-based and half-open in the original file including BOM and CRLF bytes. Editor positions use zero-based lines and UTF-16 code units, excluding an initial BOM. A presumed location from `#line` remains separate. Ordinary macro substitutions also report spelling locations. Synthetic instructions, imported interfaces and some lexical errors have no site. Annotate before reusing the map.
 
 A `CancelCheck` callback can stop preprocessing, parsing, constexpr evaluation, lowering and VM execution. Attach it through `CompileRequest::cancel` or `RunOptions::cancel`. A true return unwinds the request with `E.cancelled` and the current stage. Polling is cooperative and does not guarantee an upper bound on latency inside every operation.

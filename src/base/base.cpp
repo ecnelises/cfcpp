@@ -2,13 +2,14 @@
 
 namespace cf {
 Json Loc::json() const {
-  Json data{{"file", file}, {"line", line}, {"column", column}};
+  Json data{{"file", file.str()}, {"line", line}, {"column", column}};
   if (site)
     data["site_id"] = site;
   return data;
 }
 string Loc::str() const {
-  return file + (line ? ":" + to_string(line) + ":" + to_string(column) : "");
+  return file.str() +
+         (line ? ":" + to_string(line) + ":" + to_string(column) : "");
 }
 Json Error::json() const {
   Json result = {{"severity", "error"},

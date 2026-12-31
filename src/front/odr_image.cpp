@@ -7,7 +7,7 @@ namespace cf::front {
 namespace {
 // Source-map site numbers are local to a compiler invocation.
 Json location(const Loc &loc) {
-  return {{"file", loc.file}, {"line", loc.line}, {"column", loc.column}};
+  return {{"file", loc.file.str()}, {"line", loc.line}, {"column", loc.column}};
 }
 
 int natural(const Json &value) {

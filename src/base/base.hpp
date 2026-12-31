@@ -2,6 +2,7 @@
 #include "base/json.hpp"
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -14,8 +15,36 @@ using std::string;
 using std::string_view;
 using std::to_string;
 using std::vector;
+
+// A location may outlive the lexer, a module image and its original request.
+// Keep a single owned spelling per input or #line change, with value
+// comparison across independently parsed units.
+class SourceName {
+  std::shared_ptr<const string> name;
+
+public:
+  SourceName() = default;
+  SourceName(string path)
+      : name(std::make_shared<const string>(std::move(path))) {}
+  SourceName(const char *path) : SourceName(string(path)) {}
+  const string &str() const {
+    if (name)
+      return *name;
+    static const string empty;
+    return empty;
+  }
+  operator const string &() const { return str(); }
+  bool empty() const { return !name || name->empty(); }
+  bool operator==(const SourceName &other) const {
+    return name == other.name || str() == other.str();
+  }
+  bool operator==(const string &other) const { return str() == other; }
+  bool operator==(const char *other) const { return str() == other; }
+  bool operator<(const SourceName &other) const { return str() < other.str(); }
+};
+
 struct Loc {
-  string file;
+  SourceName file;
   int line = 0;
   int column = 0;
   unsigned site = 0;

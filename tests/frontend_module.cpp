@@ -25,6 +25,32 @@ int main() {
   expect(preprocessed.text().find("42") != std::string::npos,
          "preprocessor should expand ANS macro to 42");
 
+  // Retain a location after all preprocessing state and source bytes die.
+  Loc retained;
+  {
+    MemoryProject mapped(
+        {{"physical.cpp",
+          "int first;\n#line 30 \"logical.hpp\"\nint second;\n"
+          "#line 70\nint third;\n#line 9 \"\"\nint fourth;\n"}});
+    CompileRequest request{mapped, {"physical.cpp"}};
+    front::Preprocessor engine(request);
+    auto tokens = engine.run("physical.cpp").parser_tokens();
+    expect(tokens.size() >= 12 && tokens[0].loc.file == "physical.cpp" &&
+               &tokens[0].loc.file.str() == &tokens[1].loc.file.str(),
+           "physical token locations should share the input spelling");
+    retained = tokens[4].loc;
+    expect(retained.file == "logical.hpp" && retained.line == 30 &&
+               retained.column == 5 && tokens[7].loc.line == 70 &&
+               &tokens[7].loc.file.str() == &retained.file.str() &&
+               tokens[10].loc.file.empty() && tokens[10].loc.line == 9,
+           "#line should change only the requested parts of the location");
+    tokens[4].loc.file = "other.cpp";
+  }
+  SourceName independent("logical.hpp");
+  expect(retained.file == independent && retained.str() == "logical.hpp:30:5" &&
+             retained.json().at("file").str() == "logical.hpp",
+         "diagnostics must own their paths and compare them by value");
+
   // 2. P1689 dependency scanning through cfcpp.front:pp.
   MemoryProject scan_project(
       {{"api.cppm", "export module api;\nexport int val() { return 42; }\n"},

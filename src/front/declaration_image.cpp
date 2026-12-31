@@ -242,8 +242,8 @@ Loc site(const Json &row, string_view key = "location") {
   auto &value = row.at(key);
   Loc loc{value.at("file").str(), value.at("line").integer(),
           value.at("column").integer()};
-  require(!loc.file.empty() && !loc.file.contains('\0') && loc.line >= 0 &&
-          loc.column >= 0);
+  require(!loc.file.empty() && !loc.file.str().contains('\0') &&
+          loc.line >= 0 && loc.column >= 0);
   return loc;
 }
 

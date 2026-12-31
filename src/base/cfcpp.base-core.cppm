@@ -18,6 +18,7 @@ using ::cf::quote;
 using ::cf::read_utf8;
 using ::cf::require_input;
 using ::cf::Result;
+using ::cf::SourceName;
 using ::cf::Target;
 using ::cf::targets;
 using ::cf::unhex;

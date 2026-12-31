@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <optional>
 
 namespace cf::front {
 namespace {
@@ -404,7 +405,9 @@ void Preprocessor::file(const fs::path &path, string_view source) {
                          std::make_move_iterator(out.end()));
     pending.clear();
   };
-  string presumed = path.string();
+  // The lexer already shares the physical name. Override it only after an
+  // explicit #line filename, which may itself be empty.
+  std::optional<SourceName> presumed;
   int64_t adjust = 0;
   for (size_t begin = 0; begin < ts.size();) {
     poll(opt.cancel, "preprocess");
@@ -413,7 +416,8 @@ void Preprocessor::file(const fs::path &path, string_view source) {
       ++end;
     int64_t next = int64_t(ts[end < ts.size() ? end : begin].loc.line) + 1;
     for (size_t i = begin; i < std::min(ts.size(), end + 1); ++i) {
-      ts[i].loc.file = presumed;
+      if (presumed)
+        ts[i].loc.file = *presumed;
       auto line = ts[i].loc.line + adjust;
       if (!std::in_range<int>(line))
         bad(ts[i].loc, "line number overflow");
@@ -525,7 +529,7 @@ void Preprocessor::file(const fs::path &path, string_view source) {
         if (line.size() == 2) {
           if (line[1].kind != Kind::String)
             bad(loc, "invalid #line file name");
-          presumed = decode(line[1], opt.dialect).bytes;
+          presumed.emplace(decode(line[1], opt.dialect).bytes);
         }
       } else
         bad(loc, "unknown directive #" + op);

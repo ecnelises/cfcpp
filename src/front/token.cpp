@@ -157,7 +157,8 @@ uint32_t numeric_escape(string_view s, size_t &p, const Loc &loc, Dialect d,
   return value;
 }
 struct Source {
-  string file, raw, text;
+  SourceName file;
+  string raw, text;
   struct Point {
     int line, column;
     size_t offset;

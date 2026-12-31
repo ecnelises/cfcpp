@@ -33,7 +33,7 @@ Json freeze(const ModuleUnit &unit, size_t limit) {
     const auto &t = unit.tokens[i];
     auto [it, added] = ids[t.loc.file].emplace(t.inclusion, int(files.size()));
     if (added)
-      files.push_back(t.loc.file);
+      files.push_back(t.loc.file.str());
     Json::Array row{int(t.kind), t.text,       it->second,
                     t.loc.line,  t.loc.column, t.space};
     if (t.packing)
@@ -86,7 +86,9 @@ ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
       fail(loc, "invalid header unit identity", "E.module.image");
     unit.name = name;
   }
-  auto &files = stored.at("files").array();
+  vector<SourceName> files;
+  for (auto &path : stored.at("files").array())
+    files.emplace_back(path.str());
   auto &tokens = stored.at("tokens").array();
   unit.tokens.reserve(tokens.size());
   for (auto &entry : tokens) {
@@ -102,7 +104,7 @@ ModuleUnit thaw(const Json &stored, Loc loc, const Dialect &dialect) {
       fail(loc, "invalid module token or source location", "E.module.image");
     unit.tokens.push_back({Kind(kind),
                            row[1].str(),
-                           {files[file].str(), line, column},
+                           {files[file], line, column},
                            row[5].boolean()});
     unit.tokens.back().inclusion = unsigned(file);
     if (row.size() == 7)

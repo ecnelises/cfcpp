@@ -2572,7 +2572,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                                       : "new";
       auto fallback = [&](const Function &op) {
         return !ctx.opt.resources.empty() &&
-               fs::path(op.loc.file) ==
+               fs::path(op.loc.file.str()) ==
                    (ctx.opt.resources / "c++/include" / header)
                        .lexically_normal();
       };

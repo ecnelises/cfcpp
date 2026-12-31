@@ -122,7 +122,7 @@ fs::path header_path(const CompileRequest &opt, const ModuleDirective &d) {
   auto name = d.name.substr(1, d.name.size() - 2);
   auto paths = header_search(opt);
   if (d.lookup == "include-quote")
-    paths.insert(paths.begin(), fs::path(d.loc.file).parent_path());
+    paths.insert(paths.begin(), fs::path(d.loc.file.str()).parent_path());
   for (auto &directory : paths) {
     auto path = directory / name;
     if (opt.project.contains(path))

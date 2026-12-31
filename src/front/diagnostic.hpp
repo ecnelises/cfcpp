@@ -43,7 +43,7 @@ inline bool is_library_location(const Loc &where,
     auto prefix =
         (options.resources / directory).lexically_normal().generic_string() +
         "/";
-    return fs::path(where.file).generic_string().starts_with(prefix);
+    return fs::path(where.file.str()).generic_string().starts_with(prefix);
   };
   return in("c++/include") || in("runtime/include");
 }

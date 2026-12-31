@@ -15,8 +15,8 @@ Record &Parser::begin_closure(const Loc &loc, string_view identity) {
   // and a declaration-order ordinal independent of the rest of the unit.
   string context = fn ? fn->symbol : hex_bytes(scope_name());
   if (!fn || fn->unit_local())
-    context += "_" + hex_bytes(loc.file) + "_" + to_string(loc.line) + "_" +
-               to_string(loc.column);
+    context += "_" + hex_bytes(loc.file.str()) + "_" + to_string(loc.line) +
+               "_" + to_string(loc.column);
   if (!identity.empty())
     context += "_" + hex_bytes(identity);
   int occurrence = 0;

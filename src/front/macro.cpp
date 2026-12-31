@@ -347,7 +347,7 @@ Preprocessor::Replacement Preprocessor::rescan(std::deque<ScanToken> todo,
     if (builtin && !t.text.starts_with("__has_")) {
       if (t.is("__FILE__")) {
         t.kind = Kind::String;
-        t.text = string_literal(t.loc.file);
+        t.text = string_literal(t.loc.file.str());
       } else if (t.is("__DATE__") || t.is("__TIME__")) {
         t.kind = Kind::String;
         auto &value = t.is("__DATE__") ? date : time;
