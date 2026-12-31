@@ -1474,13 +1474,30 @@ bool Parser::decl_start(bool parameter) const {
         } else
           break;
       }
-      if (!peek(next).id() || is("this", next) || is("true", next) ||
-          is("false", next) || is("nullptr", next))
+      if (!peek(next).id() ||
+          (keyword(peek(next).text) && !is("operator", next)))
         return false;
       ++next;
       while (true) {
-        while (is("(", next) || is("[", next))
-          next = past_group(next);
+        while (is("(", next) || is("[", next)) {
+          auto after = past_group(next);
+          // Inside a grouped declarator a function suffix must be a
+          // parameter clause. Once the group closes, T(x)(1) can instead
+          // be a direct initializer of x.
+          if (groups && is("(", next) && !is(")", next + 1) &&
+              !is("...", next + 1) && after > next + 1) {
+            Parser probe(ctx, Tokens(tokens.begin() + pos + next + 1,
+                                     tokens.begin() + pos + after));
+            probe.scopes = scopes;
+            probe.owner = owner;
+            probe.fn = fn;
+            probe.ns = ns;
+            probe.template_depth = template_depth;
+            if (!probe.parameter_clause())
+              return false;
+          }
+          next = after;
+        }
         if (!groups)
           break;
         if (!is(")", next))

@@ -678,19 +678,29 @@ bool Parser::parameter_clause(const Template *head) {
     return (!op.is("=") && precedence(op.text) >= 2) || op.is(".") ||
            op.is("++") || op.is("--");
   };
-  bool conversion = false, placeholder = false;
-  int angles = 0, brackets = 0, nested = 0;
+  // A nested functional conversion can rule out a declaration just
+  // as the outer one can. Scan declarator groups without recursing,
+  // but keep non-declarator operands (e.g. decltype) opaque.
+  vector<char> placeholders;
+  bool placeholder = false;
+  int angles = 0, brackets = 0;
   for (size_t i = 0; pos + i < tokens.size(); ++i) {
     const auto &t = peek(i);
-    if (!nested && !angles && !brackets && t.is("auto"))
+    if (!angles && !brackets && t.is("auto"))
       placeholder = true;
     if (t.is("(")) {
-      if (!nested)
-        conversion = !angles && !brackets && i && !peek(i - 1).is("decltype") &&
-                     !peek(i - 1).is("alignas") &&
-                     !peek(i - 1).is("noexcept") &&
-                     !type_transform(peek(i - 1));
-      if (!nested && conversion) {
+      if (angles || brackets || !i || peek(i - 1).is("decltype") ||
+          peek(i - 1).is("alignas") || peek(i - 1).is("noexcept") ||
+          type_transform(peek(i - 1))) {
+        size_t depth = 1;
+        while (depth && pos + ++i < tokens.size()) {
+          if (peek(i).is("("))
+            ++depth;
+          else if (peek(i).is(")"))
+            --depth;
+        }
+        continue;
+      }
         const auto &next = peek(i + 1);
         // T(a,b) can declare a parameter of function type only
         // when a itself starts a parameter declaration. T(a)
@@ -711,20 +721,24 @@ bool Parser::parameter_clause(const Template *head) {
             next.kind == Kind::Character || next.is("true") ||
             next.is("false") || next.is("nullptr") || next.is("{") ||
             next.is("-") || next.is("+") || next.is("!") || next.is("~") ||
-            next.is("sizeof") || next.is("alignof") || next.is("this") ||
-            next.is("static_cast") || next.is("reinterpret_cast") ||
-            next.is("const_cast") || next.is("dynamic_cast"))
+            next.is("sizeof") || next.is("alignof") || next.is("noexcept") ||
+            next.is("this") || next.is("static_cast") ||
+            next.is("reinterpret_cast") || next.is("const_cast") ||
+            next.is("dynamic_cast"))
           return false;
-      }
-      ++nested;
+        placeholders.push_back(placeholder);
+        placeholder = false;
     } else if (t.is(")")) {
-      if (!nested)
+      if (placeholders.empty())
         break;
-      --nested;
-      if (!nested && conversion &&
-          (operation(i + 1) || (!placeholder && peek(i + 1).is("->"))))
+      placeholder = placeholders.back();
+      placeholders.pop_back();
+      const auto &next = peek(i + 1);
+      if (operation(i + 1) || (!placeholder && next.is("->")) ||
+          next.kind == Kind::Number || next.kind == Kind::Character ||
+          next.kind == Kind::String)
         return false;
-    } else if (!nested) {
+    } else {
       if (t.is("["))
         ++brackets;
       if (t.is("]"))
@@ -767,7 +781,7 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
   // following initializer, parameter list or array bound is parsed.
   // Parse T(x)(42) just like T x(42), not as a pointer to a function.
   size_t wrappers = 0;
-  if (!abstract && !parameter) {
+  if (!abstract) {
     while (is("(", wrappers))
       ++wrappers;
     if (wrappers) {
@@ -781,21 +795,22 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
       for (size_t i = 0; i < wrappers; ++i)
         if (!is(")", next + 1 + i))
           wrappers = 0;
+      // Only a non-type name can be a parenthesized parameter name.
+      // Preserve the function-type interpretation of R (T) for a type T.
+      if (parameter && wrappers) {
+        pos += wrappers;
+        bool type = type_start();
+        pos -= wrappers;
+        if (type)
+          wrappers = 0;
+      }
     }
   }
   bool paren =
       !wrappers && is("(") &&
       (is("*", 1) || is("&", 1) || is("&&", 1) || starts_member_pointer(1) ||
-       (windows && is("__vectorcall", 1)) ||
-       (!abstract && !parameter && is("(", 1)));
-  // A parameter can have a parenthesized name. Prefer a parameter
-  // type-list if the identifier is itself a type ([dcl.ambig.res]).
-  if (!paren && parameter && !abstract && is("(") && peek(1).id() &&
-      is(")", 2)) {
-    ++pos;
-    paren = !type_start();
-    --pos;
-  }
+       (windows && is("__vectorcall", 1)) || is("(", 1) ||
+       (!abstract && !parameter && peek(1).id() && (is("(", 2) || is("[", 2))));
   size_t open = pos;
   pos += wrappers;
   if (paren) {

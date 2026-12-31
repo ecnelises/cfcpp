@@ -215,7 +215,7 @@ Expr Parser::string_value() {
 // A type name alone does not distinguish a cast from the beginning of a
 // parenthesized expression, e.g. (Widget{1}, Widget{2}). Prefer the type-id
 // interpretation only when it consumes the complete operand.
-Ty Parser::enclosed_type() {
+Ty Parser::enclosed_type(bool cast) {
   if (!type_start())
     return nullptr;
   // A functional conversion such as (int(n) + 1) first looks like a
@@ -231,9 +231,30 @@ Ty Parser::enclosed_type() {
   auto prefix = std::exchange(annotations, {});
   auto trace = ctx.opt.semantics;
   auto first = trace ? trace->checkpoint() : 0;
+  // [dcl.ambig.res] A type-id takes precedence only if it can be
+  // followed by the operand of a cast. (T())+n can be a cast to a
+  // function type (and is ill-formed), while (T()).m must be parsed
+  // as an expression. Other contexts such as sizeof accept a type-id
+  // without a following operand.
+  auto cast_operand = [&] {
+    size_t i = 1;
+    while (is("++", i) || is("--", i))
+      ++i;
+    const auto &next = peek(i);
+    if (next.is("("))
+      return !is(")", i + 1);
+    if (next.is("["))
+      return peek(i + 1).id() || is("]", i + 1) || is("=", i + 1) ||
+             is("&", i + 1) || is("*", i + 1) || is("...", i + 1);
+    return next.id() || next.kind == Kind::Number ||
+           next.kind == Kind::Character || next.kind == Kind::String ||
+           next.is("::") || next.is("*") || next.is("&") || next.is("+") ||
+           next.is("-") || next.is("~") || next.is("!") || next.is("^^") ||
+           next.is("[:");
+  };
   try {
     auto type = type_id();
-    if (is(")")) {
+    if (is(")") && (!cast || cast_operand())) {
       annotations = std::move(prefix);
       return type;
     }
@@ -383,7 +404,7 @@ Expr Parser::prefix() {
   if (is("(")) {
     ++pos;
     auto begin = pos;
-    if (auto type = enclosed_type()) {
+    if (auto type = enclosed_type(true)) {
       CastTarget cast(fixed_type_tokens(begin, pos));
       need(")");
       require_destructor(type, t.loc);

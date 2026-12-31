@@ -419,7 +419,7 @@ class Parser {
   Ty specifiers(Spec &spec, SpecifierUse use = SpecifierUse::Type,
                 bool name_only = false, LookupKind kind = LookupKind::Ordinary);
   Ty type_id(bool name_only = false, SpecifierUse use = SpecifierUse::Type);
-  Ty enclosed_type();
+  Ty enclosed_type(bool cast = false);
   int alignment_specifier(const Loc &loc);
   void windows_declspec(Spec &spec, bool class_head = false,
                         bool dependent = false);

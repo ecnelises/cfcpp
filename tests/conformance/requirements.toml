@@ -9518,3 +9518,26 @@ support = "partial"
 positive = ["language/conversion-void-empty", "language/conversion-void-empty-list", "language/conversion-void-alias", "language/conversion-void-qualified", "language/conversion-void-const", "language/conversion-void-volatile", "language/conversion-void-comma", "language/conversion-void-true", "language/conversion-void-false", "language/conversion-void-return", "language/conversion-void-constant", "language/conversion-void-iteration", "language/conversion-void-throw", "language/conversion-void-unwind", "language/conversion-void-generic", "language/conversion-void-generic-list", "language/conversion-void-pack", "language/conversion-void-braced-pack", "language/conversion-void-nested"]
 negative = ["diagnostics/conversion-void-assign", "diagnostics/conversion-void-bind", "diagnostics/conversion-void-two", "diagnostics/conversion-void-element", "diagnostics/conversion-void-void-element", "diagnostics/conversion-void-nested-element", "diagnostics/conversion-void-untyped", "diagnostics/conversion-void-nested-braces", "diagnostics/conversion-void-nonvoid"]
 boundary = ["language/conversion-void-discard", "language/conversion-void-bound", "language/conversion-void-noexcept", "language/conversion-void-side-effect", "language/conversion-void-aggregate"]
+
+[declarator-nested-initializer]
+clause = "dcl.ambig.res"
+claim = "Inspect nested conversions in a parenthesized initializer while preserving the declaration reading of function types, pointer operators and parenthesized parameter names."
+support = "partial"
+positive = ["language/declarator-group-braces", "language/declarator-group-value", "language/declarator-group-grouped", "language/declarator-group-unary", "language/declarator-group-conditional", "language/declarator-group-arithmetic", "language/declarator-group-call", "language/declarator-group-cast", "language/declarator-group-decltype", "language/declarator-group-lambda", "language/declarator-group-template", "language/declarator-group-sequence", "language/declarator-group-parameter", "language/declarator-group-parameter-array", "language/declarator-group-parameter-type", "language/declarator-group-parameter-function"]
+negative = ["diagnostics/declarator-group-function-member", "diagnostics/declarator-group-arity"]
+boundary = ["language/declarator-group-function", "language/declarator-group-nested-function", "language/declarator-group-template-argument", "language/declarator-group-array-bound", "language/declarator-group-noexcept"]
+
+[block-grouped-declarator]
+clause = "stmt.ambig"
+claim = "Classify functional conversions in a statement using the complete grouped declarator and its suffixes."
+support = "partial"
+positive = ["language/declarator-group-declaration", "language/declarator-group-double-declaration", "language/declarator-group-named-declaration", "language/declarator-group-array", "language/declarator-group-decltype-bound", "language/declarator-group-callback", "language/declarator-group-default", "language/declarator-group-function-decltype", "language/declarator-group-argument", "language/declarator-group-binary", "language/declarator-group-discarded", "language/declarator-group-projection", "language/declarator-group-subscript"]
+boundary = ["language/declarator-group-direct", "language/declarator-group-empty-declaration", "language/declarator-group-adjusted-declaration", "language/declarator-group-variadic"]
+
+[cast-function-or-temporary]
+clause = "expr.cast"
+claim = "Require an operand when interpreting parentheses as a cast to a function type, retaining the type-id reading when both parses are possible."
+support = "partial"
+positive = ["language/declarator-group-compare", "language/declarator-group-void", "language/declarator-group-repeated", "language/declarator-group-field", "language/declarator-group-invoke", "language/declarator-group-increment", "language/declarator-group-logical", "language/declarator-group-shift", "language/declarator-group-condition", "language/declarator-group-alternate", "language/declarator-group-alias", "language/declarator-group-decltype-value", "language/declarator-group-sizeof-value"]
+negative = ["diagnostics/declarator-group-unary-cast", "diagnostics/declarator-group-pointer-cast", "diagnostics/declarator-group-single-argument", "diagnostics/declarator-group-sizeof-function", "diagnostics/declarator-group-preincrement"]
+boundary = ["language/declarator-group-function-pointer", "language/declarator-group-indirection", "language/declarator-group-reference"]
