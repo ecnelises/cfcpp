@@ -358,6 +358,41 @@ void Parser::attributes(DeclarationAttributes *declaration,
 }
 void Parser::skip_statement() {
   Depth guard(*this);
+  // Labels and attributes belong to the following statement. In a
+  // discarded arm, stopping at the first semicolon of a labelled if
+  // would leave its else to be parsed by the enclosing if constexpr.
+  for (;;) {
+    if (is("[") && is("[", 1)) {
+      group("[", "]");
+      continue;
+    }
+    if (take("case")) {
+      unsigned conditional = 0;
+      while (conditional || !is(":")) {
+        if (is("("))
+          group("(", ")");
+        else if (is("["))
+          group("[", "]");
+        else if (is("{"))
+          group("{", "}");
+        else if (take("?"))
+          ++conditional;
+        else if (take(":"))
+          --conditional;
+        else if (is(";") || is("}"))
+          error("expected ':' after case");
+        else
+          pop();
+      }
+      need(":");
+      continue;
+    }
+    if (peek().id() && is(":", 1)) {
+      pos += 2;
+      continue;
+    }
+    break;
+  }
   if (is("{")) {
     group("{", "}");
     return;
@@ -383,6 +418,13 @@ void Parser::skip_statement() {
     skip_statement();
     if (take("else"))
       skip_statement();
+    return;
+  }
+  if (take("do")) {
+    skip_statement();
+    need("while");
+    group("(", ")");
+    need(";");
     return;
   }
   if (is("template") && is("for", 1))
