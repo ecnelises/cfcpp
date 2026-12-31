@@ -1521,6 +1521,12 @@ void Parser::check_definition_names(const Template &def,
       bool saw_auto = false, saw_type = false, fixed_type = false;
       while (k < body_end && is_qualifier(def.body[k].text))
         ++k;
+      bool explicit_type = k < body_end && def.body[k].is("typename");
+      if (explicit_type) {
+        ++k;
+        if (k < body_end && def.body[k].is("::"))
+          ++k;
+      }
       if (k < body_end && def.body[k].is("decltype") && k + 1 < body_end &&
           def.body[k + 1].is("(")) {
         k = match_delim(k + 1, "(", ")");
@@ -1543,22 +1549,8 @@ void Parser::check_definition_names(const Template &def,
         }
         k = skip_nested_type_tail(k);
         saw_type = true;
-      } else if (k < body_end && def.body[k].is("typename")) {
-        ++k;
-        if (k < body_end && def.body[k].is("::"))
-          ++k;
-        if (k < body_end && def.body[k].is("[:")) {
-          auto end = match_delim(k, "[:", ":]");
-          k = end < body_end ? end + 1 : body_end;
-          if (k < body_end && def.body[k].is("<")) {
-            size_t after = skip_angles(k);
-            if (after != k)
-              k = after;
-          }
-          k = skip_nested_type_tail(k);
-          saw_type = true;
-        } else if (k < body_end && def.body[k].id() &&
-                   !keyword(def.body[k].text)) {
+      } else if (explicit_type) {
+        if (k < body_end && def.body[k].id() && !keyword(def.body[k].text)) {
           ++k;
           k = skip_pack_index(k);
           if (k < body_end && def.body[k].is("<")) {

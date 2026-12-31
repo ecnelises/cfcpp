@@ -36,7 +36,25 @@ Result<Ty> TypeSystem::decltype_of(Expr e, const Loc &loc) {
   return ref(e->type, e->xvalue);
 }
 
-Ty Parser::decltype_specifier() {
+namespace {
+// [temp.dep.type] Preserve the operand's type dependence before
+// decltype replaces a dependent expression with its substituted type.
+// In particular a cast can make the type independent of its operand.
+bool dependent_operand(Expr value) {
+  if (!value)
+    return false;
+  if (value->type_dependence != TypeDependence::Infer)
+    return value->type_dependence == TypeDependence::Dependent;
+  if (value->kind == N::Name && value->var) {
+    auto &var = *value->var;
+    return !var.nondependent_type &&
+           (var.storage == Storage::Parameter || var.storage == Storage::Local);
+  }
+  return std::ranges::any_of(value->children, dependent_operand);
+}
+} // namespace
+
+Ty Parser::decltype_specifier(bool *dependent) {
   need("decltype");
   Ty t = nullptr;
   need("(");
@@ -48,6 +66,8 @@ Ty Parser::decltype_specifier() {
     Expr e = undeduced_address(expression());
     --unevaluated;
     t = require_input(ty.decltype_of(e, e->loc));
+    if (dependent)
+      *dependent = definition_epoch() && dependent_operand(e);
   }
   need(")");
   return t;

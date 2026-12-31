@@ -9962,3 +9962,37 @@ claim = "Instantiate make_integer_sequence through a private alias bound to a te
 support = "partial"
 positive = ["library/bound-template-sequence", "library/bound-template-sequence-member", "library/bound-template-sequence-long"]
 boundary = ["library/bound-template-sequence-empty", "library/bound-template-sequence-bool"]
+
+[dependent-decltype-qualifier]
+clause = "temp.dep.type"
+claim = "Preserve type dependence through decltype in a nested-name-specifier and require typename in a local simple-declaration."
+support = "partial"
+positive = ["templates/dependent-qualifier-parameter", "templates/dependent-qualifier-using", "templates/dependent-qualifier-rebind", "templates/dependent-qualifier-construction", "templates/dependent-qualifier-local", "templates/dependent-qualifier-auto", "templates/dependent-qualifier-nested", "templates/dependent-qualifier-cast", "templates/dependent-qualifier-c-style", "templates/dependent-qualifier-call"]
+negative = ["diagnostics/dependent-qualifier-no-typename", "diagnostics/dependent-qualifier-rebind-no-typename", "diagnostics/dependent-qualifier-temporary-no-typename", "diagnostics/dependent-qualifier-local-no-typename", "diagnostics/dependent-qualifier-auto-no-typename", "diagnostics/dependent-qualifier-nested-no-typename", "diagnostics/dependent-qualifier-cast-no-typename", "diagnostics/dependent-qualifier-call-no-typename", "diagnostics/dependent-qualifier-member-no-typename"]
+boundary = ["templates/dependent-qualifier-fixed-call", "templates/dependent-qualifier-fixed-temporary", "templates/dependent-qualifier-fixed-parameter", "templates/dependent-qualifier-fixed-local", "templates/dependent-qualifier-fixed-auto"]
+
+[dependent-decltype-local-declaration]
+clause = "dcl.type.decltype"
+claim = "Parse local declarators and initializers following a typename-specifier qualified by decltype."
+support = "partial"
+positive = ["templates/dependent-qualifier-direct", "templates/dependent-qualifier-list", "templates/dependent-qualifier-const", "templates/dependent-qualifier-typedef", "templates/dependent-qualifier-lambda", "templates/dependent-qualifier-generic-lambda"]
+negative = ["diagnostics/dependent-qualifier-initializer"]
+boundary = ["templates/dependent-qualifier-class-member", "templates/dependent-qualifier-cast-target"]
+
+[dependent-pack-index-qualifier]
+clause = "dcl.type.pack.index"
+years = [26]
+claim = "Apply type-only context rules to nested names qualified by a pack-index-specifier."
+support = "partial"
+positive = ["templates/dependent-qualifier-pack", "templates/dependent-qualifier-pack-using", "templates/dependent-qualifier-pack-rebind", "templates/dependent-qualifier-pack-expression", "templates/dependent-qualifier-pack-cast", "templates/dependent-qualifier-pack-constant", "templates/dependent-qualifier-pack-direct", "templates/dependent-qualifier-pack-alias"]
+negative = ["diagnostics/dependent-qualifier-pack-no-typename", "diagnostics/dependent-qualifier-pack-rebind-no-typename", "diagnostics/dependent-qualifier-pack-pair-no-typename", "diagnostics/dependent-qualifier-pack-size-no-typename", "diagnostics/dependent-qualifier-pack-alias-no-typename", "diagnostics/dependent-qualifier-pack-constant-no-typename"]
+boundary = ["templates/dependent-qualifier-pack-requirement"]
+
+[dependent-splice-qualifier]
+clause = "basic.splice"
+years = [26]
+claim = "Distinguish a dependent reflection splice from a fixed type splice when qualifying local declarations."
+support = "partial"
+positive = ["templates/dependent-qualifier-splice", "templates/dependent-qualifier-splice-pack", "templates/dependent-qualifier-splice-rebind", "templates/dependent-qualifier-splice-cast", "templates/dependent-qualifier-splice-using"]
+negative = ["diagnostics/dependent-qualifier-splice-no-typename", "diagnostics/dependent-qualifier-splice-rebind-no-typename", "diagnostics/dependent-qualifier-splice-pack-no-typename", "diagnostics/dependent-qualifier-splice-alias-no-typename"]
+boundary = ["templates/dependent-qualifier-splice-fixed", "templates/dependent-qualifier-splice-requirement"]

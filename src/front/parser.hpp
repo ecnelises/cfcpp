@@ -921,7 +921,7 @@ class Parser {
                       TemplateInstance *instance = nullptr,
                       bool completing = false,
                       Instantiation kind = Instantiation::Implicit);
-  Ty decltype_specifier();
+  Ty decltype_specifier(bool *dependent = nullptr);
   size_t following_scope(size_t first) const;
   bool followed_by_scope() const { return following_scope(0) != 0; }
   Ty transform();

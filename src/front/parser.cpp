@@ -752,6 +752,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
   } else {
     name = take("::") ? "::" : "";
     if (is("template") && is("[:", 1)) {
+      auto first = pos;
       auto where = peek().loc;
       ++pos;
       auto id = splice();
@@ -768,11 +769,14 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       if ((is("::") && is("*", 1)) || !take("::"))
         return anchor(type->plain->name);
       context = type;
+      if (checking_type)
+        dependent_scope = !fixed_type_tokens(first, pos - 1);
       if (qualifier)
         qualifier->type = type;
       name = anchor(type->plain->name) + "::";
       template_prefix();
     } else if (is("[:")) {
+      auto first = pos;
       auto where = peek().loc;
       auto id = splice();
       auto &r = reflections(ctx).get(id, where);
@@ -784,6 +788,10 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
         return anchor(r.name);
       name = r.name.empty() ? "::" : anchor(r.name) + "::";
       need("::");
+      // The reflection resolves to a concrete class on substitution.
+      // Preserve dependence of the written splice for the terminal id.
+      if (checking_type && r.represents_type())
+        dependent_scope = !fixed_type_tokens(first, pos - 1);
       if (r.represents_type())
         context = r.type;
       if (qualifier && r.represents_type())
@@ -791,7 +799,8 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       template_prefix();
     } else if (is("decltype")) {
       auto where = peek().loc;
-      auto type = decltype_specifier();
+      auto type =
+          decltype_specifier(checking_type ? &dependent_scope : nullptr);
       complete_class(type, where);
       if (!type->object() && type->k != K::Enum)
         diagnostic(where, "decltype does not name a class or enumeration",

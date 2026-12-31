@@ -57,7 +57,8 @@ template <class... Ts> constexpr int local_decls() {
   Ts...[2] a = 2;
   Ts...[2] *pa = &a;
   typename Ts...[1]::type b = 3;
-  Ts...[1]::type c = 4;
+  using Element = Ts...[1]::type;
+  Element c = 4;
   typename Ts...[1]::template Rebind<int> r{5};
   return *pa + b + c + r.val;
 }
@@ -88,8 +89,8 @@ template <class... Ts> constexpr int explicit_dtor() {
 }
 
 template <class T> constexpr int decltype_and_splice(T t) {
-  decltype(t)::type x = 1;
-  [:^^T:]::type y = 2;
+  typename decltype(t)::type x = 1;
+  typename [:^^T:]::type y = 2;
   auto mp = &[:^^B:]::field;
   int [:^^B:]::*mq = &[:^^B:]::field;
   B b;
