@@ -176,12 +176,18 @@ void simplify(Function &f, int level) {
   vector<bool> local(types.size());
   vector<Type> access(types.size(), Void);
   vector<int> sizes(types.size());
-  for (auto &x : f.code)
+  bool across_blocks = level >= 2;
+  vector<int> single_store(types.size(), -1);
+  for (const auto &x : f.code) {
+    if (x.op == SaveContext)
+      across_blocks = false;
     if (x.op == Alloc) {
       local[x.dst] = true;
       sizes[x.dst] = int(x.imm);
     }
-  for (auto &x : f.code)
+  }
+  for (int i = 0; i < int(f.code.size()); ++i) {
+    const auto &x = f.code[i];
     for (size_t j = 0; j < x.args.size(); ++j) {
       int r = x.args[j];
       if (!local[r])
@@ -194,7 +200,25 @@ void simplify(Function &f, int level) {
       if ((access[r] != Void && access[r] != t) || size(t) != sizes[r])
         local[r] = false;
       access[r] = t;
+      if (x.op == Store)
+        single_store[r] = single_store[r] == -1 ? i : -2;
     }
+  }
+  // A single store to a private scalar can supply loads in dominated
+  // blocks, even across calls and back edges. A saved context may resume
+  // with different stack contents, outside the ordinary control-flow graph.
+  std::optional<Graph> graph;
+  auto reaching_value = [&](int r, size_t use) {
+    int site = single_store[r];
+    if (!across_blocks || site < 0)
+      return 0;
+    if (!graph)
+      graph.emplace(f);
+    int from = graph->which[site], to = graph->which[use];
+    if (from == to || !graph->dominates(from, to))
+      return 0;
+    return f.code[site].args[1];
+  };
   std::unordered_map<int, int> slot, last_store;
   vector<int> alias(types.size());
   vector<int> definition(types.size(), -1);
@@ -246,6 +270,8 @@ void simplify(Function &f, int level) {
     } else if (x.op == Load && local[r]) {
       if (slot.contains(r))
         alias[x.dst] = slot.at(r);
+      else if (int value = reaching_value(r, i))
+        slot[r] = alias[x.dst] = root(value);
       else
         slot[r] = x.dst;
       last_store.erase(r);

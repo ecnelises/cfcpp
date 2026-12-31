@@ -1666,6 +1666,79 @@ int main() {
                 self.assertEqual(report["status"], "ERROR")
                 self.assertIn(reason, report["reason"])
 
+    def test_dominating_stack_store(self):
+        source = """
+extern "C" {
+int plus(int x) { return x + 1; }
+int branch(int x, int n) {
+  int y = plus(x);
+  if (n) return y + x;
+  return y - x;
+}
+int loop(int x, int n) {
+  int sum = 0;
+  for (int i = 0; i < n; ++i) sum += x;
+  return sum;
+}
+int conditional(int n) {
+  int x;
+  if (n) x = 21;
+  else x = 10;
+  return x + x;
+}
+int partial(int n) {
+  int x;
+  if (n) x = 42;
+  return x;
+}
+void adjust(int &x) { x = 42; }
+int escaped(int n) {
+  int x = 1;
+  if (n) adjust(x);
+  return x;
+}
+int observed(int n) {
+  volatile int x = 42;
+  if (n) return x;
+  return 0;
+}
+int nested(int n, int x) {
+  if (n <= 0) return 0;
+  int y = plus(x);
+  if (n == 1) return y + x;
+  return y;
+}
+}
+int main() {
+  return branch(20, 1) == 41 && branch(20, 0) == 1 && loop(6, 7) == 42 &&
+         conditional(0) == 20 && conditional(1) == 42 && partial(1) == 42 &&
+         escaped(1) == 42 && escaped(0) == 1 && observed(1) == 42 &&
+         nested(0, 20) == 0 && nested(1, 20) == 41 && nested(2, 20) == 21 ? 42 : 0;
+}
+"""
+        for target in ("vm", "x86_64-linux", "aarch64-darwin",
+                       "x86_64-windows-gnu", "x86_64-windows-msvc"):
+            raw = tool("fe", "--target=" + target, "-", input=source)
+            for level in ("-O1", "-O2"):
+                with self.subTest(target=target, level=level):
+                    ir = tool("opt", level, "-", input=raw)
+                    functions = {f["name"]: [i["op"] for i in f["code"]]
+                                 for f in json.loads(ir)["functions"]}
+                    self.assertEqual(json.loads(tool("vm", "-", input=ir))["result"], 42)
+                    # No forwarding from an arm that can be bypassed, from
+                    # multiple definitions, or through escaped/volatile cells.
+                    for name in ("partial", "conditional", "escaped", "observed"):
+                        self.assertIn("load", functions[name])
+                        self.assertIn("store", functions[name])
+                    if target == "vm" or level == "-O1":
+                        self.assertIn("load", functions["branch"])
+                        continue
+                    for name in ("branch", "nested"):
+                        self.assertTrue({"load", "store", "alloc"}.isdisjoint(functions[name]))
+                        self.assertEqual(functions[name].count("call"), 1)
+                    # Only the two mutable induction variables need homes.
+                    self.assertEqual(functions["loop"].count("alloc"), 2)
+
     def test_inline_leaves(self):
         source = """
 static int local(int v) {return v + 1;}
