@@ -9653,3 +9653,25 @@ support = "partial"
 positive = ["language/enclosing-friend-listener", "language/enclosing-friend-private-listener", "language/enclosing-friend-pointer", "language/enclosing-friend-helper", "language/enclosing-friend-virtual-method", "language/enclosing-friend-override", "language/enclosing-friend-implicit-override", "language/enclosing-friend-static", "language/enclosing-friend-template-private", "language/enclosing-friend-template-method", "language/enclosing-friend-nested-type", "language/enclosing-friend-alias", "language/enclosing-friend-enum", "language/enclosing-friend-default-argument", "language/enclosing-friend-member-template"]
 negative = ["diagnostics/enclosing-friend-unused", "diagnostics/enclosing-friend-missing", "diagnostics/enclosing-friend-missing-dependent", "diagnostics/enclosing-friend-deleted", "diagnostics/enclosing-friend-deleted-dependent", "diagnostics/enclosing-friend-no-object"]
 boundary = ["language/enclosing-friend-nonvirtual", "language/enclosing-friend-earlier-field"]
+
+[qualified-template-type-lookahead]
+clause = "temp.names"
+claim = "Classify a disambiguated nested template-id by its actual lookup path in declaration and expression contexts, including redundant template on non-dependent names."
+support = "partial"
+positive = ["templates/qualified-prefix-local", "templates/qualified-prefix-condition", "templates/qualified-prefix-loop", "templates/qualified-prefix-function-pointer", "templates/qualified-prefix-conversion", "templates/qualified-prefix-sizeof", "templates/qualified-prefix-cast", "templates/qualified-prefix-alias-local", "templates/qualified-prefix-alias-condition", "templates/qualified-prefix-alias-function-pointer", "templates/qualified-prefix-alias-function", "templates/qualified-prefix-inherited", "templates/qualified-prefix-inherited-conversion", "templates/qualified-prefix-inherited-sizeof", "templates/qualified-prefix-parent-function", "templates/qualified-prefix-nested", "templates/qualified-prefix-nested-sizeof", "templates/qualified-prefix-nested-conversion"]
+negative = ["diagnostics/qualified-prefix-ordinary-class", "diagnostics/qualified-prefix-ordinary-field", "diagnostics/qualified-prefix-ordinary-alias", "diagnostics/qualified-prefix-ordinary-function", "diagnostics/qualified-prefix-ordinary-new", "diagnostics/qualified-prefix-ordinary-conversion", "diagnostics/qualified-prefix-ordinary-sizeof", "diagnostics/qualified-prefix-ordinary-value", "diagnostics/qualified-prefix-ordinary-call"]
+boundary = ["templates/qualified-prefix-typename", "templates/qualified-prefix-nested-new", "templates/qualified-prefix-static-function", "templates/qualified-prefix-static-variable", "templates/qualified-prefix-chain-function"]
+
+[namespace-template-prefix]
+clause = "basic.lookup.qual"
+claim = "Keep the template keyword separate from the qualified name after namespace and global scope operators during lookahead and function template definition checks."
+support = "partial"
+positive = ["templates/qualified-prefix-namespace-local", "templates/qualified-prefix-namespace-sizeof", "templates/qualified-prefix-namespace-template", "templates/qualified-prefix-namespace-cast", "templates/qualified-prefix-global", "templates/qualified-prefix-global-template", "templates/qualified-prefix-global-field"]
+boundary = ["templates/qualified-prefix-global-alias", "templates/qualified-prefix-global-sizeof", "templates/qualified-prefix-global-conversion"]
+
+[dependent-explicit-template-type]
+clause = "temp.res"
+claim = "Recognize explicitly disambiguated dependent member templates in parameter declarations, type-only contexts, and a typename-specifier in block scope."
+support = "partial"
+positive = ["templates/qualified-prefix-parameter", "templates/qualified-prefix-lambda", "templates/qualified-prefix-requires", "templates/qualified-prefix-field", "templates/qualified-prefix-default", "templates/qualified-prefix-trailing", "templates/qualified-prefix-allocation", "templates/qualified-prefix-return", "templates/qualified-prefix-static-cast", "templates/qualified-prefix-local-alias", "templates/qualified-prefix-nested-parameter", "templates/qualified-prefix-nested-lambda"]
+boundary = ["templates/qualified-prefix-dependent-local", "templates/qualified-prefix-dependent-nested", "templates/qualified-prefix-free", "templates/qualified-prefix-argument", "templates/qualified-prefix-dependent-sizeof"]

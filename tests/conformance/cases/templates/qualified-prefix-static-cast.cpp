@@ -1,0 +1,18 @@
+/* cf-test
+purpose = "Explicitly disambiguate a dependent alias template in a cast target."
+clauses = ["temp.res", "temp.names"]
+mode = "run"
+result = 42
+*/
+struct Val {
+  int x = 42;
+};
+struct X {
+  using type = Val;
+  template<class T> struct R : Val {
+    using type = Val;
+  };
+  template<class T> using A = Val;
+};
+template<class T> int f() { return static_cast<T::template A<int>>(Val{}).x; }
+int main() { return f<X>(); }

@@ -1391,11 +1391,12 @@ void Parser::check_definition_names(const Template &def,
           }
         }
         if (valid_ns) {
-          while (k < body_end && def.body[k].id() &&
-                 !keyword(def.body[k].text)) {
-            auto &seg = def.body[k];
-            if (seg.is("template") || seg.is("operator"))
+          while (k < body_end) {
+            if (def.body[k].is("template"))
+              ++k;
+            if (k == body_end || !def.body[k].id() || keyword(def.body[k].text))
               break;
+            auto &seg = def.body[k];
             string full =
                 ns_path == "::" ? "::" + seg.text : ns_path + "::" + seg.text;
             if (k + 1 < body_end && def.body[k + 1].is("::")) {
@@ -1670,10 +1671,12 @@ void Parser::check_definition_names(const Template &def,
         ns_path = std::move(resolved);
         k = i + 2;
       }
-      while (k < body_end && def.body[k].id() && !keyword(def.body[k].text)) {
-        auto &seg = def.body[k];
-        if (seg.is("template") || seg.is("operator"))
+      while (k < body_end) {
+        if (def.body[k].is("template"))
+          ++k;
+        if (k == body_end || !def.body[k].id() || keyword(def.body[k].text))
           break;
+        auto &seg = def.body[k];
         string full =
             ns_path == "::" ? "::" + seg.text : ns_path + "::" + seg.text;
         if (k + 1 < body_end && def.body[k + 1].is("::")) {

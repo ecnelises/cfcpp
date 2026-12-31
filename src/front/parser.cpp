@@ -749,7 +749,8 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       context = type;
       if (qualifier)
         qualifier->type = type;
-    }
+    } else if (name == "::")
+      template_prefix();
   }
   for (;;) {
     if (ops && is("operator"))
@@ -1207,6 +1208,8 @@ bool Parser::type_start() const {
   if (is("::")) {
     name = "::";
     ++i;
+    if (is("template", i) && peek(i + 1).id())
+      ++i;
   }
   if (!peek(i).id())
     return false;
@@ -1217,8 +1220,12 @@ bool Parser::type_start() const {
     return true;
   while (is("::", i) && peek(i + 1).id()) {
     resolve_qualifier(name, peek().loc);
-    name += "::" + peek(i + 1).text;
-    i += 2;
+    // [temp.names] The optional disambiguator is not part of the
+    // lookup key, even after a non-dependent class or namespace.
+    ++i;
+    if (is("template", i) && peek(i + 1).id())
+      ++i;
+    name += "::" + peek(i++).text;
   }
   auto introduces_type = [&](const Template &def) {
     if (!def.is_concept)
@@ -1310,6 +1317,8 @@ bool Parser::decl_start(bool parameter) const {
   // A simple type specifier followed immediately by a braced initializer
   // is a functional conversion, even at the start of a statement.
   size_t i = is("::") ? 1 : 0;
+  if (i && is("template", i) && peek(i + 1).id())
+    ++i;
   bool template_scope = false;
   bool saw_splice = false;
   if (is("decltype")) {

@@ -376,7 +376,12 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
     } else {
       if (!peek().id() && !is("::") && !is("[:"))
         error("expected a type");
-      name = qualified_id();
+      MemberId component;
+      name = qualified_id(false, nullptr, &component);
+      if (component.template_keyword && !is("<") &&
+          type_templates(name, where, kind).empty())
+        diagnostic(where, "'template' requires a class or alias template",
+                   "E.template");
     }
     if (concept_name(name)) {
       if (is("<"))
