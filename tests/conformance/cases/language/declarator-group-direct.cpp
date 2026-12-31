@@ -4,8 +4,11 @@ clauses = ["stmt.ambig"]
 mode = "run"
 result = 42
 */
+template<class, class> constexpr bool same_type = false;
+template<class T> constexpr bool same_type<T, T> = true;
+
 int main() {
   int(v)(42);
-  static_assert(__is_same(decltype(v), int));
+  static_assert(same_type<decltype(v), int>);
   return 42;
 }

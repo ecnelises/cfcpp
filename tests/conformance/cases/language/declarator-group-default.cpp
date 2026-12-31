@@ -8,8 +8,11 @@ struct A {
   int n;
 };
 
+template<class, class> constexpr bool same_type = false;
+template<class T> constexpr bool same_type<T, T> = true;
+
 int main() {
   int(pick(int n = A{42}.n));
-  static_assert(__is_same(decltype(pick), int(int)));
+  static_assert(same_type<decltype(pick), int(int)>);
   return 42;
 }

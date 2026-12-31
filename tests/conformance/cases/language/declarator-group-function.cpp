@@ -14,8 +14,11 @@ struct C {
   B b;
 };
 
+template<class, class> constexpr bool same_type = false;
+template<class T> constexpr bool same_type<T, T> = true;
+
 int main() {
   B b(A());
-  static_assert(__is_same(decltype(b), B(A (*)())));
+  static_assert(same_type<decltype(b), B(A (*)())>);
   return 42;
 }
