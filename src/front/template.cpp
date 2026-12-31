@@ -3,6 +3,7 @@
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
 #include "front/immediate.hpp"
+#include "front/lexical.hpp"
 #include "front/match.hpp"
 #include "front/odr.hpp"
 #include "front/precedence.hpp"
@@ -1030,26 +1031,6 @@ void Parser::check_definition_names(const Template &def,
     return false;
   };
 
-  auto nondep_args = [&](size_t lparen, size_t rparen) {
-    for (size_t k = lparen + 1; k < rparen; ++k) {
-      auto &t = def.body[k];
-      if (t.is(",") || t.is("(") || t.is(")") || t.is("true") ||
-          t.is("false") || t.is("nullptr") || t.kind == Kind::Number ||
-          t.kind == Kind::Character || t.kind == Kind::String)
-        continue;
-      if (t.id() && nondep_params.contains(t.text))
-        continue;
-      if (t.kind == Kind::Punct &&
-          (t.is("+") || t.is("-") || t.is("*") || t.is("/") || t.is("%") ||
-           t.is("~") || t.is("!") || t.is("&") || t.is("|") || t.is("^") ||
-           t.is("<<") || t.is(">>") || t.is("<") || t.is("<=") || t.is(">") ||
-           t.is(">=") || t.is("==") || t.is("!=") || t.is("&&") || t.is("||")))
-        continue;
-      return false;
-    }
-    return true;
-  };
-
   auto match_delim = [&](size_t open, string_view l, string_view r) -> size_t {
     int depth = 1;
     for (size_t k = open + 1; k < body_end && depth; ++k) {
@@ -1071,33 +1052,108 @@ void Parser::check_definition_names(const Template &def,
     return j;
   };
 
+  struct LocalBinding {
+    size_t first;
+    bool type, fixed;
+  };
   struct LocalScope {
-    FileSet names, types;
+    Map<LocalBinding> names;
     bool opaque = false, lambda = false;
+    size_t end = 0;
+    size_t control_close = 0;
   };
   vector<LocalScope> local_scopes(1);
-  auto bind_local = [&](const Token &name, bool type = false) {
+  auto bind_local = [&](const Token &name, bool type = false,
+                        bool fixed = false, size_t first = 0) {
     check_template_binding(def, name);
-    local_scopes.back().names.insert(name.text);
-    if (type)
-      local_scopes.back().types.insert(name.text);
+    if (!first)
+      first = size_t(&name - def.body.data());
+    local_scopes.back().names[name.text] = LocalBinding{first, type, fixed};
+  };
+  // A declaration discovered while scanning ahead in a comma-separated
+  // list cannot hide a parameter or outer local in an earlier initializer.
+  auto local_binding = [&](const string &name,
+                           size_t at) -> const LocalBinding * {
+    for (auto it = local_scopes.rbegin(); it != local_scopes.rend(); ++it) {
+      auto p = it->names.find(name);
+      if (p != it->names.end() && p->second.first <= at)
+        return &p->second;
+    }
+    return nullptr;
   };
   auto is_local = [&](const string &name) {
-    if (all_params.contains(name))
-      return true;
-    for (auto &scope : local_scopes)
-      if (scope.names.contains(name))
-        return true;
-    return false;
+    return all_params.contains(name) || local_binding(name, body_end);
   };
   auto known_type = [&](const string &name) {
-    for (auto it = local_scopes.rbegin(); it != local_scopes.rend(); ++it)
-      if (it->names.contains(name))
-        return it->types.contains(name);
+    if (auto local = local_binding(name, body_end))
+      return local->type;
     auto p = std::ranges::find(def.params, name, &TemplateParam::name);
     if (p != def.params.end())
       return p->type;
     return lookup_type(name, false) || is_type_template(name);
+  };
+  auto fixed_alias = [&](const string &name) {
+    auto local = local_binding(name, body_end);
+    return local && local->type && local->fixed;
+  };
+  auto fixed_value = [&](const Token &t, size_t at) {
+    if (t.is("true") || t.is("false") || t.is("nullptr"))
+      return true;
+    if (t.kind == Kind::Number)
+      return t.text.find_first_not_of("0123456789.'eEpPxXbBaAcCdDfFlLuUzZ+-") ==
+             string::npos;
+    if (t.kind == Kind::Character)
+      return t.text.ends_with('\'');
+    if (t.kind == Kind::String)
+      return t.text.ends_with('"');
+    if (!t.id())
+      return false;
+    if (auto local = local_binding(t.text, at))
+      return !local->type && local->fixed;
+    return nondep_params.contains(t.text);
+  };
+  auto nondep_args = [&](size_t lparen, size_t rparen) {
+    for (size_t k = lparen + 1; k < rparen; ++k) {
+      auto &t = def.body[k];
+      if (t.is(",") || t.is("(") || t.is(")") || t.is("[") || t.is("]") ||
+          fixed_value(t, k))
+        continue;
+      if (t.kind == Kind::Punct &&
+          (t.is("+") || t.is("-") || t.is("*") || t.is("/") || t.is("%") ||
+           t.is("~") || t.is("!") || t.is("&") || t.is("|") || t.is("^") ||
+           t.is("<<") || t.is(">>") || t.is("<") || t.is("<=") || t.is(">") ||
+           t.is(">=") || t.is("==") || t.is("!=") || t.is("&&") || t.is("||")))
+        continue;
+      return false;
+    }
+    return true;
+  };
+  // [temp.dep.expr] A fixed type stays fixed even when the initializer
+  // depends on a template argument. Leave functions, member pointers,
+  // complex deductions and dependent array bounds for instantiation.
+  auto fixed_declarator = [&](size_t k, bool deduced) {
+    auto j = k + 1;
+    if (j >= body_end)
+      return false;
+    auto &next = def.body[j];
+    if (deduced || next.is("(")) {
+      if (!(next.is("=") || next.is("{") || next.is("(")) ||
+          j + 2 >= body_end || !fixed_value(def.body[j + 1], j + 1))
+        return false;
+      auto &end = def.body[j + 2];
+      return next.is("{")   ? end.is("}")
+             : next.is("(") ? end.is(")")
+                            : end.is(",") || end.is(";") || end.is(")");
+    }
+    while (j < body_end && def.body[j].is("[")) {
+      if (j + 2 >= body_end || def.body[j + 1].kind != Kind::Number ||
+          !def.body[j + 2].is("]"))
+        return false;
+      j += 3;
+    }
+    return j < body_end &&
+           (def.body[j].is("=") || def.body[j].is(";") || def.body[j].is(",") ||
+            def.body[j].is("{") || def.body[j].is(":") || def.body[j].is(")"));
   };
   auto defer_lookup = [&]() {
     return bindings_only ||
@@ -1125,7 +1181,9 @@ void Parser::check_definition_names(const Template &def,
              def.body[i - 2].is("protected"))) ||
            (prev.is("(") && i >= body + 2 &&
             (def.body[i - 2].is("for") || def.body[i - 2].is("if") ||
-             def.body[i - 2].is("while") || def.body[i - 2].is("switch")));
+             def.body[i - 2].is("while") || def.body[i - 2].is("switch"))) ||
+           (prev.is("(") && i >= body + 3 && def.body[i - 2].is("constexpr") &&
+            def.body[i - 3].is("if"));
   };
   auto looks_like_lambda = [&](size_t rbracket) {
     if (rbracket + 1 >= body_end)
@@ -1137,9 +1195,27 @@ void Parser::check_definition_names(const Template &def,
            next.is("[[");
   };
 
+  vector<size_t> control_ends;
   size_t offset_member = body_end;
   for (size_t i = body + 1; i < body_end; ++i) {
     auto &tok = def.body[i];
+    while (local_scopes.size() > 1 && local_scopes.back().end &&
+           local_scopes.back().end <= i)
+      local_scopes.pop_back();
+    if (!bindings_only && (tok.is("if") || tok.is("for") || tok.is("while") ||
+                           tok.is("switch"))) {
+      auto open = i + 1;
+      if (tok.is("if") && open < body_end && def.body[open].is("constexpr"))
+        ++open;
+      if (open < body_end && def.body[open].is("(")) {
+        auto tokens = std::span(def.body).first(body_end);
+        if (control_ends.empty())
+          control_ends = StatementRange::matching(tokens);
+        auto &scope = local_scopes.emplace_back();
+        scope.end = StatementRange{tokens, control_ends}.statement_end(i);
+        scope.control_close = control_ends[open];
+      }
+    }
     // [support.types.layout] The first identifier in an offsetof
     // designator is a member of the named type. Keep checking names
     // inside the type-id and any array subscripts in the usual way.
@@ -1218,17 +1294,34 @@ void Parser::check_definition_names(const Template &def,
       continue;
     }
     if (tok.is("using") || tok.is("typedef")) {
-      local_scopes.back().opaque = true;
       auto first = i + 1;
       while (i < body_end && !def.body[i].is(";"))
         ++i;
+      auto bind_alias = [&](const Token &name, size_t begin, size_t end) {
+        bool fixed = false;
+        for (auto j = begin; j < end; ++j) {
+          auto &t = def.body[j];
+          if (is_builtin_type(t.text) || fixed_alias(t.text))
+            fixed = true;
+          else if (!is_qualifier(t.text) && !t.is("*") && !t.is("&") &&
+                   !t.is("&&")) {
+            fixed = false;
+            break;
+          }
+        }
+        bind_local(name, true, fixed);
+        local_scopes.back().opaque |= !fixed;
+      };
       if (tok.is("using") && first + 1 < i && def.body[first + 1].is("="))
-        bind_local(def.body[first], true);
-      if (tok.is("typedef") && first < i) {
+        bind_alias(def.body[first], first + 2, i);
+      else if (tok.is("typedef") && first < i) {
         auto decl = std::span(def.body).subspan(first, i - first);
         if (auto id = parameter_id(decl); id < decl.size())
-          bind_local(decl[id], true);
-      }
+          bind_alias(decl[id], first, first + id);
+        else
+          local_scopes.back().opaque = true;
+      } else
+        local_scopes.back().opaque = true;
       continue;
     }
     if (tok.is("struct") || tok.is("class") || tok.is("union") ||
@@ -1326,7 +1419,7 @@ void Parser::check_definition_names(const Template &def,
     };
     if (is_decl_start()) {
       size_t k = i;
-      bool saw_auto = false, saw_type = false;
+      bool saw_auto = false, saw_type = false, fixed_type = false;
       while (k < body_end && is_qualifier(def.body[k].text))
         ++k;
       if (k < body_end && def.body[k].is("decltype") && k + 1 < body_end &&
@@ -1469,6 +1562,8 @@ void Parser::check_definition_names(const Template &def,
                 (!saw_type && !saw_auto && def.body[k].id() &&
                  !keyword(def.body[k].text) && known_type(def.body[k].text)))) {
           saw_auto |= def.body[k].is("auto");
+          fixed_type |= is_builtin_type(def.body[k].text) ||
+                        (!saw_type && fixed_alias(def.body[k].text));
           saw_type |= is_builtin_type(def.body[k].text) ||
                       (def.body[k].id() && !keyword(def.body[k].text));
           ++k;
@@ -1530,6 +1625,7 @@ void Parser::check_definition_names(const Template &def,
           }
           return j;
         };
+        bool member_pointer = false;
         while (k < body_end) {
           if (def.body[k].is("*") || def.body[k].is("&") ||
               def.body[k].is("&&") || is_qualifier(def.body[k].text)) {
@@ -1538,6 +1634,7 @@ void Parser::check_definition_names(const Template &def,
           }
           size_t mp = skip_member_ptr_prefix(k);
           if (mp > k) {
+            member_pointer = true;
             k = mp;
             continue;
           }
@@ -1593,15 +1690,24 @@ void Parser::check_definition_names(const Template &def,
               }
               size_t mp = skip_member_ptr_prefix(k);
               if (mp > k) {
+                member_pointer = true;
                 k = mp;
                 continue;
               }
               break;
             }
-            if (k < body_end && def.body[k].id() && !keyword(def.body[k].text))
-              bind_local(def.body[k]);
-            else
+            if (k >= body_end || !def.body[k].id() || keyword(def.body[k].text))
               break;
+            size_t first = k;
+            // A range declaration is not visible in its range-initializer.
+            if (k + 1 < body_end && def.body[k + 1].is(":") &&
+                local_scopes.back().control_close)
+              first = local_scopes.back().control_close + 1;
+            bool fixed = !bindings_only && !member_pointer &&
+                         (fixed_type || saw_auto) &&
+                         fixed_declarator(k, saw_auto);
+            bind_local(def.body[k], false, fixed, first);
+            member_pointer = false;
             ++k;
             int parens = 0, brackets = 0, braces = 0;
             while (k < body_end) {

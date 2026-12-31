@@ -2,6 +2,111 @@
 #include "front/match.hpp"
 
 namespace cf::front {
+// Shared token navigation for capture analysis and template definition lookup.
+// Both must end a control declaration's scope after its entire substatement.
+struct StatementRange {
+  std::span<const Token> tokens;
+  std::span<const size_t> ends;
+
+  static vector<size_t> matching(std::span<const Token> tokens) {
+    vector<size_t> stack;
+    vector<size_t> ends(tokens.size(), tokens.size());
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      auto &t = tokens[i];
+      if (t.is("(") || t.is("[") || t.is("{"))
+        stack.push_back(i);
+      else if ((t.is(")") || t.is("]") || t.is("}")) && !stack.empty()) {
+        ends[stack.back()] = i;
+        stack.pop_back();
+      }
+    }
+    return ends;
+  }
+
+  bool at(size_t i, string_view word) const {
+    return i < tokens.size() && tokens[i].is(word);
+  }
+
+  size_t after(size_t i) const {
+    if (i >= tokens.size())
+      return tokens.size();
+    if (at(i, "(") || at(i, "[") || at(i, "{"))
+      return ends[i] < tokens.size() ? ends[i] + 1 : tokens.size();
+    return i + 1;
+  }
+
+  size_t attributes(size_t i) const {
+    while (at(i, "[") && at(i + 1, "["))
+      i = after(i);
+    return i;
+  }
+
+  size_t delimiter(size_t start, size_t end, string_view mark) const {
+    for (auto i = start; i < end; i = after(i))
+      if (at(i, mark))
+        return i;
+    return end;
+  }
+
+  // Return the first token outside a substatement, including the else
+  // belonging to an unbraced if. Keep the walk iterative for nested loops.
+  size_t statement_end(size_t i) const {
+    vector<bool> tails;
+    while ((i = attributes(i)) < tokens.size()) {
+      if (at(i, "template") && at(i + 1, "for"))
+        ++i;
+      if (at(i, "if")) {
+        tails.push_back(true);
+        ++i;
+        if (at(i, "constexpr") || at(i, "!"))
+          ++i;
+        i = after(i);
+        continue;
+      }
+      if (at(i, "for") || at(i, "switch") || at(i, "while")) {
+        i = after(i + 1);
+        continue;
+      }
+      if (at(i, "do")) {
+        tails.push_back(false);
+        ++i;
+        continue;
+      }
+      if (at(i, "{"))
+        i = after(i);
+      else if (at(i, "try") && at(i + 1, "{")) {
+        i = after(i + 1);
+        while (at(i, "catch") && at(i + 1, "("))
+          i = after(after(i + 1));
+      } else {
+        i = delimiter(i, tokens.size(), ";");
+        if (i == tokens.size())
+          return i;
+        ++i;
+      }
+      bool more = false;
+      while (!tails.empty()) {
+        bool selection = tails.back();
+        tails.pop_back();
+        if (selection) {
+          if (at(i, "else")) {
+            ++i;
+            more = true;
+            break;
+          }
+        } else if (at(i, "while") && at(i + 1, "(")) {
+          i = after(i + 1);
+          if (at(i, ";"))
+            ++i;
+        }
+      }
+      if (!more)
+        return i;
+    }
+    return tokens.size();
+  }
+};
+
 // Keep the token order until we have bound names in nested scopes. Moving
 // an assertion out of a lambda or block would lose its surrounding bindings.
 // Scan ordinary uses first so that they can justify an earlier assertion.
@@ -21,17 +126,7 @@ struct LexicalUses {
     shadowed.resize(tokens.size());
     for (size_t i = 0; i < body.size(); ++i)
       uses[i] = Body;
-    vector<size_t> stack;
-    ends.resize(tokens.size(), tokens.size());
-    for (size_t i = 0; i < tokens.size(); ++i) {
-      auto &t = tokens[i];
-      if (t.is("(") || t.is("[") || t.is("{"))
-        stack.push_back(i);
-      else if ((t.is(")") || t.is("]") || t.is("}")) && !stack.empty()) {
-        ends[stack.back()] = i;
-        stack.pop_back();
-      }
-    }
+    ends = StatementRange::matching(tokens);
     for (size_t i = body.size(); i < tokens.size(); ++i)
       if (tokens[i].is("pre") || tokens[i].is("post"))
         i = assertion(i);
@@ -222,90 +317,13 @@ struct LexicalUses {
     }
   }
 
-  size_t after(size_t i) const {
-    if (i >= tokens.size())
-      return tokens.size();
-    if (at(i, "(") || at(i, "[") || at(i, "{"))
-      return ends[i] < tokens.size() ? ends[i] + 1 : tokens.size();
-    return i + 1;
-  }
-
-  size_t attributes(size_t i) const {
-    while (at(i, "[") && at(i + 1, "["))
-      i = after(i);
-    return i;
-  }
-
-  size_t delimiter(size_t start, size_t end, string_view mark) const {
-    for (auto i = start; i < end; i = after(i))
-      if (at(i, mark))
-        return i;
-    return end;
-  }
-
-  // Return the first token outside a substatement, including the else
-  // belonging to an unbraced if. Keep the walk iterative for nested loops.
-  size_t statement_end(size_t i) const {
-    vector<bool> tails;
-    while ((i = attributes(i)) < tokens.size()) {
-      if (at(i, "template") && at(i + 1, "for"))
-        ++i;
-      if (at(i, "if")) {
-        tails.push_back(true);
-        ++i;
-        if (at(i, "constexpr") || at(i, "!"))
-          ++i;
-        i = after(i);
-        continue;
-      }
-      if (at(i, "for") || at(i, "switch") || at(i, "while")) {
-        i = after(i + 1);
-        continue;
-      }
-      if (at(i, "do")) {
-        tails.push_back(false);
-        ++i;
-        continue;
-      }
-      if (at(i, "{"))
-        i = after(i);
-      else if (at(i, "try") && at(i + 1, "{")) {
-        i = after(i + 1);
-        while (at(i, "catch") && at(i + 1, "("))
-          i = after(after(i + 1));
-      } else {
-        i = delimiter(i, tokens.size(), ";");
-        if (i == tokens.size())
-          return i;
-        ++i;
-      }
-      bool more = false;
-      while (!tails.empty()) {
-        bool selection = tails.back();
-        tails.pop_back();
-        if (selection) {
-          if (at(i, "else")) {
-            ++i;
-            more = true;
-            break;
-          }
-        } else if (at(i, "while") && at(i + 1, "(")) {
-          i = after(i + 1);
-          if (at(i, ";"))
-            ++i;
-        }
-      }
-      if (!more)
-        return i;
-    }
-    return tokens.size();
-  }
+  StatementRange statements() const { return {tokens, ends}; }
 
   // Recognize a declaration only when its type is unambiguous. In
   // particular a * b may be multiplication. A range declaration takes
   // effect after the initializer, which can refer to the outer name.
   void declaration(size_t first, size_t end, size_t last, size_t range = 0) {
-    auto id = attributes(first);
+    auto id = statements().attributes(first);
     bool type = false, deduced = false;
     while (id < end) {
       auto &t = tokens[id];
@@ -367,15 +385,17 @@ struct LexicalUses {
     if (!at(open, "(") || ends[open] == tokens.size())
       return;
     auto close = ends[open];
-    auto last = statement_end(start);
+    auto last = statements().statement_end(start);
     auto first = open + 1;
-    auto semi = delimiter(first, close, ";");
+    auto semi = statements().delimiter(first, close, ";");
     if (semi != close) {
       declaration(first, semi, last);
       first = semi + 1;
-      semi = delimiter(first, close, ";");
+      semi = statements().delimiter(first, close, ";");
     }
-    auto colon = loop && semi == close ? delimiter(first, close, ":") : semi;
+    auto colon = loop && semi == close
+                     ? statements().delimiter(first, close, ":")
+                     : semi;
     declaration(first, colon, last, colon == semi ? 0 : close + 1);
   }
 
@@ -390,7 +410,7 @@ struct LexicalUses {
           (at(i - 1, "{") || at(i - 1, ";") || at(i - 1, "}")) &&
           (tokens[i].id() || (at(i, "[") && at(i + 1, "[")))) {
         auto last = ends[groups.back()];
-        declaration(i, delimiter(i, last, ";"), last);
+        declaration(i, statements().delimiter(i, last, ";"), last);
       }
       if (at(i, "(") || at(i, "{") || at(i, "["))
         groups.push_back(i);
