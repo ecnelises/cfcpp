@@ -946,19 +946,15 @@ void Parser::check_definition_names(const Template &def,
   auto resolve_ns = [&](const string &id) -> string {
     if (id == "::")
       return "::";
-    auto check = [&](const string &candidate) -> string {
-      if (ctx.namespaces.contains(candidate))
-        return candidate;
-      if (auto it = ctx.namespace_alias.find(candidate);
+    // The global namespace of a module can have a storage prefix.
+    // Use the same paths as qualified lookup, including namespace
+    // aliases and names from the global module fragment.
+    for (auto &path : paths(id)) {
+      if (ctx.namespaces.contains(path))
+        return path;
+      if (auto it = ctx.namespace_alias.find(path);
           it != ctx.namespace_alias.end())
         return it->second;
-      return {};
-    };
-    if (id.starts_with("::"))
-      return check(id.substr(2));
-    for (auto &p : paths(id)) {
-      if (auto found = check(p); !found.empty())
-        return found;
     }
     return {};
   };

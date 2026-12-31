@@ -4017,6 +4017,42 @@ export template<class... Ts>
                  "nominate-cycle"),
                 inspect)
 
+        def test_global_namespace_in_template_definition(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("lookup.cppm", """export module lookup;
+namespace root {
+  namespace inner { inline int pick(long) { return 40; } }
+  template<class T> struct Traits { static constexpr int n = 2; };
+}
+namespace api = root;
+export namespace lib {
+  namespace root {
+    namespace inner { inline int pick(int) { return 1; } }
+    template<class T> struct Traits { static constexpr int n = 3; };
+  }
+  template<class T> int call(T x) { return ::root::inner::pick(x); }
+  template<class T> int count() { return ::api::Traits<T>::n; }
+}""")
+            self.write("main.cpp", """import lookup;
+int main() { return lib::call(0) + lib::count<int>(); }""")
+            self.check_result(*flags, "lookup.cppm", "main.cpp")
+            for mode in ("full", "semantic"):
+                args = ("--module-semantic-only",) if mode == "semantic" else ()
+                self.invoke("", *flags, "--precompile", "lookup.cppm", *args,
+                            "-o", mode + ".cfmi")
+            (self.path / "lookup.cppm").unlink()
+            for mode in ("full", "semantic"):
+                with self.subTest(mode=mode):
+                    self.check_result(*flags, "--module-file=" + mode + ".cfmi", "main.cpp")
+            # A namespace nested in lib cannot satisfy an absolute qualifier.
+            self.write("bad.cppm", """export module bad;
+namespace root {}
+export namespace lib {
+  namespace root { namespace inner { inline int pick(int) { return 1; } } }
+  template<class T> int call(T x) { return ::root::inner::pick(x); }
+}""")
+            self.diagnostic("E.lookup.name", *flags, "-fsyntax-only", "bad.cppm")
+
         def test_semantic_nominated_diagnostics(self):
             flags = ("--target=vm", "-std=c++20")
             self.fixture("semantic_nominate_pair.cppm")
