@@ -9,6 +9,10 @@ int raise(int) noexcept;
 }
 } // namespace std
 
+using std::raise;
+using std::sig_atomic_t;
+using std::signal;
+
 #define SIG_DFL (static_cast<::std::__cf_signal_handler>(nullptr))
 #define SIG_IGN (reinterpret_cast<::std::__cf_signal_handler>(1))
 #define SIG_ERR (reinterpret_cast<::std::__cf_signal_handler>(-1))

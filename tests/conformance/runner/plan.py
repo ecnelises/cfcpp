@@ -14,7 +14,7 @@ MODES = {"diagnose", "constexpr", "accept", "run"} | VM_MODES
 # so arbitrary spellings cannot silently turn off reference execution.
 PROFILES = {"constexpr-library-ub": "The constant evaluator rejects modeled library precondition violations",
             "wide-utf8": "Wide streams use UTF-8 as their external encoding",
-            "global-c-names": "The selected C++ wrappers expose C typedefs, allocation, numeric conversion, locale and string functions in both namespaces"}
+            "global-c-names": "The selected C++ wrappers expose C typedefs, allocation, numeric conversion, locale, signal and string functions in both namespaces"}
 FIELDS = {"reference_requires", "mode", "clauses", "code", "column", "result", "stdin",
           "stdin_hex", "stdout", "stderr", "hosted", "profile", "filesystem_links"}
 TAG = re.compile(r"^/\* cf-test\n(.*?)\n\*/\n", re.DOTALL)
