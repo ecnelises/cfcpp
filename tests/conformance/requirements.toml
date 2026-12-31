@@ -9486,3 +9486,11 @@ support = "partial"
 positive = ["templates/member-owner-specialized", "templates/member-owner-head", "templates/member-owner-repeated-type", "templates/member-owner-common", "templates/member-owner-namespace", "templates/member-owner-class-shared", "templates/member-owner-class-const", "templates/member-owner-class-outer", "templates/member-owner-class-nested", "templates/member-owner-variable-ref", "templates/member-owner-variable-cv", "templates/member-owner-variable-owner"]
 negative = ["diagnostics/member-owner-incomparable", "diagnostics/member-owner-class-cross", "diagnostics/member-owner-class-repeat", "diagnostics/member-owner-variable-repeat"]
 boundary = ["templates/member-owner-class-method", "templates/member-owner-distinct-cv"]
+
+[friend-template-namespace-conflict]
+clause = "temp.friend"
+claim = "A class template introduced by an unqualified friend declaration remains hidden for ordinary lookup and still conflicts with a namespace in its target scope."
+support = "partial"
+positive = ["templates/unbound-friend-namespace-definition"]
+negative = ["diagnostics/unbound-friend-namespace-inner", "diagnostics/unbound-friend-namespace-reopened", "diagnostics/unbound-friend-namespace-prefix", "diagnostics/unbound-friend-namespace-inline", "diagnostics/unbound-friend-namespace-reverse", "diagnostics/unbound-friend-namespace-namespace-alias", "diagnostics/unbound-friend-namespace-completed"]
+boundary = ["templates/unbound-friend-namespace-local-alias", "templates/unbound-friend-namespace-nested", "templates/unbound-friend-namespace-sibling"]

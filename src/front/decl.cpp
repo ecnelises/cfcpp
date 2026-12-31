@@ -186,8 +186,7 @@ void Parser::namespace_decl(bool inlined) {
     components.emplace_back(identifier().text, nested_inline);
   }
   auto non_namespace = [&](const string &path) {
-    return ctx.unbound_class_templates.contains(path) ||
-           ctx.names.contains(path) || ctx.globals.contains(path) ||
+    return ctx.names.contains(path) || ctx.globals.contains(path) ||
            ctx.overloads.contains(path) || ctx.generic.contains(path);
   };
   if (take("=")) {
@@ -228,7 +227,9 @@ void Parser::namespace_decl(bool inlined) {
         return true;
       return fn ? (scopes.back().names.contains(path) ||
                    scopes.back().vars.contains(path))
-                : (ctx.namespaces.contains(path) || non_namespace(path));
+                : (ctx.namespaces.contains(path) ||
+                   ctx.unbound_class_templates.contains(path) ||
+                   non_namespace(path));
     };
     auto prior = prior_header_name(qualified);
     if (conflicts(qualified) || (!prior.empty() && conflicts(prior)))
@@ -272,6 +273,15 @@ void Parser::namespace_decl(bool inlined) {
         (!prior.empty() && ctx.namespace_alias.contains(prior)))
       diagnostic(loc, "cannot reopen a namespace alias",
                  "E.namespace.conflict");
+    // A friend introduced this class template without binding its name
+    // for lookup. Diagnose the redeclaration before the general namespace
+    // check, including a declaration reachable through a header unit.
+    if (ctx.unbound_class_templates.contains(qualified) ||
+        (!prior.empty() && ctx.unbound_class_templates.contains(prior)))
+      diagnostic(loc,
+                 "namespace conflicts with friend class template '" +
+                     component + "'",
+                 "E.template.redecl");
     if (non_namespace(qualified) || (!prior.empty() && non_namespace(prior)))
       diagnostic(loc,
                  "namespace conflicts with prior declaration of '" + component +
