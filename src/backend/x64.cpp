@@ -96,10 +96,14 @@ struct X64 : Encoder {
     out.u8((mod << 6) | ((reg & 7) << 3) | (rm & 7));
   }
   void memory(int reg, int base, int disp, bool full_disp = false) {
+    // mod=00 omits disp8 except for RBP/R13, where it selects RIP.
+    bool zero = !full_disp && disp == 0 && (base & 7) != 5;
     bool short_disp = !full_disp && disp >= -128 && disp <= 127;
-    modrm(short_disp ? 1 : 2, reg, base);
+    modrm(zero ? 0 : short_disp ? 1 : 2, reg, base);
     if ((base & 7) == 4)
       out.u8(0x24);
+    if (zero)
+      return;
     if (short_disp)
       out.u8(disp);
     else
@@ -215,36 +219,34 @@ struct X64 : Encoder {
       break;
     }
   }
-  void load(Type t, int offset = -1) {
+  struct Address {
+    int base;
+    int offset;
+  };
+  void load(Type t, Address addr = {ax, 0}) {
+    rex(sign(t) || size(t) == 8, ax, addr.base);
     switch (t) {
     case Bool:
     case U8:
       bytes({0x0f, 0xb6});
       break;
     case I8:
-      bytes({0x48, 0x0f, 0xbe});
+      bytes({0x0f, 0xbe});
       break;
     case U16:
       bytes({0x0f, 0xb7});
       break;
     case I16:
-      bytes({0x48, 0x0f, 0xbf});
+      bytes({0x0f, 0xbf});
       break;
     case I32:
-      bytes({0x48, 0x63});
-      break;
-    case U32:
-    case F32:
-      bytes({0x8b});
+      out.u8(0x63);
       break;
     default:
-      bytes({0x48, 0x8b});
+      out.u8(0x8b);
       break;
     }
-    if (offset < 0)
-      modrm(0, ax, ax);
-    else
-      memory(ax, sp, offset);
+    memory(ax, addr.base, addr.offset);
   }
   void atomic_write(const Inst &x) {
     bool compare = x.op == AtomicCompare;
@@ -276,24 +278,81 @@ struct X64 : Encoder {
       save(x.dst);
     }
   }
-  void store(Type t, int offset = -1) {
-    if (size(t) == 2)
-      out.u8(0x66);
-    if (size(t) == 8)
-      out.u8(0x48);
-    out.u8(size(t) == 1 ? 0x88 : 0x89);
-    if (offset < 0)
-      modrm(0, cx, ax);
-    else
-      memory(cx, sp, offset);
+  static bool fits_disp32(uint64_t value) {
+    return uint64_t(int64_t(int32_t(value))) == value;
   }
-  // A normally aligned stack object has a fixed displacement for the
-  // lifetime of this frame. Other addresses still have to be evaluated.
-  int address(int v) {
-    if (auto *x = recipe(v); x && x->op == Alloc)
-      return frame.object[v];
+  void store(int v, Address addr) {
+    int width = size(types[v]);
+    if (auto *def = recipe(v); def && def->op == Const) {
+      auto value = normalize(def->imm, def->type);
+      // MOV r/m64,imm32 sign-extends. In particular a zero-extended
+      // 0xffffffff needs a register even though its low 32 bits fit.
+      if (width < 8 || fits_disp32(value)) {
+        if (width == 2)
+          out.u8(0x66);
+        rex(width == 8, 0, addr.base);
+        out.u8(width == 1 ? 0xc6 : 0xc7);
+        memory(0, addr.base, addr.offset);
+        if (width == 1)
+          out.u8(uint8_t(value));
+        else if (width == 2)
+          out.u16(uint16_t(value));
+        else
+          out.u32(uint32_t(value));
+        return;
+      }
+    }
+    int src = frame.registers[v];
+    if (src < 0) {
+      src = cx;
+      get(v, src);
+    }
+    if (width == 2)
+      out.u8(0x66);
+    rex(width == 8, src, addr.base);
+    out.u8(width == 1 ? 0x88 : 0x89);
+    memory(src, addr.base, addr.offset);
+  }
+  Address address(int v, int offset) {
+    if (const auto *x = recipe(v); x && x->op == Alloc) {
+      auto disp = int64_t(frame.object[v]) + offset;
+      if (disp <= INT32_MAX && disp >= INT32_MIN)
+        return {sp, int(disp)};
+    }
+    if (int reg = frame.registers[v]; reg >= 0)
+      return {reg, offset};
     get(v);
-    return -1;
+    return {ax, offset};
+  }
+  void access(const Inst &x, int base, int offset = 0) {
+    auto addr = address(base, offset);
+    if (x.op == Store)
+      store(x.args[1], addr);
+    else {
+      load(x.type, addr);
+      save(x.dst);
+    }
+  }
+  bool fold_address(const Inst &x, const Inst &use) {
+    // A temporary assigned to RAX has no uses beyond the next
+    // instruction. A store might still need its value as well as its
+    // address. Keep the add in that case.
+    if ((x.op != Add && x.op != Sub) || x.type != Ptr ||
+        frame.registers[x.dst] != ax ||
+        (use.op != Load && use.op != AtomicLoad && use.op != Store) ||
+        use.args[0] != x.dst || (use.op == Store && use.args[1] == x.dst))
+      return false;
+    auto *delta = recipe(x.args[1]);
+    if (!delta || delta->op != Const)
+      return false;
+    uint64_t offset = normalize(delta->imm, delta->type);
+    if (x.op == Sub)
+      offset = -offset;
+    if (!fits_disp32(offset))
+      return false;
+    note(use);
+    access(use, x.args[0], int32_t(offset));
+    return true;
   }
   void branch(int label, int cc = -1) {
     if (cc >= 0)
@@ -676,8 +735,7 @@ struct X64 : Encoder {
     }
     // Both short and long immediates are sign-extended. In particular,
     // 0xffffffffu and -1 are different operands of a 64-bit comparison.
-    if (constant && op != Div && op != Mod &&
-        uint64_t(int64_t(int32_t(value))) == value) {
+    if (constant && op != Div && op != Mod && fits_disp32(value)) {
       bool small = uint64_t(int64_t(int8_t(value))) == value;
       out.u8(0x48);
       if (op == Mul) {
@@ -867,6 +925,10 @@ struct X64 : Encoder {
       note(x);
       if (x.dst && recipe(x.dst))
         continue;
+      if (i + 1 < code.size() && fold_address(x, code[i + 1])) {
+        ++i;
+        continue;
+      }
       // A scratch RAX home means the adjacent instruction is the only
       // consumer. Branch directly on the integer comparison's flags.
       if (comparison(x.op) && !floating(types[x.args[0]]) &&
@@ -986,15 +1048,9 @@ struct X64 : Encoder {
         break;
       case AtomicLoad:
       case Load:
-        load(x.type, address(x.args[0]));
-        save(x.dst);
+      case Store:
+        access(x, x.args[0]);
         break;
-      case Store: {
-        int offset = address(x.args[0]);
-        get(x.args[1], cx);
-        store(types[x.args[1]], offset);
-        break;
-      }
       case Copy:
       case Fill:
         copy(x);

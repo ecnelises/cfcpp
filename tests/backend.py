@@ -890,6 +890,82 @@ int main() {
   return 42;
 }
 """
+            self.check_x64_program(source)
+
+        def test_x64_memory_operands(self):
+            # Fixed fields, an address used as its own stored value, and
+            # signed displacements just inside and outside the disp8 range.
+            # The high bits of a 64-bit store must survive imm32 selection.
+            self.check_x64_program("""
+extern "C" {
+using U = unsigned long long;
+using I = long long;
+struct Record {
+  unsigned stamp;
+  signed char tag;
+  unsigned char code;
+  short flags;
+  U slot[8];
+  int ready;
+  float value;
+  double weight;
+  void *self;
+};
+void fill(Record *r, int n) {
+  r->stamp = 0x80000000u;
+  r->tag = -42;
+  r->code = 255;
+  r->flags = -32123;
+  r->slot[0] = 0xffffffffULL;
+  r->slot[1] = 0x80000000ULL;
+  r->slot[2] = 0xffffffff80000000ULL;
+  r->slot[3] = ~0ULL;
+  r->slot[4] = 0x8000000000000001ULL;
+  r->slot[5] = 0x7fffffffULL;
+  r->value = -1.25f;
+  r->weight = 3.75;
+  r->ready = n;
+  r->self = &r->self;
+}
+int observe(Record *r) { return __builtin_cfcpp_atomic(load, &r->ready, 2); }
+int inspect(Record *r, int n) {
+  if (r->stamp != 0x80000000u || r->tag != -42 ||
+      r->code != 255 || r->flags != -32123) return 1;
+  if (r->slot[0] != 0xffffffffULL || r->slot[1] != 0x80000000ULL ||
+      r->slot[2] != 0xffffffff80000000ULL || r->slot[3] != ~0ULL ||
+      r->slot[4] != 0x8000000000000001ULL || r->slot[5] != 0x7fffffffULL) return 2;
+  if (r->value != -1.25f || r->weight != 3.75 || r->ready != n) return 3;
+  if (r->self != &r->self) return 4;
+  return observe(r);
+}
+int edges(volatile signed char *p, int n) {
+  p[-129] = -127;
+  p[-128] = n;
+  p[127] = n + 1;
+  p[128] = -1;
+  return p[-129] + p[-128] + p[127] + p[128];
+}
+I forward(I *p, I n) {
+  I *q = p - 17;
+  *q = n;
+  p[0] = *q + 1;
+  return *q + p[0];
+}
+}
+int main() {
+  Record r;
+  fill(&r, 42);
+  if (int e = inspect(&r, 42); e != 42) return e;
+  signed char a[258];
+  if (edges(a + 129, 83) != 39 || a[0] != -127 || a[1] != 83 ||
+      a[256] != 84 || a[257] != -1) return 5;
+  I b[18];
+  if (forward(b + 17, 20) != 41 || b[0] != 20 || b[17] != 21) return 6;
+  return 42;
+}
+""")
+
+        def check_x64_program(self, source):
             host = host_target(tool)
             with tempfile.TemporaryDirectory() as tmp:
                 for target in ("x86_64-linux", "x86_64-windows-gnu", "x86_64-windows-msvc"):
