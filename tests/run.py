@@ -1243,6 +1243,28 @@ int main() {
             self.assertEqual(json.loads(err)["code"], "E.atomic", bad)
         self.check_builtin_targets(source)
 
+    def test_clear_padding(self):
+        source = (ROOT / "tests/programs/clear-padding.cpp").read_text(encoding="utf-8")
+        for edition in ("20", "23", "26"):
+            for level in ("-O0", "-O2"):
+                result = tool("", "--run", "--json", "-std=c++" + edition, level, "-",
+                              input=source)
+                self.assertEqual(json.loads(result)["result"], 42)
+        for bad in ("int n; __builtin_clear_padding(n);",
+                    "const int n = 0; __builtin_zero_non_value_bits(&n);",
+                    "void *p = nullptr; __builtin_clear_padding(p);",
+                    "struct Forward; Forward *p = nullptr; __builtin_zero_non_value_bits(p);",
+                    "struct Owner { ~Owner() {} }; Owner o; __builtin_clear_padding(&o);",
+                    "void func(); __builtin_zero_non_value_bits(&func);"):
+            error = tool("", "--json", "-fsyntax-only", "-", input="void f() {" + bad + "}",
+                         ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.builtin.padding", bad)
+        for name in ("::unknown_padding", "ns::__builtin_clear_padding"):
+            code = "namespace ns {} template<class T> void f(T *p) { " + name + "(p); }"
+            error = tool("", "--json", "-fsyntax-only", "-", input=code, ok=False)
+            self.assertEqual(json.loads(error)["code"], "E.lookup.name", name)
+        self.check_builtin_targets(source)
+
     def test_gnu_sync_updates(self):
         source = (ROOT / "tests/programs/sync-updates.cpp").read_text(encoding="utf-8")
         for edition in ("20", "23", "26"):

@@ -46,6 +46,14 @@ SUPPLEMENTAL = {
                               "#include <intrin.h>\nauto read(unsigned *p) { return __rdtscp(p); }\n"),
     "__builtin_readcyclecounter": ("x86_64-linux", "public extension",
                                    "auto read() { return __builtin_readcyclecounter(); }\n"),
+    **{name: ("vm", "public extension",
+              f"static_assert(__has_builtin({name})); int count() {{ return ::{name}(1); }}\n")
+       for name in ("__builtin_" + operation + suffix
+                    for operation in ("clz", "ctz", "popcount", "parity", "ffs", "clrsb")
+                    for suffix in ("", "l", "ll"))},
+    **{name: ("vm", "public extension",
+              f"struct S {{ char c; int i; }}; void clear(S *p) {{ ::{name}(p); }}\n")
+       for name in ("__builtin_clear_padding", "__builtin_zero_non_value_bits")},
     "__builtin_frame_address": ("vm", "public extension",
                                 "void *frame() { return __builtin_frame_address(0); }\n"),
 }

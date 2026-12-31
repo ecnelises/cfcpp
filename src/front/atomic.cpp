@@ -1,6 +1,7 @@
+#include "front/builtin.hpp"
 #include "front/lower.hpp"
 #include "front/parser.hpp"
-#include "front/predefined.hpp"
+#include <algorithm>
 
 namespace cf::front {
 Expr Parser::parse_bit_cast(Loc loc) {
@@ -49,6 +50,20 @@ Expr Parser::parse_bit_cast(Loc loc) {
 Expr Parser::atomic_expression(Loc loc) {
   auto builtin = pop();
   need("(");
+  if (padding_builtin(builtin.text)) {
+    auto pointer = decay(expression(2));
+    need(")");
+    auto type = pointer->type->ptr() ? pointer->type->elem : nullptr;
+    if (type)
+      complete_class(type, loc);
+    if (!type || type->incomplete() || type->k == K::Void || type->k == K::Fn ||
+        const_object(type) || !trivially_copyable(type))
+      diagnostic(loc,
+                 builtin.text + " requires a pointer to a complete, "
+                                "non-const, trivially copyable object",
+                 "E.builtin.padding");
+    return ctx.make(N::Atomic, loc, ty[K::Void], {pointer}, builtin.text);
+  }
   if (!builtin.is("__builtin_cfcpp_atomic")) {
     if (builtin.is("__sync_synchronize")) {
       need(")");
@@ -179,6 +194,24 @@ Expr Parser::atomic_expression(Loc loc) {
 }
 
 namespace {
+// Keep generated code independent of the bound even for nested arrays.
+template <class F> void array_offsets(ir::Builder &b, Ty type, F visit) {
+  if (!type->count)
+    return;
+  int cursor = b.alloc(8, 8);
+  b.emit(ir::Store, ir::Void, {cursor, b.literal(0, ir::I64)});
+  int top = b.label(), done = b.label();
+  b.mark(top);
+  int i = b.emit(ir::Load, ir::I64, {cursor});
+  visit(i);
+  int step = b.literal(type->elem->size(), ir::I64);
+  int next = b.emit(ir::Add, ir::I64, {i, step});
+  b.emit(ir::Store, ir::Void, {cursor, next});
+  int size = b.literal(type->size(), ir::I64);
+  b.branch(b.emit(ir::Lt, ir::Bool, {next, size}), top, done);
+  b.mark(done);
+}
+
 // [atomics.types.operations] The caller holds the lock for the object.
 // Compare the bits that can participate in a value, skipping unnamed
 // bit-fields, alignment gaps and tail padding. For unions this visits the
@@ -194,27 +227,15 @@ struct Representation {
     b.mark(next);
   }
 
-  void array(int lhs, int rhs, Ty type) {
-    // Keep the generated code independent of the array bound.
-    int cursor = b.alloc(8, 8);
-    b.emit(ir::Store, ir::Void, {cursor, b.literal(0, ir::I64)});
-    int top = b.label(), done = b.label();
-    b.mark(top);
-    int i = b.emit(ir::Load, ir::I64, {cursor});
-    int x = b.emit(ir::Add, ir::Ptr, {lhs, i});
-    int y = b.emit(ir::Add, ir::Ptr, {rhs, i});
-    visit(x, y, type->elem);
-    int step = b.literal(type->elem->size(), ir::I64);
-    int next = b.emit(ir::Add, ir::I64, {i, step});
-    b.emit(ir::Store, ir::Void, {cursor, next});
-    int size = b.literal(type->size(), ir::I64);
-    b.branch(b.emit(ir::Lt, ir::Bool, {next, size}), top, done);
-    b.mark(done);
-  }
-
   void visit(int lhs, int rhs, Ty type) {
-    if (type->array())
-      return array(lhs, rhs, type);
+    if (type->array()) {
+      array_offsets(b, type, [&](int i) {
+        int x = b.emit(ir::Add, ir::Ptr, {lhs, i});
+        int y = b.emit(ir::Add, ir::Ptr, {rhs, i});
+        visit(x, y, type->elem);
+      });
+      return;
+    }
     if (type->object()) {
       for (auto field : type->record->fields) {
         int x = lower.field_address(lhs, field);
@@ -246,6 +267,99 @@ struct Representation {
       right = b.emit(ir::Load, tail, {lower.offset(rhs, 8)});
       compare(left, right);
     }
+  }
+};
+
+// Collect occupied bit ranges rather than allocating a byte mask the size
+// of the object. A base's tail padding can be reused by another subobject.
+// The GNU operation preserves bits used by any union alternative. The
+// Microsoft operation leaves the whole union representation untouched.
+struct ClearPadding {
+  Lower &lower;
+  bool microsoft;
+  using Ranges = vector<std::pair<int64_t, int64_t>>;
+
+  void collect(Ranges &ranges, int ptr, Ty type, int64_t start,
+               bool overlay = false) {
+    int64_t size = int64_t(type->ref() ? 8 : type->size()) * 8;
+    if (type->array() && type->count > 0) {
+      auto elem = type->elem;
+      if (overlay && elem->aggregate()) {
+        // Only common padding may be cleared. All overlapping alternatives
+        // must contribute their ranges before the first store.
+        int64_t stride = int64_t(elem->size()) * 8;
+        for (int i = 0; i < type->count; ++i)
+          collect(ranges, ptr, elem, start + i * stride, true);
+        return;
+      }
+      if (!overlay && (elem->aggregate() || elem->member_function())) {
+        int base = lower.offset(ptr, start / 8);
+        array_offsets(lower.b, type, [&](int i) {
+          clear(lower.b.emit(ir::Add, ir::Ptr, {base, i}), elem);
+        });
+      }
+    } else if (type->object()) {
+      auto &record = *type->record;
+      if (!record.is_union || !microsoft) {
+        for (auto field : record.fields) {
+          int64_t at = start + int64_t(field->offset) * 8;
+          if (field->is_bit_field()) {
+            at += field->bit_shift;
+            ranges.emplace_back(at, at + field->value_bits());
+          } else
+            collect(ranges, ptr, field->type, at, overlay || record.is_union);
+        }
+        return;
+      }
+    } else if (type->member_function() && type->ms_member && type->size() > 8)
+      size = 96;
+    ranges.emplace_back(start, start + size);
+  }
+
+  void partial(int ptr, int64_t at, int width) {
+    auto &b = lower.b;
+    int p = lower.offset(ptr, at / 8);
+    int shift = int(at % 8);
+    if (lower.checked) {
+      // Do not read indeterminate bits from the rest of this storage unit.
+      b.emit(ir::StoreBits, ir::Void, {p, b.literal(0, ir::U8)}, width, shift);
+      return;
+    }
+    int old = b.emit(ir::Load, ir::U8, {p});
+    unsigned mask = 255U ^ (((1U << width) - 1) << shift);
+    int kept = b.emit(ir::BitAnd, ir::U8, {old, b.literal(mask, ir::U8)});
+    b.emit(ir::Store, ir::Void, {p, kept});
+  }
+
+  void gap(int ptr, int64_t first, int64_t last) {
+    if (first % 8) {
+      int n = int(std::min(8 - first % 8, last - first));
+      partial(ptr, first, n);
+      first += n;
+    }
+    if (auto bytes = (last - first) / 8) {
+      auto &b = lower.b;
+      b.emit(ir::Fill, ir::Void,
+             {lower.offset(ptr, first / 8), b.literal(0, ir::U8)}, bytes);
+      first += 8 * bytes;
+    }
+    if (first < last)
+      partial(ptr, first, int(last - first));
+  }
+
+  void clear(int ptr, Ty type) {
+    Ranges ranges;
+    collect(ranges, ptr, type, 0);
+    std::ranges::sort(ranges);
+    int64_t cursor = 0;
+    for (auto [first, last] : ranges) {
+      if (cursor < first)
+        gap(ptr, cursor, first);
+      cursor = std::max(cursor, last);
+    }
+    int64_t end = int64_t(type->size()) * 8;
+    if (cursor < end)
+      gap(ptr, cursor, end);
   }
 };
 
@@ -301,6 +415,12 @@ int Lower::atomic_expression(Expr e) {
   Ty type = e->arg()->type->elem->plain;
   auto t = type->ir_type();
   int pointer = value(e->arg());
+  if (padding_builtin(e->text)) {
+    b.loc = e->loc;
+    ClearPadding{*this, e->text == "__builtin_zero_non_value_bits"}.clear(
+        pointer, type);
+    return 0;
+  }
   if (e->text == "copy") {
     int from = value(e->arg(1));
     store(pointer, load(from, type), type);

@@ -6,11 +6,22 @@ operation. The [audit](../tests/builtin_audit.py) runs with
 `make regression` and records the first frontend source location and the
 number of expanded uses per edition. It fails on new unclassified entries,
 duplicate classifications, missing dispatch or library entries with
-no observed header use in any edition. Another 34 probes cover the
+no observed header use in any edition. Another 54 probes cover the
 x86-64 `<cpuid.h>` wrapper, `__builtin_frame_address`, floating-point
-constants and string and memory builtins. The JSON reports the targets
-and uses separately under `supplemental`. The probes are outside the
+constants, string and memory builtins, GNU integer bit operations and
+two object padding operations. The JSON reports the targets and uses
+separately under `supplemental`. The probes are outside the
 81-operation count in the table below.
+
+For complete, trivially copyable objects, the padding builtins clear
+alignment gaps, tail padding and unused bit-field positions. They
+evaluate the pointer once and preserve overlapping subobjects.
+[GNU `__builtin_clear_padding`](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html#index-_005f_005fbuiltin_005fclear_005fpadding)
+only clears padding common to all variants of a union. The Microsoft
+`__builtin_zero_non_value_bits` operation preserves the entire union
+as in the x64 MSVC mask used for atomic comparison. The GNU operation
+currently expands array elements inside overlapping union alternatives
+during lowering. Other arrays use loops.
 
 ## Current boundary
 

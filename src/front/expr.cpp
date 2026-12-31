@@ -1,11 +1,7 @@
 #include "front/allocation.hpp"
-#include "front/bit_builtin.hpp"
-#include "front/floating_builtin.hpp"
+#include "front/builtin.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
-#include "front/predefined.hpp"
-#include "front/string_builtin.hpp"
-#include "front/type_intrinsic.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -448,6 +444,11 @@ Expr Parser::prefix() {
 }
 Expr Parser::primary() {
   Token t = peek();
+  if (t.is("::") && peek(1).id() && is("(", 2) &&
+      builtin_expression(peek(1).text, ctx.opt.target)) {
+    ++pos;
+    t = peek();
+  }
   if (is("[:") || (is("template") && is("[:", 1)))
     return splice_expression();
   if (is("[")) {
@@ -694,7 +695,8 @@ Expr Parser::primary() {
   }
   if (take("__builtin_cfcpp_varargs"))
     return variable_arguments(t.loc);
-  if (is("__builtin_cfcpp_atomic") || sync_builtin(t.text))
+  if (is("__builtin_cfcpp_atomic") || sync_builtin(t.text) ||
+      padding_builtin(t.text))
     return atomic_expression(t.loc);
   if (take("__builtin_cfcpp_breakpoint")) {
     need("(");

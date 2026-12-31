@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/builtin.hpp"
 #include "front/constraints.hpp"
 #include "front/diagnostic.hpp"
 #include "front/function_pattern.hpp"
@@ -1026,6 +1027,10 @@ void Parser::check_definition_names(const Template &def,
         ctx.names.contains(trimmed) || ctx.overloads.contains(trimmed))
       return true;
     if (full.starts_with("::")) {
+      if (trimmed.starts_with("__") &&
+          (builtin_expression(trimmed, ctx.opt.target) ||
+           builtin_type_template(trimmed)))
+        return true;
       if (ctx.generic.contains(full) || ctx.globals.contains(full) ||
           ctx.names.contains(full) || ctx.overloads.contains(full))
         return true;
