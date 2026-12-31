@@ -174,6 +174,15 @@ vector<string> Parser::function_paths(const string &name, bool nonmember,
                   !visible_functions(path, limit, buffer).empty();
     return generic || normal;
   };
+  // [over.match.oper] Non-member operator lookup ignores class members.
+  // Skip the class scopes before any inherited lookup can report an
+  // ambiguity. Member candidates come from the operands themselves.
+  if (nonmember && !qualified) {
+    auto scope = friend_class ? friend_class->name : scope_name();
+    while (!scope.empty() && !ctx.namespaces.contains(scope))
+      scope = scope_of(scope);
+    return namespace_paths(scope, name, false, visible, limit);
+  }
   // Reuse class lookup, including inherited names and module prefixes,
   // until reaching the first namespace in the scope chain.
   string start;
