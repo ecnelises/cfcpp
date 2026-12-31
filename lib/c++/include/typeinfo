@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <exception>
 namespace std {
+#if __STDC_HOSTED__
+extern "C" int strcmp(const char *, const char *) noexcept;
+#endif
 class type_info {
   const char *__name;
 #ifdef __CFCPP_MSVC_ABI__
@@ -17,6 +20,19 @@ class type_info {
 #endif
     return __name;
   }
+  constexpr int __compare(const type_info &other) const noexcept {
+    auto a = __key(), b = other.__key();
+    if (a == b)
+      return 0;
+#if __STDC_HOSTED__
+    if (!__builtin_is_constant_evaluated())
+      return std::strcmp(a, b);
+#endif
+    size_t i = 0;
+    while (a[i] && a[i] == b[i])
+      ++i;
+    return static_cast<unsigned char>(a[i]) - static_cast<unsigned char>(b[i]);
+  }
 
 public:
   virtual ~type_info() = default;
@@ -28,11 +44,7 @@ public:
 #endif
       bool
       operator==(const type_info &other) const noexcept {
-    auto a = __key(), b = other.__key();
-    size_t i = 0;
-    while (a[i] && a[i] == b[i])
-      ++i;
-    return a[i] == b[i];
+    return __compare(other) == 0;
   }
 #if __cplusplus >= 202302L
   constexpr
@@ -42,11 +54,7 @@ public:
     return !(*this == other);
   }
   bool before(const type_info &other) const noexcept {
-    auto a = __key(), b = other.__key();
-    size_t i = 0;
-    while (a[i] && a[i] == b[i])
-      ++i;
-    return static_cast<unsigned char>(a[i]) < static_cast<unsigned char>(b[i]);
+    return __compare(other) < 0;
   }
   size_t hash_code() const noexcept {
     auto a = __key();

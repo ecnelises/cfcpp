@@ -7,7 +7,7 @@
 #include <map>
 
 namespace cf::front {
-string info_symbol(Ty t) { return ".Lcf.type." + hex_bytes(t->plain->name); }
+string info_symbol(Ty t) { return ".Lcf.type." + dispatch_key(t->plain->name); }
 Expr Parser::type_id_expression(Loc loc) {
   auto info = lookup_type("::std::type_info");
   if (!info || !info->object() || info->incomplete())
@@ -220,7 +220,7 @@ struct ClassGraph {
 };
 
 string type_key(Ty type) {
-  return ".Lcf.typename." + hex_bytes(type->plain->name);
+  return ".Lcf.typename." + dispatch_key(type->plain->name);
 }
 
 // An index entry additionally checks the physical source address

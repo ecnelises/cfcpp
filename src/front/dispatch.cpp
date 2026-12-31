@@ -3,11 +3,22 @@
 #include "front/calling.hpp"
 #include "front/layout.hpp"
 #include "front/lower.hpp"
+#include "front/msvc.hpp"
 #include "front/msvc_rtti.hpp"
 #include "front/union.hpp"
 #include <algorithm>
 
 namespace cf::front {
+string dispatch_key(string_view name) {
+  // Construction tables and covariant thunks can join two encoded
+  // components. Leave room for the label, offsets and locator suffix
+  // within CFIR's 65535-byte limit. 'h' cannot begin a hex encoding.
+  constexpr size_t max_bytes = (65535 - 128) / 4;
+  if (name.size() > max_bytes)
+    return "h" + msvc_name_digest(name);
+  return hex_bytes(name);
+}
+
 namespace {
 void integer_at(string &bytes, size_t pos, int64_t n) {
   for (size_t i = 0; i < 8; ++i)
@@ -48,11 +59,12 @@ template <class F> void vbtables(Record &top, F visit) {
 }
 
 string vbtable_symbol(const Record &top, int at) {
-  return ".Lcf.vbtable." + hex_bytes(top.name) + "." + to_string(at);
+  return ".Lcf.vbtable." + dispatch_key(top.name) + "." + to_string(at);
 }
 
 string construction_symbol(Record &top, int origin, DispatchTable &table) {
-  return table.symbol + ".in." + hex_bytes(top.name) + "." + to_string(origin);
+  return table.symbol + ".in." + dispatch_key(top.name) + "." +
+         to_string(origin);
 }
 
 Record *vbptr_base(const Record &part) {
@@ -284,8 +296,8 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     bool is_virtual = d_cls->virtual_at(delta) != nullptr;
     if (!eval && delta == 0 && !is_virtual)
       return f->symbol;
-    string name =
-        ".Lcf.covthunk." + hex_bytes(f->symbol) + "." + hex_bytes(b_cls->name);
+    string name = ".Lcf.covthunk." + dispatch_key(f->symbol) + "." +
+                  dispatch_key(b_cls->name);
     if (emitted_thunks.insert(name).second) {
       Lower thunk(ctx, module, eval);
       thunk.source = f;
@@ -332,7 +344,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
     // Adjust only the receiver and preserve the ABI's hidden result pointer,
     // including the PMF result case where it precedes the receiver.
     string name =
-        ".Lcf.thisthunk." + hex_bytes(code) + "." + to_string(adjustment);
+        ".Lcf.thisthunk." + dispatch_key(code) + "." + to_string(adjustment);
     if (!emitted_thunks.insert(name).second)
       return {offset, name};
     auto &thunk = module.functions.emplace_back();
@@ -363,7 +375,7 @@ void emit_tables(Context &ctx, ir::Module &module, bool eval) {
       continue;
     string destructor;
     if (r.virtual_destructor && !r.abstract) {
-      destructor = ".Lcf.dispose." + hex_bytes(r.name);
+      destructor = ".Lcf.dispose." + dispatch_key(r.name);
       Lower thunk(ctx, module, eval);
       thunk.out.name = destructor;
       thunk.out.constant = eval;

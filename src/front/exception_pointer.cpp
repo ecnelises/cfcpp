@@ -115,10 +115,19 @@ void describe_pointer_exception(Context &ctx, ir::Module &module, Ty t,
   module.data.push_back(std::move(profile));
 }
 
-// Type names have local linkage. A comparison of their addresses would
-// miss matches across translation units and DLLs.
+// Identical keys can share storage within a translation unit. Different
+// addresses still require a comparison across translation units and DLLs.
 void compare_type_keys(Lower &code, int left, int right, int found, int miss) {
   auto &b = code.b;
+  int distinct = b.label();
+  b.branch(b.emit(ir::Eq, ir::Bool, {left, right}), found, distinct);
+  b.mark(distinct);
+  if (!code.eval && !code.ctx.opt.freestanding && !code.ctx.opt.nostdlib) {
+    int order = code.external("strcmp", ir::I32, {left, right});
+    b.branch(b.emit(ir::Eq, ir::Bool, {order, b.literal(0, ir::I32)}), found,
+             miss);
+    return;
+  }
   int position = b.alloc(8, 8);
   int compare = b.label(), match = b.label(), step = b.label();
   b.emit(ir::Store, ir::Void, {position, b.literal(0, ir::I64)});

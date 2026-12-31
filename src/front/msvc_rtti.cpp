@@ -8,7 +8,7 @@
 
 namespace cf::front {
 string microsoft_descriptor(Ty t) {
-  return ".Lcf.ms.type." + hex_bytes(t->plain->name);
+  return ".Lcf.ms.type." + dispatch_key(t->plain->name);
 }
 
 string microsoft_locator(const DispatchTable &table) {
@@ -36,7 +36,7 @@ void relative(ir::Data &data, int offset, const string &symbol) {
 }
 
 string hierarchy(const Record &r) {
-  return ".Lcf.ms.hierarchy." + hex_bytes(r.name);
+  return ".Lcf.ms.hierarchy." + dispatch_key(r.name);
 }
 
 // PMD.mdisp is relative to the last shared subobject on the path.

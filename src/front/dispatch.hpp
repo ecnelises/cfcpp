@@ -2,6 +2,9 @@
 #include "front/ast.hpp"
 
 namespace cf::front {
+// Encode one class or function identity in a private dispatch or RTTI label.
+string dispatch_key(string_view name);
+
 // In cfcpp's general member-function pointer representation a nonzero
 // slot denotes a virtual member. The otherwise unused code word can
 // then describe a path through a vbtable. The ordinary adjustment goes

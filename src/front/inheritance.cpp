@@ -1,3 +1,4 @@
+#include "front/dispatch.hpp"
 #include "front/layout.hpp"
 #include "front/parser.hpp"
 #include "front/reflection.hpp"
@@ -510,7 +511,7 @@ void Record::layout_dispatch(Target target) {
   }
   for (auto &table : tables) {
     table.symbol =
-        ".Lcf.vtable." + hex_bytes(name) + "." + to_string(table.offset);
+        ".Lcf.vtable." + dispatch_key(name) + "." + to_string(table.offset);
     for (auto &slot : table.slots)
       if (slot.target->pure &&
           (!slot.target->dtor || slot.target->owner == this))

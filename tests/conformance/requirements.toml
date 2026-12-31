@@ -10100,3 +10100,10 @@ support = "partial"
 positive = ["language/declarator-clause-wrapper", "language/declarator-clause-namespace", "language/declarator-clause-recursive", "language/declarator-clause-pointer"]
 negative = ["diagnostics/declarator-clause-function"]
 boundary = ["language/declarator-clause-callback", "language/declarator-clause-empty-callback", "language/declarator-clause-nested-type"]
+
+[long-dynamic-type-identity]
+clause = "temp.type"
+claim = "Preserve the identity of distinct polymorphic specializations when private dispatch symbols require a bounded encoding."
+support = "partial"
+positive = ["language/rtti-long-identity"]
+boundary = ["language/rtti-long-dispatch"]
