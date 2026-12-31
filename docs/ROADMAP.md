@@ -135,6 +135,14 @@ library requirement with a reproducible example.
 * [x] Inline small forward branches and allocate nonvolatile x64
   registers. Check [caller recovery](windows.md#preserving-registers-across-x64-calls)
   at partial prologues, body and epilogue on Windows.
+* [x] Share immutable source paths across tokens and syntax nodes.
+  Compare [LLVM PassBuilder](windows.md#one-shot-compilation-of-llvm-passbuilder)
+  memory use and verify the full AMD64 object after each change.
+* [x] Allocate parser scope tables on demand and verify that edits to
+  a binding cannot change an earlier copy of the environment.
+* [x] Follow [direct constant evaluation dependencies](windows.md#reducing-constant-evaluation-work)
+  in the emitted IR. Retain the full linkage path for global addresses,
+  indirect calls, deferred bodies and reflection.
 * [ ] Measure repeated compilation of the standard and project modules
   and reduce the remaining gap with the host compiler.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
@@ -144,6 +152,10 @@ library requirement with a reproducible example.
   from counts of passing programs. Exercise interleaved aliases and
   constants in independent module consumers and retain unevaluated
   parameter references in defaults.
+* [x] Instantiate variable template-ids and functional conversions from
+  [declaration-only interfaces](standards.md#independent-windows-module-consumers).
+  Exercise defaults, packs, specialization selection and initialization
+  after removing the module sources on both Windows ABIs.
 * [ ] Review remaining language and library requirements by edition.
   Record diagnostics, object lifetime and exception guarantees as well
   as successful calls. Keep provisional draft features identifiable.

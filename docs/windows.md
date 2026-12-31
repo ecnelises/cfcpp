@@ -400,9 +400,9 @@ checks both ownership modes and system-header exception specifications.
 All 288 Windows module tests and eight embedding and module API CTests
 passed with this build.
 
-Two instrumented Release drivers compiled the same LLVM
+Successive Release drivers compiled the same LLVM
 `lib/Passes/PassBuilder.cpp` with the same CMake response file.
-The preprocessed input contained 1,401,593 tokens. Both drivers
+The preprocessed input contained 1,401,593 tokens. All drivers
 produced the same 29,787,314-byte AMD64 COFF object with SHA-256
 `0a49340e71ac48ad28c6d59697d23b1317a276e9be7b161e125736248c6b43c1`.
 
@@ -410,11 +410,46 @@ produced the same 29,787,314-byte AMD64 COFF object with SHA-256
 | --- | ---: | ---: | ---: |
 | Copied | 4,815.45 | 895.55 | 1,019.66 |
 | Transferred | 4,503.13 | 886.11 | 1,026.97 |
+| Transferred, shared source paths (`73b1890a`) | 3,415.55 | 856.13 | 986.50 |
+| With variable templates and functional conversions | 3,415.36 | 883.36 | 1,008.33 |
+| With lazily allocated scope tables | 2,445.53 | 815.28 | 971.19 |
+| With direct constant evaluation dependencies | 2,440.87 | 225.23 | 249.88 |
+| Same driver, second run | 2,440.06 | 225.92 | 266.16 |
 
-These measurements cover one translation unit on a loaded host. The
-peak fell by 312 MiB. Elapsed time varied independently of CPU time.
+A [source location](engine.md#source-locations-and-cancellation) now shares the file name. On this MSVC
+build, `Loc` shrank from 48 to 32 bytes, `Token` from 112 to 96 and
+`Node` from 168 to 152. This saves storage in the preprocessed input,
+delayed bodies, template declarations and retained syntax tree.
+The shared paths reduced the measured peak by 1,088 MiB after input
+transfer. Allocating the scope tables on the first binding saved another
+970 MiB on this input. These are individual measurements on a loaded host.
+Elapsed time varied independently of CPU time.
 The earlier, separately limited LLVM build used another driver. This
 comparison leaves its original resource failure in the build log.
+
+### Reducing constant evaluation work
+
+The [evaluator](../src/front/constant.cpp) can build a small VM program
+when all direct callees have bodies and the generated instructions
+need no static data. It follows recursive calls once per definition and
+checks the emitted instructions for additional dependencies. A global
+address, indirect call, unresolved definition or active reflection
+uses the translation unit's ordinary linkage environment. The
+[protocol trace](protocol.md) records this choice in `vm_dependencies`.
+
+The same two frontend sources were compiled at `-O2` for the MSVC
+target throughout. Both object files retained their SHA-256 digests.
+
+| Source | Before scope tables, MiB / CPU s | Lazy tables, MiB / CPU s | Direct dependencies, MiB / CPU s |
+| --- | ---: | ---: | ---: |
+| `template.cpp` | 948.39 / 55.00 | 667.82 / 50.83 | 666.45 / 21.98 |
+| `decl.cpp` | 1,025.21 / 52.61 | 704.28 / 47.23 | 704.29 / 21.69 |
+
+The lookup tests passed 256/256 checks on each of the VM, Windows GNU
+and Windows MSVC profiles. The constant evaluation checks covered
+491 files and passed 1,886/1,886 on each profile. The 840 CLI/C
+comparisons also passed with JSON Schema validation enabled.
+These measurements do not predict the build time of all LLVM targets.
 
 ### Preserving registers across x64 calls
 

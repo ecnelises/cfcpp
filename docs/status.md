@@ -157,6 +157,23 @@ preserves the original access check. An explicit new reference to a
 private template still requires access. Global qualification also
 survives lookup in the importing module. See the [cross-target results](standards.md#class-template-lookup-and-dependent-declarations-on-windows).
 
+[Parser scope snapshots](../tests/frontend_module.cpp) allocate lookup
+tables when the first binding is inserted. Constant evaluation can
+assemble the reachable functions for a closed expression. The
+[Windows measurements](windows.md#reducing-constant-evaluation-work)
+check output identity on two compiler sources and an LLVM translation
+unit. These changes reduce compilation work without changing the
+language profiles.
+
+An imported [variable template-id](modules.md#variable-template-applications)
+retains provider lookup and the arguments needed for specialization
+selection. A [functional conversion](../tests/conformance/cases/modules/semantic-construct-target.cpp)
+keeps its target and initializer form until substitution. The importer
+uses the ordinary initialization rules after argument expansion.
+[Independent Windows consumers](standards.md#independent-windows-module-consumers)
+exercise both features without provider sources. Unsupported definitions
+still need token replay and are rejected by `--module-semantic-only`.
+
 A [qualified friend constructor](../tests/conformance/cases/language/qualified-grant-ctor.cpp)
 uses the granting declaration's target class for member lookup. A leading
 `::` selects global scope even when a declaration has a return type.

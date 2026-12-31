@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `65d20b1d` has 1,295 entries, 140 implemented and
-1,155 partial. This is a selected subset. The totals apply edition
+test inventory at `dab7153d` has 1,297 entries, 140 implemented and
+1,157 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 18,209 | 1,573 / 2,464 | 92 | 1,005 |
-| C++23 | 19,500 | 1,796 / 3,003 | 123 | 1,045 |
-| C++26 | 22,152 | 2,154 / 3,460 | 137 | 1,155 |
+| C++20 | 18,223 | 1,573 / 2,464 | 92 | 1,007 |
+| C++23 | 19,514 | 1,796 / 3,003 | 123 | 1,047 |
+| C++26 | 22,166 | 2,154 / 3,460 | 137 | 1,157 |
 
-There are 22,258 distinct files. A clause label can cover many rules,
+There are 22,272 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,32 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Independent Windows module consumers
+
+The cfcpp checks include existing regression cases in addition to the
+new examples. Each cfcpp column counts runs at both optimization levels
+and one diagnostic check per applicable edition. The cl comparisons
+cover the new files once per edition with the corresponding MSVC mode.
+
+| Change | Files | VM | Windows GNU | Windows MSVC | New files | cl matches |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Variable template-ids (`0fc8b02e`) | 66 | 347/347 | 347/347 | 347/347 | 8 | 24/24 |
+| Functional conversions (`dab7153d`) | 55 | 321/321 | 321/321 | 321/321 | 6 | 18/18 |
+
+For an additional check, the driver compiled the provider to an AMD64
+object and a semantic interface. Each unit had declarations and no token
+stream. The check removed the interface source before compiling the
+importer, linked the separate objects and checked for exit code 42.
+Five [variable template](modules.md#variable-template-applications)
+programs passed 30/30 checks on each Windows ABI. Three programs with
+[functional conversions](../tests/conformance/cases/modules/semantic-construct-args.cpp)
+passed 18/18 on each. These runs overlap the examples above.
+
+The negative checks include a deleted constructor, a missing referent,
+an excess scalar argument and a narrowing conversion. The module suite
+also checks that the narrowing diagnostic refers to the use of the
+function parameter in the provider.
 
 ## Class template lookup and dependent declarations on Windows
 
